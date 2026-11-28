@@ -1,0 +1,275 @@
+# Test servers for MoleCP – no production server needed.
+# Run `testenv/setup.sh` (keys, passwords in .env, dev-connections.yaml, containers, login check). Service names say
+# what a container is: ssh-* = SSH hosts, sftp-only / scp-only = file accounts, db-* = databases, mcp-* = MCP servers,
+# web-internal = a web app only reachable inside the network.
+#
+#   edge network (ports on ${BIND}):  ssh-jump (42122), ssh-multidb (42124, password + passphrase key, three databases),
+#   sftp-only (42125), scp-only (42126), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
+#   MCP without any login)
+#   backend network (internal, no ports, no internet): ssh-mysql + ssh-postgres (SSH hosts behind the jump host), the
+#   databases, mcp-oauth (the "common" MCP server behind SSH), web-internal
+#
+# Hostnames: <service>.molecp.test (reserved TLD) – the jump host resolves them, like the real jump hosts do.
+#
+# No restart policy: the containers start only with `docker compose up -d` (or setup.sh), never on their own when
+# Docker starts – an old copy with `restart: unless-stopped` kept recreating its bind-mount folders (2026-11-26).
+name: molecp-dev
+
+x-sshd: &sshd
+  build: ./sshd
+  image: molecp-dev-sshd
+  environment: &sshd-env
+    SSH_PASSWORD: ${DEV_SSH_PASSWORD:?run testenv/setup.sh first}
+  mem_limit: 64m
+
+services:
+  # Jump host (key or security key) – also the SSH host of dev-web-forward
+  ssh-jump:
+    <<: *sshd
+    hostname: ssh-jump
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-jump:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42122:22"
+    networks:
+      edge:
+      backend:
+        aliases: [ssh-jump.molecp.test]
+
+  # SSH host with the MySQL socket of db-mysql (socket forward) and sample files – behind the jump host
+  ssh-mysql:
+    <<: *sshd
+    hostname: ssh-mysql
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+      SAMPLE_FILES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-mysql:/hostkeys:ro
+      # the MySQL socket of db-mysql: the tunnel forwards to /var/run/mysqld/mysqld.sock like on the real hosts
+      - mysql-run:/var/run/mysqld
+    depends_on:
+      db-mysql:
+        condition: service_healthy
+    networks:
+      backend:
+        aliases: [ssh-mysql.molecp.test]
+
+  # SSH host for PostgreSQL over host:port and sample files – behind the jump host
+  ssh-postgres:
+    <<: *sshd
+    hostname: ssh-postgres
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+      SAMPLE_FILES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-postgres:/hostkeys:ro
+    networks:
+      backend:
+        aliases: [ssh-postgres.molecp.test]
+
+  # Multi-database host reached directly: pwuser logs in with a password, dev with the passphrase key. MySQL +
+  # PostgreSQL over TCP (password logins) and a second MySQL only through its socket with auth_socket.
+  ssh-multidb:
+    <<: *sshd
+    hostname: ssh-multidb
+    environment:
+      <<: *sshd-env
+      # fixed uids: db-mysql-authsocket knows the same users by uid (auth_socket)
+      SSH_USERS: "pwuser:password:2001 dev:key:2002"
+      SAMPLE_FILES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-multidb:/hostkeys:ro
+      # socket of the second MySQL instance (auth_socket only) – forwarded by the mysql-socket module
+      - mysql2-run:/var/run/mysqld2
+    depends_on:
+      db-mysql-authsocket:
+        condition: service_healthy
+    ports:
+      - "${BIND:-127.0.0.1}:42124:22"
+    networks:
+      edge:
+      backend:
+        aliases: [ssh-multidb.molecp.test]
+
+  # SFTP-only account (chroot, no shell): dev-sftp-only (files without a mount) and the mount endpoint of
+  # dev-mysql-yubikey
+  sftp-only:
+    <<: *sshd
+    hostname: sftp-only
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "upload:sftp"
+      SAMPLE_FILES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/sftp-only:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42125:22"
+    networks:
+      edge:
+      backend:
+        aliases: [sftp-only.molecp.test]
+
+  # SSH host without an SFTP subsystem: only `scp -O` and shell commands – dev-scp-only (files module with
+  # protocol: scp, ADR 0037). BusyBox `find` has no -printf, so the app's `ls -lan` fallback is what runs here.
+  scp-only:
+    <<: *sshd
+    hostname: scp-only
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+      SAMPLE_FILES: "yes"
+      SFTP_SUBSYSTEM: "no"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/scp-only:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42126:22"
+    networks:
+      edge: {}
+
+  db-mysql:
+    image: mysql:8.4
+    command:
+      - --innodb-buffer-pool-size=32M
+      - --performance-schema=OFF
+      - --skip-log-bin
+      - --character-set-server=utf8mb4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?run testenv/setup.sh first}
+      DEV_DB_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+      DEV_MCP_DB_PASSWORD: ${DEV_MCP_DB_PASSWORD:?run testenv/setup.sh first}
+    volumes:
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - mysql-run:/var/run/mysqld
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --protocol=socket -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    mem_limit: 400m
+    networks:
+      backend:
+        aliases: [db-mysql.molecp.test]
+
+  # Second MySQL of ssh-multidb: no TCP login, only its socket and auth_socket (the OS user of the connecting process –
+  # the SSH user's sshd – is the MySQL user). Tests the app's default without a database login.
+  db-mysql-authsocket:
+    build: ./mysql-socket
+    image: molecp-dev-mysql-authsocket
+    command:
+      - --innodb-buffer-pool-size=16M
+      - --performance-schema=OFF
+      - --skip-log-bin
+      - --skip-networking
+      - --character-set-server=utf8mb4
+      - --plugin-load-add=auth_socket.so
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?run testenv/setup.sh first}
+    volumes:
+      - ./mysql-socket/init:/docker-entrypoint-initdb.d:ro
+      - mysql2-run:/var/run/mysqld
+      - mysql2-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --protocol=socket -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    mem_limit: 300m
+    networks:
+      backend: {}
+
+  db-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run testenv/setup.sh first}
+      DEV_DB_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    mem_limit: 200m
+    networks:
+      backend:
+        aliases: [db-postgres.molecp.test]
+
+  # "Common" MCP server behind SSH: Streamable HTTP with OAuth 2.1 (PKCE, dynamic client registration), read-only tools
+  # on the dummy data – reached through the common MCP module (tunnel) of dev-mysql-yubikey / dev-mysql-key.
+  mcp-oauth: &mcp
+    build: ./mcp
+    image: molecp-dev-mcp
+    environment: &mcp-env
+      MCP_AUTH: ${MCP_AUTH:-oauth}
+      MCP_LOGIN_USER: dev
+      MCP_LOGIN_PASSWORD: ${DEV_MCP_PASSWORD:?run testenv/setup.sh first}
+      DB_SOCKET: /var/run/mysqld/mysqld.sock
+      DB_USER: mcp_ro
+      DB_PASSWORD: ${DEV_MCP_DB_PASSWORD:?run testenv/setup.sh first}
+    volumes:
+      - mysql-run:/var/run/mysqld
+    depends_on:
+      db-mysql:
+        condition: service_healthy
+    mem_limit: 64m
+    networks:
+      backend:
+        aliases: [mcp-oauth.molecp.test]
+
+  # The same OAuth MCP server published on the edge network: a team MCP server reachable directly by its domain
+  # (MCP-only connection dev-mcp-oauth-direct, no SSH). *.localhost resolves to 127.0.0.1 without /etc/hosts (macOS
+  # resolver, curl, browsers); the server builds its OAuth URLs from the Host header. Database over the socket volume.
+  mcp-oauth-public:
+    <<: *mcp
+    ports:
+      - "${BIND:-127.0.0.1}:42180:8080"
+    networks:
+      edge: {}
+
+  # MCP server without any login (auth: none) – dev-mcp-open-direct: no OAuth page, tools right after Connect.
+  mcp-open-public:
+    <<: *mcp
+    environment:
+      <<: *mcp-env
+      MCP_AUTH: none
+    ports:
+      - "${BIND:-127.0.0.1}:42181:8080"
+    networks:
+      edge: {}
+
+  # Web app only reachable inside the network (BusyBox httpd, static dummy page) – opened through the forward module
+  # of dev-web-forward (`open:` URL on the local port).
+  web-internal:
+    image: busybox:1.36
+    command: ["httpd", "-f", "-v", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./web:/www:ro
+    mem_limit: 16m
+    networks:
+      backend:
+        aliases: [web-internal.molecp.test]
+
+networks:
+  edge: {}
+  backend:
+    internal: true
+
+volumes:
+  mysql-run: {}
+  mysql-data: {}
+  mysql2-run: {}
+  mysql2-data: {}
+  pg-data: {}

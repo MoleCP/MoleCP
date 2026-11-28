@@ -1,0 +1,823 @@
+# Changelog
+
+You can see which version you have in the app under **Settings (⌘,) → Version**: "Beta" plus the build time. The
+entries are sorted by build date, newest first.
+
+## Beta
+
+### Build 2026-11-28 (not yet released)
+
+- **Activity has its own tab**: next to MCP while MCP access and "Record activity" are on (⌘5 / Ctrl+5). Its icon
+  shows a pulsing dot while an assistant's call runs and the number of new calls since you last looked (red when one
+  was not OK). The window button opens the activity in its own window – activity and connections side by side.
+- **AI assistants can refresh the data catalog**: new MCP tool `refresh_catalog` – when a table exists but find_data
+  or describe_table do not know it (or the catalog is old or missing), the assistant collects the catalog of the
+  connected server again and gets a short summary. It may ask you to unlock the saved database password.
+- **MCP activity – data flow**: hovering a box (an assistant or a target, also "+n more") outlines its rows in the
+  list; a click filters by it, Ctrl-click (Cmd-click on macOS) adds or removes it – several assistants and targets
+  at once, each shown as a removable chip. "+n more" lists what it stands for in its tooltip. Scripts are named by
+  their file (`agent.py (python3)`), helpers like `timeout` are skipped.
+- **The app's files left `~/.ssh/molecp`**: its ssh config, control sockets and terminal scripts now live in
+  `~/Library/Caches/MoleCP` (Linux: `/run/user/<uid>/molecp`), the logs in `~/Library/Logs/MoleCP` (Linux:
+  `~/.local/state/molecp/log`). `~/.ssh` is only touched by the optional SSH export. The old folder is removed once
+  at the next start (sessions of the previous run end; if a mount still uses one, on a later start).
+- **MCP activity**: MySQL errors show the error line without the echoed statement.
+- **AI assistants: a writing statement is refused at once** – also on a server that is not connected yet, instead
+  of first asking to connect it (shown as "Rejected" in the activity log).
+- **AI assistants: `describe_table` works for PostgreSQL tables** – it accepts `database.schema.table`, the name the
+  catalog uses for them (before it asked for `schema.table` and never found one).
+- **MCP activity log**: a failed call shows its error message – in the list as a tooltip over "Error" and in the
+  opened row – and every call shows how big its answer was (B … TB, also per box and per minute in the data flow).
+- **Linux AppImage: the MCP setup survives app restarts**: AI clients are set up with the AppImage itself
+  (`MoleCP.AppImage --mcp`) instead of a path inside its temporary mount, which changed with every start. Set it up
+  once more in Settings → MCP (shown as "outdated").
+- **Linux: AI assistants reach MoleCP from Claude Desktop**: Claude Desktop starts MCP servers with an almost empty
+  environment, so MoleCP's MCP server looked for the app in the wrong folder and every tool said "MoleCP is not
+  running". It now finds the app's sockets in `/run/user/<uid>` as well. The approval dialog and the activity log name
+  the client "Claude Desktop" on Linux too.
+- **Reset (new)**: Settings → General → **Reset**. *Clear Cache* removes what MoleCP rebuilds by itself (data
+  catalogs, file catalogs and AI summaries, logs, leftovers of early builds) – connections, settings and saved
+  passwords stay. *Clear Cache & Config* removes everything MoleCP wrote on this computer: connections, settings,
+  saved passwords and PINs, logs, the login item, the SSH export and its MoleCP entries in Claude Desktop and Cursor;
+  every connection ends and MoleCP quits, so the app can then be deleted without leftovers. Both show the list with
+  sizes first. Files that only look like MoleCP's (an `Include` you wrote yourself, a foreign `generated-servers.conf`)
+  stay, and so do `~/.ssh/known_hosts` and your mount folder. Without the app: `molecp-cli --reset cache|all
+  [--dry-run]`.
+- **MCP activity log (new)**: the **Activity** tab shows live what your AI assistants do through MoleCP – which
+  tools they call, the SQL they send (as MoleCP sent it after the read-only check), what they search, which files they
+  read (size and SHA-256), which remote MCP tools they use and how you answered approval dialogs. A **data flow** view
+  draws your assistants, MoleCP and the servers they reach; running calls move along the lines, finished ones flash
+  green, orange (denied / rejected) or red. Answers are never recorded. Off by default (requests can contain personal
+  data): turn on **Record activity** there or in Settings → MCP → Activity log, and choose how long it is kept (today
+  only, 7, 30 or 90 days). The log stays on your computer in `~/.ssh/molecp/log/`.
+- **Version**: the build time in Settings → General, the panel tooltip and Copy Diagnostics is now in UTC and says
+  so (e.g. "Beta (2026-11-28 17:16 UTC)") – the same for every platform of a build.
+- **Import**: only connections files are imported now – the former `servers.yaml` format is no longer converted,
+  and a `user.yaml` next to the file is no longer read (set your user in Settings → SSH → Identities).
+- **New installations** start without an SSH identity: ssh uses your local user name and its own default keys. With
+  a security key, add an identity with it in Settings → SSH so MoleCP waits for the key. If you never edited your
+  identities, your former user and key file become the identity "Default" once (logins stay the same). The last
+  identity can now be deleted.
+- The group name "JumpProxy" is no longer reserved – jump hosts are marked with "Offer as jump host" in the connection.
+- Texts: "server not reachable" now suggests checking the network connection; Copy Diagnostics no longer assumes a
+  particular chat tool.
+- **Menu bar panel: team filter (new)**: when your connections belong to more than one team, a drop-down below the
+  search shows the connections of one team or **All teams**. Favorites, active connections and the search stay
+  complete.
+- **Menu bar panel**: the buttons and links stay at the bottom of the panel, also when it shows only a few rows.
+- **Menu bar panel**: the panel no longer changes its size while the mouse moves over the groups – it keeps room for
+  the biggest group that unfolds on hover.
+- **Linux tray icon**: the tray shows the app icon now (with a green dot while connected, an orange one while a
+  security key waits for a touch) – the former drawn mole head was hard to recognize at panel size.
+- **Clean-up of early-build leftovers**: Settings → MCP no longer looks for an entry under the old name `molecp`
+  (builds before 2026-11-27) – if your AI client still lists MoleCP twice, remove the `molecp` entry there. AI
+  assistants see the column **group** instead of "department" in `list_servers`. `molecp-cli --print` no longer knows
+  `--no-identity-file` (it writes no key file unless `--identity-file` is given).
+- **Settings → Requirements**: whether OpenSSH from Homebrew (macOS) or libfido2 (Linux) is needed now follows your
+  SSH identities and the connections' own keys – before, it looked at the key file of builds without identities and
+  could mark them optional although you log in with a security key.
+- **Settings → General → GitHub**: opens the project page (source code, releases, issues) in your browser.
+- **Appearance (new)**: Settings → General → **Appearance**: System (default), Light or Dark – all windows switch at
+  once.
+- **Linux**: the app uses your desktop's font (e.g. Noto Sans on KDE) instead of Cantarell; drop-down fields no longer
+  cut off their value (e.g. the schema field in the Data tab's Tools pane).
+- **MCP tab → File Sources**: the filter field and the status line no longer overlap the file list.
+- **Servers with SCP only** (Files module "SCP only"): Connect shows the file browser button greyed out with the
+  reason – the file browser needs SFTP; AI file access works over SCP. Before, the browser only said "Connection
+  closed". A server without SFTP reached without a shared login now says "The server offers no SFTP".
+- **Linux: tunnels left over after a crash** are ended again when MoleCP starts (they kept their local port, the
+  next Connect said "port already in use"). Under systemd the leftover tunnel belongs to `systemd --user`, not to
+  process 1 – MoleCP only looked for the latter.
+- **MCP servers in the Data tab**: when the tool that lists tables only waits for your review, the sidebar says so
+  (instead of "has no read-only tool") – and after **Confirm** in the Tools pane the tables are read right away.
+
+### Build 2026-11-27 (not yet released)
+
+- **Files for AI assistants (new)**: Your assistant (Claude Code, Claude Desktop, Cursor) can now find and read
+  files – from the SFTP folders of your connections (modules **Files** and **Mount**), from servers with SCP only
+  (module option "SCP only") and from local folders, e.g. Dropbox (own module, see below). Overview in the MCP tab → **File Sources**.
+  - Nothing is read until you allow it: the assistant asks with the dialog "Allow file access?", or you click
+    **Access**. **End Access** ends it. Remote folders log in like the file browser (security key if needed) and
+    are read via SFTP – never through the mount, even if the path lies in the mount folder.
+  - On access, MoleCP re-reads the metadata (paths, sizes, times) when it is older than 24 hours
+    (Settings → MCP, can be overridden per module). **Refresh** forces it at any time, as does the assistant with `refresh_files`. "Index with
+    Checksums" computes SHA-256 for all files; reading a file creates its checksum automatically.
+  - **Summaries**: The assistant can save a short summary of a file it read. The first
+    time, MoleCP asks once: **Yes**, **Ask Each Session** or **Never** – changeable under Settings → MCP. Texts with
+    email addresses, phone numbers, IBANs, card numbers or passwords are rejected (GDPR); they are stored
+    only locally, bound to the file version. **Clear Summaries** deletes only the summaries.
+  - **Configurable per module** (Connections tab → Files / Mount / Local folder → "AI assistants"): A server only becomes a
+    file source once you switch it on in the module (default: off). Hidden files and folders (`.env`, `.ssh`, `.git`)
+    stay out unless you tick "Include hidden files". Summaries (never / ask per session / yes) and
+    the metadata age can be set per module and override the general settings.
+  - **Local folders are a module of their own**: a connection without SSH with the module **Local folder** (like an
+    MCP server by URL) – in the wizard "New…" → "Local folder". It can be shared with the team like any connection.
+  - The general settings (metadata age, AI summaries) are under **Settings → MCP → Files**.
+- **SFTP without a mount**: The wizard's "SFTP account" now only creates the **Files** module – file browser and AI
+  file access work over SFTP without sshfs/FUSE. Add a **Mount** module only if you want the folder in Finder.
+- **SCP servers with BusyBox** (e.g. Alpine-based hosts): file names with umlauts were listed as "??" and could not
+  be read. MoleCP now lists them with `stat` when `find -printf` is missing.
+- **Test environment** (`testenv/`, for developers): containers and connections renamed so the names say what they
+  test (`ssh-mysql`, `sftp-only`, `dev-mysql-key`, `dev-multidb-password`, …). New: an SFTP account without a mount,
+  an SCP-only server, a local folder, an MCP server without login, an internal web app behind a forward, sample files
+  with hidden names and documents for summaries. Re-run `testenv/setup.sh` and import `dev-connections.yaml` again.
+- **Repository language**: changelog, AI instructions and plans are now English.
+- **Clear the Data Catalog**: MCP tab → Data Catalog → **Clear All…** deletes all saved catalogs (tables,
+  table lists of the MCP servers, file catalogs with summaries). Single servers as before via "…".
+- **MCP servers in the Data tab no longer permanently "connected"**: An MCP server without a tunnel was always shown green
+  as soon as it was in the list. Now every MCP server starts as "Not connected" (grey dot). **Connect** in the
+  sidebar starts the tunnel if needed, opens the login in the browser if none is saved yet ("Connect & Log
+  In"), and sets up the session – only then does the dot turn green. **Disconnect** ends the session again. If the
+  server is no longer reachable or the login has expired, the display switches back as well. Note: if an
+  AI assistant calls tools of the server, that also opens a session – the server is then connected in the Data tab too.
+- **Touch dialog no longer cut off**: With "Always show scroll bars" (macOS) the notice "Touch your
+  security key" lost its last line. The dialogs now reserve room for the scroll bar and measure again.
+- **Dialogs show their whole text**: Questions like "Allow database connection?" were too short on macOS – the
+  last lines were cut off and only readable by scrolling. The dialogs now reliably fit their height to
+  the content.
+- **Linux: MoleCP logo in the title bar**: As an AppImage, KDE on Wayland showed a "W" instead of the logo at the top left.
+  For this, the app creates a hidden desktop entry (`~/.local/share/applications/molecp.desktop`) and
+  the logo in the icon theme at launch; the logo appears from the next start on. The .deb already shipped the entry.
+
+- **Listed as “MoleCP” in your assistant**: Claude Code, Claude Desktop and Cursor now get the MCP server under
+  the name **MoleCP** instead of `molecp`. If you set it up with an older build, Settings → MCP shows "Outdated":
+  run the copied command again (Claude Code – it removes the old entry) or click **Add to Claude Desktop** /
+  **Add to Cursor**. In Cursor, remove the old `molecp` entry yourself in its MCP settings – otherwise MoleCP is
+  listed twice. Claude Code permission rules that name `mcp__molecp__…` need the new prefix `mcp__MoleCP__…`.
+- **Tunnel errors keep their reason**: When ssh ended right after printing its error, the tunnel sometimes showed
+  only "ssh exited with code 255" – without the actual message and hint (e.g. "server not reachable. Are you
+  connected to the VPN?"). MoleCP now waits for the rest of ssh's output before it reports the failure.
+- **Linux: build time in local time**: Settings → Version showed the build time of the Linux packages in UTC – one
+  hour (in summer two) behind the macOS build of the same day. It is the build machine's local time now.
+- **Updated components**: Third-party libraries were updated; this closes known security advisories in `time`,
+  `quick-xml`, `cookie` and `serde_with`.
+
+### Build 2026-11-26 (not yet released)
+
+- **Window stays in front after Keychain / Touch ID prompts**: After a macOS prompt (Keychain password, Touch ID)
+  the open MoleCP window ended up behind the last used app (e.g. the browser) and looked closed –
+  for example when connecting in the Data tab. Now the window you were working in gets the focus back. If no
+  window was open or you were in another app, nothing changes.
+- **MCP servers without a tunnel** (reachable directly by URL): The Data tab shows "Direct connection" instead of "Tunnel
+  connected".
+- **MCP login**: After the login in the browser the app fetches the tools right away – before, the list stayed empty until you
+  clicked "Fetch Tools", and the Data tab could not read any tables. As soon as a tool for listing the tables
+  is confirmed as Read, the Data tab reads the tables by itself.
+- **Data tab**: An error while reading the tables no longer disappears behind an endless "Reading tables…";
+  when switching servers, no spinner of the previous server is left behind.
+- **MCP login directly in the Data tab**: If the login of an MCP server is missing, **Log in…** now appears next to the message –
+  no more detour via the MCP tab. If only the saved login could not be read (saved passwords
+  locked, unlock prompt cancelled), the app now says so and offers **Try again** instead of wrongly
+  reporting "Not logged in".
+- **Login dialog for AI requests**: If your AI assistant calls a tool of an MCP server you are not
+  logged in to, MoleCP now asks – like when connecting a database tunnel. **Log in…** opens the
+  login page in the browser, then the request continues; **Not Now** declines.
+- **Query tab for MCP servers**: The selected database (e.g. `shop_dev`) now applies there too – before, the result was
+  "No database selected". If the server's query tool knows a database argument, it gets the selection; otherwise
+  MoleCP puts the database in front of the table names after FROM/JOIN (visible in the sent statement).
+- **Dialog windows** (login, approvals, unlock) were one title bar too short on macOS – the text was
+  cut off and scrolled. They now fit their content completely. The security key dialog
+  with a wrapped SHA256 fingerprint no longer shows a scroll bar either: after the resize the window checks whether
+  something is still missing and grows by exactly that.
+- **AI assistants get new remote tools right away**: After a login or review, MoleCP tells the assistant that
+  its tool list has changed – a running Claude session sees the tools after a few seconds. Before,
+  tools confirmed after the session started never arrived there.
+- **MCP → Data Catalog**: Remote MCP servers are now in the list too (badge **MCP**) – with their tables
+  and **Update Now**. *find_data* still does not search them: assistants use these servers through their own
+  tools. Servers behind a tunnel get a **Connect** button there; before, "Update Now" was just
+  greyed out without a tunnel.
+- **Connections tab**: Connections with an MCP module have the section **MCP login and tools** below the modules –
+  login, fetch tools, review tools and write access, as under MCP → Remote Servers. Both places link
+  to each other ("All MCP servers" / "Connection …").
+- **Test environment**: A second test MCP server is reachable without SSH (`http://mcp.molecp.localhost:42180/mcp`,
+  connection `dev-mcp-direct`). The containers no longer start automatically with Docker – `docker compose up -d` in
+  `testenv/` starts them when needed.
+
+### Build 2026-11-25 (not yet released)
+
+- **MCP servers in the Data tab**: The MCP server modules of your connections now also appear in the server list of the
+  Data tab (badge **MCP**). If the server has suitable tools, it works almost like a database: a tool for
+  listing the tables fills the sidebar, a tool for describing a table fills the **Structure**, and a
+  query tool delivers the **Data** pages (filter, sorting, paging, count) and the **Query** tab – still only
+  SELECT. What exactly works depends on the server.
+- **Tool browser**: New section **Tools** for MCP servers – every tool gets a form from its
+  description (text, number, yes/no, choice, JSON), the answer appears as a table (exportable), JSON or text.
+  Only tools you confirmed as **Read** run; the review and the login happen right there or as before
+  in the MCP tab and also apply to AI assistants. Writing tools never run in the Data tab.
+- **Test environment**: The test MCP server has two more tools (`customer_lookup`, `server_info`) and marks all
+  of them as read-only; the test data now has neutral names (`shop_dev`, `finance_dev`, `webstats`). Set it up again once:
+  `docker compose down -v && docker compose up -d --build` in `testenv/`.
+- Examples, test data, screenshots and the user guide no longer contain real company or server names.
+- **MCP tab → Data Catalog**: For servers with many tables, the table slid over the header rows (login choice
+  covered). Fixed, as well as for the rows below the glossary.
+- **WHERE filter**: On Linux the autocompletion was behind the table – it now always appears above it.
+- **Data tab after saving/importing connections**: The server list now updates right away (also when
+  ticking/unticking "Connect") – before, it stayed empty until a restart.
+- **Linux**: The menu bar window has a border and stands out from the background. Dialogs (e.g. "Unlock saved
+  passwords?") fit their height to the content instead of showing a lot of empty space; the unlock question shows
+  the MoleCP logo. Texts say "this computer" instead of "this Mac".
+- **Test environment**: `testenv/setup.sh` now sets everything up in one step – containers recreated with the current
+  passwords, databases refilled – and then checks every test login itself. The databases of the
+  key servers no longer need a database login; only `dev-password1` tests the login. Cause of the wrong
+  passwords: containers/databases came from an earlier setup with a different `.env`.
+
+- **Data tab: automatic reload after "Connect"** – data, structure and schema overview, which only showed an error
+  message because of the missing tunnel, reload by themselves after the login; "Reload" is no longer needed.
+  For servers with several databases, the tunnel status of the further databases was wrong before.
+- **Schema overview**: A click on a schema (MySQL database or PostgreSQL schema) in the sidebar shows
+  all tables with engine, estimated rows, data and index size, collation, auto increment, created/updated and
+  comment – sortable, searchable, a click opens the table. At the top are the default collation and all
+  collations in use; mixed collations are marked (joins may need `COLLATE` then). The arrow only expands and
+  collapses the schema.
+- **Database login in the database module**: Login, own local port, SFTP user and mount point are now directly in the
+  respective module under **Your settings** (only on this computer, not exported, applied immediately) – the tile
+  shows the chosen login. The connection's "Personal settings" now only contain Connect and the SSH identity.
+- **Collations in the Structure**: New column **Collation**; columns with a different collation than the table are
+  marked orange. Above it a line with engine, table collation, rows, size, auto increment and times.
+
+### Build 2026-11-24 (not yet released)
+
+- **"Servers" becomes "Connections"** – a connection says *how* you get there (SSH host, jump host or direct
+  address), its **modules** say *what* you do there: terminal, files, mount, database, port forward (optionally
+  with an "Open" address for web interfaces) and MCP server. Every module is a button in Connect and in the menu bar.
+  The list shows the modules as small icons, details on hover.
+- **New connection with a wizard**: choose the type (server, jump host, database, SFTP account, MCP server or
+  import), then name and login with **Test Login** and host key pinning, then modules, finally group, teams and
+  whether it is for the team or only for you. Afterwards it is edited in the usual form.
+- **Jump hosts show up in Connect**: with terminal and file browser – and with their own forwards if you like.
+- **Team and Personal**: Connections and single modules can be marked as "personal" (e.g. your own
+  forward on a team server). "Department" is now called **Group**, plus there are **team tags**.
+- **Sharing with export/import**: Select connections, then **Personal**, **Team** or **Complete** – the
+  file name is pre-filled (`connections_team_sales.yaml`). On import the app asks: **My file** (take it over
+  directly) or **Someone else's file – review**: per connection you see what is new and what changes, what to
+  watch out for (addresses that get opened, AI servers, jump hosts, missing host keys) and can adjust every block
+  before the import. Passwords are never in a file.
+- **Finer database settings**: Per database you choose whether it appears in the Data tab and whether AI assistants may use it
+  automatically, only on request or not at all.
+- **Favorites per module**: A favorite can contain a whole connection or only its tunnel or only its mount.
+- **Remote MCP servers** (MCP tab → **Remote Servers**): MoleCP passes the tools of a team MCP server on to your
+  AI assistant – also when the server is only reachable behind the jump host (tunnel on request) or
+  needs an OAuth login ("Log in…" opens the browser). Only tools you reviewed once are offered;
+  if the server changes a tool, it is blocked until it is reviewed again. Writing tools only if you allow it on this
+  Mac – and then MoleCP asks before every single call.
+- **Important when updating:** The app no longer reads a `servers.yaml` from disk. Import your team's
+  connections file once in the Connections tab (an old `servers.yaml` is converted on import). Your
+  personal settings (selection, favorites, logins) are kept.
+- **Every module connects on its own**: If a connection has several forwards (e.g. a BI server with `admin` and `postgres`),
+  each gets its own row with status, port, star and Connect/Disconnect – also in the menu bar with its own
+  switch. Every tunnel logs in on its own (with a security key: one touch per module). The Data tab and
+  AI assistants only connect the database they need.
+- **User guide**: `MoleCP-User-Guide.pdf` (English, with screenshots) explains import, Connect, menu bar,
+  connections and modules, sharing, the Data tab and MCP – included with every version.
+- **Ports neatly aligned**: In Connect the port fields of all modules (database, forward, MCP) are aligned in
+  one column, even if a row has no copy menu.
+- **Favorite star on the right row**: tunnel row, mount row or module row – whatever the row
+  connects.
+- **SFTP on another host** stays part of its server: the mount module optionally has its own host
+  ("another host" with port, jump host, user, login, host key). In Connect the mount appears under the server as usual.
+  Connections that only have files/mount (SFTP account) are a single row.
+- **New app icon**: The mole is bigger and stands on an almost white background – easier to recognize in the Dock and
+  the taskbar. The previous logo with lettering is under **Settings → General → Version** (hover over it with the
+  mouse to enlarge it).
+- **Linux: own tray icon** instead of the generic server symbol – the mole's head, with a green dot for active
+  connections and an orange dot when the security key should be touched.
+- **Several databases per server**: If a server has several MySQL/PostgreSQL forwards (e.g. MySQL and PostgreSQL
+  or two MySQL instances), each database appears on its own – in the Data tab as "server · postgres", for
+  AI assistants (MCP) as `server/postgres`. Each has its own database login and its own data catalog.
+  The first database of a server is still named like the server; existing logins and catalogs stay valid.
+- **Database login always configurable in the Servers tab**: Under **Personal settings** there is one row per database,
+  "MySQL login" / "PostgreSQL login" – even if access for AI assistants is off (the Data tab uses the
+  logins as well). After a change the table list is read again.
+- **New settings tab "Databases"**: all database logins with user, change password, delete and which
+  databases use them; plus the paths to `mysql`/`psql` (formerly under MCP).
+- **"Access denied" explains itself**: The Data tab, the table list and AI assistants now say which login was used
+  to connect (e.g. "SSH user without password (auth_socket)") and where you change it.
+- **Settings from every tab**: The gear is now at the top right of the window (Connect, Data, Servers, MCP),
+  shortcut **⌘,**.
+- **Linux: panel by left click on the tray icon**: As on the Mac, a left click now opens the panel with search,
+  favorites and switches instead of the plain menu; a click next to it or on the icon again closes it. The
+  right click still shows the previous menu. On Wayland the desktop decides where the panel appears.
+- **Linux (AppImage): ssh, terminal and database clients start without the AppImage's libraries**: Before,
+  errors like `/bin/fish: …libpcre2-8.so.0: no version information available` appeared instead of the actual
+  message, and connections via a jump host could fail.
+- **Data catalog after Connect**: A database password entered in the Servers tab applies right away to the running
+  session – the catalog is updated on the next Connect. If an update fails, the Data tab shows the
+  error instead of an endless "Reading tables…".
+- **Servers tab: "Connect all"** at the top of the list ticks all servers for the Connect tab and the menu bar (or
+  unticks them), with the display "n of m in Connect".
+- **Test environment**: `testenv/setup.sh` writes the key paths as `~/…`, so that `dev-servers.yaml` also works
+  on the Linux computer via the sync folder.
+- **Password dialog no longer comes three times after "Cancel"**: Before, ssh sent an empty
+  password after cancelling and asked again up to three times (each attempt is a failed login on the server). Now
+  "Cancel" in the password or one-time code dialog aborts the login right away ("Login cancelled").
+- **Test environment**: `dev-password1` now has three databases – MySQL and PostgreSQL with password login plus a
+  second MySQL instance that is only reachable over the socket with `auth_socket` (SSH user = database user,
+  no login needed). After the update: `testenv/setup.sh` and `docker compose up -d --build` in `testenv/`.
+
+### Build 2026-11-23 (not yet released)
+
+- **Several SSH identities** (Settings → SSH → Identities): Each identity has a name, an optional
+  user and either a key or a password. One of them is the **default** for all servers without their own
+  login in the `servers.yaml`. For single servers you choose a different one in the Servers tab under **Personal settings →
+  SSH identity** – that applies only to you. Next to each identity it says how many servers use it; hovering
+  or clicking shows the servers. Your previous values (User, IdentityFile) are the default identity.
+- **SSH user is optional**: Without a user the app writes no `User` line – ssh takes your local
+  user name (or your own `~/.ssh/config`).
+- **"Settings"** in the menu bar panel and the tray menu is now written without "…".
+- **Linux:**
+  - The app sometimes crashed at launch ("Cannot start a runtime from within a runtime"). Result: the tray menu
+    only showed "Open Window / Settings / Version / Quit" without servers, and "Reading tables…" in the Data tab hung forever.
+    Fixed.
+  - A left click on the tray icon now opens the menu (like the panel on macOS), no longer just the window.
+  - The unlock question for saved passwords appeared twice – now one question.
+  - Error messages of the MariaDB client no longer start with "WARNING: option --ssl-verify-server-cert is
+    disabled …" – the actual message (e.g. "Access denied …") is shown directly.
+  - New setup script `testenv/setup-linux.sh`: shows missing packages (OpenSSH, libfido2, sshfs, database clients,
+    Docker, …), installs them only after asking, sets up Docker and checks Secret Service, tray and YubiKey.
+  - `testenv/setup.sh --credentials` shows all test logins of the Docker test environment (SSH, database, MCP).
+
+### Build 2026-11-21 (not yet released)
+
+- **MoleCP is now also available for Linux** (`.deb`, AppImage) – with (almost) the same features as on the Mac.
+  Instead of the menu bar panel there is a tray menu; passwords, passphrases and PIN are kept in the Secret Service
+  (GNOME Keyring, KWallet, KeePassXC). What needs to be installed for it is shown in Settings → Requirements.
+- **New logo.**
+- **Logs are now in `~/.ssh/molecp/log/`** (`tunnel-<server>.log`, `session-…`, `mount-…`, `browse-…`, …).
+  Only the config, control sockets and terminal scripts stay in the folder `~/.ssh/molecp/`. Existing logs are moved
+  there once at launch.
+- **Settings easier to find**: The settings icon is now a gear (before, it looked like a sun). In the menu bar
+  panel, **MCP** is at the top next to Connect/Data/Servers; at the bottom stay **Settings**,
+  **Diagnostics** and **Quit**, each with an icon. "Open Window" is gone – the buttons at the top open the window.
+- macOS now also shows the app in system displays (e.g. Control Center "… is using") as **MoleCP** instead of
+  "Molecp".
+
+**Transfer files without FUSE: a file browser for every server, uploading by drag & drop from the Finder, copying
+between two servers. New tab "Data" for viewing and filtering tables like in HeidiSQL. Plus tabs like in the settings.**
+
+- **New tab "Data" (⌘2) – view databases like in HeidiSQL**: For servers with a MySQL or PostgreSQL forward.
+  On the left the server and all databases/tables (search also by column names), on the right:
+  - **Data**: the first 100 rows of the table (limit adjustable, remembered), page forward/back, "⇤" jumps
+    to the first page. **Sorting**: a click on a column header sorts ascending, another click descending, a third
+    click removes the sorting. Button **"Sorting (n)"** (like in HeidiSQL): choose columns, ascending/descending,
+    remove, "Add Column", "Reset Sorting". Button **"Columns (visible/all)"**: tick/untick columns, search,
+    "Show All" / "Hide All"; one row per column, long ENUM/SET types shortened as `enum(7)` (tooltip: all values). **⇧-click** adds more columns (a number in the column header shows the
+    order); right click on the header: ascending/descending, "Then by …", "Clear Sort". At the bottom it says
+    "Sorted: …" with ✕. The button ↺ resets filter, sorting and page. **"Open in Query"** takes the
+    displayed data as a query into a new Query tab: visible columns, filter, sorting, limit and page,
+    the database is already selected. Right click on selected rows → "Open n Rows in Query" (via the
+    primary key). Filter like in HeidiSQL as a WHERE condition, e.g. `id IN (10, 20, 33, 45)` or
+    `created_at > '2026-11-01'` (subqueries too). Right click on a value: "Filter: column = value" (with several
+    selected rows `IN (…)`), copy value/rows; ⌘C copies the selected rows. "Count" counts all matches,
+    at the bottom is the executed SQL for copying.
+  - **Structure**: columns with type, null, default, extra, comment and key (PRI/UNI/MUL), all keys/indexes
+    (multi-column ones too) and foreign keys.
+  - **Query**: your own SELECT queries, e.g. with JOIN and GROUP BY. Several query tabs that you can rename
+    (double click or right click: rename, duplicate, close). They are saved per server and are back the
+    next time. You separate several queries in one tab with `;`. ⌘↩ runs the query under the cursor,
+    or the selection. Database selectable, limit as in Data. **Only SELECT** is allowed (also `WITH … SELECT`):
+    the app rejects everything else beforehand, e.g. `UPDATE`, `SHOW`, `SELECT … INTO` or a second statement.
+    "New Query" above a table opens `SELECT * FROM` that table in a new tab.
+    **Variables (MySQL)**: `SET @PRODUCT = 'ABC';` above the query – the app inserts the values into the
+    query before sending it (also `COLLATE …`, several variables in one SET, variables in later SETs). Only the
+    one finished query is sent, and only then comes the SELECT-only check – nothing is replaced after it. At the bottom it says
+    "n variables" (tooltip: the values) and the sent SQL. The app rejects a variable that is not set instead of
+    silently using NULL. `WITH …` queries (also `WITH RECURSIVE`) work.
+  - **Colors**: values in the grid colored by data type (numbers, text, date, JSON, enum, binary, boolean; NULL grey).
+    For tables the column type applies; for your own queries it is estimated from the values. The query editor, the
+    executed SQL at the bottom and the Structure view (types, defaults, keys) are colored too.
+  - **Autocompletion** in the query editor and in the WHERE filter: while you type, the app suggests tables and
+    columns from the data catalog:
+    - after `FROM`/`JOIN` tables first, otherwise first the columns of the query's tables; in the filter those of the
+      displayed table
+    - after `alias.` or `table.` their columns, after `database.` its tables
+    - Usage: ↑/↓ select, Return or Tab insert, Esc closes the list; Esc without a list shows all suggestions
+    For this the filter is a colored SQL field. Return applies it; pasted line breaks become spaces.
+  - **PostgreSQL: values with line breaks** (e.g. XML in tables of a reporting server) stay in their row – before,
+    such a record fell apart into many rows full of NULL. NULL and the text 'NULL' can now be told apart
+    in PostgreSQL.
+  - **Server picker with status and database kind**: In front of each server a dot shows the tunnel (green = connected,
+    orange = connecting, red = failed, grey ring = not connected), followed by an abbreviation of the database:
+    "MY" = MySQL, "PG" = PostgreSQL, "SQL" = not recognized. The kind comes from the forward in the servers.yaml (name
+    or socket/port) – the same information the app uses to choose the matching client.
+  - **Several Data windows**: The window icon next to the server picker (or right click on a table →
+    "Open in New Window") opens another Data window. Each window has its own server, its own table, its own
+    filter and its own results, also several windows for the same server or the same table, to compare data
+    side by side. The window title shows server and table. Query tabs and hidden columns
+    are the same in all windows of a server.
+  - **Index icons in the column headers** (Data), colors like in HeidiSQL: gold = primary key, red = unique,
+    green = index (paler: only a later column of a multi-column index), blue = FULLTEXT, purple = SPATIAL,
+    chain link = foreign key. The same colors in the Structure view. The tooltip names
+    the index name and position ("Index idx_shop_created (column 2 of 2)").
+  - **Search columns in Structure**: a search field above the column list (name, type or comment). Keys and
+    foreign keys are narrowed down to the columns found.
+  - **Highlight index columns in Structure**: Hovering over a key/index or foreign key highlights its columns
+    at the top of the table; a small number shows the order in the index. A click pins the highlight (and
+    scrolls to the first column), a second click removes it.
+  - **Help for SQL functions**: When the cursor is in a function call like `MAX(…)`, `DATE_FORMAT(…)` or
+    `COALESCE(…)`, a line below the editor or filter shows the signature (current parameter highlighted), a
+    short description and an example. About 100 common MySQL and PostgreSQL functions are included (aggregates,
+    text, numbers, date, JSON, window functions), each for the matching database. The autocompletion
+    suggests them with their signature.
+  - **Filter history**: A click on "🕘 WHERE" to the left of the filter shows the last 10 filters of this table that ran
+    without errors – choosing one applies it again; "Clear History" empties the list.
+  - **Bug fixed**: After a quick filter (e.g. on a BLOB/UUID column) the filter row could look
+    empty – the text had slid up out of view in the single-line field.
+  - **Copy a single cell**: A click selects the cell (white border), **⌘C copies only this value**; ← / →
+    move to another cell in the row. With several selected rows ⌘C copies the rows.
+  - **Binary columns readable**: `binary(16)` (e.g. `sso_uuid_user_id`) appears as a UUID
+    (`d9eadf25-6e1f-450a-90dc-d04d4f5da14b`), other BLOB/BINARY values as `0x…` – before, garbled characters. For this the app reads
+    them with `HEX(…)`. Quick filter, sorting and SQL export work with it (`= 0xd9ea…`). In your own
+    queries: `HEX(column)` or `BIN_TO_UUID(column)`.
+  - **Value in its own window**: A double click on a value (or right click → "Show Value…") opens it in a
+    window with the whole text, character/byte/line count, line wrap on/off and "Copy":
+    - **JSON** is formatted and shown in color; the order of keys and the contents stay unchanged.
+    - **XML** is formatted too.
+    - **Hex** shows the bytes; for binary columns that is the first view.
+    "Original" shows the unchanged value at any time.
+  - **F9** applies the filter (Data) or runs the query (Query), like in HeidiSQL. On Mac keyboards possibly
+    with fn.
+  - **Export**: "Export…" at the bottom of Data and Query, or right click → "Export n Rows…" for selected rows.
+    - **Formats**: CSV/TSV (separator, header row, everything in quotes, NULL as empty/`NULL`/`\N`, UTF-8 BOM,
+      Windows line endings, "Excel preset" for German Excel), JSON (numbers and JSON columns keep their type),
+      SQL INSERT (table name, rows per INSERT), Markdown table.
+    - **Rows**: selected, displayed or all – "all" reads the table with filter and sorting, or the query,
+      once more without a limit (up to 1 million rows).
+    - **Columns**: only the visible ones or all.
+    - Preview; save as a file or to the clipboard. The settings are remembered.
+  - **Hide columns**: Right click on a column header (tick/untick columns, "Show All Columns") or on a
+    value ("Hide Column"). Remembered per table or query tab; "Show All" at the bottom.
+  - **Table list always up to date**: It is read again on **every** tunnel connect, even without MCP. Before,
+    at most once a day, so deleted tables were still in the list. If you click a table that no longer
+    exists, the app reads the list again as well.
+  - **Tunnel not connected? The app asks**: If you click a table, open Structure or run a
+    query while the tunnel is not connected, the app asks "Connect to …?". With "Connect" you log in
+    as usual; table, structure or query are loaded automatically afterwards.
+  - **Server picker always opens downwards**: Before, for a server further down the list slid upwards
+    and the first entries were cut off.
+  Read-only (like the MCP access): every query runs in a read-only transaction; write commands or a
+  second statement in the filter are rejected. The tunnel must be connected ("Connect" button in the tab or the question above). Needs the
+  MySQL or PostgreSQL client (Settings → Requirements).
+
+- **File browser for every server – transfer files, also without FUSE**: The arrow icon in the server row
+  (Connect tab, menu bar, or right click → "Browse Files…") opens the server's files in a window of its own
+  – over the normal SSH login, in the home folder. Works for **every** server.
+  **SFTP servers** have a second arrow icon in their SFTP row: it opens the SFTP endpoint from the servers.yaml
+  (own host/user, starts in the configured folder) – both ways also work at the same time, each in its own
+  window ("server" or "server – SFTP"). The icon is green while its browser is connected.
+  Dragging files and folders in from the Finder uploads them, "Download…" (or a double click on a file → Downloads)
+  downloads. Also: type a path (also `~`), new folder, rename,
+  delete (with confirmation and the number of files), show/hide hidden files. Transfers show progress
+  and speed and can be cancelled; if a file already exists, the app asks (Replace / Skip /
+  Replace All). Needs no macFUSE/FUSE-T – only the Homebrew OpenSSH.
+- **Copy between two servers**: Open two browser windows and drag files
+  or folders from one into the other – dropped on a folder, they land in that folder. Or via
+  right click → "Copy to" → target server. For this the app briefly downloads into a temporary folder on your Mac
+  and uploads right away again (progress in two steps, cancellable); afterwards the temporary folder is deleted.
+- **Login only as long as needed**: The file browser's SSH connection ends as soon as you close its window.
+  It only stays open if a terminal (or a mount) uses it. The terminal icon is now only green when
+  a terminal is really running – a login only for the file browser or a mount no longer looks like a
+  terminal.
+- **Tabs like in the settings**: Connect, Data, Servers and MCP are now icons at the top of the
+  window bar. Shortcuts: Connect ⌘1, Data **⌘2**, Servers **⌘3** (formerly ⌘2), MCP **⌘4** (formerly ⌘3).
+- **Data tab with its own icon** (stacked layers) – stands out from "Servers".
+- **Faster, clearer tooltips** throughout the app: they appear after a good third of a second instead of after
+  1–2 seconds and disappear on click. Colored in the Data tab: values show JSON formatted (XML as well), column headers
+  the type, ENUM values, keys in their colors and the sorting help, the Columns list the full type. In Structure
+  the column name shows everything about the column (type with ENUM values, null, default, extra, comment, keys); ENUM types and
+  truncated texts (also after making a column narrower) get a tooltip. Short values that are fully
+  visible get none.
+- **Menu bar → window with one click**: At the top of the menu bar panel, "Connect", "Data" and "Servers" open the
+  main window directly on that tab. "Close terminals" now only closes real terminals.
+- **MCP (Claude, Cursor) now only uses your Connect servers**: `list_servers` and the data search only show servers
+  you ticked for "Connect" in the Servers tab (plus currently connected ones). Before, Claude could suggest a server
+  and want to connect it that you had not selected at all – e.g. because it had been connected once before.
+  If you name another server explicitly, that still works: Claude gets the note that it is not selected for
+  Connect and you may have no access, and the approval dialog says the same.
+- **Security, read-only check (Data tab, MCP)**: A quote or semicolon directly followed by a
+  combining character (e.g. U+0301) could hide a second statement from the check. The database still
+  rejected such write attempts (read-only transaction), but the second layer of protection did not work.
+  Fixed.
+- **FUSE-T installation with current Homebrew**: Since Homebrew 6 the command from Settings →
+  Requirements aborted with "Refusing to load cask … from untrusted tap". The copied command now first trusts the
+  two FUSE-T packages (`brew trust`, only these two, not the whole tap) and then installs them.
+- **MCP**: Claude reported large query results (over 64 KB) as "app is not running" – now they arrive in full.
+
+### Build 2026-11-17
+
+**More security: saved passwords now only go to ssh that the app started itself. Plus warnings about
+outdated host keys and an unmount that no longer hangs.**
+
+- **Saved passwords, passphrases and the PIN** are now only handed out by the app to ssh connections it started
+  itself (tunnel, terminal, mount, upload, Test Login). Before, any program on your Mac could ask for them
+  and got saved values without a prompt. If an ssh connection asks that does not come from this app session
+  (e.g. a mount from before a restart of the app), a dialog appears – saved values are then not
+  used. In addition, the app is now signed with "Hardened Runtime": other programs can no longer hook into
+  the app to get at the keychain item that way.
+- **One-time codes (OTP / 2FA)**: If a server asks for a verification code ("Verification code", "OTP", "Token"
+  …), the app shows a field of its own, "One-time code" – without "Remember in Keychain"; nothing is saved or
+  sent automatically. YubiKey PIN, passphrase and server password work as before.
+- **Warning about a different host key in `known_hosts`**: If a host key is pinned for a server, but
+  `~/.ssh/known_hosts` contains a different one (e.g. confirmed earlier without a check), ssh trusts the old key
+  without asking – the check does not apply then. The app now shows this in the Connect tab and the Servers tab; with
+  "Remove from known_hosts" the next connection asks again and the pinned key decides.
+- **Unmount no longer hangs**: If a mount's connection was dead, "Unmount" stayed at
+  "Unmounting…" forever. Now the app ends sshfs after 10 seconds and removes the mount by force. If only a file
+  on the mount is still open ("Resource busy"), a message appears as before – then nothing is forced.
+
+### Build 2026-11-12
+
+**Bug fix: the app could quit without a message; afterwards local ports stayed in use.**
+
+- The app sometimes quit abruptly (without a crash report) when it wanted to answer a program that
+  was no longer running – e.g. a cancelled AI query (MCP) or a finished login prompt of ssh.
+  That no longer happens.
+- **Leftover tunnels are closed at launch:** If the app did not quit normally (crash,
+  "Force Quit"), its tunnels kept running and held the local ports (e.g. 48201 for the admin interface of a BI server) –
+  a new connection attempt reported "Local port … is already in use". On the next launch the app now ends these
+  tunnels itself; then simply connect again. The server's log says
+  "tunnel left over from an app run that did not quit normally".
+
+### Build 2026-11-11
+
+**Import is saved right away, bug fixes around MCP: passwords of database logins and the approval dialog.**
+
+- **Importing a new servers.yaml without an extra "Save":** After "Merge" or "Replace" the result is saved
+  directly – the servers can be selected for Connect right away. Only if entries have problems (duplicate
+  names, unknown jump host) does it stay unsaved, with a note. Your own unsaved changes are saved
+  along with it (the import dialog says so then).
+- Error messages in the Servers tab (e.g. "Import failed", "Could not save servers") are now shown – before,
+  they only appeared when the Connect tab was open.
+
+- **MCP queries with a database login:** If the saved passwords were locked (lock after 5 minutes) and
+  Touch ID / the Mac password was cancelled, the app wrongly reported "no password saved" – with the
+  old location (MCP → Data Catalog). Now it says that the values are locked or that keychain access was
+  denied. The hint about the login points to the new location: **Servers → Server → Personal settings → Database login**.
+- A database login without a password ("empty = no password") now also works for queries.
+- If access to the keychain was denied once, the app asks again the next time, instead of treating all saved
+  values as "not present" until a restart – and then no longer overwrites the item
+  with a single new value. (This bug could delete saved values, e.g. the password of a
+  database login – if "Database login – …" is missing under Settings → Keychain, enter the password once
+  again.)
+- **Approval dialog for MCP connections** ("Allow database connection?") now also appears over full-screen apps
+  (e.g. Claude or Terminal in full screen) – before, it waited invisibly on the desktop. Escape no longer
+  declines (in Claude Code, Escape cancels – the dialog was declined that way before you saw it); only clicking does.
+  If a server was declined within the last minute, the answer to the AI now says explicitly that this is why
+  no dialog came.
+
+### Build 2026-11-06
+
+**The Servers tab is now the central place for your servers – the SSH export is optional.**
+
+- **Own selection for the Connect tab:** In the Servers tab every server (and every department) has a checkbox
+  "Connect". It determines which servers appear in the Connect tab and in the menu bar. After the update
+  the same selection is set as before in the "SSH Config" tab – so nothing changes until you change it.
+- **SSH export is a sub-item of Servers** ("Servers | SSH Export"): It is only needed if you want to use `ssh <name>`
+  in your own terminal, in the IDE or in a database tool – the app itself does not need it. It has
+  its own selection; "Use Connect Servers" takes over the Connect selection with one click.
+- **Personal settings per server** are at the top of the server form: "Show in Connect" and – with
+  MCP enabled – the **database login** (formerly under MCP → Data Catalog). They apply only to you on this
+  Mac, are applied immediately (without Save) and never end up in the `servers.yaml` or the export. The Data Catalog
+  now only shows the login, with "Change in Servers Tab…".
+- Shortcuts: Connect ⌘1, Servers ⌘2, MCP ⌘3.
+- The Servers tab keeps the selected server when switching tabs; renamed servers keep their database login.
+
+### Build 2026-11-05
+
+**Mount external SFTP servers – also with a password, an own user or an own key – plus Test Login, upload and
+pinned host keys.**
+
+- **Own user and key per server** (Servers tab → "Login"): Left empty, everything stays as before (user and
+  IdentityFile from the settings). Also applies to jump hosts.
+- **Login with a password** ("Login with: password"): The app asks for the password on the first connect and can save it in
+  the Keychain – like the passphrase. A saved password is sent automatically at most once per
+  login; if the server rejects it, it is removed from the Keychain and asked for again (so that external
+  servers do not lock the account because of repeated failed attempts). Passphrases of other keys are also saved per key
+  in the Keychain.
+- **More flexible SFTP settings**: SFTP host empty = the server itself (same host, port and jump host) – ideal
+  for pure SFTP servers. An own SFTP host can now also run via a jump host. The SFTP access takes user, key and
+  login type from the server or gets its own.
+- Servers with a password or a normal key **no longer wait for the YubiKey** and stay connected when you
+  pull it.
+- **Pin the host key** (Servers tab → "Host key", in `servers.yaml` `hostkey:`): fingerprint (`SHA256:…`) or
+  public key of the server. If the key matches, the question "Unknown host key – Accept?" is skipped; if it does not match,
+  the app refuses the connection with a clear warning. Protects against blindly confirmed wrong servers.
+- **"Test Login"** in the Servers tab: logs in once with the values in the form (unsaved ones too) – via ssh
+  and, if present, via SFTP into the remote path – and shows what works and what does not. You take over the
+  host key seen along the way with "Pin".
+- **Upload without mounting**: Drag files or folders onto the SFTP row in the Connect tab or use the upload button
+  next to it; in the menu bar panel via right click on the server → "Upload Files…". Lands in the remote path.
+- **Clear what you press the YubiKey for**: Behind a jump host a login needs two touches. The
+  touch window and the PIN dialog now say what for: "1/2 Jump host JumpProxy – then db1",
+  then "2/2 db1". While a touch is due, the menu bar shows a hand instead of the normal
+  icon, and the window and the menu bar panel show a notice "Touch your security key" at the top. The connection's
+  status also names the step (e.g. "1/2 Jump host …: Key accepted"). If the jump host is already connected,
+  step 1 is skipped.
+- **New settings tab "Keychain"**: everything the app remembers in one place – automatic filling,
+  lock after x minutes (with countdown), what is unlocked right now, the saved entries (passwords,
+  passphrases, PIN – only the names, never the values) with the servers they belong to, and the pinned
+  host keys. Single entries can be deleted, e.g. after a password change.
+- **PostgreSQL for AI assistants (MCP)**: Besides MySQL, Claude can now also read PostgreSQL databases (e.g.
+  the database of a reporting server), including the data catalog. Needs `brew install libpq` (Settings → Requirements).
+- **Database login per server** (MCP tab → Data Catalog → server → "… login"): The default stays your SSH user
+  without a password (auth_socket). With "New Login…" you create user, password (Keychain) and default database –
+  and choose the same login via the dropdown for other servers too. Applies only on your Mac. The queries now run
+  in the app itself; the password never leaves it.
+- **Copy connection details**: Next to every database port in the Connect tab (and via right click in the
+  menu bar panel) you copy the `mysql`/`psql` command or the JDBC URL for DBeaver, DataGrip, TablePlus –
+  without a password.
+- **Search field in the menu bar panel**: Type server names; Enter connects (or disconnects) the first match.
+- **Notification for a dropped tunnel**: If a connected tunnel drops, macOS reports it – a click connects
+  again. Logins without a YubiKey (password, normal key) reconnect by themselves; with a YubiKey every reconnect needs
+  a touch and therefore only starts on your click. Can be turned off under Settings → SSH → "Dropped tunnel".
+- **Fewer YubiKey touches for mounts**: An SFTP mount uses the same logged-in connection as the
+  Terminal button. Terminal and mount of the same server now need only one login, and sshfs reconnects
+  over the existing connection without asking for PIN and touch again.
+- **Tunnel logs are kept**: They are also written to a file – after a restart of the app the
+  last attempt can still be seen via the magnifier.
+- **"Copy Diagnostics"** (Settings → General, "Diagnostics" in the menu bar panel): copies versions, setup
+  (FUSE-T/macFUSE, ssh agents, YubiKey), settings, connection status and the latest logs as text for a chat or ticket –
+  with host and user names, never with passwords or PINs.
+- Settings: If a tool is missing (sshfs, mysql, psql), the note and "Copy Install Command" are now in a
+  row of their own below the field instead of narrowly wrapped next to it. Error messages of PostgreSQL no longer start
+  with the warning `password file "/dev/null" is not a plain file`.
+- **Security:** A crafted `servers.yaml` can no longer run commands on your Mac. Values with
+  line breaks could have written their own lines into the SSH config (e.g. `ProxyCommand`). Names with
+  shell characters used to end up unquoted in the terminal script. Such files are now rejected with a message;
+  server names may only contain letters, digits, `.`, `_` and `-` (not `-` at the start).
+  Files with a line break in their name are not uploaded.
+- **Security (MCP):** The read-only check for SQL could be bypassed in PostgreSQL with a backslash before a
+  quote (`E'\''`). Such queries are now rejected; Claude doubles the
+  quote instead (`'it''s'`).
+- **Remaining PIN attempts of the YubiKey** (Settings → SSH → Security key): e.g. "8 of 8", with a warning if
+  failed attempts happened since the last correct PIN.
+
+**Claude now finds the right server by itself** – you no longer have to name it in the question.
+
+- **Pull the YubiKey = disconnect everything** (Settings → SSH → Security key, on by default): If you pull the security
+  key, the app ends all connections – tunnels, SFTP mounts, terminal sessions including the shared
+  ssh connections behind them (ControlMaster, also those of the jump hosts) – and locks passphrase/PIN again, so that the
+  next login needs Touch ID / the Mac password again. Logins that are running or waiting for the key
+  are cancelled. Both can be turned off separately; locking requires "Lock passphrase/PIN after … min".
+  Only applies if the IdentityFile is a security key (`id_ed25519_sk`).
+
+- **New tab "MCP" (⌘4, "MCP…" in the menu bar panel)** – only visible if access for AI assistants is allowed under
+  Settings → MCP. It shows what Claude & co. know about your databases, in two parts:
+  - **Data Catalog (automatic, per person)**: As soon as a tunnel is up, the app remembers which databases,
+    tables and columns exist on the server – only names, types, comments and estimated row counts, no
+    contents, with your MySQL access, at most once a day. In the tab you see per server what was collected
+    (filter tables, view columns), can read it again while the tunnel is connected ("Update Now") or delete it.
+    With the new tool `find_data` Claude looks here for where the data is, without opening tunnels. If
+    tables move to another server, the catalog notices on the next connect. Servers without MySQL access are not
+    suggested by Claude. If MCP is switched off, nothing is collected.
+  - **Glossary**: Business terms for Claude – what a term means, what others call it and (optionally) which
+    table is the right one. You choose tables by searching your data catalog instead of typing them; the app finds the
+    servers for them by itself. Column notes and an example query are optional and collapsed. From the Data
+    Catalog you create a term for a table directly with "Add to Glossary…". Schema lists per product are
+    no longer needed: if Claude finds a term (e.g. "Premium"), it automatically also searches for the
+    abbreviation (`plus`). The glossary is a `glossary.yaml`; via "Change… → Use Existing File…" it can live in a
+    shared folder or Git repo – the app takes over changes from others automatically. A first version
+    (product abbreviations, schema names) is included.
+- **Instructions for AI assistants** in the glossary: Each term has the field "Instructions for AI assistants" – Claude
+  follows it like a prompt as soon as the term comes up (e.g. "only count rows with action = conversion"). With
+  "Apply to every question" it becomes a **team rule** that comes along with every answer of the MCP server, e.g.
+  "Always use LIMIT 100 when querying data". Terms with instructions are marked with ✨ in the list.
+- **Servers only when explicitly asked for**: In the Servers tab there is "AI assistants (MCP): only when asked for this
+  server". Claude does not search such servers on its own, only when you name them. Meant for
+  servers with confidential data.
+- New tool `describe_table`: shows Claude the columns of a table from the catalog, also without a tunnel.
+- Settings: The labels on the left are now level with the first line instead of centered next to multi-line
+  entries.
+
+## Alpha
+
+### Build 2026-11-03
+
+Biggest change: **AI assistants (Claude Code, Claude Desktop, Cursor) can query databases through the app** – read-only and
+only after your approval. Also new settings with tabs and an overview of what needs to be installed.
+
+- **Claude Code / Cursor can query databases (MCP, read-only)**: The app comes with a built-in MCP server.
+  With it, Claude Code or Cursor can list the servers with a MySQL tunnel and run read-only queries (SELECT, SHOW, DESCRIBE,
+  EXPLAIN – always in a read-only transaction). If the tunnel is not up, the app asks with a dialog whether Claude may
+  open it ("Connect" / "Don't Allow"), then PIN and touch as usual. Without your approval Claude never opens
+  a connection. Set up and switch off under **Settings → MCP** (the command to copy is
+  there). Needs the MySQL client: `brew install mysql-client`.
+- **Settings tidied up**: Instead of a long list there are now the tabs General, SSH, SFTP, MCP and
+  Requirements.
+- **New tab "Requirements"**: shows what needs to be installed for which feature (Homebrew, OpenSSH, sshfs +
+  FUSE-T, MySQL client, Claude Code, MCP entry) – with a check mark or warning and a button that copies the matching
+  install command for pasting into the terminal. If something is missing for a feature in use, the tab shows a
+  warning icon. The warnings under SFTP and MCP now have the copy button too.
+- **MCP for Cursor too**: Under Settings → MCP or Requirements, "Add to Cursor" sets up the MCP server in Cursor with one
+  click (Cursor asks for confirmation).
+- **MCP in the Claude chat too (Claude Desktop)**: "Add to Claude Desktop" adds the MCP server to the configuration of the
+  Claude app (existing entries stay, a backup copy is made first). If Claude is running, the app waits
+  until Claude has quit (⌘Q) and only then adds it – otherwise Claude would overwrite the file again while
+  running. Then open Claude again – the database tools are then available in the normal chat too.
+- After `brew install openssh` the app no longer needs to be restarted.
+- **No more reconnecting without a plugged-in YubiKey**: If no security key is plugged in (e.g. pulled together with the
+  dock that the LAN is also attached to), tunnels, SFTP mounts and terminal logins wait with "Waiting for
+  security key – plug it in" instead of failing right away. As soon as the key is back in, they connect by themselves
+  (one after another). Cancel with the switch or "Cancel". Only applies if a security key
+  (`id_ed25519_sk`) is set in the settings.
+- **No more endless spinner without VPN**: If a server is not reachable (e.g. VPN not connected yet), the
+  connection setup (terminal, tunnel, SFTP) aborts after 10 s with "server not reachable. Are you connected to the
+  VPN?" instead of waiting for over a minute. Then simply click again.
+- If the app detects a network change while connecting, it restarts the terminal login; the terminal
+  opens as soon as the login is done.
+- **Open terminal connections in the menu bar panel under "Active"** (green dot, green terminal icon);
+  the menu bar icon is then "connected" as well. While the login is running, a spinner turns there.
+
+### Build 2026-10-20
+
+- **App no longer freezes on LAN ↔ WLAN with mounted SFTP servers** (follow-up fix): Despite the fix of 10/19 the mount check
+  still touched the mount folder indirectly (while building the path) and hung
+  there until the connection was back – including the PIN prompt that sshfs needs to reconnect.
+  The check now only works with the path as text and runs in the background; the app stays usable.
+- **SFTP mounts are reconnected in a controlled way after a network change**: Instead of sshfs noticing only after up to
+  ~45 s by itself that the connection is dead and then unexpectedly asking for the PIN (sometimes several times), the
+  app ends the old mounts right away and mounts them again **one after another** – PIN from the keychain, touch the key
+  once per mount. Setting: Settings → Network ("Reconnect tunnels and SFTP mounts …").
+  Finder windows on the mounts close in the process.
+- Prompts of connections that no longer exist now disappear by themselves instead of staying open.
+
+### Build 2026-10-19
+
+- **App no longer hangs on LAN ↔ WLAN with mounted SFTP servers**: The app checked the mount state in a way
+  that made it get stuck on a mount with a dead connection – so sshfs could not reconnect either (it
+  needed the PIN from the hanging app); only a restart helped. Now only the mount table is read.
+- If the app is not running (quit) while mounted SFTP servers reconnect, **one prompt after the
+  other** comes instead of many windows at the same time, and **without keychain password prompts**. When the app is
+  started, it takes over the waiting prompts (saved PIN, one keychain access).
+
+### Build 2026-10-16
+
+- **Version number** at the bottom of the menu bar panel; the clickable entries ("Open Window", "Settings…", "Quit")
+  are highlighted in color. "Open Window" and "Settings…" close the panel.
+- The settings have a **"Close"** button at the bottom with the note that changes are saved automatically
+  (the red close button still works the same way).
+
+- After a connection drop, a **correct PIN is no longer wrongly deleted**: An error of the
+  security key (touch timeout, key still busy, blocked until re-plugged) no longer counts as a wrong PIN.
+  If the key rejects a PIN that already worked before, it stays in the keychain; the app asks again and
+  recommends re-plugging the key.
+- If the shared connection to the jump host is broken (e.g. jump host restarted), it is ended after a
+  failed tunnel – the next attempt connects fresh.
+
+### Build 2026-10-15
+
+- The tab "Generate" is now called **"SSH Config"** (⌘2).
+- The **first import** of a `servers.yaml` is saved automatically – the other tabs are filled right away.
+- A **cancelled PIN/passphrase dialog** is shown as "Login cancelled" instead of as a wrong PIN; the
+  saved PIN is kept.
+- **Autostart** (Settings → Start → "Open at login", default: on): the app starts when you log in.
+- When the window is closed, the app only runs in the menu bar – **without a Dock icon**; it appears again
+  as soon as a window is opened.
+- With the menu bar icon **the app starts without a window** (also at autostart). Open the window via "Open Window" in the panel
+  or by starting the app again; at the first start (no servers yet) it opens automatically.
+  Configurable under Settings → Start → "Show window at launch".
+- **Menu bar icon** – now active by default (Settings → Menu bar) – with a compact panel: connect/disconnect favorites
+  with one click on a switch ("n/m"), active servers always visible, other servers expandable by department (switch for
+  the tunnel, buttons for terminal and mount) – also with the window closed (the app keeps running then).
+  While connections are being set up, the icon shows the progress (e.g. "3/7"). Active servers show their
+  local ports (right-aligned, also before connecting); departments expand on hover (a click pins them)
+  and show "connected/total". SFTP servers are mounted via their switch; instead of the port the
+  mount folder is shown (a click opens it in the Finder).
+- "Settings…" in the menu bar now brings the settings window to the front.
+- The window **"Touch your security key"** has a **Cancel** button (also Esc): it cancels the login, the key
+  stops waiting – even if something hangs.
+
+### Build 2026-10-13
+
+The app is now called **MoleCP** and has turned from a config generator into a connection tool.
+
+#### Connecting
+- **Connect tab:** start/stop port forwards (tunnels) per server, status, progress and log per server.
+- **Several port forwards per server** (e.g. admin interface + PostgreSQL for a BI server), local port changeable per forward.
+- **Terminal button:** The app logs in and opens the terminal already logged in; further terminals open
+  right away. Terminal app selectable (Terminal, iTerm, …).
+- **Favorite groups:** own groups with "n/m connected" and "Connect all" (incl. SFTP mounts).
+- **SFTP mounts** via sshfs (macFUSE or FUSE-T), mount folder `~/mnt`, user/mount point changeable per server.
+- **Network change LAN ↔ WLAN** is detected, tunnels reconnect automatically.
+
+#### Login & security
+- Hardware keys (YubiKey) are supported – requires `brew install openssh`.
+- Passphrase and PIN can be saved in the keychain and used automatically (default: on).
+  A saved PIN is tried automatically at most **once**; if it is wrong, it is removed and asked for.
+- Lock after 5 minutes (configurable): then Touch ID / the Mac password is needed; remaining time at the top right.
+- Dialogs always appear one at a time; the key is never addressed in parallel.
+- Other SSH agents (e.g. 1Password) no longer disturb the app.
+
+#### Managing servers
+- **Servers tab:** create, edit, delete servers and jump hosts; manage departments; import/export.
+- The app **no longer contains a server list**: at the first start, import the `servers.yaml` that was sent along.
+- Corrected host names in the `servers.yaml`.
+
+#### Other
+- Logs are capped automatically (max. 1 MB per file, cleanup after 7 days).
+- Search shows matches reliably; empty states with hints.
+
+### Build 2026-10-07
+
+- First version: select servers from `servers.yaml` and
+  generate `~/.ssh/conf.d/generated-servers.conf`, Include in `~/.ssh/config`.
+- User from `user.yaml`, forward port per server, `AddKeysToAgent` global, `IdentityFile` + `IdentitiesOnly`.

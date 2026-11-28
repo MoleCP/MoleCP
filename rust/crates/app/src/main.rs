@@ -1,0 +1,151 @@
+//! MoleCP – app shell. Starts without a window (menu bar / tray mode, ADR 0012/0013), the panel opens
+//! from the tray icon (macOS) or a native tray menu (Linux, `StatusNotifierItem` – ADR 0028).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod auth_setup;
+mod commands;
+mod core;
+mod dialogs;
+mod focus;
+mod tray;
+
+use tauri::Manager as _;
+
+use crate::commands::Handler;
+
+/// Command modules (each owns its names + generated handler); the invoke handler dispatches by name.
+fn handlers() -> Vec<(&'static [&'static str], Handler)> {
+    vec![
+        (commands::COMMANDS, commands::handler()),
+        (commands::connect::COMMANDS, commands::connect::handler()),
+        (commands::servers::COMMANDS, commands::servers::handler()),
+        (commands::data::COMMANDS, commands::data::handler()),
+    ]
+}
+
+/// Menu bar mode: the Dock icon only while a titled window (main, settings, browser, Data window) is visible
+/// Panel and dialogs don't count.
+fn hide_dock_icon_if_no_window(app: &tauri::AppHandle) {
+    let titled_visible = app
+        .webview_windows()
+        .iter()
+        .any(|(label, w)| label != "panel" && !label.starts_with("dialog-") && w.is_visible().unwrap_or(false));
+    #[cfg(target_os = "macos")]
+    if !titled_visible {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = titled_visible;
+}
+
+fn main() {
+    // MCP clients start the AppImage itself with `--mcp` (its mount path `/tmp/.mount_…` changes with every start, so
+    // the bundled molecp-cli cannot be registered – 2026-11-29): hand over to it before anything of the app starts.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--mcp") {
+        let cli = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("molecp-cli")));
+        if let Some(cli) = cli {
+            let error = molecp_platform::procs::exec(&cli, &args);
+            eprintln!("molecp-cli could not be started: {error}");
+        }
+        std::process::exit(1);
+    }
+    let handlers = handlers();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(move |invoke| {
+            let command = invoke.message.command().to_owned();
+            match handlers.iter().find(|(names, _)| names.contains(&command.as_str())) {
+                Some((_, handler)) => handler(invoke),
+                None => false,
+            }
+        })
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let core = core::AppCore::start(app.handle());
+            let show_window = core.settings().show_window_at_launch;
+            #[cfg(target_os = "macos")]
+            commands::apply_appearance(app.handle(), core.settings().appearance);
+            app.manage(core);
+            commands::connect::init(app.handle());
+            commands::servers::init(app.handle());
+            commands::data::init(app.handle());
+            tray::install(app.handle())?;
+            // Linux AppImage: desktop entry + logo so Wayland shows the logo in the title bar (platform::desktop).
+            std::thread::spawn(|| {
+                let icon = include_bytes!("../icons/128x128@2x.png");
+                if let Err(e) = molecp_platform::desktop::integrate_appimage(icon, 256) {
+                    eprintln!("desktop entry for the AppImage could not be written: {e}");
+                }
+            });
+            if show_window {
+                commands::show_main(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                focus::note(window.label(), *focused);
+            }
+            match (window.label(), event) {
+                // A dialog window closed without an answer = cancel (the server thread must not block forever).
+                (label, tauri::WindowEvent::Destroyed) if label.starts_with("dialog-") => {
+                    if let Some(id) = label.strip_prefix("dialog-").and_then(|s| s.parse().ok())
+                        && let Some(core) = window.app_handle().try_state::<core::AppCore>()
+                    {
+                        core.dialogs.finish(id, dialogs::Answer::Cancel);
+                    }
+                }
+                // A drop without file paths = a drag between file browsers (or one dropped elsewhere in the app).
+                (label, tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })) if paths.is_empty() => {
+                    commands::connect::note_internal_drop(window.app_handle(), label);
+                }
+                // The panel behaves like a menu: it closes when it loses focus.
+                ("panel", tauri::WindowEvent::Focused(false)) => {
+                    let _ = window.hide();
+                    tray::note_panel_hidden();
+                }
+                // the activity window (ADR 0040) is closed for real; the Dock icon follows the titled windows left
+                ("activity", tauri::WindowEvent::Destroyed) => hide_dock_icon_if_no_window(window.app_handle()),
+                // Closing the main window only hides it; the Dock icon goes away with it.
+                ("main", tauri::WindowEvent::CloseRequested { api, .. }) => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    hide_dock_icon_if_no_window(window.app_handle());
+                }
+                _ => {}
+            }
+        })
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("MoleCP could not start: {e}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let reset = handle
+                .try_state::<core::AppCore>()
+                .is_some_and(|core| core.settings_frozen());
+            if !reset {
+                commands::data::flush(handle); // Data tab query tabs (delayed save)
+            }
+            if let Some(core) = handle.try_state::<core::AppCore>() {
+                core.shutdown();
+            }
+            if reset {
+                // the web view may have written its storage again while closing (ADR 0039)
+                for dir in molecp_platform::paths::webview_dirs() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+        }
+    });
+}

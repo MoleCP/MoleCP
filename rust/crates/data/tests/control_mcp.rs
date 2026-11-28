@@ -1,0 +1,382 @@
+//! Control socket protocol round trip (temp socket in /tmp, never the app's) and the `--mcp` stdio loop against it.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::format_collect)]
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use molecp_catalog::catalog::{CatalogColumn, CatalogTable, ServerSchema, Timestamp};
+use molecp_catalog::mcp_log::Status;
+use molecp_data::catalog_store::CatalogStore;
+use molecp_data::control::{self, ControlHandler, ControlServer};
+use molecp_data::mcp_stdio::{self, McpEnv};
+use molecp_data::updater::CatalogUpdater;
+use molecp_data::{SecretAccess, TunnelStatus};
+use serde_json::{Value, json};
+
+use common::{FakeApp, FakeApprover, FakeSecrets, SERVERS};
+
+fn handler(app: &Arc<FakeApp>, approver: &Arc<FakeApprover>, store: CatalogStore) -> Arc<ControlHandler> {
+    let secrets: Arc<dyn SecretAccess> = Arc::new(FakeSecrets::default());
+    Arc::new(ControlHandler::new(
+        app.clone(),
+        secrets,
+        approver.clone(),
+        CatalogUpdater::new(store),
+        Arc::new(molecp_data::remote::Remote::new(
+            std::env::temp_dir().join("molecp-remote-test"),
+            "test",
+        )),
+    ))
+}
+
+#[test]
+fn control_protocol_round_trip() {
+    let dir = common::temp_dir("ctl");
+    let app = FakeApp::new(SERVERS);
+    app.set_state("pgsrv", TunnelStatus::Failed("Permission denied".into()));
+    let approver = FakeApprover::new(true);
+    let path = common::socket_path("c");
+    let server = ControlServer::start(&path, handler(&app, &approver, CatalogStore::new(dir.join("catalog")))).unwrap();
+    // a second listener never takes over a served socket
+    assert!(ControlServer::start(&path, handler(&app, &approver, CatalogStore::new(dir.join("c2")))).is_err());
+
+    // servers: Connect selection only, "all" with connect flags (ADR 0025)
+    let list = control::send(&path, &json!({"op": "servers"})).unwrap();
+    assert_eq!(list["ok"], true);
+    assert_eq!(list["enabled"], true);
+    assert_eq!(list["user"], "tester");
+    assert_eq!(list["servers"].as_array().unwrap().len(), 1);
+    let all = control::send(&path, &json!({"op": "servers", "all": true})).unwrap();
+    let servers = all["servers"].as_array().unwrap();
+    assert_eq!(servers.len(), 2, "plain has no database forward");
+    assert_eq!(
+        servers[0],
+        json!({"id": "dbsrv", "group": "sales", "aliases": ["dbsrv", "dbalias"], "explicit": false,
+               "engine": "MySQL", "connect": true, "port": 3399, "status": "disconnected"})
+    );
+    assert_eq!(servers[1]["database"], "postgres");
+    assert_eq!(servers[1]["explicit"], true);
+    assert_eq!(servers[1]["connect"], false);
+    assert_eq!(
+        (servers[1]["status"].as_str(), servers[1]["detail"].as_str()),
+        (Some("failed"), Some("Permission denied"))
+    );
+
+    // connect: dialog → approved → tunnel started; then "active"
+    let answer = control::send(&path, &json!({"op": "connect", "server": "DBALIAS "})).unwrap();
+    assert_eq!(answer, json!({"ok": true, "result": "approved"}));
+    assert_eq!(
+        *app.connects.lock().unwrap(),
+        vec!["dbsrv+mysql"],
+        "only the database's own tunnel (ADR 0033)"
+    );
+    assert_eq!(approver.asked.lock().unwrap()[0].2, None);
+    assert_eq!(
+        control::send(&path, &json!({"op": "connect", "server": "dbsrv"})).unwrap()["result"],
+        "active"
+    );
+    // query: the app checks again – writes are rejected before any client runs
+    let rejected = control::send(
+        &path,
+        &json!({"op": "query", "server": "dbsrv", "sql": "DELETE FROM t"}),
+    )
+    .unwrap();
+    assert_eq!(rejected["ok"], false);
+    assert!(rejected["error"].as_str().unwrap().starts_with("Rejected: only SELECT"));
+    // a write is refused before the tunnel state is looked at – no "connect first" for a statement that cannot run
+    let write = control::send(&path, &json!({"op": "query", "server": "pgsrv", "sql": "DROP TABLE t"})).unwrap();
+    assert!(write["error"].as_str().unwrap().starts_with("Rejected:"), "{write}");
+    let missing = control::send(&path, &json!({"op": "query", "server": "pgsrv", "sql": "SELECT 1"})).unwrap();
+    assert_eq!(
+        missing["error"],
+        "pgsrv is not connected – call connect_server first (the user has to approve it)."
+    );
+    let unknown = control::send(&path, &json!({"op": "query", "server": "nope", "sql": "SELECT 1"})).unwrap();
+    assert_eq!(
+        unknown["error"],
+        "Unknown server: nope – call list_servers for the available ids."
+    );
+    assert_eq!(
+        control::send(&path, &json!({"op": "x"})).unwrap(),
+        json!({"ok": false, "error": "Unknown request"})
+    );
+    assert_eq!(
+        control::send(&path, &json!({"op": "refreshCatalog", "server": "dbsrv"})).unwrap(),
+        json!({"ok": true})
+    );
+    drop(server);
+    assert!(!path.exists(), "own socket removed on stop");
+    assert!(control::send(&path, &json!({"op": "servers"})).is_none());
+
+    // denied: no tunnel, and no second dialog within a minute; servers outside Connect get the note
+    let denier = FakeApprover::new(false);
+    let path = common::socket_path("d");
+    let app = FakeApp::new(SERVERS);
+    let _server = ControlServer::start(&path, handler(&app, &denier, CatalogStore::new(dir.join("catalog")))).unwrap();
+    let denied = control::send(&path, &json!({"op": "connect", "server": "pgsrv"})).unwrap();
+    assert_eq!(denied, json!({"ok": true, "result": "denied"}));
+    let again = control::send(&path, &json!({"op": "connect", "server": "pgsrv"})).unwrap();
+    assert_eq!(again, json!({"ok": true, "result": "denied", "recent": true}));
+    let asked = denier.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].2.as_deref(),
+        Some("pgsrv is not selected in the Connect tab, so you may not have access to it.")
+    );
+    assert!(app.connects.lock().unwrap().is_empty());
+    // MCP off → connect/query refused
+    app.settings.lock().unwrap().mcp_enabled = false;
+    let off = control::send(&path, &json!({"op": "connect", "server": "dbsrv"})).unwrap();
+    assert_eq!(off["error"], control::DISABLED);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mcp_stdio_round_trip() {
+    let dir = common::temp_dir("mcp");
+    let glossary = dir.join("glossary.yaml");
+    std::fs::write(
+        &glossary,
+        "- term: Tracking\n  aliases: visits\n  description: Funnel events\n  tables:\n    - tracking.PageViews\n\
+         - term: Tests\n  always: yes\n  instructions: Exclude test leads.\n",
+    )
+    .unwrap();
+    let store = CatalogStore::new(dir.join("catalog"));
+    store
+        .save(&ServerSchema {
+            server: "dbsrv".into(),
+            updated: Timestamp(1_763_700_000),
+            access: true,
+            error: None,
+            tables: vec![CatalogTable {
+                schema: "tracking".into(),
+                name: "PageViews".into(),
+                comment: None,
+                rows: Some(42),
+                view: None,
+                columns: vec![CatalogColumn {
+                    name: "device".into(),
+                    kind: "varchar(20)".into(),
+                    comment: None,
+                }],
+            }],
+            engine: None,
+        })
+        .unwrap();
+    let app = FakeApp::new(SERVERS);
+    app.settings.lock().unwrap().glossary_path = Some(glossary.to_string_lossy().into_owned());
+    let path = common::socket_path("m");
+    let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+    let env = McpEnv {
+        control_socket: path.clone(),
+        catalog: store,
+        default_glossary: glossary.clone(),
+        version: "7.0.0".into(),
+        poll_interval: Duration::from_millis(20),
+        connect_timeout: Duration::from_secs(2),
+        tool_watch: None,
+    };
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": "f", "method": "tools/call", "params": {"name": "find_data", "arguments": {"keywords": "tracking device"}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "list_servers", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "connect_server", "arguments": {"server": "dbsrv"}}}),
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "query", "arguments": {"server": "dbsrv", "sql": "DROP TABLE x"}}}),
+        json!({"jsonrpc": "2.0", "id": 7, "method": "nope"}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>()
+        + "not json\n";
+    let mut output = Vec::new();
+    mcp_stdio::run(std::io::Cursor::new(input), &mut output, &env).unwrap();
+    let replies: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 7, "the notification and the garbage line get no answer");
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+    assert!(
+        replies[0]["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("- Tests: Exclude test leads.")
+    );
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    let find = &replies[2];
+    assert_eq!(find["id"], "f");
+    assert_eq!(find["result"]["isError"], false);
+    let text = find["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("tracking.PageViews") && text.contains("dbsrv"), "{text}");
+    let list = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(list.starts_with("TEAM RULES"));
+    assert!(list.contains("dbsrv\tsales\tdbalias\tMySQL\t3399\tdisconnected\t"));
+    assert!(list.contains("(1 more server(s) in MoleCP are not selected for Connect"));
+    assert_eq!(
+        replies[4]["result"]["content"][0]["text"],
+        "dbsrv is connected (local port 3399)."
+    );
+    let query = &replies[5]["result"];
+    assert_eq!(query["isError"], true);
+    assert!(
+        query["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Rejected: only SELECT")
+    );
+    assert_eq!(replies[6]["error"]["code"], -32601);
+
+    // app not running
+    let gone = McpEnv {
+        control_socket: common::socket_path("none"),
+        ..env
+    };
+    let answer = mcp_stdio::call("list_servers", &json!({}), &gone);
+    assert_eq!(
+        (answer.text.as_str(), answer.is_error),
+        (molecp_catalog::mcp::NOT_RUNNING, true)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The Data tab's state of a remote MCP server (ADR 0036 addendum 2026-11-27): never "connected" just because the
+/// URL is reachable – a tunnel shows its own state, a Connect its progress or failure, otherwise "disconnected"
+/// until a session is open (session paths: `remote_e2e::data_tab_through_mcp`).
+#[test]
+fn mcp_source_is_disconnected_until_connected() {
+    use molecp_data::TunnelInfo as _;
+    use molecp_data::mcp_data::endpoint_state;
+    use molecp_data::remote::{self, Progress, Remote};
+    let app = FakeApp::with_connections(
+        "format: molecp-connections\nversion: 1\nconnections:\n  - id: C1\n    name: direct-mcp\n    group: t\n    \
+         modules:\n      - type: mcp\n        name: common\n        url: http://mcp.example.test/mcp\n  - id: C2\n    \
+         name: tunnel-mcp\n    group: t\n    host: mcp.example.test\n    modules:\n      - type: mcp\n        \
+         name: common\n        url: http://127.0.0.1:8080/mcp\n        local-port: 48980\n",
+    );
+    let dir = common::temp_dir("mcp-state");
+    let remote = Remote::new(dir.clone(), "test");
+    let direct = remote::endpoint(&app.servers(), "C1/common").unwrap();
+    let tunnelled = remote::endpoint(&app.servers(), "C2/common").unwrap();
+    let key = tunnelled.tunnel.as_ref().unwrap().2.clone();
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &direct),
+        TunnelStatus::Disconnected
+    );
+    remote.set_progress(&direct, Some(Progress::Connecting("x".into())));
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &direct),
+        TunnelStatus::Connecting("x".into())
+    );
+    remote.set_progress(&direct, Some(Progress::Failed("no".into())));
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &direct),
+        TunnelStatus::Failed("no".into())
+    );
+    remote.disconnect(&direct);
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &direct),
+        TunnelStatus::Disconnected
+    );
+    // a tunnel coming up shows its own text; connected tunnel without session is still "disconnected"
+    app.set_state(&key, TunnelStatus::Connecting("Touch your security key".into()));
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &tunnelled),
+        TunnelStatus::Connecting("Touch your security key".into())
+    );
+    app.set_state(&key, TunnelStatus::Connected);
+    assert_eq!(
+        endpoint_state(app.as_ref(), &remote, &tunnelled),
+        TunnelStatus::Disconnected
+    );
+    // the change hook fires for progress and disconnect (the app relays the state from it)
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&count);
+    remote.set_on_change(Box::new(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }));
+    remote.set_progress(&tunnelled, Some(Progress::Connecting("y".into())));
+    remote.disconnect(&tunnelled);
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// MCP activity log (ADR 0040): the stdio loop announces each call, the app attaches what it executed, the day file
+/// holds requests and outcome – never the answer text. Off = nothing written.
+#[test]
+fn activity_log_records_requests_not_answers() {
+    let dir = common::temp_dir("mlog");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("l");
+    let handler = handler(&app, &FakeApprover::new(true), store.clone());
+    let log = Arc::new(molecp_data::mcp_log::McpLog::new(dir.join("log")));
+    handler.set_log(log.clone());
+    let _server = ControlServer::start(&path, handler).unwrap();
+    let env = McpEnv {
+        control_socket: path.clone(),
+        catalog: store,
+        default_glossary: dir.join("glossary.yaml"),
+        version: "7.0.0".into(),
+        poll_interval: Duration::from_millis(20),
+        connect_timeout: Duration::from_secs(2),
+        tool_watch: None,
+    };
+    let session = |calls: &[Value]| {
+        let input: String = calls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    "{}\n",
+                    json!({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": c})
+                )
+            })
+            .collect();
+        let mut output = Vec::new();
+        mcp_stdio::run(std::io::Cursor::new(input), &mut output, &env).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let list = json!({"name": "list_servers", "arguments": {}});
+    session(std::slice::from_ref(&list));
+    assert!(log.days().is_empty(), "the log is off by default");
+
+    app.settings.lock().unwrap().mcp_log_enabled = true;
+    let answers = session(&[
+        list,
+        json!({"name": "connect_server", "arguments": {"server": "dbsrv"}}),
+        json!({"name": "query", "arguments": {"server": "dbsrv", "sql": "DROP TABLE x"}}),
+    ]);
+    assert!(answers.contains("TEAM RULES") || answers.contains("dbsrv"), "{answers}");
+    let days = log.days();
+    assert_eq!(days.len(), 1);
+    let text = std::fs::read_to_string(dir.join("log").join(format!("mcp-{}.jsonl", days[0].day))).unwrap();
+    assert!(
+        !text.contains("disconnected") && !text.contains("3399"),
+        "no answer content: {text}"
+    );
+    let entries = log.day(&days[0].day, None, 10);
+    let tools: Vec<&str> = entries.iter().map(|e| e.tool.as_str()).collect();
+    assert_eq!(
+        tools,
+        ["query", "connect_server", "list_servers"],
+        "newest first: {text}"
+    );
+    assert_eq!(entries[0].status, Status::Rejected);
+    assert_eq!(entries[0].request.as_deref(), Some("DROP TABLE x"));
+    assert_eq!(entries[0].target.as_deref(), Some("dbsrv"));
+    assert_eq!(entries[1].details.get("approval").map(String::as_str), Some("approved"));
+    assert_eq!(entries[2].status, Status::Ok);
+    assert!(entries[2].bytes.is_some_and(|b| b > 0));
+    assert_eq!(
+        entries[0].error.as_deref(),
+        Some("Rejected: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH … SELECT are allowed"),
+        "the error text without the team rules"
+    );
+    assert!(entries.iter().all(|e| e.session == std::process::id()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary
+*.pdf binary
+*.zip binary
+Cargo.lock linguist-generated=true
+rust/ui/package-lock.json linguist-generated=true

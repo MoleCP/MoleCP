@@ -1,0 +1,1467 @@
+//! Connections file (`connections.yaml`, ADR 0033): a connection says *how* to reach something (SSH host, optionally
+//! through a jump host, or a direct URL), its modules say *what* to do there (terminal, files, mount, database,
+//! port forward, remote MCP server).
+//!
+//! The same format is the app's own store and the shared files (`connections_team_<suffix>.yaml`, …). Shared files
+//! come from chat – untrusted input: every value is checked by [`Connection::problem`] on load (and again before a
+//! save), a second line of defense stays in `config::single_line`.
+//!
+//! The runtime still works on [`ServerEntry`] (tunnels, mounts, sessions, config rendering): [`Connection::server`]
+//! projects a connection onto it, so the ssh behavior stays the one the golden files pin.
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+
+use crate::models::{
+    AiAccess, CatalogError, DatabaseEngine, Files, ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry,
+    is_valid_alias,
+};
+use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
+use crate::yaml::{self, Value, quote};
+
+/// First key of every connections file – recognizes the file by content, never by its name ("… (1).yaml").
+pub const FORMAT: &str = "molecp-connections";
+/// Format version written by this build; files with a higher version are rejected (fail visibly).
+pub const VERSION: i64 = 1;
+
+/// Team or personal – of a connection (inherited by its modules) or a module (override).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Scope {
+    #[default]
+    Team,
+    Personal,
+}
+
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Team => "team",
+            Self::Personal => "personal",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "team" => Some(Self::Team),
+            "personal" => Some(Self::Personal),
+            _ => None,
+        }
+    }
+}
+
+/// What a file contains: the app's store and "Complete" exports hold both scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FileScope {
+    #[default]
+    Complete,
+    Team,
+    Personal,
+}
+
+impl FileScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Team => "team",
+            Self::Personal => "personal",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "complete" => Some(Self::Complete),
+            "team" => Some(Self::Team),
+            "personal" => Some(Self::Personal),
+            _ => None,
+        }
+    }
+
+    /// Does an entry of this scope go into a file of this kind?
+    pub fn includes(self, scope: Scope) -> bool {
+        match self {
+            Self::Complete => true,
+            Self::Team => scope == Scope::Team,
+            Self::Personal => scope == Scope::Personal,
+        }
+    }
+}
+
+/// Authentication of a remote MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum McpAuth {
+    #[default]
+    None,
+    /// OAuth 2.1 (authorization code + PKCE, dynamic client registration) – tokens in the secret store.
+    Oauth,
+}
+
+impl McpAuth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Oauth => "oauth",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "none" => Some(Self::None),
+            "oauth" => Some(Self::Oauth),
+            _ => None,
+        }
+    }
+}
+
+/// One module of a connection.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Module {
+    /// `None` = the connection's scope.
+    pub scope: Option<Scope>,
+    pub kind: ModuleKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ModuleKind {
+    /// Interactive shell (`ssh <alias>` in a terminal). Absent for logins without a terminal (`no-pty`, sftp-only).
+    Terminal,
+    /// SFTP file browser; `path` = start folder (`None` = the login folder). `protocol: scp` = a server without the
+    /// SFTP subsystem (AI file access lists with a shell command and reads with `scp -O`, ADR 0037); `ai` = use by AI
+    /// assistants (file tools).
+    Files {
+        path: Option<String>,
+        protocol: FileProtocol,
+        ai: FileAi,
+    },
+    /// sshfs mount of `path` at `mount` (plain name below the mount folder, or a path) – on the connection's host, or on
+    /// another host (`endpoint`: one connection with terminal + mount whose files live elsewhere).
+    Mount {
+        path: String,
+        mount: String,
+        endpoint: Option<MountEndpoint>,
+        /// Use of the mounted files by AI assistants – read over SFTP, never through the mount (ADR 0037).
+        ai: FileAi,
+    },
+    /// MySQL / PostgreSQL behind a forward – Data tab, MCP, data catalog.
+    Database(DatabaseModule),
+    /// Any other port forward, optionally with a URL to open ("Open").
+    Forward(ForwardModule),
+    /// Remote MCP server (gateway) – directly by URL or through a tunnel of the connection.
+    Mcp(McpModule),
+    /// A local folder for AI assistants (ADR 0037) – only in a connection without SSH (like a direct MCP server).
+    Folder(FolderModule),
+}
+
+/// A local folder (Dropbox, shared drive …) AI assistants may read after the user's approval.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FolderModule {
+    pub name: String,
+    /// Absolute or `~/…` path on this computer.
+    pub path: String,
+    pub ai: FileAi,
+}
+
+/// What a file module (`files`, `mount`, `folder`) shares with AI assistants (ADR 0037). Part of the connection
+/// (team or personal) – every access still needs the user's approval.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct FileAi {
+    /// `None` = not a file source (`ai: off`, the default of files / mount: not every server is a source).
+    pub access: Option<AiAccess>,
+    /// `hidden-files: yes` – names starting with “.” are listed and readable (default: left out).
+    pub hidden: bool,
+    /// `summaries:` – overrides the user's general setting for this module.
+    pub summaries: Option<SummaryPolicy>,
+    /// `max-age:` (hours) – overrides the general metadata age for this module.
+    pub max_age_hours: Option<u32>,
+}
+
+/// Summaries of a module (ADR 0037): `never`, `session` (ask once per access session), `always`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SummaryPolicy {
+    Never,
+    Session,
+    Always,
+}
+
+impl SummaryPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Session => "session",
+            Self::Always => "always",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "never" => Some(Self::Never),
+            "session" => Some(Self::Session),
+            "always" => Some(Self::Always),
+            _ => None,
+        }
+    }
+}
+
+/// How the files of a `files` module are reached by AI file access (ADR 0037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FileProtocol {
+    #[default]
+    Sftp,
+    /// No SFTP subsystem on the server: listing with a shell command, reading with `scp -O`.
+    Scp,
+}
+
+impl FileProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sftp => "sftp",
+            Self::Scp => "scp",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "sftp" => Some(Self::Sftp),
+            "scp" => Some(Self::Scp),
+            _ => None,
+        }
+    }
+}
+
+/// Another host for a mount (SFTP endpoint): every login field falls back to the connection's when `None`, the port
+/// to ssh's default; `via` is direct when `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct MountEndpoint {
+    pub host: String,
+    pub port: Option<i64>,
+    pub via: Option<String>,
+    pub user: Option<String>,
+    pub key: Option<String>,
+    pub auth: Option<LoginAuth>,
+    pub host_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DatabaseModule {
+    pub name: String,
+    pub engine: DatabaseEngine,
+    pub local_port: Option<i64>,
+    pub target: String,
+    /// Shown as a source in the Data tab.
+    pub data_tab: bool,
+    /// Use by AI assistants (MCP).
+    pub ai: AiAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ForwardModule {
+    pub name: String,
+    pub local_port: Option<i64>,
+    pub target: String,
+    /// http/https URL opened by "Open" – never a command (shared files come from chat).
+    pub open: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct McpModule {
+    pub name: String,
+    /// Endpoint as reachable from the server (through the tunnel) or from this Mac (direct).
+    pub url: String,
+    /// Set = reach `url`'s host:port through a local forward of the connection's SSH login on this port.
+    pub local_port: Option<i64>,
+    pub auth: McpAuth,
+}
+
+impl ModuleKind {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Files { .. } => "files",
+            Self::Mount { .. } => "mount",
+            Self::Database(_) => "database",
+            Self::Forward(_) => "forward",
+            Self::Mcp(_) => "mcp",
+            Self::Folder(_) => "folder",
+        }
+    }
+
+    /// Name of a named module (database, forward, MCP, folder) – unique within the connection.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Database(d) => Some(&d.name),
+            Self::Forward(f) => Some(&f.name),
+            Self::Mcp(m) => Some(&m.name),
+            Self::Folder(f) => Some(&f.name),
+            _ => None,
+        }
+    }
+
+    /// AI file access of a files / mount / folder module.
+    pub fn file_ai(&self) -> Option<&FileAi> {
+        match self {
+            Self::Files { ai, .. } | Self::Mount { ai, .. } | Self::Folder(FolderModule { ai, .. }) => Some(ai),
+            _ => None,
+        }
+    }
+}
+
+/// One connection.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct Connection {
+    /// Stable id (UUID text), never shown; empty while a hand-written file is loaded – [`ConnectionsFile::fill_ids`].
+    pub id: String,
+    /// ssh host aliases; the first one is the name (Connect, selections, settings keys).
+    pub names: Vec<String>,
+    /// Display grouping.
+    pub group: String,
+    /// Team tags – a team export takes every connection with the tag.
+    pub teams: Vec<String>,
+    pub scope: Scope,
+    /// SSH host; empty = no SSH login (direct MCP URL only).
+    pub host: String,
+    pub port: Option<i64>,
+    /// Jump host: name of a connection with `jump_host`.
+    pub via: Option<String>,
+    pub user: Option<String>,
+    pub key: Option<String>,
+    pub auth: Option<LoginAuth>,
+    pub host_keys: Vec<String>,
+    /// Offered as `via` to other connections.
+    pub jump_host: bool,
+    pub forward_agent: Option<bool>,
+    pub control_master: Option<String>,
+    pub control_path: Option<String>,
+    pub control_persist: Option<String>,
+    pub modules: Vec<Module>,
+}
+
+impl Connection {
+    pub fn name(&self) -> &str {
+        self.names.first().map_or("", String::as_str)
+    }
+
+    pub fn has_ssh(&self) -> bool {
+        !self.host.is_empty()
+    }
+
+    /// Scope of a module after inheritance.
+    pub fn module_scope(&self, module: &Module) -> Scope {
+        module.scope.unwrap_or(self.scope)
+    }
+
+    /// Why the connection must not be used (`None` = fine). Checks the connection on its own – references to other
+    /// connections (`via`) are checked by [`ConnectionsFile::problem`].
+    pub fn problem(&self) -> Option<String> {
+        let label = if self.names.is_empty() {
+            "Connection"
+        } else {
+            self.name()
+        };
+        if self.names.is_empty() {
+            return Some("Connection: a name is required".into());
+        }
+        let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        names.extend(self.via.as_deref());
+        names.extend(self.mount_endpoint().and_then(|e| e.via.as_deref()));
+        for name in names {
+            if !is_valid_alias(name) {
+                return Some(format!(
+                    "{label}: name “{name}” may only contain letters, digits, “.”, “_” and “-” (not at the start)"
+                ));
+            }
+        }
+        if !self.id.is_empty() && !is_valid_id(&self.id) {
+            return Some(format!("{label}: id may only contain letters, digits and “-”"));
+        }
+        let mut values: Vec<(&str, Option<&str>)> = vec![
+            ("group", Some(&self.group)),
+            ("host", Some(&self.host)),
+            ("user", self.user.as_deref()),
+            ("key", self.key.as_deref()),
+            ("control master", self.control_master.as_deref()),
+            ("control path", self.control_path.as_deref()),
+            ("control persist", self.control_persist.as_deref()),
+        ];
+        values.extend(self.teams.iter().map(|t| ("team", Some(t.as_str()))));
+        values.extend(self.host_keys.iter().map(|k| ("host key", Some(k.as_str()))));
+        for module in &self.modules {
+            match &module.kind {
+                ModuleKind::Terminal => {}
+                ModuleKind::Files { path, .. } => values.push(("files path", path.as_deref())),
+                ModuleKind::Mount {
+                    path, mount, endpoint, ..
+                } => {
+                    values.push(("mount path", Some(path)));
+                    values.push(("mount point", Some(mount)));
+                    if let Some(e) = endpoint {
+                        values.push(("mount host", Some(&e.host)));
+                        values.push(("mount user", e.user.as_deref()));
+                        values.push(("mount key", e.key.as_deref()));
+                        values.extend(e.host_keys.iter().map(|k| ("mount host key", Some(k.as_str()))));
+                    }
+                }
+                ModuleKind::Database(d) => {
+                    values.push(("database name", Some(&d.name)));
+                    values.push(("database target", Some(&d.target)));
+                }
+                ModuleKind::Forward(f) => {
+                    values.push(("forward name", Some(&f.name)));
+                    values.push(("forward target", Some(&f.target)));
+                    values.push(("forward URL", f.open.as_deref()));
+                }
+                ModuleKind::Mcp(m) => {
+                    values.push(("MCP name", Some(&m.name)));
+                    values.push(("MCP URL", Some(&m.url)));
+                }
+                ModuleKind::Folder(f) => {
+                    values.push(("folder name", Some(&f.name)));
+                    values.push(("folder path", Some(&f.path)));
+                }
+            }
+        }
+        for (field, value) in values {
+            let Some(value) = value else { continue };
+            if has_control_characters(value) {
+                return Some(format!(
+                    "{label}: {field} must not contain line breaks or control characters"
+                ));
+            }
+            if value.starts_with('-') {
+                return Some(format!("{label}: {field} must not start with “-”"));
+            }
+        }
+        for team in &self.teams {
+            if !is_valid_alias(team) {
+                return Some(format!(
+                    "{label}: team “{team}” may only contain letters, digits, “.”, “_” and “-” (not at the start)"
+                ));
+            }
+        }
+        self.module_problem(label)
+    }
+
+    fn module_problem(&self, label: &str) -> Option<String> {
+        let mut seen_names = HashSet::new();
+        let mut seen_single = HashSet::new();
+        for module in &self.modules {
+            let type_name = module.kind.type_name();
+            if self.scope == Scope::Personal && module.scope == Some(Scope::Team) {
+                return Some(format!(
+                    "{label}: a personal connection cannot contain team modules ({type_name})"
+                ));
+            }
+            let without_ssh = matches!(&module.kind, ModuleKind::Mcp(m) if m.local_port.is_none())
+                || matches!(module.kind, ModuleKind::Folder(_));
+            if !self.has_ssh() && !without_ssh {
+                return Some(format!(
+                    "{label}: without a host only MCP servers reached by URL and local folders are possible \
+                     ({type_name})"
+                ));
+            }
+            if self.has_ssh() && matches!(module.kind, ModuleKind::Folder(_)) {
+                return Some(format!(
+                    "{label}: a local folder belongs to a connection without SSH (no host)"
+                ));
+            }
+            match &module.kind {
+                ModuleKind::Terminal | ModuleKind::Files { .. } | ModuleKind::Mount { .. } => {
+                    if !seen_single.insert(type_name) {
+                        return Some(format!("{label}: module “{type_name}” is listed twice"));
+                    }
+                }
+                ModuleKind::Database(_) | ModuleKind::Forward(_) | ModuleKind::Mcp(_) | ModuleKind::Folder(_) => {
+                    let name = module.kind.name().unwrap_or_default();
+                    if !is_valid_alias(name) {
+                        return Some(format!(
+                            "{label}: {type_name} name “{name}” may only contain letters, digits, “.”, “_” and “-”"
+                        ));
+                    }
+                    if !seen_names.insert(name.to_owned()) {
+                        return Some(format!("{label}: module name “{name}” is used twice"));
+                    }
+                }
+            }
+            match &module.kind {
+                ModuleKind::Mount { path, mount, .. } if path.is_empty() || mount.is_empty() => {
+                    return Some(format!("{label}: mount needs a path and a mount point"));
+                }
+                ModuleKind::Mount { endpoint: Some(e), .. } => {
+                    if e.host.is_empty() {
+                        return Some(format!("{label}: the mount's own host is empty"));
+                    }
+                    if let Some(port) = e.port
+                        && !(1..=65535).contains(&port)
+                    {
+                        return Some(format!("{label}: mount port {port} is not between 1 and 65535"));
+                    }
+                }
+                ModuleKind::Database(d) if d.target.is_empty() => {
+                    return Some(format!("{label}: database “{}” needs a target", d.name));
+                }
+                ModuleKind::Forward(f) => {
+                    if f.target.is_empty() {
+                        return Some(format!("{label}: forward “{}” needs a target", f.name));
+                    }
+                    if let Some(url) = &f.open
+                        && !is_web_url(url)
+                    {
+                        return Some(format!(
+                            "{label}: forward “{}” may only open http:// or https:// addresses",
+                            f.name
+                        ));
+                    }
+                }
+                ModuleKind::Folder(f) => {
+                    let path = f.path.trim();
+                    if !(path.starts_with('/') || path.starts_with("~/") || path == "~") {
+                        return Some(format!(
+                            "{label}: folder “{}” needs an absolute path (/… or ~/…)",
+                            f.name
+                        ));
+                    }
+                }
+                ModuleKind::Mcp(m) => {
+                    if !is_web_url(&m.url) {
+                        return Some(format!("{label}: MCP “{}” needs an http:// or https:// URL", m.name));
+                    }
+                    if m.local_port.is_some() && url_host_port(&m.url).is_none() {
+                        return Some(format!("{label}: MCP “{}”: the URL has no host", m.name));
+                    }
+                }
+                _ => {}
+            }
+            let port = match &module.kind {
+                ModuleKind::Database(d) => d.local_port,
+                ModuleKind::Forward(f) => f.local_port,
+                ModuleKind::Mcp(m) => m.local_port,
+                _ => None,
+            };
+            if let Some(port) = port
+                && !(1..=65535).contains(&port)
+            {
+                return Some(format!("{label}: local port {port} is not between 1 and 65535"));
+            }
+            if let Some(hours) = module.kind.file_ai().and_then(|a| a.max_age_hours)
+                && !(1..=MAX_AGE_HOURS).contains(&hours)
+            {
+                return Some(format!(
+                    "{label}: max-age {hours} is not between 1 and {MAX_AGE_HOURS} hours"
+                ));
+            }
+        }
+        if let Some(port) = self.port
+            && !(1..=65535).contains(&port)
+        {
+            return Some(format!("{label}: port {port} is not between 1 and 65535"));
+        }
+        None
+    }
+
+    /// The own host of the mount module, if it has one.
+    pub fn mount_endpoint(&self) -> Option<&MountEndpoint> {
+        self.modules.iter().find_map(|m| match &m.kind {
+            ModuleKind::Mount { endpoint, .. } => endpoint.as_ref(),
+            _ => None,
+        })
+    }
+
+    /// The runtime view (tunnels, mounts, sessions, ssh config) – `None` for connections without SSH.
+    pub fn server(&self) -> Option<ServerEntry> {
+        if !self.has_ssh() {
+            return None;
+        }
+        let mut forwards = Vec::new();
+        let mut files = Files::None;
+        let mut mount = None;
+        let mut terminal = false;
+        for module in &self.modules {
+            match &module.kind {
+                ModuleKind::Terminal => terminal = true,
+                ModuleKind::Files { path, protocol, .. } => {
+                    files = match protocol {
+                        FileProtocol::Sftp => Files::Browser(path.clone().unwrap_or_default()),
+                        FileProtocol::Scp => Files::ScpOnly,
+                    };
+                }
+                ModuleKind::Mount {
+                    path,
+                    mount: point,
+                    endpoint,
+                    ..
+                } => mount = Some((path.clone(), point.clone(), endpoint.clone())),
+                ModuleKind::Database(d) => forwards.push(ForwardEntry {
+                    name: Some(d.name.clone()),
+                    port: d.local_port,
+                    target: d.target.clone(),
+                    kind: ForwardKind::Database(d.engine),
+                    open: None,
+                    data_tab: d.data_tab,
+                    ai: d.ai,
+                }),
+                ModuleKind::Forward(f) => forwards.push(ForwardEntry {
+                    name: Some(f.name.clone()),
+                    port: f.local_port,
+                    target: f.target.clone(),
+                    kind: ForwardKind::Plain,
+                    open: f.open.clone(),
+                    data_tab: false,
+                    ai: AiAccess::Off,
+                }),
+                ModuleKind::Folder(_) => {}
+                ModuleKind::Mcp(m) => {
+                    if let (Some(port), Some(target)) = (m.local_port, url_host_port(&m.url)) {
+                        forwards.push(ForwardEntry {
+                            name: Some(m.name.clone()),
+                            port: Some(port),
+                            target,
+                            kind: ForwardKind::Mcp,
+                            open: None,
+                            data_tab: false,
+                            ai: AiAccess::Off,
+                        });
+                    }
+                }
+            }
+        }
+        // the sshfs endpoint (`<name>-sftp` alias) exists only for a mount; the file browser uses the SSH login
+        let sftp = mount.map(|(path, point, endpoint)| {
+            let e = endpoint.unwrap_or_default();
+            SftpEntry {
+                host: (!e.host.is_empty()).then_some(e.host),
+                port: e.port,
+                proxy: e.via,
+                user: e.user,
+                key: e.key,
+                auth: e.auth,
+                host_keys: e.host_keys,
+                path,
+                mount: point,
+            }
+        });
+        Some(ServerEntry {
+            id: self.name().to_owned(),
+            uid: self.id.clone(),
+            group: self.group.clone(),
+            names: self.names.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            proxy: self.via.clone(),
+            user: self.user.clone(),
+            key: self.key.clone(),
+            auth: self.auth,
+            host_keys: self.host_keys.clone(),
+            forwards,
+            forward_agent: self.forward_agent,
+            control_master: self.control_master.clone(),
+            control_path: self.control_path.clone(),
+            control_persist: self.control_persist.clone(),
+            sftp,
+            files,
+            teams: self.teams.clone(),
+            jump_host: self.jump_host,
+            terminal,
+            personal: self.scope == Scope::Personal,
+        })
+    }
+}
+
+/// Stable ids: UUID text or any short token of letters, digits and "-".
+pub fn is_valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// `http://` or `https://` with a host – the only URLs a file may make the app open or call.
+pub fn is_web_url(url: &str) -> bool {
+    let lowered = lower(url);
+    let rest = lowered
+        .strip_prefix("https://")
+        .or_else(|| lowered.strip_prefix("http://"));
+    rest.is_some_and(|r| {
+        let host = r.split(['/', '?', '#']).next().unwrap_or_default();
+        !host.is_empty() && !host.contains('@') && !r.chars().any(char::is_whitespace)
+    })
+}
+
+/// `host:port` of a web URL (default port by scheme) – the remote side of an MCP tunnel.
+pub fn url_host_port(url: &str) -> Option<String> {
+    let lowered = lower(url);
+    let (rest, default_port) =
+        if let Some(rest) = url.get("https://".len()..).filter(|_| lowered.starts_with("https://")) {
+            (rest, 443)
+        } else if let Some(rest) = url.get("http://".len()..).filter(|_| lowered.starts_with("http://")) {
+            (rest, 80)
+        } else {
+            return None;
+        };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    if authority.starts_with('[') {
+        // IPv6 literal: [::1]:8080
+        let end = authority.find(']')?;
+        let host = &authority[..=end];
+        let port = authority[end + 1..].strip_prefix(':').unwrap_or_default();
+        return Some(format!(
+            "{host}:{}",
+            if port.is_empty() {
+                default_port.to_string()
+            } else {
+                port.to_owned()
+            }
+        ));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() => {
+            Some(format!("{host}:{port}"))
+        }
+        Some(_) => None,
+        None => Some(format!("{authority}:{default_port}")),
+    }
+}
+
+/// A parsed connections file.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionsFile {
+    pub scope: FileScope,
+    /// Team suffix of a team / personal export (`sales`); `None` for the store.
+    pub team: Option<String>,
+    pub connections: Vec<Connection>,
+}
+
+impl ConnectionsFile {
+    /// Assigns new ids to connections without one (hand-written files) – `new_id` comes from the caller (core does
+    /// no I/O). Returns whether anything changed.
+    pub fn fill_ids(&mut self, mut new_id: impl FnMut() -> String) -> bool {
+        let mut changed = false;
+        for connection in &mut self.connections {
+            if connection.id.is_empty() {
+                connection.id = new_id();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The runtime view of every SSH connection, in file order.
+    pub fn servers(&self) -> Vec<ServerEntry> {
+        self.connections.iter().filter_map(Connection::server).collect()
+    }
+
+    /// Problems across connections: unique names / ids, `via` names a jump host connection.
+    pub fn problem(&self) -> Option<String> {
+        let mut names = HashSet::new();
+        let mut ids = HashSet::new();
+        for c in &self.connections {
+            if let Some(problem) = c.problem() {
+                return Some(problem);
+            }
+            if !names.insert(c.name().to_owned()) {
+                return Some(format!("Connection name “{}” is used twice", c.name()));
+            }
+            if !c.id.is_empty() && !ids.insert(c.id.clone()) {
+                return Some(format!("{}: id is used twice", c.name()));
+            }
+        }
+        for c in &self.connections {
+            if let Some(via) = c.mount_endpoint().and_then(|e| e.via.as_ref())
+                && !self
+                    .connections
+                    .iter()
+                    .any(|j| j.jump_host && j.names.iter().any(|n| n == via))
+            {
+                return Some(format!("{}: the mount's jump host “{via}” does not exist", c.name()));
+            }
+        }
+        for c in &self.connections {
+            let Some(via) = &c.via else { continue };
+            let target = self.connections.iter().find(|j| j.names.iter().any(|n| n == via));
+            match target {
+                None => return Some(format!("{}: jump host “{via}” does not exist", c.name())),
+                Some(j) if !j.jump_host => {
+                    return Some(format!("{}: “{via}” is not marked as a jump host", c.name()));
+                }
+                Some(j) if j.name() == c.name() => {
+                    return Some(format!("{}: a connection cannot be its own jump host", c.name()));
+                }
+                _ => {}
+            }
+            if !c.has_ssh() {
+                return Some(format!("{}: a jump host needs an SSH host", c.name()));
+            }
+        }
+        None
+    }
+}
+
+/// Parses and validates a connections file (incl. references between connections).
+pub fn load(text: &str) -> Result<ConnectionsFile, CatalogError> {
+    let file = parse(text)?;
+    if let Some(problem) = file.problem() {
+        return Err(CatalogError(problem));
+    }
+    Ok(file)
+}
+
+/// Parses a connections file and checks every connection on its own – `via` may name a jump host that only exists
+/// in the importing app (checked after the merge, `sharing::merge`).
+pub fn parse(text: &str) -> Result<ConnectionsFile, CatalogError> {
+    let root = yaml::parse(text)?;
+    if str_of(&root, "format").as_deref() != Some(FORMAT) {
+        return Err(CatalogError(format!(
+            "Not a MoleCP connections file (the first line must be “format: {FORMAT}”)"
+        )));
+    }
+    let version = root.get("version").and_then(Value::as_int).unwrap_or(0);
+    if version < 1 {
+        return Err(CatalogError("Connections file: version is missing".into()));
+    }
+    if version > VERSION {
+        return Err(CatalogError(format!(
+            "Connections file version {version} is newer than this app understands ({VERSION}) – update MoleCP"
+        )));
+    }
+    let scope = match str_of(&root, "scope") {
+        None => FileScope::Complete,
+        Some(s) => FileScope::parse(&s).ok_or_else(|| CatalogError(format!("Unknown file scope “{s}”")))?,
+    };
+    let team = str_of(&root, "team").filter(|t| !t.is_empty());
+    if let Some(t) = &team
+        && !is_valid_alias(t)
+    {
+        return Err(CatalogError(format!(
+            "Team “{t}” may only contain letters, digits, “.”, “_” and “-”"
+        )));
+    }
+    let items = match root.get("connections") {
+        None | Some(Value::Null) => &[][..],
+        Some(v) => v
+            .as_list()
+            .ok_or_else(|| CatalogError("“connections” must be a list".into()))?,
+    };
+    let mut connections = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let number = index + 1;
+        let connection = connection(item).map_err(|e| CatalogError(format!("Connection {number}: {e}")))?;
+        connections.push(connection);
+    }
+    for c in &connections {
+        if let Some(problem) = c.problem() {
+            return Err(CatalogError(problem));
+        }
+    }
+    Ok(ConnectionsFile {
+        scope,
+        team,
+        connections,
+    })
+}
+
+fn str_of(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_string)
+}
+
+fn bool_of(value: &Value, key: &str) -> Result<Option<bool>, String> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_bool()
+            .map(Some)
+            .ok_or_else(|| format!("“{key}” must be yes or no")),
+    }
+}
+
+fn port_of(value: &Value, key: &str) -> Result<Option<i64>, String> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_int().map(Some).ok_or_else(|| format!("“{key}” must be a number")),
+    }
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::List(list)) => list.iter().filter_map(Value::as_string).collect(),
+        Some(Value::Null) | None => Vec::new(),
+        Some(v) => v.as_string().into_iter().collect(),
+    }
+}
+
+fn connection(item: &Value) -> Result<Connection, String> {
+    if !item.is_map() {
+        return Err("must be a map".into());
+    }
+    let name = str_of(item, "name").ok_or("“name” is required")?;
+    let names: Vec<String> = name
+        .split(char::is_whitespace)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let scope = match str_of(item, "scope") {
+        None => Scope::Team,
+        Some(s) => Scope::parse(&s).ok_or_else(|| format!("unknown scope “{s}”"))?,
+    };
+    let auth = match str_of(item, "auth") {
+        None => None,
+        Some(a) => Some(LoginAuth::from_yaml(&a).ok_or("auth must be “key” or “password”")?),
+    };
+    let control = item.get("control");
+    let mut modules = Vec::new();
+    match item.get("modules") {
+        None | Some(Value::Null) => {}
+        Some(Value::List(list)) => {
+            for m in list {
+                modules.push(module(m)?);
+            }
+        }
+        Some(_) => return Err("“modules” must be a list".into()),
+    }
+    Ok(Connection {
+        id: str_of(item, "id").unwrap_or_default(),
+        names,
+        group: str_of(item, "group").unwrap_or_else(|| "Ungrouped".into()),
+        teams: string_list(item.get("teams")),
+        scope,
+        host: str_of(item, "host").unwrap_or_default(),
+        port: port_of(item, "port")?,
+        via: str_of(item, "via").filter(|v| !v.is_empty()),
+        user: str_of(item, "user"),
+        key: str_of(item, "key"),
+        auth,
+        host_keys: string_list(item.get("hostkey")),
+        jump_host: bool_of(item, "jump-host")?.unwrap_or(false),
+        forward_agent: bool_of(item, "agent")?,
+        control_master: control.and_then(|c| str_of(c, "master")),
+        control_path: control.and_then(|c| str_of(c, "path")),
+        control_persist: control.and_then(|c| str_of(c, "persist")),
+        modules,
+    })
+}
+
+/// Longest `max-age` of a file module (one year).
+pub const MAX_AGE_HOURS: u32 = 24 * 365;
+
+/// AI file access of a files / mount / folder module; `default` = access without an `ai:` key (files, mount: none;
+/// folder: auto – it exists for AI assistants).
+fn file_ai_of(item: &Value, default: Option<AiAccess>) -> Result<FileAi, String> {
+    let access = match str_of(item, "ai") {
+        None => default,
+        Some(a) => match AiAccess::parse(&a).ok_or_else(|| format!("unknown ai access “{a}” (auto, named, off)"))? {
+            AiAccess::Off => None,
+            other => Some(other),
+        },
+    };
+    let summaries = match str_of(item, "summaries") {
+        None => None,
+        Some(v) => {
+            Some(SummaryPolicy::parse(&v).ok_or_else(|| format!("unknown summaries “{v}” (never, session, always)"))?)
+        }
+    };
+    let max_age_hours = match port_of(item, "max-age")? {
+        None => None,
+        Some(h) => Some(u32::try_from(h).map_err(|_| format!("max-age {h} is not a number of hours"))?),
+    };
+    Ok(FileAi {
+        access,
+        hidden: bool_of(item, "hidden-files")?.unwrap_or(false),
+        summaries,
+        max_age_hours,
+    })
+}
+
+/// The AI file access keys of a module (`default` as in [`file_ai_of`] – the access is written when it differs).
+fn write_file_ai(out: &mut String, ai: &FileAi, default: Option<AiAccess>) {
+    if ai.access != default {
+        let _ = writeln!(out, "        ai: {}", ai.access.map_or("off", AiAccess::as_str));
+    }
+    if ai.hidden {
+        out.push_str("        hidden-files: yes\n");
+    }
+    if let Some(s) = ai.summaries {
+        let _ = writeln!(out, "        summaries: {}", s.as_str());
+    }
+    if let Some(h) = ai.max_age_hours {
+        let _ = writeln!(out, "        max-age: {h}");
+    }
+}
+
+fn module(item: &Value) -> Result<Module, String> {
+    let type_name = str_of(item, "type").ok_or("a module needs a “type”")?;
+    let scope = match str_of(item, "scope") {
+        None => None,
+        Some(s) => Some(Scope::parse(&s).ok_or_else(|| format!("unknown scope “{s}”"))?),
+    };
+    let name = || str_of(item, "name").filter(|n| !trim_blank(n).is_empty());
+    let kind = match lower(&type_name).as_str() {
+        "terminal" => ModuleKind::Terminal,
+        "files" => ModuleKind::Files {
+            path: str_of(item, "path").filter(|p| !p.is_empty()),
+            protocol: match str_of(item, "protocol") {
+                None => FileProtocol::Sftp,
+                Some(p) => {
+                    FileProtocol::parse(&p).ok_or_else(|| format!("unknown files protocol “{p}” (sftp, scp)"))?
+                }
+            },
+            ai: file_ai_of(item, None)?,
+        },
+        "folder" => ModuleKind::Folder(FolderModule {
+            name: name().ok_or("a folder module needs a “name”")?,
+            path: str_of(item, "path").unwrap_or_default(),
+            ai: file_ai_of(item, Some(AiAccess::Auto))?,
+        }),
+        "mount" => {
+            let path = str_of(item, "path").unwrap_or_else(|| "/".into());
+            let mount = str_of(item, "mount").unwrap_or_else(|| last_path_component(&path));
+            let endpoint = match item.get("endpoint") {
+                None | Some(Value::Null) => None,
+                Some(e) if e.is_map() => Some(MountEndpoint {
+                    host: str_of(e, "host").ok_or("the mount's “endpoint” needs a host")?,
+                    port: port_of(e, "port")?,
+                    via: str_of(e, "via").filter(|v| !v.is_empty()),
+                    user: str_of(e, "user"),
+                    key: str_of(e, "key"),
+                    auth: match str_of(e, "auth") {
+                        None => None,
+                        Some(a) => Some(LoginAuth::from_yaml(&a).ok_or("mount auth must be “key” or “password”")?),
+                    },
+                    host_keys: string_list(e.get("hostkey")),
+                }),
+                Some(_) => return Err("the mount's “endpoint” must be a map".into()),
+            };
+            ModuleKind::Mount {
+                path,
+                mount,
+                endpoint,
+                ai: file_ai_of(item, None)?,
+            }
+        }
+        "database" => {
+            let engine = str_of(item, "engine").ok_or("a database module needs an “engine” (mysql, postgresql)")?;
+            let engine = DatabaseEngine::from_raw(&lower(&engine))
+                .ok_or_else(|| format!("unknown database engine “{engine}” (mysql, postgresql)"))?;
+            ModuleKind::Database(DatabaseModule {
+                name: name().unwrap_or_else(|| engine.as_str().to_owned()),
+                engine,
+                local_port: port_of(item, "local-port")?,
+                target: str_of(item, "target").unwrap_or_default(),
+                data_tab: bool_of(item, "data-tab")?.unwrap_or(true),
+                ai: match str_of(item, "ai") {
+                    None => AiAccess::Auto,
+                    Some(a) => {
+                        AiAccess::parse(&a).ok_or_else(|| format!("unknown ai access “{a}” (auto, named, off)"))?
+                    }
+                },
+            })
+        }
+        "forward" => ModuleKind::Forward(ForwardModule {
+            name: name().ok_or("a forward module needs a “name”")?,
+            local_port: port_of(item, "local-port")?,
+            target: str_of(item, "target").unwrap_or_default(),
+            open: str_of(item, "open").filter(|o| !o.is_empty()),
+        }),
+        "mcp" => ModuleKind::Mcp(McpModule {
+            name: name().ok_or("an MCP module needs a “name”")?,
+            url: str_of(item, "url").unwrap_or_default(),
+            local_port: port_of(item, "local-port")?,
+            auth: match str_of(item, "auth") {
+                None => McpAuth::None,
+                Some(a) => McpAuth::parse(&a).ok_or_else(|| format!("unknown MCP auth “{a}” (none, oauth)"))?,
+            },
+        }),
+        other => return Err(format!("unknown module type “{other}”")),
+    };
+    Ok(Module { scope, kind })
+}
+
+/// Writes a connections file. Connections keep their order, grouped by `group` (jump host groups first); a
+/// `# <group>` line per group. Round trip: `render(load(render(x)))` = `render(x)`.
+pub fn render(file: &ConnectionsFile) -> String {
+    let mut out = format!("format: {FORMAT}\nversion: {VERSION}\nscope: {}\n", file.scope.as_str());
+    if let Some(team) = &file.team {
+        let _ = writeln!(out, "team: {}", quote(team));
+    }
+    out += "connections:\n";
+    let mut last_group: Option<&str> = None;
+    for c in grouped(&file.connections) {
+        if last_group != Some(c.group.as_str()) {
+            let _ = writeln!(out, "  # {}", crate::config::single_line(&c.group));
+            last_group = Some(&c.group);
+        }
+        render_connection(&mut out, c);
+    }
+    out
+}
+
+fn render_connection(out: &mut String, c: &Connection) {
+    let _ = writeln!(out, "  - id: {}", quote(&c.id));
+    let _ = writeln!(out, "    name: {}", quote(&c.names.join(" ")));
+    let _ = writeln!(out, "    group: {}", quote(&c.group));
+    if !c.teams.is_empty() {
+        out.push_str("    teams:\n");
+        for t in &c.teams {
+            let _ = writeln!(out, "      - {}", quote(t));
+        }
+    }
+    if c.scope != Scope::Team {
+        let _ = writeln!(out, "    scope: {}", c.scope.as_str());
+    }
+    if !c.host.is_empty() {
+        let _ = writeln!(out, "    host: {}", quote(&c.host));
+    }
+    if let Some(port) = c.port {
+        let _ = writeln!(out, "    port: {port}");
+    }
+    if let Some(via) = &c.via {
+        let _ = writeln!(out, "    via: {}", quote(via));
+    }
+    if let Some(user) = &c.user {
+        let _ = writeln!(out, "    user: {}", quote(user));
+    }
+    if let Some(key) = &c.key {
+        let _ = writeln!(out, "    key: {}", quote(key));
+    }
+    if let Some(auth) = c.auth {
+        let _ = writeln!(out, "    auth: {}", auth.as_str());
+    }
+    match c.host_keys.as_slice() {
+        [] => {}
+        [one] => {
+            let _ = writeln!(out, "    hostkey: {}", quote(one));
+        }
+        many => {
+            out.push_str("    hostkey:\n");
+            for k in many {
+                let _ = writeln!(out, "      - {}", quote(k));
+            }
+        }
+    }
+    if c.jump_host {
+        out.push_str("    jump-host: yes\n");
+    }
+    if let Some(agent) = c.forward_agent {
+        let _ = writeln!(out, "    agent: {}", yes_no(agent));
+    }
+    if c.control_master.is_some() || c.control_path.is_some() || c.control_persist.is_some() {
+        out.push_str("    control:\n");
+        for (key, value) in [
+            ("master", &c.control_master),
+            ("path", &c.control_path),
+            ("persist", &c.control_persist),
+        ] {
+            if let Some(v) = value {
+                let _ = writeln!(out, "      {key}: {}", quote(v));
+            }
+        }
+    }
+    if c.modules.is_empty() {
+        return;
+    }
+    out.push_str("    modules:\n");
+    for m in &c.modules {
+        let _ = writeln!(out, "      - type: {}", m.kind.type_name());
+        if let Some(scope) = m.scope {
+            let _ = writeln!(out, "        scope: {}", scope.as_str());
+        }
+        match &m.kind {
+            ModuleKind::Terminal => {}
+            ModuleKind::Files { path, protocol, ai } => {
+                if let Some(path) = path {
+                    let _ = writeln!(out, "        path: {}", quote(path));
+                }
+                if *protocol != FileProtocol::Sftp {
+                    let _ = writeln!(out, "        protocol: {}", protocol.as_str());
+                }
+                write_file_ai(out, ai, None);
+            }
+            ModuleKind::Mount {
+                path,
+                mount,
+                endpoint,
+                ai,
+            } => {
+                let _ = writeln!(out, "        path: {}", quote(path));
+                let _ = writeln!(out, "        mount: {}", quote(mount));
+                write_file_ai(out, ai, None);
+                if let Some(e) = endpoint {
+                    out.push_str("        endpoint:\n");
+                    let _ = writeln!(out, "          host: {}", quote(&e.host));
+                    if let Some(port) = e.port {
+                        let _ = writeln!(out, "          port: {port}");
+                    }
+                    if let Some(via) = &e.via {
+                        let _ = writeln!(out, "          via: {}", quote(via));
+                    }
+                    if let Some(user) = &e.user {
+                        let _ = writeln!(out, "          user: {}", quote(user));
+                    }
+                    if let Some(key) = &e.key {
+                        let _ = writeln!(out, "          key: {}", quote(key));
+                    }
+                    if let Some(auth) = e.auth {
+                        let _ = writeln!(out, "          auth: {}", auth.as_str());
+                    }
+                    match e.host_keys.as_slice() {
+                        [] => {}
+                        [one] => {
+                            let _ = writeln!(out, "          hostkey: {}", quote(one));
+                        }
+                        many => {
+                            out.push_str("          hostkey:\n");
+                            for k in many {
+                                let _ = writeln!(out, "            - {}", quote(k));
+                            }
+                        }
+                    }
+                }
+            }
+            ModuleKind::Database(d) => {
+                let _ = writeln!(out, "        name: {}", quote(&d.name));
+                let _ = writeln!(out, "        engine: {}", d.engine.as_str());
+                if let Some(port) = d.local_port {
+                    let _ = writeln!(out, "        local-port: {port}");
+                }
+                let _ = writeln!(out, "        target: {}", quote(&d.target));
+                if !d.data_tab {
+                    out.push_str("        data-tab: no\n");
+                }
+                if d.ai != AiAccess::Auto {
+                    let _ = writeln!(out, "        ai: {}", d.ai.as_str());
+                }
+            }
+            ModuleKind::Forward(f) => {
+                let _ = writeln!(out, "        name: {}", quote(&f.name));
+                if let Some(port) = f.local_port {
+                    let _ = writeln!(out, "        local-port: {port}");
+                }
+                let _ = writeln!(out, "        target: {}", quote(&f.target));
+                if let Some(open) = &f.open {
+                    let _ = writeln!(out, "        open: {}", quote(open));
+                }
+            }
+            ModuleKind::Mcp(mcp) => {
+                let _ = writeln!(out, "        name: {}", quote(&mcp.name));
+                let _ = writeln!(out, "        url: {}", quote(&mcp.url));
+                if let Some(port) = mcp.local_port {
+                    let _ = writeln!(out, "        local-port: {port}");
+                }
+                if mcp.auth != McpAuth::None {
+                    let _ = writeln!(out, "        auth: {}", mcp.auth.as_str());
+                }
+            }
+            ModuleKind::Folder(f) => {
+                let _ = writeln!(out, "        name: {}", quote(&f.name));
+                let _ = writeln!(out, "        path: {}", quote(&f.path));
+                write_file_ai(out, &f.ai, Some(AiAccess::Auto));
+            }
+        }
+    }
+}
+
+/// One connection as an editable YAML block (the import review shows and edits them one by one): the list item of a
+/// connections file without indentation, `- id: …`.
+pub fn render_block(c: &Connection) -> String {
+    let mut out = String::new();
+    render_connection(&mut out, c);
+    out.lines()
+        .map(|l| l.strip_prefix("  ").unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// Parses one block of [`render_block`] (edited by the user – untrusted like any file).
+pub fn parse_block(text: &str) -> Result<Connection, CatalogError> {
+    let mut wrapped = format!("format: {FORMAT}\nversion: {VERSION}\nconnections:\n");
+    for line in text.lines() {
+        wrapped.push_str("  ");
+        wrapped.push_str(line);
+        wrapped.push('\n');
+    }
+    let file = parse(&wrapped)?;
+    match file.connections.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(CatalogError("The block contains no connection".into())),
+        _ => Err(CatalogError("The block contains more than one connection".into())),
+    }
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+/// Keeps the order but puts connections of one group together; groups that contain a jump host come first.
+pub fn grouped(connections: &[Connection]) -> Vec<&Connection> {
+    let mut order: Vec<&str> = Vec::new();
+    for c in connections {
+        if !order.contains(&c.group.as_str()) {
+            order.push(&c.group);
+        }
+    }
+    let jump_groups: Vec<&str> = order
+        .iter()
+        .copied()
+        .filter(|g| connections.iter().any(|c| c.group == *g && c.jump_host))
+        .collect();
+    order.retain(|g| !jump_groups.contains(g));
+    let mut sorted = jump_groups;
+    sorted.extend(order);
+    sorted
+        .iter()
+        .flat_map(|group| connections.iter().filter(move |c| c.group == *group))
+        .collect()
+}
+
+/// Runtime entries of connection list items (the `- name: …` blocks of a connections file, without its header) –
+/// the compact form of inline test fixtures and the self-test. Every item is checked like an import (`parse`); ids
+/// are filled with `test-<n>`.
+pub fn servers_of(items: &str) -> Result<Vec<ServerEntry>, CatalogError> {
+    let mut text = format!("format: {FORMAT}\nversion: {VERSION}\nconnections:\n");
+    for line in items.lines() {
+        if !line.is_empty() {
+            text.push_str("  ");
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    let mut file = parse(&text)?;
+    let mut n = 0;
+    file.fill_ids(|| {
+        n += 1;
+        format!("test-{n}")
+    });
+    Ok(file.servers())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "format: molecp-connections\nversion: 1\nconnections:\n\
+        - id: J1\n  name: jump jump2\n  group: Jump hosts\n  host: j.example\n  port: 2222\n  jump-host: yes\n\
+        \x20 modules:\n    - type: terminal\n    - type: files\n\
+        - id: S1\n  name: srv\n  group: team\n  teams:\n    - sales\n  host: s.example\n  via: jump2\n\
+        \x20 modules:\n    - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33238\n\
+        \x20     target: /var/run/mysqld/mysqld.sock\n      ai: named\n\
+        \x20   - type: forward\n      name: grafana\n      scope: personal\n      local-port: 48300\n\
+        \x20     target: 127.0.0.1:3000\n      open: http://127.0.0.1:48300/\n\
+        \x20   - type: mount\n      path: /data\n      mount: data\n\
+        - id: M1\n  name: common-mcp\n  group: team\n  modules:\n    - type: mcp\n      name: common\n\
+        \x20     url: https://mcp.example/mcp\n      auth: oauth\n";
+
+    #[test]
+    fn loads_and_projects() {
+        let file = load(FILE).unwrap();
+        assert_eq!(file.connections.len(), 3);
+        let servers = file.servers();
+        assert_eq!(servers.len(), 2, "the MCP-only connection has no SSH");
+        let srv = &servers[1];
+        assert_eq!(srv.id, "srv");
+        assert_eq!(srv.uid, "S1");
+        assert_eq!(srv.proxy.as_deref(), Some("jump2"));
+        assert_eq!(srv.forwards.len(), 2);
+        assert_eq!(srv.forwards[0].engine(), Some(DatabaseEngine::Mysql));
+        assert_eq!(srv.forwards[1].engine(), None, "a plain forward is never a database");
+        assert_eq!(srv.sftp.as_ref().unwrap().mount, "data");
+        assert!(!srv.terminal);
+        assert!(servers[0].is_jump_proxy());
+        assert_eq!(servers[0].files, Files::Browser(String::new()));
+        assert_eq!(srv.files, Files::None);
+        assert_eq!(srv.teams, ["sales"]);
+        assert!(servers[0].teams.is_empty());
+    }
+
+    #[test]
+    fn scp_only_files_have_no_browser() {
+        let file = |protocol: &str| {
+            load(&format!(
+                "format: molecp-connections\nversion: 1\nconnections:\n- name: f\n  host: f.example\n  modules:\n\
+                 \x20   - type: files\n      path: /srv/files\n{protocol}"
+            ))
+            .unwrap()
+            .servers()
+            .remove(0)
+        };
+        assert_eq!(file("").files, Files::Browser("/srv/files".into()));
+        assert_eq!(file("").files.browser_start(), Some("/srv/files"));
+        let scp = file("      protocol: scp\n");
+        assert_eq!(scp.files, Files::ScpOnly);
+        assert_eq!(scp.files.browser_start(), None);
+    }
+
+    #[test]
+    fn round_trip() {
+        let file = load(FILE).unwrap();
+        let text = render(&file);
+        let again = load(&text).unwrap();
+        assert_eq!(file, again);
+        assert_eq!(render(&again), text);
+    }
+
+    #[test]
+    fn rejects_bad_files() {
+        let bad = |t: &str| {
+            load(&format!("format: molecp-connections\nversion: 1\nconnections:\n{t}"))
+                .unwrap_err()
+                .0
+        };
+        assert!(bad("- name: a\n  host: \"-oProxyCommand=x\"\n").contains("must not start with"));
+        assert!(bad("- name: \"a;rm\"\n  host: h\n").contains("may only contain"));
+        assert!(bad("- name: a\n  host: |\n    h\n    ProxyCommand x\n").contains("line breaks"));
+        assert!(bad("- name: a\n  host: h\n  via: nope\n").contains("does not exist"));
+        assert!(bad("- name: j\n  host: j\n- name: a\n  host: h\n  via: j\n").contains("not marked as a jump host"));
+        assert!(
+            bad("- name: a\n  host: h\n  modules:\n    - type: forward\n      name: w\n      target: x:1\n      open: \"file:///etc/passwd\"\n")
+                .contains("http")
+        );
+        assert!(
+            bad("- name: a\n  scope: personal\n  host: h\n  modules:\n    - type: terminal\n      scope: team\n")
+                .contains("personal connection")
+        );
+        assert!(bad("- name: a\n  modules:\n    - type: terminal\n").contains("without a host"));
+        assert!(bad("- name: a\n  host: h\n  modules:\n    - type: database\n      target: x\n").contains("engine"));
+        assert!(bad("- name: a\n  host: h\n- name: a\n  host: h2\n").contains("used twice"));
+        assert!(bad("- name: a\n  host: h\n  modules:\n    - type: shell\n").contains("unknown module"));
+        assert!(
+            load("version: 1\nconnections:\n")
+                .unwrap_err()
+                .0
+                .contains("Not a MoleCP")
+        );
+        assert!(
+            load("format: molecp-connections\nversion: 9\n")
+                .unwrap_err()
+                .0
+                .contains("newer")
+        );
+    }
+
+    #[test]
+    fn blocks() {
+        let file = load(FILE).unwrap();
+        for c in &file.connections {
+            let block = render_block(c);
+            assert!(block.starts_with("- id: "), "{block}");
+            assert_eq!(&parse_block(&block).unwrap(), c);
+        }
+        assert!(parse_block("- name: a\n  host: \"-x\"\n").is_err());
+        assert!(parse_block("").is_err());
+    }
+
+    #[test]
+    fn urls() {
+        assert!(is_web_url("https://mcp.example/mcp"));
+        assert!(is_web_url("http://127.0.0.1:8080"));
+        assert!(!is_web_url("file:///etc"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("https://user@evil/"));
+        assert_eq!(
+            url_host_port("https://mcp.example/mcp").as_deref(),
+            Some("mcp.example:443")
+        );
+        assert_eq!(
+            url_host_port("http://mcp.molecp.test:8080/mcp").as_deref(),
+            Some("mcp.molecp.test:8080")
+        );
+        assert_eq!(url_host_port("http://[::1]:9/x").as_deref(), Some("[::1]:9"));
+        assert_eq!(url_host_port("http://h:abc/"), None);
+    }
+}

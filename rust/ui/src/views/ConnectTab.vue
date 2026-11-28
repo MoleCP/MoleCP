@@ -1,0 +1,190 @@
+<script setup lang="ts">
+// Connect tab: favorites, groups, tunnels, terminals, SFTP rows.
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../lib/api";
+import { listenFileDrop } from "../lib/backend";
+import { groupServers, matchesFilter, plural } from "../lib/format";
+import { useOverview } from "../stores/overview";
+import ConnectionRow from "../components/connect/ConnectionRow.vue";
+import FavoriteGroupRow from "../components/connect/FavoriteGroupRow.vue";
+import GroupNameModal from "../components/connect/GroupNameModal.vue";
+import SftpRow from "../components/connect/SftpRow.vue";
+import LockIndicator from "../components/LockIndicator.vue";
+import LogViewer from "../components/LogViewer.vue";
+import TouchBanner from "../components/TouchBanner.vue";
+import Empty from "../components/ui/Empty.vue";
+import Icon from "../components/ui/Icon.vue";
+
+const emit = defineEmits<{ openServers: [] }>();
+/** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
+const mountOnly = (s: ServerView) => s.modules.mount && s.sftp !== null && !s.canForward && !s.modules.terminal;
+const o = useOverview();
+const filter = ref("");
+const log = ref<{ server: string; channel: LogChannel } | null>(null);
+const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
+const dropServer = ref<string | null>(null);
+
+const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tunnel.state === "connected";
+const serverGroups = computed(() => {
+  const d = o.data;
+  if (!d) return [];
+  const list = d.servers.filter((s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value));
+  return groupServers(d.groups, list);
+});
+const groups = computed(() => {
+  const all = o.data?.favorites ?? [];
+  const q = filter.value.trim().toLowerCase();
+  if (!q) return all;
+  return all.filter((g) => g.name.toLowerCase().includes(q) || o.membersOf(g).some((s) => matchesFilter(s, q)));
+});
+const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
+
+function serverGroupState(servers: ServerView[]) {
+  const connectable = servers.filter((s) => s.hasTunnel);
+  return { connectable, allActive: connectable.length > 0 && connectable.every(tunnelActive) };
+}
+function toggleServerGroup(servers: ServerView[]) {
+  const { connectable, allActive } = serverGroupState(servers);
+  if (allActive) void o.run(async () => Promise.all(connectable.map((s) => api.disconnect(s.id))));
+  else void o.run(() => api.connectMany(connectable.map((s) => s.id)));
+}
+
+async function groupOk(name: string) {
+  const p = groupPrompt.value;
+  groupPrompt.value = null;
+  if (!p) return;
+  if (p.mode === "rename") await o.run(() => api.favoriteRename(p.group.id, name));
+  else await o.run(() => api.favoriteCreate(name, p.server));
+}
+
+// Files dropped from the OS file manager on an SFTP row → upload to its remote path.
+let unlisten: (() => void) | null = null;
+function serverAt(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y)?.closest("[data-drop-server]");
+  return el?.getAttribute("data-drop-server") ?? null;
+}
+onMounted(async () => {
+  unlisten = await listenFileDrop((e) => {
+    if (e.type === "leave") dropServer.value = null;
+    else if (e.type === "over" || e.type === "enter") dropServer.value = serverAt(e.x, e.y);
+    else if (e.type === "drop") {
+      const id = serverAt(e.x, e.y);
+      dropServer.value = null;
+      if (id && e.paths.length && !o.blocker) void o.run(() => api.uploadPaths(id, e.paths));
+    }
+  });
+});
+onBeforeUnmount(() => unlisten?.());
+</script>
+
+<template>
+  <div class="tab">
+    <div class="toolbar row">
+      <label class="search row">
+        <Icon name="search" class="muted" />
+        <input v-model="filter" type="search" placeholder="Filter connections" />
+      </label>
+      <span class="muted">{{ counts.activeTunnels }} active</span>
+      <button class="btn" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">
+        <Icon name="stop" :size="11" filled />Disconnect all
+      </button>
+      <button
+        v-if="counts.terminalsReady > 0"
+        class="btn"
+        v-tip="'Closes the logged-in terminal connections and ends the terminal sessions running on them'"
+        @click="o.run(api.closeAllTerminals)"
+      ><Icon name="terminal" />Close terminal connections ({{ counts.terminalsReady }})</button>
+      <button v-if="counts.mounted > 0" class="btn" @click="o.run(api.unmountAll)">
+        <Icon name="eject" />Unmount all ({{ counts.mounted }})
+      </button>
+      <span class="spacer" />
+      <LockIndicator />
+    </div>
+    <TouchBanner />
+    <div v-if="o.blocker" class="blocker row">
+      <span class="red row grow"><Icon name="xOctagon" /><span class="selectable">{{ o.blocker }}</span></span>
+      <button class="link" @click="api.openSettings('ssh')">Open Settings</button>
+    </div>
+    <div class="divider" />
+
+    <Empty v-if="!o.data" title="Loading…" />
+    <Empty v-else-if="o.data.loadError" icon="warning" title="Could not load the connections" :description="o.data.loadError" />
+    <Empty v-else-if="!o.data.hasServers" icon="server" title="No connections yet" description="Import your team's connections file or create connections in the Connections tab.">
+      <button class="btn" @click="emit('openServers')">Open Connections Tab</button>
+    </Empty>
+    <template v-else-if="!serverGroups.length && !groups.length">
+      <Empty v-if="!filter.trim()" icon="server" title="No connections selected" description="In the Connections tab, tick “Connect” next to the connections you use.">
+        <button class="btn" @click="emit('openServers')">Choose Connections…</button>
+      </Empty>
+      <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
+    </template>
+    <div v-else class="list scroll">
+      <section v-if="groups.length">
+        <div class="head"><span class="section-title">Favorites</span></div>
+        <div v-for="g in groups" :key="g.id" class="item">
+          <FavoriteGroupRow :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }" />
+        </div>
+      </section>
+      <section v-for="dep in serverGroups" :key="dep.name">
+        <div class="head row">
+          <span class="section-title grow">{{ dep.name }}</span>
+          <button
+            v-if="serverGroupState(dep.items).connectable.length"
+            class="link small"
+            :disabled="!serverGroupState(dep.items).allActive && !!o.blocker"
+            @click="toggleServerGroup(dep.items)"
+          >{{ serverGroupState(dep.items).allActive ? "Disconnect all" : "Connect all" }}</button>
+        </div>
+        <div v-for="s in dep.items" :key="s.id" class="item">
+          <!-- an SFTP account (only files/mount, no tunnel, no terminal) is one row (ADR 0033) -->
+          <SftpRow
+            v-if="mountOnly(s)"
+            standalone
+            :server="s"
+            :drop-target="dropServer === s.id"
+            @log="log = { server: s.id, channel: $event }"
+            @new-group="groupPrompt = { mode: 'new', server: $event }"
+          />
+          <template v-else>
+            <ConnectionRow :server="s" @log="log = { server: $event, channel: 'tunnel' }" @new-group="groupPrompt = { mode: 'new', server: $event }" />
+            <SftpRow
+              v-if="s.modules.mount && s.sftp"
+              :server="s"
+              :drop-target="dropServer === s.id"
+              @log="log = { server: s.id, channel: $event }"
+              @new-group="groupPrompt = { mode: 'new', server: $event }"
+            />
+          </template>
+        </div>
+      </section>
+    </div>
+
+    <div class="divider" />
+    <div class="footer muted small">
+      Shows the connections ticked under “Connect” in the Connections tab. Tunnels use the current settings and are closed when the
+      app quits; SFTP mounts stay mounted.
+      <span v-if="o.data && o.data.servers.length">· {{ plural(o.data.servers.filter((s) => s.inConnect).length, "connection") }} ticked</span>
+    </div>
+
+    <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
+    <GroupNameModal
+      v-if="groupPrompt"
+      :title="groupPrompt.mode === 'rename' ? 'Rename favorites group' : 'New favorites group'"
+      :initial="groupPrompt.mode === 'rename' ? groupPrompt.group.name : ''"
+      @ok="groupOk"
+      @cancel="groupPrompt = null"
+    />
+  </div>
+</template>
+
+<style scoped>
+.tab { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.toolbar { padding: 9px 12px; flex-wrap: wrap; row-gap: 6px; }
+.search { gap: 6px; padding: 0 8px; height: 26px; width: 260px; border-radius: 7px; background: var(--field); border: 0.5px solid var(--line); }
+.search input { border: none; background: none; box-shadow: none; padding: 0; height: 24px; flex: 1; }
+.blocker { padding: 0 14px 10px; }
+.list { flex: 1; padding: 0 16px 12px; background: var(--pane); }
+.head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
+.item { border-bottom: 0.5px solid var(--line); }
+.footer { padding: 7px 12px; flex: none; }
+</style>

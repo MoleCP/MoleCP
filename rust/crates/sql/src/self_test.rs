@@ -1,0 +1,1010 @@
+//! Self-test cases of this crate (`dataQueries` with its nested `dataQueryTab`, `completion`, `valueAndExport`,
+//! `structureAndFunctions`, `variables`) – check names and order are stable (tests/regression.sh counts the `ok`
+//! lines).
+
+use std::collections::{BTreeSet, HashSet};
+
+use molecp_core::check::Checks;
+use molecp_core::models::{DatabaseEngine, ForwardEntry, ForwardKind};
+
+use crate::binary;
+use crate::catalog::{CatalogColumn, CatalogTable};
+use crate::completion::{self, Context, ItemKind};
+use crate::export::{self, ExportFormat, ExportOptions};
+use crate::format::{self, ValueFormat};
+use crate::functions;
+use crate::grid;
+use crate::kind::ColumnKind;
+use crate::lexer::{self, TokenKind, Utf16Range};
+use crate::overview::{SchemaOverview, TableInfo};
+use crate::quote;
+use crate::read_only;
+use crate::saved::{self, SavedQuery};
+use crate::source::{DataSourceKind, ServerStatusDot, TunnelState};
+use crate::structure::{Column, ForeignKey, Key, TableStructure};
+use crate::table::{SortKey, TableQuery, TableRef};
+use crate::tabular::TabularResult;
+use crate::text::utf16;
+use crate::variables;
+
+const MYSQL: DatabaseEngine = DatabaseEngine::Mysql;
+const PG: DatabaseEngine = DatabaseEngine::Postgresql;
+
+pub fn run(c: &mut Checks) {
+    data_queries(c);
+    client_noise(c);
+    qualify_tables(c);
+}
+
+/// The Query tab's database for a remote MCP query tool with only an SQL argument (ADR 0036): table names after FROM /
+/// JOIN of that database get its prefix – nothing else (strings, CTEs, subqueries, EXTRACT(… FROM …)).
+fn qualify_tables(c: &mut Checks) {
+    let tables = vec!["contracts".to_owned(), "leads".to_owned()];
+    let q = |sql: &str| crate::qualify::tables(sql, "shop_dev", &tables, MYSQL);
+    c.expect(
+        q("SELECT * FROM contracts c JOIN leads l ON l.id = c.lead_id")
+            == "SELECT * FROM `shop_dev`.contracts c JOIN `shop_dev`.leads l ON l.id = c.lead_id",
+        "qualify: FROM and JOIN tables of the chosen database",
+    );
+    c.expect(
+        q("WITH contracts AS (SELECT 1) SELECT 'from leads', EXTRACT(YEAR FROM leads) FROM contracts, x.leads")
+            == "WITH contracts AS (SELECT 1) SELECT 'from leads', EXTRACT(YEAR FROM leads) FROM contracts, x.leads",
+        "qualify: CTE names, strings, EXTRACT and qualified names stay",
+    );
+    c.expect(
+        crate::qualify::tables("SELECT * FROM contracts", "db", &tables, PG) == "SELECT * FROM contracts",
+        "qualify: PostgreSQL unchanged",
+    );
+}
+
+/// Warnings of the `mariadb` client must not hide the real error (Linux, seen with the test environment).
+fn client_noise(c: &mut Checks) {
+    let stderr = "WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.\n\
+                  ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)\n";
+    c.expect(
+        crate::client::client_error(stderr)
+            == "ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)",
+        "client: MariaDB ssl-verify warning dropped, error kept",
+    );
+    c.expect(
+        crate::client::client_error(
+            "mysql: Deprecated program name. It will be removed in a future release, use '/usr/bin/mariadb' instead\n",
+        )
+        .is_empty(),
+        "client: MariaDB program name warning dropped",
+    );
+    c.expect(
+        crate::client::client_error("WARNING: something else\nERROR 2003") == "WARNING: something else\nERROR 2003",
+        "client: other warnings stay",
+    );
+}
+
+#[allow(clippy::unnecessary_wraps)] // a non-NULL cell of an expected row
+fn s(v: &str) -> Option<String> {
+    Some(v.to_owned())
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| (*x).to_owned()).collect()
+}
+
+/// Location of `needle` in UTF-16 units.
+fn utf16_find(text: &str, needle: &str) -> usize {
+    text.find(needle).map_or(0, |i| text[..i].encode_utf16().count())
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// Data tab (ADR 0027).
+fn data_queries(c: &mut Checks) {
+    let my = TableRef::new(MYSQL, "shop", "order`s");
+    let mut q = TableQuery::new(my.clone());
+    c.expect(
+        q.select() == "SELECT * FROM `shop`.`order``s` LIMIT 100",
+        "data: default select with 100 rows, backtick doubled",
+    );
+    q.filter = "id IN (10, 20, 33, 45)".into();
+    q.order = vec![SortKey::desc("created at")];
+    q.offset = 200;
+    c.expect(
+        q.select()
+            == "SELECT * FROM `shop`.`order``s` WHERE id IN (10, 20, 33, 45) ORDER BY `created at` DESC LIMIT 100 OFFSET 200",
+        "data: filter, order, offset",
+    );
+    c.expect(
+        q.count() == "SELECT COUNT(*) FROM `shop`.`order``s` WHERE id IN (10, 20, 33, 45)",
+        "data: count with filter",
+    );
+    let mut multi = TableQuery::new(my.clone());
+    multi.filter = "a > 1".into();
+    multi.order = vec![SortKey::asc("b"), SortKey::desc("c")];
+    multi.limit = 50;
+    multi.offset = 100;
+    multi.columns = Some(strings(&["b", "c"]));
+    c.expect(
+        multi.select()
+            == "SELECT `b`, `c` FROM `shop`.`order``s` WHERE a > 1 ORDER BY `b`, `c` DESC LIMIT 50 OFFSET 100"
+            && multi.script()
+                == "SELECT `b`, `c`\nFROM `shop`.`order``s`\nWHERE a > 1\nORDER BY `b`, `c` DESC\nLIMIT 50 OFFSET 100;",
+        "data: several sort columns, explicit columns, readable script for Open in Query",
+    );
+    multi.columns = None;
+    multi.order = Vec::new();
+    multi.filter = String::new();
+    multi.offset = 0;
+    c.expect(
+        multi.script() == "SELECT *\nFROM `shop`.`order``s`\nLIMIT 50;",
+        "data: plain script without WHERE (PostgreSQL has no WHERE 1)",
+    );
+    let asc = TableQuery::toggled(&[], "a", false);
+    let desc = TableQuery::toggled(&asc, "a", false);
+    let off = TableQuery::toggled(&desc, "a", false);
+    let added = TableQuery::toggled(&[SortKey::asc("a")], "b", true);
+    let added_desc = TableQuery::toggled(&added, "b", true);
+    let order = TableQuery::toggled(&added_desc, "b", true);
+    c.expect(
+        asc == [SortKey::asc("a")]
+            && desc == [SortKey::desc("a")]
+            && off.is_empty()
+            && added == [SortKey::asc("a"), SortKey::asc("b")]
+            && added_desc.last().is_some_and(|k| k.descending)
+            && order == [SortKey::asc("a")]
+            && TableQuery::toggled(&added, "c", false) == [SortKey::asc("c")],
+        "data: header click ascending → descending → off, ⇧-click adds / flips / removes",
+    );
+    q.limit = 0;
+    c.expect(q.select().ends_with("LIMIT 1 OFFSET 200"), "data: limit at least 1");
+    q.limit = 10_000_000;
+    c.expect(q.select().contains("LIMIT 100000"), "data: limit capped");
+    let pg = TableRef::new(PG, "reporting.public", "my\"table");
+    c.expect(
+        pg.database.as_deref() == Some("reporting")
+            && pg.schema == "public"
+            && pg.qualified() == "\"public\".\"my\"\"table\"",
+        "data: PostgreSQL database.schema split, double quote doubled",
+    );
+    c.expect(
+        my.connection_database() == "shop" && pg.connection_database() == "reporting",
+        "data: connects to the table's database (MySQL schema, PostgreSQL database)",
+    );
+    c.expect(
+        TableQuery::new(pg.clone()).select() == "SELECT * FROM \"public\".\"my\"\"table\" LIMIT 100",
+        "data: PostgreSQL select",
+    );
+
+    let refused = |filter: &str| {
+        let mut query = TableQuery::new(my.clone());
+        filter.clone_into(&mut query.filter);
+        query.checked(&query.select()).is_err()
+    };
+    c.expect(
+        refused("1=1; DROP TABLE x")
+            && refused("1=1; UPDATE x SET a=1")
+            && refused("1=1 INTO OUTFILE '/tmp/x'")
+            && refused("name = 'a\\' OR 1=1 -- '"),
+        "data: write statements, second statement, backslash before quote refused",
+    );
+    c.expect(
+        !refused("id IN (10, 20, 33, 45)")
+            && !refused("name LIKE 'Max%' AND created_at > '2026-11-01'")
+            && !refused("note = 'a; b'"),
+        "data: normal filters pass (also ; inside a string)",
+    );
+
+    c.expect(
+        quote::value("42").as_deref() == Some("42")
+            && quote::value("-1.5").as_deref() == Some("-1.5")
+            && quote::value("O'Brien").as_deref() == Some("'O''Brien'")
+            && quote::value("a\\b").is_none()
+            && quote::value("x\ny").is_none()
+            && quote::value("12abc").as_deref() == Some("'12abc'"),
+        "data: quick filter values (numbers, quotes doubled, backslash/control chars refused)",
+    );
+
+    let tsv = "id\tname\tnote\n1\tA\\tB\tNULL\n2\tline\\nbreak\tback\\\\slash\n";
+    let parsed = TabularResult::parse(tsv, true);
+    c.expect(
+        parsed.columns == strings(&["id", "name", "note"])
+            && parsed.rows.len() == 2
+            && parsed.rows[0] == vec![s("1"), s("A\tB"), None]
+            && parsed.rows[1] == vec![s("2"), s("line\nbreak"), s("back\\slash")],
+        "data: mysql batch output unescaped, NULL → nil",
+    );
+    c.expect(
+        TabularResult::parse("(no rows)", true).columns.is_empty(),
+        "data: no rows",
+    );
+
+    let structure = TableStructure::parse_text(
+        "c\tt\tn\td\te\tm\nid\tint\tNO\tNULL\tauto_increment\t\nemail\tvarchar(200)\tYES\tNULL\t\tLogin\nshop_id\tint\tNO\t0\t\t\n",
+        "n\tk\tc\tt\nPRIMARY\tPRIMARY\tid\tBTREE\nmail\tUNIQUE\temail\tBTREE\nidx_shop\tINDEX\tshop_id\tBTREE\nidx_shop\tINDEX\tid\tBTREE\n",
+        "a\tb\tc\td\te\nfk_shop\tshop_id\tshop\tshops\tid\n",
+        true,
+    );
+    c.expect(
+        structure.columns.iter().map(|c| c.key.as_str()).collect::<Vec<_>>() == ["PRI", "UNI", "MUL"]
+            && structure.columns.get(1).is_some_and(|c| c.nullable)
+            && structure.columns.first().is_some_and(|c| c.default_value.is_none())
+            && structure
+                .columns
+                .get(2)
+                .is_some_and(|c| c.default_value.as_deref() == Some("0")),
+        "data: columns with key markers, null, default",
+    );
+    c.expect(
+        structure.keys.len() == 3
+            && structure.keys[2].columns == strings(&["shop_id", "id"])
+            && structure
+                .foreign_keys
+                .first()
+                .is_some_and(|f| f.referenced_table == "shop.shops"),
+        "data: keys (multi-column) and foreign keys",
+    );
+    c.expect(
+        TableStructure::columns_query(&TableRef::new(MYSQL, "a\\b", "t")).is_none()
+            && TableStructure::columns_query(&TableRef::new(MYSQL, "o'k", "t")).is_some_and(|q| q.contains("'o''k'")),
+        "data: structure query literals (quote doubled, backslash refused)",
+    );
+    structure_collations(c);
+    data_query_tab(c);
+}
+
+/// Column collations in the Structure pane and the schema overview – mixed collations break MySQL joins.
+fn structure_collations(c: &mut Checks) {
+    let info = TableInfo::parse(&TabularResult::parse(
+        "n\tt\te\tr\td\ti\tf\ta\tc\trf\tct\tut\tcm\n\
+         orders\tBASE TABLE\tInnoDB\t5000\t1589248\t360448\t0\t5001\tutf8mb4_0900_ai_ci\tDynamic\t2026-01-02 10:00:00\tNULL\t\n",
+        true,
+    ));
+    let structure = TableStructure::parse_text(
+        "c\tt\tn\td\te\tm\tl\nid\tint\tNO\tNULL\t\t\tNULL\nname\tvarchar(50)\tYES\tNULL\t\t\tutf8mb4_0900_ai_ci\n\
+         code\tvarchar(10)\tYES\tNULL\t\t\tlatin1_swedish_ci\n",
+        "n\tk\tc\tt\n",
+        "a\tb\tc\td\te\n",
+        true,
+    )
+    .with_table(info.into_iter().next(), MYSQL);
+    let differs: Vec<bool> = structure
+        .columns
+        .iter()
+        .map(|col| structure.collation_differs(col))
+        .collect();
+    c.expect(
+        structure.columns.first().is_some_and(|col| col.collation.is_none())
+            && differs == [false, false, true]
+            && structure
+                .table
+                .as_ref()
+                .is_some_and(|t| t.engine.as_deref() == Some("InnoDB") && t.rows == Some(5000)),
+        "data: column collations, differing from the table's default",
+    );
+    let pg = TableStructure::parse_text(
+        "c\tt\tn\td\te\tm\tl\nname\ttext\tYES\t\t\t\tdefault\nkey\ttext\tYES\t\t\t\tC\n",
+        "",
+        "",
+        false,
+    )
+    .with_table(None, PG);
+    c.expect(
+        pg.columns
+            .iter()
+            .map(|col| pg.collation_differs(col))
+            .collect::<Vec<_>>()
+            == [false, true],
+        "data: PostgreSQL collations differ from \"default\"",
+    );
+    let overview = SchemaOverview::parse(
+        &TabularResult::parse("a\tb\nutf8mb4\tutf8mb4_0900_ai_ci\n", true),
+        &TabularResult::parse(
+            "n\tt\te\tr\td\ti\tf\ta\tc\trf\tct\tut\tcm\nv\tVIEW\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\tVIEW\n",
+            true,
+        ),
+        &TabularResult::parse("t\tc\tl\norders\tcode\tlatin1_swedish_ci\n", true),
+        false,
+    );
+    c.expect(
+        overview.collation.as_deref() == Some("utf8mb4_0900_ai_ci")
+            && overview.tables.first().is_some_and(|t| t.view && t.comment.is_empty())
+            && overview
+                .collation_uses()
+                .first()
+                .is_some_and(|u| u.collation == "latin1_swedish_ci" && u.columns == 1),
+        "data: schema overview (views, collations in use)",
+    );
+    c.expect(
+        TableInfo::query(MYSQL, "o'k", Some("t"))
+            .is_some_and(|q| q.contains("'o''k'") && q.contains("TABLE_NAME = 't'"))
+            && SchemaOverview::collations_query(PG, "a\\b").is_none(),
+        "data: schema overview query literals",
+    );
+}
+
+/// SET @variables put into the query; WITH queries pass the SELECT check.
+fn variables_cases(c: &mut Checks) {
+    let script = "SET @PRODUCT = 'PRO';\nSET @REGION = '5222' COLLATE utf8mb4_general_ci;\nSET @DATE_FROM = '2020-01-01', @n := 10;\n\
+                  -- comment; with semicolon\nSELECT product, '@PRODUCT' AS literal FROM audit\n\
+                  WHERE product = @PRODUCT AND region = @region AND d = @DATE_FROM\nLIMIT @n;\nSELECT 1";
+    let cursor = utf16_find(script, "WHERE");
+    let prepared = variables::prepare(script, Utf16Range::default(), cursor, MYSQL);
+    let value = match prepared {
+        Ok(value) => value,
+        Err(rejection) => return c.expect(false, &format!("variables: prepare ({rejection})")),
+    };
+    c.expect(
+        value.statement.ends_with(
+            "WHERE product = 'PRO' AND region = ('5222' COLLATE utf8mb4_general_ci) AND d = '2020-01-01'\nLIMIT 10",
+        ) && value.statement.contains("'@PRODUCT' AS literal")
+            && value.variables.iter().map(|v| v.name.as_str()).collect::<Vec<_>>()
+                == ["@product", "@region", "@date_from", "@n"],
+        "variables: SET values put in (literal as is, expression in parentheses, case-insensitive, not inside strings)",
+    );
+    match read_only::check_select(&value.statement, MYSQL) {
+        Ok(checked) => {
+            c.expect(
+                !checked.contains('@') || checked.contains("'@PRODUCT'"),
+                "variables: result passes the SELECT check",
+            );
+        }
+        Err(_) => c.expect(false, "variables: result passes the SELECT check"),
+    }
+    let refused = |text: &str, cursor: Option<usize>, selection: Utf16Range| {
+        variables::prepare(text, selection, cursor.unwrap_or_else(|| utf16_len(text)), MYSQL).is_err()
+    };
+    let none = Utf16Range::default();
+    c.expect(
+        refused("SELECT @missing", None, none)
+            && refused("SET NAMES utf8;\nSELECT 1", None, none)
+            && refused("SET @a = 1;", Some(3), none)
+            && refused("SET @a = 1;\nSELECT 1;\nSELECT 2", None, Utf16Range::new(0, 25)),
+        "variables: unknown variable, SET other than @var, cursor on SET, two queries in a selection refused",
+    );
+    match variables::prepare("SET @a = 2; SET @b = @a * 3;\nSELECT @b, @@version", none, 40, MYSQL) {
+        Ok(chained) => c.expect(
+            chained.statement == "SELECT ((2) * 3), @@version" || chained.statement == "SELECT (2 * 3), @@version",
+            &format!(
+                "variables: a variable used in a later SET, system variables untouched ({})",
+                chained.statement
+            ),
+        ),
+        Err(_) => c.expect(false, "variables: chained"),
+    }
+    // a SET value cannot break out: ";" ends the SET (outside strings), parentheses must balance, strings stay strings
+    let safe = variables::prepare("SET @x = '1; DROP TABLE t';\nSELECT @x", none, 35, MYSQL);
+    c.expect(
+        refused("SET @x = 1);\nSELECT @x", None, none)
+            && refused("SET @x = (1;\nSELECT @x", None, none)
+            && safe.ok().map(|p| p.statement).as_deref() == Some("SELECT '1; DROP TABLE t'"),
+        "variables: values cannot break out of their place",
+    );
+    let with = "WITH monthly AS (\n  SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, COUNT(*) AS n FROM orders GROUP BY month\n)\n\
+                SELECT * FROM monthly ORDER BY month";
+    c.expect(
+        read_only::check_select(with, MYSQL).is_ok()
+            && read_only::check_select(
+                "WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT * FROM n",
+                PG,
+            )
+            .is_ok(),
+        "variables: WITH … SELECT (also RECURSIVE) passes",
+    );
+    c.expect(
+        lexer::statements("-- a\nSET @a=1; ;  SELECT 1 ; -- end", MYSQL).len() == 2,
+        "variables: statement list skips empty parts",
+    );
+    // found while porting to Rust (2026-11-21): grapheme scanning let a combining mark hide a quote; NBSP crashed SET
+    c.expect(
+        read_only::check("SELECT '\u{301}' ; DELETE FROM t; '", MYSQL).is_err()
+            && read_only::check("SELECT 1 ;\u{301} DELETE FROM t", MYSQL).is_err(),
+        "read-only: combining mark after a quote or semicolon does not hide a second statement",
+    );
+    let _ = variables::prepare("SET\u{00A0}@a = 1;\nSELECT @a", none, 20, MYSQL);
+    c.expect(true, "variables: other whitespace before the name does not crash"); // reaching this line is the check
+}
+
+/// Column search, index markers, function help.
+fn structure_and_functions(c: &mut Checks) {
+    let structure = TableStructure {
+        columns: vec![
+            Column::new("id", "int", false, ""),
+            Column::new("shop_id", "int", false, "Shop"),
+            Column::new("created_at", "datetime", true, ""),
+            Column::new("email", "varchar(200)", true, "Customer login"),
+        ],
+        keys: vec![
+            Key::new("PRIMARY", "PRIMARY", &["id"], "BTREE"),
+            Key::new("idx_shop_created", "INDEX", &["shop_id", "created_at"], "BTREE"),
+            Key::new("uq_email", "UNIQUE", &["email"], "BTREE"),
+        ],
+        foreign_keys: vec![ForeignKey {
+            name: "fk_shop".into(),
+            columns: strings(&["shop_id"]),
+            referenced_table: "shop.shops".into(),
+            referenced_columns: strings(&["id"]),
+        }],
+        ..Default::default()
+    };
+    let found = structure.filtered("CREAT");
+    let names = |s: &TableStructure| s.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    c.expect(
+        names(&found) == ["created_at"]
+            && found.keys.iter().map(|k| k.name.as_str()).collect::<Vec<_>>() == ["idx_shop_created"]
+            && found.foreign_keys.is_empty()
+            && names(&structure.filtered("login")) == ["email"]
+            && structure.filtered("varchar").columns.len() == 1
+            && structure.filtered(" ").columns.len() == 4,
+        "structure: column search (name, type, comment) with its keys",
+    );
+    let marks = structure.column_marks();
+    let mark = |name: &str| marks.get(name).cloned().unwrap_or_default();
+    c.expect(
+        mark("id").primary
+            && mark("email").unique
+            && mark("shop_id").indexed
+            && mark("shop_id").foreign_key.as_deref() == Some("shop.shops (id)")
+            && mark("created_at").in_index
+            && marks.get("created_at").is_some_and(|m| !m.indexed)
+            && mark("created_at").notes == ["Index idx_shop_created (column 2 of 2)"],
+        "structure: index markers per column (primary, unique, first / later index column, foreign key)",
+    );
+    let fulltext = TableStructure {
+        columns: Vec::new(),
+        keys: vec![
+            Key::new("ft", "INDEX", &["body"], "FULLTEXT"),
+            Key::new("sp", "INDEX", &["loc"], "SPATIAL"),
+        ],
+        ..Default::default()
+    };
+    let ft_marks = fulltext.column_marks();
+    c.expect(
+        fulltext.keys.iter().map(Key::display_kind).collect::<Vec<_>>() == ["FULLTEXT", "SPATIAL"]
+            && ft_marks.get("body").is_some_and(|m| m.fulltext && !m.indexed)
+            && ft_marks.get("loc").is_some_and(|m| m.spatial),
+        "structure: FULLTEXT / SPATIAL indexes recognized (own colors)",
+    );
+    c.expect(
+        binary::display("D9EADF256E1F450A90DCD04D4F5DA14B") == "d9eadf25-6e1f-450a-90dc-d04d4f5da14b"
+            && binary::display("0A0B") == "0x0a0b"
+            && binary::display("\\x0a0b") == "0x0a0b"
+            && binary::display("") == "0x"
+            && binary::literal("d9eadf25-6e1f-450a-90dc-d04d4f5da14b").as_deref()
+                == Some("0xd9eadf256e1f450a90dcd04d4f5da14b")
+            && binary::literal("0x0a0b").as_deref() == Some("0x0a0b")
+            && binary::literal("hello").is_none()
+            && binary::literal("0xabc").is_none(),
+        "binary: 16 bytes as UUID, others 0x…, back to a hex literal",
+    );
+    let bin_query = TableQuery::new(TableRef::new(MYSQL, "sso", "users"))
+        .with_binary(BTreeSet::from(["uuid".to_owned()]), strings(&["id", "uuid"]));
+    let pg_query = TableQuery::new(TableRef::new(PG, "db.public", "t"))
+        .with_binary(BTreeSet::from(["b".to_owned()]), strings(&["a", "b"]));
+    c.expect(
+        bin_query.select() == "SELECT `id`, HEX(`uuid`) AS `uuid` FROM `sso`.`users` LIMIT 100"
+            && pg_query.select() == "SELECT * FROM \"public\".\"t\" LIMIT 100",
+        "binary: MySQL selects HEX(col), PostgreSQL bytea as it is",
+    );
+    let mut history: Vec<String> = Vec::new();
+    let filters: Vec<String> = ["a = 1", "b = 2", "a = 1"]
+        .iter()
+        .map(|f| (*f).to_owned())
+        .chain((1..=12).map(|n| format!("n = {n}")))
+        .collect();
+    for filter in &filters {
+        history = grid::remembered(filter, &history);
+    }
+    c.expect(
+        history.len() == 10
+            && history.first().map(String::as_str) == Some("n = 12")
+            && history.iter().collect::<HashSet<_>>().len() == 10
+            && grid::remembered("b = 2", &strings(&["a", "b = 2", "c"])) == strings(&["b = 2", "a", "c"]),
+        "filters: history newest first, no duplicates, 10 at most",
+    );
+    c.expect(
+        grid::short_type("enum('S','M','L')") == "enum(3)"
+            && grid::short_type("set('a,b','c')") == "set(2)"
+            && grid::short_type("varchar(50)") == "varchar(50)",
+        "structure: enum/set types shortened in the column list",
+    );
+
+    let hint = |text: &str, engine: DatabaseEngine| -> Option<String> {
+        let cursor = utf16_find(text, "|");
+        let clean = text.replace('|', "");
+        functions::hint(&clean, cursor, engine).map(|h| {
+            format!(
+                "{}:{}",
+                h.entry.name,
+                h.argument.map_or_else(|| "-".to_owned(), |a| a.to_string())
+            )
+        })
+    };
+    let my_hint = |text: &str| hint(text, MYSQL);
+    c.expect(
+        my_hint("SELECT MAX(|id) FROM t").as_deref() == Some("MAX:0")
+            && my_hint("SELECT ma|x(id)").as_deref() == Some("MAX:-")
+            && my_hint("SELECT IFNULL(a, |b)").as_deref() == Some("IFNULL:1")
+            && my_hint("SELECT ROUND(AVG(|x), 2)").as_deref() == Some("AVG:0")
+            && my_hint("SELECT ROUND(AVG(x), |2)").as_deref() == Some("ROUND:1")
+            && my_hint("SELECT CONCAT(a, ',', b, |c)").as_deref() == Some("CONCAT:2")
+            && my_hint("SELECT COUNT(*) |FROM t").is_none()
+            && my_hint("SELECT DATE_FORMAT(d, '%Y(', |x").as_deref() == Some("DATE_FORMAT:1"),
+        "functions: call around the cursor, argument index (strings ignored)",
+    );
+    c.expect(
+        hint("SELECT IFNULL(|a, b)", PG).is_none()
+            && hint("SELECT STRING_AGG(|a, ',')", PG).as_deref() == Some("STRING_AGG:0")
+            && my_hint("SELECT ceiling(|x)").as_deref() == Some("CEIL:0")
+            && my_hint("SELECT my_udf(|x)").is_none(),
+        "functions: per engine, aliases, unknown functions",
+    );
+    let ctx = Context {
+        engine: MYSQL,
+        tables: &[],
+        context_tables: &[],
+        default_schema: None,
+        manual: false,
+    };
+    let items = completion::suggestions("SELECT ma", 9, &ctx)
+        .map(|s| s.items)
+        .unwrap_or_default();
+    let function = items.iter().find(|i| i.kind == ItemKind::Function);
+    c.expect(
+        function.is_some_and(|f| f.text == "max(" && f.detail == "MAX(expr)"),
+        "functions: offered by the completion with signature",
+    );
+    let unique: HashSet<String> = functions::ENTRIES
+        .iter()
+        .map(|e| format!("{}|{}", e.name, e.engines))
+        .collect();
+    c.expect(
+        unique.len() == functions::ENTRIES.len(),
+        "functions: no duplicate entries",
+    );
+}
+
+/// Value viewer formats and export rendering.
+fn value_and_export(c: &mut Checks) {
+    let json = r#"{"b":1,"a":[1,2,{"x":"a,b:{c}\"q"}],"e":{},"f":[]}"#;
+    c.expect(
+        format::pretty_json(json).as_deref()
+            == Some("{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2,\n    {\n      \"x\": \"a,b:{c}\\\"q\"\n    }\n  ],\n  \"e\": {},\n  \"f\": []\n}"),
+        "value: JSON formatted, key order and string contents kept",
+    );
+    c.expect(
+        format::pretty_json("{broken").is_none()
+            && format::pretty_json("42").is_none()
+            && format::formats(json) == [ValueFormat::Json, ValueFormat::Text, ValueFormat::Hex]
+            && format::formats("plain") == [ValueFormat::Text, ValueFormat::Hex],
+        "value: JSON only for valid objects/arrays, formats offered",
+    );
+    c.expect(
+        format::pretty_xml("<a><b x=\"1\">t</b></a>").is_some_and(|x| x.contains("\n    <b x=\"1\">t</b>"))
+            && format::formats("<a>x</a>").first() == Some(&ValueFormat::Xml)
+            && format::pretty_xml("<a>").is_none(),
+        "value: XML formatted",
+    );
+    c.expect(
+        format::hex_dump("AB\nü", format::DEFAULT_HEX_LIMIT)
+            == "00000000  41 42 0a c3 bc                                    |AB...|",
+        "value: hex dump of the UTF-8 bytes",
+    );
+
+    let result = TabularResult::new(
+        strings(&["id", "name", "meta", "note"]),
+        vec![
+            vec![s("1"), s("a;b \"q\""), s("{\"n\":1}"), None],
+            vec![s("2"), s("line\nbreak"), None, s("x|y")],
+        ],
+    );
+    let kinds = [
+        ColumnKind::Integer,
+        ColumnKind::Text,
+        ColumnKind::Json,
+        ColumnKind::Text,
+    ];
+    let mut options = ExportOptions::default();
+    let csv = export::render(&result, &[0, 1, 3], &kinds, &options, MYSQL);
+    c.expect(
+        csv == "id,name,note\n1,a;b \"q\",\n2,\"line\nbreak\",x|y\n"
+            || csv == "id,name,note\n1,\"a;b \"\"q\"\"\",\n2,\"line\nbreak\",x|y\n",
+        "export: CSV quoting, NULL empty, chosen columns",
+    );
+    options = ExportOptions::excel();
+    options.null_text = "NULL".into();
+    let excel = export::render(&result, &[0, 1], &kinds, &options, MYSQL);
+    c.expect(
+        excel == "id;name\r\n1;\"a;b \"\"q\"\"\"\r\n2;\"line\nbreak\"\r\n"
+            && export::data(&excel, &options).starts_with(&[0xEF, 0xBB, 0xBF]),
+        "export: Excel preset (semicolon, BOM, CRLF)",
+    );
+    options = ExportOptions {
+        format: ExportFormat::Json,
+        ..ExportOptions::default()
+    };
+    c.expect(
+        export::render(&result, &[0, 2, 3], &kinds, &options, MYSQL)
+            == "[\n  {\"id\": 1, \"meta\": {\"n\":1}, \"note\": null},\n  {\"id\": 2, \"meta\": null, \"note\": \"x|y\"}\n]\n",
+        "export: JSON (numbers, JSON columns, null)",
+    );
+    options.format = ExportFormat::Sql;
+    options.table_name = "shop.orders".into();
+    options.rows_per_insert = 1;
+    let sql = export::render(
+        &TabularResult::new(
+            strings(&["id", "t"]),
+            vec![vec![s("1"), s("it's \\ x")], vec![s("2"), None]],
+        ),
+        &[0, 1],
+        &[ColumnKind::Integer, ColumnKind::Text],
+        &options,
+        MYSQL,
+    );
+    c.expect(
+        sql == "INSERT INTO `shop`.`orders` (`id`, `t`) VALUES\n  (1, 'it''s \\\\ x');\nINSERT INTO `shop`.`orders` (`id`, `t`) VALUES\n  (2, NULL);\n",
+        "export: SQL INSERT per chunk, quotes doubled, MySQL backslash escaped",
+    );
+    options.format = ExportFormat::Markdown;
+    c.expect(
+        export::render(&result, &[0, 3], &kinds, &options, MYSQL)
+            == "| id | note |\n| ---: | --- |\n| 1 |  |\n| 2 | x\\|y |\n",
+        "export: Markdown (pipe escaped, numbers right)",
+    );
+}
+
+fn table(schema: &str, name: &str, rows: Option<i64>, columns: &[(&str, &str)]) -> CatalogTable {
+    CatalogTable {
+        schema: schema.into(),
+        name: name.into(),
+        comment: None,
+        rows,
+        view: None,
+        columns: columns.iter().map(|(n, t)| CatalogColumn::new(n, t)).collect(),
+    }
+}
+
+/// Autocompletion of tables and columns from the catalog.
+fn completion_cases(c: &mut Checks) {
+    let orders = table(
+        "shop",
+        "orders",
+        Some(250),
+        &[
+            ("id", "int"),
+            ("shop_id", "int"),
+            ("created_at", "datetime"),
+            ("order", "int"),
+        ],
+    );
+    let shops = table("shop", "shops", Some(2), &[("id", "int"), ("name", "varchar(50)")]);
+    let other = table("crm", "customers", None, &[("email", "varchar(200)")]);
+    let tables = vec![orders.clone(), shops, other];
+    let context = std::slice::from_ref(&orders);
+    let texts = |text: &str, cursor: Option<usize>, ctx_tables: &[CatalogTable], manual: bool| -> Vec<String> {
+        let ctx = Context {
+            engine: MYSQL,
+            tables: &tables,
+            context_tables: ctx_tables,
+            default_schema: Some("shop"),
+            manual,
+        };
+        completion::suggestions(text, cursor.unwrap_or_else(|| utf16_len(text)), &ctx)
+            .map(|s| s.items.into_iter().map(|i| i.text).collect())
+            .unwrap_or_default()
+    };
+    let t = |text: &str| texts(text, None, &[], false);
+    c.expect(
+        t("SELECT * FROM sh") == ["shops", "shop"],
+        "complete: table after FROM (default schema unqualified), then schema",
+    );
+    c.expect(
+        t("SELECT * FROM cu") == ["crm.customers"],
+        "complete: table of another schema qualified",
+    );
+    c.expect(
+        texts(
+            "SELECT o. FROM orders o JOIN shops s ON s.id = o.shop_id",
+            Some(9),
+            &[],
+            false,
+        ) == ["id", "shop_id", "created_at", "`order`"],
+        "complete: alias. → its columns (keyword column quoted)",
+    );
+    c.expect(
+        texts("SELECT s.na FROM orders o, shops s", Some(11), &[], false) == ["name"],
+        "complete: alias from a comma list",
+    );
+    c.expect(
+        t("SELECT * FROM orders WHERE cr") == ["created_at", "crm.customers", "crm", "cross"],
+        "complete: columns of the FROM table first",
+    );
+    c.expect(
+        texts("shop_", None, context, false) == ["shop_id"]
+            && texts("sh", None, context, false).get(..3) == Some(&strings(&["shop_id", "shops", "shop"])[..]),
+        "complete: filter uses the shown table's columns",
+    );
+    c.expect(
+        t("SELECT * FROM crm.") == ["customers"]
+            && texts("SELECT shop.orders.cr FROM shop.orders", Some(21), &[], false) == ["created_at"],
+        "complete: schema. → tables, schema.table. → columns",
+    );
+    c.expect(
+        t("SELECT 'or").is_empty()
+            && t("SELECT 1 -- or").is_empty()
+            && t("SELECT 12").is_empty()
+            && t("SELECT ").is_empty(),
+        "complete: nothing inside strings/comments, after numbers or without a prefix",
+    );
+    c.expect(
+        texts("SELECT ", None, &[], true).len() == 5
+            && t("SEL").contains(&"SELECT".to_owned())
+            && t("wh").contains(&"where".to_owned()),
+        "complete: manual trigger without prefix, keywords in the typed case",
+    );
+    c.expect(
+        !t("SELECT * FROM orders WHERE id").contains(&"id".to_owned())
+            && t("SELECT * FROM orders WHERE cre").first().map(String::as_str) == Some("created_at"),
+        "complete: no item for a word that is already complete",
+    );
+}
+
+/// Query tab, colors: column kinds, SQL tokens, statement under the cursor, SELECT-only check.
+fn data_query_tab(c: &mut Checks) {
+    use ColumnKind::{Binary, Bool, Date, Decimal, Enumeration, Integer, Json, Other, Text};
+    use TokenKind::{Comment, Function, Identifier, Keyword, Number, QuotedIdentifier, Semicolon, String as Str};
+    let types: [(&str, ColumnKind); 21] = [
+        ("int(10) unsigned", Integer),
+        ("bigint", Integer),
+        ("integer", Integer),
+        ("tinyint(1)", Bool),
+        ("boolean", Bool),
+        ("interval", Date),
+        ("timestamp without time zone", Date),
+        ("datetime(6)", Date),
+        ("year", Date),
+        ("decimal(10,2)", Decimal),
+        ("double precision", Decimal),
+        ("character varying(255)", Text),
+        ("longtext", Text),
+        ("uuid", Text),
+        ("jsonb", Json),
+        ("varbinary(16)", Binary),
+        ("bytea", Binary),
+        ("enum('a','b')", Enumeration),
+        ("set('x')", Enumeration),
+        ("integer[]", Other),
+        ("point", Other),
+    ];
+    let wrong: Vec<&str> = types
+        .iter()
+        .filter(|(t, k)| ColumnKind::of_type(t) != Some(*k))
+        .map(|(t, _)| *t)
+        .collect();
+    // the check name contains the mismatches as an array ("[]" when all match)
+    let wrong_text = format!(
+        "[{}]",
+        wrong.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(", ")
+    );
+    c.expect(
+        wrong.is_empty(),
+        &format!("query: column kinds from declared types {wrong_text}"),
+    );
+    c.expect(
+        ColumnKind::of_type("").is_none()
+            && ColumnKind::infer([s("1"), None, s("-20")]) == Integer
+            && ColumnKind::infer([s("1.5"), s("2")]) == Decimal
+            && ColumnKind::infer([s("2026-11-20 10:00:00"), s("2026-01-01")]) == Date
+            && ColumnKind::infer([s("{\"a\":1}"), s("[]")]) == Json
+            && ColumnKind::infer([s("12"), s("abc")]) == Text
+            && ColumnKind::infer([None, None]) == Text,
+        "query: column kinds guessed from values",
+    );
+
+    let sql = "SELECT `id`, COUNT(*) AS n -- c\nFROM t WHERE x = 'a;b' AND y IN (1, 2.5e3) # m\n; select 2";
+    let kinds: Vec<TokenKind> = lexer::tokens(sql, MYSQL).iter().map(|t| t.kind).collect();
+    c.expect(
+        kinds
+            == [
+                Keyword,
+                QuotedIdentifier,
+                Function,
+                Keyword,
+                Identifier,
+                Comment,
+                Keyword,
+                Identifier,
+                Keyword,
+                Identifier,
+                Str,
+                Keyword,
+                Identifier,
+                Keyword,
+                Number,
+                Number,
+                Comment,
+                Semicolon,
+                Keyword,
+                Number,
+            ],
+        "query: mysql tokens (backticks, function, comments, string with ;)",
+    );
+    let pg_kinds: Vec<TokenKind> = lexer::tokens("select \"Name\", $$a;b$$, t.select from s.t -- x", PG)
+        .iter()
+        .map(|t| t.kind)
+        .collect();
+    c.expect(
+        pg_kinds
+            == [
+                Keyword,
+                QuotedIdentifier,
+                Str,
+                Identifier,
+                Identifier,
+                Keyword,
+                Identifier,
+                Identifier,
+                Comment,
+            ],
+        "query: postgres tokens (double quotes = identifier, dollar quote, qualified names are no keywords)",
+    );
+
+    let script = "SELECT 1;\n\n-- second\nSELECT 'x;y'\nFROM t WHERE id IN (1, 2);\n";
+    let u = utf16(script);
+    let at = |location: usize| lexer::statement(script, location, MYSQL).map(|r| lexer::text_of(&u, r));
+    let second = "-- second\nSELECT 'x;y'\nFROM t WHERE id IN (1, 2)";
+    c.expect(
+        at(3).as_deref() == Some("SELECT 1")
+            && at(9).as_deref() == Some("SELECT 1")
+            && at(utf16_find(script, "FROM")).as_deref() == Some(second)
+            && at(u.len()).as_deref() == Some(second)
+            && lexer::statement(" -- only\n", 2, MYSQL).is_none(),
+        "query: statement under the cursor (after ; = the one before, ; in strings ignored, closing parenthesis kept)",
+    );
+
+    let allowed = |sql: &str, engine: DatabaseEngine| read_only::check_select(sql, engine).is_ok();
+    c.expect(
+        allowed("SELECT * FROM t WHERE id IN (10, 20, 33, 45)", MYSQL)
+            && allowed("with x as (select 1) select * from x", MYSQL)
+            && allowed(
+                "SELECT REPLACE(name, 'a', 'b'), INSERT(name, 1, 2, 'x'), CONVERT(n USING utf8mb4) FROM t",
+                MYSQL,
+            )
+            && allowed("SELECT 'update; delete' AS note, `update` FROM t", MYSQL)
+            && allowed("select \"delete\" from t", PG),
+        "query: SELECTs pass (functions, write words in strings or quoted identifiers)",
+    );
+    c.expect(
+        !allowed("SHOW TABLES", MYSQL)
+            && !allowed("EXPLAIN SELECT 1", MYSQL)
+            && !allowed("DESCRIBE t", MYSQL)
+            && !allowed("UPDATE t SET a = 1", MYSQL)
+            && !allowed("SELECT 1; DROP TABLE t", MYSQL)
+            && !allowed("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", PG)
+            && !allowed("WITH x AS (SELECT 1) UPDATE t SET a = 1", MYSQL)
+            && !allowed("SELECT * INTO @a FROM t", MYSQL)
+            && !allowed("SELECT * FROM t FOR UPDATE", MYSQL)
+            && !allowed("SELECT * INTO new_table FROM t", PG)
+            && !allowed("/* x */ DELETE FROM t", MYSQL)
+            && !allowed("(SELECT 1)", MYSQL),
+        "query: everything but SELECT refused",
+    );
+
+    let (limited, more) = TabularResult::parse_limited(
+        "a\n1\n2\n3\n(row limit 3 reached – add LIMIT/WHERE or raise max_rows)",
+        true,
+        2,
+    );
+    c.expect(
+        limited.rows == vec![vec![s("1")], vec![s("2")]] && more && !TabularResult::parse_limited("a\n1\n", true, 2).1,
+        "query: rows over the limit dropped, client note removed",
+    );
+    let unsorted = TabularResult::new(
+        strings(&["n", "s"]),
+        vec![vec![s("10"), s("b")], vec![None, s("c")], vec![s("9"), s("a")]],
+    );
+    c.expect(
+        unsorted
+            .sorted(0, false)
+            .rows
+            .iter()
+            .map(|r| r[0].clone())
+            .collect::<Vec<_>>()
+            == [None, s("9"), s("10")]
+            && unsorted
+                .sorted(1, true)
+                .rows
+                .iter()
+                .map(|r| r[1].clone())
+                .collect::<Vec<_>>()
+                == [s("c"), s("b"), s("a")],
+        "query: local sort (numbers numerically, NULL first)",
+    );
+    let tab = |name: &str| SavedQuery::new("id", name, "", None);
+    c.expect(
+        saved::new_name(&[tab("Query 2")]) == "Query 3"
+            && saved::new_name(&[tab("Query 1"), tab("Query 3")]) == "Query 4",
+        "query: new tab names",
+    );
+    completion_cases(c);
+    value_and_export(c);
+    structure_and_functions(c);
+    variables_cases(c);
+    let pg_out = format!(
+        "id\u{1F}xml\u{1F}note\0{}{}",
+        "9\u{1F}<a>\n  <b/>\n</a>\u{1F}\u{1E}\0", "10\u{1F}tab\there\u{1F}NULL\0"
+    );
+    let pg = TabularResult::parse_postgres(&pg_out);
+    c.expect(
+        pg.columns == strings(&["id", "xml", "note"])
+            && pg.rows
+                == vec![
+                    vec![s("9"), s("<a>\n  <b/>\n</a>"), None],
+                    vec![s("10"), s("tab\there"), s("NULL")],
+                ]
+            && TabularResult::parse_postgres(&pg_out.replace("NULL\0", "NULL\n"))
+                .rows
+                .len()
+                == 2
+            && TabularResult::parse_postgres("a\u{1F}b\0").rows.is_empty(),
+        "data: PostgreSQL rows keep line breaks/tabs, NULL ≠ 'NULL'",
+    );
+    let forward = |name: &str, port: i64, target: &str, kind: ForwardKind| ForwardEntry {
+        name: Some(name.into()),
+        port: Some(port),
+        target: target.into(),
+        kind,
+        ..ForwardEntry::default()
+    };
+    let mysql_forward = forward(
+        "mysql",
+        33238,
+        "/var/run/mysqld/mysqld.sock",
+        ForwardKind::Database(DatabaseEngine::Mysql),
+    );
+    let pg_forward = forward(
+        "postgres",
+        48202,
+        "127.0.0.1:5432",
+        ForwardKind::Database(DatabaseEngine::Postgresql),
+    );
+    let other = forward("web", 8080, "127.0.0.1:80", ForwardKind::Plain);
+    c.expect(
+        DataSourceKind::from_engine(mysql_forward.engine()) == DataSourceKind::Mysql
+            && DataSourceKind::from_engine(pg_forward.engine()) == DataSourceKind::Postgresql
+            && DataSourceKind::from_engine(other.engine()) == DataSourceKind::Sql
+            && ServerStatusDot::from(TunnelState::Connected) == ServerStatusDot::Connected
+            && ServerStatusDot::from(TunnelState::Connecting) == ServerStatusDot::Connecting
+            && ServerStatusDot::from(TunnelState::Disconnected) == ServerStatusDot::Off,
+        "data: picker icon kind from the forward, status dot",
+    );
+    // the JSON coding the engine stores
+    let mut map = saved::QueryMap::new();
+    saved::save(
+        &mut map,
+        vec![SavedQuery::new(
+            "E621E1F8-C36C-495A-93FC-0D357A3E6E5F",
+            "A",
+            "SELECT 1",
+            Some("shop"),
+        )],
+        "srv",
+    );
+    let loaded_map = saved::encode(&map).map(|data| saved::decode(&data)).unwrap_or_default();
+    let loaded = saved::load(&loaded_map, "srv");
+    c.expect(
+        loaded.len() == 1
+            && loaded[0].sql == "SELECT 1"
+            && loaded[0].database.as_deref() == Some("shop")
+            && saved::load(&loaded_map, "other").is_empty(),
+        "query: tabs saved per server",
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn self_test_passes() {
+        let mut c = molecp_core::check::Checks::default();
+        super::run(&mut c);
+        assert!(c.failures().is_empty(), "{:?}", c.failures());
+    }
+}

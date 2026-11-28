@@ -1,0 +1,400 @@
+//! Lets only single read-only statements through (`check`, plus `check_select` for the Query tab). The read-only
+//! transaction is the actual protection; this check gives clear messages and
+//! keeps client commands out (MySQL: statement via stdin). ADR 0015, 0019, 0027. SECURITY-CRITICAL – one
+//! implementation for the Data tab, the Query tab and MCP (`15-coding.md`: one implementation per rule).
+//!
+//! The scanner errs on the safe side: wherever it is unsure, text counts as code (and may be rejected) –
+//! it must never take code for a string or comment. PostgreSQL: no `#` comments, no backtick quotes, dollar
+//! quotes `$tag$…$tag$`.
+//! Whether a backslash escapes in '…'/"…" depends on the server (PostgreSQL E'…' and
+//! `standard_conforming_strings`, MySQL `NO_BACKSLASH_ESCAPES`/`ANSI_QUOTES`): `E'\'' ; COMMIT; …` would end the
+//! string for the server where the scanner still saw one. A backslash directly before the closing quote character
+//! is therefore rejected – without it both readings end every string at the same quote.
+//!
+//! The scanner walks Unicode scalars, not grapheme clusters: as a grapheme cluster, `'` followed by a combining mark
+//! (U+0301) does not compare equal to `'`, so `SELECT '\u{301}' ; DELETE …; '` would pass the check while the server
+//! sees a quote there (found 2026-11-21). A scalar is what the server reads, so every quote, `;` and `\` counts here.
+
+use std::fmt;
+
+use molecp_core::models::DatabaseEngine;
+use molecp_core::text::{is_blank, is_newline, trim_blank};
+
+use crate::lexer::{self, TokenKind};
+use crate::quote;
+use crate::text::{contains_phrase, substring, utf16};
+
+/// Why a statement is refused (shown to the user / returned to the MCP client as is).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    pub message: String,
+}
+
+impl Rejection {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Rejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Rejection {}
+
+/// First keywords a read-only statement may start with.
+pub fn allowed_starts(engine: DatabaseEngine) -> &'static [&'static str] {
+    match engine {
+        DatabaseEngine::Mysql => &["select", "show", "describe", "desc", "explain", "with"],
+        DatabaseEngine::Postgresql => &["select", "show", "explain", "with"],
+    }
+}
+
+const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not allowed (escaping depends on server \
+                                      settings) – double the quote instead, e.g. 'it''s'";
+
+/// Returns the statement as one line without comments (newlines inside strings stay).
+pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    let mysql = engine == DatabaseEngine::Mysql;
+    let chars: Vec<char> = sql.chars().collect();
+    let n = chars.len();
+    let mut normalized = String::new();
+    let mut code = String::new(); // without comments and string contents – for the keyword checks
+    let mut i = 0;
+    let at = |index: usize| chars.get(index).copied();
+    let is_identifier =
+        |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() || c.is_numeric() || c == '_' || c == '$');
+
+    while i < n {
+        let c = chars[i];
+        let line_comment = if mysql {
+            (c == '-' && at(i + 1) == Some('-') && at(i + 2).is_none_or(char::is_whitespace)) || c == '#'
+        } else {
+            c == '-' && at(i + 1) == Some('-')
+        };
+        if line_comment {
+            // ends at the line feed like on the server (comments are dropped from the sent statement anyway)
+            while i < n && chars[i] != '\n' {
+                i += 1;
+            }
+            normalized.push(' ');
+            code.push(' ');
+            continue;
+        }
+        if c == '/' && at(i + 1) == Some('*') {
+            if mysql && at(i + 2) == Some('!') {
+                return Err(Rejection::new("executable comments (/*! … */) are not allowed"));
+            }
+            let mut end = i + 2;
+            while end + 1 < n && !(chars[end] == '*' && chars[end + 1] == '/') {
+                end += 1;
+            }
+            if end + 1 >= n {
+                return Err(Rejection::new("unterminated comment"));
+            }
+            i = end + 2;
+            normalized.push(' ');
+            code.push(' ');
+            continue;
+        }
+        // PostgreSQL dollar quote: $$…$$ or $tag$…$tag$ (not $1 parameters, not inside identifiers)
+        if !mysql && c == '$' && !is_identifier(if i > 0 { Some(chars[i - 1]) } else { None }) {
+            let mut tag_end = i + 1;
+            while let Some(t) = at(tag_end) {
+                if !(t.is_alphabetic() || t == '_' || (tag_end > i + 1 && t.is_numeric())) {
+                    break;
+                }
+                tag_end += 1;
+            }
+            if at(tag_end) == Some('$') {
+                let tag = &chars[i..=tag_end];
+                let mut end = tag_end + 1;
+                let mut closed = false;
+                while end + tag.len() <= n {
+                    if &chars[end..end + tag.len()] == tag {
+                        closed = true;
+                        break;
+                    }
+                    end += 1;
+                }
+                if !closed {
+                    return Err(Rejection::new("unterminated dollar quote"));
+                }
+                let last = end + tag.len() - 1;
+                normalized.extend(&chars[i..=last]);
+                code.push_str(" '' ");
+                i = last + 1;
+                continue;
+            }
+        }
+        if c == '\'' || c == '"' || (mysql && c == '`') {
+            let mut end = i + 1;
+            let mut closed = false;
+            while end < n {
+                if chars[end] == '\\' && c != '`' {
+                    if at(end + 1) == Some(c) {
+                        return Err(Rejection::new(BACKSLASH_BEFORE_QUOTE));
+                    }
+                    end += 2;
+                    continue;
+                }
+                if chars[end] == c {
+                    if at(end + 1) == Some(c) {
+                        end += 2; // doubled quote
+                        continue;
+                    }
+                    closed = true;
+                    break;
+                }
+                end += 1;
+            }
+            if !closed {
+                return Err(Rejection::new("unterminated quote"));
+            }
+            normalized.extend(&chars[i..=end]);
+            code.push_str(if c == '\'' { " '' " } else { " x " });
+            i = end + 1;
+            continue;
+        }
+        // "\r\n" becomes one space (not two) – Windows line ends normalize like Unix ones
+        let plain = if is_newline(c) { ' ' } else { c };
+        if c == '\r' && at(i + 1) == Some('\n') {
+            i += 1;
+        }
+        normalized.push(plain);
+        code.push(plain);
+        i += 1;
+    }
+
+    let mut statement = trim_blank(&normalized).to_owned();
+    let mut checked = trim_blank(&code).to_owned();
+    while checked.ends_with(';') {
+        // the start is trimmed already – trimming the end is enough
+        checked.pop();
+        checked.truncate(checked.trim_end_matches(is_blank).len());
+        statement.pop();
+        statement.truncate(statement.trim_end_matches(is_blank).len());
+    }
+    if checked.is_empty() {
+        return Err(Rejection::new("empty statement"));
+    }
+    if checked.contains(';') {
+        return Err(Rejection::new("only one statement per query"));
+    }
+    if checked.contains('\\') {
+        return Err(Rejection::new("backslash commands are not allowed"));
+    }
+    let lower = checked.to_lowercase();
+    let first: String = lower.chars().take_while(|c| c.is_alphabetic()).collect();
+    if !allowed_starts(engine).contains(&first.as_str()) {
+        return Err(Rejection::new(if mysql {
+            "only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH … SELECT are allowed"
+        } else {
+            "only SELECT, SHOW, EXPLAIN and WITH … SELECT are allowed"
+        }));
+    }
+    // \bfor\s+(no\s+key\s+)?(update|share|key\s+share)\b – the optional group spelled out
+    let locking: &[&[&str]] = &[
+        &["for", "update"],
+        &["for", "share"],
+        &["for", "key", "share"],
+        &["for", "no", "key", "update"],
+        &["for", "no", "key", "share"],
+        &["for", "no", "key", "key", "share"],
+    ];
+    if locking.iter().any(|words| contains_phrase(&lower, words)) {
+        return Err(Rejection::new("locking reads (FOR UPDATE/SHARE) are not allowed"));
+    }
+    if mysql {
+        if contains_phrase(&lower, &["into", "outfile"]) || contains_phrase(&lower, &["into", "dumpfile"]) {
+            return Err(Rejection::new("INTO OUTFILE/DUMPFILE is not allowed"));
+        }
+        if contains_phrase(&lower, &["lock", "in", "share", "mode"]) {
+            return Err(Rejection::new("locking reads (LOCK IN SHARE MODE) are not allowed"));
+        }
+    } else if contains_phrase(&lower, &["into"]) {
+        return Err(Rejection::new("SELECT INTO (creates a table) is not allowed"));
+    }
+    Ok(statement)
+}
+
+/// Words that never belong in a SELECT (outside strings/comments, not as function name like MySQL `INSERT(…)`).
+pub const WRITE_WORDS: &[&str] = &[
+    "insert", "update", "delete", "merge", "replace", "truncate", "drop", "alter", "create", "grant", "revoke", "call",
+    "into", "lock", "handler",
+];
+
+const ONLY_SELECT: &str = "only SELECT queries are allowed (SELECT … or WITH … SELECT …)";
+
+/// The Query tab: exactly one SELECT (or WITH … SELECT) – on top of `check` (one statement, no client commands,
+/// no locking reads / INTO) no SHOW/EXPLAIN and no write keyword anywhere (data-modifying CTEs, MySQL
+/// `WITH … UPDATE`, `SELECT … INTO`). Quote an identifier that is named like such a keyword. The read-only
+/// transaction stays the actual protection.
+pub fn check_select(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    // the Query tab's own message first (check() would also name SHOW/EXPLAIN)
+    let source = utf16(sql);
+    if let Some(first) = lexer::tokens_utf16(&source, engine)
+        .into_iter()
+        .find(|t| t.kind != TokenKind::Comment)
+    {
+        let word = substring(&source, first.range.location, first.range.length).to_lowercase();
+        if word != "select" && word != "with" {
+            return Err(Rejection::new(ONLY_SELECT));
+        }
+    }
+    let statement = check(sql, engine)?;
+    let text = utf16(&statement);
+    let tokens: Vec<_> = lexer::tokens_utf16(&text, engine)
+        .into_iter()
+        .filter(|t| t.kind != TokenKind::Comment)
+        .collect();
+    let word = |t: &lexer::SqlToken| substring(&text, t.range.location, t.range.length);
+    let starts_select = tokens
+        .first()
+        .is_some_and(|t| t.kind == TokenKind::Keyword && matches!(word(t).to_lowercase().as_str(), "select" | "with"));
+    if !starts_select {
+        return Err(Rejection::new(ONLY_SELECT));
+    }
+    for token in tokens
+        .iter()
+        .filter(|t| matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier))
+    {
+        let original = word(token);
+        let name = original.to_lowercase();
+        if WRITE_WORDS.contains(&name.as_str()) {
+            return Err(Rejection::new(format!(
+                "only SELECT queries are allowed – “{original}” is not (quote a column named like that: {})",
+                quote::identifier(&name, engine)
+            )));
+        }
+    }
+    Ok(statement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use DatabaseEngine::{Mysql, Postgresql};
+
+    fn refused(sql: &str, engine: DatabaseEngine) -> bool {
+        check(sql, engine).is_err()
+    }
+
+    #[test]
+    fn backslash_before_quote_bypass() {
+        // the original bypass: PostgreSQL E'' string – the server ends it after \' differently than the scanner
+        assert!(refused("SELECT E'\\'' ; COMMIT; DROP TABLE t; --'", Postgresql));
+        assert!(refused("SELECT '\\'' ; COMMIT; DROP TABLE t; --'", Postgresql));
+        assert!(refused("SELECT 'a\\' OR 1=1 -- '", Mysql));
+        assert!(refused("SELECT \"a\\\" ; DELETE FROM t; \"", Mysql));
+        assert_eq!(
+            check("SELECT 'a\\\\' AS x", Mysql).as_deref(),
+            Ok("SELECT 'a\\\\' AS x")
+        );
+        assert_eq!(check("SELECT 'it''s'", Mysql).as_deref(), Ok("SELECT 'it''s'"));
+        let message = check("SELECT 'a\\'b'", Mysql)
+            .err()
+            .map(|r| r.message)
+            .unwrap_or_default();
+        assert!(message.starts_with("a backslash directly before a quote is not allowed"));
+    }
+
+    #[test]
+    fn combining_mark_after_quote_is_still_a_quote() {
+        // a grapheme-based scanner treats "'\u{301}" as one character ≠ "'" and lets these through
+        assert!(refused("SELECT '\u{301}' ; DELETE FROM t; '", Mysql));
+        assert!(refused("SELECT 1 ;\u{301} DELETE FROM t", Mysql));
+        assert!(refused("SELECT \\\u{301}! rm -rf", Mysql));
+    }
+
+    #[test]
+    fn crlf_and_comments() {
+        assert_eq!(check("SELECT 1\r\nFROM t", Mysql).as_deref(), Ok("SELECT 1 FROM t"));
+        assert!(refused("SELECT 1 -- x\r\n; DELETE FROM t", Mysql));
+        assert_eq!(
+            check("SELECT 1 -- x\nFROM t; -- end", Mysql).as_deref(),
+            Ok("SELECT 1   FROM t")
+        );
+        assert_eq!(check("SELECT 1 # x\n", Mysql).as_deref(), Ok("SELECT 1"));
+        assert!(refused("SELECT 1 # x\n; DROP TABLE t", Mysql));
+        // PostgreSQL has no # comments: "#" stays code
+        assert_eq!(check("SELECT 1 # 2", Postgresql).as_deref(), Ok("SELECT 1 # 2"));
+        assert!(refused("SELECT 1 /*! DROP */", Mysql));
+        assert!(refused("SELECT 1 /* open", Mysql));
+        assert_eq!(
+            check("SELECT 1 /* x; y */ FROM t", Mysql).as_deref(),
+            Ok("SELECT 1   FROM t")
+        );
+    }
+
+    #[test]
+    fn statements_and_starts() {
+        assert!(refused("SELECT 1; DROP TABLE t", Mysql));
+        assert!(refused("SELECT 1; SELECT 2", Postgresql));
+        assert_eq!(check("SELECT 1 ; ;", Mysql).as_deref(), Ok("SELECT 1"));
+        assert!(refused(";", Mysql));
+        assert!(refused("   ", Mysql));
+        assert!(refused("\\! rm -rf /", Mysql));
+        assert!(refused("SELECT 1 \\g", Mysql));
+        assert!(refused("UPDATE t SET a = 1", Mysql));
+        assert!(refused("DESCRIBE t", Postgresql));
+        assert!(!refused("DESCRIBE t", Mysql));
+        assert!(refused("SELECT * FROM t FOR UPDATE", Mysql));
+        assert!(refused("SELECT * FROM t FOR NO KEY UPDATE", Postgresql));
+        assert!(refused("SELECT * FROM t\nFOR\tSHARE", Postgresql));
+        assert!(refused("SELECT * FROM t LOCK IN SHARE MODE", Mysql));
+        assert!(refused("SELECT * FROM t INTO OUTFILE '/tmp/x'", Mysql));
+        assert!(refused("SELECT * INTO new_table FROM t", Postgresql));
+        assert!(!refused("SELECT 'into outfile' AS x", Mysql));
+        assert!(!refused("SELECT `for update` FROM t", Mysql));
+        assert_eq!(
+            check("UPDATE t SET a=1", Postgresql)
+                .err()
+                .map(|r| r.message)
+                .as_deref(),
+            Some("only SELECT, SHOW, EXPLAIN and WITH … SELECT are allowed")
+        );
+    }
+
+    #[test]
+    fn dollar_quotes() {
+        assert_eq!(check("SELECT $$a;b$$", Postgresql).as_deref(), Ok("SELECT $$a;b$$"));
+        assert_eq!(
+            check("SELECT $t$it's; $$ x$t$ AS v", Postgresql).as_deref(),
+            Ok("SELECT $t$it's; $$ x$t$ AS v")
+        );
+        assert!(refused("SELECT $$a; DROP TABLE t", Postgresql));
+        // a$b is an identifier, not a dollar quote; $1 is a parameter
+        assert!(refused("SELECT a$b$ ; DROP TABLE t; $b$", Postgresql));
+        assert!(refused("SELECT $1$ ; DROP TABLE t; $1$", Postgresql));
+        // MySQL has no dollar quotes
+        assert!(refused("SELECT $$ ; DROP TABLE t; $$", Mysql));
+    }
+
+    #[test]
+    fn select_only() {
+        let allowed = |s: &str, e| check_select(s, e).is_ok();
+        assert!(allowed("SELECT REPLACE(a, 'x', 'y') FROM t", Mysql));
+        assert!(!allowed(
+            "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+            Postgresql
+        ));
+        assert!(!allowed("SELECT * INTO @a FROM t", Mysql));
+        assert!(!allowed("-- c\nSHOW TABLES", Mysql));
+        assert_eq!(
+            check_select("SELECT Update FROM t", Mysql)
+                .err()
+                .map(|r| r.message)
+                .as_deref(),
+            Some("only SELECT queries are allowed – “Update” is not (quote a column named like that: `update`)")
+        );
+        assert_eq!(
+            check_select("SHOW TABLES", Mysql).err().map(|r| r.message).as_deref(),
+            Some(ONLY_SELECT)
+        );
+    }
+}

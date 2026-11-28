@@ -1,0 +1,153 @@
+/* macOS-like, compact; light + dark via data-theme on <html> (lib/theme.ts: Settings → General → Appearance,
+   "system" = prefers-color-scheme). Clickable text = accent color, information = grey. */
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }

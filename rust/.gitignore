@@ -1,0 +1,8 @@
+/target/
+**/target/
+ui/node_modules/
+ui/dist/
+dist/
+release/
+crates/app/binaries/
+crates/app/gen/

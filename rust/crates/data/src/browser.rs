@@ -1,0 +1,666 @@
+//! Backend of the Data tab (ADR 0027): table pages, row count, structure,
+//! free queries and "export all rows". The UI keeps the view state (chosen server/table, filter text, sort, page) and
+//! calls these blocking functions off its main thread.
+//!
+//! Every statement passes the read-only check as the **last** step before the client: table pages via
+//! `TableQuery::checked` (the WHERE filter is user text), the Query tab via `variables::prepare` → `check_select`
+//! (nothing is replaced after it). The client then runs it inside a read-only transaction. A tunnel is never started
+//! here – `TunnelMissing` lets the UI ask the user ("Connect" button).
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use molecp_catalog::catalog::{CatalogTable, ServerSchema};
+use molecp_core::models::{DatabaseEngine, DatabaseSource, ServerEntry};
+use molecp_sql::export::{self, ExportOptions};
+use molecp_sql::kind::ColumnKind;
+use molecp_sql::lexer::Utf16Range;
+use molecp_sql::overview::{SchemaOverview, TableInfo};
+use molecp_sql::read_only;
+use molecp_sql::structure::TableStructure;
+use molecp_sql::table::{self, SortKey, TableQuery, TableRef};
+use molecp_sql::tabular::TabularResult;
+use molecp_sql::{binary, variables};
+
+use crate::access::{SecretAccess, TunnelInfo, TunnelStatus};
+use crate::db::{self, DatabaseConnection};
+use crate::mcp_data;
+use crate::remote::Remote;
+use crate::store;
+use crate::updater::CatalogUpdater;
+
+/// Rows of an export of "all rows" at most (client row cap; the export runs in memory).
+pub const EXPORT_MAX_ROWS: i64 = 1_000_000;
+/// Row cap of the structure queries.
+const STRUCTURE_MAX_ROWS: i64 = 10_000;
+/// Tables of one schema overview at most (and columns with another collation).
+const OVERVIEW_MAX_ROWS: usize = 20_000;
+
+/// Why something did not run. `Display` is the text the pane shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DataError {
+    /// The tunnel is down. `connecting`: it is coming up – run again when connected; otherwise the UI asks the user
+    /// to connect (only for actions the user started) unless `blocker` says why connections cannot start.
+    TunnelMissing {
+        server: String,
+        connecting: bool,
+        blocker: Option<String>,
+    },
+    /// Refused by the read-only check or `SET @var` handling (no statement was sent).
+    Refused(String),
+    /// No connection could be built (client missing, password locked, …).
+    Connection(String),
+    /// The server or client reported an error.
+    Query(String),
+    /// Server or table unknown / no database forward.
+    Unavailable(String),
+    /// Remote MCP server (ADR 0036): no login, or the saved one cannot be read now (`locked`) – the UI offers
+    /// "Log in…" / "Try again" right there instead of sending the user to the MCP tab.
+    McpLogin { message: String, locked: bool },
+    /// Remote MCP server without an open session (ADR 0036 addendum 2026-11-27): the user connects it in the Data
+    /// tab (tunnel if any, login, session) – `connecting`: a Connect is running, run again when it is done.
+    McpDisconnected { server: String, connecting: bool },
+}
+
+impl fmt::Display for DataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TunnelMissing {
+                server,
+                connecting: true,
+                ..
+            } => {
+                write!(
+                    f,
+                    "Waiting for the tunnel of {server} – this runs as soon as it is connected."
+                )
+            }
+            Self::TunnelMissing {
+                server,
+                blocker: Some(blocker),
+                ..
+            } => {
+                write!(f, "The tunnel of {server} is not connected: {blocker}")
+            }
+            Self::TunnelMissing { server, .. } => write!(f, "The tunnel of {server} is not connected."),
+            Self::McpDisconnected {
+                server,
+                connecting: true,
+            } => write!(f, "Connecting to {server} – this runs as soon as it is connected."),
+            Self::McpDisconnected { server, .. } => write!(f, "{server} is not connected."),
+            Self::Refused(text)
+            | Self::Connection(text)
+            | Self::Query(text)
+            | Self::Unavailable(text)
+            | Self::McpLogin { message: text, .. } => f.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for DataError {}
+
+/// What the Data tab works with.
+#[derive(Clone)]
+pub struct DataContext {
+    pub app: Arc<dyn TunnelInfo>,
+    pub secrets: Arc<dyn SecretAccess>,
+    pub updater: Arc<CatalogUpdater>,
+    /// Remote MCP servers as Data tab sources (ADR 0036).
+    pub remote: Arc<Remote>,
+}
+
+impl fmt::Debug for DataContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DataContext")
+            .field("updater", &self.updater)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A database of the Data tab: the server (tunnel, SSH user) and which of its database forwards (ADR 0031).
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub server: ServerEntry,
+    pub db: DatabaseSource,
+}
+
+/// Binary columns of a table: declared types of the catalog, overridden by the live structure.
+pub fn binary_columns(table: &CatalogTable, structure: Option<&TableStructure>) -> BTreeSet<String> {
+    let mut types: HashMap<&str, &str> = table
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.kind.as_str()))
+        .collect();
+    for column in structure.map_or(&[][..], |s| s.columns.as_slice()) {
+        types.insert(&column.name, &column.type_name);
+    }
+    table::binary_columns(types)
+}
+
+/// Hidden-columns / filter-history key of a table ("server|schema.table").
+pub fn table_key(server: &str, table: &CatalogTable) -> String {
+    format!("{server}|{}", table.qualified_name())
+}
+
+/// One page of the Data grid.
+#[derive(Debug, Clone)]
+pub struct PageRequest {
+    /// Database source id (ADR 0031) – a server id names the server's first database.
+    pub server: String,
+    pub table: CatalogTable,
+    /// Live structure if loaded (declared types for the binary columns).
+    pub structure: Option<TableStructure>,
+    pub filter: String,
+    pub order: Vec<SortKey>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Page {
+    /// The statement as built (shown in the footer, also when it failed).
+    pub sql: String,
+    pub result: Result<TabularResult, DataError>,
+    pub elapsed: Duration,
+    /// The page is full – there may be more rows (the grid enables "next").
+    pub has_next: bool,
+}
+
+/// One query tab run.
+#[derive(Debug, Clone)]
+pub struct QueryRequest {
+    /// Database source id (ADR 0031).
+    pub server: String,
+    pub script: String,
+    /// Selection / cursor in UTF-16 units (the editor's offsets).
+    pub selection: Utf16Range,
+    pub cursor: usize,
+    pub database: Option<String>,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueryOutcome {
+    /// The statement as sent (one line, comments dropped) or, when refused, after the variable substitution.
+    pub sql: String,
+    /// "@name = value" of the SET statements put into the query.
+    pub variables: Vec<String>,
+    pub result: Result<TabularResult, DataError>,
+    /// More rows than the limit – only the first ones are returned.
+    pub more: bool,
+    pub elapsed: Duration,
+}
+
+/// What "export all rows" runs again.
+#[derive(Debug, Clone)]
+pub enum ExportSource {
+    /// The Data grid: filter and order of the shown data, no LIMIT/OFFSET.
+    Table {
+        table: CatalogTable,
+        /// Boxed: a structure is much larger than the `Query` variant
+        structure: Option<Box<TableStructure>>,
+        filter: String,
+        order: Vec<SortKey>,
+    },
+    /// A query tab: the statement as it was sent last time.
+    Query { sql: String, database: Option<String> },
+    /// A tool answer of the MCP tool browser (ADR 0036): only the shown rows exist.
+    Shown,
+}
+
+impl DataContext {
+    /// Databases of the Data tab: every MySQL/PostgreSQL module of the Connect servers (or active ones) that is
+    /// meant for the Data tab (`data-tab`, ADR 0033).
+    pub fn sources(&self) -> Vec<Source> {
+        let settings = self.app.settings();
+        db::all_sources(self.app.as_ref())
+            .into_iter()
+            .filter(|(s, db)| db.data_tab && (settings.connect_servers.contains(&s.id) || self.app.is_active(&s.id)))
+            .map(|(server, db)| Source { server, db })
+            .collect()
+    }
+
+    /// A database by source id (a server id names its first database).
+    pub fn source(&self, id: &str) -> Result<Source, DataError> {
+        db::find_source(self.app.as_ref(), id)
+            .map(|(server, db)| Source { server, db })
+            .ok_or_else(|| DataError::Unavailable(format!("Unknown database server: {id}")))
+    }
+
+    /// The database's own module tunnel must be connected (ADR 0033); the error names the server.
+    fn require_tunnel(&self, source: &Source) -> Result<(), DataError> {
+        let server = source.server.id.clone();
+        match self.app.tunnel_state(&source.db.tunnel) {
+            TunnelStatus::Connected => Ok(()),
+            TunnelStatus::Connecting(_) => Err(DataError::TunnelMissing {
+                server,
+                connecting: true,
+                blocker: None,
+            }),
+            TunnelStatus::Disconnected | TunnelStatus::Failed(_) => Err(DataError::TunnelMissing {
+                server,
+                connecting: false,
+                blocker: self.app.connection_blocker(),
+            }),
+        }
+    }
+
+    /// Client, port and login (may unlock saved passwords – the user asked for it).
+    fn connection(&self, source: &Source) -> Result<DatabaseConnection, DataError> {
+        db::database_connection(
+            self.app.as_ref(),
+            self.secrets.as_ref(),
+            &source.server,
+            &source.db,
+            true,
+        )
+        .map_err(|e| DataError::Connection(e.message))
+    }
+
+    fn table_ref(source: &Source, table: &CatalogTable) -> TableRef {
+        TableRef::new(source.db.engine, &table.schema, &table.name)
+    }
+
+    /// The table list (= the data catalog) of a database and the last failed update. "No access" says which login
+    /// was used and where to change it.
+    pub fn catalog(&self, server: &str) -> (Option<ServerSchema>, Option<String>) {
+        let catalog = self.updater.store.load(server);
+        let error = match &catalog {
+            Some(c) if c.access => c.error.clone(),
+            Some(c) => {
+                let text = c.error.clone().unwrap_or_else(|| "No database access".to_owned());
+                Some(match self.source(server) {
+                    Ok(source) => format!("{text}\n\n{}", self.denied_hint(&source, None)),
+                    Err(_) => text,
+                })
+            }
+            None => self.updater.failure(server),
+        };
+        (catalog, error)
+    }
+
+    /// Which login was used and where to change it (shown after "Access denied").
+    fn denied_hint(&self, source: &Source, connection: Option<&DatabaseConnection>) -> String {
+        let settings = self.app.settings();
+        let user = if let Some(c) = connection {
+            c.user.clone()
+        } else {
+            let catalog = self.app.servers();
+            molecp_engine::servers::View::new(&catalog, &settings).ssh_user(&source.server)
+        };
+        let password = connection.map(|c| c.password.is_some());
+        db::access_denied_hint(&settings, &source.db, &user, password)
+    }
+
+    /// The client's error; "Access denied" gets the login hint.
+    fn query_error(&self, source: &Source, connection: &DatabaseConnection, error: String) -> DataError {
+        if connection.is_access_denied(&error) {
+            let hint = self.denied_hint(source, Some(connection));
+            return DataError::Query(format!("{error}\n\n{hint}"));
+        }
+        DataError::Query(error)
+    }
+
+    /// "Reload": collects the catalog again (interactive – the user clicked).
+    pub fn collect_catalog(&self, source: &str) {
+        if mcp_data::is_mcp(source) {
+            if let Ok(mcp) = self.mcp_source(source) {
+                self.mcp_collect_catalog(mcp);
+            }
+            return;
+        }
+        self.updater
+            .update_source(self.app.as_ref(), self.secrets.as_ref(), source, true, true);
+    }
+
+    fn page_query(source: &Source, request: &PageRequest) -> (TableQuery, BTreeSet<String>) {
+        let mut query = TableQuery::new(Self::table_ref(source, &request.table));
+        query.filter.clone_from(&request.filter);
+        query.order.clone_from(&request.order);
+        query.limit = request.limit.clamp(1, TableQuery::MAX_LIMIT);
+        query.offset = request.offset.max(0);
+        let binary = binary_columns(&request.table, request.structure.as_ref());
+        let all = request.table.columns.iter().map(|c| c.name.clone()).collect();
+        (query.with_binary(binary.clone(), all), binary)
+    }
+
+    /// One page; a filter that ran without error goes into the table's filter history, an unknown
+    /// table refreshes the catalog.
+    pub fn load_page(&self, request: &PageRequest) -> Page {
+        let started = Instant::now();
+        let done = |sql: String, result: Result<TabularResult, DataError>, has_next: bool| Page {
+            sql,
+            result,
+            elapsed: started.elapsed(),
+            has_next,
+        };
+        if mcp_data::is_mcp(&request.server) {
+            return match self.mcp_source(&request.server) {
+                Ok(mcp) => self.mcp_load_page(&mcp, request),
+                Err(e) => done(String::new(), Err(e), false),
+            };
+        }
+        let source = match self.source(&request.server) {
+            Ok(s) => s,
+            Err(e) => return done(String::new(), Err(e), false),
+        };
+        let (query, binary) = Self::page_query(&source, request);
+        let statement = query.select();
+        if let Err(e) = self.require_tunnel(&source) {
+            return done(statement, Err(e), false);
+        }
+        let checked = match query.checked(&statement) {
+            Ok(text) => text,
+            Err(rejection) => {
+                return done(
+                    statement,
+                    Err(DataError::Refused(format!("Filter refused: {rejection}"))),
+                    false,
+                );
+            }
+        };
+        let connection = match self.connection(&source) {
+            Ok(c) => c,
+            Err(e) => return done(statement, Err(e), false),
+        };
+        // one row more than the limit: the client's "row limit reached" note never ends up in the data
+        match connection.run_table(&checked, Some(query.table.connection_database()), query.limit + 1) {
+            Ok(parsed) => {
+                let (rows, _) = parsed.limited(usize::try_from(query.limit).unwrap_or(usize::MAX));
+                // the statement carries LIMIT itself: a full page means there may be more
+                let more = i64::try_from(rows.rows.len()).unwrap_or(i64::MAX) >= query.limit;
+                let result = binary::format(&rows, &binary);
+                let key = table_key(&source.db.id, &request.table);
+                let filter = request.filter.clone();
+                self.app.update_settings(&mut |s| {
+                    store::remember_filter(&mut s.ui, &key, &filter);
+                });
+                done(statement, Ok(result), more)
+            }
+            Err(error) => {
+                if connection.is_unknown_object(&error) {
+                    self.collect_catalog(&source.db.id);
+                }
+                done(statement, Err(self.query_error(&source, &connection, error)), false)
+            }
+        }
+    }
+
+    /// `COUNT(*)` with the filter (slow on big tables – only on request).
+    pub fn count_rows(&self, request: &PageRequest) -> Result<String, DataError> {
+        if mcp_data::is_mcp(&request.server) {
+            return self.mcp_count_rows(&self.mcp_source(&request.server)?, request);
+        }
+        let source = self.source(&request.server)?;
+        let (query, _) = Self::page_query(&source, request);
+        self.require_tunnel(&source)?;
+        let checked = query
+            .checked(&query.count())
+            .map_err(|r| DataError::Refused(r.message))?;
+        let connection = self.connection(&source)?;
+        let result = connection
+            .run_table(&checked, Some(query.table.connection_database()), 2)
+            .map_err(|e| self.query_error(&source, &connection, e))?;
+        Ok(result
+            .rows
+            .first()
+            .and_then(|r| r.first().cloned().flatten())
+            .unwrap_or_else(|| "count failed".into()))
+    }
+
+    /// Columns, keys and foreign keys (three small metadata queries) plus the table's metadata (engine, sizes,
+    /// collation – optional: the structure is shown without it when that query fails).
+    pub fn load_structure(&self, server: &str, table: &CatalogTable) -> Result<TableStructure, DataError> {
+        if mcp_data::is_mcp(server) {
+            return self.mcp_structure(&self.mcp_source(server)?, table);
+        }
+        let source = self.source(server)?;
+        let reference = Self::table_ref(&source, table);
+        self.require_tunnel(&source)?;
+        let (Some(columns), Some(keys), Some(foreign)) = (
+            TableStructure::columns_query(&reference),
+            TableStructure::keys_query(&reference),
+            TableStructure::foreign_keys_query(&reference),
+        ) else {
+            return Err(DataError::Refused("Unsupported characters in the table name".into()));
+        };
+        let connection = self
+            .connection(&source)
+            .map_err(|_| DataError::Connection("No database connection".into()))?;
+        let database = Some(reference.connection_database());
+        let run = |sql: &str| {
+            connection
+                .run_table(sql, database, STRUCTURE_MAX_ROWS)
+                .map_err(DataError::Query)
+        };
+        let (c, k, f) = (run(&columns), run(&keys), run(&foreign));
+        let info = TableInfo::query(reference.engine, &reference.schema, Some(&reference.table))
+            .and_then(|sql| run(&sql).ok())
+            .and_then(|rows| TableInfo::parse(&rows).into_iter().next());
+        Ok(TableStructure::parse(&c?, &k?, &f?).with_table(info, reference.engine))
+    }
+
+    /// Schema overview: every table of a MySQL database / PostgreSQL schema (catalog schema name) with engine, row
+    /// estimate, sizes, collation, times and comment, plus columns with another collation than their table.
+    pub fn load_schema_overview(&self, server: &str, schema: &str) -> Result<SchemaOverview, DataError> {
+        if mcp_data::is_mcp(server) {
+            return Err(DataError::Unavailable(
+                "The schema overview needs a database connection – MCP servers only show their table list.".into(),
+            ));
+        }
+        let source = self.source(server)?;
+        let reference = TableRef::new(source.db.engine, schema, "");
+        self.require_tunnel(&source)?;
+        let engine = reference.engine;
+        let (Some(schema_sql), Some(tables_sql), Some(collations_sql)) = (
+            SchemaOverview::schema_query(engine, &reference.schema),
+            TableInfo::query(engine, &reference.schema, None),
+            SchemaOverview::collations_query(engine, &reference.schema),
+        ) else {
+            return Err(DataError::Refused("Unsupported characters in the schema name".into()));
+        };
+        let connection = self.connection(&source)?;
+        let database = Some(reference.connection_database());
+        let cap = i64::try_from(OVERVIEW_MAX_ROWS).unwrap_or(i64::MAX) + 1;
+        let run = |sql: &str| {
+            connection
+                .run_table(sql, database, cap)
+                .map_err(|e| self.query_error(&source, &connection, e))
+        };
+        let tables = run(&tables_sql)?;
+        let (tables, truncated) = tables.limited(OVERVIEW_MAX_ROWS);
+        // charset and other collations are extras: an error there leaves them empty
+        let empty = TabularResult::default();
+        let schema_rows = run(&schema_sql).unwrap_or_else(|_| empty.clone());
+        let collations = run(&collations_sql)
+            .map(|r| r.limited(OVERVIEW_MAX_ROWS).0)
+            .unwrap_or(empty);
+        Ok(SchemaOverview::parse(&schema_rows, &tables, &collations, truncated))
+    }
+
+    /// Query tab: SET @variables → values put into the query → `check_select` (last step) → client.
+    pub fn run_query(&self, request: &QueryRequest) -> QueryOutcome {
+        let started = Instant::now();
+        let mut outcome = QueryOutcome {
+            sql: String::new(),
+            variables: Vec::new(),
+            result: Err(DataError::Unavailable(String::new())),
+            more: false,
+            elapsed: Duration::ZERO,
+        };
+        let finish = |mut outcome: QueryOutcome, result: Result<TabularResult, DataError>| {
+            outcome.result = result;
+            outcome.elapsed = started.elapsed();
+            outcome
+        };
+        if mcp_data::is_mcp(&request.server) {
+            return match self.mcp_source(&request.server) {
+                Ok(mcp) => self.mcp_run_query(&mcp, request),
+                Err(e) => finish(outcome, Err(e)),
+            };
+        }
+        let source = match self.source(&request.server) {
+            Ok(s) => s,
+            Err(e) => return finish(outcome, Err(e)),
+        };
+        let engine = source.db.engine;
+        let prepared = match variables::prepare(&request.script, request.selection, request.cursor, engine) {
+            Ok(p) => p,
+            Err(r) => return finish(outcome, Err(DataError::Refused(format!("Query refused: {r}")))),
+        };
+        outcome.sql.clone_from(&prepared.statement);
+        outcome.variables = prepared
+            .variables
+            .iter()
+            .map(|v| format!("{} = {}", v.name, v.value))
+            .collect();
+        if let Err(e) = self.require_tunnel(&source) {
+            return finish(outcome, Err(e));
+        }
+        // last step before the server: SELECT only (nothing is replaced after this)
+        let checked = match read_only::check_select(&prepared.statement, engine) {
+            Ok(text) => text,
+            Err(r) => return finish(outcome, Err(DataError::Refused(format!("Query refused: {r}")))),
+        };
+        outcome.sql.clone_from(&checked);
+        let connection = match self.connection(&source) {
+            Ok(c) => c,
+            Err(e) => return finish(outcome, Err(e)),
+        };
+        let limit = request.limit.clamp(1, TableQuery::MAX_LIMIT);
+        match connection.run_table(&checked, request.database.as_deref(), limit + 1) {
+            Ok(table) => {
+                let (rows, more) = table.limited(usize::try_from(limit).unwrap_or(usize::MAX));
+                outcome.more = more;
+                finish(outcome, Ok(rows))
+            }
+            Err(error) => {
+                let error = self.query_error(&source, &connection, error);
+                finish(outcome, Err(error))
+            }
+        }
+    }
+
+    /// "Export all rows": runs the statement again without the page limit through the same read-only path, capped
+    /// at [`EXPORT_MAX_ROWS`]. Returns the rows and whether the cap was reached.
+    pub fn fetch_all(&self, server: &str, export: &ExportSource) -> Result<(TabularResult, bool), DataError> {
+        if mcp_data::is_mcp(server) {
+            return self.mcp_fetch_all(&self.mcp_source(server)?, export);
+        }
+        let source = self.source(server)?;
+        let engine = source.db.engine;
+        if self.app.tunnel_state(&source.db.tunnel) != TunnelStatus::Connected {
+            return Err(DataError::TunnelMissing {
+                server: source.server.id.clone(),
+                connecting: false,
+                blocker: None,
+            });
+        }
+        let (statement, database, binary) = match export {
+            ExportSource::Table {
+                table,
+                structure,
+                filter,
+                order,
+            } => {
+                let request = PageRequest {
+                    server: source.db.id.clone(),
+                    table: table.clone(),
+                    structure: structure.as_deref().cloned(),
+                    filter: filter.clone(),
+                    order: order.clone(),
+                    limit: TableQuery::DEFAULT_LIMIT,
+                    offset: 0,
+                };
+                let (query, all_binary) = Self::page_query(&source, &request);
+                let shown: BTreeSet<String> = if engine == DatabaseEngine::Postgresql {
+                    query.binary.union(&all_binary).cloned().collect()
+                } else {
+                    query.binary.clone()
+                };
+                let checked = query
+                    .checked(&query.unlimited())
+                    .map_err(|r| DataError::Refused(r.message))?;
+                (checked, Some(query.table.connection_database().to_owned()), shown)
+            }
+            ExportSource::Shown => {
+                return Err(DataError::Refused("Only the shown rows can be exported".into()));
+            }
+            ExportSource::Query { sql, database } => {
+                if sql.is_empty() {
+                    return Err(DataError::Refused("Run the query first".into()));
+                }
+                let checked = read_only::check_select(sql, engine).map_err(|r| DataError::Refused(r.message))?;
+                (checked, database.clone(), BTreeSet::new())
+            }
+        };
+        let connection = self.connection(&source)?;
+        let table = connection
+            .run_table(&statement, database.as_deref(), EXPORT_MAX_ROWS + 1)
+            .map_err(|e| self.query_error(&source, &connection, e))?;
+        let (rows, capped) = binary::format(&table, &binary).limited(usize::try_from(EXPORT_MAX_ROWS).unwrap_or(0));
+        Ok((rows, capped))
+    }
+}
+
+/// Writes an export to the file the user chose in the save dialog (the only way row data reaches the disk – only by
+/// the user's explicit Save). `columns`: visible columns (indexes into `result.columns`); `kinds`: per result column.
+pub fn export_to_file(
+    path: &Path,
+    result: &TabularResult,
+    columns: &[usize],
+    kinds: &[ColumnKind],
+    options: &ExportOptions,
+    engine: DatabaseEngine,
+) -> std::io::Result<()> {
+    let text = export::render(result, columns, kinds, options, engine);
+    molecp_platform::fs::write_private(path, &export::data(&text, options))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_texts() {
+        let missing = |connecting, blocker: Option<&str>| DataError::TunnelMissing {
+            server: "a".into(),
+            connecting,
+            blocker: blocker.map(str::to_owned),
+        };
+        assert_eq!(
+            missing(true, None).to_string(),
+            "Waiting for the tunnel of a – this runs as soon as it is connected."
+        );
+        assert_eq!(
+            missing(false, Some("User: Required")).to_string(),
+            "The tunnel of a is not connected: User: Required"
+        );
+        assert_eq!(missing(false, None).to_string(), "The tunnel of a is not connected.");
+    }
+
+    #[test]
+    fn export_file_with_bom() {
+        let dir = std::env::temp_dir().join(format!("molecp-exp-{}", std::process::id()));
+        let path = dir.join("x.csv");
+        let result = TabularResult::new(vec!["id".into(), "name".into()], vec![vec![Some("1".into()), None]]);
+        let options = ExportOptions::excel();
+        export_to_file(
+            &path,
+            &result,
+            &[0, 1],
+            &[ColumnKind::Integer, ColumnKind::Text],
+            &options,
+            DatabaseEngine::Mysql,
+        )
+        .unwrap();
+        let data = std::fs::read(&path).unwrap();
+        assert!(data.starts_with(&[0xEF, 0xBB, 0xBF]));
+        assert!(String::from_utf8_lossy(&data).contains("id;name\r\n1;"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

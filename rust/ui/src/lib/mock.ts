@@ -1,0 +1,1174 @@
+// Mock backend for `npm run dev` in a normal browser: realistic fake servers, statuses that change over time and
+// dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
+// Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
+// 7 host key mismatch, 8 overwrite, 9 passphrase.
+import { MCP_KEY, mcpMock, reviewMcpMock } from "./mock-data";
+import { fileHandlers } from "./mock-files";
+import { mcpLogHandlers } from "./mock-mcplog";
+import { resetHandlers } from "./mock-reset";
+import type {
+  BrowserRef,
+  BrowserState,
+  DatabaseLogin,
+  Dialog,
+  DraftsPayload,
+  EngineEvent,
+  ExportServer,
+  ExportState,
+  FavoriteGroup,
+  ForwardView,
+  LoginTestResult,
+  MountStatus,
+  Overview,
+  RemoteFile,
+  Requirement,
+  SecretsStatus,
+  ConnectionDraft,
+  RemoteServerView,
+  ModuleDraft,
+  ServerView,
+  SessionStatus,
+  Settings,
+  SettingsStatus,
+  TunnelStatus,
+  UploadStatus,
+} from "./api";
+
+// ---------------------------------------------------------------- data
+interface MockForward {
+  name: string;
+  port: number;
+  target: string;
+}
+interface MockServer {
+  id: string;
+  group: string;
+  host: string;
+  port: number;
+  proxy: string | null;
+  user?: string;
+  auth?: "key" | "password";
+  forwards: MockForward[];
+  sftp?: { host?: string; port?: number; user?: string; path: string; mount: string; auth?: "key" | "password" };
+  hostKeys?: string[];
+  aiNamed?: boolean;
+}
+
+const jumpHosts = [
+  { names: ["FinanceJump", "SalesJump"], host: "jump.example.com", port: 2222 },
+  { names: ["PartnerJump"], host: "proxy.partner.example.net", port: 22 },
+];
+
+const servers: MockServer[] = [
+  { id: "shop-db1", group: "finance", host: "shop-db1.example.com", port: 2222, proxy: "FinanceJump",
+    forwards: [{ name: "mysql", port: 33238, target: "/var/run/mysqld/mysqld.sock" }] },
+  { id: "shop-replica1", group: "finance", host: "shop-replica1.example.com", port: 2222,
+    proxy: "FinanceJump", forwards: [{ name: "mysql", port: 33210, target: "/var/run/mysqld/mysqld.sock" }] },
+  { id: "reports-sftp1", group: "finance", host: "reports-sftp1.example.com", port: 2222,
+    proxy: "FinanceJump", forwards: [],
+    sftp: { host: "reports-sftp.example.com", port: 2221, user: "docs_reader", path: "/mnt/reports", mount: "reports" },
+    hostKeys: ["SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A"] },
+  { id: "partner-sftp1", group: "finance", host: "partner-sftp1.example.com", port: 2222,
+    proxy: "FinanceJump", forwards: [],
+    sftp: { host: "partner-sftp.example.com", port: 2222, user: "partner_upload", path: "/mnt", mount: "sftp", auth: "password" } },
+  { id: "stats1", group: "sales", host: "stats1.example.com", port: 2222, proxy: "SalesJump",
+    forwards: [{ name: "mysql", port: 33059, target: "/var/run/mysqld/mysqld.sock" }],
+    sftp: { path: "/home", mount: "sales" } },
+  { id: "webstats-db1", group: "sales", host: "webstats-db1.example.com", port: 2222,
+    proxy: "SalesJump", forwards: [{ name: "mysql", port: 33060, target: "/var/run/mysqld/mysqld.sock" }] },
+  { id: "webstats-db2", group: "sales", host: "webstats-db2.example.com", port: 2222, proxy: "SalesJump",
+    forwards: [{ name: "mysql", port: 33057, target: "127.0.0.1:3306" }] },
+  { id: "bi-dwh1", group: "sales", host: "bi-dwh1.example.com", port: 2222, proxy: "SalesJump",
+    forwards: [
+      { name: "postgres", port: 48060, target: "127.0.0.1:8060" },
+      { name: "admin", port: 48254, target: "127.0.0.1:8850" },
+      { name: "mysql-socket", port: 33960, target: "/var/run/mysqld2/mysqld.sock" },
+    ] },
+  { id: "bi-dwh-restricted1", group: "sales", host: "bi-dwh-restricted1.example.com", port: 2222,
+    proxy: "SalesJump", forwards: [{ name: "postgres", port: 48061, target: "127.0.0.1:8060" }], aiNamed: true },
+  { id: "ml-tracking1", group: "research", host: "ml-tracking1.example.com", port: 22, proxy: null, forwards: [] },
+  { id: "ml-train1", group: "research", host: "ml-train1.example.com", port: 22, proxy: null,
+    forwards: [{ name: "jupyter", port: 48888, target: "127.0.0.1:8888" }] },
+];
+
+const settings: Settings = {
+  addKeysToAgent: false,
+  sshIdentities: [
+    { id: "default", name: "Default", user: "firstname.lastname", auth: "key", key: "~/.ssh/id_ed25519_sk" },
+    { id: "partner", name: "Partner SFTP", user: "docs_reader", auth: "password", key: "" },
+  ],
+  defaultIdentity: "default",
+  identityAssignments: { "partner-sftp1": "partner" },
+  selectedServers: ["shop-db1", "stats1"],
+  connectServers: ["shop-db1", "shop-replica1", "reports-sftp1", "partner-sftp1",
+    "stats1", "webstats-db1", "webstats-db2", "bi-dwh1", "ml-tracking1"],
+  portOverrides: {},
+  mountOverrides: {},
+  sftpUserOverrides: {},
+  mountBase: "/Users/demo/mnt",
+  sshfsPath: "/usr/local/bin/sshfs",
+  sshfsOptions: "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000",
+  mysqlPath: "/opt/homebrew/bin/mysql",
+  psqlPath: "",
+  terminalApp: "/System/Applications/Utilities/Terminal.app",
+  favoriteGroups: [
+    { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"] },
+    { id: "g2", name: "Sales", serverIDs: ["stats1", "webstats-db1", "webstats-db2", "bi-dwh1"] },
+  ],
+  extraCategories: ["marketing"],
+  databaseLogins: [{ id: "l1", name: "Reporting readonly", user: "report_ro", database: "bi" }],
+  databaseLoginAssignments: { "bi-dwh1": "l1" },
+  glossaryPath: null,
+  askpassAutoFill: true,
+  secretLockEnabled: true,
+  secretLockMinutes: 5,
+  appearance: "system",
+  menuBarEnabled: true,
+  showWindowAtLaunch: false,
+  launchAtLogin: true,
+  mcpEnabled: true,
+  fileCatalogMaxAgeHours: 24,
+  // on in the mock (off by default in the app) so MCP tab → Activity shows the simulated session
+  mcpLogEnabled: true,
+  mcpLogDays: 7,
+  fileSummaries: null,
+  reconnectOnNetworkChange: true,
+  notifyTunnelDrop: true,
+  autoReconnectTunnels: true,
+  keyRemovalWatch: true,
+  keyRemovalDisconnect: true,
+  keyRemovalLock: true,
+  ui: {},
+};
+
+const tunnels = new Map<string, TunnelStatus>([["shop-db1", { state: "connected" }]]);
+const mounts = new Map<string, MountStatus>([["reports-sftp1", { state: "mounted", waitingForKey: false }]]);
+const sessions = new Map<string, SessionStatus>([
+  ["ml-tracking1", { state: "ready", terminalReady: true, terminalRequested: true }],
+]);
+const uploads = new Map<string, UploadStatus>();
+let touch: string | null = null;
+let unlockedUntil: number | null = Date.now() + 3.5 * 60_000;
+const logs = new Set<string>(["shop-db1/tunnel", "webstats-db2/tunnel", "reports-sftp1/mount"]);
+
+// ---------------------------------------------------------------- events
+const listeners = new Set<(e: EngineEvent) => void>();
+function emit(e: EngineEvent) {
+  for (const l of listeners) l(e);
+}
+export function mockListen(handler: (e: EngineEvent) => void): () => void {
+  listeners.add(handler);
+  return () => listeners.delete(handler);
+}
+const changed = () => emit({ kind: "stateChanged" });
+const later = (ms: number, f: () => void) => window.setTimeout(f, ms);
+
+// ---------------------------------------------------------------- derived
+const defaultIdentity = () => settings.sshIdentities.find((i) => i.id === settings.defaultIdentity) ?? null;
+const assignedIdentity = (id: string) => settings.sshIdentities.find((i) => i.id === settings.identityAssignments[id]) ?? null;
+const defaultUser = () => defaultIdentity()?.user.trim() ?? "";
+const userOf = (s: MockServer) => assignedIdentity(s.id)?.user ?? s.user ?? defaultUser();
+/** Servers whose login uses an identity (mirrors `View::identity_usage`). */
+function identityUsage(id: string) {
+  return servers
+    .filter((s) => {
+      const assigned = assignedIdentity(s.id);
+      if (assigned) return assigned.id === id;
+      return settings.defaultIdentity === id && !s.user;
+    })
+    .map((s) => ({ id: s.id, name: s.id, group: s.group, assigned: !!assignedIdentity(s.id) }));
+}
+const forwardKey = (id: string, i: number) => (i === 0 ? id : `${id}#${i}`);
+function portOf(s: MockServer, i: number): number | null {
+  const o = settings.portOverrides[forwardKey(s.id, i)];
+  if (o === 0) return null;
+  return o ?? s.forwards[i]?.port ?? null;
+}
+function engineOf(f: MockForward): "mysql" | "postgresql" | null {
+  if (/mysql|mariadb/.test(f.name) || f.target.endsWith("mysqld.sock") || f.target.endsWith(":3306")) return "mysql";
+  if (/postgres|pgsql|^pg$/.test(f.name) || f.target.endsWith(":5432")) return "postgresql";
+  return null;
+}
+function forwardViews(s: MockServer): ForwardView[] {
+  const firstDatabase = s.forwards.findIndex((f) => engineOf(f) !== null);
+  return s.forwards.map((f, index) => {
+    const port = portOf(s, index);
+    const engine = engineOf(f);
+    // ADR 0031: the first database keeps the server id, further ones "<server>/<forward>"
+    const source = engine ? (index === firstDatabase ? s.id : `${s.id}/${f.name}`) : null;
+    const login = settings.databaseLogins.find((l) => l.id === settings.databaseLoginAssignments[source ?? s.id]);
+    const user = login?.user ?? userOf(s);
+    const db = login?.database || (engine === "postgresql" ? "postgres" : "");
+    const copyItems =
+      engine && port
+        ? engine === "mysql"
+          ? [
+              { title: "mysql Command", value: `${settings.mysqlPath || "mysql"} --protocol=TCP -h 127.0.0.1 -P ${port} -u ${user}${db ? " " + db : ""}` },
+              { title: "JDBC URL", value: `jdbc:mysql://127.0.0.1:${port}/${db}?user=${user}` },
+              { title: "Connection URL", value: `mysql://${user}@127.0.0.1:${port}/${db}` },
+            ]
+          : [
+              { title: "psql Command", value: `psql -h 127.0.0.1 -p ${port} -U ${user} -d ${db}` },
+              { title: "JDBC URL", value: `jdbc:postgresql://127.0.0.1:${port}/${db}?user=${user}` },
+              { title: "Connection URL", value: `postgresql://${user}@127.0.0.1:${port}/${db}` },
+            ]
+        : [];
+    const web = f.name === "grafana";
+    const key = `${s.id}+${f.name}`;
+    return {
+      index, label: f.name, target: f.target, defaultPort: f.port, portText: port === null ? "" : String(port), engine, source, copyItems,
+      kind: engine ? ("database" as const) : ("forward" as const), open: web ? `http://127.0.0.1:${f.port}/` : null,
+      key, tunnel: tunnels.get(key) ?? tunnels.get(s.id) ?? { state: "disconnected" as const }, hasLog: logs.has(`${s.id}/tunnel`),
+    };
+  });
+}
+function mountPath(s: MockServer): string | null {
+  if (!s.sftp) return null;
+  const text = settings.mountOverrides[s.id] ?? "";
+  const m = text || `${settings.mountBase}/${s.sftp.mount}`;
+  return m.startsWith("/") || m.startsWith("~") ? m : `${settings.mountBase}/${m}`;
+}
+function blocker(): string | null {
+  if (/\s/.test(defaultUser())) return "User: Spaces are not allowed";
+  return null;
+}
+const browsers = new Map<string, MockBrowser>();
+const alias = (r: BrowserRef) => (r.sftp ? `${r.server}-sftp` : r.server);
+
+function serverView(s: MockServer): ServerView {
+  const fw = forwardViews(s);
+  const sftpUser = s.sftp ? settings.sftpUserOverrides[s.id] ?? "" : "";
+  return {
+    id: s.id,
+    displayName: s.id,
+    group: s.group,
+    host: s.host,
+    proxy: s.proxy,
+    forwards: fw,
+    canForward: s.forwards.length > 0,
+    hasTunnel: fw.some((f) => f.portText !== ""),
+    inConnect: settings.connectServers.includes(s.id),
+    identity: assignedIdentity(s.id)?.id ?? null,
+    sshUser: userOf(s) || "localuser",
+    sftp: s.sftp
+      ? {
+          hostName: s.sftp.host ?? s.host,
+          port: s.sftp.port ?? (s.sftp.host ? null : s.port),
+          path: s.sftp.path,
+          ownHost: !!s.sftp.host,
+          auth: s.sftp.auth ?? s.auth ?? "key",
+          user: sftpUser || s.sftp.user || userOf(s),
+          defaultUser: s.sftp.user ?? userOf(s),
+          mountText: settings.mountOverrides[s.id] ?? "",
+          defaultMount: `${settings.mountBase}/${s.sftp.mount}`,
+          mountPath: mountPath(s),
+        }
+      : null,
+    tunnel: tunnels.get(s.id) ?? [...tunnels.entries()].find(([k]) => k.startsWith(`${s.id}+`))?.[1] ?? { state: "disconnected" },
+    mount: mounts.get(s.id) ?? { state: "unmounted", waitingForKey: false },
+    session: sessions.get(s.id) ?? { state: "idle", terminalReady: false, terminalRequested: false },
+    browser: {
+      ssh: browsers.get(s.id)?.state.state ?? null,
+      sftp: browsers.get(`${s.id}-sftp`)?.state.state ?? null,
+    },
+    upload: uploads.get(s.id) ?? null,
+    logs: { tunnel: logs.has(`${s.id}/tunnel`), mount: logs.has(`${s.id}/mount`) },
+    knownHostConflicts:
+      s.id === "reports-sftp1"
+        ? [{ server: s.id, sftp: true, name: "[reports-sftp.example.com]:2221", known: ["SHA256:Zx9fQ0…"] }]
+        : [],
+    jumpHost: false,
+    personal: false,
+    // two teams in the mock, so the panel's team filter shows up
+    teams: s.group === "research" ? [] : [s.group === "finance" ? "finance" : "sales"],
+    modules: { terminal: true, files: true, filesNote: null, mount: !!s.sftp },
+  };
+}
+
+function overview(): Overview {
+  const remaining = unlockedUntil === null ? null : Math.max(0, (unlockedUntil - Date.now()) / 1000);
+  if (remaining === 0) unlockedUntil = null;
+  const views = servers.map(serverView);
+  return {
+    user: defaultUser(),
+    identities: settings.sshIdentities.map((i) => ({ id: i.id, title: i.name || i.user || "Identity", isDefault: i.id === settings.defaultIdentity })),
+    loadError: null,
+    hasServers: servers.length > 0,
+    servers: views,
+    groups: [...new Set(servers.map((s) => s.group))],
+    favorites: settings.favoriteGroups,
+    connectionBlocker: blocker(),
+    mountBlocker: blocker() ?? (settings.sshfsPath ? null : "sshfs not found – install FUSE-T + sshfs and set the path in Settings"),
+    counts: {
+      activeTunnels: views.filter((v) => v.tunnel.state === "connected" || v.tunnel.state === "connecting").length,
+      mounted: views.filter((v) => v.mount.state === "mounted").length,
+      terminalsReady: views.filter((v) => v.session.terminalReady).length,
+      readyMasters: views.filter((v) => v.session.state === "ready").length,
+    },
+    lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null },
+    touch: touch ? { text: touch } : null,
+    mcpEnabled: settings.mcpEnabled,
+    terminalAppName: settings.terminalApp.split("/").pop()?.replace(".app", "") ?? "Terminal",
+  };
+}
+
+// ---------------------------------------------------------------- actions
+function find(id: string): MockServer {
+  const s = servers.find((x) => x.id === id);
+  if (!s) throw new Error(`Unknown server ${id}`);
+  return s;
+}
+
+function connect(id: string) {
+  const s = find(id.split("+")[0] ?? id);
+  if (tunnels.get(id)?.state === "connecting" || tunnels.get(id)?.state === "connected") return;
+  const jump = s.proxy;
+  logs.add(`${id}/tunnel`);
+  tunnels.set(id, { state: "connecting", message: "Waiting for the security key…" });
+  changed();
+  later(500, () => {
+    tunnels.set(id, { state: "connecting", message: jump ? `1/2 Jump host ${jump}` : `Logging in to ${id}` });
+    touch = jump ? `1/2 Jump host ${jump} – then ${id}` : `Login to ${id}`;
+    emit({ kind: "touch", active: true, text: touch });
+    changed();
+  });
+  later(1600, () => {
+    if (tunnels.get(id)?.state !== "connecting") return;
+    touch = null;
+    emit({ kind: "touch", active: false, text: "" });
+    tunnels.set(id, { state: "connecting", message: jump ? `2/2 ${id} (via ${jump})` : "Authenticated" });
+    changed();
+  });
+  later(2600, () => {
+    if (tunnels.get(id)?.state !== "connecting") return;
+    if (id === "webstats-db2") {
+      tunnels.set(id, { state: "failed", message: "Permission denied (publickey) – your account may not exist on this server yet." });
+    } else {
+      tunnels.set(id, { state: "connected" });
+      if (unlockedUntil === null) unlockedUntil = Date.now() + settings.secretLockMinutes * 60_000;
+    }
+    changed();
+  });
+}
+function disconnect(id: string) {
+  tunnels.delete(id);
+  changed();
+}
+function mount(id: string) {
+  logs.add(`${id}/mount`);
+  mounts.set(id, { state: "busy", message: "Mounting…", waitingForKey: false });
+  changed();
+  later(1800, () => {
+    if (mounts.get(id)?.state !== "busy") return;
+    mounts.set(id, { state: "mounted", waitingForKey: false });
+    changed();
+  });
+}
+function unmount(id: string) {
+  mounts.set(id, { state: "busy", message: "Unmounting…", waitingForKey: false });
+  changed();
+  later(600, () => {
+    mounts.delete(id);
+    changed();
+  });
+}
+function terminal(id: string) {
+  const current = sessions.get(id);
+  if (current?.state === "ready") {
+    sessions.set(id, { ...current, terminalReady: true, terminalRequested: true });
+    changed();
+    return;
+  }
+  sessions.set(id, { state: "connecting", message: "Logging in…", terminalReady: false, terminalRequested: true });
+  changed();
+  later(1500, () => {
+    sessions.set(id, { state: "ready", terminalReady: true, terminalRequested: true });
+    changed();
+  });
+}
+function groupServers(gid: string): MockServer[] {
+  const g = settings.favoriteGroups.find((x) => x.id === gid);
+  return g ? servers.filter((s) => g.serverIDs.some((e) => e.replace(/:(tunnel|mount)$/, "") === s.id)) : [];
+}
+
+// ---------------------------------------------------------------- connections editor (ADR 0033)
+let draftSeq = 0;
+const newId = () => `d${++draftSeq}`;
+function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
+  return {
+    id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    dataTab: true, ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
+    hiddenFiles: false, summaries: "general", maxAge: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
+  };
+}
+function emptyDraft(): ConnectionDraft {
+  return {
+    id: newId(), uid: "", originalName: null, aliasList: [], group: "", teams: [], scope: "team", host: "", port: "2222",
+    via: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
+    controlPath: "", controlPersist: "", modules: [],
+  };
+}
+function drafts(): ConnectionDraft[] {
+  const jumps = jumpHosts.map((j, i) => ({
+    ...emptyDraft(), uid: `J${i}`, originalName: j.names[0] ?? null, group: "Jump hosts", aliasList: [...j.names], host: j.host,
+    port: String(j.port), jumpHost: true, forwardAgent: "yes" as const, controlMaster: "auto", controlPath: "/tmp/jp1-socket-%h:%p",
+    controlPersist: "1h", teams: ["finance", "sales"], modules: [mod("terminal"), mod("files")],
+  }));
+  const rest: ConnectionDraft[] = [];
+  servers.forEach((s, i) => {
+    const modules = [mod("terminal")];
+    for (const f of s.forwards) {
+      modules.push(mod("database", { name: f.name, engine: f.name.includes("postgres") ? "postgresql" : "mysql", localPort: String(f.port), target: f.target, ai: s.aiNamed ? "named" : "auto" }));
+    }
+    // AI file access only where turned on (ADR 0037): the demo shares reports-sftp1's files
+    modules.push(mod("files", { path: s.sftp && !s.sftp.host ? s.sftp.path : "", ...(s.id === "reports-sftp1" ? { ai: "auto" as const } : {}) }));
+    if (s.sftp) {
+      modules.push(mod("mount", {
+        path: s.sftp.path, mount: s.sftp.mount, endpoint: !!s.sftp.host, endpointHost: s.sftp.host ?? "",
+        endpointPort: s.sftp.port ? String(s.sftp.port) : "", endpointUser: s.sftp.user ?? "", endpointAuth: s.sftp.auth ?? "inherit",
+      }));
+    }
+    if (s.id === "stats1") modules.push(mod("forward", { name: "grafana", localPort: "48300", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/", scope: "personal" }));
+    // the tunnelled MCP server of the Data tab mock (MCP_KEY "C-SHOP/common")
+    if (s.id === "shop-db1") modules.push(mod("mcp", { name: "common", url: "http://mcp.example.test:8080/mcp", localPort: "48980", auth: "oauth", tunnel: true }));
+    rest.push({
+      ...emptyDraft(), uid: s.id === "shop-db1" ? "C-SHOP" : `S${i}`, originalName: s.id, group: s.group, aliasList: [s.id], host: s.host, port: String(s.port),
+      via: s.proxy ?? "", auth: s.auth ?? "key", hostKey: (s.hostKeys ?? []).join(", "), teams: [s.group], modules,
+    });
+  });
+  rest.push({
+    ...emptyDraft(), uid: "M1", originalName: "team-mcp", group: "sales", aliasList: ["team-mcp"], host: "", port: "", teams: ["sales"],
+    modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", auth: "oauth" })],
+  });
+  rest.push({
+    ...emptyDraft(), uid: "F1", originalName: "team-drive", group: "Local folders", aliasList: ["team-drive"], host: "", port: "", teams: ["sales"],
+    modules: [mod("folder", { name: "shared", path: "~/Library/CloudStorage/Dropbox/Team", ai: "auto", summaries: "never" })],
+  });
+  return [...jumps, ...rest];
+}
+function draftsPayload(): DraftsPayload {
+  const list = drafts();
+  return {
+    drafts: list,
+    savedNames: list.map((d) => d.aliasList[0] ?? ""),
+    storePath: "~/Library/Application Support/MoleCP/connections.yaml",
+    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
+    teams: ["sales", "finance"],
+  };
+}
+const aliasesOf = (d: ConnectionDraft) => d.aliasList.filter((a) => a.trim() !== "");
+function validate(list: ConnectionDraft[]): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  const jumpAliases = new Set(list.filter((d) => d.jumpHost).flatMap(aliasesOf));
+  for (const d of list) {
+    const p: string[] = [];
+    if (aliasesOf(d).length === 0) p.push("Name is required");
+    if (!d.host.trim() && d.modules.some((m) => m.type !== "mcp" && m.type !== "folder")) p.push("Host is required");
+    if (d.host.trim() && d.modules.some((m) => m.type === "folder")) p.push("A local folder belongs to a connection without SSH (no host)");
+    const bad = aliasesOf(d).find((a) => !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(a));
+    if (bad) p.push(`Name “${bad}” may only contain letters, digits, “.”, “_” and “-” (not at the start)`);
+    const others = new Set(list.filter((o) => o.id !== d.id).flatMap(aliasesOf));
+    const dup = aliasesOf(d).find((a) => others.has(a));
+    if (dup) p.push(`Name “${dup}” is used twice`);
+    const ports: [string, string][] = [["Port", d.port]];
+    d.modules.forEach((m, i) => ports.push([`Module ${i + 1}: local port`, m.localPort]));
+    for (const [label, v] of ports) {
+      const t = v.trim();
+      if (t && !(/^\d+$/.test(t) && +t >= 1 && +t <= 65535)) p.push(`${label} must be 1–65535`);
+    }
+    d.modules.forEach((m) => {
+      if ((m.type === "database" || m.type === "forward") && !m.target.trim()) p.push(`${m.type} “${m.name}” needs a target`);
+      if (m.type === "forward" && m.open && !/^https?:\/\/[^\s@/]+/i.test(m.open)) p.push(`${aliasesOf(d)[0]}: forward “${m.name}” may only open http:// or https:// addresses`);
+      if (m.type === "mcp" && !/^https?:\/\/[^\s@/]+/i.test(m.url)) p.push(`${aliasesOf(d)[0]}: MCP “${m.name}” needs an http:// or https:// URL`);
+    });
+    if (d.via.trim() && !jumpAliases.has(d.via.trim())) p.push(`Jump host “${d.via.trim()}” does not exist`);
+    if (d.user.trim().includes(" ")) p.push("User must not contain spaces");
+    if (p.length) result[d.id] = p;
+  }
+  return result;
+}
+const remoteServers: RemoteServerView[] = [
+  {
+    key: "M1/common", title: "team-mcp · common", connection: "team-mcp", url: "https://mcp.example.com/mcp", oauth: true,
+    loggedIn: false, tunnelServer: "", tunnelState: "", writeAccess: false, fetched: "2026-11-24 09:12:00", pending: 2,
+    tools: [
+      { name: "list_tables", description: "Lists the tables of the warehouse", readOnlyHint: true, state: "confirmed", access: "read" },
+      { name: "query", description: "Runs a read-only SQL query", readOnlyHint: true, state: "changed", access: "read" },
+      { name: "refresh_cache", description: "Rebuilds the reporting cache", readOnlyHint: null, state: "new", access: "write" },
+    ],
+  },
+];
+/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as the MCP tab shows it – one review for both. */
+function dataMcpView(): RemoteServerView {
+  const tools = mcpMock.tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true, state: t.state, access: t.access }));
+  return {
+    key: MCP_KEY, title: "shop-db1 · common", connection: "shop-db1", url: "http://mcp.example.test:8080/mcp", oauth: true,
+    loggedIn: mcpMock.loggedIn, tunnelServer: "shop-db1", tunnelState: "connected", writeAccess: false, fetched: mcpMock.fetched,
+    tools, pending: tools.filter((t) => t.state !== "confirmed").length,
+  };
+}
+function remoteUpdate(key: string, change: (s: RemoteServerView) => void): RemoteServerView {
+  if (key === MCP_KEY) {
+    const view = dataMcpView();
+    change(view);
+    mcpMock.loggedIn = view.loggedIn;
+    reviewMcpMock(view.tools.filter((t) => t.state === "confirmed").map((t) => ({ tool: t.name, access: t.access })));
+    return dataMcpView();
+  }
+  const s = remoteServers.find((x) => x.key === key);
+  if (!s) throw new Error(`Unknown MCP server ${key}`);
+  change(s);
+  return s;
+}
+const importBlocks = [
+  "- id: 7B1E-NEW\n  name: newsletter1\n  group: marketing\n  teams:\n    - marketing\n  host: newsletter1.example.com\n  via: SalesJump\n  modules:\n    - type: terminal\n    - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33301\n      target: /var/run/mysqld/mysqld.sock\n    - type: forward\n      name: admin\n      local-port: 48301\n      target: 127.0.0.1:8080\n      open: http://127.0.0.1:48301/\n",
+  "- id: S4\n  name: stats1\n  group: sales\n  host: stats1.example.com\n  via: SalesJump\n  modules:\n    - type: forward\n      name: jupyter\n      scope: personal\n      local-port: 48888\n      target: 127.0.0.1:8888\n",
+  "- id: X9\n  name: colleague-box\n  group: sales\n  host: box.example.com\n  modules:\n    - type: forward\n      name: notebook\n      scope: personal\n      local-port: 48777\n      target: 127.0.0.1:8888\n",
+];
+const testResults = new Map<string, LoginTestResult>();
+
+// ---------------------------------------------------------------- file browser
+const tree: Record<string, RemoteFile[]> = {};
+const now = Math.floor(Date.now() / 1000);
+function dir(path: string, files: [string, RemoteFile["kind"], number | null][]) {
+  tree[path] = files.map(([name, kind, size], i) => ({
+    name, kind, size: kind === "directory" ? null : size, modified: now - i * 86_400 * 3 - 3600 * i,
+    permissions: kind === "directory" ? "drwxr-xr-x" : kind === "symlink" ? "lrwxrwxrwx" : "-rw-r--r--",
+  }));
+}
+dir("/home/firstname.lastname", [
+  [".bashrc", "file", 3771], [".ssh", "directory", null], ["exports", "directory", null], ["reports", "directory", null],
+  ["notebooks", "directory", null], ["current", "symlink", 24], ["query-2026-11-20.sql", "file", 12_480],
+  ["dump_stats_2026-11.sql.gz", "file", 1_843_220_311], ["README.md", "file", 2_031],
+]);
+dir("/home/firstname.lastname/exports", Array.from({ length: 400 }, (_, i) => [
+  `export_${String(i + 1).padStart(4, "0")}.csv`, "file", 40_000 + i * 977] as [string, RemoteFile["kind"], number]));
+dir("/home/firstname.lastname/reports", [["2026", "directory", null], ["monthly.xlsx", "file", 88_120]]);
+dir("/home/firstname.lastname/notebooks", []);
+dir("/home/firstname.lastname/.ssh", [["authorized_keys", "file", 742]]);
+dir("/mnt/reports", [["incoming", "directory", null], ["archive", "directory", null], ["reports_2026-11-20.csv", "file", 4_102_333]]);
+dir("/home", [["firstname.lastname", "directory", null]]);
+dir("/", [["home", "directory", null], ["mnt", "directory", null], ["var", "directory", null]]);
+
+class MockBrowser {
+  state: BrowserState;
+  history: string[] = [];
+  constructor(r: BrowserRef) {
+    const s = find(r.server);
+    const sftp = r.sftp && s.sftp ? s.sftp : null;
+    this.state = {
+      state: "idle", message: null, serverId: s.id, user: sftp?.user ?? userOf(s), hostName: sftp?.host ?? s.host,
+      startPath: sftp ? sftp.path : "", alreadyLoggedIn: sessions.get(s.id)?.state === "ready", path: "", entries: [],
+      skippedNames: 0, loading: false, canGoBack: false, transfer: null, notice: null, copyTargets: [],
+    };
+  }
+  list(path: string, record = true) {
+    if (record && this.state.path) this.history.push(this.state.path);
+    this.state.path = path;
+    this.state.entries = tree[path] ?? [];
+    this.state.canGoBack = this.history.length > 0;
+  }
+}
+function browser(r: BrowserRef): MockBrowser {
+  let b = browsers.get(alias(r));
+  if (!b) {
+    b = new MockBrowser(r);
+    browsers.set(alias(r), b);
+  }
+  return b;
+}
+function bchanged(r: BrowserRef) {
+  emit({ kind: "status", server: r.server });
+}
+function resolve(base: string, p: string): string {
+  if (p === "~" || p === "") return "/home/firstname.lastname";
+  const abs = p.startsWith("/") ? p : `${base}/${p}`;
+  const parts: string[] = [];
+  for (const part of abs.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
+function transfer(r: BrowserRef, title: string, total: number, done: () => void) {
+  const b = browser(r);
+  let n = 0;
+  b.state.transfer = { title, detail: "", fraction: 0 };
+  const timer = window.setInterval(() => {
+    n += 1;
+    if (!b.state.transfer) {
+      window.clearInterval(timer);
+      b.state.notice = { text: "Cancelled", failed: true, revealable: false };
+      bchanged(r);
+      return;
+    }
+    b.state.transfer = { title, detail: `${Math.min(n, total)} of ${total} · ${(n * 3.2).toFixed(1)} MB`, fraction: Math.min(1, n / total) };
+    if (n >= total) {
+      window.clearInterval(timer);
+      b.state.transfer = null;
+      done();
+    }
+    bchanged(r);
+  }, 250);
+}
+
+// ---------------------------------------------------------------- dialogs
+const dialogs = new Map<number, Dialog>([
+  [1, { id: 1, kind: "secret", secretKind: "pin", title: "Security key PIN", headline: "1/2 Jump host SalesJump",
+    message: "Enter PIN for ED25519-SK key /Users/demo/.ssh/id_ed25519_sk:", canRemember: true, prefilled: false }],
+  [2, { id: 2, kind: "hostKey", host: "[contracts-sftp.example.com]:2223",
+    message: "The authenticity of host '[contracts-sftp.example.com]:2223 ([192.0.2.17]:2223)' can't be established.\nED25519 key fingerprint is SHA256:p1Rk2f7bJm0Qc3Xz9vYwT5nL8sA4dE6gH1jK2lM3nO4.\nThis key is not known by any other names.\nAre you sure you want to continue connecting?",
+    fingerprint: "SHA256:p1Rk2f7bJm0Qc3Xz9vYwT5nL8sA4dE6gH1jK2lM3nO4" }],
+  [3, { id: 3, kind: "touch", headline: "1/2 Jump host SalesJump – then stats1",
+    text: "Confirm user presence for key ED25519-SK SHA256:qWv1Lm3Xp8Rt2Yz6Bc9Df4Gh7Jk0Mn5Pq8St1Vw4Xy7" }],
+  [4, { id: 4, kind: "mcpApproval", requester: "claude-code", server: "stats1", group: "sales", notInConnect: false }],
+  [5, { id: 5, kind: "secret", secretKind: "password", title: "Password", headline: "partner-sftp1 (SFTP)",
+    message: "(partner_upload@partner-sftp.example.com) Password:", canRemember: true, prefilled: true }],
+  [6, { id: 6, kind: "code", title: "One-time code", headline: "ml-train1", message: "Verification code:\n\nOne-time codes are never saved." }],
+  [7, { id: 7, kind: "hostKeyMismatch", host: "[reports-sftp.example.com]:2221",
+    fingerprint: "SHA256:Zx9fQ0aaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRr", expected: ["SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A"] }],
+  [8, { id: 8, kind: "overwrite", name: "monthly.xlsx", location: "in /home/firstname.lastname/reports" }],
+  [9, { id: 9, kind: "secret", secretKind: "passphrase", title: "Key passphrase", headline: null,
+    message: "Enter passphrase for key '/Users/demo/.ssh/id_ed25519':", canRemember: true, prefilled: false }],
+  [10, { id: 10, kind: "confirm", icon: "app", message: "Unlock the saved SSH passwords, key passphrase and PIN?" }],
+  [11, { id: 11, kind: "mcpLogin", requester: "claude-code", server: "team-mcp · common" }],
+  [12, { id: 12, kind: "fileAccess", requester: "Claude Code", source: "reports-sftp1 · files", note: null }],
+  [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
+]);
+
+// ---------------------------------------------------------------- export
+function exportState(filter = ""): ExportState {
+  const q = filter.trim().toLowerCase();
+  const list: ExportServer[] = servers
+    .filter((s) => !q || s.id.includes(q) || s.host.includes(q) || s.group.includes(q))
+    .map((s) => ({ id: s.id, displayName: s.id, group: s.group, host: s.host, proxy: s.proxy,
+      selected: settings.selectedServers.includes(s.id), forwards: forwardViews(s) }));
+  const sel = servers.filter((s) => settings.selectedServers.includes(s.id));
+  const lines = ["# Generated by MoleCP – do not edit, changes are overwritten", ""];
+  for (const j of jumpHosts) {
+    lines.push(`Host ${j.names.join(" ")}`, `    HostName ${j.host}`, `    Port ${j.port}`, ...(defaultUser() ? [`    User ${defaultUser()}`] : []),
+      "    ForwardAgent yes", "    ControlMaster auto", "    ControlPath /tmp/jp1-socket-%h:%p", "    ControlPersist 1h", "");
+  }
+  for (const s of sel) {
+    lines.push(`Host ${s.id}`, `    HostName ${s.host}`, `    Port ${s.port}`);
+    if (userOf(s)) lines.push(`    User ${userOf(s)}`);
+    if (s.proxy) lines.push(`    ProxyJump ${s.proxy}`);
+    const identity = assignedIdentity(s.id) ?? defaultIdentity();
+    if (identity?.auth === "key" && identity.key) lines.push(`    IdentityFile ${identity.key}`, "    IdentitiesOnly yes");
+    s.forwards.forEach((f, i) => {
+      const p = portOf(s, i);
+      if (p) lines.push(`    LocalForward ${p} ${f.target}`);
+    });
+    lines.push("");
+  }
+  const same = sel.length === settings.connectServers.length && sel.every((s) => settings.connectServers.includes(s.id));
+  return {
+    servers: list, groups: [...new Set(list.map((s) => s.group))], preview: lines.join("\n"), errors: [],
+    warnings: sel.length > 1 ? [] : [],
+    target: "~/.ssh/conf.d/generated-servers.conf", includePresent: true, includeLine: "Include ~/.ssh/conf.d/*.conf",
+    selectedCount: sel.length, connectSelectionDiffers: !same, canSave: true,
+    summary: { user: defaultUser(), identityFile: defaultIdentity()?.key || "none", addKeysToAgent: settings.addKeysToAgent },
+    loadError: null,
+  };
+}
+
+// ---------------------------------------------------------------- settings / secrets
+const savedSecrets = [
+  { account: "PIN", label: "Security key PIN", kind: "pin" as const, usage: "all servers with ~/.ssh/id_ed25519_sk" },
+  { account: "password partner_upload@partner-sftp.example.com", label: "Password partner_upload@partner-sftp.example.com", kind: "password" as const, usage: "partner-sftp1 (SFTP)" },
+  { account: "database l1", label: "Database login Reporting readonly (report_ro)", kind: "database" as const, usage: "bi-dwh1" },
+];
+let secretsLoaded = false;
+function secrets(): SecretsStatus {
+  return {
+    autoFill: settings.askpassAutoFill,
+    hasSaved: savedSecrets.length > 0,
+    entries: secretsLoaded ? savedSecrets : null,
+    session: unlockedUntil ? [{ account: "PIN", label: "Security key PIN", kind: "pin" }] : [],
+    lock: overview().lock,
+    hostKeys: [
+      { owner: "reports-sftp1 (SFTP)", fingerprint: "SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A" },
+      { owner: "FinanceJump (jump host)", fingerprint: "SHA256:8uJm2Q0sLx5yVt7Rk1Pz3Nw9Cb4Gf6Hd2Ea0Is8Ko1" },
+    ],
+  };
+}
+function settingsStatus(): SettingsStatus {
+  return {
+    userError: /\s/.test(defaultUser()) ? "Spaces are not allowed" : null,
+    identities: settings.sshIdentities.map((i) => ({
+      ...i,
+      isDefault: i.id === settings.defaultIdentity,
+      usedBy: identityUsage(i.id),
+      keyWarning: i.auth === "key" && i.key.includes("missing") ? "File not found" : null,
+      securityKey: i.auth === "key" && i.key.endsWith("_sk"),
+    })),
+    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
+    loginItemStatus: null,
+    terminalApps: [
+      { path: "/System/Applications/Utilities/Terminal.app", name: "Terminal" },
+      { path: "/Applications/iTerm.app", name: "iTerm" },
+      { path: "/Applications/Ghostty.app", name: "Ghostty" },
+    ],
+    terminalAppName: overview().terminalAppName,
+    serversPath: "~/Library/Application Support/MoleCP/connections.yaml",
+    hasSavedSecrets: savedSecrets.length > 0,
+    securityKeyRequired: settings.sshIdentities.some((i) => i.auth === "key" && i.key.endsWith("_sk")),
+    defaultSshfsOptions: "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000",
+    tools: {
+      sshfs: { found: !!settings.sshfsPath, install: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs" },
+      mysql: { found: !!settings.mysqlPath, install: "brew install mysql-client" },
+      psql: { found: !!settings.psqlPath, install: "brew install libpq" },
+    },
+    hasPostgresServers: true,
+    catalog: { summary: "6 servers, 412 tables – updated today 09:41", running: 0 },
+    glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
+    mcp: {
+      claudeCode: "registered",
+      command: "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp",
+      claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null, name: "MoleCP",
+    },
+    requirementsMissing: !settings.psqlPath,
+  };
+}
+function requirements(): Requirement[] {
+  return [
+    { id: "brew", name: "Homebrew", feature: "installs everything below", installed: true, optional: false, command: null, detail: null, actionTitle: null, note: null },
+    { id: "openssh", name: "OpenSSH (Homebrew)", feature: "tunnels, terminal and mounts with a security key", installed: true, optional: false, command: "brew install openssh", detail: null, actionTitle: null, note: null },
+    { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, optional: false, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
+    { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, optional: false, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
+    { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, optional: false, command: "brew install libpq", detail: null, actionTitle: null, note: null },
+    { id: "claude", name: "Claude Code", feature: "MCP: setting up Claude Code", installed: true, optional: !settings.mcpEnabled, command: "brew install --cask claude-code", detail: null, actionTitle: null, note: null },
+    { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, optional: !settings.mcpEnabled, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
+    { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, optional: !settings.mcpEnabled, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
+  ];
+}
+
+// ---------------------------------------------------------------- dispatcher
+type Args = Record<string, unknown>;
+const str = (a: Args, k: string) => String(a[k] ?? "");
+const ref = (a: Args): BrowserRef => ({ server: str(a, "server"), sftp: !!a["sftp"] });
+
+function openWindow(hash: string) {
+  window.open(`${location.pathname}${hash}`, "_blank", "width=900,height=620");
+}
+
+const handlers: Record<string, (a: Args) => unknown> = {
+  app_info: () => ({ version: "Beta", os: navigator.platform.toLowerCase().includes("linux") ? "linux" : "macos", buildTime: "2026-11-21 13:03 UTC", appearance: settings.appearance }),
+  activity_window_open: () => openWindow("#/activity"),
+  open_main_window: (a) => {
+    if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
+    else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
+  },
+  open_settings: (a) => openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}`),
+  open_browser: (a) => openWindow(`#/browser/${str(a, "server")}${a["sftp"] ? "/sftp" : ""}`),
+  quit_app: () => console.info("[mock] quit"),
+  panel_set_height: () => undefined,
+  copy_text: (a) => navigator.clipboard?.writeText(str(a, "text")).catch(() => undefined),
+  diagnostics_copy: () => "Copied – paste it into your support request",
+  open_project_page: () => window.open("https://github.com/MoleCP/MoleCP", "_blank"),
+
+  overview: () => overview(),
+  tunnel_connect: (a) => connect(str(a, "server")),
+  tunnel_disconnect: (a) => disconnect(str(a, "server")),
+  tunnels_connect: (a) => (a["servers"] as string[]).forEach(connect),
+  tunnels_disconnect_all: () => {
+    tunnels.clear();
+    changed();
+  },
+  group_connect: (a) => groupServers(str(a, "group")).forEach((s) => {
+    if (s.forwards.length) connect(s.id);
+    if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
+  }),
+  group_disconnect: (a) => groupServers(str(a, "group")).forEach((s) => {
+    tunnels.delete(s.id);
+    if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
+    changed();
+  }),
+  terminal_open: (a) => terminal(str(a, "server")),
+  terminal_close: (a) => {
+    sessions.delete(str(a, "server"));
+    changed();
+  },
+  terminals_close_all: () => {
+    sessions.clear();
+    changed();
+  },
+  mount: (a) => mount(str(a, "server")),
+  unmount: (a) => unmount(str(a, "server")),
+  unmount_all: () => [...mounts.keys()].forEach(unmount),
+  mount_open_folder: (a) => console.info("[mock] open folder", a["server"]),
+  upload_choose: (a) => handlers["upload_paths"]?.({ server: a["server"], paths: ["/Users/demo/Desktop/report.pdf"] }),
+  upload_paths: (a) => {
+    const id = str(a, "server");
+    const n = (a["paths"] as string[]).length;
+    uploads.set(id, { state: "uploading", message: `Uploading ${n} item${n === 1 ? "" : "s"}…` });
+    changed();
+    later(1500, () => {
+      uploads.set(id, { state: "done", message: `Uploaded ${n} item${n === 1 ? "" : "s"} to ${find(id).sftp?.path}` });
+      changed();
+    });
+  },
+  activate_first_search_result: (a) => {
+    const words = str(a, "query").toLowerCase().split(" ").filter(Boolean);
+    const s = servers.find((x) => words.every((w) => `${x.id} ${x.host} ${x.group}`.toLowerCase().includes(w)));
+    if (!s) return;
+    if (s.forwards.length) (tunnels.has(s.id) ? disconnect : connect)(s.id);
+    else if (s.sftp) (mounts.get(s.id)?.state === "mounted" ? unmount : mount)(s.id);
+  },
+  set_port: (a) => {
+    const s = find(str(a, "server"));
+    const i = Number(a["index"]);
+    const t = str(a, "text").trim();
+    const key = forwardKey(s.id, i);
+    if (t === "") settings.portOverrides[key] = 0;
+    else if (Number(t) === s.forwards[i]?.port) delete settings.portOverrides[key];
+    else settings.portOverrides[key] = Number(t);
+    changed();
+  },
+  reset_port: (a) => {
+    delete settings.portOverrides[forwardKey(str(a, "server"), Number(a["index"]))];
+    changed();
+  },
+  set_sftp_user: (a) => {
+    const t = str(a, "text").trim();
+    if (t) settings.sftpUserOverrides[str(a, "server")] = t;
+    else delete settings.sftpUserOverrides[str(a, "server")];
+    changed();
+  },
+  set_identity: (a) => {
+    const identity = a["identity"];
+    if (typeof identity === "string") settings.identityAssignments[str(a, "server")] = identity;
+    else delete settings.identityAssignments[str(a, "server")];
+    changed();
+  },
+  set_mount_text: (a) => {
+    const t = str(a, "text").trim();
+    if (t) settings.mountOverrides[str(a, "server")] = t;
+    else delete settings.mountOverrides[str(a, "server")];
+    changed();
+  },
+  reset_sftp: (a) => {
+    delete settings.sftpUserOverrides[str(a, "server")];
+    delete settings.mountOverrides[str(a, "server")];
+    changed();
+  },
+  set_connect: (a) => {
+    const ids = a["servers"] as string[];
+    const set = new Set(settings.connectServers);
+    ids.forEach((id) => (a["on"] ? set.add(id) : set.delete(id)));
+    settings.connectServers = [...set];
+    changed();
+  },
+  log_read: (a) => ({
+    title: `${a["channel"] === "mount" ? "SFTP" : "SSH"} log – ${str(a, "server")}`,
+    text: `=== Connect ${new Date().toLocaleString()} ===\nOpenSSH_10.2p1, OpenSSL 3.6.0 1 Oct 2025\ndebug1: Reading configuration data /Users/demo/Library/Caches/MoleCP/connections.conf\ndebug1: Executing proxy command: exec /opt/homebrew/bin/ssh -F /Users/demo/Library/Caches/MoleCP/connections.conf -W '[${find(str(a, "server")).host}]:2222' ${find(str(a, "server")).proxy ?? "-"}\ndebug1: Authenticating to ${find(str(a, "server")).host}:2222 as 'firstname.lastname'\ndebug1: Server host key: ssh-ed25519 SHA256:8uJm2Q0sLx5yVt7Rk1Pz3Nw9Cb4Gf6Hd2Ea0Is8Ko1\ndebug1: Next authentication method: publickey\ndebug1: Offering public key: /Users/demo/.ssh/id_ed25519_sk ED25519-SK SHA256:qWv1… explicit authenticator\ndebug1: Server accepts key: /Users/demo/.ssh/id_ed25519_sk ED25519-SK\nConfirm user presence for key ED25519-SK SHA256:qWv1…\nUser presence confirmed\nAuthenticated to ${find(str(a, "server")).host} (via proxy) using "publickey".\ndebug1: Local connections to LOCALHOST:${find(str(a, "server")).forwards[0]?.port ?? 0} forwarded to remote address ${find(str(a, "server")).forwards[0]?.target ?? "-"}\n`,
+  }),
+  lock_now: () => {
+    unlockedUntil = null;
+    changed();
+  },
+  known_hosts_remove: () => changed(),
+
+  favorite_create: (a) => {
+    const g: FavoriteGroup = { id: `g${Date.now()}`, name: str(a, "name"), serverIDs: a["server"] ? [str(a, "server")] : [] };
+    settings.favoriteGroups.push(g);
+    changed();
+    return g;
+  },
+  favorite_rename: (a) => {
+    const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
+    if (g) g.name = str(a, "name");
+    changed();
+  },
+  favorite_delete: (a) => {
+    settings.favoriteGroups = settings.favoriteGroups.filter((x) => x.id !== a["group"]);
+    changed();
+  },
+  favorite_toggle: (a) => {
+    const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
+    const id = str(a, "server");
+    const base = id.replace(/:(tunnel|mount)$/, "");
+    if (g) g.serverIDs = g.serverIDs.includes(id) ? g.serverIDs.filter((x) => x !== id) : [...g.serverIDs.filter((x) => x.replace(/:(tunnel|mount)$/, "") !== base), id];
+    changed();
+  },
+
+  connections_drafts: () => draftsPayload(),
+  connections_validate: (a) => validate(a["drafts"] as ConnectionDraft[]),
+  connections_save: (a) => ({ ...draftsPayload(), drafts: a["drafts"] as ConnectionDraft[] }),
+  connections_import_pick: () => ({ state: "picked", fileName: "connections_personal_sales.yaml", scope: "personal", team: "sales", blocks: importBlocks }),
+  connections_import_review: (a) => {
+    const blocks = a["blocks"] as string[];
+    return blocks.map((b, index) => {
+      if (!b.trimStart().startsWith("- id:")) return { index, name: `Connection ${index + 1}`, action: "invalid", local: null, changes: [], risks: [], problems: ["Not a connection block"] };
+      const name = /name: (\S+)/.exec(b)?.[1] ?? "?";
+      if (index === 1) return { index, name, action: "update", local: name, changes: ["adds forward “jupyter”"], risks: [], problems: [] };
+      if (index === 2) return { index, name, action: "missingParent", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows"], problems: [] };
+      return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [] };
+    });
+  },
+  connections_import_apply: (a) => {
+    const list = a["drafts"] as ConnectionDraft[];
+    const decisions = a["decisions"] as string[];
+    const added = [...list];
+    if (decisions[0] !== "skip") added.push({ ...emptyDraft(), aliasList: ["newsletter1"], group: "marketing", teams: ["marketing"], host: "newsletter1.example.com", via: "SalesJump", modules: [mod("terminal"), mod("database", { name: "mysql", localPort: "33301", target: "/var/run/mysqld/mysqld.sock" })] });
+    if (decisions[2] === "takeOver") added.push({ ...emptyDraft(), scope: "personal", aliasList: ["colleague-box"], group: "sales", host: "box.example.com", modules: [mod("forward", { name: "notebook", localPort: "48777", target: "127.0.0.1:8888" })] });
+    return added;
+  },
+  remote_mcp_list: () => [...remoteServers, dataMcpView()],
+  // like the app: the login fetches the tools right away
+  remote_mcp_login: (a) =>
+    remoteUpdate(str(a, "key"), (s) => {
+      s.loggedIn = true;
+      s.fetched = "2026-11-24 22:40:00";
+    }),
+  remote_mcp_logout: (a) => remoteUpdate(str(a, "key"), (s) => (s.loggedIn = false)),
+  remote_mcp_refresh: (a) => remoteUpdate(str(a, "key"), (s) => (s.fetched = "2026-11-24 22:40:00")),
+  remote_mcp_review: (a) =>
+    remoteUpdate(str(a, "key"), (s) => {
+      for (const d of a["decisions"] as { tool: string; access: "read" | "write" | "blocked" }[]) {
+        const t = s.tools.find((x) => x.name === d.tool);
+        if (t) Object.assign(t, { access: d.access, state: "confirmed" });
+      }
+      s.pending = s.tools.filter((t) => t.state !== "confirmed").length;
+    }),
+  remote_mcp_write_access: (a) => remoteUpdate(str(a, "key"), (s) => (s.writeAccess = a["on"] === true)),
+  connections_export: (a) => `~/Desktop/connections_${str(a, "scope")}${str(a, "suffix") ? `_${str(a, "suffix")}` : ""}.yaml`,
+  choose_key_file: () => "~/.ssh/id_ed25519_sk",
+  login_test_start: (a) => {
+    const d = a["draft"] as ConnectionDraft;
+    testResults.set(d.id, { running: "Logging in with ssh…", steps: [], hostKey: null, sftpHostKey: null, pinned: [], sftpPinned: [] });
+    emit({ kind: "status", server: `test:${d.id}` });
+    later(1800, () => {
+      testResults.set(d.id, {
+        running: null,
+        steps: [{ text: `ssh: logged in to ${d.host} as ${d.user || defaultUser() || "localuser"}`, ok: true },
+          ...(d.modules.some((m) => m.type === "mount") ? [{ text: `sftp: cd ${d.modules.find((m) => m.type === "mount")?.path || "/"} failed – No such file or directory`, ok: false }] : [])],
+        hostKey: "SHA256:8uJm2Q0sLx5yVt7Rk1Pz3Nw9Cb4Gf6Hd2Ea0Is8Ko1",
+        sftpHostKey: null,
+        pinned: d.hostKey ? ["SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A"] : [], sftpPinned: [],
+      });
+      emit({ kind: "status", server: `test:${d.id}` });
+    });
+  },
+  login_test_result: (a) => testResults.get(str(a, "draftId")) ??
+    { running: null, steps: [], hostKey: null, sftpHostKey: null, pinned: [], sftpPinned: [] },
+
+  database_login_save: (a) => {
+    const input = a["login"] as DatabaseLogin & { id: string | null };
+    const login: DatabaseLogin = { ...input, id: input.id ?? `l${Date.now()}` };
+    settings.databaseLogins = [...settings.databaseLogins.filter((l) => l.id !== login.id), login];
+    if (a["assignTo"]) settings.databaseLoginAssignments[str(a, "assignTo")] = login.id;
+    changed();
+    return login;
+  },
+  database_login_delete: (a) => {
+    settings.databaseLogins = settings.databaseLogins.filter((l) => l.id !== a["id"]);
+    for (const [k, v] of Object.entries(settings.databaseLoginAssignments)) if (v === a["id"]) delete settings.databaseLoginAssignments[k];
+    changed();
+  },
+  database_login_assign: (a) => {
+    if (a["login"]) settings.databaseLoginAssignments[str(a, "server")] = str(a, "login");
+    else delete settings.databaseLoginAssignments[str(a, "server")];
+    changed();
+  },
+
+  export_state: (a) => exportState(a["filter"] ? str(a, "filter") : ""),
+  set_export_selection: (a) => {
+    const set = new Set(settings.selectedServers);
+    (a["servers"] as string[]).forEach((id) => (a["on"] ? set.add(id) : set.delete(id)));
+    settings.selectedServers = [...set];
+    changed();
+  },
+  export_use_connect_servers: () => {
+    settings.selectedServers = [...settings.connectServers];
+    changed();
+  },
+  export_save: () => `Wrote ${settings.selectedServers.length} server(s) to ~/.ssh/conf.d/generated-servers.conf.`,
+
+  settings_get: () => structuredClone(settings),
+  settings_patch: (a) => {
+    const patch = a["patch"] as Partial<Settings>;
+    const ui = patch.ui ? { ...settings.ui, ...patch.ui } : settings.ui;
+    Object.assign(settings, patch, { ui });
+    changed();
+    return structuredClone(settings);
+  },
+  settings_status: () => settingsStatus(),
+  settings_choose_path: (a) => {
+    const field = str(a, "field");
+    const values: Record<string, string> = {
+      sshfsPath: "/usr/local/bin/sshfs", mysqlPath: "/opt/homebrew/bin/mysql",
+      psqlPath: "/opt/homebrew/opt/libpq/bin/psql", terminalApp: "/Applications/iTerm.app", mountBase: "/Users/demo/mnt",
+    };
+    Object.assign(settings, { [field]: values[field] ?? "" });
+    changed();
+    return structuredClone(settings);
+  },
+  open_login_items: () => undefined,
+  catalog_update_all: () => undefined,
+  mcp_setup: () => undefined,
+  requirements: () => requirements(),
+  requirement_action: () => undefined,
+  pin_retries: () => ({ checking: false, devices: [{ name: "YubiKey 5C NFC", retries: 8 }], max: 8, error: null, blocker: null }),
+  pin_retries_check: () => ({ checking: false, devices: [{ name: "YubiKey 5C NFC", retries: 8 }], max: 8, error: null, blocker: null }),
+
+  secrets_status: () => secrets(),
+  secrets_show_entries: () => {
+    secretsLoaded = true;
+    return secrets();
+  },
+  secret_remove: (a) => {
+    const i = savedSecrets.findIndex((s) => s.account === a["account"]);
+    if (i >= 0) savedSecrets.splice(i, 1);
+    return secrets();
+  },
+  secrets_remove_all: () => {
+    savedSecrets.splice(0);
+    return secrets();
+  },
+
+  browser_state: (a) => {
+    const b = browser(ref(a));
+    b.state.copyTargets = [...browsers.entries()]
+      .filter(([k, x]) => k !== alias(ref(a)) && x.state.state === "ready")
+      .map(([k, x]) => ({ server: x.state.serverId, sftp: k.endsWith("-sftp"), label: `${x.state.serverId} – ${x.state.path}` }));
+    return structuredClone(b.state);
+  },
+  browser_connect: (a) => {
+    const r = ref(a);
+    const b = browser(r);
+    b.state.state = "connecting";
+    b.state.message = "Waiting for the security key…";
+    bchanged(r);
+    later(1200, () => {
+      b.state.state = "ready";
+      b.state.message = null;
+      b.list(b.state.startPath || "/home/firstname.lastname", false);
+      bchanged(r);
+      changed();
+    });
+  },
+  browser_disconnect: (a) => {
+    const b = browser(ref(a));
+    b.state.state = "disconnected";
+    b.state.message = "Disconnected.";
+    bchanged(ref(a));
+  },
+  browser_navigate: (a) => {
+    const b = browser(ref(a));
+    const target = resolve(b.state.path, str(a, "path"));
+    if (!tree[target]) {
+      b.state.notice = { text: `${target}: No such file or directory`, failed: true, revealable: false };
+    } else b.list(target);
+    bchanged(ref(a));
+  },
+  browser_up: (a) => {
+    const b = browser(ref(a));
+    b.list(resolve(b.state.path, ".."));
+    bchanged(ref(a));
+  },
+  browser_back: (a) => {
+    const b = browser(ref(a));
+    const prev = b.history.pop();
+    if (prev) b.list(prev, false);
+    bchanged(ref(a));
+  },
+  browser_refresh: (a) => {
+    const b = browser(ref(a));
+    b.list(b.state.path, false);
+    bchanged(ref(a));
+  },
+  browser_open: (a) => {
+    const b = browser(ref(a));
+    const e = b.state.entries.find((x) => x.name === a["name"]);
+    if (e?.kind === "directory") handlers["browser_navigate"]?.({ ...a, path: e.name });
+    else transfer(ref(a), `Opening ${str(a, "name")}`, 4, () => undefined);
+  },
+  browser_upload_choose: (a) => handlers["browser_upload_paths"]?.({ ...a, paths: ["/Users/demo/Desktop/report.pdf"] }),
+  browser_upload_paths: (a) => {
+    const r = ref(a);
+    const b = browser(r);
+    const names = (a["paths"] as string[]).map((p) => p.split("/").pop() ?? p);
+    transfer(r, `Uploading ${names.length} item${names.length === 1 ? "" : "s"}`, 8, () => {
+      const target = a["directory"] ? resolve(b.state.path, str(a, "directory")) : b.state.path;
+      const list = (tree[target] ??= []);
+      for (const n of names) {
+        if (!list.some((x) => x.name === n)) list.push({ name: n, kind: "file", size: 123_456, modified: Math.floor(Date.now() / 1000), permissions: "-rw-r--r--" });
+      }
+      b.list(b.state.path, false);
+      b.state.notice = { text: `Uploaded ${names.join(", ")}`, failed: false, revealable: false };
+    });
+  },
+  browser_download: (a) => {
+    const r = ref(a);
+    const names = a["names"] as string[];
+    transfer(r, `Downloading ${names.length} item${names.length === 1 ? "" : "s"}`, 10, () => {
+      browser(r).state.notice = { text: `Downloaded ${names.join(", ")} to ~/Downloads`, failed: false, revealable: true };
+    });
+  },
+  browser_rename: (a) => {
+    const b = browser(ref(a));
+    const to = str(a, "to");
+    if (!to || to.includes("/") || to === "." || to === "..") throw "Invalid name – no “/”, line breaks, “.” or “..”";
+    const e = tree[b.state.path]?.find((x) => x.name === a["from"]);
+    if (e) e.name = to;
+    b.list(b.state.path, false);
+    bchanged(ref(a));
+  },
+  browser_mkdir: (a) => {
+    const b = browser(ref(a));
+    const name = str(a, "name");
+    if (!name || name.includes("/") || name === "." || name === "..") throw "Invalid name – no “/”, line breaks, “.” or “..”";
+    (tree[b.state.path] ??= []).push({ name, kind: "directory", size: null, modified: Math.floor(Date.now() / 1000), permissions: "drwxr-xr-x" });
+    tree[resolve(b.state.path, name)] = [];
+    b.list(b.state.path, false);
+    bchanged(ref(a));
+  },
+  browser_delete: (a) => {
+    const b = browser(ref(a));
+    const names = a["names"] as string[];
+    tree[b.state.path] = (tree[b.state.path] ?? []).filter((x) => !names.includes(x.name));
+    b.list(b.state.path, false);
+    b.state.notice = { text: `Deleted ${names.length} item${names.length === 1 ? "" : "s"}`, failed: false, revealable: false };
+    bchanged(ref(a));
+  },
+  browser_copy_to: (a) => transfer(ref(a), "Copying", 6, () => undefined),
+  browser_cancel: (a) => {
+    browser(ref(a)).state.transfer = null;
+    bchanged(ref(a));
+  },
+  browser_dismiss_message: (a) => {
+    browser(ref(a)).state.notice = null;
+    bchanged(ref(a));
+  },
+  browser_reveal: () => undefined,
+  browser_drag_begin: () => undefined,
+  browser_drag_end: () => undefined,
+  browser_drag_drop: () => undefined,
+  browser_set_selection: () => undefined,
+
+  dialog_get: (a) => dialogs.get(Number(a["id"])) ?? null,
+  dialog_answer: (a) => {
+    console.info("[mock] dialog answer", a["id"], (a["answer"] as { kind: string }).kind);
+    dialogs.delete(Number(a["id"]));
+  },
+};
+
+const mcpLog = mcpLogHandlers(() => settings);
+
+export async function mockCall<T>(cmd: string, args: Args): Promise<T> {
+  await new Promise((r) => setTimeout(r, 15));
+  const h = handlers[cmd] ?? fileHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
+  if (!h) throw new Error(`[mock] unknown command ${cmd}`);
+  return h(args) as T;
+}
+
+// Lock countdown and occasional drop notification demo.
+window.setInterval(() => {
+  if (unlockedUntil !== null && Date.now() > unlockedUntil) {
+    unlockedUntil = null;
+    changed();
+  }
+}, 1000);

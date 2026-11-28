@@ -1,0 +1,454 @@
+# Troubleshooting
+
+Error message / symptom → cause → fix. First step for any connection problem: open the log (magnifier icon next
+to the server) – it contains the full `ssh -v` / sshfs output. Logs on disk: macOS `~/Library/Logs/MoleCP/`, Linux `~/.local/state/molecp/log/` (builds before 2026-11-29: `~/.ssh/molecp/log/`) (`tunnel-*.log`,
+`session-*.log`, `mount-*.log`, `browse-*.log`). "Copy Diagnostics" (Settings → General → Support) collects versions,
+setup, states and recent logs without secrets.
+
+## Connecting / tunnels
+
+### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)
+- **Cause:** macOS' own `/usr/bin/ssh` is used – it cannot use FIDO keys and skips the key silently
+  (log: `ignoring authenticator-hosted key … no SecurityKeyProvider`).
+- **Fix:** `brew install openssh` (the app prefers `/opt/homebrew/bin/ssh`; Settings → Requirements shows the status).
+  Linux: the distribution's `openssh-client` needs FIDO support (`libfido2`).
+- If Homebrew ssh is used: the key may not be authorized on that host – check whether `Server accepts key` appears.
+
+### Stuck after `debug1: Next authentication method: publickey`, no dialog appears
+- **Cause:** a foreign ssh-agent (1Password, Secretive, gpg-agent) in `SSH_AUTH_SOCK` waits for approval.
+  Check: `launchctl getenv SSH_AUTH_SOCK`.
+- The app sets `IdentityAgent none` in its internal config (`connections.conf` in the runtime folder: macOS `~/Library/Caches/MoleCP/`, Linux `/run/user/<uid>/molecp/`) – if the log still
+  shows the agent, check that the connection runs through the app (not a terminal with the user's own config).
+
+### Spinner for a long time, then `ssh: connect to host … Operation timed out` (not in the VPN)
+- **Cause:** the jump hosts resolve to public IPs that only answer from the VPN; without VPN the SYNs are dropped.
+- The app-internal config sets `ConnectTimeout 10` (jump hosts, direct hosts, `-sftp` hosts) → fails after 10 s
+  with "the server is not reachable. Check your network connection (VPN?)." (`molecp-ssh` `is_unreachable`); click again after
+  connecting the VPN.
+
+### `Stdio forwarding request failed: Session open refused by peer` / `channel N: open failed: connect failed: Name or service not known`
+- **Cause:** the jump host cannot resolve or is not allowed to reach the target hostname → wrong `host:` in
+  connections.yaml (e.g. `db1.example.com` instead of `db1.dc1.example.com`).
+- **Fix:** take the canonical hostname from the team's infrastructure repos (ask the user which one). Close a stale jump
+  master: `ssh -O exit <JumpAlias>`.
+
+### `Local port NNNNN is already in use`
+- Another tunnel/terminal (or a local DB) uses the port → find the process with
+  `lsof -nP -iTCP:NNNNN -sTCP:LISTEN` and stop it.
+- `lsof` shows an `ssh … -F …/molecp/connections.conf -N … <server>` whose parent is no MoleCP app
+  (`ps -o ppid= -p <pid>` → PID 1, or on Linux `systemd --user`): a tunnel orphaned by an app run that did not quit
+  normally. The app ends these at launch (`molecp-engine` `end_orphaned_tunnels`) → restart the app. Linux builds
+  before 2026-11-28 only ended tunnels with parent PID 1 and missed the ones `systemd --user` had adopted.
+
+### App disappeared
+- **Check (macOS):** crash reports `~/Library/Logs/DiagnosticReports/molecp-*.ips`; exits without a report:
+  `/usr/bin/log show --last 1h --style compact --predicate 'eventMessage CONTAINS "molecp" AND eventMessage CONTAINS
+  "Process exited"'` (in zsh `log` is a builtin – use `/usr/bin/log`). Signal exits such as SIGTERM/SIGKILL write no
+  crash report. Linux: `journalctl --user -n 200`, or start `molecp` from a terminal to see stderr.
+- Tunnels of a crashed run keep running as orphans → see "Local port … already in use".
+
+### `Host key verification failed`
+- New server → the app shows an "Unknown host key" dialog; if it was declined, connect once via the terminal button.
+  Changed host key → remove the old entry: `ssh-keygen -R "[host]:port"`.
+
+### Orange "known_hosts has another host key for … – the pinned key is not checked"
+- `~/.ssh/known_hosts` has a key for a server with `hostkey:` that matches none of the pins; ssh trusts it without
+  asking, so the pin is bypassed (ADR 0023). "Remove from known_hosts" → the next connection asks and the pin
+  decides. If it is then refused with "Host key does not match", the pin (`hostkey:` in connections.yaml) is outdated – check with the
+  server's admin before changing it.
+
+### Dialog "This login was not started by MoleCP in this run – saved values are not used"
+- An ssh that the running app did not start asks (usually sshfs of a mount from before an app restart that
+  reconnects). Enter the value or cancel; unmount/mount again (or the next network change) puts the mount under the
+  app again. Requests from anything other than the app's askpass helper under ssh are refused without an answer
+  (ADR 0022).
+
+### Askpass dialogs suddenly come from the helper ("MoleCP is not running – …") although the app runs; MCP tools fail to reach the app
+- The socket files (`molecp-askpass-<uid>.sock`, `molecp-control-<uid>.sock` in `$TMPDIR` on macOS,
+  `$XDG_RUNTIME_DIR` on Linux) no longer belong to the running app – e.g. a second instance took them over and ended.
+  Check: `lsof -U | grep molecp-` shows only the app, but connecting is refused. Only a restart of the app helps.
+- The app logs "askpass socket is served by another instance" when another instance already answers on the socket –
+  quit the other instance.
+
+### App hangs after LAN ↔ WLAN with SFTP mounts
+- The app never touches a mount point (mount state comes from the mount table only); a call on a dead mount would
+  block. Diagnose a hang with `sample <pid> 5` (macOS) – a stack in `lstat`/`getattrlist` means a file system call
+  on a mount.
+- Still hanging mount: `mount | grep -i fuse`, then `umount -f <mount point>` (or `diskutil unmount force <path>`;
+  Linux: `fusermount3 -u -z <mount point>`).
+
+### Hangs for a long time after switching LAN ↔ WLAN
+- Dead jump master reused. The app detects network changes and reconnects (Settings → SSH → Network); otherwise
+  `ssh -O exit <JumpAlias>` and connect again. All app connections have keepalives (~45 s detection).
+
+### `Can't open user config file /…/Library/Application: No such file or directory`
+- A config path with a space was passed unquoted to ProxyJump. The app's config lives in a folder without spaces (ADR 0041; no
+  space); if this shows up, an ssh outside the app was started with a `-F` path containing a space.
+
+## Security key / passphrase / PIN
+
+### `sign_and_send_pubkey: signing failed for ED25519-SK …: incorrect passphrase supplied to decrypt private key`
+- **Cause:** a **wrong PIN** (ssh reports it as passphrase) – **or a cancelled PIN/passphrase dialog**: ssh then tries an
+  empty PIN and prints the same message. The app recognizes the cancel ("Login cancelled …") and keeps the PIN; only
+  a real wrong PIN is dropped and removed from the saved values.
+- Seen e.g. as "Terminal: … incorrect passphrase" while the tunnel of the same server is "Connected" (the PIN worked
+  for the tunnel; the terminal login's dialog was closed).
+- **Careful:** a YubiKey has 8 PIN retries in total. Check (read-only): `fido2-token -L`, then `fido2-token -I <dev>`
+  → `pin retries`. A correct PIN resets the counter.
+
+### `… signing failed … invalid format` / key not recognized anymore
+- **Cause:** a generic security-key error, **not** a wrong PIN: touch timed out, key still busy with an aborted
+  request (e.g. after a connection drop / reconnects), or PIN blocked until re-insert (3 wrong attempts per insertion).
+- **Fix:** unplug and re-plug the key, try again. The app keeps the PIN in this case (ADR 0014).
+
+### `fido_dev_get_assert: FIDO_ERR_PIN_AUTH_BLOCKED` (shown as `… signing failed … invalid format`)
+- **Cause:** the key accepts no PIN until it is re-plugged – normally after 3 wrong PINs since insertion; the PIN
+  entered for this attempt was not even checked. Seen at a user who still had an **ssh session in a terminal (own
+  `~/.ssh/config`)** open in parallel: ssh outside the app is not serialized by the askpass coordinator, so its
+  key/PIN requests can collide with the app's. That user had only **2 of 8** `pin retries` left → 6 real wrong PIN
+  verifications (the counter only drops on a wrong PIN, not on collisions or key errors) – collisions alone don't
+  explain it; ask where wrong PINs were typed (terminal prompts).
+- **Fix:** close/finish the other ssh sessions, re-plug the key, connect again via the app. Check
+  `fido2-token -I <dev>` → `pin retries` before guessing PINs (8 total; 0 = `FIDO_ERR_PIN_BLOCKED`, reset needed).
+
+### PIN dialog keeps coming back after a connection drop, PIN is surely correct
+- Re-plug the key. Check the PIN counter (`fido2-token -I <dev>` → `pin retries`): still 8 = no real wrong attempt
+  happened. A PIN that already logged in during this app run is kept and asked again with a re-plug hint (ADR 0014).
+- The log (magnifier) shows which case it was: `incorrect passphrase` (PIN) vs `invalid format` (key) vs
+  `mux_client…` / `Stdio forwarding request failed` (broken jump master, closed automatically by the app).
+
+### Password / one-time code dialog comes back up to 3 times after "Cancel" (builds before 2026-11-24)
+- ssh takes a failed askpass for an empty answer, sends it and asks again (`NumberOfPasswordPrompts` = 3, per
+  method: keyboard-interactive and password). Since 2026-11-24 the coordinator ends the asking ssh (SIGTERM) before
+  answering the cancel (`Kind::ends_login_on_cancel`) → "Login cancelled". Passphrase/PIN dialogs are unchanged.
+
+### `… from agent: agent refused operation`
+- An ssh-agent tried to sign with the FIDO key (agent + FIDO from GUI apps is unreliable). App connections use
+  `IdentityAgent none` (ADR 0005) – the message comes from an ssh outside the app.
+
+### Connection dropped when the YubiKey was pulled / status "Waiting for security key – plug it in"
+- With Settings → SSH → Security key "Watch the security key" on (default), pulling the key ends the connections on
+  purpose. Otherwise an established connection does not need the key; a drop then comes from a network change –
+  usually the key sits in the same dock/hub as the LAN adapter.
+- Logins wait until a FIDO key is plugged in and then connect on their own. If a key *is* plugged in but the status
+  stays: macOS `ioreg -r -c IOHIDDevice -l | grep -B30 '"PrimaryUsagePage" = 61904'` must list it; Linux: the key's
+  `hidraw` device must exist and be readable (udev rules from `libfido2`).
+
+### "Touch your security key" stays open / key keeps blinking
+- Click **Cancel** in the notice: the app ends the waiting ssh process, the key stops waiting and the login is shown
+  as "Login cancelled" (PIN kept). Then connect again.
+
+### macOS asks for the Mac password (Keychain) repeatedly
+- The app is ad-hoc signed → each new build is a "new app" for the Keychain. Choose **Always Allow**.
+  The app reads its single Keychain item (service "MoleCP") once per run; after the timeout lock only Touch ID / Mac
+  password is asked.
+
+### Linux: saved values are not remembered after a restart
+- No Secret Service is running (gnome-keyring, KWallet, KeePassXC) → secrets stay in memory for the session only,
+  never in a file. Install/start a Secret Service provider; a locked collection asks for its unlock password once.
+
+## SFTP mounts
+
+### Mount button disabled
+- sshfs not found → macOS: install macFUSE + sshfs (`/usr/local/bin/sshfs`) or FUSE-T
+  (command in Settings → Requirements, `MAC_SSHFS`); Linux: `sshfs` + `fuse3`. Set the path in Settings → SFTP
+  if it is not found. The file browser works without FUSE.
+
+### `Refusing to load cask macos-fuse-t/cask/fuse-t-sshfs from untrusted tap macos-fuse-t/cask`
+- Homebrew 6+ (Tap Trust) loads casks of third-party taps only after `brew trust`. The old install command
+  (`brew tap … && brew install fuse-t fuse-t-sshfs`) fails there. Trust only the two casks, not the whole tap:
+  `brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs`, then
+  `brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs` (current Requirements command).
+  `macos-fuse-t` is FUSE-T's own vendor tap. Don't recommend `HOMEBREW_NO_REQUIRE_TAP_TRUST` (deprecated).
+
+### Stuck on "Unmounting…"
+- With a dead connection the app ends sshfs after 10 s and forces the unmount; "Resource busy" (a file is still open
+  on the mount) is reported and never forced.
+
+### Stuck on "Mounting…", log shows `fuse: daemonize requested after mount started; continuing in foreground`
+- Expected text: FUSE-T / newer macFUSE keep sshfs in the foreground; the app runs sshfs with `-f` and detects the
+  mount via the mount table. If it hangs, the log shows the ssh step where it stops.
+
+### `Cannot create <mount folder>/… – check permissions`
+- The mount folder (default `~/mnt`) does not exist / is not writable for this user → change Settings → SFTP →
+  Mount folder.
+
+### sshfs does not start: `Library not loaded: …libglib-2.0…` (dyld)
+- **Cause:** `glib` (dependency of Homebrew sshfs) is missing.
+- **Fix:** `brew install glib`, then mount again.
+
+### `unknown option` from sshfs
+- The FUSE variant does not support an option (e.g. `modules=iconv` on some FUSE-T builds) → adjust Settings →
+  SFTP → sshfs options.
+
+### connections.yaml import: "… must not contain line breaks or control characters" / "name … may only contain letters …"
+- Security check on load: such values could inject lines into the ssh config or the terminal script.
+  Fix the file (no `|` blocks for values, names without spaces/shell characters). If a user's
+  file suddenly contains such values, ask where it came from.
+
+### Mount asks for PIN although a terminal to the server is open
+- The mount uses the terminal's connection only when the SFTP endpoint is the server itself with the same login
+  (no own `sftp.host`, user, key or auth); otherwise it logs in over its own `<id>-sftp` connection.
+
+## Menu bar / tray
+
+### App uses a lot of CPU
+- Check with `ps -o pcpu= -p $(pgrep -x MoleCP)` (Linux: `molecp`); an idle app is near 0 %. `sample <pid> 5` (macOS) shows the busy
+  thread – note it in the bug report.
+
+### The window does not appear when starting the app
+- Expected with the menu bar / tray icon: the app starts without a window. Open it via "Open Window" in the panel /
+  tray menu or by launching the app again; or tick Settings → General → Start → "Show window at launch".
+
+### Linux: no tray icon
+- GNOME needs the "AppIndicator and KStatusNotifierItem Support" extension (Settings → Requirements). Without a tray
+  the app is fully usable from the main window.
+
+### Linux (AppImage): `/bin/fish: /tmp/.mount_…/usr/lib/libpcre2-8.so.0: no version information available` as the error
+- Builds before 2026-11-24 passed the AppImage's library paths to ssh; ssh starts the user's shell for `ProxyJump`
+  (`$SHELL -c`), which then loaded the AppImage's libraries. Fixed: children get an environment without the
+  AppImage paths (`molecp_platform::command`), and such linker warnings are no longer shown as the error. The
+  real error was hidden behind it – look at the next lines of the log (magnifier).
+
+### Test environment on Linux: `no such identity: /Users/…/testenv/keys/id_ed25519_dev`
+- `testenv/dev-connections.yaml` was generated on the Mac with absolute paths and arrived on Linux via the sync folder.
+  Since 2026-11-24 `testenv/setup.sh` writes `~/…` paths (works when the project is at the same place below the
+  home folder on both machines); otherwise run `testenv/setup.sh` on the Linux machine. Connections imported from it
+  into the app's store need a new import.
+
+### Linux: the panel does not open at the tray icon / does not close when clicking elsewhere
+- Wayland does not let apps place windows: the compositor decides where the panel appears (KDE: System Settings →
+  Window Management → Window Behavior → placement). On X11 it opens at the icon (ADR 0032).
+- Not closing on outside clicks = the panel never got the focus (host without XDG activation token, older Plasma /
+  GNOME extension). Click into it once, or click the tray icon again to close it. The right click always opens the
+  native menu.
+
+### Linux: `panicked … Cannot start a runtime from within a runtime`; tray menu only "Open Window / Settings / Version / Quit"; "Reading tables…" forever
+- Builds before 2026-11-23: `ksni` (tray) enabled zbus' `tokio` feature, so zbus' blocking API (notifications, Secret
+  Service) built an own tokio runtime – called on a Tauri async worker it panicked. The tray task died before its
+  first refresh (menu without servers, "Version" without value), later secret store reads could die the same way.
+  Fixed: `ksni` with `async-io` (`crates/app/Cargo.toml`), blocking D-Bus calls only on the blocking pool. Check after
+  dependency changes: `rust/cargo tree --target x86_64-unknown-linux-gnu -e features -i zbus` must not list `tokio`.
+- `Gtk-Message: Failed to load module "colorreload-gtk-module"` / `"window-decorations-gtk-module"` and `GStreamer
+  element appsink not found` are harmless (host GTK modules not in the AppImage; GStreamer plugins missing –
+  `gst-plugins-base`/`-good`, `testenv/setup-linux.sh`).
+
+### "Open at login" does not start the app
+- macOS: the app installs a LaunchAgent `~/Library/LaunchAgents/local.molecp.autostart.plist`; it takes effect at the
+  next login. System Settings → General → Login Items must allow it ("Allow in the Background"). Check:
+  `sfltool dumpbtm | grep -A6 molecp`. Linux: `~/.config/autostart/molecp.desktop`.
+
+### "Do I have to save the settings?"
+- No – settings apply immediately. The "Close" button and the window's close button both just close the window.
+
+### Dock icon (macOS)
+- `lsappinfo info -only ApplicationType MoleCP`: `UIElement` while no window is open (menu bar mode), `Foreground`
+  while a window is open.
+
+## App start / distribution
+
+### "Apple could not verify … is free of malware"
+- Not notarized. `xattr -dr com.apple.quarantine "/Applications/MoleCP.app"` or System Settings →
+  Privacy & Security → Open Anyway.
+
+### App starts in the Connections tab with "No connections yet"
+- Expected on first start: import the team export (`connections_team*.yaml`) that was sent along – the first import is saved automatically
+  (only if it has problems, e.g. duplicate names, it stays unsaved and the problems are shown).
+
+## Data tab / databases
+
+### `ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)`
+- No database login is assigned: the app uses the SSH user without password (MySQL `auth_socket`). Connections tab →
+  connection → database module → Your settings → Database login (one per database module, ADR 0031) → New Login…;
+  logins themselves: Settings → Databases. Since 2026-11-24 the error text says which login was used and where to
+  change it. Test environment: `testenv/setup.sh --credentials` prints user and password.
+- Colleague says "I can't set the database user": before 2026-11-24 the login row in the Connections tab (then: Servers tab) was hidden while
+  MCP access was off, and only the first database of a server had one.
+- The line `WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.` before it
+  comes from the MariaDB client (Linux) – the app drops it since 2026-11-23 (`molecp_sql::client::client_error`).
+
+### Data tab "Reading tables…" forever / data catalog not updated after connect although a database login is set
+- Builds before 2026-11-24: a password typed into a database login was saved but not kept for the session; the
+  automatic update on connect never prompts, so it found the saved passwords "locked" (MCP tab shows the failure).
+  And a failed update sent no event, so a pane already showing "Reading tables…" waited forever. Fixed: the typed
+  password is kept for the session; every finished update (also a failed one) notifies the UI.
+- Still expected after an app restart: the automatic update on connect cannot read a saved database password until
+  the saved passwords were unlocked once in this run (Data tab "Reload" or MCP "Update Now" unlocks them).
+
+### Data tab keeps "The tunnel of … is not connected." with Connect / Reload after connecting
+- Builds before 2026-11-25: `data-tunnel-status` carries the **database source id** (one tunnel per module, ADR 0033),
+  the UI matched it against the server id – for a further database (`<server>/<name>`) it reloaded the server list
+  asynchronously and the browser still saw the old state; the Structure was only reloaded when the Data grid had no
+  result. Fixed: `dataShared.setTunnel` matches the source id, the browser *watches* the tunnel state and reloads data,
+  structure and schema overview after connect.
+
+### `ERROR 1267 (HY000): Illegal mix of collations (…) for operation '='` in a query
+- Not an app error: the joined/compared text columns have different collations. Structure (orange collation) and the
+  schema overview (click the schema; "Mixed collations") show which. Fix in the query:
+  `ON a.email = b.email COLLATE utf8mb4_0900_ai_ci` – an index on the converted side is then not used.
+
+## Claude / MCP mode
+
+### "MoleCP is not running – please start the app."
+- The MCP process (`molecp-cli --mcp`) could not reach the control socket `molecp-control-<uid>.sock`: app not
+  running, or MCP was enabled after the app started (enabling MCP needs an app restart).
+- Linux, app runs, sockets in `/run/user/<uid>/`: builds before 2026-11-29 looked in `/tmp/molecp-<uid>/` when the
+  MCP client started them without `XDG_RUNTIME_DIR` (Claude Desktop passes only ~5 variables – check
+  `tr '\0' '\n' < /proc/<pid of molecp-cli>/environ`). Fixed by `peer::runtime_dir`; with an old build a symlink
+  `/tmp/molecp-<uid>/molecp-control.sock → /run/user/<uid>/molecp-control.sock` works around it.
+
+### After an update the assistant still behaves like the old version
+- The AI client starts MoleCP's MCP server once per session and keeps that process (seen 2026-11-29: Claude Desktop's
+  `molecp.AppImage --mcp` from before the update still answered `describe_table` with the old text while the app was
+  new). Only the parts the app does (approval, read-only check, queries) are new at once; restart the client (or its
+  MCP connection) after an update. `ps -o lstart= -p <pid>` of the `--mcp` process shows when it started.
+
+### MCP client does not list the MoleCP tools / "command not found"
+- The registration points to `molecp-cli` inside the app bundle; after moving the app Settings → MCP shows
+  "Outdated – app location or name changed" – register again there (Claude Code, Claude Desktop, Cursor).
+- Linux AppImage, builds before 2026-11-29: the registration pointed into the AppImage's mount
+  (`/tmp/.mount_…/usr/bin/molecp-cli`), which is gone after every app restart. Newer builds register the AppImage
+  itself (`<path>.AppImage --mcp`) – register once more in Settings → MCP (Claude Desktop must not run while its file
+  is written).
+
+### MoleCP is listed twice in the assistant (`molecp` and `MoleCP`), every tool exists twice
+- Builds before 2026-11-27 registered the server as `molecp`, newer ones as `MoleCP`; the clients keep both
+  entries. Settings → MCP shows "Outdated": the copied Claude Code command removes the former entry
+  (`claude mcp remove --scope user molecp`), "Add to Claude Desktop" replaces it. Cursor writes its config itself –
+  remove the `molecp` entry in Cursor's MCP settings (or from `~/.cursor/mcp.json`).
+- Claude Code permission rules name the server: `mcp__molecp__…` rules no longer match, the tools are
+  `mcp__MoleCP__…` now.
+
+### "MCP access is turned off …"
+- Settings → MCP → Access is unticked.
+
+### "No mysql client found"
+- `brew install mysql-client` (Linux: `mysql-client` / `mariadb-clients`), or set the path in Settings → MCP.
+
+### "No psql client found"
+- `brew install libpq` (keg-only: the app finds `/opt/homebrew/opt/libpq/bin/psql`; Linux: `postgresql-client`), or
+  set the path in Settings → MCP.
+
+### Database login: "…are locked and were not unlocked" / "could not read its Keychain item" / "No password is saved for the database login …"
+- Locked: the timeout lock expired and the Touch ID / Mac password prompt was cancelled or failed – run again and
+  confirm it.
+- Could not read: macOS' keychain access prompt was denied/cancelled (the ad-hoc signed app asks again after an
+  update). Try again and allow; a failed read is never cached and the item is never written while unread.
+- Not saved: Settings → Keychain → Show Entries lists what is saved; set the password in Connections tab → connection →
+  database module → Your settings → Database login → Edit….
+
+### MCP: connection "denied" / "not allowed", but no dialog was seen
+- After a denial the same server is not asked again for a minute ("denied … less than a minute ago, no dialog shown").
+  The approval dialog shows on all Spaces and has no keyboard shortcuts. Other causes: "not running" = the MCP process
+  cannot reach the control socket (app quit, or an MCP client started before the app); "MCP access is turned off" =
+  Settings → MCP.
+
+### Data catalog: "Saved passwords are locked – use “Update Now” to unlock them."
+- Automatic catalog updates never show Touch ID / Keychain prompts. Click "Update Now" (asks once) or connect after a
+  login that unlocked the saved values.
+
+### PostgreSQL: "password authentication failed" / server shows "no database access"
+- Wrong user/password of the database login, or no login set (default = SSH user without password, which PostgreSQL
+  over TCP usually rejects). Set a login in the Connections tab (database module → Your settings); the catalog is collected again right
+  away when connected.
+
+### "… is not connected – call connect_server first"
+- Expected: the tunnel is down. The assistant asks via `connect_server`; the user approves in the dialog and logs in.
+  A denied server is answered "denied" for 60 s without a new dialog.
+
+### Query fails with "Cannot execute statement in a READ ONLY transaction"
+- The statement tried to write (e.g. `WITH … UPDATE`) – blocked by design.
+
+### Query rejected: "a backslash directly before a quote is not allowed …"
+- By design (security): `\'` inside a string is read differently depending on server settings. Write `''`
+  instead (`'it''s'`), PostgreSQL also `$$…$$`.
+
+### Claude Desktop chat does not show the molecp tools
+- Settings → MCP → "Add to Claude Desktop", then quit Claude completely (⌘Q) and open it again – it reads
+  `claude_desktop_config.json` only at start. The browser chat (claude.ai) cannot use local MCP servers.
+- Claude rewrites the file from memory while running ("Config file written" in `~/Library/Logs/Claude/main.log`);
+  the app therefore writes only after Claude has quit.
+- "Could not add: … is not valid JSON": the config file is broken; the app does not touch it. Fix it (or restore
+  `claude_desktop_config.json.bak-molecp`) and click again.
+
+### Terminal shows `PTY allocation request failed on channel 0`, no prompt
+- **Cause:** the server allows no terminal for this login (`PermitTTY no` in sshd_config, or `no-pty` / `restrict`
+  in `authorized_keys`). Checked 2026-11-24 against a local sshd: tunnels, the session master, Test Login, the file
+  browser and mounts work with it – only the terminal is affected (shell without prompt or line editing, or none).
+- **Fix:** none on the client side; use the file browser / mount. (Connections plan: such a connection simply gets
+  no terminal module.)
+
+### Tunnel "connected", but every connection through it fails: `open failed: administratively prohibited`
+- **Cause:** the login may not forward ports – `restrict` or `no-port-forwarding` in `authorized_keys`,
+  `AllowTcpForwarding no` / `AllowStreamLocalForwarding no` (socket targets) / `PermitOpen` in sshd_config. ssh keeps
+  running and the local port listens, so the tunnel looks up; the refusal only appears per connection in the
+  tunnel log. Such a login can't be a jump host either (ProxyJump needs forwarding too).
+- **Fix:** server side (`restrict,port-forwarding` re-enables forwards); the app does not detect this yet (backlog).
+
+## Remote MCP servers (ADR 0034)
+
+### Remote tools don't show up in Claude / Cursor
+- Only **reviewed** tools are offered: MCP tab → Remote Servers → *Fetch tools* → choose Read/Write/Blocked →
+  *Confirm*. A tool the server changed since (description or schema) is "changed – blocked" until confirmed again.
+- Write tools need "Allow writing tools on this Mac"; every call asks in a dialog.
+- The AI client reads the tool list when it starts – restart its MCP connection after the review.
+
+### "not logged in – click “Log in” in MoleCP"
+- OAuth servers need *Log in…* in the MCP tab (opens the browser; nothing happens on its own). Tokens are in the
+  Keychain / Secret Service (`mcp <connection id>/<module>`); a refused refresh token means logging in again.
+- Through a tunnel: connect the connection in Connect first. For `http://` URLs the app calls
+  `http://127.0.0.1:<local port>/…`, so the server's login page is reachable by the browser too; an `https://` server
+  behind a tunnel keeps its host name (TLS) – its login page must be reachable from the Mac.
+
+### "curl is not installed"
+- The gateway uses the system `curl` (Settings → Requirements). macOS ships `/usr/bin/curl`; Linux: distribution
+  package `curl`.
+
+## AI file access (ADR 0037)
+
+### `protocol error: filename does not match request` when reading an SCP source
+- **Cause:** scp's own name check (glob match of the request against the server's name) fails for a single-quoted
+  path. Builds before 2026-11-27 ran without `-T`.
+- **Fix:** current builds pass `-O -T` (only into one fixed temp file, never `-r`).
+
+### `… is on a network mount – local folders must not be on a mount`
+- **Cause:** the local folder lies in the MoleCP mount folder or on a FUSE/NFS/SMB mount (mount table). Reading it
+  could hang the app when the connection dies.
+- **Fix:** use the connection's `files` / `mount` module as the source (read over SFTP) instead of the mounted path.
+
+### File browser says only `Connection closed` (server without SFTP)
+- **Cause:** the server has no SFTP subsystem. Over the shared ControlMaster login ssh reports that only as exit 255
+  (no message in `browse-*.log`); a direct login logs `subsystem request failed on channel 0` (the app then says
+  "The server offers no SFTP").
+- **Fix:** set the files module to SCP only (`protocol: scp`) – Connect greys out the browser button with the reason,
+  AI file access reads over scp. The file browser itself needs SFTP.
+
+### SCP source: `list_files` fails, `read_file` works
+- **Cause:** the server allows scp only (no shell for `find` / `ls`, e.g. scponly / rssh).
+- **Fix:** none needed for reading known paths; listings need a shell or the SFTP subsystem (then use `protocol: sftp`).
+
+## Notifications / reconnect
+
+### No notification when a tunnel dropped
+- macOS: the notification is shown via `osascript` and attributed to Script Editor – allow notifications for
+  "Script Editor" in System Settings → Notifications. A click does not reconnect on macOS; reconnect from the panel.
+  Linux: needs a notification daemon (GNOME Shell, KDE Plasma, dunst, mako, …).
+- Only tunnels that were *connected* count; failed logins and "Disconnect" never notify. A network change reconnects
+  on its own (no notification). Settings → SSH → "Dropped tunnel" can turn it off.
+
+### testenv: "Permission denied, please try again" for `pwuser` / database "Access denied" with the printed password
+- **Cause:** containers or database volumes from an earlier setup with another `testenv/.env` (another copy of the
+  project, a deleted `.env`). `docker compose restart` keeps a container's old environment, and MySQL/PostgreSQL users
+  are created only on a fresh volume (Linux test 2026-11-25). A value saved in the app's secret store from that earlier
+  run is sent once, too.
+- **Fix:** `testenv/setup.sh` (recreates containers, resets the volumes, checks every login – `--check` only checks).
+  In the app remove old saved entries (Settings → Secrets / Keychain) if a dialog keeps coming back.
+
+### Data tab / AI assistant: "Not logged in to <connection> · <module>" right after an app restart (remote MCP)
+- Builds before 2026-11-26: the OAuth tokens live in the one secrets item; after a restart (or the timeout lock) they
+  are locked until unlocked once. Every non-"found" answer of the secret store was reported as "not logged in", so a
+  cancelled unlock prompt (or a keychain prompt of a newly installed ad-hoc build that was denied) looked like a lost
+  login. Fixed: `RemoteError::LoginLocked` / Data tab error kind `mcpLogin` with `login: locked` → "Try again"
+  (confirm the prompt); a real missing login offers "Log in…" right there. The MCP server's container log shows
+  whether the app sent anything at all (`docker logs molecp-dev-mcp-oauth-public-1` in the test environment).
+

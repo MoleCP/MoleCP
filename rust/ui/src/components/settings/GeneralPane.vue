@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { api, type Appearance } from "../../lib/api";
+// The original artwork (with name) – the app icon is a simplified, bigger variant (icons/app-icon.svg).
+import logoUrl from "../../assets/logo.svg";
+import { appInfo, isMac } from "../../lib/platform";
+import { applyAppearance } from "../../lib/theme";
+import { useSettings } from "../../stores/settings";
+import Icon from "../ui/Icon.vue";
+import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
+import Segmented from "../ui/Segmented.vue";
+import ResetDialog from "./ResetDialog.vue";
+import SettingsRow from "./SettingsRow.vue";
+
+const st = useSettings();
+const s = computed(() => st.settings);
+const status = computed(() => st.status);
+const diagnostics = ref<string | null>(null);
+const terminalItems = computed<MenuItem[]>(() => [
+  ...(status.value?.terminalApps ?? []).map((t) => ({
+    label: t.name,
+    checked: t.path === s.value?.terminalApp,
+    action: () => void st.patch({ terminalApp: t.path }),
+  })),
+  { divider: true },
+  { label: "Choose App…", action: () => void st.choosePath("terminalApp") },
+]);
+const APPEARANCES: { value: Appearance; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+function setAppearance(value: Appearance) {
+  applyAppearance(value); // this window at once – the others follow the app's "appearance" event
+  void st.patch({ appearance: value });
+}
+const projectError = ref<string | null>(null);
+/** Reset dialog (ADR 0039): null = closed */
+const reset = ref<"cache" | "all" | null>(null);
+async function openProjectPage() {
+  projectError.value = null;
+  try {
+    await api.openProjectPage();
+  } catch (e) {
+    projectError.value = String(e);
+  }
+}
+async function copyDiagnostics() {
+  diagnostics.value = "Collecting…";
+  try {
+    diagnostics.value = await api.copyDiagnostics();
+  } catch (e) {
+    diagnostics.value = String(e);
+  }
+}
+</script>
+
+<template>
+  <template v-if="s">
+    <SettingsRow label="Start">
+      <div class="row">
+        <label class="check"><input type="checkbox" :checked="s.launchAtLogin" @change="st.patch({ launchAtLogin: !s.launchAtLogin })" /> Open at login</label>
+        <label
+          class="check"
+          :class="{ disabled: !s.menuBarEnabled }"
+          v-tip="'With the tray icon the app starts in the menu bar only – tick to open the window at launch, too'"
+        >
+          <input type="checkbox" :checked="s.showWindowAtLaunch" :disabled="!s.menuBarEnabled" @change="st.patch({ showWindowAtLaunch: !s.showWindowAtLaunch })" />
+          Show window at launch
+        </label>
+      </div>
+      <div v-if="status?.loginItemStatus" class="row">
+        <span class="orange row"><Icon name="warning" />{{ status.loginItemStatus }}</span>
+        <button v-if="isMac()" class="link" @click="api.openLoginItems()">Open Login Items…</button>
+      </div>
+    </SettingsRow>
+    <SettingsRow label="Appearance">
+      <div class="row">
+        <Segmented :model-value="s.appearance ?? 'system'" :options="APPEARANCES" @update:model-value="setAppearance" />
+        <span class="muted">System follows the {{ isMac() ? "macOS" : "desktop" }} setting</span>
+      </div>
+    </SettingsRow>
+    <SettingsRow :label="isMac() ? 'Menu bar' : 'Tray'">
+      <label class="check">
+        <input type="checkbox" :checked="s.menuBarEnabled" @change="st.patch({ menuBarEnabled: !s.menuBarEnabled })" />
+        Show icon in the {{ isMac() ? "menu bar" : "tray" }} – the app keeps running when the window is closed
+      </label>
+    </SettingsRow>
+    <SettingsRow label="Terminal app">
+      <div class="row">
+        <Icon name="terminal" />
+        <span>{{ status?.terminalAppName ?? "–" }}</span>
+        <MenuButton :items="terminalItems" button-class="btn" align="left">Change</MenuButton>
+        <span class="muted">used by the terminal button in Connect</span>
+      </div>
+    </SettingsRow>
+    <SettingsRow label="Connections">
+      <div class="row">
+        <span class="muted ellipsis selectable path">{{ status?.serversPath ?? "–" }}</span>
+        <span class="muted small">edit, import and export in the Connections tab</span>
+      </div>
+    </SettingsRow>
+    <SettingsRow label="Version">
+      <span class="muted selectable">{{ appInfo.version }}{{ appInfo.buildTime ? ` (${appInfo.buildTime})` : "" }}</span>
+      <button class="link icon-link" v-tip="'Source code, releases and issues – opens github.com/MoleCP/MoleCP in your browser'" @click="openProjectPage">
+        <Icon name="openExternal" />GitHub
+      </button>
+      <span v-if="projectError" class="red">{{ projectError }}</span>
+      <img class="logo" :src="logoUrl" alt="MoleCP logo" draggable="false" />
+    </SettingsRow>
+    <SettingsRow label="Support">
+      <div class="row">
+        <button class="btn" :disabled="diagnostics === 'Collecting…'" @click="copyDiagnostics">Copy Diagnostics</button>
+        <span v-if="diagnostics" class="muted">{{ diagnostics }}</span>
+      </div>
+      <span class="muted">Versions, setup, connection states and recent logs for a support request – contains host and user
+        names, never passwords, passphrases or PINs.</span>
+    </SettingsRow>
+    <SettingsRow label="Reset">
+      <div class="row">
+        <button class="btn" v-tip="'Data catalogs, file catalogs and AI summaries, logs, leftovers – rebuilt by themselves'" @click="reset = 'cache'">Clear Cache…</button>
+        <button class="btn danger" v-tip="'Removes all MoleCP data, settings and saved secrets on this computer, then quits'" @click="reset = 'all'">Clear Cache & Config…</button>
+      </div>
+      <span class="muted">Clear Cache keeps your connections and settings. Clear Cache &amp; Config removes everything MoleCP wrote –
+        afterwards the app can be uninstalled without leftovers. Both show the list first.</span>
+    </SettingsRow>
+    <ResetDialog v-if="reset" :level="reset" @close="reset = null" />
+  </template>
+</template>
+
+<style scoped>
+.path { max-width: 380px; }
+.icon-link { display: inline-flex; align-items: center; gap: 4px; }
+.logo {
+  width: 88px; height: 88px; border-radius: 20px; position: relative; z-index: 1;
+  transform-origin: left top; transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.logo:hover { transform: scale(2.6); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); }
+</style>

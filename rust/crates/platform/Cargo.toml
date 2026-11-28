@@ -1,0 +1,31 @@
+[package]
+name = "molecp-platform"
+description = "OS layer of MoleCP: paths, time, secrets, watchers, IPC (macOS, Linux; Windows later)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"   # localtime_r, getmntinfo, peer credentials, proc_pidpath
+
+# Secrets / unlock (auth port, ADR 0007, ADR 0028)
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"   # Keychain generic password item ("MoleCP"/"secrets")
+objc2 = "0.6"              # LocalAuthentication (Touch ID / Mac password) for unlocking after the timeout lock
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAPublicDefines"] }
+block2 = "0.6"             # reply block of LAContext.evaluatePolicy
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Freedesktop Secret Service (gnome-keyring, KWallet ≥ 5.97, KeePassXC). Chosen over `oo7`: it has a blocking API
+# (no async runtime in the platform crate), encrypts the session with pure-Rust crypto (no OpenSSL) and has no
+# file-based fallback backend – without a Secret Service the app keeps secrets in memory only (never a file).
+secret-service = { version = "5", default-features = false, features = ["rt-async-io-crypto-rust"] }
+# Desktop notifications with click actions (org.freedesktop.Notifications, notify.rs): pure-Rust D-Bus, blocking API
+# with its own internal executor (async-io) – no tokio in the platform crate. Already in the tree via Tauri/WebKitGTK.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[lints]
+workspace = true

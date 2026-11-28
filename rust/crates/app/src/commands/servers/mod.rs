@@ -1,0 +1,276 @@
+//! Commands: Connections editor, SSH export, settings, secrets, requirements, diagnostics (PIN retries), login test,
+//! database logins (Connections tab, Settings window), the MCP tab's file sources and activity log.
+//!
+//! Everything that touches files, the secret store, processes or native panels runs off the main thread
+//! (`blocking`). Inputs from the web view are validated again here; results never contain secrets.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use tauri::{AppHandle, Manager as _};
+
+use super::Handler;
+use crate::core::AppCore;
+
+pub mod drafts;
+pub mod editor;
+pub mod export;
+pub mod file_sources;
+pub mod mcp_log;
+pub mod pin_retries;
+pub mod remote_mcp;
+pub mod requirements;
+pub mod reset;
+pub mod secrets;
+pub mod settings;
+pub mod ssh_export;
+
+/// Command names handled by this module (must match `tauri::generate_handler!` below).
+pub const COMMANDS: &[&str] = &[
+    "connections_drafts",
+    "connections_validate",
+    "connections_save",
+    "connections_import_pick",
+    "connections_import_review",
+    "connections_import_apply",
+    "connections_export",
+    "remote_mcp_list",
+    "remote_mcp_login",
+    "remote_mcp_logout",
+    "remote_mcp_refresh",
+    "remote_mcp_review",
+    "remote_mcp_write_access",
+    "file_sources",
+    "file_source_access",
+    "file_source_end_access",
+    "file_source_refresh",
+    "file_source_clear",
+    "file_source_clear_summaries",
+    "file_source_entries",
+    "catalog_clear_all",
+    "mcp_log_state",
+    "mcp_log_day",
+    "mcp_log_delete",
+    "mcp_log_open_folder",
+    "reset_preview",
+    "reset_run",
+    "reset_quit",
+    "choose_key_file",
+    "choose_folder",
+    "login_test_start",
+    "login_test_result",
+    "database_login_save",
+    "database_login_delete",
+    "database_login_assign",
+    "export_state",
+    "set_export_selection",
+    "export_use_connect_servers",
+    "export_save",
+    "settings_get",
+    "settings_patch",
+    "settings_status",
+    "settings_choose_path",
+    "open_login_items",
+    "catalog_update_all",
+    "mcp_setup",
+    "requirements",
+    "requirement_action",
+    "pin_retries",
+    "pin_retries_check",
+    "secrets_status",
+    "secrets_show_entries",
+    "secret_remove",
+    "secrets_remove_all",
+];
+
+pub fn handler() -> Handler {
+    Box::new(tauri::generate_handler![
+        editor::connections_drafts,
+        editor::connections_validate,
+        editor::connections_save,
+        editor::connections_import_pick,
+        editor::connections_import_review,
+        editor::connections_import_apply,
+        editor::connections_export,
+        remote_mcp::remote_mcp_list,
+        remote_mcp::remote_mcp_login,
+        remote_mcp::remote_mcp_logout,
+        remote_mcp::remote_mcp_refresh,
+        remote_mcp::remote_mcp_review,
+        remote_mcp::remote_mcp_write_access,
+        file_sources::file_sources,
+        file_sources::file_source_access,
+        file_sources::file_source_end_access,
+        file_sources::file_source_refresh,
+        file_sources::file_source_clear,
+        file_sources::file_source_clear_summaries,
+        file_sources::file_source_entries,
+        file_sources::catalog_clear_all,
+        mcp_log::mcp_log_state,
+        mcp_log::mcp_log_day,
+        mcp_log::mcp_log_delete,
+        mcp_log::mcp_log_open_folder,
+        reset::reset_preview,
+        reset::reset_run,
+        reset::reset_quit,
+        editor::choose_key_file,
+        editor::choose_folder,
+        editor::login_test_start,
+        editor::login_test_result,
+        editor::database_login_save,
+        editor::database_login_delete,
+        editor::database_login_assign,
+        export::export_state,
+        export::set_export_selection,
+        export::export_use_connect_servers,
+        export::export_save,
+        settings::settings_get,
+        settings::settings_patch,
+        settings::settings_status,
+        settings::settings_choose_path,
+        settings::open_login_items,
+        settings::catalog_update_all,
+        settings::mcp_setup,
+        settings::requirements,
+        settings::requirement_action,
+        settings::pin_retries,
+        settings::pin_retries_check,
+        secrets::secrets_status,
+        secrets::secrets_show_entries,
+        secrets::secret_remove,
+        secrets::secrets_remove_all,
+    ])
+}
+
+/// Claude Desktop setup waiting for Claude to quit (it rewrites its config from memory while it runs).
+#[derive(Debug, Default)]
+pub struct ClaudeDesktopSetup {
+    pub pending: bool,
+    pub message: Option<String>,
+}
+
+/// Fingerprints pinned in a draft when its login test started: (server, own SFTP host).
+type TestPins = (Vec<String>, Vec<String>);
+
+/// State of this module (managed by Tauri).
+#[derive(Debug, Default)]
+pub struct ServersState {
+    /// Login tests started per draft id → fingerprints pinned in the draft at start (server, own SFTP host).
+    tests: Mutex<HashMap<String, TestPins>>,
+    claude_desktop: Mutex<ClaudeDesktopSetup>,
+    pins: Mutex<pin_retries::PinState>,
+}
+
+pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Called once in `setup` after `AppCore` is managed.
+pub fn init(app: &AppHandle) {
+    app.manage(ServersState::default());
+}
+
+pub type CmdResult<T> = Result<T, String>;
+
+/// Runs `f` on a blocking thread with the app's state (never on the main thread: files, secret store, panels).
+pub async fn blocking<T, F>(app: AppHandle, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppCore, &ServersState) -> CmdResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app
+            .try_state::<AppCore>()
+            .ok_or_else(|| "The app is still starting – try again.".to_owned())?;
+        let state = app
+            .try_state::<ServersState>()
+            .ok_or_else(|| "The app is still starting – try again.".to_owned())?;
+        f(&core, &state)
+    })
+    .await
+    .map_err(|e| format!("Internal error: {e}"))?
+}
+
+/// `~/…` for display.
+pub fn tilde(path: &Path) -> String {
+    molecp_platform::paths::tilde(path)
+}
+
+/// What MCP clients start with `--mcp`: the AppImage itself – its mount path (`/tmp/.mount_…`) changes with every
+/// start, the app binary hands `--mcp` to its `molecp-cli` (`main`) – else `molecp-cli` next to the app binary
+/// (app bundle, `.deb`; rust/build.sh bundles it).
+pub fn mcp_binary() -> String {
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        return appimage.to_string_lossy().into_owned();
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("molecp-cli")))
+        .unwrap_or_else(|| PathBuf::from("molecp-cli"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Copies text to the system clipboard (written by Rust, never read).
+pub fn copy_to_clipboard(core: &AppCore, text: &str) -> CmdResult<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt as _;
+    core.app
+        .clipboard()
+        .write_text(text.to_owned())
+        .map_err(|e| format!("Could not copy: {e}"))
+}
+
+/// Native panels (tauri-plugin-dialog), only from blocking threads.
+pub mod panels {
+    use std::path::{Path, PathBuf};
+
+    use tauri_plugin_dialog::DialogExt as _;
+
+    use crate::core::AppCore;
+
+    fn path(file: Option<tauri_plugin_dialog::FilePath>) -> Option<PathBuf> {
+        file.and_then(|f| f.into_path().ok())
+    }
+
+    /// Open panel for one file. `filter`: (name, extensions).
+    pub fn pick_file(
+        core: &AppCore,
+        title: &str,
+        dir: Option<&Path>,
+        filter: Option<(&str, &[&str])>,
+    ) -> Option<PathBuf> {
+        let mut builder = core.app.dialog().file().set_title(title);
+        if let Some(dir) = dir.filter(|d| d.is_dir()) {
+            builder = builder.set_directory(dir);
+        }
+        if let Some((name, extensions)) = filter {
+            builder = builder.add_filter(name, extensions);
+        }
+        path(builder.blocking_pick_file())
+    }
+
+    pub fn pick_folder(core: &AppCore, title: &str, dir: Option<&Path>) -> Option<PathBuf> {
+        let mut builder = core
+            .app
+            .dialog()
+            .file()
+            .set_title(title)
+            .set_can_create_directories(true);
+        if let Some(dir) = dir.filter(|d| d.is_dir()) {
+            builder = builder.set_directory(dir);
+        }
+        path(builder.blocking_pick_folder())
+    }
+
+    pub fn save_file(core: &AppCore, title: &str, name: &str, filter: (&str, &[&str])) -> Option<PathBuf> {
+        let builder = core
+            .app
+            .dialog()
+            .file()
+            .set_title(title)
+            .set_file_name(name)
+            .add_filter(filter.0, filter.1);
+        path(builder.blocking_save_file())
+    }
+}

@@ -1,0 +1,439 @@
+//! MCP activity log, pure part (ADR 0040): what one tool call records, the JSON Lines format of the day files and
+//! which day files the retention removes. Requests and outcome – never the text of an answer; of a failed call the
+//! error text (capped, without the team rules the MCP process puts in front – user, 2026-11-29: errors belong in the
+//! log). File I/O, live events and call ids are in `molecp_data::mcp_log`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Request texts (SQL, search words, remote arguments) are cut here – an assistant may send huge statements.
+pub const MAX_REQUEST_CHARS: usize = 8_000;
+/// A day file stops growing here (one marker line) – an assistant in a loop must not fill the disk.
+pub const MAX_DAY_BYTES: u64 = 20_000_000;
+/// Entries the app keeps in memory for the live view.
+pub const RECENT_ENTRIES: usize = 500;
+/// A call without `logEnd` (MCP process killed) is written as `unfinished` after this long.
+pub const UNFINISHED_AFTER_MS: i64 = 15 * 60 * 1000;
+/// Retention in days: default and allowed range (`mcpLogDays`).
+pub const DEFAULT_DAYS: u32 = 7;
+pub const MAX_DAYS: u32 = 365;
+/// Error texts are cut here (a database error may quote the statement).
+pub const MAX_ERROR_CHARS: usize = 2_000;
+/// Marker appended to a cut request text.
+pub const TRUNCATED: &str = " … (truncated)";
+
+/// What a call works on – the flow view groups its targets by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Glossary and data catalog, answered by the MCP process itself (`list_servers`, `find_data`, `describe_table`).
+    Catalog,
+    /// A database: `connect_server`, `query`.
+    Database,
+    /// File sources (ADR 0037).
+    Files,
+    /// Tools of a remote MCP server (ADR 0034).
+    Remote,
+    /// A tool this build does not know.
+    Other,
+}
+
+/// Outcome of a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Running,
+    Ok,
+    Error,
+    /// The user said no (tunnel, file access, remote write or login).
+    Denied,
+    /// The read-only check refused the statement.
+    Rejected,
+    /// No end was reported (the MCP process ended during the call).
+    Unfinished,
+}
+
+impl Status {
+    /// A detail the app saw (denied, rejected) wins over the generic error the MCP process reports.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Running => 0,
+            Self::Ok => 1,
+            Self::Error | Self::Unfinished => 2,
+            Self::Denied | Self::Rejected => 3,
+        }
+    }
+}
+
+/// One tool call. Field names are the JSON Lines format of the day files (`mcp-YYYY-MM-DD.jsonl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Call id given by the app (`<session>-<n>`).
+    pub id: String,
+    /// Start, Unix milliseconds.
+    pub time: i64,
+    /// AI client as the app found it ("Claude Code", "Cursor", …); empty = unknown.
+    #[serde(default)]
+    pub client: String,
+    /// Process id of the MCP process (one per client session).
+    #[serde(default)]
+    pub session: u32,
+    pub tool: String,
+    pub kind: Kind,
+    /// Server / database source / file source / remote server; `None` = no single target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The request: SQL as sent, search words, path, remote arguments (capped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// What the app executed: `database`, `approval`, `size`, `sha256`, `write`, …
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<String, String>,
+    pub status: Status,
+    /// Duration in milliseconds (`None` while running).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    /// Size of the answer the client received, in bytes (the JSON-RPC result – not its content).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// Error text of a failed call (capped, [`error_text`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Entry {
+    /// A new running call: kind, target and request come from the tool's arguments ([`describe`]).
+    pub fn start(id: String, time: i64, client: String, session: u32, tool: &str, arguments: &Value) -> Self {
+        let (kind, target, request) = describe(tool, arguments);
+        Self {
+            id,
+            time,
+            client,
+            session,
+            tool: tool.to_owned(),
+            kind,
+            target,
+            request,
+            details: BTreeMap::new(),
+            status: Status::Running,
+            ms: None,
+            bytes: None,
+            error: None,
+        }
+    }
+
+    /// The end reported by the MCP process: `error` = the text of a failed call. A denial / rejection the app
+    /// recorded stays.
+    pub fn finish(&mut self, error: Option<&str>, ms: u64, bytes: Option<u64>) {
+        self.set_status(if error.is_some() { Status::Error } else { Status::Ok });
+        self.error = error.map(error_text).filter(|e| !e.is_empty());
+        self.ms = Some(ms);
+        self.bytes = bytes;
+    }
+
+    /// Sets the status unless a more specific one is already recorded (denied/rejected beat error, error beats ok).
+    pub fn set_status(&mut self, status: Status) {
+        if status.rank() >= self.status.rank() {
+            self.status = status;
+        }
+    }
+
+    /// A detail the app saw while executing the call (capped like a request).
+    pub fn detail(&mut self, key: &str, value: &str) {
+        self.details.insert(key.to_owned(), cap(value));
+    }
+
+    /// The statement actually sent replaces the requested one (after `SET @var` substitution and the database
+    /// prefix the two differ).
+    pub fn set_request(&mut self, request: &str) {
+        self.request = Some(cap(request));
+    }
+
+    /// The target the app resolved (e.g. the remote server's title instead of the gateway prefix).
+    pub fn set_target(&mut self, target: &str) {
+        self.target = Some(cap(target));
+    }
+
+    /// No end reported yet. The status alone does not tell: the app may record a denial or rejection while the call
+    /// still runs (seen in the end-to-end test – the end of a rejected query was dropped).
+    pub fn is_running(&self) -> bool {
+        self.ms.is_none() && self.status != Status::Unfinished
+    }
+}
+
+fn text(arguments: &Value, key: &str) -> Option<String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(cap)
+}
+
+/// Cuts a request text at [`MAX_REQUEST_CHARS`] characters (marked).
+pub fn cap(value: &str) -> String {
+    cap_at(value, MAX_REQUEST_CHARS)
+}
+
+fn cap_at(value: &str, max: usize) -> String {
+    match value.char_indices().nth(max) {
+        Some((index, _)) => format!("{}{TRUNCATED}", &value[..index]),
+        None => value.to_owned(),
+    }
+}
+
+/// The error of a failed call as the log keeps it: without the team rules block the MCP process puts in front of
+/// its answers ("TEAM RULES …" up to the first blank line), trimmed, at most [`MAX_ERROR_CHARS`] characters.
+pub fn error_text(answer: &str) -> String {
+    let text = answer.trim_start();
+    let text = if text.starts_with("TEAM RULES") {
+        text.split_once("\n\n").map_or("", |(_, rest)| rest)
+    } else {
+        text
+    };
+    // the mysql client echoes the statement between dashed lines before its error – the request field holds it
+    let text = text.trim_start();
+    let text = match text
+        .strip_prefix("--------------\n")
+        .and_then(|t| t.split_once("\n--------------\n"))
+    {
+        Some((_, rest)) => rest,
+        None => text,
+    };
+    cap_at(text.trim(), MAX_ERROR_CHARS)
+}
+
+/// Kind, target and request of a call from its arguments – only what tells *what* was asked. A summary an assistant
+/// saves is not copied (it is stored in the file catalog already); unknown tools log their name only.
+pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<String>) {
+    let server = || text(arguments, "server");
+    let source = || text(arguments, "source");
+    let path = || text(arguments, "path");
+    match tool {
+        "list_servers" => (Kind::Catalog, None, None),
+        "find_data" => (Kind::Catalog, server(), text(arguments, "keywords")),
+        "describe_table" => (Kind::Catalog, server(), text(arguments, "table")),
+        "connect_server" | "refresh_catalog" => (Kind::Database, server(), None),
+        "query" => (Kind::Database, server(), text(arguments, "sql")),
+        "list_file_sources" => (Kind::Files, None, None),
+        "find_files" => (Kind::Files, source(), text(arguments, "keywords")),
+        "access_files" => (Kind::Files, source(), None),
+        "list_files" | "file_info" | "read_file" | "refresh_files" | "save_file_summary" => {
+            (Kind::Files, source(), path())
+        }
+        _ if tool.contains("__") => {
+            // `<connection>__<module>__<tool>` (gateway name) – the app replaces the target with the server's title
+            let mut parts = tool.splitn(3, "__");
+            let target = match (parts.next(), parts.next()) {
+                (Some(connection), Some(module)) if !connection.is_empty() => Some(format!("{connection} · {module}")),
+                _ => None,
+            };
+            let request = arguments
+                .as_object()
+                .filter(|o| !o.is_empty())
+                .map(|_| cap(&arguments.to_string()));
+            (Kind::Remote, target, request)
+        }
+        _ => (Kind::Other, None, None),
+    }
+}
+
+// MARK: Day files
+
+/// File name of a day (`mcp-2026-11-28.jsonl`).
+pub fn day_file_name(day: &str) -> String {
+    format!("mcp-{day}.jsonl")
+}
+
+/// The day of a log file name (`YYYY-MM-DD`), `None` for any other file.
+pub fn day_of_file(name: &str) -> Option<&str> {
+    let day = name.strip_prefix("mcp-")?.strip_suffix(".jsonl")?;
+    civil_days(day).map(|_| day)
+}
+
+/// Days since 1970-01-01 of a `YYYY-MM-DD` date (proleptic Gregorian) – for the retention arithmetic.
+pub fn civil_days(day: &str) -> Option<i64> {
+    let b = day.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = day.get(range)?;
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&m) || d < 1 || d > month_days[usize::try_from(m - 1).ok()?] {
+        return None;
+    }
+    // days from civil (Howard Hinnant's algorithm)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// The retention in days as the settings hold it, clamped to 1…[`MAX_DAYS`].
+pub fn retention_days(setting: u32) -> u32 {
+    setting.clamp(1, MAX_DAYS)
+}
+
+/// Whether the retention removes a day file: today and the `days - 1` days before are kept. Files that are no day
+/// files are never expired (they are not the log's).
+pub fn expired(name: &str, today: &str, days: u32) -> bool {
+    let (Some(day), Some(today)) = (day_of_file(name).and_then(civil_days), civil_days(today)) else {
+        return false;
+    };
+    today - day >= i64::from(retention_days(days))
+}
+
+/// One line of a day file (without the newline).
+pub fn encode(entry: &Entry) -> String {
+    serde_json::to_string(entry).unwrap_or_default()
+}
+
+/// The entries of a day file, oldest first; lines that are no entry (the "log full" marker, a damaged line) are
+/// skipped.
+pub fn decode(text: &str) -> Vec<Entry> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Entry>(line).ok())
+        .collect()
+}
+
+/// The line written once when a day file reached [`MAX_DAY_BYTES`].
+pub fn full_marker() -> String {
+    format!(
+        "{{\"marker\":\"log full\",\"limit\":{MAX_DAY_BYTES},\"note\":\"further calls of this day are not recorded\"}}"
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn describes_requests_not_answers() {
+        let (kind, target, request) = describe("query", &json!({"server": "db1", "sql": "SELECT 1"}));
+        assert_eq!(
+            (kind, target.as_deref(), request.as_deref()),
+            (Kind::Database, Some("db1"), Some("SELECT 1"))
+        );
+        let (kind, target, request) = describe(
+            "save_file_summary",
+            &json!({"source": "files:a", "path": "x.csv", "sha256": "ab", "summary": "secret text"}),
+        );
+        assert_eq!(
+            (kind, target.as_deref(), request.as_deref()),
+            (Kind::Files, Some("files:a"), Some("x.csv"))
+        );
+        let (kind, target, request) = describe("shop__common__search", &json!({"q": "refunds"}));
+        assert_eq!(kind, Kind::Remote);
+        assert_eq!(target.as_deref(), Some("shop · common"));
+        assert_eq!(request.as_deref(), Some(r#"{"q":"refunds"}"#));
+        assert_eq!(describe("list_servers", &json!({"x": 1})), (Kind::Catalog, None, None));
+        assert_eq!(describe("unknown", &json!({"sql": "x"})), (Kind::Other, None, None));
+    }
+
+    #[test]
+    fn error_text_without_team_rules() {
+        let answer = "TEAM RULES (from the glossary – always follow them):\n- Exclude test rows\n\n\
+                      ERROR 1054 (42S22) at line 4: Unknown column 'status'";
+        assert_eq!(
+            error_text(answer),
+            "ERROR 1054 (42S22) at line 4: Unknown column 'status'"
+        );
+        assert_eq!(error_text("  Rejected: only SELECT  "), "Rejected: only SELECT");
+        assert_eq!(
+            error_text(
+                "--------------\nSELECT x FROM t\n--------------\n\nERROR 1054 (42S22) at line 4: Unknown column 'x'"
+            ),
+            "ERROR 1054 (42S22) at line 4: Unknown column 'x'",
+            "mysql's statement echo goes"
+        );
+        assert!(error_text(&"x".repeat(MAX_ERROR_CHARS * 2)).ends_with(TRUNCATED));
+        let mut entry = Entry::start("1".into(), 0, String::new(), 1, "query", &json!({"sql": "SELECT 1"}));
+        entry.finish(Some(answer), 5, Some(120));
+        assert_eq!(entry.status, Status::Error);
+        assert_eq!(
+            entry.error.as_deref(),
+            Some("ERROR 1054 (42S22) at line 4: Unknown column 'status'")
+        );
+        let mut ok = Entry::start("2".into(), 0, String::new(), 1, "query", &json!({}));
+        ok.finish(None, 5, Some(120));
+        assert_eq!((ok.error, ok.bytes), (None, Some(120)));
+    }
+
+    #[test]
+    fn caps_long_requests() {
+        let long = "é".repeat(MAX_REQUEST_CHARS + 5);
+        let capped = cap(&long);
+        assert!(capped.ends_with(TRUNCATED));
+        assert_eq!(capped.chars().count(), MAX_REQUEST_CHARS + TRUNCATED.chars().count());
+        assert_eq!(cap("short"), "short");
+    }
+
+    #[test]
+    fn status_and_round_trip() {
+        let mut entry = Entry::start(
+            "1-1".into(),
+            5,
+            "Claude Code".into(),
+            42,
+            "connect_server",
+            &json!({"server": "a"}),
+        );
+        entry.set_status(Status::Denied);
+        entry.finish(Some("The user did not allow it."), 12, Some(80));
+        assert_eq!(
+            entry.status,
+            Status::Denied,
+            "the user's no is kept over the generic error"
+        );
+        let mut ok = Entry::start(
+            "1-2".into(),
+            6,
+            String::new(),
+            42,
+            "find_data",
+            &json!({"keywords": "x"}),
+        );
+        ok.finish(None, 3, Some(10));
+        assert_eq!(ok.status, Status::Ok);
+        let text = format!("{}\n{}\nnot json\n{}\n", encode(&entry), full_marker(), encode(&ok));
+        assert_eq!(decode(&text), vec![entry, ok]);
+    }
+
+    #[test]
+    fn retention_by_file_date() {
+        assert_eq!(civil_days("1970-01-01"), Some(0));
+        assert_eq!(civil_days("2000-03-01"), Some(11_017));
+        assert_eq!(civil_days("2026-02-29"), None);
+        assert_eq!(civil_days("2024-02-29").map(|d| d + 1), civil_days("2024-03-01"));
+        assert_eq!(day_of_file("mcp-2026-11-28.jsonl"), Some("2026-11-28"));
+        assert_eq!(day_of_file("mcp-2026-13-01.jsonl"), None);
+        assert_eq!(day_of_file("tunnel-a.log"), None);
+        assert!(!expired("mcp-2026-11-28.jsonl", "2026-11-28", 1), "today is kept");
+        assert!(expired("mcp-2026-11-27.jsonl", "2026-11-28", 1));
+        assert!(!expired("mcp-2026-11-22.jsonl", "2026-11-28", 7));
+        assert!(expired("mcp-2026-11-21.jsonl", "2026-11-28", 7));
+        assert!(!expired("mcp-2025-12-31.jsonl", "2026-01-01", 7), "across the year");
+        assert!(
+            !expired("notes.jsonl", "2026-11-28", 1),
+            "foreign files are never touched"
+        );
+        assert_eq!(retention_days(0), 1);
+        assert_eq!(retention_days(10_000), MAX_DAYS);
+    }
+}

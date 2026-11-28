@@ -1,0 +1,197 @@
+//! Extra windows opened by a click (Settings, file browsers) and the panel size. The app has no Dock icon in menu
+//! bar mode; while one of these windows is open it gets one and loses it again when the last titled window
+//! closes. Nothing here opens a window on its own (00-project.md → Communication).
+
+use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder};
+
+use crate::core::AppCore;
+
+/// Settings tabs of the UI route `#/settings/<tab>` (`SettingsTab` in api.ts).
+pub const SETTINGS_TABS: &[&str] = &["general", "ssh", "secrets", "sftp", "databases", "mcp", "requirements"];
+
+pub fn check_settings_tab(tab: Option<&str>) -> Result<Option<&str>, String> {
+    match tab {
+        None => Ok(None),
+        Some(t) if SETTINGS_TABS.contains(&t) => Ok(Some(t)),
+        Some(t) => Err(format!("Unknown settings tab “{}”", t.escape_debug())),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn dock_icon(app: &AppHandle, show: bool) {
+    let policy = if show {
+        tauri::ActivationPolicy::Regular
+    } else {
+        tauri::ActivationPolicy::Accessory
+    };
+    let _ = app.set_activation_policy(policy);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dock_icon(_app: &AppHandle, _show: bool) {}
+
+/// Titled windows that keep the Dock icon (main window while visible, settings, file browsers).
+fn titled_window_open(app: &AppHandle, closing: &str) -> bool {
+    app.webview_windows().iter().any(|(label, w)| {
+        label != closing
+            && match label.as_str() {
+                "main" => w.is_visible().unwrap_or(false),
+                "settings" => true,
+                l => l.starts_with("browser-"),
+            }
+    })
+}
+
+/// A settings/browser window was destroyed: drop the Dock icon if it was the last titled window.
+fn window_closed(app: &AppHandle, label: &str) {
+    if !titled_window_open(app, label) {
+        dock_icon(app, false);
+    }
+}
+
+fn hide_panel(app: &AppHandle) {
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+}
+
+/// Opens (or brings back) the Settings window at `tab`.
+pub fn open_settings(app: &AppHandle, tab: Option<&str>) -> Result<(), String> {
+    let tab = check_settings_tab(tab)?;
+    hide_panel(app);
+    dock_icon(app, true);
+    if let Some(window) = app.get_webview_window("settings") {
+        if let Some(tab) = tab {
+            // `tab` is one of SETTINGS_TABS (checked above) – nothing user-controlled reaches the script.
+            let _ = window.eval(format!("window.location.hash = '#/settings/{tab}'"));
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let url = match tab {
+        Some(tab) => format!("index.html#/settings/{tab}"),
+        None => "index.html#/settings".to_owned(),
+    };
+    let window = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title("Settings")
+        .inner_size(720.0, 560.0)
+        .min_inner_size(600.0, 420.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Could not open the Settings window: {e}"))?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            window_closed(&handle, "settings");
+        }
+    });
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Opens the file browser window of a server (the engine connects it – the user clicked).
+pub fn open_browser(app: &AppHandle, core: &AppCore, server: &str, sftp: bool) -> Result<(), String> {
+    super::browser::key_for(&core.catalog(), server, sftp)?; // unknown server → clear message
+    if let Some(blocker) = core.engine.connection_blocker() {
+        return Err(format!("{blocker} – fix it in Settings first"));
+    }
+    let key = core
+        .engine
+        .open_browser(server, sftp)
+        .ok_or_else(|| format!("The file browser for {server} could not be opened"))?;
+    hide_panel(app);
+    dock_icon(app, true);
+    let label = super::browser::window_label(&key);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let sftp_endpoint = key != server;
+    let url = format!(
+        "index.html#/browser/{server}{}",
+        if sftp_endpoint { "/sftp" } else { "" }
+    );
+    let title = if sftp_endpoint {
+        format!("{server} – SFTP")
+    } else {
+        format!("{server} – Files")
+    };
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title(title)
+        .inner_size(900.0, 620.0)
+        .min_inner_size(560.0, 360.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Could not open the file browser window: {e}"))?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            // Closing the window disconnects and forgets the browser (the master ends unless something else uses it).
+            let (app, key, label) = (handle.clone(), key.clone(), label.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some(core) = app.try_state::<AppCore>() {
+                    core.engine.close_browser(&key);
+                }
+                window_closed(&app, &label);
+            });
+        }
+    });
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Sizes the panel to its content (logical px), clamped to the space below its top edge on its screen.
+pub fn panel_set_height(app: &AppHandle, height: f64) -> Result<(), String> {
+    if !height.is_finite() || height <= 0.0 {
+        return Err("Invalid panel height".to_owned());
+    }
+    let Some(panel) = app.get_webview_window("panel") else {
+        return Ok(());
+    };
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let width = panel.inner_size().map_or(340.0, |s| s.to_logical::<f64>(scale).width);
+    // Linux, opened above a bottom task bar: the bottom edge stays, the panel grows upwards
+    if let Some(bottom) = crate::tray::panel_bottom_anchor() {
+        let top = match panel.current_monitor() {
+            Ok(Some(monitor)) => f64::from(monitor.work_area().position.y),
+            _ => 0.0,
+        };
+        let height = height.clamp(80.0, ((bottom - top) / scale - 8.0).max(120.0));
+        panel
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|e| format!("Could not resize the panel: {e}"))?;
+        if let Ok(pos) = panel.outer_position() {
+            let _ = panel.set_position(tauri::PhysicalPosition::new(f64::from(pos.x), bottom - height * scale));
+        }
+        return Ok(());
+    }
+    let max = match (panel.current_monitor(), panel.outer_position()) {
+        (Ok(Some(monitor)), Ok(pos)) => {
+            let m_scale = monitor.scale_factor();
+            let top = f64::from(monitor.position().y) / m_scale;
+            let bottom = top + f64::from(monitor.size().height) / m_scale;
+            (bottom - f64::from(pos.y) / scale - 8.0).max(120.0)
+        }
+        _ => 800.0,
+    };
+    let height = height.clamp(80.0, max);
+    panel
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| format!("Could not resize the panel: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_tabs() {
+        assert_eq!(check_settings_tab(Some("ssh")), Ok(Some("ssh")));
+        assert_eq!(check_settings_tab(None), Ok(None));
+        assert!(check_settings_tab(Some("x'; alert(1); '")).is_err());
+    }
+}

@@ -1,0 +1,58 @@
+---
+# conventions
+- term: Test data
+  topic: conventions
+  aliases: tests, dummy rows, Testdaten
+  description: |
+    The shop databases contain test customers and test orders created by the QA team.
+    They are marked, not deleted.
+  instructions: |
+    Unless the user asks for them:
+    - exclude test rows (is_test = 1, e-mail ending in @example.com)
+    - prefer a replica over the primary server
+  always: yes
+- term: Schemas
+  topic: conventions
+  aliases: databases, schema names
+  description: |
+    shop = orders, customers and payments; shop_log = request logs; shop_dw = nightly copy for reporting.
+    The data catalog knows which server has which schema.
+# plans
+- term: BASIC
+  topic: plans
+  aliases: Basic plan, entry plan, Einstieg
+  description: Entry subscription.
+- term: GOLD
+  topic: plans
+  aliases: Gold plan, VIP, Premium-Kunden
+  description: Top subscription with priority support.
+- term: STUDENT
+  topic: plans
+  aliases: Student plan, Schülertarif, Studierende, EDU
+  description: Discounted subscription for pupils and students.
+# shop
+- term: Orders
+  topic: shop
+  aliases: Bestellungen, purchases, sales
+  description: One row per order; status paid or shipped counts as a sale.
+  tables:
+    - shop.orders, shop.order_items
+  columns:
+    - name: status
+      description: |
+        new, paid, shipped, cancelled
+        (paid and shipped count as sales)
+    - name: is_test
+      description: 1 = test order – exclude
+  example: |
+    SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, COUNT(*) AS orders
+    FROM shop.orders
+    WHERE status IN ('paid', 'shipped') AND is_test = 0
+    GROUP BY month;
+# marketing
+- term: Newsletter signups
+  topic: marketing
+  aliases: Newsletter-Anmeldungen, subscribers, opt-ins
+  description: Double opt-in confirmations of the newsletter form.
+  tables:
+    - shop_log.newsletter_signups

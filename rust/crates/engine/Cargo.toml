@@ -1,0 +1,19 @@
+[package]
+name = "molecp-engine"
+description = "Orchestration of MoleCP: settings, servers, tunnels, sessions, mounts, SFTP, databases, MCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+molecp-core.workspace = true
+molecp-platform.workspace = true
+molecp-ssh = { path = "../ssh" }   # ssh -v output, login phases, host keys, SFTP v3 codec (pure)
+molecp-catalog = { path = "../catalog" }   # favorites model (`FavoriteGroup`) of the settings file (pure)
+serde = { version = "1", features = ["derive"] }   # settings file, IPC messages
+serde_json = "1"
+
+[lints]
+workspace = true

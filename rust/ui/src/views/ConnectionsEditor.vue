@@ -1,0 +1,141 @@
+<script setup lang="ts">
+// Connections section (ADR 0033): toolbar (New… wizard, Duplicate, Delete, Groups, team filter, Import / Export),
+// list with module chips and "Connect" checkboxes, flat form for the selected connection, footer with Save (⌘S).
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { primaryMod, shortcut } from "../lib/platform";
+import { useOverview } from "../stores/overview";
+import { titleOf, useConnections } from "../stores/connections";
+import ConnectionForm from "../components/servers/ConnectionForm.vue";
+import ConnectionList from "../components/servers/ConnectionList.vue";
+import ExportDialog from "../components/servers/ExportDialog.vue";
+import GroupManager from "../components/servers/GroupManager.vue";
+import ImportDialog from "../components/servers/ImportDialog.vue";
+import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
+import Empty from "../components/ui/Empty.vue";
+import Icon from "../components/ui/Icon.vue";
+import Modal from "../components/ui/Modal.vue";
+
+const cs = useConnections();
+const o = useOverview();
+const showGroups = ref(false);
+const showWizard = ref(false);
+const showImport = ref(false);
+const showExport = ref(false);
+const newGroup = ref<string | null>(null);
+
+onMounted(() => {
+  if (!cs.dirty) void cs.reset();
+  window.addEventListener("keydown", key);
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", key));
+// connections.yaml changed elsewhere (import in another window) → refresh unless the user is editing
+watch(() => o.data?.servers.map((s) => s.id).join(","), () => {
+  if (!cs.dirty && cs.loaded) void cs.reset();
+});
+
+function key(e: KeyboardEvent) {
+  if (primaryMod(e) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    void cs.save();
+  }
+}
+const usedBy = computed(() => (cs.selected ? cs.usagesOf(cs.selected) : []));
+const firstProblem = computed(() => {
+  const first = cs.problemList[0];
+  if (!first) return null;
+  const more = cs.problemList.length > 1 ? ` (+${cs.problemList.length - 1} more)` : "";
+  return `${titleOf(first.draft)}: ${first.problems.join(", ")}${more}`;
+});
+function confirmNewGroup() {
+  const name = cs.addGroup(newGroup.value ?? "");
+  newGroup.value = null;
+  if (name && cs.selected) {
+    cs.selected.group = name;
+    cs.touch();
+  }
+}
+function wizardImport() {
+  showWizard.value = false;
+  showImport.value = true;
+}
+</script>
+
+<template>
+  <div class="editor">
+    <div class="toolbar row">
+      <button class="btn" @click="showWizard = true"><Icon name="plus" />New…</button>
+      <button class="btn" :disabled="!cs.selected" @click="cs.duplicate()"><Icon name="copy" />Duplicate</button>
+      <button
+        class="btn"
+        :disabled="!cs.selected || usedBy.length > 0"
+        v-tip="usedBy.length ? `Used as jump host by: ${usedBy.join(', ')} – change those connections first` : 'Delete the selected connection'"
+        @click="cs.remove()"
+      ><Icon name="trash" />Delete</button>
+      <span class="vdivider" />
+      <button class="btn" @click="showGroups = true"><Icon name="folder" />Groups…</button>
+      <select v-if="cs.allTeams.length" v-model="cs.teamFilter" class="team" v-tip="'Show only the connections of one team'">
+        <option value="">All teams</option>
+        <option v-for="t in cs.allTeams" :key="t" :value="t">Team {{ t }}</option>
+      </select>
+      <span class="spacer" />
+      <button class="btn" @click="showImport = true"><Icon name="download" />Import…</button>
+      <button class="btn" :disabled="!cs.drafts.length" @click="showExport = true"><Icon name="upload" />Export…</button>
+    </div>
+    <div class="divider" />
+    <div class="split">
+      <div class="left"><ConnectionList /></div>
+      <div class="vdivider" />
+      <div class="right">
+        <Empty
+          v-if="cs.loaded && !cs.drafts.length"
+          icon="server"
+          title="No connections yet"
+          description="Import the connections file you received, or create jump hosts, servers, databases or MCP servers yourself."
+        >
+          <button class="btn primary" @click="showImport = true"><Icon name="download" />Import…</button>
+          <button class="btn" @click="showWizard = true"><Icon name="plus" />New connection…</button>
+        </Empty>
+        <ConnectionForm v-else-if="cs.selected" :key="cs.selected.id" :draft="cs.selected" @new-group="newGroup = ''" />
+        <Empty v-else icon="server" title="No connection selected" description="Select a connection on the left or create a new one." />
+      </div>
+    </div>
+    <div class="divider" />
+    <div class="footer row">
+      <div class="col grow">
+        <span v-if="firstProblem" class="orange row ellipsis"><Icon name="warning" /><span class="ellipsis">{{ firstProblem }}</span></span>
+        <span class="muted small ellipsis">Saved to: {{ cs.storePath }}</span>
+      </div>
+      <button class="btn" :disabled="!cs.dirty" @click="cs.reset()"><Icon name="undo" />Revert</button>
+      <button class="btn primary" :disabled="!cs.dirty || cs.problemList.length > 0 || cs.busy" v-tip="`Save (${shortcut('s')})`" @click="cs.save()"><Icon name="check" />Save</button>
+    </div>
+
+    <NewConnectionWizard v-if="showWizard" @close="showWizard = false" @import="wizardImport" />
+    <ImportDialog v-if="showImport" @close="showImport = false" />
+    <ExportDialog v-if="showExport" @close="showExport = false" />
+    <GroupManager v-if="showGroups" @close="showGroups = false" />
+    <Modal v-if="newGroup !== null" title="New group" :width="340" escape @close="newGroup = null">
+      <input v-model="newGroup" class="full" placeholder="Name, e.g. marketing" autofocus @keydown.enter="confirmNewGroup" />
+      <template #footer>
+        <button class="btn" @click="newGroup = null">Cancel</button>
+        <button class="btn primary" :disabled="!newGroup.trim()" @click="confirmNewGroup">Add</button>
+      </template>
+    </Modal>
+    <Modal v-if="cs.message" :title="cs.message.title" :width="400" escape @close="cs.message = null">
+      <p class="selectable pre">{{ cs.message.text }}</p>
+      <template #footer><button class="btn primary" @click="cs.message = null">OK</button></template>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.editor { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.toolbar { padding: 8px 12px; }
+.team { max-width: 160px; }
+.split { flex: 1; display: flex; min-height: 0; }
+.left { width: 320px; min-width: 240px; flex: none; min-height: 0; }
+.right { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.right > * { flex: 1; min-height: 0; }
+.footer { padding: 8px 12px; }
+.full { width: 100%; }
+.pre { white-space: pre-line; }
+</style>

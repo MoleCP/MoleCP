@@ -1,0 +1,161 @@
+//! Extra Data windows: own browser per window (label `data-<windowId>`, route
+//! `#/data/<windowId>`), title "Data – <server>" plus table / "Query". The main window remembers its server
+//! (`dataServer`); extra windows live in memory only.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use molecp_data::store;
+use tauri::{Manager as _, State, WebviewUrl, WebviewWindowBuilder};
+
+use super::dto::{DataWindowState, OpenWindowDto, Pane};
+use super::{CmdResult, CommandError, Data, DataState, locked, validate};
+
+static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
+
+/// Tauri has no window subtitle – the table / "Query" goes into the title after a middle dot.
+pub fn window_title(state: &DataWindowState) -> String {
+    let server = state.server_id.as_deref().unwrap_or("no server");
+    match (state.pane, state.table.as_deref()) {
+        (Pane::Query, _) => format!("Data – {server} · Query"),
+        (Pane::Tools, _) => format!("Data – {server} · Tools"),
+        (_, Some(table)) => format!("Data – {server} · {table}"),
+        (_, None) => format!("Data – {server}"),
+    }
+}
+
+fn check_state(data: &DataState, state: &DataWindowState) -> CmdResult<()> {
+    if let Some(id) = &state.server_id {
+        validate::data_source(&data.data, id)?;
+    }
+    if let Some(table) = &state.table {
+        validate::text("Table", table, validate::MAX_NAME, false)?;
+    }
+    Ok(())
+}
+
+/// Opens a new Data window; async so the window is not built inside the main thread's command dispatch.
+#[tauri::command]
+pub async fn data_open_window(
+    data: State<'_, Data>,
+    server_id: Option<String>,
+    table: Option<String>,
+    pane: Option<Pane>,
+) -> CmdResult<OpenWindowDto> {
+    let initial = DataWindowState {
+        server_id,
+        table,
+        pane: pane.unwrap_or_default(),
+    };
+    check_state(&data.0, &initial)?;
+    let count = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
+    let window_id = format!("w{count}x{:x}", molecp_platform::time::unix_now());
+    validate::window_id(&window_id)?;
+    let title = window_title(&initial);
+    locked(&data.0.windows).insert(window_id.clone(), initial);
+    let app = data.0.app.clone();
+    let url = WebviewUrl::App(format!("index.html#/data/{window_id}").into());
+    let built = WebviewWindowBuilder::new(&app, format!("data-{window_id}"), url)
+        .title(title)
+        .inner_size(1100.0, 680.0)
+        .min_inner_size(760.0, 420.0)
+        .build();
+    let window = match built {
+        Ok(window) => window,
+        Err(e) => {
+            locked(&data.0.windows).remove(&window_id);
+            return Err(CommandError::failed(format!("Could not open the window: {e}")));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let _ = window.set_focus();
+    let state = std::sync::Arc::downgrade(&data.0);
+    let id = window_id.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event
+            && let Some(state) = state.upgrade()
+        {
+            locked(&state.windows).remove(&id);
+            state.store.flush();
+            hide_dock_icon_if_no_window(&state);
+        }
+    });
+    Ok(OpenWindowDto { window_id })
+}
+
+/// The Dock icon stays only while a titled window is open.
+fn hide_dock_icon_if_no_window(state: &DataState) {
+    #[cfg(target_os = "macos")]
+    {
+        let main_visible = state
+            .app
+            .get_webview_window("main")
+            .is_some_and(|w| w.is_visible().unwrap_or(false));
+        if !main_visible && locked(&state.windows).is_empty() {
+            let _ = state.app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = state;
+}
+
+#[tauri::command]
+pub fn data_window_state(data: State<'_, Data>, window_id: String) -> CmdResult<DataWindowState> {
+    validate::window_id(&window_id)?;
+    if window_id == "main" {
+        let server_id = store::data_server(&data.0.tunnel_info().settings().ui);
+        return Ok(DataWindowState {
+            server_id,
+            table: None,
+            pane: Pane::Data,
+        });
+    }
+    Ok(locked(&data.0.windows).get(&window_id).cloned().unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn data_set_window_state(data: State<'_, Data>, window_id: String, state: DataWindowState) -> CmdResult<()> {
+    validate::window_id(&window_id)?;
+    check_state(&data.0, &state)?;
+    if window_id == "main" {
+        let info = data.0.tunnel_info();
+        if store::data_server(&info.settings().ui) != state.server_id {
+            info.update_settings(&mut |s| store::set_data_server(&mut s.ui, state.server_id.as_deref()));
+        }
+        return Ok(());
+    }
+    let title = window_title(&state);
+    {
+        let mut windows = locked(&data.0.windows);
+        if !windows.contains_key(&window_id) && data.0.app.get_webview_window(&format!("data-{window_id}")).is_none() {
+            return Err(CommandError::input(format!("Unknown window: {window_id}")));
+        }
+        windows.insert(window_id.clone(), state);
+    }
+    if let Some(window) = data.0.app.get_webview_window(&format!("data-{window_id}")) {
+        let _ = window.set_title(&title);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles() {
+        let mut state = DataWindowState {
+            server_id: Some("srv-x".into()),
+            table: None,
+            pane: Pane::Data,
+        };
+        assert_eq!(window_title(&state), "Data – srv-x");
+        state.table = Some("shop.orders".into());
+        assert_eq!(window_title(&state), "Data – srv-x · shop.orders");
+        state.pane = Pane::Query;
+        assert_eq!(window_title(&state), "Data – srv-x · Query");
+        state.pane = Pane::Tools;
+        assert_eq!(window_title(&state), "Data – srv-x · Tools");
+        assert_eq!(window_title(&DataWindowState::default()), "Data – no server");
+    }
+}

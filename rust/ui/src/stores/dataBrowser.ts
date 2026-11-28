@@ -1,0 +1,997 @@
+// One Data browser: chosen server and table, Data grid (filter, order, limit, paging),
+// Structure, query tabs with their results, export / value viewer requests. The main window's Data tab is
+// `useDataBrowser("main")` (the engine remembers its server and query tab); every extra Data window has its own id.
+// Statements are built and checked by the engine – this store only sends user text and positions (ADR 0027).
+import { defineStore } from "pinia";
+import { computed, reactive, ref, watch } from "vue";
+import {
+  dataApi,
+  errorText,
+  onDataEvent,
+  queryKey,
+  tableKey,
+  type CatalogTable,
+  type ColumnKind,
+  type DataError,
+  type DataPaneKind,
+  type FunctionHint,
+  type SchemaOverview,
+  type ServerSchema,
+  type SortKey,
+  type Suggestions,
+  type TableStructure,
+  type TabularResult,
+} from "../lib/api-data";
+import { useDataShared } from "./dataShared";
+import { api } from "../lib/api";
+
+export interface QueryOutcome {
+  result: TabularResult | null;
+  /** Result as it came from the server (local sort keeps it) */
+  original: TabularResult | null;
+  error: DataError | null;
+  loading: boolean;
+  elapsedMs: number | null;
+  more: boolean;
+  sql: string;
+  variables: string[];
+  resultId: string | null;
+  version: number;
+  request: number;
+  sortColumn: string | null;
+  descending: boolean;
+}
+
+export interface ExportSheetRequest {
+  source: "table" | "query";
+  name: string;
+  result: TabularResult;
+  resultId: string;
+  /** Visible columns (indexes into result.columns) */
+  visible: number[];
+  selected: number[] | null;
+  /** "All rows" possible (a page, or the query hit the limit) */
+  canFetchAll: boolean;
+}
+
+export interface ValueViewRequest {
+  column: string;
+  context: string;
+  row: number;
+  value: string | null;
+  kind: ColumnKind;
+  type: string | null;
+}
+
+let versionCounter = 0;
+const nextVersion = () => ++versionCounter;
+
+/** Tables grouped by schema, filtered by the search text (table, schema or column names). */
+function grouped(catalog: ServerSchema | null, search: string): { name: string; tables: CatalogTable[] }[] {
+  const query = search.trim().toLowerCase();
+  const out: { name: string; tables: CatalogTable[] }[] = [];
+  for (const table of catalog?.tables ?? []) {
+    if (
+      query &&
+      !table.name.toLowerCase().includes(query) &&
+      !table.schema.toLowerCase().includes(query) &&
+      !table.columns.some((c) => c.name.toLowerCase().includes(query))
+    )
+      continue;
+    const group = out.find((g) => g.name === table.schema);
+    if (group) group.tables.push(table);
+    else out.push({ name: table.schema, tables: [table] });
+  }
+  return out;
+}
+
+export function useDataBrowser(windowId: string) {
+  return defineStore(`data-browser-${windowId}`, () => {
+    const shared = useDataShared();
+    const persistent = windowId === "main";
+
+    const serverId = ref<string | null>(null);
+    const search = ref("");
+    const catalog = ref<ServerSchema | null>(null);
+    const catalogError = ref<string | null>(null);
+    const collecting = ref(false);
+    const expanded = ref<string[]>([]);
+    const tableId = ref<string | null>(null);
+    /** Schema chosen in the sidebar (no table): the panes show its overview */
+    const schemaId = ref<string | null>(null);
+    const pane = ref<DataPaneKind>("data");
+
+    const filter = ref("");
+    const appliedFilter = ref("");
+    const limitText = ref(String(shared.settings.rowLimit));
+    const offset = ref(0);
+    const order = ref<SortKey[]>([]);
+    const result = ref<TabularResult | null>(null);
+    const error = ref<DataError | null>(null);
+    const loading = ref(false);
+    const sql = ref("");
+    const elapsedMs = ref<number | null>(null);
+    const total = ref<string | null>(null);
+    const hasNextPage = ref(false);
+    const resultId = ref<string | null>(null);
+    const resultVersion = ref(0);
+
+    const structure = ref<TableStructure | null>(null);
+    const structureError = ref<DataError | null>(null);
+    const loadingStructure = ref(false);
+    const structureSearch = ref("");
+    const overview = ref<SchemaOverview | null>(null);
+    const overviewError = ref<DataError | null>(null);
+    const loadingOverview = ref(false);
+    const overviewSearch = ref("");
+    const functionHint = ref<FunctionHint | null>(null);
+
+    const sortingOpen = ref(false);
+    const columnsOpen = ref(false);
+    const columnSearch = ref("");
+
+    /** Server whose tunnel the user is asked to connect – only set by actions the user started */
+    const connectPrompt = ref<string | null>(null);
+    let pendingQuery = false;
+
+    const queryId = ref<string | null>(null);
+    const outcomes = reactive<Record<string, QueryOutcome>>({});
+    const editorSelection = ref({ from: 0, to: 0 });
+
+    const exportRequest = ref<ExportSheetRequest | null>(null);
+    const valueView = ref<ValueViewRequest | null>(null);
+    const message = ref<string | null>(null);
+
+    let request = 0;
+    let structureRequest = 0;
+    let overviewRequest = 0;
+    let catalogRequest = 0;
+    const stops: (() => void)[] = [];
+    let started = false;
+
+    // MARK: Derived
+
+    const server = computed(() => shared.server(serverId.value));
+    const engine = computed(() => server.value?.engine ?? null);
+    const tunnelConnected = computed(() => server.value?.tunnel.state === "connected");
+    const table = computed(() => (tableId.value ? (catalog.value?.tables.find((t) => t.qualifiedName === tableId.value) ?? null) : null));
+    const schemas = computed(() => grouped(catalog.value, search.value));
+    const limit = computed(() => {
+      const value = parseInt(limitText.value.trim(), 10);
+      return Math.min(Math.max(isNaN(value) ? shared.settings.defaultLimit : value, 1), shared.settings.maxLimit);
+    });
+    const allColumns = computed(() => (result.value?.columns.length ? result.value.columns : (table.value?.columns.map((c) => c.name) ?? [])));
+    /** Declared types: live structure if loaded, else the catalog */
+    const columnTypes = computed(() => {
+      const types: Record<string, string> = {};
+      for (const c of table.value?.columns ?? []) types[c.name] = c.type;
+      for (const c of structure.value?.columns ?? []) types[c.name] = c.type;
+      return types;
+    });
+    const tableHiddenKey = computed(() => (serverId.value && tableId.value ? tableKey(serverId.value, tableId.value) : null));
+    const queries = computed(() => shared.list(serverId.value));
+    const currentQuery = computed(() => queries.value.find((q) => q.id === queryId.value) ?? queries.value[0] ?? null);
+    const currentOutcome = computed(() => (currentQuery.value ? (outcomes[currentQuery.value.id] ?? null) : null));
+    const queryHiddenKey = computed(() => (serverId.value && currentQuery.value ? queryKey(serverId.value, currentQuery.value.id) : null));
+    /** MySQL schemas / PostgreSQL databases (catalog "database.schema") a query can run in */
+    const databases = computed(() => {
+      const names: string[] = [];
+      for (const t of catalog.value?.tables ?? []) {
+        const name = engine.value === "postgresql" ? (t.schema.split(".")[0] ?? "") : t.schema;
+        if (name && !names.includes(name)) names.push(name);
+      }
+      return names;
+    });
+    /** Database the table's statements connect to (TableRef.connectionDatabase) */
+    const tableDatabase = computed(() => {
+      if (!table.value) return null;
+      return engine.value === "postgresql" ? (table.value.schema.split(".")[0] ?? null) : table.value.schema;
+    });
+    const isReset = computed(() => !appliedFilter.value && !filter.value && !order.value.length && offset.value === 0);
+
+    // MARK: Lifecycle
+
+    async function start(initial?: { serverId: string | null; table: string | null; pane: DataPaneKind }) {
+      if (started) return;
+      started = true;
+      await shared.start();
+      limitText.value = String(shared.settings.rowLimit);
+      // The tunnel state comes from the shared server list – watched instead of the raw event, so the reaction
+      // never depends on which event handler ran first (a Connect left "not connected" errors standing).
+      stops.push(
+        watch(
+          () => [serverId.value, server.value?.tunnel.state] as const,
+          ([id, state], [previousId, previousState]) => {
+            if (id === previousId && state !== previousState) tunnelStatusChanged();
+          },
+        ),
+        onDataEvent("data-catalog-changed", ({ serverId: id }) => {
+          if (id === serverId.value) void loadCatalog(false);
+        }),
+        // MCP server: a table list tool became usable (login + review in the Tools pane) – read the tables now
+        // instead of leaving the error of the attempt without it
+        watch(
+          () => [serverId.value, server.value?.mcp?.tables ?? null] as const,
+          ([id, tool], [previousId, before]) => {
+            if (id === previousId && tool && tool !== before && !catalog.value) void loadCatalog(true);
+          },
+        ),
+        // the source list changed (connections saved / imported, Connect ticks): pick a server when there was none,
+        // leave one that is gone – the chosen one stays as long as it exists
+        watch(
+          () => shared.servers.map((s) => s.id).join("\n"),
+          () => {
+            const ids = shared.servers.map((s) => s.id);
+            if (!serverId.value || !ids.includes(serverId.value)) void setServer(ids[0] ?? null);
+          },
+        ),
+      );
+      const state = initial ?? (await dataApi.windowState(windowId).catch(() => null));
+      const choices = shared.servers;
+      const wanted = state?.serverId && choices.some((s) => s.id === state.serverId) ? state.serverId : (choices[0]?.id ?? null);
+      await setServer(wanted);
+      if (state?.table && catalog.value?.tables.some((t) => t.qualifiedName === state.table)) selectTable(state.table);
+      if (state?.pane) setPane(state.pane);
+    }
+
+    function stop() {
+      shared.flush();
+      stops.splice(0).forEach((s) => s());
+    }
+
+    function rememberWindow() {
+      void dataApi.setWindowState(windowId, { serverId: serverId.value, table: tableId.value, pane: pane.value }).catch(() => undefined);
+    }
+
+    async function setServer(id: string | null) {
+      if (id === serverId.value && catalog.value) return;
+      serverId.value = id;
+      tableId.value = null;
+      schemaId.value = null;
+      reset();
+      connectPrompt.value = null;
+      pendingQuery = false;
+      catalog.value = null;
+      catalogError.value = null;
+      // the spinner belonged to the previous server – the new one reports its own state with its catalog
+      collecting.value = false;
+      for (const key of Object.keys(outcomes)) delete outcomes[key];
+      // the Tools pane exists only for remote MCP servers (ADR 0036)
+      if (pane.value === "tools" && server.value?.kind !== "mcp") pane.value = "data";
+      rememberWindow();
+      if (!id) return;
+      await Promise.all([loadCatalog(true), loadQueries()]);
+    }
+
+    function setPane(next: DataPaneKind) {
+      if (next === "tools" && server.value?.kind !== "mcp") return;
+      pane.value = next;
+      if (next === "structure" && !structure.value && !structureError.value) void loadStructure(true);
+      rememberWindow();
+    }
+
+    function reset() {
+      request++;
+      structureRequest++;
+      filter.value = "";
+      appliedFilter.value = "";
+      offset.value = 0;
+      order.value = [];
+      result.value = null;
+      error.value = null;
+      sql.value = "";
+      elapsedMs.value = null;
+      total.value = null;
+      hasNextPage.value = false;
+      resultId.value = null;
+      structure.value = null;
+      structureError.value = null;
+      loading.value = false;
+      loadingStructure.value = false;
+      overviewRequest++;
+      overview.value = null;
+      overviewError.value = null;
+      loadingOverview.value = false;
+      resultVersion.value = nextVersion();
+    }
+
+    function selectTable(id: string | null) {
+      if (id === tableId.value && !schemaId.value) return;
+      tableId.value = id;
+      schemaId.value = null;
+      reset();
+      rememberWindow();
+      if (id) loadTable();
+    }
+
+    /** Sidebar click on a schema: its overview (tables with engine, rows, sizes, collations) instead of a table.
+     *  A second click on the chosen schema folds it. */
+    function selectSchema(name: string) {
+      if (schemaId.value === name && !tableId.value) {
+        toggleSchema(name);
+        return;
+      }
+      if (!expanded.value.includes(name)) expanded.value = [...expanded.value, name];
+      tableId.value = null;
+      reset();
+      schemaId.value = name;
+      overviewSearch.value = "";
+      rememberWindow();
+      void loadOverview(true);
+    }
+
+    // MARK: Tunnel
+
+    /** A tunnel error of an action the user started: ask to connect (once while the question is open). */
+    function noteTunnel(problem: DataError | null, query = false) {
+      if (!problem || problem.kind !== "tunnel") return;
+      if (problem.tunnel === "connecting") {
+        if (query) pendingQuery = true;
+      } else if (problem.tunnel === "disconnected") {
+        if (query) pendingQuery = true;
+        if (!connectPrompt.value) connectPrompt.value = serverId.value;
+      }
+    }
+
+    function confirmConnect() {
+      const id = connectPrompt.value;
+      connectPrompt.value = null;
+      if (id && id === serverId.value) void dataApi.connectTunnel(id).catch((e) => (message.value = errorText(e)));
+    }
+
+    function cancelConnect() {
+      connectPrompt.value = null;
+      pendingQuery = false;
+    }
+
+    function connect() {
+      if (serverId.value) void dataApi.connectTunnel(serverId.value).catch((e) => (message.value = errorText(e)));
+    }
+
+    /** MCP server: ends the session (the dot turns grey; the next action asks to connect again). */
+    function disconnect() {
+      if (serverId.value) void dataApi.disconnect(serverId.value).catch((e) => (message.value = errorText(e)));
+    }
+
+    /** Tunnel state changed: reload what failed or waited for it (data, structure, overview, query), or forget the
+     *  waiting query when the login failed. Connect = tunnel + database login, so everything shown is read again. */
+    function tunnelStatusChanged() {
+      const state = server.value?.tunnel.state;
+      if (state === "connected") {
+        reloadMissing();
+      } else if (state === "failed" || state === "disconnected") {
+        pendingQuery = false;
+      }
+    }
+
+    /** Reads again what failed or is missing (after connect, after an MCP login / unlock). */
+    function reloadMissing() {
+      if (!catalog.value) void loadCatalog(true);
+      if (tableId.value) {
+        if (!result.value || error.value) void loadData(false);
+        if (!structure.value) void loadStructure(false);
+      }
+      if (schemaId.value && !overview.value) void loadOverview(false);
+      if (pendingQuery) {
+        pendingQuery = false;
+        void runQuery();
+      }
+    }
+
+    // MARK: MCP login (ADR 0036) – right where the error is shown, not only in the MCP tab / Connections tab
+
+    const mcpLoggingIn = ref(false);
+
+    /** OAuth login in the browser (fetches the tools too), then reads again what failed. */
+    async function mcpLogin() {
+      const key = server.value?.mcp?.key;
+      if (!key || mcpLoggingIn.value) return;
+      mcpLoggingIn.value = true;
+      try {
+        await api.remoteMcpLogin(key);
+        await shared.loadServers();
+        reloadMissing();
+      } catch (e) {
+        message.value = errorText(e);
+      } finally {
+        mcpLoggingIn.value = false;
+      }
+    }
+
+    // MARK: Catalog
+
+    async function loadCatalog(collectIfMissing: boolean) {
+      const id = serverId.value;
+      if (!id) return;
+      const mine = ++catalogRequest;
+      try {
+        const state = await dataApi.catalog(id, collectIfMissing);
+        if (mine !== catalogRequest || id !== serverId.value) return;
+        catalog.value = state.catalog;
+        catalogError.value = state.catalog && !state.catalog.access ? (state.catalog.error ?? "No database access") : state.error;
+        collecting.value = state.collecting;
+        // a table that is gone after an update: deselect it
+        if (tableId.value && state.catalog && !state.catalog.tables.some((t) => t.qualifiedName === tableId.value)) selectTable(null);
+        // a schema that is gone: back to "choose a table"
+        if (schemaId.value && state.catalog && !state.catalog.tables.some((t) => t.schema === schemaId.value)) {
+          schemaId.value = null;
+          reset();
+        }
+      } catch (e) {
+        if (mine === catalogRequest) {
+          catalogError.value = errorText(e);
+          // an error must not stay hidden behind "Reading tables…"
+          collecting.value = false;
+        }
+      }
+    }
+
+    async function collectCatalog() {
+      const id = serverId.value;
+      if (!id || collecting.value) return;
+      catalogError.value = null;
+      collecting.value = true;
+      try {
+        await dataApi.reloadCatalog(id);
+      } catch (e) {
+        collecting.value = false;
+        catalogError.value = errorText(e);
+      }
+    }
+
+    function toggleSchema(name: string) {
+      expanded.value = expanded.value.includes(name) ? expanded.value.filter((n) => n !== name) : [...expanded.value, name];
+    }
+
+    // MARK: Data grid
+
+    function loadTable() {
+      void loadData(true);
+      void loadStructure(false); // also for the Data pane: index markers in the column headers
+    }
+
+    async function loadData(userAction = true) {
+      const id = serverId.value;
+      const t = tableId.value;
+      if (!id || !t) return;
+      const mine = ++request;
+      appliedFilter.value = filter.value;
+      loading.value = true;
+      try {
+        const page = await dataApi.tablePage({ windowId, serverId: id, table: t, filter: filter.value, order: order.value, limit: limit.value, offset: offset.value });
+        if (mine !== request) return;
+        sql.value = page.sql;
+        elapsedMs.value = page.elapsedMs;
+        error.value = page.error;
+        if (page.error?.kind === "tunnel" || page.error?.kind === "refused") {
+          if (page.error.kind === "refused") result.value = null;
+        } else {
+          result.value = page.result;
+        }
+        if (page.result) {
+          hasNextPage.value = page.hasNextPage;
+          resultId.value = page.resultId;
+          if (appliedFilter.value.trim() && tableHiddenKey.value) void shared.loadFilters(tableHiddenKey.value);
+        }
+        if (userAction) noteTunnel(page.error);
+        resultVersion.value = nextVersion();
+      } catch (e) {
+        if (mine === request) error.value = { kind: "input", message: errorText(e) };
+      } finally {
+        if (mine === request) loading.value = false;
+      }
+    }
+
+    function applyFilter() {
+      offset.value = 0;
+      total.value = null;
+      void loadData();
+    }
+
+    function clearFilter() {
+      filter.value = "";
+      applyFilter();
+    }
+
+    /** Header click (additive = ⇧-click): TableQuery.toggled */
+    function sort(column: string, additive: boolean) {
+      const current = order.value;
+      let next: SortKey[];
+      if (additive) {
+        next = current.map((k) => ({ ...k }));
+        const index = next.findIndex((k) => k.column === column);
+        const key = next[index];
+        if (!key) next.push({ column, descending: false });
+        else if (key.descending) next.splice(index, 1);
+        else key.descending = true;
+      } else if (current.length === 1 && current[0]?.column === column) {
+        next = current[0].descending ? [] : [{ column, descending: true }];
+      } else next = [{ column, descending: false }];
+      setOrder(next);
+    }
+
+    function setOrder(next: SortKey[]) {
+      order.value = next;
+      offset.value = 0;
+      void loadData();
+    }
+
+    function firstPage() {
+      offset.value = 0;
+      void loadData();
+    }
+    function nextPage() {
+      offset.value += limit.value;
+      void loadData();
+    }
+    function previousPage() {
+      offset.value = Math.max(0, offset.value - limit.value);
+      void loadData();
+    }
+
+    /** Filter, sort and paging back to the plain table. */
+    function resetView() {
+      filter.value = "";
+      order.value = [];
+      offset.value = 0;
+      total.value = null;
+      void loadData();
+    }
+
+    async function applyLimit() {
+      const value = await shared.setRowLimit(limit.value);
+      limitText.value = String(value);
+      offset.value = 0;
+      void loadData();
+    }
+
+    /** Limit field of the Query tab: remembered, nothing reloaded. */
+    async function storeLimit() {
+      limitText.value = String(await shared.setRowLimit(limit.value));
+    }
+
+    /** Context menu "Filter: col = value" – the engine quotes the values and appends the condition. */
+    async function addFilter(column: string, values: (string | null)[]) {
+      const id = serverId.value;
+      const t = tableId.value;
+      if (!id || !t) return;
+      try {
+        const answer = await dataApi.addFilter({ serverId: id, table: t, filter: filter.value, column, values, resultId: resultId.value });
+        if ("error" in answer) {
+          error.value = { kind: "input", message: answer.error };
+          return;
+        }
+        filter.value = answer.filter;
+        applyFilter();
+      } catch (e) {
+        error.value = { kind: "input", message: errorText(e) };
+      }
+    }
+
+    /** COUNT(*) with the applied filter – only on request (can be slow). */
+    async function countRows() {
+      const id = serverId.value;
+      const t = tableId.value;
+      if (!id || !t || !tunnelConnected.value) return;
+      const mine = request;
+      total.value = "counting…";
+      try {
+        const answer = await dataApi.count(id, t, appliedFilter.value);
+        if (mine === request) total.value = answer.text;
+      } catch {
+        if (mine === request) total.value = "count failed";
+      }
+    }
+
+    // MARK: Structure
+
+    async function loadStructure(userAction: boolean) {
+      const id = serverId.value;
+      const t = tableId.value;
+      if (!id || !t) return;
+      const mine = ++structureRequest;
+      loadingStructure.value = true;
+      structureError.value = null;
+      try {
+        const answer = await dataApi.structure(id, t);
+        if (mine !== structureRequest) return;
+        structure.value = answer.structure;
+        structureError.value = answer.error;
+        if (userAction) noteTunnel(answer.error);
+      } catch (e) {
+        if (mine === structureRequest) structureError.value = { kind: "input", message: errorText(e) };
+      } finally {
+        if (mine === structureRequest) loadingStructure.value = false;
+      }
+    }
+
+    // MARK: Schema overview
+
+    async function loadOverview(userAction: boolean) {
+      const id = serverId.value;
+      const name = schemaId.value;
+      if (!id || !name) return;
+      const mine = ++overviewRequest;
+      loadingOverview.value = true;
+      overviewError.value = null;
+      try {
+        const answer = await dataApi.schemaOverview(id, name);
+        if (mine !== overviewRequest) return;
+        overview.value = answer.overview;
+        overviewError.value = answer.error;
+        if (userAction) noteTunnel(answer.error);
+      } catch (e) {
+        if (mine === overviewRequest) overviewError.value = { kind: "input", message: errorText(e) };
+      } finally {
+        if (mine === overviewRequest) loadingOverview.value = false;
+      }
+    }
+
+    // MARK: Query tabs
+
+    async function loadQueries() {
+      const id = serverId.value;
+      if (!id) {
+        queryId.value = null;
+        return;
+      }
+      try {
+        const selected = await shared.loadQueries(windowId, id);
+        if (id === serverId.value) queryId.value = selected;
+      } catch (e) {
+        message.value = errorText(e);
+      }
+    }
+
+    function selectQuery(id: string) {
+      queryId.value = id;
+      if (serverId.value) void dataApi.selectQuery(windowId, serverId.value, id).catch(() => undefined);
+    }
+
+    function updateSql(id: string, text: string) {
+      if (serverId.value) shared.setSql(serverId.value, id, text);
+    }
+
+    async function newQuery(sqlText = "", database?: string | null) {
+      const id = serverId.value;
+      if (!id) return;
+      const query = await dataApi.createQuery({
+        windowId,
+        serverId: id,
+        sql: sqlText,
+        database: database !== undefined ? database : (currentQuery.value?.database ?? tableDatabase.value),
+      });
+      shared.insert(id, query);
+      queryId.value = query.id;
+    }
+
+    async function duplicateQuery(queryIdToCopy: string) {
+      const id = serverId.value;
+      if (!id) return;
+      shared.flush();
+      const copy = await dataApi.duplicateQuery(windowId, id, queryIdToCopy);
+      shared.insert(id, copy, queryIdToCopy);
+      queryId.value = copy.id;
+    }
+
+    async function closeQuery(queryIdToClose: string) {
+      const id = serverId.value;
+      if (!id) return;
+      const index = queries.value.findIndex((q) => q.id === queryIdToClose);
+      const rest = await shared.close(id, queryIdToClose);
+      delete outcomes[queryIdToClose];
+      if (queryId.value === queryIdToClose || !rest.some((q) => q.id === queryId.value)) {
+        const next = rest[Math.min(Math.max(index, 0), rest.length - 1)];
+        if (next) selectQuery(next.id);
+      }
+    }
+
+    async function renameQuery(id: string, name: string) {
+      if (serverId.value) await shared.rename(serverId.value, id, name);
+    }
+
+    async function setQueryDatabase(id: string, database: string | null) {
+      if (serverId.value) await shared.setDatabase(serverId.value, id, database);
+    }
+
+    /** "Open in Query": shown data (visible columns, filter, sort, limit, page) – or selected rows by primary key. */
+    async function openDataInQuery(rowIndexes?: number[]) {
+      const id = serverId.value;
+      const t = tableId.value;
+      if (!id || !t) return;
+      try {
+        const query = await dataApi.openInQuery(
+          result.value
+            ? { windowId, serverId: id, table: t, filter: appliedFilter.value, order: order.value, limit: limit.value, offset: offset.value, resultId: resultId.value, rowIndexes }
+            : { windowId, serverId: id, table: t, limit: limit.value },
+        );
+        shared.insert(id, query);
+        queryId.value = query.id;
+        setPane("query");
+      } catch (e) {
+        message.value = errorText(e);
+      }
+    }
+
+    /** The reactive outcome of a tab – `??=` alone would hand back the plain object (changes not tracked) */
+    function outcome(id: string): QueryOutcome {
+      const existing = outcomes[id];
+      if (existing) return existing;
+      outcomes[id] = {
+        result: null,
+        original: null,
+        error: null,
+        loading: false,
+        elapsedMs: null,
+        more: false,
+        sql: "",
+        variables: [],
+        resultId: null,
+        version: nextVersion(),
+        request: 0,
+        sortColumn: null,
+        descending: false,
+      };
+      return outcomes[id] as QueryOutcome;
+    }
+
+    /** Runs the selection, or the statement under the cursor (engine: variables → SELECT-only check → server). */
+    async function runQuery() {
+      const id = serverId.value;
+      const query = currentQuery.value;
+      if (!id || !query) return;
+      const state = outcome(query.id);
+      const mine = ++state.request;
+      state.loading = true;
+      const selection = editorSelection.value;
+      try {
+        const run = await dataApi.runQuery({
+          windowId,
+          serverId: id,
+          queryId: query.id,
+          sql: query.sql,
+          selectionFrom: selection.from,
+          selectionTo: selection.to,
+          database: query.database,
+          limit: limit.value,
+        });
+        if (mine !== state.request) return;
+        state.sql = run.sql;
+        state.variables = run.variables;
+        state.elapsedMs = run.elapsedMs;
+        state.error = run.error;
+        if (run.error) {
+          if (run.error.kind !== "tunnel") {
+            state.result = null;
+            state.original = null;
+          }
+          noteTunnel(run.error, true);
+        } else {
+          state.result = run.result;
+          state.original = run.result;
+          state.more = run.more;
+          state.resultId = run.resultId;
+        }
+        state.sortColumn = null;
+        state.descending = false;
+        state.version = nextVersion();
+      } catch (e) {
+        if (mine === state.request) state.error = { kind: "input", message: errorText(e) };
+      } finally {
+        if (mine === state.request) state.loading = false;
+      }
+    }
+
+    /** Header click in a query result: sorts the shown rows locally (third click: original order). */
+    function sortQueryResult(column: string) {
+      const query = currentQuery.value;
+      const state = query ? outcomes[query.id] : undefined;
+      const original = state?.original;
+      if (!state || !original) return;
+      const index = original.columns.indexOf(column);
+      if (index < 0) return;
+      if (state.sortColumn === column && state.descending) {
+        state.sortColumn = null;
+        state.descending = false;
+        state.result = original;
+      } else {
+        const descending = state.sortColumn === column;
+        state.sortColumn = column;
+        state.descending = descending;
+        const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+        const rows = [...original.rows].sort((a, b) => {
+          const x = a[index] ?? null;
+          const y = b[index] ?? null;
+          let c: number;
+          if (x === null || y === null) c = x === y ? 0 : x === null ? -1 : 1;
+          else {
+            const nx = Number(x);
+            const ny = Number(y);
+            c = x.trim() !== "" && y.trim() !== "" && !isNaN(nx) && !isNaN(ny) ? nx - ny : collator.compare(x, y);
+          }
+          return descending ? -c : c;
+        });
+        state.result = { ...original, rows };
+      }
+    }
+
+    // MARK: Hidden columns, completion, export, value viewer
+
+    function hidden(key: string | null): string[] {
+      return shared.hiddenOf(key);
+    }
+
+    function setHidden(key: string | null, names: string[]) {
+      void shared.setHidden(key, names);
+    }
+
+    function completer(database: () => string | null, context: () => string | null) {
+      return async (text: string, cursor: number, manual: boolean): Promise<Suggestions | null> => {
+        const id = serverId.value;
+        if (!id) return null;
+        try {
+          return await dataApi.completions({ serverId: id, text, cursor, manual, database: database(), contextTable: context() });
+        } catch {
+          return null;
+        }
+      };
+    }
+
+    function exportTable(selected: number[] | null = null) {
+      const shown = result.value;
+      if (!shown || !resultId.value || !table.value) return;
+      const hiddenNames = hidden(tableHiddenKey.value);
+      exportRequest.value = {
+        source: "table",
+        name: table.value.name,
+        result: shown,
+        resultId: resultId.value,
+        visible: shown.columns.map((_c, i) => i).filter((i) => !hiddenNames.includes(shown.columns[i] ?? "")),
+        selected,
+        canFetchAll: offset.value > 0 || hasNextPage.value,
+      };
+    }
+
+    function exportQuery(selected: number[] | null = null) {
+      const query = currentQuery.value;
+      const state = currentOutcome.value;
+      const shown = state?.result;
+      if (!query || !state || !shown || !state.resultId) return;
+      const hiddenNames = hidden(queryHiddenKey.value);
+      exportRequest.value = {
+        source: "query",
+        name: query.name,
+        result: shown,
+        resultId: state.resultId,
+        visible: shown.columns.map((_c, i) => i).filter((i) => !hiddenNames.includes(shown.columns[i] ?? "")),
+        selected,
+        canFetchAll: state.more,
+      };
+    }
+
+    function showValue(request: ValueViewRequest) {
+      valueView.value = request;
+    }
+
+    async function openWindow(tableName?: string | null) {
+      try {
+        await dataApi.openWindow({ serverId: serverId.value, table: tableName ?? tableId.value, pane: tableName ? "data" : pane.value });
+      } catch (e) {
+        message.value = errorText(e);
+      }
+    }
+
+    return {
+      windowId,
+      persistent,
+      serverId,
+      search,
+      catalog,
+      catalogError,
+      collecting,
+      expanded,
+      tableId,
+      schemaId,
+      pane,
+      filter,
+      appliedFilter,
+      limitText,
+      offset,
+      order,
+      result,
+      error,
+      loading,
+      sql,
+      elapsedMs,
+      total,
+      hasNextPage,
+      resultId,
+      resultVersion,
+      structure,
+      structureError,
+      loadingStructure,
+      structureSearch,
+      overview,
+      overviewError,
+      loadingOverview,
+      overviewSearch,
+      functionHint,
+      sortingOpen,
+      columnsOpen,
+      columnSearch,
+      connectPrompt,
+      queryId,
+      outcomes,
+      editorSelection,
+      exportRequest,
+      valueView,
+      message,
+      server,
+      engine,
+      tunnelConnected,
+      mcpLoggingIn,
+      mcpLogin,
+      reloadMissing,
+      table,
+      schemas,
+      limit,
+      allColumns,
+      columnTypes,
+      tableHiddenKey,
+      queries,
+      currentQuery,
+      currentOutcome,
+      queryHiddenKey,
+      databases,
+      tableDatabase,
+      isReset,
+      start,
+      stop,
+      setServer,
+      setPane,
+      selectTable,
+      selectSchema,
+      loadOverview,
+      confirmConnect,
+      cancelConnect,
+      connect,
+      disconnect,
+      loadCatalog,
+      collectCatalog,
+      toggleSchema,
+      loadData,
+      applyFilter,
+      clearFilter,
+      sort,
+      setOrder,
+      firstPage,
+      nextPage,
+      previousPage,
+      resetView,
+      applyLimit,
+      storeLimit,
+      addFilter,
+      countRows,
+      loadStructure,
+      selectQuery,
+      updateSql,
+      newQuery,
+      duplicateQuery,
+      closeQuery,
+      renameQuery,
+      setQueryDatabase,
+      openDataInQuery,
+      runQuery,
+      sortQueryResult,
+      hidden,
+      setHidden,
+      completer,
+      exportTable,
+      exportQuery,
+      showValue,
+      openWindow,
+    };
+  })();
+}
+
+export type DataBrowser = ReturnType<typeof useDataBrowser>;

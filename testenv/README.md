@@ -1,0 +1,151 @@
+# Test environment (Docker)
+
+Small Docker setup with SSH hosts, file accounts, MySQL, PostgreSQL, MCP servers and an internal web app, filled with
+dummy data, so the app can be tested without production servers – on macOS and on a Linux desktop. About 450 MB RAM.
+
+Names say what a thing is. Containers: `ssh-*` = SSH hosts, `sftp-only` / `scp-only` = file accounts, `db-*` =
+databases, `mcp-*` = MCP servers, `web-internal` = a web app only reachable inside the network. Connections:
+`dev-<target>-<login>` (e.g. `dev-mysql-key` = the MySQL host with the test key, `dev-mysql-yubikey` = the same host with
+your security key).
+
+```
+            127.0.0.1 (BIND)                              internal network "backend" (no ports, no internet)
+  ┌─────────────────────────────────────┐        ┌───────────────────────────────────────────────────────────────┐
+  │ ssh-jump         :42122 key/sec. key│─jump─▶ │ ssh-mysql.molecp.test ── socket ──▶ db-mysql (MySQL 8.4)        │
+  │ ssh-multidb      :42124 password,   │        │ ssh-postgres.molecp.test ── tcp ──▶ db-postgres (PostgreSQL 17) │
+  │                         passphrase  │        │ mcp-oauth.molecp.test:8080  common MCP (OAuth) ─▶ db-mysql       │
+  │ sftp-only        :42125 SFTP only   │        │ web-internal.molecp.test:8080  internal web app (static page)   │
+  │ scp-only         :42126 no SFTP     │        │ ssh-multidb ── tcp ──▶ db-mysql, db-postgres;                    │
+  │ mcp-oauth-public :42180 MCP (OAuth) │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
+  │ mcp-open-public  :42181 MCP, no auth│        └───────────────────────────────────────────────────────────────┘
+  └─────────────────────────────────────┘
+  local folder: testenv/local-files (dev-local-folder, no container)
+```
+
+## Start
+
+```bash
+testenv/setup.sh                       # everything: keys, .env, dev-connections.yaml, containers, login check
+testenv/setup.sh --credentials         # print again what to enter in the app
+testenv/setup.sh --check               # only check the running containers
+```
+
+`setup.sh` writes the files, recreates the containers with the current `.env` (a plain `docker compose restart` keeps
+the old environment – the password did not match after a new `.env`, Linux test 2026-11-25), resets the database
+volumes (dummy data; users and passwords are created only on a fresh volume) and then logs in to every test server
+the way the app does. "All checks passed" = the servers work; what it prints at the end is all that has to be entered
+in the app. `--keep-data` keeps the database volumes, `--no-start` only writes the files (Docker on another machine).
+
+The containers have no restart policy: they do not come back when Docker starts. Start them when you need them and
+stop them afterwards (data and keys stay):
+
+```bash
+cd testenv && docker compose up -d     # start (after the first setup.sh)
+cd testenv && docker compose stop      # stop
+```
+
+Linux desktop: `testenv/setup-linux.sh` first – it checks and (after asking) installs OpenSSH/libfido2, sshfs,
+database clients, Docker (service + group) and checks Secret Service, tray host and security key.
+
+Your **security key**: `setup.sh` allows the public key in `keys/security-key.pub` (or `~/.ssh/*_sk.pub`) on every
+SSH host. A passphrase-protected key file has no `.pub` – create it once and rerun the setup:
+
+```bash
+ssh-keygen -y -f ~/.ssh/id_ed25519_sk > testenv/keys/security-key.pub
+```
+
+**Use the servers in the app**
+
+- **Dev Mac / any machine**: Connections tab → *Import…* → `testenv/dev-connections.yaml` (*My file – import*). All
+  dev connections carry the team tag `dev` and fixed ids (a re-import updates them). Export your real team with the
+  team filter, so the dev connections never reach colleagues or the team's `connections.yaml`.
+- Glossary for the MCP tests: MCP tab → Glossary → choose `testenv/dev-glossary.yaml`.
+
+Passwords are test values in `testenv/.env` (0600). `docker compose down -v` deletes the data (it is recreated on
+the next `up`); keys and `.env` stay.
+
+## What can be tested
+
+| Connection (group) | Login | Tests |
+|---|---|---|
+| `dev-jump-yubikey` + `dev-mysql-yubikey` (dev-yubikey) | security key (default identity, Settings → SSH), jump host 1/2 + server 2/2 | PIN/touch/cancel per hop, touch banner + hand icon, key removal → disconnect, MySQL **over the socket** (`/var/run/mysqld/mysqld.sock`), common MCP through a tunnel, mount of **another host** (`sftp-only`, mount module with `endpoint`, sshfs `molecp-dev-sftp-only`) |
+| `dev-jump-key` + `dev-mysql-key`, `dev-postgres-key` (dev-key) | test key `keys/id_ed25519_dev` | the same without a security key (colleagues, Linux), PostgreSQL over host:port (databases `webstats`, `crm` → catalog `database.schema.table`), SFTP / sshfs on the server itself via the jump host, file browser; **AI file access**: `dev-mysql-key` files `ai: auto` + mount `ai: named` (read over SFTP, never through the mount), `dev-postgres-key` files `ai: named`, `hidden-files: yes`, `max-age: 1` |
+| `dev-multidb-password` (dev-password) | password `DEV_SSH_PASSWORD`, user `pwuser` | password dialog, "Remember in Keychain", wrong password → removed + asked again, `ai: named` (left out of find_data); **multi-database host** (ADR 0031): `mysql` (MySQL over host:port, password login), `postgres` (PostgreSQL, password login), `mysql-socket` (second MySQL, only over its socket with `auth_socket` – no login, the SSH user is the database user) → Data tab shows `dev-multidb-password`, `· postgres`, `· mysql-socket`, each with its own login picker |
+| `dev-mysql-passphrase` (dev-password) | key with passphrase `DEV_KEY_PASSPHRASE` | passphrase dialog, local verification (`ssh-keygen -y`), Keychain auto-fill, file browser |
+| `dev-sftp-only` (dev-files) | test key, user `upload` (chroot, no shell) | **SFTP account without a mount**: only a files module – file browser and AI file access over SFTP, no sshfs/FUSE; `summaries: session` (asked once per session) |
+| `dev-scp-only` (dev-files) | test key | **server without SFTP subsystem**: files module with `protocol: scp` – AI file access lists with `find`/`stat` (BusyBox, no `find -printf`) and reads with `scp -O`; `summaries: never`. The file browser cannot work here (it needs SFTP): Connect shows its button greyed out with the reason |
+| `dev-local-folder` (dev-files) | none | **local folder** module (`testenv/local-files`, no SSH): access dialog, metadata, hidden `.private/` and `.env.sample` stay out, `max-age: 72` |
+| `dev-mcp-oauth-direct` (dev-mcp) | OAuth in the browser, user `dev`, password `DEV_MCP_PASSWORD` | MCP-only connection **without SSH**: the common MCP server once more as `mcp-oauth-public`, reachable by domain at `http://mcp.molecp.localhost:42180/mcp` (`*.localhost` = 127.0.0.1 without `/etc/hosts`; with `--host` the given address) – OAuth login, tool review, Data tab and MCP gateway without a tunnel |
+| `dev-mcp-open-direct` (dev-mcp) | none | MCP server **without login** (`auth: none`, `mcp-open-public`, port 42181): Connect works without a browser page |
+| `dev-web-forward` (dev-forward) | test key | **forward module** with `open:` – connection without terminal; Connect, then "Open" shows the `web-internal` page on `http://127.0.0.1:48310/` |
+| `dev-wrong-hostkey` (dev-hostkey) | test key | pinned host key mismatch → critical alert with only "Reject" |
+
+All hosts have pinned host keys (`hostkey:`), so the first connect needs no host key dialog – except the wrong one.
+The key users have sample files in `~/files` (`upload` of `sftp-only`: `/upload/files`) – 40 CSVs, a 5 MB binary,
+nested folders, umlauts and spaces, two Markdown documents for AI summaries (`docs/`), hidden names (`.hidden-notes.txt`,
+`.config/`), a symlink inside and one pointing outside the home folder – for the file browser, upload, download, drag
+between browsers and AI file access. AI file access is off by default; the connections above turn it on per module
+(MCP tab → File Sources shows them, "Access" before anything is listed).
+
+**Databases** – the database user `dev` has no password (MySQL: empty password, PostgreSQL: `trust`), so the key
+servers work in the Data tab right after the import without a database login. `pwuser` (the databases of
+`dev-multidb-password`) needs a database login – that is where the login feature is tested (Settings → Databases → Add Login,
+user `pwuser`, password `DEV_DB_PASSWORD`; assigned in the Connections tab → module → Your settings → Login). Exception:
+`mysql-socket` of `dev-multidb-password` needs no login (`auth_socket`; `pwuser` and `dev` exist there with the same uids as
+in the `ssh-multidb` container – a login with a password is refused).
+
+- MySQL `shop_dev`: customers (2 500), contracts (6 000), leads (9 000), payments (12 000), view
+  `v_active_contracts`; `finance_dev`: bank statements, bookings, cost centers, `export 2026-11`. Types for
+  the grid colors/tooltips: ENUM, SET, JSON (with 2⁵³+ integers), DECIMAL, BINARY(16) UUIDs, TEXT with line breaks,
+  NULLs, FKs, a FULLTEXT index, comments. Test rows (team rule): `is_test`, `@example.com`, "Max Mustermann",
+  `spam_reason_id`.
+- `dev` may INSERT/UPDATE/DELETE in `shop_dev` on purpose: the app's read-only transaction and `ReadOnlySQL` must stop
+  writes, not the grants. PostgreSQL users are read-only.
+- PostgreSQL `webstats`: `tracking.events` (20 000, jsonb), `tracking.sessions` (uuid, inet), `reporting.daily_kpis`,
+  view `reporting.monthly_revenue`; `crm`: `tickets` (text[], multi-line text), `agents`.
+- MySQL `db-mysql-authsocket` (`mysql-socket` module of `dev-multidb-password`): `inventory_dev.warehouses`, `stock` (600 rows).
+
+**Common MCP** (`mcp-oauth`, stands in for a team-wide MCP server, not the app's own MCP mode): module `common` of
+`dev-mysql-yubikey` (local port 48980) or `dev-mysql-key` (48981). Streamable HTTP, OAuth 2.1 with dynamic client registration and
+PKCE; login user `dev`, password `DEV_MCP_PASSWORD`. Tools: `list_tables`, `describe_table`, `query` (read-only),
+`customer_lookup` (JSON answer, form with text / boolean / integer / enum arguments) and `server_info`
+(`structuredContent`) – all with `readOnlyHint`.
+
+**Data tab over MCP** (ADR 0036): `dev-mysql-key · common` appears in the Data tab's server list (badge MCP). Log in and
+confirm the tools for reading (MCP tab → Remote MCP servers, or the Data tab's **Tools** pane), then the sidebar shows
+`shop_dev` / `finance_dev` from `list_tables`, Data / Structure / Query run through `describe_table` and `query`, and
+the Tools pane calls any tool with a form. After the schema rename of 2026-11-25 run `testenv/setup.sh` once (it rebuilds the containers and volumes). Headless check of the same path without Docker:
+`data/tests/remote_e2e.rs::data_tab_through_mcp` with `MOLECP_TEST_MCP_DATA_URL` (server.py with `MCP_AUTH=none`).
+
+```bash
+# after connecting the tunnel in the app:
+claude mcp add --transport http dev-common-mcp http://127.0.0.1:48980/mcp    # Claude Code opens the login page
+```
+
+**Without SSH**: `dev-mcp-oauth-direct · common` is the same server published on port 42180 (`mcp-oauth-public`) – no
+tunnel to connect, the login and the tools work right away. `dev-mcp-open-direct · open` (port 42181,
+`mcp-open-public`) needs no login at all. Headless: `remote_e2e.rs::oauth_login_tools_and_review` with
+`MOLECP_TEST_MCP_URL=http://mcp.molecp.localhost:42180/mcp` and `MOLECP_TEST_MCP_PASSWORD` from `.env`.
+
+```bash
+claude mcp add --transport http dev-direct-mcp http://mcp.molecp.localhost:42180/mcp    # no tunnel needed
+```
+
+`MCP_AUTH=none` in `.env` (then `docker compose up -d`) switches OAuth off (`mcp-oauth`, `mcp-oauth-public`). Tokens live in memory – after a
+container restart the client logs in again.
+
+## Linux desktop in a VM, Docker on the Mac
+
+```bash
+testenv/setup.sh --bind 0.0.0.0 --host <Mac LAN address> && (cd testenv && docker compose up -d)
+```
+
+Then copy the `testenv` folder (with `keys/` and `.env`) to the VM and run `testenv/setup.sh --host <Mac LAN address>`
+there: it keeps the keys and passwords and writes `dev-connections.yaml` with the VM's key paths. `--bind 0.0.0.0` makes
+the password host reachable from your network. On a Linux machine that runs Docker itself, the plain start above is
+enough.
+
+## Not covered
+
+One-time codes (keyboard-interactive OTP needs PAM), real network/VPN conditions, LAN ↔ WLAN switches (pull the
+cable while a tunnel is up to test that).

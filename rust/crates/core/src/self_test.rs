@@ -1,0 +1,345 @@
+//! Self-test cases of this crate (YAML, connections files as untrusted input, login resolution).
+
+use crate::check::Checks;
+use crate::config::{self, GlobalOptions, PersonalLogin};
+use crate::connections;
+use crate::models::{DatabaseEngine, LoginAuth, source_server_id};
+use crate::yaml;
+
+pub fn run(c: &mut Checks) {
+    yaml_cases(c);
+    servers_file(c);
+    logins(c);
+    database_sources(c);
+    reset(c);
+}
+
+/// Personal identity > connection login > default identity (ADR 0030); an empty user writes no `User` line.
+fn logins(c: &mut Checks) {
+    let yaml = "- name: own\n  group: d\n  host: own.example\n  user: svc\n  key: ~/.ssh/svc\n  modules:\n    - type: terminal\n\
+                - name: plain\n  group: d\n  host: plain.example\n  modules:\n    - type: terminal\n\
+                \x20   - type: mount\n      path: /x\n      mount: x\n";
+    let Ok(servers) = connections::servers_of(yaml) else {
+        c.expect(false, "login: parse servers");
+        return;
+    };
+    let (own, plain) = (&servers[0], &servers[1]);
+    let mut global = GlobalOptions {
+        user: "me".into(),
+        identity_file: Some("~/.ssh/default_sk".into()),
+        ..GlobalOptions::default()
+    };
+    let l = config::server_login(plain, &global);
+    c.expect(
+        l.user == "me" && l.key.as_deref() == Some("~/.ssh/default_sk") && l.auth == LoginAuth::Key,
+        "login: default identity for a server without own login",
+    );
+    let l = config::server_login(own, &global);
+    c.expect(
+        l.user == "svc" && l.key.as_deref() == Some("~/.ssh/svc"),
+        "login: connection login wins over the default identity",
+    );
+    global.personal.insert(
+        "own".into(),
+        PersonalLogin {
+            user: String::new(),
+            key: None,
+            auth: LoginAuth::Password,
+        },
+    );
+    let l = config::server_login(own, &global);
+    c.expect(
+        l.user.is_empty() && l.key.is_none() && l.auth == LoginAuth::Password,
+        "login: personal identity wins over the connection login",
+    );
+    global.personal.insert(
+        "plain".into(),
+        PersonalLogin {
+            user: "partner".into(),
+            key: None,
+            auth: LoginAuth::Key,
+        },
+    );
+    let l = config::sftp_login(plain, &global);
+    c.expect(
+        l.user == "partner" && l.key.is_none(),
+        "login: SFTP endpoint inherits the personal identity, no default key fallback",
+    );
+    global.user = String::new();
+    global.personal.clear();
+    let rendered = config::render(&[], &[], &global, "~/x", "t");
+    let selected = [config::SelectedServer {
+        server: plain,
+        forward_ports: Vec::new(),
+    }];
+    let with_server = config::render(&[], &selected, &global, "~/x", "t");
+    c.expect(
+        !rendered.contains("User") && !with_server.contains("    User "),
+        "login: empty default user writes no User line",
+    );
+}
+
+fn yaml_cases(c: &mut Checks) {
+    let text = "- name: a b   # comment\n  port: \"2222\"\n  quoted: \"x # not a comment\"\n  single: 'a: b'\n  \
+                flag: yes\n  block: |\n    SELECT 1 -- kept\n    # kept too\n  list:\n    - one\n    - two";
+    let parsed = yaml::parse(text).ok();
+    let Some(item) = parsed.as_ref().and_then(|v| v.as_list()).and_then(|l| l.first()) else {
+        c.expect(false, "yaml: parse list");
+        return;
+    };
+    let s = |k: &str| item.get(k).and_then(yaml::Value::as_str).map(str::to_owned);
+    c.expect(
+        s("name").as_deref() == Some("a b"),
+        "yaml: comment after value stripped",
+    );
+    c.expect(
+        item.get("port").and_then(yaml::Value::as_int) == Some(2222),
+        "yaml: quoted number",
+    );
+    c.expect(
+        s("quoted").as_deref() == Some("x # not a comment"),
+        "yaml: # inside quotes kept",
+    );
+    c.expect(s("single").as_deref() == Some("a: b"), "yaml: single quoted value");
+    c.expect(
+        item.get("flag").and_then(yaml::Value::as_bool) == Some(true),
+        "yaml: yes is true",
+    );
+    let block = s("block").unwrap_or_default();
+    c.expect(
+        block.contains("# kept too") && block.contains("-- kept"),
+        "yaml: literal block verbatim",
+    );
+    let list: Vec<&str> = item
+        .get("list")
+        .and_then(yaml::Value::as_list)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    c.expect(list == ["one", "two"], "yaml: nested list");
+}
+
+fn servers_file(c: &mut Checks) {
+    let rejected = |t: &str| connections::servers_of(t).is_err();
+    c.expect(
+        rejected("- name: a;rm\n  host: h\n"),
+        "servers: shell character in name rejected",
+    );
+    c.expect(
+        rejected("- name: -oProxyCommand=x\n  host: h\n"),
+        "servers: name starting with - rejected",
+    );
+    c.expect(
+        rejected("- name: a\n  host: |\n    h\n    ProxyCommand x\n"),
+        "servers: line break in host rejected",
+    );
+    c.expect(
+        rejected("- name: a\n  host: -oProxyCommand=x\n"),
+        "servers: host starting with - rejected",
+    );
+    c.expect(
+        rejected("- name: a\n  host: h\n  via: \"j p\"\n"),
+        "servers: space in via rejected",
+    );
+
+    let tricky = "format: molecp-connections\nversion: 1\nconnections:\n  - name: a\n    host: h\n    user: \"x: y #z\"\n    \
+                  modules:\n      - type: mount\n        path: \"yes\"\n        mount: m\n";
+    let survived = connections::load(tricky)
+        .ok()
+        .and_then(|f| connections::load(&connections::render(&f)).ok())
+        .and_then(|again| again.servers().into_iter().next())
+        .is_some_and(|a| a.user.as_deref() == Some("x: y #z") && a.sftp.is_some_and(|s| s.path == "yes"));
+    c.expect(survived, "servers: quoted values survive the writer");
+    connections_file(c);
+    sharing_rules(c);
+    tunnel_keys(c);
+}
+
+/// Module tunnels (ADR 0033): `<server>+<module>` splits unambiguously – `+` is never part of a name.
+fn tunnel_keys(c: &mut Checks) {
+    use crate::models::{is_valid_alias, server_of, split_tunnel_key};
+    c.expect(
+        split_tunnel_key("bi-server1+admin") == Some(("bi-server1", "admin"))
+            && server_of("bi-server1+admin") == "bi-server1"
+            && server_of("bi-server1") == "bi-server1"
+            && !is_valid_alias("a+b"),
+        "connections: tunnel key <server>+<module>",
+    );
+}
+
+/// Sharing (ADR 0033): what exports contain, what an import keeps.
+fn sharing_rules(c: &mut Checks) {
+    use crate::connections::FileScope;
+    use crate::sharing::{Decision, export, merge};
+    let store = connections::load(
+        "format: molecp-connections\nversion: 1\nconnections:\n\
+         - id: J\n  name: j\n  host: j\n  jump-host: yes\n\
+         - id: A\n  name: a\n  host: a\n  via: j\n  modules:\n    - type: terminal\n\
+         \x20   - type: forward\n      name: web\n      scope: personal\n      target: x:1\n\
+         - id: P\n  name: p\n  scope: personal\n  host: p\n",
+    );
+    let Ok(store) = store else {
+        c.expect(false, "sharing: fixture loads");
+        return;
+    };
+    let only_a: std::collections::HashSet<String> = ["A".to_owned()].into();
+    let team = export(&store.connections, &only_a, FileScope::Team, None);
+    c.expect(
+        team.connections.len() == 2
+            && team
+                .connections
+                .iter()
+                .all(|x| x.modules.iter().all(|m| m.kind.name() != Some("web"))),
+        "sharing: team export leaves personal modules out and takes the jump host along",
+    );
+    let all: std::collections::HashSet<String> = ["J", "A", "P"].map(str::to_owned).into();
+    let personal = export(&store.connections, &all, FileScope::Personal, None);
+    c.expect(
+        personal.connections.iter().any(|x| x.id == "A" && x.modules.len() == 1)
+            && personal.connections.iter().any(|x| x.id == "P"),
+        "sharing: personal export carries personal modules with their connection",
+    );
+    let merged = merge(&store, &team, &[Decision::Import, Decision::Import]);
+    c.expect(
+        merged
+            .connections
+            .iter()
+            .any(|x| x.id == "A" && x.modules.iter().any(|m| m.kind.name() == Some("web"))),
+        "sharing: a team import keeps local personal modules",
+    );
+}
+
+/// connections.yaml (ADR 0033): shared files come from chat – the same rules plus the module rules.
+fn connections_file(c: &mut Checks) {
+    let file = |body: &str| format!("format: molecp-connections\nversion: 1\nconnections:\n{body}");
+    let rejected = |body: &str| connections::load(&file(body)).is_err();
+    c.expect(
+        rejected("- name: a\n  host: \"-oProxyCommand=x\"\n"),
+        "connections: host starting with - rejected",
+    );
+    c.expect(
+        rejected("- name: a\n  host: |\n    h\n    ProxyCommand x\n"),
+        "connections: line breaks rejected",
+    );
+    c.expect(
+        rejected("- name: a\n  host: h\n  modules:\n    - type: forward\n      name: w\n      target: x:1\n      open: \"file:///etc/passwd\"\n"),
+        "connections: a forward opens http/https URLs only",
+    );
+    c.expect(
+        rejected(
+            "- name: a\n  host: h\n  modules:\n    - type: mcp\n      name: m\n      url: \"javascript:alert(1)\"\n",
+        ),
+        "connections: an MCP server needs an http/https URL",
+    );
+    c.expect(
+        rejected("- name: a\n  scope: personal\n  host: h\n  modules:\n    - type: terminal\n      scope: team\n"),
+        "connections: no team module in a personal connection",
+    );
+    c.expect(
+        rejected("- name: j\n  host: j\n- name: a\n  host: h\n  via: j\n"),
+        "connections: via must name a jump host",
+    );
+    c.expect(
+        connections::load("format: molecp-connections\nversion: 99\n").is_err(),
+        "connections: newer versions rejected",
+    );
+    // local folders (ADR 0037): only in a connection without SSH, absolute paths only; files modules are no AI
+    // file source unless the module says so
+    c.expect(
+        rejected("- name: a\n  host: h\n  modules:\n    - type: folder\n      name: f\n      path: /x\n")
+            && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: docs\n")
+            && !rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: ~/docs\n"),
+        "connections: folder modules only without SSH, with an absolute path",
+    );
+    let files = file("- id: A\n  name: a\n  host: h\n  modules:\n    - type: files\n");
+    c.expect(
+        connections::load(&files).is_ok_and(|f| {
+            f.connections[0].modules[0]
+                .kind
+                .file_ai()
+                .is_some_and(|ai| ai.access.is_none() && !ai.hidden)
+        }),
+        "connections: files modules are no AI file source by default, hidden files stay out",
+    );
+    let ok = file(
+        "- id: A\n  name: a\n  host: h\n  modules:\n    - type: database\n      name: pg\n      engine: postgresql\n      target: x:5432\n    - type: forward\n      name: pgweb\n      target: y:80\n",
+    );
+    let servers = connections::load(&ok).map(|f| f.servers()).unwrap_or_default();
+    c.expect(
+        servers.first().is_some_and(|s| {
+            s.forwards.len() == 2 && s.forwards[0].engine().is_some() && s.forwards[1].engine().is_none()
+        }),
+        "connections: the database type is explicit, never guessed from a name",
+    );
+}
+
+/// Several databases per server (ADR 0031): the first keeps the server id, further ones `<server>/<label>`.
+fn database_sources(c: &mut Checks) {
+    let yaml = concat!(
+        "- name: multi\n  host: h\n  modules:\n",
+        "    - type: forward\n      name: mcp\n      target: m:8080\n",
+        "    - type: database\n      name: mysql\n      engine: mysql\n      target: db:3306\n",
+        "    - type: database\n      name: postgres\n      engine: postgresql\n      target: pg:5432\n",
+        "    - type: database\n      name: mysql-socket\n      engine: mysql\n      target: /run/mysqld2/mysqld.sock\n",
+        "    - type: database\n      name: pg\n      engine: postgresql\n      target: pg2:5432\n",
+        "    - type: database\n      name: pg2\n      engine: postgresql\n      target: pg3:5432\n",
+    );
+    let Ok(servers) = connections::servers_of(yaml) else {
+        c.expect(false, "sources: parse servers");
+        return;
+    };
+    let sources = servers[0].database_sources();
+    let ids: Vec<&str> = sources.iter().map(|s| s.id.as_str()).collect();
+    c.expect(
+        ids == ["multi", "multi/postgres", "multi/mysql-socket", "multi/pg", "multi/pg2"],
+        "sources: first keeps the server id, then the module name",
+    );
+    c.expect(
+        sources
+            .first()
+            .is_some_and(|s| s.forward == 1 && s.engine == DatabaseEngine::Mysql && s.primary),
+        "sources: forwards without a database are skipped",
+    );
+    c.expect(
+        servers[0].database_source("multi/mysql").is_some_and(|s| s.primary),
+        "sources: <server>/<label> also names the first database",
+    );
+    c.expect(
+        servers[0].database_source("other/postgres").is_none() && servers[0].database_source("multi/x").is_none(),
+        "sources: unknown source ids are not found",
+    );
+    c.expect(
+        source_server_id("multi/postgres") == "multi" && source_server_id("multi") == "multi",
+        "sources: server of a source id",
+    );
+}
+
+/// Reset (ADR 0039): only what is clearly the app's – the remote tool caches stay at Clear Cache, a user's Include and
+/// a foreign file named like the SSH export are never touched.
+fn reset(c: &mut Checks) {
+    use crate::reset::{INCLUDE_COMMENT, INCLUDE_LINE, is_generated_config, is_rebuilt_catalog, remove_added_include};
+    c.expect(
+        is_rebuilt_catalog("db1.json") && is_rebuilt_catalog("filecat-x.json") && !is_rebuilt_catalog("mcp-1@a.json"),
+        "reset: Clear Cache keeps the remote MCP tool caches",
+    );
+    c.expect(
+        remove_added_include(&format!("{INCLUDE_COMMENT}\n{INCLUDE_LINE}\n\nHost *\n")).as_deref() == Some("Host *\n")
+            && remove_added_include(&format!("{INCLUDE_LINE}\nHost *\n")).is_none(),
+        "reset: only the Include the SSH export added is removed",
+    );
+    c.expect(
+        !is_generated_config("Host mine\n  HostName example.com\n"),
+        "reset: a foreign generated-servers.conf stays",
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn self_test_passes() {
+        let mut c = crate::check::Checks::default();
+        super::run(&mut c);
+        assert!(c.failures().is_empty(), "{:?}", c.failures());
+    }
+}

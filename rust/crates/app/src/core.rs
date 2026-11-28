@@ -1,0 +1,449 @@
+//! The app's central state: engine (tunnels, sessions, mounts, browsers), auth (askpass, secrets, lock), data
+//! (databases, catalog, MCP control socket) and the adapters that connect them. Commands reach everything through
+//! `State<'_, AppCore>`; nothing here knows about the web view except the event sink.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use molecp_auth::{AskpassServer, Auth};
+use molecp_core::models::ServerEntry;
+use molecp_data::access::{
+    Approver, RemoteFiles, SecretAccess, SummaryAnswer, TunnelInfo, TunnelStatus as DataTunnelStatus,
+};
+use molecp_data::browser::DataContext;
+use molecp_data::catalog_store::CatalogStore;
+use molecp_data::control::{ControlHandler, ControlServer};
+use molecp_data::updater::CatalogUpdater;
+use molecp_engine::Engine;
+use molecp_engine::events::{Event, EventSink};
+use molecp_engine::hooks::AuthHooks;
+use molecp_engine::servers::Catalog;
+use molecp_engine::settings::{self, Settings};
+use molecp_engine::tunnels::TunnelStatus;
+use molecp_ssh::secrets::{Secret, StoredSecret};
+use tauri::{AppHandle, Emitter as _};
+
+use crate::dialogs::Dialogs;
+
+/// Forwards engine events to every window (`engine` event, payload = `Event`).
+struct TauriSink(AppHandle);
+
+impl EventSink for TauriSink {
+    fn emit(&self, event: Event) {
+        let _ = self.0.emit("engine", event);
+    }
+}
+
+/// `AuthHooks` for the engine on top of `molecp-auth`.
+struct AuthBridge(Arc<Auth>);
+
+impl AuthHooks for AuthBridge {
+    fn child_env(&self) -> Vec<(String, String)> {
+        // `remove` (the value-mode variable) is never set in the app's own environment, so `set` is enough.
+        self.0
+            .child_env()
+            .set
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_string_lossy().into_owned()))
+            .collect()
+    }
+    fn mark_pins_verified(&self) {
+        self.0.mark_pins_verified();
+    }
+    fn note_output(&self, text: &str, root_pid: u32) {
+        self.0.note_output(text, i32::try_from(root_pid).ok());
+    }
+    fn login_was_cancelled(&self, root_pid: u32) -> bool {
+        i32::try_from(root_pid).is_ok_and(|pid| self.0.login_was_cancelled(pid))
+    }
+    fn secrets_unlocked(&self) -> bool {
+        self.0.is_unlocked()
+    }
+    fn lock_now(&self) {
+        self.0.lock_now();
+    }
+    fn touch_notices(&self) -> Vec<String> {
+        self.0.touch_notices().into_iter().map(|n| n.headline).collect()
+    }
+    fn set_testing_servers(&self, servers: Option<&[ServerEntry]>) {
+        self.0.set_testing_servers(servers);
+    }
+}
+
+/// `SecretAccess` for the data crate (database login passwords).
+struct SecretBridge(Arc<Auth>);
+
+impl SecretAccess for SecretBridge {
+    fn stored_secret(&self, account: &str, interactive: bool) -> StoredSecret {
+        self.0.stored_secret(account, interactive)
+    }
+    fn save(&self, account: &str, value: &Secret) {
+        // typed by the user just now: usable for this session even while the store is locked or not read yet – the
+        // catalog update on the next connect is non-interactive and found "locked" before (Linux test 2026-11-24)
+        self.0.remember(value.clone(), account, true);
+        self.0.save(value, account);
+    }
+    fn delete(&self, account: &str) {
+        self.0.forget(account);
+    }
+}
+
+/// `TunnelInfo` for the data crate on top of the engine; settings changes are saved to the settings file.
+pub struct EngineAccess {
+    engine: Arc<Engine>,
+    auth: Arc<Auth>,
+    settings_path: PathBuf,
+    /// Serializes read-modify-write of the settings (two commands at once must not lose a change).
+    writing: Mutex<()>,
+    /// Set by the reset "Clear Cache & Config" (ADR 0039): nothing is applied or saved any more – a late save (Data tab
+    /// flush at quit, a click) would write the settings file and `connections.conf` again after they were removed.
+    frozen: std::sync::atomic::AtomicBool,
+}
+
+impl EngineAccess {
+    /// Applies a settings change everywhere (engine, auth lock settings) and saves the file.
+    pub fn update(&self, change: &mut dyn FnMut(&mut Settings)) -> Settings {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.frozen.load(std::sync::atomic::Ordering::SeqCst) {
+            return self.engine.settings();
+        }
+        let mut settings = self.engine.settings();
+        change(&mut settings);
+        self.auth.set_settings(crate::auth_setup::auth_settings(&settings));
+        self.engine.set_settings(settings.clone());
+        if let Err(e) = settings.save(&self.settings_path) {
+            eprintln!("settings not saved: {e}");
+        }
+        settings
+    }
+}
+
+impl TunnelInfo for EngineAccess {
+    fn servers(&self) -> Arc<Catalog> {
+        Arc::new(self.engine.catalog())
+    }
+    fn settings(&self) -> Settings {
+        self.engine.settings()
+    }
+    fn update_settings(&self, change: &mut dyn FnMut(&mut Settings)) {
+        self.update(change);
+    }
+    fn tunnel_state(&self, id: &str) -> DataTunnelStatus {
+        match self.engine.tunnel_state(id) {
+            TunnelStatus::Idle => DataTunnelStatus::Disconnected,
+            TunnelStatus::Queued => DataTunnelStatus::Connecting("Waiting for another login".into()),
+            TunnelStatus::WaitingForKey => DataTunnelStatus::Connecting("Waiting for the security key".into()),
+            TunnelStatus::Connecting { phase } => DataTunnelStatus::Connecting(phase),
+            TunnelStatus::Connected => DataTunnelStatus::Connected,
+            TunnelStatus::Failed { message, .. } => DataTunnelStatus::Failed(message),
+        }
+    }
+    fn is_active(&self, id: &str) -> bool {
+        self.engine.is_active(id)
+    }
+    fn forward_port(&self, id: &str, index: usize) -> Option<u16> {
+        self.engine.forward_port(id, index)
+    }
+    fn connect(&self, id: &str) {
+        self.engine.connect(id);
+    }
+    fn connection_blocker(&self) -> Option<String> {
+        self.engine.connection_blocker()
+    }
+}
+
+/// MCP approval dialog (ADR 0015/0025).
+struct DialogApprover(Arc<Dialogs>);
+
+impl Approver for DialogApprover {
+    fn ask_tunnel_approval(&self, server: &ServerEntry, client: Option<&str>, note: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "mcpApproval", "requester": client, "server": server.id, "group": server.group,
+            "notInConnect": note.is_some(), "note": note,
+        }))
+    }
+
+    fn ask_remote_write(&self, server: &str, tool: &str, arguments: &str, client: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "mcpWrite", "requester": client, "server": server, "tool": tool, "arguments": arguments,
+        }))
+    }
+
+    fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
+        self.0
+            .ask_value(serde_json::json!({ "kind": "mcpLogin", "requester": client, "server": server }))
+    }
+
+    fn ask_file_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "fileAccess", "requester": client, "source": source, "note": note,
+        }))
+    }
+
+    fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
+        let answer = self.0.ask_choice(serde_json::json!({
+            "kind": "fileSummaries", "requester": client, "source": source, "first": first,
+        }));
+        match answer.as_deref() {
+            Some("always") => SummaryAnswer::Always,
+            Some("session" | "allow") => SummaryAnswer::Session,
+            Some("never") => SummaryAnswer::Never,
+            _ => SummaryAnswer::NotNow,
+        }
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.0.open_url(url)
+    }
+}
+
+/// Remote file sources (ADR 0037) on top of the engine's file sessions.
+struct EngineFiles(Arc<Engine>);
+
+impl RemoteFiles for EngineFiles {
+    fn open(&self, key: &str, server: &str, mount: bool, scp: bool) -> Result<String, String> {
+        self.0.files_open(&molecp_engine::files::FileTarget {
+            key: key.to_owned(),
+            server: server.to_owned(),
+            mount,
+            scp,
+        })
+    }
+    fn is_open(&self, key: &str) -> bool {
+        self.0.files_is_open(key)
+    }
+    fn close(&self, key: &str) {
+        self.0.files_close(key);
+    }
+    fn list(&self, key: &str, path: &str) -> Result<Vec<molecp_data::access::Listed>, String> {
+        self.0.files_list(key, path)
+    }
+    fn stat(&self, key: &str, path: &str) -> Result<molecp_data::access::Listed, String> {
+        self.0.files_stat(key, path)
+    }
+    fn read(&self, key: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
+        self.0.files_read(key, path, sink)
+    }
+}
+
+/// Everything the commands need.
+pub struct AppCore {
+    pub app: AppHandle,
+    pub engine: Arc<Engine>,
+    pub auth: Arc<Auth>,
+    pub dialogs: Arc<Dialogs>,
+    pub access: Arc<EngineAccess>,
+    pub data: Arc<DataContext>,
+    pub updater: Arc<CatalogUpdater>,
+    /// Remote MCP servers (ADR 0034) – shared with the control socket.
+    pub remote: Arc<molecp_data::remote::Remote>,
+    /// File sources for AI assistants (ADR 0037) – shared with the control socket.
+    pub files: Arc<molecp_data::files::FileAccess>,
+    /// MCP activity log (ADR 0040) – written by the control socket, read by the MCP tab.
+    pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
+    pub secrets: Arc<dyn SecretAccess>,
+    pub settings_path: PathBuf,
+    askpass: Mutex<Option<AskpassServer>>,
+    control: Mutex<Option<ControlServer>>,
+}
+
+impl std::fmt::Debug for AppCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppCore")
+            .field("settings_path", &self.settings_path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AppCore {
+    /// Builds and starts everything (called once in Tauri's `setup`).
+    pub fn start(app: &AppHandle) -> Self {
+        let settings_path = settings::settings_path();
+        let settings = Settings::load(&settings_path).unwrap_or_else(|e| {
+            eprintln!("{e} – using defaults");
+            Settings::default()
+        });
+        let catalog = Catalog::load(&crate::commands::servers::editor::store_path());
+
+        let dialogs = Arc::new(Dialogs::new(app.clone()));
+        let (auth, askpass) = crate::auth_setup::start(app, &dialogs, &settings);
+        auth.update_servers(&catalog.servers);
+
+        let engine = Engine::new(
+            molecp_engine::config::EngineConfig::default(),
+            settings.clone(),
+            catalog,
+            Arc::new(AuthBridge(auth.clone())),
+            Arc::new(TauriSink(app.clone())),
+        );
+        engine.set_overwrite_prompt(dialogs.clone());
+        let _ = engine.end_orphaned_tunnels();
+
+        let access = Arc::new(EngineAccess {
+            engine: engine.clone(),
+            auth: auth.clone(),
+            settings_path: settings_path.clone(),
+            writing: Mutex::new(()),
+            frozen: std::sync::atomic::AtomicBool::new(false),
+        });
+        let secrets: Arc<dyn SecretAccess> = Arc::new(SecretBridge(auth.clone()));
+        let updater = CatalogUpdater::new(CatalogStore::new(molecp_platform::paths::data_dir().join("catalog")));
+        let remote = Arc::new(molecp_data::remote::Remote::new(
+            molecp_platform::paths::data_dir().join("catalog"),
+            env!("CARGO_PKG_VERSION"),
+        ));
+        let data = Arc::new(DataContext {
+            app: access.clone(),
+            secrets: secrets.clone(),
+            updater: updater.clone(),
+            remote: remote.clone(),
+        });
+
+        // Every tunnel connect refreshes the table list (Data tab, MCP) – never with a prompt.
+        let (on_access, on_secrets, on_updater) = (access.clone(), secrets.clone(), updater.clone());
+        // `id` is a module tunnel `<server>+<module>` (ADR 0033): refresh the server's databases (only the connected
+        // one passes the tunnel check)
+        engine.on_tunnel_connected(Arc::new(move |id: &str| {
+            let server = molecp_core::models::server_of(id);
+            on_updater.update_server(on_access.as_ref(), on_secrets.as_ref(), server, true, false);
+        }));
+        engine.start_watchers();
+        // builds before 2026-11-29 kept their files in ~/.ssh/molecp (ADR 0041) – off the main thread (ssh -O exit)
+        let former = engine.clone();
+        std::thread::spawn(move || former.clean_former_dir(&molecp_platform::paths::former_app_ssh_dir()));
+
+        let files = Arc::new(molecp_data::files::FileAccess::new(
+            access.clone(),
+            Arc::new(EngineFiles(engine.clone())),
+            molecp_platform::paths::data_dir().join("catalog"),
+        ));
+        let file_events = app.clone();
+        files.set_on_change(Box::new(move || {
+            let _ = file_events.emit("files-changed", serde_json::json!({}));
+        }));
+
+        let mcp_log = Arc::new(molecp_data::mcp_log::McpLog::new(
+            molecp_engine::config::EnginePaths::default().log_dir(),
+        ));
+        mcp_log.rotate(settings.mcp_log_days);
+        relay_mcp_log(app, &mcp_log);
+
+        let control = if settings.mcp_enabled {
+            let handler = Arc::new(ControlHandler::new(
+                access.clone(),
+                secrets.clone(),
+                Arc::new(DialogApprover(dialogs.clone())),
+                updater.clone(),
+                remote.clone(),
+            ));
+            handler.set_files(files.clone());
+            handler.set_log(mcp_log.clone());
+            match ControlServer::start(&molecp_data::control::default_socket_path(), handler) {
+                Ok(server) => Some(server),
+                Err(e) => {
+                    eprintln!("MCP control socket not started: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        Self {
+            app: app.clone(),
+            engine,
+            auth,
+            dialogs,
+            access,
+            data,
+            updater,
+            remote,
+            files,
+            mcp_log,
+            secrets,
+            settings_path,
+            askpass: Mutex::new(askpass),
+            control: Mutex::new(control),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.engine.settings()
+    }
+
+    pub fn catalog(&self) -> Catalog {
+        self.engine.catalog()
+    }
+
+    /// Changes + saves the settings (applied immediately everywhere).
+    pub fn update_settings(&self, mut change: impl FnMut(&mut Settings)) -> Settings {
+        self.access.update(&mut change)
+    }
+
+    /// Reloads connections.yaml (after a save or import).
+    pub fn reload_servers(&self) {
+        let catalog = Catalog::load(&crate::commands::servers::editor::store_path());
+        self.auth.update_servers(&catalog.servers);
+        self.engine.set_catalog(catalog);
+        // set_catalog dropped selections of removed servers – save that right away
+        self.update_settings(|_| {});
+    }
+
+    /// Reset (ADR 0039) "Clear Cache & Config" began: settings are no longer saved.
+    pub fn freeze_settings(&self) {
+        let _writing = self.access.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.access.frozen.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn settings_frozen(&self) -> bool {
+        self.access.frozen.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Reset "Clear Cache & Config": end every connection and session (masters and mounts too, unlike a normal quit),
+    /// stop the sockets – nothing may write into the app's folders while they are removed.
+    pub fn shutdown_for_reset(&self) {
+        self.freeze_settings();
+        self.files.end_all();
+        self.engine.shutdown_for_reset();
+        if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            drop(server);
+        }
+        if let Some(server) = self.askpass.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            drop(server);
+        }
+    }
+
+    /// Normal quit: tunnels end with the app, sockets are released (masters/mounts stay – ADR 0009/0020).
+    pub fn shutdown(&self) {
+        self.files.end_all();
+        self.engine.terminate_all();
+        if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            drop(server);
+        }
+        if let Some(server) = self.askpass.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            drop(server);
+        }
+    }
+}
+
+/// Live view of the MCP activity log: the log's change hook only signals; a worker coalesces bursts (≤ 10 events per
+/// second, rule in `25-rust.md`) and sends the changed entries as `mcp-log` (`{"entries":[…]}`).
+fn relay_mcp_log(app: &AppHandle, log: &Arc<molecp_data::mcp_log::McpLog>) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    log.set_on_change(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let weak = Arc::downgrade(log);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            while rx.try_recv().is_ok() {}
+            let Some(log) = weak.upgrade() else { return };
+            let entries = log.take_changes();
+            if !entries.is_empty() {
+                let _ = app.emit("mcp-log", serde_json::json!({ "entries": entries }));
+            }
+        }
+    });
+}

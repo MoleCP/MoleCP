@@ -1,0 +1,1296 @@
+//! Commands: Connect tab, panel, tray actions, tunnels, terminals, mounts, uploads, file browser, logs, favorites, windows.
+//!
+//! Every command validates its input again (server ids must exist, names pass `SFTPPath.isSafeName`, ports
+//! 1–65535) and returns user-facing errors (cause + next step). Engine work runs in `spawn_blocking` (async
+//! commands) – never on the main thread, and dialogs (delete confirmation, native panels) never block it either.
+//! Nothing here returns a secret.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+use molecp_catalog::favorites as fav;
+use molecp_core::models::ServerEntry;
+use molecp_engine::events::Event;
+use molecp_engine::mounts::MountStatus;
+use molecp_engine::servers::View;
+use molecp_engine::settings::FavoriteGroup;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter as _, Listener as _, Manager as _};
+use tauri_plugin_clipboard_manager::ClipboardExt as _;
+use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_opener::OpenerExt as _;
+
+use super::Handler;
+use crate::core::AppCore;
+
+pub mod browser;
+pub mod diagnostics;
+pub mod known_hosts;
+pub mod overview;
+pub mod personal;
+pub mod windows;
+
+use browser::BrowserRef;
+
+type CmdResult<T> = Result<T, String>;
+
+/// Command names handled by this module (must match `tauri::generate_handler!` below).
+pub const COMMANDS: &[&str] = &[
+    // app / windows
+    "open_settings",
+    "open_browser",
+    "quit_app",
+    "panel_set_height",
+    "copy_text",
+    "forward_open",
+    "diagnostics_copy",
+    "open_project_page",
+    // overview
+    "overview",
+    "tunnel_connect",
+    "tunnel_disconnect",
+    "tunnels_connect",
+    "tunnels_disconnect_all",
+    "group_connect",
+    "group_disconnect",
+    "terminal_open",
+    "terminal_close",
+    "terminals_close_all",
+    "mount",
+    "unmount",
+    "unmount_all",
+    "mount_open_folder",
+    "upload_choose",
+    "upload_paths",
+    "activate_first_search_result",
+    "set_port",
+    "reset_port",
+    "set_sftp_user",
+    "set_identity",
+    "set_mount_text",
+    "reset_sftp",
+    "set_connect",
+    "log_read",
+    "lock_now",
+    "known_hosts_remove",
+    // favorites
+    "favorite_create",
+    "favorite_rename",
+    "favorite_delete",
+    "favorite_toggle",
+    // file browser
+    "browser_state",
+    "browser_connect",
+    "browser_disconnect",
+    "browser_navigate",
+    "browser_up",
+    "browser_back",
+    "browser_refresh",
+    "browser_open",
+    "browser_upload_choose",
+    "browser_upload_paths",
+    "browser_download",
+    "browser_rename",
+    "browser_mkdir",
+    "browser_delete",
+    "browser_copy_to",
+    "browser_cancel",
+    "browser_dismiss_message",
+    "browser_reveal",
+    "browser_drag_begin",
+    "browser_drag_end",
+    "browser_drag_drop",
+    "browser_set_selection",
+];
+
+pub fn handler() -> Handler {
+    Box::new(tauri::generate_handler![
+        open_settings,
+        open_browser,
+        quit_app,
+        panel_set_height,
+        copy_text,
+        forward_open,
+        diagnostics_copy,
+        open_project_page,
+        overview,
+        tunnel_connect,
+        tunnel_disconnect,
+        tunnels_connect,
+        tunnels_disconnect_all,
+        group_connect,
+        group_disconnect,
+        terminal_open,
+        terminal_close,
+        terminals_close_all,
+        mount,
+        unmount,
+        unmount_all,
+        mount_open_folder,
+        upload_choose,
+        upload_paths,
+        activate_first_search_result,
+        set_port,
+        reset_port,
+        set_sftp_user,
+        set_identity,
+        set_mount_text,
+        reset_sftp,
+        set_connect,
+        log_read,
+        lock_now,
+        known_hosts_remove,
+        favorite_create,
+        favorite_rename,
+        favorite_delete,
+        favorite_toggle,
+        browser_state,
+        browser_connect,
+        browser_disconnect,
+        browser_navigate,
+        browser_up,
+        browser_back,
+        browser_refresh,
+        browser_open,
+        browser_upload_choose,
+        browser_upload_paths,
+        browser_download,
+        browser_rename,
+        browser_mkdir,
+        browser_delete,
+        browser_copy_to,
+        browser_cancel,
+        browser_dismiss_message,
+        browser_reveal,
+        browser_drag_begin,
+        browser_drag_end,
+        browser_drag_drop,
+        browser_set_selection,
+    ])
+}
+
+/// State of this module (managed by Tauri).
+#[derive(Debug, Default)]
+pub struct ConnectState {
+    /// Selected names per browser key (`browser_set_selection`) – counts for the copy targets / panel.
+    selections: Mutex<HashMap<String, Vec<String>>>,
+    /// Drag between file browsers (server to server).
+    drag: Mutex<DragState>,
+}
+
+/// Items dragged out of a file browser. Nothing is downloaded while dragging: a drop into another file browser
+/// copies them like "Copy to" (temp folder only during that copy); a drop anywhere else does nothing. Dragging to
+/// Finder / the file manager is not offered – files would land on the disk unnoticed (seen with the first Rust
+/// builds, which downloaded on drag start); "Download…" is the explicit way.
+#[derive(Debug, Clone)]
+struct InternalDrag {
+    source_key: String,
+    names: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct DragState {
+    /// Started (`browser_drag_begin`), not dropped yet.
+    pending: Option<InternalDrag>,
+    /// Dropped into this window (label) – recorded from the window event on the main thread, before the source's
+    /// `dragend` can clear `pending`, and taken by that window's `browser_drag_drop`.
+    dropped: Option<(String, InternalDrag)>,
+}
+
+/// A drop without file paths (an in-app drag, the web view itself gets no drop events from Tauri) landed in the
+/// window `label`. Called from `main.rs` for every window – a drop outside a file browser just ends the drag.
+pub fn note_internal_drop(app: &AppHandle, label: &str) {
+    let Some(state) = app.try_state::<ConnectState>() else {
+        return;
+    };
+    let mut drag = state.drag.lock().unwrap_or_else(PoisonError::into_inner);
+    drag.dropped = drag.pending.take().map(|d| (label.to_owned(), d));
+}
+
+/// Called once in `setup` after `AppCore` is managed.
+pub fn init(app: &AppHandle) {
+    app.manage(ConnectState::default());
+    // The engine reports browser changes as `status { server: "browser:<key>" }` / `status { server: "<id>-sftp" }`;
+    // a browser window listens for its server id (BrowserView.vue). Re-send those under the server id too. Each
+    // re-sent id is shorter (prefix/suffix removed), so this never loops; the engine throttles the originals.
+    let handle = app.clone();
+    app.listen("engine", move |event| {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) else {
+            return;
+        };
+        if value.get("kind").and_then(serde_json::Value::as_str) != Some("status") {
+            return;
+        }
+        let Some(server) = value.get("server").and_then(serde_json::Value::as_str) else {
+            return;
+        };
+        for id in browser_event_aliases(server) {
+            let _ = handle.emit("engine", Event::Status { server: id });
+        }
+    });
+}
+
+/// Server ids a browser status event must also be announced under (`browser:x-sftp` → `x-sftp`, `x`).
+fn browser_event_aliases(server: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let key = server.strip_prefix("browser:");
+    if let Some(key) = key {
+        out.push(key.to_owned());
+    }
+    if let Some(id) = key.unwrap_or(server).strip_suffix("-sftp")
+        && !id.is_empty()
+    {
+        out.push(id.to_owned());
+    }
+    out
+}
+
+/// Runs `f` with the app core on a blocking worker thread (engine calls may wait for locks, ssh or the network).
+async fn blocking<T, F>(app: AppHandle, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppCore) -> CmdResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app
+            .try_state::<AppCore>()
+            .ok_or_else(|| "The app is still starting – try again.".to_owned())?;
+        f(&core)
+    })
+    .await
+    .map_err(|e| format!("Internal error: {e}"))?
+}
+
+/// A server of the Connect tab (no jump host) by id.
+/// A connection by name – a module tunnel key `<server>+<module>` (ADR 0033) names its server; the module must exist.
+fn server(core: &AppCore, id: &str) -> CmdResult<ServerEntry> {
+    let entry = server_by_name(core, molecp_core::models::server_of(id))?;
+    if molecp_core::models::split_tunnel_key(id).is_some() && entry.forward_of_key(id).is_none() {
+        return Err(format!(
+            "Unknown module “{}” – reload the connections",
+            id.escape_debug()
+        ));
+    }
+    Ok(entry)
+}
+
+fn server_by_name(core: &AppCore, id: &str) -> CmdResult<ServerEntry> {
+    core.catalog()
+        .selectable()
+        .find(|s| s.id == id)
+        .cloned()
+        .ok_or_else(|| format!("Unknown server “{}” – reload the connections", id.escape_debug()))
+}
+
+fn servers(core: &AppCore, ids: &[String]) -> CmdResult<Vec<ServerEntry>> {
+    ids.iter().map(|id| server(core, id)).collect()
+}
+
+/// Connections cannot start while connections.yaml / user / ssh are broken – say why instead of doing nothing.
+fn check_blocker(core: &AppCore) -> CmdResult<()> {
+    match core.engine.connection_blocker() {
+        Some(b) => Err(format!("{b} – fix it in Settings first")),
+        None => Ok(()),
+    }
+}
+
+fn mount_status(core: &AppCore, id: &str) -> Option<MountStatus> {
+    core.engine
+        .snapshot()
+        .servers
+        .into_iter()
+        .find(|s| s.id == id)
+        .and_then(|s| s.mount)
+}
+
+fn state_changed(core: &AppCore) {
+    let _ = core.app.emit("engine", Event::StateChanged);
+}
+
+// MARK: Actions shared with the tray
+
+/// Tunnels + mounts of a favorites group (`Favorites.connect`): tunnels that are not running, SFTP endpoints that
+/// are not mounted (only when mounting is possible).
+pub fn connect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
+    check_blocker(core)?;
+    let settings = core.settings();
+    let group = settings
+        .favorite_groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .ok_or("This favorites group no longer exists")?;
+    let catalog = core.catalog();
+    let view = View::new(&catalog, &settings);
+    let snapshot = core.engine.snapshot();
+    // each entry is a whole connection, its tunnels / mount, or one module tunnel `<server>+<module>` (ADR 0033)
+    let members: Vec<(&ServerEntry, fav::Part, &str)> = group
+        .server_ids
+        .iter()
+        .filter_map(|e| {
+            let (id, part) = fav::member(e);
+            catalog.selectable().find(|s| s.id == id).map(|s| (s, part, e.as_str()))
+        })
+        .collect();
+    let tunnels: Vec<String> = members
+        .iter()
+        .filter(|(s, part, _)| part.includes_tunnel() && view.has_tunnel(s))
+        .map(|(s, _, entry)| fav::module_tunnel(entry).map_or_else(|| s.id.clone(), str::to_owned))
+        .filter(|id| !core.engine.is_active(id))
+        .collect();
+    core.engine.connect_all(&tunnels);
+    if snapshot.mount_blocker.is_none() {
+        for (s, _, _) in members
+            .iter()
+            .filter(|(s, part, entry)| part.includes_mount() && fav::module_tunnel(entry).is_none() && s.sftp.is_some())
+        {
+            let status = snapshot
+                .servers
+                .iter()
+                .find(|x| x.id == s.id)
+                .and_then(|x| x.mount.clone());
+            if matches!(status, None | Some(MountStatus::Unmounted | MountStatus::Failed { .. })) {
+                core.engine.mount(&s.id);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn disconnect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
+    let settings = core.settings();
+    let group = settings
+        .favorite_groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .ok_or("This favorites group no longer exists")?;
+    let snapshot = core.engine.snapshot();
+    for entry in &group.server_ids {
+        let (id, part) = fav::member(entry);
+        let Some(status) = snapshot.servers.iter().find(|s| s.id == id) else {
+            continue;
+        };
+        if let Some(key) = fav::module_tunnel(entry) {
+            if core.engine.is_active(key) {
+                core.engine.disconnect(key);
+            }
+            continue;
+        }
+        if part.includes_tunnel() && core.engine.is_active(&status.id) {
+            core.engine.disconnect(&status.id);
+        }
+        if part.includes_mount()
+            && matches!(
+                status.mount,
+                Some(MountStatus::Mounted | MountStatus::Mounting { .. } | MountStatus::WaitingForKey)
+            )
+        {
+            core.engine.unmount(&status.id);
+        }
+    }
+    Ok(())
+}
+
+/// One click on a server (panel search Return, tray group item): the tunnel if it has one, else the mount.
+pub fn toggle_server(core: &AppCore, id: &str) -> CmdResult<()> {
+    let entry = server(core, id)?;
+    let has_tunnel = {
+        let (catalog, settings) = (core.catalog(), core.settings());
+        View::new(&catalog, &settings).has_tunnel(&entry)
+    };
+    if has_tunnel {
+        if core.engine.is_active(id) {
+            core.engine.disconnect(id);
+        } else {
+            check_blocker(core)?;
+            core.engine.connect(id);
+        }
+    } else if entry.sftp.is_some() {
+        match mount_status(core, id) {
+            Some(MountStatus::Mounted) => core.engine.unmount(id),
+            None | Some(MountStatus::Unmounted | MountStatus::Failed { .. }) => {
+                check_blocker(core)?;
+                core.engine.mount(id);
+            }
+            Some(_) => {} // busy – the row shows it
+        }
+    }
+    Ok(())
+}
+
+/// Quit from the panel / tray: tunnels end with the app, masters and mounts stay (ADR 0009/0020).
+pub fn quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(core) = app.try_state::<AppCore>() {
+            core.shutdown();
+        }
+        app.exit(0);
+    });
+}
+
+// MARK: App / windows
+
+#[tauri::command]
+async fn open_settings(app: AppHandle, tab: Option<String>) -> CmdResult<()> {
+    windows::open_settings(&app, tab.as_deref())
+}
+
+/// Settings → General → "GitHub": the project page in the system browser. The address is fixed here – the web view
+/// never hands in a URL to open.
+#[tauri::command]
+async fn open_project_page(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        core.app
+            .opener()
+            .open_url(crate::commands::PROJECT_URL, None::<&str>)
+            .map_err(|e| format!("Could not open the browser: {e}"))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_browser(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    let handle = app.clone();
+    blocking(app, move |core| windows::open_browser(&handle, core, &server, sftp)).await
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    quit(&app);
+}
+
+#[tauri::command]
+fn panel_set_height(app: AppHandle, height: f64) -> CmdResult<()> {
+    windows::panel_set_height(&app, height)
+}
+
+#[tauri::command]
+fn copy_text(app: AppHandle, text: String) -> CmdResult<()> {
+    if text.len() > 16 * 1024 * 1024 {
+        return Err("Too much text for the clipboard".to_owned());
+    }
+    app.clipboard()
+        .write_text(text)
+        .map_err(|e| format!("Could not copy to the clipboard: {e}"))
+}
+
+#[tauri::command]
+async fn diagnostics_copy(app: AppHandle) -> CmdResult<String> {
+    blocking(app, |core| {
+        let text = diagnostics::collect(core);
+        core.app
+            .clipboard()
+            .write_text(text)
+            .map_err(|e| format!("Could not copy to the clipboard: {e}"))?;
+        Ok("Copied – paste it into your support request".to_owned())
+    })
+    .await
+}
+
+// MARK: Overview, tunnels, terminals, mounts
+
+#[tauri::command]
+async fn overview(app: AppHandle) -> CmdResult<overview::Overview> {
+    blocking(app, |core| Ok(overview::collect(core))).await
+}
+
+#[tauri::command]
+async fn tunnel_connect(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        check_blocker(core)?;
+        core.engine.connect(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn tunnel_disconnect(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        core.engine.disconnect(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn tunnels_connect(app: AppHandle, servers: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::servers(core, &servers)?;
+        check_blocker(core)?;
+        core.engine.connect_all(&servers);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn tunnels_disconnect_all(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        core.engine.disconnect_all();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn group_connect(app: AppHandle, group: String) -> CmdResult<()> {
+    blocking(app, move |core| connect_group(core, &group)).await
+}
+
+#[tauri::command]
+async fn group_disconnect(app: AppHandle, group: String) -> CmdResult<()> {
+    blocking(app, move |core| disconnect_group(core, &group)).await
+}
+
+#[tauri::command]
+async fn terminal_open(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        check_blocker(core)?;
+        core.engine.open_terminal(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn terminal_close(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        core.engine.close_terminal(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn terminals_close_all(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        for s in core.engine.snapshot().servers.iter().filter(|s| s.terminal_ready) {
+            core.engine.close_terminal(&s.id);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn mount(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        if entry.sftp.is_none() {
+            return Err(format!("{server} has no SFTP endpoint"));
+        }
+        check_blocker(core)?;
+        core.engine.mount(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn unmount(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        core.engine.unmount(&server);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn unmount_all(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        for s in core.engine.snapshot().servers {
+            if s.mount.is_some_and(|m| m != MountStatus::Unmounted) {
+                core.engine.unmount(&s.id);
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn mount_open_folder(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        core.engine.open_in_finder(&server);
+        Ok(())
+    })
+    .await
+}
+
+/// Native open panel (in Rust – the web view never sees the file system), then upload to the mount path.
+#[tauri::command]
+async fn upload_choose(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        let path = entry
+            .sftp
+            .as_ref()
+            .map(|s| s.path.clone())
+            .ok_or(format!("{server} has no SFTP endpoint"))?;
+        check_blocker(core)?;
+        let Some(files) = core
+            .app
+            .dialog()
+            .file()
+            .set_title(format!("Upload to {path} on {server}"))
+            .blocking_pick_files()
+        else {
+            return Ok(()); // cancelled
+        };
+        let paths: Vec<PathBuf> = files.into_iter().filter_map(|f| f.into_path().ok()).collect();
+        core.engine.upload(&server, paths);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn upload_paths(app: AppHandle, server: String, paths: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        if entry.sftp.is_none() {
+            return Err(format!("{server} has no SFTP endpoint"));
+        }
+        let paths = browser::check_local_paths(&paths)?;
+        check_blocker(core)?;
+        core.engine.upload(&server, paths);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn activate_first_search_result(app: AppHandle, query: String) -> CmdResult<()> {
+    if query.len() > 200 {
+        return Err("Search text too long".to_owned());
+    }
+    blocking(app, move |core| {
+        let first = core.catalog().search(&query).first().map(|s| s.id.clone());
+        match first {
+            Some(id) => toggle_server(core, &id),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
+// MARK: Personal values (ADR 0021)
+
+/// "Open" of a forward module (ADR 0033): the URL comes from the loaded connections (checked there: http/https only),
+/// never from the web view – a page can't make the app open anything else.
+#[tauri::command]
+async fn forward_open(app: AppHandle, server: String, index: usize) -> CmdResult<()> {
+    blocking(app, move |core| {
+        use tauri_plugin_opener::OpenerExt as _;
+        let entry = self::server(core, &server)?;
+        let url = entry
+            .forwards
+            .get(index)
+            .and_then(|f| f.open.clone())
+            .ok_or_else(|| format!("{server}: this forward has no address to open"))?;
+        if !molecp_core::connections::is_web_url(&url) {
+            return Err(format!("{server}: only http:// or https:// addresses are opened"));
+        }
+        core.app
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Could not open the address: {e}"))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_port(app: AppHandle, server: String, index: usize, text: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        let change = personal::parse_port(&entry, index, &text)?;
+        let key = entry.forward_key(index);
+        core.update_settings(|s| personal::apply_port(s, &key, change));
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reset_port(app: AppHandle, server: String, index: usize) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        if index >= entry.forwards.len() {
+            return Err(format!("{server} has no forward {}", index + 1));
+        }
+        let key = entry.forward_key(index);
+        core.update_settings(|s| {
+            s.port_overrides.remove(&key);
+        });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_sftp_user(app: AppHandle, server: String, text: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        if entry.sftp.is_none() {
+            return Err(format!("{server} has no SFTP endpoint"));
+        }
+        let user = personal::parse_sftp_user(&text)?;
+        core.update_settings(|s| match &user {
+            Some(u) => {
+                s.sftp_user_overrides.insert(server.clone(), u.clone());
+            }
+            None => {
+                s.sftp_user_overrides.remove(&server);
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+/// Personal SSH identity of a server (ADR 0030); `None` = connection login / default identity.
+#[tauri::command]
+async fn set_identity(app: AppHandle, server: String, identity: Option<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        if let Some(id) = &identity
+            && !core.settings().ssh_identities.iter().any(|i| &i.id == id)
+        {
+            return Err("Unknown identity".to_owned());
+        }
+        core.update_settings(|s| match &identity {
+            Some(id) => {
+                s.identity_assignments.insert(server.clone(), id.clone());
+            }
+            None => {
+                s.identity_assignments.remove(&server);
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_mount_text(app: AppHandle, server: String, text: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = self::server(core, &server)?;
+        if entry.sftp.is_none() {
+            return Err(format!("{server} has no SFTP endpoint"));
+        }
+        let mount = personal::parse_mount_text(&text)?;
+        core.update_settings(|s| match &mount {
+            Some(m) => {
+                s.mount_overrides.insert(server.clone(), m.clone());
+            }
+            None => {
+                s.mount_overrides.remove(&server);
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reset_sftp(app: AppHandle, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        core.update_settings(|s| {
+            s.sftp_user_overrides.remove(&server);
+            s.mount_overrides.remove(&server);
+        });
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_connect(app: AppHandle, servers: Vec<String>, on: bool) -> CmdResult<()> {
+    blocking(app, move |core| {
+        self::servers(core, &servers)?;
+        core.update_settings(|s| {
+            for id in &servers {
+                if on {
+                    s.connect_servers.insert(id.clone());
+                } else {
+                    s.connect_servers.remove(id);
+                }
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+/// `LogChannel` of the UI.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LogChannel {
+    Tunnel,
+    Mount,
+    Session,
+    Browse,
+}
+
+#[derive(Debug, Serialize)]
+struct LogText {
+    title: String,
+    text: String,
+}
+
+#[tauri::command]
+async fn log_read(app: AppHandle, server: String, channel: LogChannel) -> CmdResult<LogText> {
+    blocking(app, move |core| {
+        self::server(core, &server)?;
+        let (title, text) = match channel {
+            LogChannel::Tunnel => ("SSH log", core.engine.log_text(&server, false)),
+            LogChannel::Session => ("Terminal log", core.engine.log_text(&server, false)),
+            LogChannel::Mount => ("SFTP log", core.engine.log_text(&server, true)),
+            LogChannel::Browse => (
+                "File browser log",
+                core.engine
+                    .browse_log_text(&server)
+                    .unwrap_or_else(|| "No log yet.".into()),
+            ),
+        };
+        Ok(LogText {
+            title: format!("{title} – {server}"),
+            text,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+fn lock_now(core: tauri::State<'_, AppCore>) {
+    core.auth.lock_now();
+    state_changed(&core);
+}
+
+/// "Remove from `known_hosts`" (ADR 0023): only the `known_hosts` name of a pinned endpoint of that server.
+#[tauri::command]
+async fn known_hosts_remove(app: AppHandle, server: String, sftp: bool, name: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        // jump hosts too: their conflicts are shown in the rows of the servers behind them
+        let entry = core
+            .catalog()
+            .servers
+            .iter()
+            .find(|s| s.id == server)
+            .cloned()
+            .ok_or_else(|| format!("Unknown server “{}”", server.escape_debug()))?;
+        let expected = known_hosts::endpoint_name(&entry, sftp).ok_or("This endpoint has no own host name")?;
+        if !expected.eq_ignore_ascii_case(&name) {
+            return Err(format!("{} is not a host of {server}", name.escape_debug()));
+        }
+        known_hosts::remove(&known_hosts::user_files(), &expected)?;
+        state_changed(core);
+        Ok(())
+    })
+    .await
+}
+
+// MARK: Favorites
+
+#[tauri::command]
+async fn favorite_create(app: AppHandle, name: String, server: Option<String>) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| {
+        let name = personal::parse_group_name(&name)?;
+        // a member entry: `<id>`, `<id>:tunnel` or `<id>:mount` (ADR 0033)
+        if let Some(entry) = &server {
+            self::server(core, fav::member(entry).0)?;
+        }
+        let new_id = molecp_platform::ids::new_uuid();
+        let mode = fav::GroupNameMode::Create {
+            server_id: server,
+            new_id: new_id.clone(),
+        };
+        let settings = core.update_settings(|s| {
+            personal::edit_groups(s, |g| fav::confirm_group_name(g, mode.clone(), &name));
+        });
+        settings
+            .favorite_groups
+            .into_iter()
+            .find(|g| g.id == new_id)
+            .ok_or_else(|| "The group could not be created".to_owned())
+    })
+    .await
+}
+
+fn check_group(core: &AppCore, group: &str) -> CmdResult<()> {
+    if core.settings().favorite_groups.iter().any(|g| g.id == group) {
+        Ok(())
+    } else {
+        Err("This favorites group no longer exists".to_owned())
+    }
+}
+
+#[tauri::command]
+async fn favorite_rename(app: AppHandle, group: String, name: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let name = personal::parse_group_name(&name)?;
+        check_group(core, &group)?;
+        let mode = fav::GroupNameMode::Rename { group_id: group };
+        core.update_settings(|s| personal::edit_groups(s, |g| fav::confirm_group_name(g, mode.clone(), &name)));
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn favorite_delete(app: AppHandle, group: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        check_group(core, &group)?;
+        core.update_settings(|s| personal::edit_groups(s, |g| fav::delete_group(g, &group)));
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn favorite_toggle(app: AppHandle, group: String, server: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        check_group(core, &group)?;
+        // `server` is a member entry: `<id>`, `<id>:tunnel` or `<id>:mount`
+        self::server(core, fav::member(&server).0)?;
+        core.update_settings(|s| personal::edit_groups(s, |g| fav::toggle(g, &group, &server)));
+        Ok(())
+    })
+    .await
+}
+
+// MARK: File browser
+
+/// Runs `f` with the engine's browser key of `{server, sftp}`.
+async fn with_browser<T, F>(app: AppHandle, server: String, sftp: bool, f: F) -> CmdResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppCore, &str) -> CmdResult<T> + Send + 'static,
+{
+    blocking(app, move |core| {
+        let key = browser::key_for(&core.catalog(), &server, sftp)?;
+        f(core, &key)
+    })
+    .await
+}
+
+const BROWSER_CLOSED: &str = "This file browser is not open – open it again from the Connect tab";
+
+#[tauri::command]
+async fn browser_state(app: AppHandle, server: String, sftp: bool) -> CmdResult<browser::BrowserStateView> {
+    with_browser(app, server, sftp, browser_state_of).await
+}
+
+/// The browser window's state (also used by the smoke test).
+pub fn browser_state_of(core: &AppCore, key: &str) -> CmdResult<browser::BrowserStateView> {
+    let view = core.engine.browser_view(key).ok_or(BROWSER_CLOSED)?;
+    Ok(browser::state_view(&view, &core.engine.snapshot()))
+}
+
+#[tauri::command]
+async fn browser_connect(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        check_blocker(core)?;
+        core.engine.browser_view(key).ok_or(BROWSER_CLOSED)?;
+        core.engine.browser_connect(key);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_disconnect(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_disconnect(key, "Disconnected");
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_navigate(app: AppHandle, server: String, sftp: bool, path: String) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        core.engine.browser_go_to(key, browser::check_remote_path(&path)?);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_up(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_go_up(key);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_back(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_go_back(key);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_refresh(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_refresh(key);
+        Ok(())
+    })
+    .await
+}
+
+/// Double-click: a folder opens, a file is downloaded to the Downloads folder (engine behavior).
+#[tauri::command]
+async fn browser_open(app: AppHandle, server: String, sftp: bool, name: String) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_name(&name)?;
+        core.engine.browser_open(key, &[name]);
+        Ok(())
+    })
+    .await
+}
+
+fn current_path(core: &AppCore, key: &str) -> CmdResult<String> {
+    Ok(core.engine.browser_view(key).ok_or(BROWSER_CLOSED)?.info.path)
+}
+
+#[tauri::command]
+async fn browser_upload_choose(app: AppHandle, server: String, sftp: bool, directory: Option<String>) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        let dir = browser::upload_dir(&current_path(core, key)?, directory.as_deref())?;
+        let Some(files) = core.app.dialog().file().set_title("Upload").blocking_pick_files() else {
+            return Ok(()); // cancelled
+        };
+        let paths: Vec<PathBuf> = files.into_iter().filter_map(|f| f.into_path().ok()).collect();
+        core.engine.browser_upload(key, paths, dir);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_upload_paths(
+    app: AppHandle,
+    server: String,
+    sftp: bool,
+    paths: Vec<String>,
+    directory: Option<String>,
+) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        let paths = browser::check_local_paths(&paths)?;
+        let dir = browser::upload_dir(&current_path(core, key)?, directory.as_deref())?;
+        core.engine.browser_upload(key, paths, dir);
+        Ok(())
+    })
+    .await
+}
+
+/// Downloads to the Downloads folder; "already exists" asks with the overwrite dialog (engine → dialogs).
+#[tauri::command]
+async fn browser_download(app: AppHandle, server: String, sftp: bool, names: Vec<String>) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_names(&names)?;
+        let downloads = core.engine.config().paths.downloads.clone();
+        core.engine.browser_download(key, &names, downloads);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_rename(app: AppHandle, server: String, sftp: bool, from: String, to: String) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_name(&from)?;
+        browser::check_name(to.trim())?;
+        core.engine.browser_rename(key, &from, &to)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_mkdir(app: AppHandle, server: String, sftp: bool, name: String) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_name(name.trim())?;
+        core.engine.browser_mkdir(key, &name)
+    })
+    .await
+}
+
+/// Plans the delete (lists folder contents, links not followed), asks with the counts, then deletes exactly that
+/// plan – the UI never sends paths to delete.
+#[tauri::command]
+async fn browser_delete(app: AppHandle, server: String, sftp: bool, names: Vec<String>) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_names(&names)?;
+        let plan = core.engine.browser_plan_delete(key, &names)?;
+        let confirmed = core
+            .dialogs
+            .ask_value(serde_json::json!({ "kind": "confirm", "message": format!("{}\n\n{}", plan.title, plan.text) }));
+        if confirmed {
+            core.engine.browser_confirm_delete(key);
+        } else {
+            core.engine.browser_cancel_delete(key);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_copy_to(
+    app: AppHandle,
+    server: String,
+    sftp: bool,
+    names: Vec<String>,
+    target: BrowserRef,
+) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, source| {
+        browser::check_names(&names)?;
+        let target_key = browser::key_for(&core.catalog(), &target.server, target.sftp)?;
+        if target_key == source {
+            return Err("Source and target are the same file browser".to_owned());
+        }
+        core.engine.browser_view(&target_key).ok_or(BROWSER_CLOSED)?;
+        core.engine.browser_copy(&target_key, source, &names, None);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_cancel(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_cancel(key);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_dismiss_message(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        core.engine.browser_dismiss_message(key);
+        Ok(())
+    })
+    .await
+}
+
+/// Shows the last download in the file manager (the path comes from the engine, never from the web view).
+#[tauri::command]
+async fn browser_reveal(app: AppHandle, server: String, sftp: bool) -> CmdResult<()> {
+    with_browser(app, server, sftp, |core, key| {
+        let path = core
+            .engine
+            .browser_view(key)
+            .and_then(|v| v.message)
+            .and_then(|m| m.reveal)
+            .ok_or("Nothing to show – download something first")?;
+        core.app
+            .opener()
+            .reveal_item_in_dir(&path)
+            .map_err(|e| format!("Could not show {path}: {e}"))
+    })
+    .await
+}
+
+/// A drag of `names` starts in this file browser – only remembered, nothing is downloaded (see `InternalDrag`).
+#[tauri::command]
+async fn browser_drag_begin(app: AppHandle, server: String, sftp: bool, names: Vec<String>) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        browser::check_names(&names)?;
+        let state = core.app.state::<ConnectState>();
+        let mut drag = state.drag.lock().unwrap_or_else(PoisonError::into_inner);
+        *drag = DragState {
+            pending: Some(InternalDrag {
+                source_key: key.to_owned(),
+                names,
+            }),
+            dropped: None,
+        };
+        Ok(())
+    })
+    .await
+}
+
+/// The drag ended (dropped or cancelled): a drag that was not dropped into a window is forgotten.
+#[tauri::command]
+fn browser_drag_end(state: tauri::State<'_, ConnectState>) {
+    state.drag.lock().unwrap_or_else(PoisonError::into_inner).pending = None;
+}
+
+/// The calling file browser got a drop without file paths: if it was the in-app drag recorded for this window,
+/// copy its items here (into `directory` = a folder row under the pointer, else the current folder).
+#[tauri::command]
+async fn browser_drag_drop(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    server: String,
+    sftp: bool,
+    directory: Option<String>,
+) -> CmdResult<()> {
+    let label = window.label().to_owned();
+    with_browser(app, server, sftp, move |core, key| {
+        let dropped = core
+            .app
+            .state::<ConnectState>()
+            .drag
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .dropped
+            .take();
+        let Some((window, drag)) = dropped else { return Ok(()) };
+        if window != label || label != browser::window_label(key) || drag.source_key == key {
+            return Ok(()); // another window, or dropped back into the source browser
+        }
+        core.engine.browser_view(&drag.source_key).ok_or(BROWSER_CLOSED)?;
+        let dir = browser::upload_dir(&current_path(core, key)?, directory.as_deref())?;
+        core.engine.browser_copy(key, &drag.source_key, &drag.names, dir);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn browser_set_selection(app: AppHandle, server: String, sftp: bool, names: Vec<String>) -> CmdResult<()> {
+    with_browser(app, server, sftp, move |core, key| {
+        if names.len() > 100_000 {
+            return Err("Selection too large".to_owned());
+        }
+        core.app
+            .state::<ConnectState>()
+            .selections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.to_owned(), names);
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_events_reach_the_window() {
+        assert_eq!(browser_event_aliases("browser:srv-x"), ["srv-x"]);
+        assert_eq!(browser_event_aliases("browser:srv-x-sftp"), ["srv-x-sftp", "srv-x"]);
+        assert_eq!(browser_event_aliases("srv-x-sftp"), ["srv-x"]);
+        assert!(browser_event_aliases("srv-x").is_empty());
+        assert!(browser_event_aliases("-sftp").is_empty());
+        assert_eq!(COMMANDS.len(), 61);
+    }
+}

@@ -1,0 +1,986 @@
+// Typed wrappers around the Tauri commands – the only way the UI talks to the engine (25-rust.md → Tauri rules:
+// the frontend never starts processes, reads files or sees secrets; it calls these commands and listens to events).
+//
+// ─── COMMAND CONTRACT ────────────────────────────────────────────────────────────────────────────────────────────
+// Command names are snake_case, argument and result fields camelCase (serde rename_all = "camelCase").
+// `server` = server id (first alias). `sftp` selects the SFTP endpoint (`<id>-sftp`) instead of the server's own login.
+// Errors: commands reject with a string (user-facing: cause + next step). Saved secrets are NEVER returned.
+//
+// App / windows
+//   app_info                                         → AppInfo (version, os, build time, appearance)
+//   event "appearance" "system"|"light"|"dark"       → recolor the window (Settings → General → Appearance)
+//   open_main_window      { tab?: MainTab, section?: string }  → void   (hides the panel, shows + focuses main window)
+//   open_settings         { tab?: SettingsTab }      → void   (window "settings", loads #/settings/<tab>)
+//   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp])
+//   quit_app                                         → void
+//   panel_set_height      { height }                 → void   (panel window sizes to its content, ADR 0012)
+//   copy_text             { text }                   → void   (system clipboard)
+//   diagnostics_copy                                 → string (status text, e.g. "Copied – paste it into your support request")
+//
+// Overview (Connect tab, panel) – full state; refetch on `stateChanged` / `status` events
+//   overview                                         → Overview
+//   tunnel_connect        { server }                 → void
+//   tunnel_disconnect     { server }                 → void
+//   tunnels_connect       { servers: string[] }      → void   ("Connect all" of a group)
+//   tunnels_disconnect_all                           → void
+//   group_connect         { group }                  → void   (tunnels + mounts of a favorites group)
+//   group_disconnect      { group }                  → void
+//   terminal_open         { server }                 → void   (log in via the app, then open the terminal app)
+//   terminal_close        { server }                 → void   (close the terminal connection, keep mounts)
+//   terminals_close_all                              → void
+//   mount                 { server }                 → void
+//   unmount               { server }                 → void   (also cancels a mount waiting for the key)
+//   unmount_all                                      → void
+//   mount_open_folder     { server }                 → void   (Finder / file manager)
+//   upload_choose         { server }                 → void   (native open panel in Rust, then upload to sftp.path)
+//   upload_paths          { server, paths: string[] } → void  (paths from the OS drag & drop event)
+//   activate_first_search_result { query }           → void   (panel: Return switches the first match)
+//   set_port              { server, index, text }    → void   (personal local port; "" = forward off)
+//   reset_port            { server, index }          → void
+//   set_sftp_user         { server, text }           → void   ("" = default)
+//   set_identity          { server, identity }       → void   (null = connection login / default identity)
+//   set_mount_text        { server, text }           → void   ("" = default)
+//   reset_sftp            { server }                 → void
+//   set_connect           { servers: string[], on }  → void   (Connect selection, ADR 0021)
+//   log_read              { server, channel: LogChannel } → LogText
+//   lock_now                                         → void   (forget in-memory secrets)
+//   known_hosts_remove    { server, sftp, name }     → void   (ssh-keygen -R, ADR 0023)
+//
+// Favorites
+//   favorite_create       { name, server? }          → FavoriteGroup
+//   favorite_rename       { group, name }            → void
+//   favorite_delete       { group }                  → void
+//   favorite_toggle       { group, server }          → void
+//
+// Connections tab (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
+//   connections_drafts                                       → DraftsPayload
+//   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
+//   connections_save      { drafts: ConnectionDraft[] }      → DraftsPayload  (writes connections.yaml, applies renames)
+//   connections_import_pick                                  → ImportPick  (native open panel; either format, checked)
+//   connections_import_review { drafts, scope, blocks }      → ReviewEntry[]  (what importing the blocks would do)
+//   connections_import_apply  { drafts, scope, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
+//   connections_export    { ids, scope, suffix }             → string | null  (saved connections; native save panel)
+//   choose_key_file                                  → string | null  (native panel in ~/.ssh, "~/…" path)
+//   login_test_start      { draft: ConnectionDraft, drafts: ConnectionDraft[] } → void   (progress: Status{server:"login-test:<draftId>"})
+//   login_test_result     { draftId }                → LoginTestResult
+//
+// Database logins (personal, password only in the secret store)
+//   database_login_save   { login: DatabaseLoginInput, password: string | null, assignTo?: string } → DatabaseLogin
+//                         (password null = unchanged; sent to Rust once, never returned)
+//   database_login_delete { id }                     → void
+//   database_login_assign { server, login: string | null } → void   (null = SSH user)
+//
+// File sources for AI assistants (ADR 0037, MCP tab → File Sources) – metadata only, file content never reaches the UI
+//   file_sources                                     → FileSourcesView
+//   file_source_access    { id }                     → string   (login + metadata refresh when older than the limit)
+//   file_source_end_access { id }                    → FileSourcesView
+//   file_source_refresh   { id, checksums }          → string   (forced; checksums = "Index with checksums")
+//   file_source_clear     { id }                     → FileSourcesView
+//   file_source_clear_summaries { id }               → FileSourcesView
+//   file_source_entries   { id, filter, summaries }  → FileEntryView[]  (≤ 500)
+//   choose_folder                                    → string | null  (native folder panel, "~/…" – folder module)
+//   General settings: settings_patch { fileCatalogMaxAgeHours, fileSummaries } (Settings → MCP); modules override them
+//   catalog_clear_all                                → void   (database catalogs, MCP table lists, file catalogs)
+//   event "files-changed" {}                         → reload (access, walk, summaries changed)
+//
+// MCP activity log (ADR 0040, MCP tab → Activity) – requests and outcome of AI assistant tool calls, never answers
+//   mcp_log_state                                    → McpLogState  (settings, live entries, day files)
+//   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
+//   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
+//   mcp_log_open_folder                              → void
+//   activity_window_open                             → void   (the activity in its own window, #/activity)
+//   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
+//   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
+//
+// Reset (ADR 0039, Settings → General → Reset)
+//   reset_preview         { level: "cache" | "all" } → ResetPreview  (what exists now, with sizes)
+//   reset_run             { level }                  → ResetResult   ("all": ends every connection first, freezes the
+//                                                      settings and quits the app ~1.5 s later when nothing failed)
+//   reset_quit                                       → void   (after an "all" reset that reported errors)
+//
+// SSH export (Servers → SSH Export)
+//   export_state          { filter? }                → ExportState
+//   set_export_selection  { servers: string[], on }  → void
+//   export_use_connect_servers                       → void
+//   export_save                                      → string  (message for the "Saved" alert)
+//
+// Settings (field names = engine settings.rs; UI-only state in `ui`)
+//   settings_get                                     → Settings
+//   settings_patch        { patch: Partial<Settings> } → Settings  (applied immediately; `ui` keys are merged)
+//   settings_status                                  → SettingsStatus  (derived: errors, tool paths found, MCP setup)
+//   settings_choose_path  { field: PathField }       → Settings  (native panel, sets the field)
+//   open_login_items                                 → void   (macOS System Settings → Login Items)
+//   catalog_update_all                               → void
+//   mcp_setup             { client: "claudeDesktop" | "cursor" } → void
+//   requirements                                     → Requirement[]
+//   requirement_action    { id }                     → void
+//   pin_retries                                      → PinRetries
+//   pin_retries_check                                → PinRetries  (fido2-token -I, only while no login runs)
+//
+// Secrets (Keychain / Secret Service) – names only, never values
+//   secrets_status                                   → SecretsStatus  (entries null until read in this app run)
+//   secrets_show_entries                             → SecretsStatus  (may trigger the keychain prompt)
+//   secret_remove         { account }                → SecretsStatus
+//   secrets_remove_all                               → SecretsStatus
+//
+// File browser (window #/browser/<id>[/sftp]) – every command takes { server, sftp }
+//   browser_state                                    → BrowserState
+//   browser_connect / browser_disconnect             → void
+//   browser_navigate      { path }                   → void   (absolute, "~", or relative to the current folder)
+//   browser_up / browser_back / browser_refresh      → void
+//   browser_open          { name }                   → void   (folder: navigate; file: download to temp + open)
+//   browser_upload_choose { directory? }             → void   (native panel)
+//   browser_upload_paths  { paths, directory? }      → void   (OS drop; directory = folder row it was dropped on)
+//   browser_download      { names }                  → void   (native folder panel)
+//   browser_rename        { from, to }               → void   (Rust checks SFTPPath.isSafeName)
+//   browser_mkdir         { name }                   → void
+//   browser_delete        { names }                  → void   (the UI confirms first)
+//   browser_copy_to       { names, target: BrowserRef } → void (server to server via temp folder)
+//   browser_cancel                                   → void   (cancel queue)
+//   browser_dismiss_message                          → void
+//   browser_reveal                                   → void   (show the last download in Finder / file manager)
+//   browser_drag_begin    { names }                  → void   (in-app drag starts – nothing is downloaded)
+//   browser_drag_end                                 → void   (source's dragend: forget an undropped drag)
+//   browser_drag_drop     { directory? }             → void   (drop without paths here: copy the drag from the other browser)
+//   browser_set_selection { names }                  → void   (so the copy targets / panel can show counts)
+//
+// Dialogs (window #/dialog/<id>; askpass, touch notice, host key, MCP approval, overwrite)
+//   dialog_get            { id }                     → Dialog | null  (null = answered/expired → close window)
+//   dialog_answer         { id, answer: DialogAnswer } → void
+//
+// Events: Tauri event "engine", payload EngineEvent (engine/src/events.rs, serde tag "kind", camelCase):
+//   stateChanged | status{server} | log{server,channel} | touch{active,text} | alert{title,message} | dialog{id}
+//   | progress{id,done,total}
+// ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+import { call, listenEngine } from "./backend";
+
+// ---------- App ----------
+export type Os = "macos" | "linux" | "windows";
+/** Settings → General → Appearance: light/dark windows; system = follow the OS (default). */
+export type Appearance = "system" | "light" | "dark";
+export type MainTab = "connect" | "data" | "servers" | "mcp" | "activity";
+export type ServersSection = "servers" | "export";
+export type SettingsTab = "general" | "ssh" | "secrets" | "sftp" | "databases" | "mcp" | "requirements";
+
+export interface AppInfo {
+  version: string;
+  os: Os | string;
+  /** Build time for Settings → Version ("7.0 (2026-11-21 14:03)"), may be empty in dev builds. */
+  buildTime?: string;
+  appearance?: Appearance;
+}
+
+// ---------- Overview ----------
+export interface TunnelStatus {
+  state: "disconnected" | "connecting" | "connected" | "failed";
+  /** Progress ("2/2 stats1 (via SalesJump)") or failure text. */
+  message?: string;
+}
+export interface MountStatus {
+  state: "unmounted" | "busy" | "mounted" | "failed";
+  message?: string;
+  /** Waiting for the security key to be plugged in (button shows "Cancel"). */
+  waitingForKey: boolean;
+}
+export interface SessionStatus {
+  state: "idle" | "connecting" | "ready" | "failed";
+  message?: string;
+  /** A terminal uses the master (button green). */
+  terminalReady: boolean;
+  /** A terminal asked for this login or failed (status text "Terminal: …" is shown only then). */
+  terminalRequested: boolean;
+}
+export type BrowserConnState = "idle" | "connecting" | "ready" | "disconnected";
+export interface UploadStatus {
+  state: "uploading" | "done" | "failed";
+  message: string;
+}
+export interface KnownHostConflict {
+  server: string;
+  sftp: boolean;
+  /** Host name as in known_hosts ("[host]:port"). */
+  name: string;
+  /** Fingerprints known_hosts has for it. */
+  known: string[];
+}
+export type DatabaseEngine = "mysql" | "postgresql";
+export interface CopyItem {
+  title: string;
+  value: string;
+}
+export interface ForwardView {
+  index: number;
+  label: string;
+  target: string;
+  /** Port from connections.yaml. */
+  defaultPort: number | null;
+  /** Current personal value ("" = forward off). */
+  portText: string;
+  engine: DatabaseEngine | null;
+  /** Database source id (ADR 0031: server id for the first database, "<server>/<forward>" for further ones). */
+  source: string | null;
+  /** Client command / JDBC / URL (no password); empty without a local port. */
+  copyItems: CopyItem[];
+  /** Module the forward comes from (ADR 0033). */
+  kind: "database" | "forward" | "mcp";
+  /** forward: http/https address of "Open". */
+  open: string | null;
+  /** Own tunnel of the module (ADR 0033): key `<server>+<module>`, state, log available. */
+  key: string;
+  tunnel: TunnelStatus;
+  hasLog: boolean;
+}
+export interface SftpView {
+  hostName: string;
+  port: number | null;
+  path: string;
+  /** `sftp.host` set (own endpoint – own known_hosts conflicts). */
+  ownHost: boolean;
+  auth: "key" | "password";
+  user: string;
+  defaultUser: string;
+  mountText: string;
+  defaultMount: string;
+  /** Resolved mount point, null if invalid. */
+  mountPath: string | null;
+}
+export interface ServerView {
+  id: string;
+  displayName: string;
+  group: string;
+  host: string;
+  proxy: string | null;
+  forwards: ForwardView[];
+  /** Has forwards at all. */
+  canForward: boolean;
+  /** At least one forward with a valid local port. */
+  hasTunnel: boolean;
+  inConnect: boolean;
+  /** Identity assigned in the personal settings; null = connection login / default identity. */
+  identity: string | null;
+  /** User name the login sends (local user name when none is configured). */
+  sshUser: string;
+  sftp: SftpView | null;
+  tunnel: TunnelStatus;
+  mount: MountStatus;
+  session: SessionStatus;
+  browser: { ssh: BrowserConnState | null; sftp: BrowserConnState | null };
+  upload: UploadStatus | null;
+  logs: { tunnel: boolean; mount: boolean };
+  knownHostConflicts: KnownHostConflict[];
+  /** Offered as jump host (ADR 0033). */
+  jumpHost: boolean;
+  /** Personal connection (not in team exports). */
+  personal: boolean;
+  /** Team tags (ADR 0033) – the panel's team filter. */
+  teams: string[];
+  /** Buttons of the row: one per module. */
+  /** filesNote: why a files module has no browser (protocol scp – no SFTP); shown on a disabled button. */
+  modules: { terminal: boolean; files: boolean; filesNote: string | null; mount: boolean };
+}
+export interface FavoriteGroup {
+  id: string;
+  name: string;
+  serverIDs: string[];
+}
+export interface TouchNotice {
+  /** "Touch your security key" or the hop text ("1/2 Jump host SalesJump – then stats1"). */
+  text: string;
+}
+export interface LockState {
+  enabled: boolean;
+  minutes: number;
+  /** Seconds until the unlocked secrets are forgotten; null = locked. */
+  remainingSeconds: number | null;
+}
+export interface Overview {
+  /** Default user (default identity) – may be "". */
+  user: string;
+  identities: { id: string; title: string; isDefault: boolean }[];
+  loadError: string | null;
+  /** Servers exist in connections.yaml at all (else "No connections yet"). */
+  hasServers: boolean;
+  /** All non-jump servers in yaml order (UI groups/filters them). */
+  servers: ServerView[];
+  /** Group order (yaml order of first appearance). */
+  groups: string[];
+  favorites: FavoriteGroup[];
+  connectionBlocker: string | null;
+  mountBlocker: string | null;
+  counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number };
+  lock: LockState;
+  touch: TouchNotice | null;
+  mcpEnabled: boolean;
+  terminalAppName: string;
+}
+export type LogChannel = "tunnel" | "mount" | "session" | "browse";
+export interface LogText {
+  title: string;
+  text: string;
+}
+
+// ---------- Servers editor ----------
+export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder";
+export type ConnectionScope = "team" | "personal";
+export type FileScope = "team" | "personal" | "complete";
+/** One module of a connection – one flat shape for every type (the form shows the fields of `type`). */
+export interface ModuleDraft {
+  id: string;
+  type: ModuleType;
+  scope: "inherit" | ConnectionScope;
+  name: string;
+  path: string;
+  mount: string;
+  engine: DatabaseEngine;
+  localPort: string;
+  target: string;
+  dataTab: boolean;
+  /** database: use by AI assistants (MCP); files, mount, folder: AI file access (off = not a file source). */
+  ai: "auto" | "named" | "off";
+  /** files: scp = server without SFTP subsystem – AI file access uses scp (ADR 0037). */
+  protocol: "sftp" | "scp";
+  /** files, mount, folder: hidden files (".*") shared with AI assistants. */
+  hiddenFiles: boolean;
+  /** files, mount, folder: summaries policy – general = Settings → MCP. */
+  summaries: "general" | "never" | "session" | "always";
+  /** files, mount, folder: metadata age in hours ("" = Settings → MCP). */
+  maxAge: string;
+  /** forward: http/https URL for "Open". */
+  open: string;
+  /** mcp: endpoint URL. */
+  url: string;
+  /** mcp: through a tunnel of the connection (localPort) instead of directly. */
+  tunnel: boolean;
+  auth: "none" | "oauth";
+  /** mount: on another host (SFTP endpoint) – the endpoint* fields; empty = like the connection. */
+  endpoint: boolean;
+  endpointHost: string;
+  endpointPort: string;
+  endpointVia: string;
+  endpointUser: string;
+  endpointKey: string;
+  endpointAuth: "inherit" | "key" | "password";
+  /** Pinned host keys of the mount host, comma separated. */
+  endpointHostKey: string;
+}
+/** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
+export interface ConnectionDraft {
+  id: string;
+  /** Stable connection id ("" = new, assigned on save). */
+  uid: string;
+  /** Name before editing (null = new) – carries selection/favorites over a rename. */
+  originalName: string | null;
+  /** ssh host aliases; the first is the name. */
+  aliasList: string[];
+  group: string;
+  teams: string[];
+  scope: ConnectionScope;
+  host: string;
+  port: string;
+  via: string;
+  user: string;
+  key: string;
+  auth: "key" | "password";
+  /** Pinned host keys, comma separated. */
+  hostKey: string;
+  jumpHost: boolean;
+  forwardAgent: "unset" | "yes" | "no";
+  controlMaster: string;
+  controlPath: string;
+  controlPersist: string;
+  modules: ModuleDraft[];
+}
+export interface DraftsPayload {
+  drafts: ConnectionDraft[];
+  /** Names of saved connections (personal settings are keyed by them). */
+  savedNames: string[];
+  /** "~/Library/…/connections.yaml". */
+  storePath: string;
+  /** Keys in ~/.ssh for the "Keys" menu ("~/.ssh/id_ed25519_sk"). */
+  availableKeys: string[];
+  /** Team tags in use. */
+  teams: string[];
+}
+export type ImportPick =
+  | { state: "cancelled" }
+  | { state: "picked"; fileName: string; scope: FileScope; team: string | null; blocks: string[] };
+export interface ReviewEntry {
+  index: number;
+  name: string;
+  action: "new" | "update" | "unchanged" | "missingParent" | "invalid";
+  local: string | null;
+  changes: string[];
+  risks: string[];
+  problems: string[];
+}
+export type ImportDecision = "import" | "skip" | "takeOver";
+/** Remote MCP servers (ADR 0034) – MCP tab. Tokens never reach the UI ("loggedIn" only). */
+export type ToolAccess = "read" | "write" | "blocked";
+export interface RemoteToolView {
+  name: string;
+  description: string;
+  readOnlyHint: boolean | null;
+  /** new = never reviewed (access = suggestion), changed = changed since the review (blocked meanwhile). */
+  state: "new" | "changed" | "confirmed";
+  access: ToolAccess;
+}
+export interface RemoteServerView {
+  key: string;
+  title: string;
+  connection: string;
+  url: string;
+  oauth: boolean;
+  loggedIn: boolean;
+  /** Connection of the tunnel ("" = reached directly). */
+  tunnelServer: string;
+  tunnelState: "" | "connected" | "connecting" | "disconnected" | "failed";
+  writeAccess: boolean;
+  fetched: string;
+  tools: RemoteToolView[];
+  pending: number;
+}
+export type SummaryConsent = "ask" | "always" | "session" | "never";
+export interface FileSourceView {
+  /** files:<connection>, files:<connection>/mount, local:<name> */
+  id: string;
+  title: string;
+  kind: "sftp" | "scp" | "local";
+  /** Connection of a remote source ("" = local folder). */
+  connection: string;
+  ai: "auto" | "named" | "off";
+  connect: boolean;
+  start: string;
+  accessed: boolean;
+  since: string | null;
+  busy: string | null;
+  /** ISO time of the stored metadata ("" = none). */
+  updated: string;
+  root: string;
+  entries: number;
+  files: number;
+  hashed: number;
+  summaries: number;
+  limit: string | null;
+  /** Module options: hidden files shared, summaries (null = general setting), metadata age (null = general setting) */
+  hidden: boolean;
+  summaryPolicy: "never" | "session" | "always" | null;
+  maxAgeHours: number | null;
+}
+export interface FileSourcesView {
+  sources: FileSourceView[];
+}
+/** What a logged MCP call works on – the flow view groups its targets by it. */
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "other";
+export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "unfinished";
+/** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
+export interface McpLogEntry {
+  id: string;
+  /** Start, Unix ms */
+  time: number;
+  client: string;
+  /** Process id of the MCP process (one per client session) */
+  session: number;
+  tool: string;
+  kind: McpLogKind;
+  target?: string;
+  /** SQL as sent, search words, path, remote arguments (capped) */
+  request?: string;
+  /** database, approval, size, sha256, tool, write, user */
+  details?: Record<string, string>;
+  /** A denial / rejection can be set while the call still runs – running = no `ms` yet (and not unfinished) */
+  status: McpLogStatus;
+  ms?: number;
+  /** Bytes of the answer the client received (its content is not recorded) */
+  bytes?: number;
+  /** Error text of a failed call (without the team rules, capped) */
+  error?: string;
+}
+export type ResetLevel = "cache" | "all";
+export interface ResetPreview {
+  level: ResetLevel;
+  steps: { title: string; detail: string; bytes: number }[];
+  /** What the user does in a terminal (Claude Code's own MCP list) */
+  manual: { title: string; command: string }[];
+  /** How to remove the app itself afterwards */
+  uninstall: { text: string; command: string | null; path: string | null };
+}
+export interface ResetResult {
+  outcomes: { title: string; error: string | null }[];
+  /** "all" without errors: the app quits by itself */
+  quitting: boolean;
+}
+export interface McpLogState {
+  enabled: boolean;
+  mcpEnabled: boolean;
+  days: number;
+  /** Running calls and the last entries, oldest first */
+  recent: McpLogEntry[];
+  /** Day files, newest first */
+  files: { day: string; bytes: number }[];
+  folder: string;
+}
+export interface FileEntryView {
+  path: string;
+  kind: "file" | "dir" | "link" | "other";
+  size: number | null;
+  modified: string | null;
+  sha256: string | null;
+  summaryState: "none" | "current" | "stale";
+  summary: string | null;
+  summaryBy: string | null;
+  summaryWritten: string | null;
+}
+export interface LoginTestStep {
+  text: string;
+  ok: boolean;
+}
+export interface LoginTestResult {
+  running: string | null;
+  steps: LoginTestStep[];
+  /** SHA256 fingerprint the server showed. */
+  hostKey: string | null;
+  sftpHostKey: string | null;
+  /** Fingerprints of the draft's pinned keys (so the UI can say "pinned" / "Pin (differs!)"). */
+  pinned: string[];
+  sftpPinned: string[];
+}
+
+// ---------- Database logins ----------
+export interface DatabaseLogin {
+  id: string;
+  name: string;
+  user: string;
+  database: string;
+}
+export interface DatabaseLoginInput {
+  id: string | null;
+  name: string;
+  user: string;
+  database: string;
+}
+
+// ---------- SSH export ----------
+export interface ExportServer {
+  id: string;
+  displayName: string;
+  group: string;
+  host: string;
+  proxy: string | null;
+  selected: boolean;
+  forwards: ForwardView[];
+}
+export interface ExportState {
+  servers: ExportServer[];
+  groups: string[];
+  preview: string;
+  errors: string[];
+  warnings: string[];
+  /** "~/.ssh/conf.d/generated-servers.conf" */
+  target: string;
+  includePresent: boolean;
+  includeLine: string;
+  selectedCount: number;
+  connectSelectionDiffers: boolean;
+  canSave: boolean;
+  summary: { user: string; identityFile: string; addKeysToAgent: boolean };
+  loadError: string | null;
+}
+
+// ---------- Settings ----------
+/** A personal SSH login (ADR 0030): user (optional) + key file or password. */
+export interface SshIdentity {
+  id: string;
+  name: string;
+  /** "" = no User line (ssh uses the local user name). */
+  user: string;
+  auth: "key" | "password";
+  /** Key file for auth "key"; "" = ssh's default keys. */
+  key: string;
+}
+export interface Settings {
+  addKeysToAgent: boolean;
+  sshIdentities: SshIdentity[];
+  /** Id of the default identity ("" = none). */
+  defaultIdentity: string;
+  /** Server id → identity id (personal settings in the Connections tab). */
+  identityAssignments: Record<string, string>;
+  selectedServers: string[];
+  connectServers: string[];
+  portOverrides: Record<string, number>;
+  mountOverrides: Record<string, string>;
+  sftpUserOverrides: Record<string, string>;
+  mountBase: string;
+  sshfsPath: string;
+  sshfsOptions: string;
+  mysqlPath: string;
+  psqlPath: string;
+  terminalApp: string;
+  favoriteGroups: FavoriteGroup[];
+  extraCategories: string[];
+  databaseLogins: DatabaseLogin[];
+  databaseLoginAssignments: Record<string, string>;
+  glossaryPath: string | null;
+  askpassAutoFill: boolean;
+  secretLockEnabled: boolean;
+  secretLockMinutes: number;
+  appearance: Appearance;
+  menuBarEnabled: boolean;
+  showWindowAtLaunch: boolean;
+  launchAtLogin: boolean;
+  mcpEnabled: boolean;
+  /** AI file access (ADR 0037): metadata age and summaries – a module may override both; null = ask once */
+  fileCatalogMaxAgeHours: number;
+  fileSummaries: "always" | "session" | "never" | null;
+  /** MCP activity log (ADR 0040) – off by default */
+  mcpLogEnabled: boolean;
+  /** Days the MCP log keeps its day files (1–365) */
+  mcpLogDays: number;
+  reconnectOnNetworkChange: boolean;
+  notifyTunnelDrop: boolean;
+  autoReconnectTunnels: boolean;
+  keyRemovalWatch: boolean;
+  keyRemovalDisconnect: boolean;
+  keyRemovalLock: boolean;
+  /** UI-only state, stored verbatim by the engine (see UiState). */
+  ui: Record<string, unknown>;
+}
+/** Keys the UI keeps in `settings.ui` (per-user conveniences, never secrets). */
+export interface UiState {
+  mainTab?: MainTab;
+  serversSection?: ServersSection;
+  mcpSection?: string;
+  settingsTab?: SettingsTab;
+  sftpBrowserShowHidden?: boolean;
+  /** Team filter of the menu bar panel ("" / absent = all teams). */
+  panelTeam?: string;
+}
+export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "terminalApp" | "mountBase";
+export type McpRegistration = "registered" | "outdated" | "missing";
+/** An identity in Settings → SSH with its usage. */
+export interface IdentityStatus extends SshIdentity {
+  isDefault: boolean;
+  /** Servers whose login uses it (file order). */
+  usedBy: { id: string; name: string; group: string; assigned: boolean }[];
+  keyWarning: string | null;
+  securityKey: boolean;
+}
+export interface SettingsStatus {
+  /** Problem of the default user (spaces). */
+  userError: string | null;
+  /** All identities, also the one built from the settings of builds without identities. */
+  identities: IdentityStatus[];
+  availableKeys: string[];
+  /** Login item problem (needs approval …), null = fine. */
+  loginItemStatus: string | null;
+  terminalApps: { path: string; name: string }[];
+  terminalAppName: string;
+  serversPath: string | null;
+  hasSavedSecrets: boolean;
+  securityKeyRequired: boolean;
+  defaultSshfsOptions: string;
+  tools: Record<"sshfs" | "mysql" | "psql", { found: boolean; install: string }>;
+  hasPostgresServers: boolean;
+  catalog: { summary: string; running: number };
+  glossary: { count: number; path: string };
+  mcp: {
+    claudeCode: McpRegistration;
+    command: string;
+    claudeDesktop: McpRegistration | null;
+    claudeDesktopMessage: string | null;
+    claudeDesktopPending: boolean;
+    cursor: McpRegistration | null;
+    name: string;
+  };
+  requirementsMissing: boolean;
+}
+export interface Requirement {
+  id: string;
+  name: string;
+  feature: string;
+  installed: boolean;
+  optional: boolean;
+  command: string | null;
+  detail: string | null;
+  actionTitle: string | null;
+  note: string | null;
+}
+export interface PinRetries {
+  checking: boolean;
+  devices: { name: string; retries: number | null }[] | null;
+  max: number;
+  error: string | null;
+  /** Why checking is not possible right now ("a login is in progress"). */
+  blocker: string | null;
+}
+export type SecretKind = "passphrase" | "pin" | "password" | "database";
+export interface SecretEntry {
+  account: string;
+  label: string;
+  kind: SecretKind;
+  /** "used by stats1, webstats-db2". */
+  usage: string | null;
+}
+export interface SecretsStatus {
+  autoFill: boolean;
+  hasSaved: boolean;
+  /** null until the item was read in this app run (Show Entries). */
+  entries: SecretEntry[] | null;
+  /** Values unlocked in memory (names only). */
+  session: { account: string; label: string; kind: SecretKind }[];
+  lock: LockState;
+  hostKeys: { owner: string; fingerprint: string }[];
+}
+
+// ---------- File browser ----------
+export interface BrowserRef {
+  server: string;
+  sftp: boolean;
+}
+export interface RemoteFile {
+  name: string;
+  kind: "directory" | "file" | "symlink" | "other";
+  size: number | null;
+  /** Unix seconds. */
+  modified: number | null;
+  permissions: string | null;
+}
+export interface BrowserTransfer {
+  title: string;
+  detail: string;
+  /** 0…1, null = indeterminate. */
+  fraction: number | null;
+}
+export interface BrowserState {
+  state: BrowserConnState;
+  /** Progress text (connecting) or reason (disconnected). */
+  message: string | null;
+  serverId: string;
+  user: string;
+  hostName: string;
+  startPath: string;
+  /** Master already logged in – "opens right away". */
+  alreadyLoggedIn: boolean;
+  path: string;
+  entries: RemoteFile[];
+  skippedNames: number;
+  loading: boolean;
+  canGoBack: boolean;
+  transfer: BrowserTransfer | null;
+  notice: { text: string; failed: boolean; revealable: boolean } | null;
+  /** Other open, connected browsers ("Copy to"). */
+  copyTargets: (BrowserRef & { label: string })[];
+}
+
+// ---------- Dialogs ----------
+export type Dialog =
+  | {
+      id: number;
+      kind: "secret";
+      secretKind: "passphrase" | "pin" | "password";
+      title: string;
+      /** Which login asks ("1/2 Jump host SalesJump"), from LoginContext. */
+      headline: string | null;
+      /** ssh's prompt plus notes ("The saved password was rejected …"). */
+      message: string;
+      /** Offer "Remember in Keychain" (false for logins not started by this app run). */
+      canRemember: boolean;
+      /** A saved value exists: an empty field + OK answers `keep` (the value itself never reaches the UI). */
+      prefilled: boolean;
+    }
+  | { id: number; kind: "code"; title: string; headline: string | null; message: string }
+  | { id: number; kind: "hostKey"; host: string; message: string; fingerprint: string | null }
+  | { id: number; kind: "hostKeyMismatch"; host: string; fingerprint: string | null; expected: string[] }
+  | { id: number; kind: "touch"; headline: string | null; text: string }
+  /** icon "app": the question is MoleCP's own (unlock) – shows the app logo */
+  | { id: number; kind: "confirm"; message: string; icon?: "app" }
+  | { id: number; kind: "mcpApproval"; requester: string | null; server: string; group: string; notInConnect: boolean; note?: string | null }
+  | { id: number; kind: "mcpWrite"; requester: string | null; server: string; tool: string; arguments: string }
+  /** an AI assistant called a tool of a remote MCP server that needs a login (OAuth) */
+  | { id: number; kind: "mcpLogin"; requester: string | null; server: string }
+  | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
+  | { id: number; kind: "fileSummaries"; requester: string | null; source: string; first: boolean }
+  | { id: number; kind: "overwrite"; name: string; location: string }
+  | { id: number; kind: "notice"; title: string; message: string };
+
+export type DialogAnswer =
+  | { kind: "secret"; value: string; remember: boolean }
+  | { kind: "keep"; remember: boolean }
+  | { kind: "code"; value: string }
+  | { kind: "accept" }
+  | { kind: "reject" }
+  | { kind: "cancel" }
+  | { kind: "allow" }
+  | { kind: "deny" }
+  | { kind: "overwrite"; decision: "replace" | "skip" | "replaceAll" | "cancel" }
+  | { kind: "choice"; value: "always" | "session" | "never" }
+  | { kind: "ok" };
+
+// ---------- Events ----------
+export type EngineEvent =
+  | { kind: "stateChanged" }
+  | { kind: "status"; server: string }
+  | { kind: "log"; server: string; channel: string }
+  | { kind: "touch"; active: boolean; text: string }
+  | { kind: "alert"; title: string; message: string }
+  | { kind: "dialog"; id: number }
+  | { kind: "progress"; id: string; done: number; total: number };
+
+export const onEngineEvent = listenEngine;
+
+const b = (ref: BrowserRef) => ({ server: ref.server, sftp: ref.sftp });
+
+export const api = {
+  // app / windows
+  appInfo: () => call<AppInfo>("app_info"),
+  openMainWindow: (tab?: MainTab, section?: string) => call<void>("open_main_window", { tab, section }),
+  /** MCP activity in its own window (ADR 0040) */
+  openActivityWindow: () => call<void>("activity_window_open"),
+  openSettings: (tab?: SettingsTab) => call<void>("open_settings", { tab }),
+  openBrowser: (server: string, sftp: boolean) => call<void>("open_browser", { server, sftp }),
+  quit: () => call<void>("quit_app"),
+  panelSetHeight: (height: number) => call<void>("panel_set_height", { height }),
+  copyText: (text: string) => call<void>("copy_text", { text }),
+  /** "Open" of a forward module – the address comes from the connection in Rust, never from the UI. */
+  forwardOpen: (server: string, index: number) => call<void>("forward_open", { server, index }),
+  /** Opens https://github.com/MoleCP/MoleCP in the system browser (the address is fixed in Rust). */
+  openProjectPage: () => call<void>("open_project_page"),
+  copyDiagnostics: () => call<string>("diagnostics_copy"),
+
+  // overview
+  overview: () => call<Overview>("overview"),
+  connect: (server: string) => call<void>("tunnel_connect", { server }),
+  disconnect: (server: string) => call<void>("tunnel_disconnect", { server }),
+  connectMany: (servers: string[]) => call<void>("tunnels_connect", { servers }),
+  disconnectAll: () => call<void>("tunnels_disconnect_all"),
+  connectGroup: (group: string) => call<void>("group_connect", { group }),
+  disconnectGroup: (group: string) => call<void>("group_disconnect", { group }),
+  openTerminal: (server: string) => call<void>("terminal_open", { server }),
+  closeTerminal: (server: string) => call<void>("terminal_close", { server }),
+  closeAllTerminals: () => call<void>("terminals_close_all"),
+  mount: (server: string) => call<void>("mount", { server }),
+  unmount: (server: string) => call<void>("unmount", { server }),
+  unmountAll: () => call<void>("unmount_all"),
+  openMountFolder: (server: string) => call<void>("mount_open_folder", { server }),
+  uploadChoose: (server: string) => call<void>("upload_choose", { server }),
+  uploadPaths: (server: string, paths: string[]) => call<void>("upload_paths", { server, paths }),
+  activateFirstSearchResult: (query: string) => call<void>("activate_first_search_result", { query }),
+  setPort: (server: string, index: number, text: string) => call<void>("set_port", { server, index, text }),
+  resetPort: (server: string, index: number) => call<void>("reset_port", { server, index }),
+  setSftpUser: (server: string, text: string) => call<void>("set_sftp_user", { server, text }),
+  setIdentity: (server: string, identity: string | null) => call<void>("set_identity", { server, identity }),
+  setMountText: (server: string, text: string) => call<void>("set_mount_text", { server, text }),
+  resetSftp: (server: string) => call<void>("reset_sftp", { server }),
+  setConnect: (servers: string[], on: boolean) => call<void>("set_connect", { servers, on }),
+  readLog: (server: string, channel: LogChannel) => call<LogText>("log_read", { server, channel }),
+  lockNow: () => call<void>("lock_now"),
+  removeKnownHost: (c: KnownHostConflict) =>
+    call<void>("known_hosts_remove", { server: c.server, sftp: c.sftp, name: c.name }),
+
+  // favorites
+  favoriteCreate: (name: string, server?: string) => call<FavoriteGroup>("favorite_create", { name, server }),
+  favoriteRename: (group: string, name: string) => call<void>("favorite_rename", { group, name }),
+  favoriteDelete: (group: string) => call<void>("favorite_delete", { group }),
+  favoriteToggle: (group: string, server: string) => call<void>("favorite_toggle", { group, server }),
+
+  // servers editor
+  connectionsDrafts: () => call<DraftsPayload>("connections_drafts"),
+  connectionsValidate: (drafts: ConnectionDraft[]) => call<Record<string, string[]>>("connections_validate", { drafts }),
+  connectionsSave: (drafts: ConnectionDraft[]) => call<DraftsPayload>("connections_save", { drafts }),
+  connectionsImportPick: () => call<ImportPick>("connections_import_pick"),
+  connectionsImportReview: (drafts: ConnectionDraft[], scope: FileScope, blocks: string[]) =>
+    call<ReviewEntry[]>("connections_import_review", { drafts, scope, blocks }),
+  connectionsImportApply: (drafts: ConnectionDraft[], scope: FileScope, blocks: string[], decisions: ImportDecision[]) =>
+    call<ConnectionDraft[]>("connections_import_apply", { drafts, scope, blocks, decisions }),
+  connectionsExport: (ids: string[], scope: FileScope, suffix: string) =>
+    call<string | null>("connections_export", { ids, scope, suffix }),
+  remoteMcpList: () => call<RemoteServerView[]>("remote_mcp_list"),
+  remoteMcpLogin: (key: string) => call<RemoteServerView>("remote_mcp_login", { key }),
+  remoteMcpLogout: (key: string) => call<RemoteServerView>("remote_mcp_logout", { key }),
+  remoteMcpRefresh: (key: string) => call<RemoteServerView>("remote_mcp_refresh", { key }),
+  remoteMcpReview: (key: string, decisions: { tool: string; access: ToolAccess }[]) =>
+    call<RemoteServerView>("remote_mcp_review", { key, decisions }),
+  remoteMcpWriteAccess: (key: string, on: boolean) => call<RemoteServerView>("remote_mcp_write_access", { key, on }),
+  fileSources: () => call<FileSourcesView>("file_sources"),
+  fileSourceAccess: (id: string) => call<string>("file_source_access", { id }),
+  fileSourceEndAccess: (id: string) => call<FileSourcesView>("file_source_end_access", { id }),
+  fileSourceRefresh: (id: string, checksums: boolean) => call<string>("file_source_refresh", { id, checksums }),
+  fileSourceClear: (id: string) => call<FileSourcesView>("file_source_clear", { id }),
+  fileSourceClearSummaries: (id: string) => call<FileSourcesView>("file_source_clear_summaries", { id }),
+  fileSourceEntries: (id: string, filter: string, summaries: boolean) => call<FileEntryView[]>("file_source_entries", { id, filter, summaries }),
+  chooseFolder: () => call<string | null>("choose_folder"),
+  catalogClearAll: () => call<void>("catalog_clear_all"),
+  mcpLogState: () => call<McpLogState>("mcp_log_state"),
+  mcpLogDay: (day: string, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, before, limit }),
+  mcpLogDelete: () => call<McpLogState>("mcp_log_delete"),
+  mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
+  resetPreview: (level: ResetLevel) => call<ResetPreview>("reset_preview", { level }),
+  resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
+  resetQuit: () => call<void>("reset_quit"),
+  chooseKeyFile: () => call<string | null>("choose_key_file"),
+  loginTestStart: (draft: ConnectionDraft, drafts: ConnectionDraft[]) => call<void>("login_test_start", { draft, drafts }),
+  loginTestResult: (draftId: string) => call<LoginTestResult>("login_test_result", { draftId }),
+
+  // database logins
+  databaseLoginSave: (login: DatabaseLoginInput, password: string | null, assignTo?: string) =>
+    call<DatabaseLogin>("database_login_save", { login, password, assignTo }),
+  databaseLoginDelete: (id: string) => call<void>("database_login_delete", { id }),
+  databaseLoginAssign: (server: string, login: string | null) => call<void>("database_login_assign", { server, login }),
+
+  // SSH export
+  exportState: (filter?: string) => call<ExportState>("export_state", { filter }),
+  setExportSelection: (servers: string[], on: boolean) => call<void>("set_export_selection", { servers, on }),
+  exportUseConnectServers: () => call<void>("export_use_connect_servers"),
+  exportSave: () => call<string>("export_save"),
+
+  // settings
+  settingsGet: () => call<Settings>("settings_get"),
+  settingsPatch: (patch: Partial<Settings>) => call<Settings>("settings_patch", { patch }),
+  settingsStatus: () => call<SettingsStatus>("settings_status"),
+  settingsChoosePath: (field: PathField) => call<Settings>("settings_choose_path", { field }),
+  openLoginItems: () => call<void>("open_login_items"),
+  catalogUpdateAll: () => call<void>("catalog_update_all"),
+  mcpSetup: (client: "claudeDesktop" | "cursor") => call<void>("mcp_setup", { client }),
+  requirements: () => call<Requirement[]>("requirements"),
+  requirementAction: (id: string) => call<void>("requirement_action", { id }),
+  pinRetries: () => call<PinRetries>("pin_retries"),
+  pinRetriesCheck: () => call<PinRetries>("pin_retries_check"),
+
+  // secrets
+  secretsStatus: () => call<SecretsStatus>("secrets_status"),
+  secretsShowEntries: () => call<SecretsStatus>("secrets_show_entries"),
+  secretRemove: (account: string) => call<SecretsStatus>("secret_remove", { account }),
+  secretsRemoveAll: () => call<SecretsStatus>("secrets_remove_all"),
+
+  // file browser
+  browserState: (r: BrowserRef) => call<BrowserState>("browser_state", b(r)),
+  browserConnect: (r: BrowserRef) => call<void>("browser_connect", b(r)),
+  browserDisconnect: (r: BrowserRef) => call<void>("browser_disconnect", b(r)),
+  browserNavigate: (r: BrowserRef, path: string) => call<void>("browser_navigate", { ...b(r), path }),
+  browserUp: (r: BrowserRef) => call<void>("browser_up", b(r)),
+  browserBack: (r: BrowserRef) => call<void>("browser_back", b(r)),
+  browserRefresh: (r: BrowserRef) => call<void>("browser_refresh", b(r)),
+  browserOpen: (r: BrowserRef, name: string) => call<void>("browser_open", { ...b(r), name }),
+  browserUploadChoose: (r: BrowserRef, directory?: string) =>
+    call<void>("browser_upload_choose", { ...b(r), directory }),
+  browserUploadPaths: (r: BrowserRef, paths: string[], directory?: string) =>
+    call<void>("browser_upload_paths", { ...b(r), paths, directory }),
+  browserDownload: (r: BrowserRef, names: string[]) => call<void>("browser_download", { ...b(r), names }),
+  browserRename: (r: BrowserRef, from: string, to: string) => call<void>("browser_rename", { ...b(r), from, to }),
+  browserMkdir: (r: BrowserRef, name: string) => call<void>("browser_mkdir", { ...b(r), name }),
+  browserDelete: (r: BrowserRef, names: string[]) => call<void>("browser_delete", { ...b(r), names }),
+  browserCopyTo: (r: BrowserRef, names: string[], target: BrowserRef) =>
+    call<void>("browser_copy_to", { ...b(r), names, target }),
+  browserCancel: (r: BrowserRef) => call<void>("browser_cancel", b(r)),
+  browserDismissMessage: (r: BrowserRef) => call<void>("browser_dismiss_message", b(r)),
+  browserReveal: (r: BrowserRef) => call<void>("browser_reveal", b(r)),
+  browserDragBegin: (r: BrowserRef, names: string[]) => call<void>("browser_drag_begin", { ...b(r), names }),
+  browserDragEnd: () => call<void>("browser_drag_end"),
+  browserDragDrop: (r: BrowserRef, directory?: string) => call<void>("browser_drag_drop", { ...b(r), directory }),
+  browserSetSelection: (r: BrowserRef, names: string[]) => call<void>("browser_set_selection", { ...b(r), names }),
+
+  // dialogs
+  dialogGet: (id: number) => call<Dialog | null>("dialog_get", { id }),
+  dialogAnswer: (id: number, answer: DialogAnswer) => call<void>("dialog_answer", { id, answer }),
+};
+

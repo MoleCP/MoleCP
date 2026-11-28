@@ -1,0 +1,612 @@
+#!/usr/bin/env bash
+# Prepares AND starts the test environment (macOS and Linux, bash 3.2+), then checks every test login itself – after
+# it says "all checks passed" the servers work; only what it prints still has to be entered in the app.
+# Existing keys and passwords are kept; the containers are recreated with the current .env and the database volumes
+# reset (dummy data – the database users are created only on a fresh volume, an older volume kept old passwords).
+#
+#   testenv/setup.sh [--sk-pubkey FILE] [--host ADDR] [--bind ADDR] [--keep-data] [--no-start]
+#   testenv/setup.sh --credentials    only print the test logins (users, passwords from .env) and what to enter where
+#   testenv/setup.sh --check          only check the running containers (logins, databases, MCP)
+#
+#   --sk-pubkey FILE  public key of your security key (sk-ssh-ed25519@openssh.com …), allowed on every SSH test host.
+#                     Default: testenv/keys/security-key.pub, else ~/.ssh/*_sk.pub. A passphrase-protected key file
+#                     has no .pub? Create it once: ssh-keygen -y -f ~/.ssh/id_ed25519_sk > testenv/keys/security-key.pub
+#   --host ADDR       address the app connects to (written into dev-connections.yaml), default 127.0.0.1 – e.g. the Mac's
+#                     LAN address when the app runs in a Linux VM and Docker on the Mac
+#   --bind ADDR       address Docker publishes the SSH ports on (.env BIND), default 127.0.0.1 (0.0.0.0 for a VM –
+#                     the password host is then reachable from your network)
+#   --keep-data       recreate the containers but keep the database volumes (faster; fine while .env is unchanged)
+#   --no-start        only write the files (Docker runs on another machine – start it there with setup.sh)
+#
+# Writes (all test values, git/sync safe to delete – rerun creates them again):
+#   .env                       passwords (0600) – DEV_SSH_PASSWORD (pwuser), DEV_DB_PASSWORD (database logins dev /
+#                              pwuser), DEV_KEY_PASSPHRASE (id_ed25519_dev_pass), DEV_MCP_PASSWORD (MCP OAuth login)
+#   keys/id_ed25519_dev(.pub)       test key without passphrase
+#   keys/id_ed25519_dev_pass(.pub)  test key with passphrase DEV_KEY_PASSPHRASE
+#   keys/hostkeys/<host>/      fixed host keys, pinned in dev-connections.yaml (hostkey:)
+#   keys/authorized_keys       test keys + your security key
+#   dev-connections.yaml       import it in the Connections tab
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+
+SK_PUBKEY=""
+HOST_ADDR="127.0.0.1"
+BIND_ADDR=""
+KEEP_DATA=no
+START=yes
+ONLY_CHECK=no
+
+# Test logins – they are test values (.env), printed so nobody has to guess what to enter in the app.
+credentials() {
+    if [ ! -f .env ]; then
+        echo "No .env yet – run testenv/setup.sh first."
+        return 1
+    fi
+    local v
+    v() { grep "^$1=" .env | cut -d= -f2-; }
+    cat <<EOF2
+
+Test logins (values from testenv/.env – test values only)
+  1. Connections tab → Import… → testenv/dev-connections.yaml → "My file – import".
+  2. SSH – what the dialogs ask for:
+    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward
+                          nothing (key testenv/keys/id_ed25519_dev is set in dev-connections.yaml)
+    dev-multidb-password  user pwuser, password  $(v DEV_SSH_PASSWORD)
+    dev-mysql-passphrase  passphrase of testenv/keys/id_ed25519_dev_pass:  $(v DEV_KEY_PASSPHRASE)
+    *-yubikey connections your security key (identity in Settings → SSH, e.g. ~/.ssh/id_ed25519_sk)
+  3. Databases (Data tab / MCP):
+    dev-mysql-yubikey, dev-mysql-key, dev-postgres-key, dev-mysql-passphrase
+                          nothing – the database user dev has no password
+    dev-multidb-password · mysql / postgres   database login (tests the login feature): Settings → Databases →
+                          Add Login, user pwuser, password  $(v DEV_DB_PASSWORD)  – assign it in the Connections tab →
+                          dev-multidb-password → module mysql / postgres → Your settings → Login
+    dev-multidb-password · mysql-socket       nothing (auth_socket: the SSH user pwuser is the database user)
+  4. MCP: common MCP (OAuth page in the browser): user dev, password  $(v DEV_MCP_PASSWORD)
+     – same login for dev-mcp-oauth-direct ($(mcp_direct_url 42180)); dev-mcp-open-direct needs no login
+  5. AI file access: turned on in the modules of dev-mysql-key, dev-postgres-key, dev-sftp-only, dev-scp-only and
+     dev-local-folder – MCP tab → File Sources.
+
+  Still asked again or "Permission denied"? A value saved by an earlier setup run (other .env) may be in the app's
+  secret store: Settings → Secrets → remove the entries of pwuser / the test database login, then connect again.
+EOF2
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --credentials) credentials; exit $? ;;
+        --check) ONLY_CHECK=yes; shift ;;
+        --keep-data) KEEP_DATA=yes; shift ;;
+        --no-start) START=no; shift ;;
+        --sk-pubkey) SK_PUBKEY="$2"; shift 2 ;;
+        --host) HOST_ADDR="$2"; shift 2 ;;
+        --bind) BIND_ADDR="$2"; shift 2 ;;
+        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+        *) echo "Unknown option $1 (see --help)"; exit 2 ;;
+    esac
+done
+
+case "$HOST_ADDR" in
+    *[!A-Za-z0-9.:_-]*|-*) echo "--host: only letters, digits, . : _ -"; exit 2 ;;
+esac
+
+random() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24; }
+
+# Host of the MCP server reachable without SSH (mcp-direct, port 42180): a domain on this machine – *.localhost resolves
+# to 127.0.0.1 without /etc/hosts (macOS, systemd-resolved, curl, browsers) – else the address given with --host.
+mcp_direct_host() {
+    case "$1" in
+        127.0.0.1|localhost) echo "mcp.molecp.localhost" ;;
+        *:*) echo "[$1]" ;;
+        *) echo "$1" ;;
+    esac
+}
+mcp_direct_url() { echo "http://$(mcp_direct_host "$HOST_ADDR"):$1/mcp"; }
+MCP_OAUTH_URL=$(mcp_direct_url 42180)
+MCP_OPEN_URL=$(mcp_direct_url 42181)
+
+# Checks every test login against the running containers, like the app logs in (pinned host keys, keys, password and
+# passphrase through SSH_ASKPASS – secrets via environment, never argv). Returns 1 when one failed.
+check_all() {
+    local addr tmp failed=0
+    set +e # every check reports its result; a failing login must not end the script
+    env_value() { grep "^$1=" .env | cut -d= -f2-; }
+    addr=$(env_value BIND)
+    case "$addr" in ""|0.0.0.0) addr=127.0.0.1 ;; esac
+    tmp=$(mktemp -d)
+    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126; do
+        printf '[%s]:%s %s\n' "$addr" "${host#*:}" "$(cut -d' ' -f1,2 "keys/hostkeys/${host%%:*}/ssh_host_ed25519_key.pub")"
+    done > "$tmp/known_hosts"
+    for host in ssh-mysql ssh-postgres; do
+        printf '%s.molecp.test %s\n' "$host" "$(cut -d' ' -f1,2 "keys/hostkeys/$host/ssh_host_ed25519_key.pub")"
+    done >> "$tmp/known_hosts"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$MOLECP_TESTENV_SECRET"\n' > "$tmp/askpass"
+    chmod 700 "$tmp/askpass"
+    local base=(-F /dev/null -o "UserKnownHostsFile=$tmp/known_hosts" -o StrictHostKeyChecking=yes -o BatchMode=no
+        -o ConnectTimeout=10 -o IdentityAgent=none -o LogLevel=ERROR -o NumberOfPasswordPrompts=1)
+    local devkey=(-i keys/id_ed25519_dev -o IdentitiesOnly=yes)
+    local jump="ssh ${base[*]} ${devkey[*]} -W %h:%p -p 42122 dev@$addr"
+    result() {
+        if [ "$1" -eq 0 ]; then echo "  ok    $2"; else echo "  FAIL  $2${3:+ – $3}"; failed=1; fi
+    }
+    retry() { # retry <seconds> <command…> – the databases need a while for their first start
+        local until=$(( $(date +%s) + $1 )); shift
+        while ! "$@" >/dev/null 2>&1; do
+            [ "$(date +%s)" -lt "$until" ] || return 1
+            sleep 3
+        done
+    }
+    askpass() { MOLECP_TESTENV_SECRET="$1" SSH_ASKPASS="$tmp/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=:0 "${@:2}"; }
+
+    echo "Checking the test logins…"
+    ssh "${base[@]}" "${devkey[@]}" -p 42122 "dev@$addr" true </dev/null >/dev/null 2>&1
+    result $? "jump host: key login (dev)"
+    ssh "${base[@]}" "${devkey[@]}" -o "ProxyCommand=$jump" dev@ssh-mysql.molecp.test \
+        'test -S /var/run/mysqld/mysqld.sock && test -f files/.hidden-notes.txt' </dev/null >/dev/null 2>&1
+    result $? "dev-mysql-key: via the jump host, MySQL socket and sample files there"
+    ssh "${base[@]}" "${devkey[@]}" -o "ProxyCommand=$jump" dev@ssh-postgres.molecp.test true </dev/null >/dev/null 2>&1
+    result $? "dev-postgres-key: via the jump host"
+    ssh "${base[@]}" "${devkey[@]}" -p 42122 "dev@$addr" 'wget -qO- http://web-internal.molecp.test:8080/' \
+        </dev/null 2>/dev/null | grep -q 'Internal dashboard'
+    result $? "dev-web-forward: web-internal answers behind the jump host"
+    askpass "$(env_value DEV_SSH_PASSWORD)" ssh "${base[@]}" -o PubkeyAuthentication=no \
+        -o PreferredAuthentications=password -p 42124 "pwuser@$addr" 'test -S /var/run/mysqld2/mysqld.sock' \
+        </dev/null >/dev/null 2>&1
+    result $? "dev-multidb-password: password login (pwuser), auth_socket MySQL socket there" "password in .env does not match the container – rerun setup.sh"
+    askpass "$(env_value DEV_KEY_PASSPHRASE)" ssh "${base[@]}" -i keys/id_ed25519_dev_pass -o IdentitiesOnly=yes \
+        -p 42124 "dev@$addr" true </dev/null >/dev/null 2>&1
+    result $? "dev-mysql-passphrase: key with passphrase"
+    local sftp_base=(-q -F /dev/null -o "UserKnownHostsFile=$tmp/known_hosts" -o IdentityAgent=none
+        -o IdentitiesOnly=yes -i keys/id_ed25519_dev)
+    echo "ls /upload/files/docs" | sftp "${sftp_base[@]}" -P 42125 -b - "upload@$addr" 2>/dev/null | grep -q plans.md
+    result $? "dev-sftp-only: SFTP-only account (upload), sample files"
+    scp -O "${sftp_base[@]}" -P 42126 "dev@$addr:files/docs/plans.md" "$tmp/plans.md" </dev/null >/dev/null 2>&1 \
+        && ! echo "ls" | sftp "${sftp_base[@]}" -P 42126 -b - "dev@$addr" >/dev/null 2>&1
+    result $? "dev-scp-only: scp -O works, SFTP is refused"
+    retry 180 docker compose exec -T db-mysql mysql -h127.0.0.1 -udev -e 'SELECT COUNT(*) FROM shop_dev.customers'
+    result $? "MySQL: user dev without password, dummy data loaded"
+    MYSQL_PWD=$(env_value DEV_DB_PASSWORD) retry 30 docker compose exec -T -e MYSQL_PWD db-mysql \
+        mysql -h127.0.0.1 -upwuser -e 'SELECT 1'
+    result $? "MySQL: database login pwuser (password)" "database volume older than .env – rerun setup.sh without --keep-data"
+    retry 120 docker compose exec -T db-postgres psql -h 127.0.0.1 -U dev -d webstats -tAc 'SELECT count(*) FROM tracking.sessions'
+    result $? "PostgreSQL: user dev without password, dummy data loaded"
+    PGPASSWORD=$(env_value DEV_DB_PASSWORD) retry 30 docker compose exec -T -e PGPASSWORD db-postgres \
+        psql -h 127.0.0.1 -U pwuser -d crm -tAc 'SELECT 1'
+    result $? "PostgreSQL: database login pwuser (password)" "database volume older than .env – rerun setup.sh without --keep-data"
+    retry 60 docker compose exec -T mcp-oauth python -c \
+        "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/.well-known/oauth-protected-resource')"
+    result $? "common MCP server answers"
+    local direct
+    direct="http://$(mcp_direct_host "$addr"):42180"
+    retry 60 sh -c "curl -fsS '$direct/.well-known/oauth-protected-resource' | grep -q '\"$direct/mcp\"'"
+    result $? "dev-mcp-oauth-direct: OAuth MCP server without SSH at $direct/mcp"
+    local open="http://$(mcp_direct_host "$addr"):42181/mcp"
+    retry 60 sh -c "curl -fsS -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+        -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"setup\",\"version\":\"1\"}}}' \
+        '$open' | grep -q serverInfo"
+    result $? "dev-mcp-open-direct: MCP server without login at $open"
+    test -f local-files/reports/q3-summary.md && test -f local-files/.private/notes.txt
+    result $? "dev-local-folder: sample folder testenv/local-files"
+    echo "  –     *-yubikey connections: need your security key – not checked here"
+    rm -rf "$tmp"
+    set -e
+    return $failed
+}
+
+if [ "$ONLY_CHECK" = yes ]; then
+    [ -f .env ] || { echo "No .env yet – run testenv/setup.sh first."; exit 1; }
+    check_all
+    exit $?
+fi
+
+# 1. Passwords (.env)
+if [ ! -f .env ]; then
+    {
+        echo "# Test environment passwords (generated by setup.sh) – test values only"
+        echo "BIND=127.0.0.1"
+        echo "DEV_SSH_PASSWORD=$(random)"
+        echo "DEV_DB_PASSWORD=$(random)"
+        echo "DEV_KEY_PASSPHRASE=$(random)"
+        echo "DEV_MCP_PASSWORD=$(random)"
+        echo "DEV_MCP_DB_PASSWORD=$(random)"
+        echo "MYSQL_ROOT_PASSWORD=$(random)"
+        echo "POSTGRES_PASSWORD=$(random)"
+        echo "MCP_AUTH=oauth"
+    } > .env
+    echo "Created .env (passwords)"
+fi
+if [ -n "$BIND_ADDR" ]; then
+    sed -i.bak "s/^BIND=.*/BIND=$BIND_ADDR/" .env && rm -f .env.bak
+fi
+chmod 600 .env
+passphrase=$(sed -n 's/^DEV_KEY_PASSPHRASE=//p' .env)
+
+# 2. Keys
+mkdir -p keys/hostkeys
+chmod 700 keys
+[ -f keys/id_ed25519_dev ] || ssh-keygen -q -t ed25519 -N "" -C "molecp-dev" -f keys/id_ed25519_dev
+[ -f keys/id_ed25519_dev_pass ] || ssh-keygen -q -t ed25519 -N "$passphrase" -C "molecp-dev-passphrase" \
+    -f keys/id_ed25519_dev_pass
+for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only; do
+    mkdir -p "keys/hostkeys/$host"
+    [ -f "keys/hostkeys/$host/ssh_host_ed25519_key" ] || \
+        ssh-keygen -q -t ed25519 -N "" -C "$host.molecp.test" -f "keys/hostkeys/$host/ssh_host_ed25519_key"
+    # the containers read them as root; 0644 for the folder content mounted read-only
+    chmod 755 "keys/hostkeys/$host"
+    chmod 644 "keys/hostkeys/$host/"*
+done
+# a key no container uses – its fingerprint is the deliberately wrong pin of dev-wrong-hostkey
+[ -f keys/wrong-hostkey ] || ssh-keygen -q -t ed25519 -N "" -C "wrong" -f keys/wrong-hostkey
+
+# 3. authorized_keys: test keys + security key
+if [ -z "$SK_PUBKEY" ]; then
+    if [ -f keys/security-key.pub ]; then
+        SK_PUBKEY=keys/security-key.pub
+    else
+        for candidate in "$HOME"/.ssh/*_sk.pub; do
+            [ -f "$candidate" ] && { SK_PUBKEY="$candidate"; break; }
+        done
+    fi
+fi
+{
+    cat keys/id_ed25519_dev.pub keys/id_ed25519_dev_pass.pub
+    if [ -n "$SK_PUBKEY" ]; then
+        grep -E '^(sk-|ssh-|ecdsa-)' "$SK_PUBKEY"
+    fi
+} > keys/authorized_keys
+chmod 644 keys/authorized_keys
+if [ -n "$SK_PUBKEY" ]; then
+    [ "$SK_PUBKEY" = keys/security-key.pub ] || cp "$SK_PUBKEY" keys/security-key.pub
+    echo "Security key: $(ssh-keygen -lf keys/security-key.pub | head -1)"
+else
+    echo "WARNING: no security key public key – the *-yubikey connections will refuse your key."
+    echo "         ssh-keygen -y -f ~/.ssh/id_ed25519_sk > testenv/keys/security-key.pub && testenv/setup.sh"
+fi
+
+# 4. dev-connections.yaml
+KEYDIR="$(pwd)/keys"
+# Below $HOME as ~/…: the project is synced between the Mac and the Linux test machine, and an absolute
+# /Users/<name>/… path from the Mac failed there ("no such identity", Linux test 2026-11-24). ssh and the app
+# expand ~ in `key:` on both systems.
+case "$KEYDIR" in
+    "$HOME"/*) KEYDIR="~/${KEYDIR#"$HOME"/}" ;;
+esac
+case "$KEYDIR" in
+    *" "*) echo "WARNING: the key path contains spaces – ssh may not read it from the generated config." ;;
+esac
+LOCALDIR="$(pwd)/local-files"
+case "$LOCALDIR" in
+    "$HOME"/*) LOCALDIR="~/${LOCALDIR#"$HOME"/}" ;;
+esac
+fp() { ssh-keygen -lf "$1" -E sha256 | awk '{print $2}'; }
+FP_JUMP=$(fp keys/hostkeys/ssh-jump/ssh_host_ed25519_key.pub)
+FP_MYSQL=$(fp keys/hostkeys/ssh-mysql/ssh_host_ed25519_key.pub)
+FP_POSTGRES=$(fp keys/hostkeys/ssh-postgres/ssh_host_ed25519_key.pub)
+FP_MULTIDB=$(fp keys/hostkeys/ssh-multidb/ssh_host_ed25519_key.pub)
+FP_SFTP=$(fp keys/hostkeys/sftp-only/ssh_host_ed25519_key.pub)
+FP_SCP=$(fp keys/hostkeys/scp-only/ssh_host_ed25519_key.pub)
+FP_WRONG=$(fp keys/wrong-hostkey.pub)
+
+cat > dev-connections.yaml <<YAML
+# Test connections of testenv/compose.yaml (generated by testenv/setup.sh – rerun it instead of editing; import it in
+# the Connections tab). Names say what is tested: dev-<target>-<login>. Logins: *-yubikey = your security key
+# (identity from Settings), *-key = test key, *-password / *-passphrase = values in testenv/.env. Database logins: user
+# dev / pwuser, password DEV_DB_PASSWORD. The ids are fixed so a re-import updates the connections (also renamed ones)
+# instead of adding new ones.
+format: molecp-connections
+version: 1
+scope: team
+team: dev
+connections:
+  # Jump hosts
+  - id: DEV-JUMP-YUBIKEY
+    name: dev-jump-yubikey
+    group: Jump hosts
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42122
+    user: dev
+    hostkey: ${FP_JUMP}
+    jump-host: yes
+    control:
+      master: auto
+      path: /tmp/molecp-dev-jy-%h:%p
+      persist: 10m
+    modules:
+      - type: terminal
+      - type: files
+  - id: DEV-JUMP-KEY
+    name: dev-jump-key
+    group: Jump hosts
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42122
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_JUMP}
+    jump-host: yes
+    control:
+      master: auto
+      path: /tmp/molecp-dev-jk-%h:%p
+      persist: 10m
+    modules:
+      - type: terminal
+      - type: files
+  # dev-yubikey: security key, jump host 1/2 + server 2/2
+  - id: DEV-MYSQL1
+    name: dev-mysql-yubikey
+    group: dev-yubikey
+    teams:
+      - dev
+    host: ssh-mysql.molecp.test
+    port: 22
+    via: dev-jump-yubikey
+    user: dev
+    hostkey: ${FP_MYSQL}
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33901
+        target: /var/run/mysqld/mysqld.sock
+      - type: mcp
+        name: common
+        url: http://mcp-oauth.molecp.test:8080/mcp
+        local-port: 48980
+        auth: oauth
+      - type: mount
+        path: /upload
+        mount: molecp-dev-sftp-only
+        endpoint:
+          host: ${HOST_ADDR}
+          port: 42125
+          user: upload
+          key: ${KEYDIR}/id_ed25519_dev
+          hostkey: ${FP_SFTP}
+  # dev-key: test key, no security key
+  - id: DEV-MYSQL1-KEY
+    name: dev-mysql-key
+    group: dev-key
+    teams:
+      - dev
+    host: ssh-mysql.molecp.test
+    port: 22
+    via: dev-jump-key
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_MYSQL}
+    modules:
+      - type: terminal
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33911
+        target: /var/run/mysqld/mysqld.sock
+      - type: mcp
+        name: common
+        url: http://mcp-oauth.molecp.test:8080/mcp
+        local-port: 48981
+        auth: oauth
+      - type: files
+        path: /home/dev/files
+        ai: auto
+      - type: mount
+        path: /home/dev/files
+        mount: molecp-dev-mysql
+        ai: named
+  - id: DEV-POSTGRES1
+    name: dev-postgres-key
+    group: dev-key
+    teams:
+      - dev
+    host: ssh-postgres.molecp.test
+    port: 22
+    via: dev-jump-key
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_POSTGRES}
+    modules:
+      - type: terminal
+      - type: database
+        name: postgres
+        engine: postgresql
+        local-port: 48901
+        target: db-postgres.molecp.test:5432
+      - type: files
+        path: /home/dev/files
+        ai: named
+        hidden-files: yes
+        max-age: 1
+      - type: mount
+        path: /home/dev/files
+        mount: molecp-dev-postgres
+  # dev-password: password login / key with passphrase on the multi-database host
+  - id: DEV-PASSWORD1
+    name: dev-multidb-password
+    group: dev-password
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42124
+    user: pwuser
+    auth: password
+    hostkey: ${FP_MULTIDB}
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33902
+        target: db-mysql.molecp.test:3306
+        ai: named
+      - type: database
+        name: postgres
+        engine: postgresql
+        local-port: 48902
+        target: db-postgres.molecp.test:5432
+        ai: named
+      - type: database
+        name: mysql-socket
+        engine: mysql
+        local-port: 33905
+        target: /var/run/mysqld2/mysqld.sock
+        ai: named
+  - id: DEV-PASSPHRASE1
+    name: dev-mysql-passphrase
+    group: dev-password
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42124
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev_pass
+    hostkey: ${FP_MULTIDB}
+    modules:
+      - type: terminal
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33903
+        target: db-mysql.molecp.test:3306
+      - type: files
+        path: /home/dev/files
+      - type: mount
+        path: /home/dev/files
+        mount: molecp-dev-multidb
+  # dev-files: file accounts without a terminal or mount, and a local folder
+  - id: DEV-SFTP-ONLY
+    name: dev-sftp-only
+    group: dev-files
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42125
+    user: upload
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_SFTP}
+    modules:
+      - type: files
+        path: /upload/files
+        ai: auto
+        summaries: session
+  - id: DEV-SCP-ONLY
+    name: dev-scp-only
+    group: dev-files
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42126
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_SCP}
+    modules:
+      - type: files
+        path: /home/dev/files
+        protocol: scp
+        ai: auto
+        summaries: never
+  - id: DEV-LOCAL-FOLDER
+    name: dev-local-folder
+    group: dev-files
+    teams:
+      - dev
+    modules:
+      - type: folder
+        name: samples
+        path: ${LOCALDIR}
+        max-age: 72
+  # dev-mcp: MCP servers without SSH
+  - id: DEV-MCP-DIRECT
+    name: dev-mcp-oauth-direct
+    group: dev-mcp
+    teams:
+      - dev
+    modules:
+      - type: mcp
+        name: common
+        url: ${MCP_OAUTH_URL}
+        auth: oauth
+  - id: DEV-MCP-OPEN
+    name: dev-mcp-open-direct
+    group: dev-mcp
+    teams:
+      - dev
+    modules:
+      - type: mcp
+        name: open
+        url: ${MCP_OPEN_URL}
+        auth: none
+  # dev-forward: a web app only reachable inside the network, opened through an SSH forward (no terminal)
+  - id: DEV-WEB-FORWARD
+    name: dev-web-forward
+    group: dev-forward
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42122
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_JUMP}
+    modules:
+      - type: forward
+        name: web
+        local-port: 48310
+        target: web-internal.molecp.test:8080
+        open: http://127.0.0.1:48310/
+  # dev-hostkey: pinned host key mismatch
+  - id: DEV-WRONG-HOSTKEY
+    name: dev-wrong-hostkey
+    group: dev-hostkey
+    teams:
+      - dev
+    host: localhost
+    port: 42124
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_WRONG}
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33904
+        target: db-mysql.molecp.test:3306
+YAML
+chmod 644 dev-connections.yaml
+echo "Wrote dev-connections.yaml (host $HOST_ADDR)"
+
+if [ "$START" = no ]; then
+    credentials
+    echo
+    echo "Next (where Docker runs): testenv/setup.sh – starts the containers and checks every login"
+    exit 0
+fi
+if ! docker info >/dev/null 2>&1; then
+    echo "Docker is not running – start it, then run testenv/setup.sh again (or --no-start to only write the files)."
+    exit 1
+fi
+
+# 5. Containers: recreated with the current .env (a restart keeps the old environment); the database volumes are reset
+#    unless --keep-data – their users and passwords are created only on a fresh volume.
+if [ "$KEEP_DATA" = no ]; then
+    echo "Resetting the containers and database volumes (dummy data)…"
+    docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+fi
+echo "Starting the containers…"
+docker compose up -d --build --force-recreate --wait --wait-timeout 300
+
+echo
+if check_all; then
+    echo
+    echo "All checks passed – the test servers work."
+else
+    echo
+    echo "Some checks failed (see above) – `docker compose logs <service>` shows why."
+fi
+credentials

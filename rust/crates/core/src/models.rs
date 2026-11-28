@@ -1,0 +1,543 @@
+//! Runtime model of a connection (`ServerEntry`): forwards, SFTP endpoint, database sources – projected from
+//! connections.yaml (`connections::Connection::server`).
+//!
+//! Connection files are passed around in chats – they are untrusted input. `unsafe_value_problem` rejects
+//! values that could add own lines to the ssh config, run in the terminal script or be read as an ssh option.
+
+use std::fmt;
+
+use crate::text::{has_control_characters, last_path_component, lower};
+use crate::yaml;
+
+/// `auth:` – login with a key (default) or a password (saved in the Keychain / Secret Service).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoginAuth {
+    Key,
+    Password,
+}
+
+impl LoginAuth {
+    pub fn from_yaml(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "key" => Some(Self::Key),
+            "password" => Some(Self::Password),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Password => "password",
+        }
+    }
+}
+
+/// Database behind a forward (MCP queries, data catalog, Data tab).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DatabaseEngine {
+    Mysql,
+    Postgresql,
+}
+
+impl DatabaseEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mysql => "mysql",
+            Self::Postgresql => "postgresql",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Mysql => "MySQL",
+            Self::Postgresql => "PostgreSQL",
+        }
+    }
+
+    pub fn from_raw(value: &str) -> Option<Self> {
+        match value {
+            "mysql" => Some(Self::Mysql),
+            "postgresql" => Some(Self::Postgresql),
+            _ => None,
+        }
+    }
+}
+
+/// Use of a database by AI assistants (MCP): `auto` = `find_data` may pick it, `named` = only when the user names
+/// it, `off` = never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AiAccess {
+    #[default]
+    Auto,
+    Named,
+    Off,
+}
+
+impl AiAccess {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Named => "named",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "auto" => Some(Self::Auto),
+            "named" => Some(Self::Named),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// What a forward is for – set explicitly in connections.yaml (database modules name their engine).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ForwardKind {
+    #[default]
+    Plain,
+    Database(DatabaseEngine),
+    /// Tunnel to a remote MCP server (gateway).
+    Mcp,
+}
+
+/// One `LocalForward` of a server.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct ForwardEntry {
+    /// Optional label, e.g. "mysql".
+    pub name: Option<String>,
+    /// Default local port.
+    pub port: Option<i64>,
+    /// Remote side: unix socket path or host:port.
+    pub target: String,
+    pub kind: ForwardKind,
+    /// URL for "Open" (plain forwards; http/https only, checked on load).
+    pub open: Option<String>,
+    /// Database shown in the Data tab.
+    pub data_tab: bool,
+    /// Database use by AI assistants.
+    pub ai: AiAccess,
+}
+
+impl ForwardEntry {
+    pub fn label(&self) -> String {
+        if let Some(name) = &self.name
+            && !name.is_empty()
+        {
+            return name.clone();
+        }
+        if self.target.ends_with("mysqld.sock") {
+            return "mysql".to_owned();
+        }
+        last_path_component(&self.target)
+    }
+
+    /// Database behind the forward (explicit kind).
+    pub fn engine(&self) -> Option<DatabaseEngine> {
+        match self.kind {
+            ForwardKind::Database(engine) => Some(engine),
+            ForwardKind::Plain | ForwardKind::Mcp => None,
+        }
+    }
+}
+
+/// One database of a server: a MySQL/PostgreSQL forward. The unit of the Data tab, MCP, the data catalog and database
+/// logins (ADR 0031) – a server may run several MySQL and PostgreSQL instances.
+///
+/// The id of the server's **first** database forward is the server id itself, so catalogs, login assignments, query
+/// tabs and MCP calls saved before several databases per server existed keep working. Further ones are
+/// `<server>/<forward label>` (`dev-password1/postgres`), or `<server>/forward<n>` (n = position, 1-based) when the
+/// label is not unique among the server's forwards or not a valid name. `/` never occurs in a server id.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DatabaseSource {
+    pub id: String,
+    /// Server id – the tunnel, SSH login and Connect selection belong to the server.
+    pub server: String,
+    /// Index into `ServerEntry::forwards`.
+    pub forward: usize,
+    pub engine: DatabaseEngine,
+    /// The forward's label ("mysql", "postgres").
+    pub label: String,
+    /// The server's first database forward (id = server id).
+    pub primary: bool,
+    /// Offered in the Data tab (database module, ADR 0033).
+    pub data_tab: bool,
+    /// Use by AI assistants (MCP): `off` sources are left out of MCP entirely.
+    pub ai: AiAccess,
+    /// Its own tunnel `<server>+<module>` (ADR 0033) – state, connect and disconnect go there.
+    pub tunnel: String,
+}
+
+impl DatabaseSource {
+    /// Separator between server id and forward in a source id.
+    pub const SEPARATOR: char = '/';
+
+    /// "dev-password1 · postgres" for further databases, the server id for the first one.
+    pub fn title(&self) -> String {
+        if self.primary {
+            self.server.clone()
+        } else {
+            format!("{} · {}", self.server, self.label)
+        }
+    }
+}
+
+/// Server id of a source id (`dev-password1/postgres` → `dev-password1`).
+pub fn source_server_id(source: &str) -> &str {
+    source
+        .split_once(DatabaseSource::SEPARATOR)
+        .map_or(source, |(server, _)| server)
+}
+
+/// The files module as the runtime sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub enum Files {
+    /// No files module – no file browser.
+    #[default]
+    None,
+    /// File browser over the SSH login; the start folder (`""` = the login folder).
+    Browser(String),
+    /// `protocol: scp`: the server has no SFTP subsystem – no file browser, only AI file access over `ssh ls/find` +
+    /// `scp` (ADR 0037). Over a ControlMaster ssh reports the missing subsystem only as exit 255, so the browser
+    /// showed a bare "Connection closed" (Linux test 2026-11-28); Connect now shows why the browser is missing.
+    ScpOnly,
+}
+
+impl Files {
+    /// Start folder of the file browser (`None` = no browser over the SSH login).
+    pub fn browser_start(&self) -> Option<&str> {
+        match self {
+            Self::Browser(start) => Some(start),
+            Self::None | Self::ScpOnly => None,
+        }
+    }
+}
+
+/// Optional SFTP endpoint of a server (mount, file browser, upload).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct SftpEntry {
+    /// `None` = the server itself (its host, port and jump host).
+    pub host: Option<String>,
+    pub port: Option<i64>,
+    /// Jump host for an own SFTP host; `None` = direct connection.
+    pub proxy: Option<String>,
+    /// `None` = the server's user, then the user from the settings.
+    pub user: Option<String>,
+    /// `None` = the server's key, then the key from the settings.
+    pub key: Option<String>,
+    /// `None` = like the server.
+    pub auth: Option<LoginAuth>,
+    /// Pinned host keys of an own SFTP host (without own host the server's apply).
+    pub host_keys: Vec<String>,
+    /// Remote directory to mount.
+    pub path: String,
+    /// Default local mount point: a plain name (below the mount folder from the settings) or a path.
+    pub mount: String,
+}
+
+/// Runtime view of one SSH connection (server or jump host) – projected from connections.yaml
+/// (`connections::Connection::server`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct ServerEntry {
+    /// First alias of `name`, unique within the file – the key of selections and settings.
+    pub id: String,
+    /// Stable connection id (connections.yaml).
+    pub uid: String,
+    /// Display group (`group:` of the connection).
+    pub group: String,
+    pub names: Vec<String>,
+    pub host: String,
+    pub port: Option<i64>,
+    pub proxy: Option<String>,
+    /// Login user; `None` = the user from the settings.
+    pub user: Option<String>,
+    /// Key file (`IdentityFile`); `None` = the key from the settings.
+    pub key: Option<String>,
+    /// Login method; `None` = key.
+    pub auth: Option<LoginAuth>,
+    /// Pinned host keys (`hostkey:`): SHA256 fingerprints or public key lines.
+    pub host_keys: Vec<String>,
+    /// Local port forwards, several per server possible.
+    pub forwards: Vec<ForwardEntry>,
+    pub forward_agent: Option<bool>,
+    pub control_master: Option<String>,
+    pub control_path: Option<String>,
+    pub control_persist: Option<String>,
+    pub sftp: Option<SftpEntry>,
+    /// Offered as jump host (`jump-host: yes`).
+    pub jump_host: bool,
+    /// Has a terminal module (logins without a terminal: `no-pty`, sftp-only accounts).
+    pub terminal: bool,
+    /// Files module: file browser over the SSH login, or SCP only.
+    pub files: Files,
+    /// Team tags of the connection (ADR 0033) – the panel filters by them when more than one team is loaded.
+    pub teams: Vec<String>,
+    /// Personal connection (not part of team exports).
+    pub personal: bool,
+}
+
+impl ServerEntry {
+    pub fn is_jump_proxy(&self) -> bool {
+        self.jump_host
+    }
+
+    pub fn display_name(&self) -> String {
+        self.names.join(" ")
+    }
+
+    /// A tunnel is possible when the yaml defines at least one forward target.
+    pub fn can_forward(&self) -> bool {
+        !self.forwards.is_empty()
+    }
+
+    /// Tunnel of forward `index` (ADR 0033: one tunnel per module, connected on its own): `<server>+<label>` – also its
+    /// host alias in the app-internal config. `+` never occurs in a name, so the key splits unambiguously.
+    pub fn tunnel_key(&self, index: usize) -> Option<String> {
+        self.forwards
+            .get(index)
+            .map(|f| format!("{}{TUNNEL_SEPARATOR}{}", self.id, f.label()))
+    }
+
+    /// Tunnel keys of all forwards, in forward order.
+    pub fn tunnel_keys(&self) -> Vec<String> {
+        (0..self.forwards.len()).filter_map(|i| self.tunnel_key(i)).collect()
+    }
+
+    /// Index of the forward a tunnel key names.
+    pub fn forward_of_key(&self, key: &str) -> Option<usize> {
+        let (server, label) = split_tunnel_key(key)?;
+        (server == self.id).then(|| self.forwards.iter().position(|f| f.label() == label))?
+    }
+
+    /// Key for per-forward settings (local port overrides). The first forward uses the server id, so overrides
+    /// saved before multiple forwards existed still apply.
+    pub fn forward_key(&self, index: usize) -> String {
+        if index == 0 {
+            self.id.clone()
+        } else {
+            format!("{}#{index}", self.id)
+        }
+    }
+
+    /// The server's databases (MySQL/PostgreSQL forwards) in forward order – see [`DatabaseSource`].
+    pub fn database_sources(&self) -> Vec<DatabaseSource> {
+        let labels: Vec<String> = self.forwards.iter().map(ForwardEntry::label).collect();
+        let mut sources = Vec::new();
+        for (index, forward) in self.forwards.iter().enumerate() {
+            let Some(engine) = forward.engine() else {
+                continue;
+            };
+            let label = labels[index].clone();
+            let primary = sources.is_empty();
+            let id = if primary {
+                self.id.clone()
+            } else if is_valid_alias(&label) && labels.iter().filter(|l| **l == label).count() == 1 {
+                format!("{}{}{label}", self.id, DatabaseSource::SEPARATOR)
+            } else {
+                format!("{}{}forward{}", self.id, DatabaseSource::SEPARATOR, index + 1)
+            };
+            sources.push(DatabaseSource {
+                id,
+                server: self.id.clone(),
+                forward: index,
+                engine,
+                label,
+                primary,
+                data_tab: forward.data_tab,
+                ai: forward.ai,
+                tunnel: format!("{}{TUNNEL_SEPARATOR}{}", self.id, labels[index]),
+            });
+        }
+        sources
+    }
+
+    /// The database with this source id. `<server>/<label>` also names the first database (an AI assistant may
+    /// write it that way).
+    pub fn database_source(&self, id: &str) -> Option<DatabaseSource> {
+        if source_server_id(id) != self.id {
+            return None;
+        }
+        let sources = self.database_sources();
+        if let Some(found) = sources.iter().find(|s| s.id == id) {
+            return Some(found.clone());
+        }
+        let (_, rest) = id.split_once(DatabaseSource::SEPARATOR)?;
+        sources.into_iter().find(|s| s.primary && s.label == rest)
+    }
+
+    /// Host alias of the SFTP endpoint in the generated configs.
+    pub fn sftp_alias(&self) -> String {
+        format!("{}-sftp", self.id)
+    }
+
+    fn sftp_has_own_host(&self) -> bool {
+        self.sftp.as_ref().is_some_and(|s| s.host.is_some())
+    }
+
+    /// SFTP endpoint as connected: without own host it is the server itself (host, port, jump host).
+    pub fn sftp_host_name(&self) -> String {
+        self.sftp
+            .as_ref()
+            .and_then(|s| s.host.clone())
+            .unwrap_or_else(|| self.host.clone())
+    }
+
+    pub fn sftp_port(&self) -> Option<i64> {
+        self.sftp
+            .as_ref()
+            .and_then(|s| s.port)
+            .or(if self.sftp_has_own_host() { None } else { self.port })
+    }
+
+    pub fn sftp_proxy(&self) -> Option<String> {
+        if self.sftp_has_own_host() {
+            self.sftp.as_ref().and_then(|s| s.proxy.clone())
+        } else {
+            self.proxy.clone()
+        }
+    }
+
+    pub fn sftp_user(&self) -> Option<String> {
+        self.sftp
+            .as_ref()
+            .and_then(|s| s.user.clone())
+            .or_else(|| self.user.clone())
+    }
+
+    pub fn sftp_key(&self) -> Option<String> {
+        self.sftp
+            .as_ref()
+            .and_then(|s| s.key.clone())
+            .or_else(|| self.key.clone())
+    }
+
+    pub fn sftp_auth(&self) -> LoginAuth {
+        self.sftp
+            .as_ref()
+            .and_then(|s| s.auth)
+            .or(self.auth)
+            .unwrap_or(LoginAuth::Key)
+    }
+
+    pub fn sftp_host_keys(&self) -> Vec<String> {
+        if self.sftp_has_own_host() {
+            self.sftp.as_ref().map(|s| s.host_keys.clone()).unwrap_or_default()
+        } else {
+            self.host_keys.clone()
+        }
+    }
+
+    /// Why the entry must not be used (`None` = fine).
+    pub fn unsafe_value_problem(&self) -> Option<String> {
+        let label = if self.id.is_empty() { "Server" } else { &self.id };
+        let mut names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        names.extend(self.proxy.as_deref());
+        names.extend(self.sftp.as_ref().and_then(|s| s.proxy.as_deref()));
+        for name in names {
+            if !is_valid_alias(name) {
+                return Some(format!(
+                    "{label}: name “{name}” may only contain letters, digits, “.”, “_” and “-” (not at the start)"
+                ));
+            }
+        }
+        let sftp = self.sftp.as_ref();
+        let mut values: Vec<(&str, Option<&str>)> = vec![
+            ("group", Some(&self.group)),
+            ("host", Some(&self.host)),
+            ("user", self.user.as_deref()),
+            ("key", self.key.as_deref()),
+            ("control master", self.control_master.as_deref()),
+            ("control path", self.control_path.as_deref()),
+            ("control persist", self.control_persist.as_deref()),
+            ("SFTP host", sftp.and_then(|s| s.host.as_deref())),
+            ("SFTP user", sftp.and_then(|s| s.user.as_deref())),
+            ("SFTP key", sftp.and_then(|s| s.key.as_deref())),
+            ("SFTP path", sftp.map(|s| s.path.as_str())),
+            ("SFTP mount", sftp.map(|s| s.mount.as_str())),
+        ];
+        for forward in &self.forwards {
+            values.push(("forward name", forward.name.as_deref()));
+            values.push(("forward target", Some(&forward.target)));
+        }
+        for (field, value) in values {
+            let Some(value) = value else { continue };
+            if has_control_characters(value) {
+                return Some(format!(
+                    "{label}: {field} must not contain line breaks or control characters"
+                ));
+            }
+            if value.starts_with('-') {
+                return Some(format!("{label}: {field} must not start with “-”"));
+            }
+        }
+        None
+    }
+}
+
+/// Separator of a tunnel key `<server>+<module>`.
+pub const TUNNEL_SEPARATOR: char = '+';
+
+/// `(server, module)` of a tunnel key; `None` for a plain server id.
+pub fn split_tunnel_key(key: &str) -> Option<(&str, &str)> {
+    key.rsplit_once(TUNNEL_SEPARATOR)
+}
+
+/// The server a tunnel key or server id belongs to.
+pub fn server_of(key_or_id: &str) -> &str {
+    split_tunnel_key(key_or_id).map_or(key_or_id, |(server, _)| server)
+}
+
+/// ssh host alias: letters, digits, ".", "_", "-" – not "-" first (would be read as an ssh option).
+pub fn is_valid_alias(name: &str) -> bool {
+    match name.chars().next() {
+        None | Some('-') => false,
+        Some(_) => name
+            .chars()
+            .all(|c| c.is_alphabetic() || c.is_numeric() || "._-".contains(c)),
+    }
+}
+
+/// Loading error of connections.yaml (message shown to the user).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogError(pub String);
+
+impl fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CatalogError {}
+
+impl From<yaml::YamlError> for CatalogError {
+    fn from(e: yaml::YamlError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forward_engine() {
+        let f = ForwardEntry {
+            name: None,
+            port: Some(1),
+            target: "/var/run/mysqld/mysqld.sock".into(),
+            ..ForwardEntry::default()
+        };
+        assert_eq!(f.label(), "mysql");
+        assert_eq!(f.engine(), None, "only an explicit kind makes a database");
+        let f = ForwardEntry {
+            name: Some("reporting".into()),
+            port: None,
+            target: "127.0.0.1:8443".into(),
+            ..ForwardEntry::default()
+        };
+        assert_eq!(f.label(), "reporting");
+    }
+}

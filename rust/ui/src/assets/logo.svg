@@ -1,0 +1,303 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="100%" height="100%">
+  <defs>
+    
+    <clipPath id="icon-clip">
+      <rect x="0" y="0" width="1000" height="1000" rx="220" ry="220" />
+    </clipPath>
+
+    
+    <radialGradient id="bg-grad" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#0d1e33" />
+      <stop offset="65%" stop-color="#07101d" />
+      <stop offset="100%" stop-color="#040810" />
+    </radialGradient>
+
+    
+    <filter id="cyan-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="blur1" />
+      <feGaussianBlur stdDeviation="16" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur2" />
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="soft-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="25" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    
+    <linearGradient id="brass-outer" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7d59c" />
+      <stop offset="35%" stop-color="#c98a4b" />
+      <stop offset="75%" stop-color="#7a491e" />
+      <stop offset="100%" stop-color="#4a280d" />
+    </linearGradient>
+
+    <linearGradient id="brass-inner" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#5e3614" />
+      <stop offset="50%" stop-color="#b87a3d" />
+      <stop offset="100%" stop-color="#ffe2b0" />
+    </linearGradient>
+
+    
+    <radialGradient id="lens-grad" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#9cf6ff" />
+      <stop offset="35%" stop-color="#22d3ee" />
+      <stop offset="75%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0c2d48" />
+    </radialGradient>
+
+    
+    <radialGradient id="nose-grad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffd1c1" />
+      <stop offset="50%" stop-color="#f29b82" />
+      <stop offset="85%" stop-color="#c26853" />
+      <stop offset="100%" stop-color="#8a4132" />
+    </radialGradient>
+
+    
+    <linearGradient id="paw-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#212633" />
+      <stop offset="45%" stop-color="#14171f" />
+      <stop offset="100%" stop-color="#0b0d12" />
+    </linearGradient>
+
+    
+    <linearGradient id="claw-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff8eb" />
+      <stop offset="65%" stop-color="#e3d2b9" />
+      <stop offset="100%" stop-color="#9e8c73" />
+    </linearGradient>
+
+    
+    <linearGradient id="mound-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#28384d" />
+      <stop offset="30%" stop-color="#141e2b" />
+      <stop offset="100%" stop-color="#060c14" />
+    </linearGradient>
+
+    
+    <linearGradient id="text-cyan" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4df4ff" />
+      <stop offset="100%" stop-color="#00d8f5" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#icon-clip)">
+    
+    <rect width="1000" height="1000" fill="url(#bg-grad)" />
+
+    
+    <circle cx="500" cy="430" r="340" fill="#00d8f5" opacity="0.14" filter="url(#soft-glow)" />
+
+    
+    <g id="network-mesh" stroke="#29e8ff" fill="none">
+      
+      <path d="M 185 525 A 385 385 0 0 1 815 525" stroke-width="5" opacity="0.9" />
+      
+      
+      <g stroke-width="3.5" opacity="0.8">
+        
+        <line x1="215" y1="215" x2="385" y2="128" />
+        <line x1="385" y1="128" x2="500" y2="88" />
+        <line x1="500" y1="88" x2="615" y2="128" />
+        <line x1="615" y1="128" x2="775" y2="215" />
+        
+        <line x1="215" y1="215" x2="500" y2="175" />
+        <line x1="500" y1="88" x2="500" y2="175" />
+        <line x1="775" y1="215" x2="500" y2="175" />
+        
+        <line x1="385" y1="128" x2="500" y2="175" />
+        <line x1="615" y1="128" x2="500" y2="175" />
+        <line x1="385" y1="128" x2="335" y2="225" />
+        <line x1="615" y1="128" x2="665" y2="225" />
+        <line x1="215" y1="215" x2="335" y2="225" />
+        <line x1="775" y1="215" x2="665" y2="225" />
+
+        
+        <line x1="118" y1="425" x2="175" y2="310" />
+        <line x1="175" y1="310" x2="215" y2="215" />
+        <line x1="118" y1="425" x2="215" y2="415" />
+        <line x1="215" y1="215" x2="215" y2="415" />
+        <line x1="175" y1="310" x2="215" y2="415" />
+        <line x1="175" y1="310" x2="275" y2="335" />
+        <line x1="215" y1="215" x2="275" y2="335" />
+        <line x1="215" y1="415" x2="275" y2="335" />
+        <line x1="118" y1="425" x2="188" y2="515" />
+        <line x1="215" y1="415" x2="205" y2="500" />
+
+        
+        <line x1="882" y1="422" x2="825" y2="310" />
+        <line x1="825" y1="310" x2="775" y2="215" />
+        <line x1="882" y1="422" x2="785" y2="415" />
+        <line x1="775" y1="215" x2="785" y2="415" />
+        <line x1="825" y1="310" x2="785" y2="415" />
+        <line x1="825" y1="310" x2="725" y2="335" />
+        <line x1="775" y1="215" x2="725" y2="335" />
+        <line x1="785" y1="415" x2="725" y2="335" />
+        <line x1="882" y1="422" x2="812" y2="515" />
+        <line x1="785" y1="415" x2="795" y2="500" />
+      </g>
+
+      
+      <g fill="#ffffff" stroke="none">
+        <circle cx="118" cy="425" r="18" />
+        <circle cx="215" cy="215" r="21" />
+        <circle cx="500" cy="88" r="22" />
+        <circle cx="775" cy="215" r="22" />
+        <circle cx="882" cy="422" r="18" />
+        
+        <circle cx="385" cy="128" r="8" />
+        <circle cx="615" cy="128" r="8" />
+        <circle cx="500" cy="175" r="7" />
+        <circle cx="175" cy="310" r="8" />
+        <circle cx="215" cy="415" r="8" />
+        <circle cx="275" cy="335" r="7" />
+        <circle cx="825" cy="310" r="8" />
+        <circle cx="785" cy="415" r="8" />
+        <circle cx="725" cy="335" r="7" />
+      </g>
+    </g>
+
+    
+    <g>
+      <path d="M 235 585 C 245 360, 325 225, 500 225 C 675 225, 755 360, 765 585 L 235 585 Z" fill="#14161c" />
+      <path d="M 290 380 C 340 265, 420 235, 500 235 C 580 235, 660 265, 710 380 C 630 330, 370 330, 290 380 Z" fill="#1d2029" opacity="0.6" />
+    </g>
+
+    
+    <g id="goggles">
+      <path d="M 282 355 C 282 300, 300 265, 330 250 L 340 295 C 312 312, 292 335, 282 365 Z" fill="url(#brass-outer)" stroke="#0d0f14" stroke-width="4" />
+      <path d="M 718 355 C 718 300, 700 265, 670 250 L 660 295 C 688 312, 708 335, 718 365 Z" fill="url(#brass-outer)" stroke="#0d0f14" stroke-width="4" />
+      <path d="M 281 345 C 300 315, 325 298, 355 288 L 358 304 C 325 316, 298 335, 282 366 Z" fill="#090b10" />
+      <path d="M 719 345 C 700 315, 675 298, 645 288 L 642 304 C 675 316, 702 335, 718 366 Z" fill="#090b10" />
+
+      <path d="M 455 202 C 485 194, 515 194, 545 202 L 542 242 C 512 234, 488 234, 458 242 Z" fill="url(#brass-outer)" stroke="#1a110a" stroke-width="3" />
+      <path d="M 462 232 C 488 225, 512 225, 538 232 L 536 244 C 512 237, 488 237, 464 244 Z" fill="#3a200c" />
+
+      
+      <g transform="translate(392, 242) rotate(-17)">
+        <ellipse cx="0" cy="14" rx="82" ry="64" fill="#3d220d" />
+        <ellipse cx="0" cy="8" rx="82" ry="64" fill="url(#brass-outer)" stroke="#241306" stroke-width="3" />
+        <ellipse cx="0" cy="4" rx="68" ry="52" fill="url(#brass-inner)" />
+        <ellipse cx="0" cy="4" rx="58" ry="43" fill="url(#lens-grad)" stroke="#14293d" stroke-width="3" />
+        <path d="M -38 -12 C -25 -30, 10 -32, 32 -18 C 12 -14, -15 -6, -32 8 Z" fill="#ffffff" opacity="0.55" />
+        <ellipse cx="-24" cy="-16" rx="14" ry="7" transform="rotate(-15 -24 -16)" fill="#ffffff" opacity="0.85" />
+      </g>
+
+      
+      <g transform="translate(604, 242) rotate(17)">
+        <ellipse cx="0" cy="14" rx="82" ry="64" fill="#3d220d" />
+        <ellipse cx="0" cy="8" rx="82" ry="64" fill="url(#brass-outer)" stroke="#241306" stroke-width="3" />
+        <ellipse cx="0" cy="4" rx="68" ry="52" fill="url(#brass-inner)" />
+        <ellipse cx="0" cy="4" rx="58" ry="43" fill="url(#lens-grad)" stroke="#14293d" stroke-width="3" />
+        <path d="M -32 -18 C -10 -32, 25 -30, 38 -12 C 15 -6, -12 -14, -32 -18 Z" fill="#ffffff" opacity="0.55" />
+        <ellipse cx="-18" cy="-16" rx="15" ry="8" transform="rotate(-10 -18 -16)" fill="#ffffff" opacity="0.85" />
+      </g>
+    </g>
+
+    
+    <g id="face">
+      <ellipse cx="434" cy="353" rx="13" ry="33" fill="#fcf5eb" />
+      <ellipse cx="566" cy="353" rx="13" ry="33" fill="#fcf5eb" />
+
+      
+      <g fill="#f5e6d3">
+        <path d="M 412 408 C 380 385, 340 375, 315 377 C 310 378, 310 385, 316 387 C 345 393, 382 402, 412 411 Z" />
+        <path d="M 405 424 C 365 412, 320 412, 290 418 C 284 420, 285 428, 292 428 C 325 426, 368 426, 405 427 Z" />
+        <path d="M 412 440 C 380 438, 352 443, 336 452 C 331 455, 335 461, 341 459 C 360 452, 385 446, 412 443 Z" />
+      </g>
+
+      
+      <g fill="#f5e6d3">
+        <path d="M 588 408 C 620 385, 660 375, 685 377 C 690 378, 690 385, 684 387 C 655 393, 618 402, 588 411 Z" />
+        <path d="M 595 424 C 635 412, 680 412, 710 418 C 716 420, 715 428, 708 428 C 675 426, 632 426, 595 427 Z" />
+        <path d="M 588 440 C 620 438, 648 443, 664 452 C 669 455, 665 461, 659 459 C 640 452, 615 446, 588 443 Z" />
+      </g>
+
+      
+      <g>
+        <ellipse cx="500" cy="428" rx="65" ry="49" fill="url(#nose-grad)" />
+        <ellipse cx="531" cy="408" rx="16" ry="9" transform="rotate(34 531 408)" fill="#1c1211" />
+        <ellipse cx="493" cy="392" rx="15" ry="6" fill="#fff5f0" opacity="0.85" />
+      </g>
+    </g>
+
+    
+    <g id="earth-mound">
+      <path d="M 28 850 L 32 670 L 58 625 L 90 615 L 112 580 L 155 565 L 355 552 C 445 512, 555 512, 645 552 L 845 565 L 888 580 L 910 615 L 942 625 L 968 670 L 972 850 Z" fill="url(#mound-grad)" />
+
+      
+      <polygon points="155,565 240,595 190,635 112,580" fill="#2c3e54" opacity="0.55" />
+      <polygon points="355,552 440,595 310,615 240,595" fill="#364b66" opacity="0.45" />
+      <polygon points="645,552 760,595 690,615 560,595" fill="#364b66" opacity="0.45" />
+      <polygon points="845,565 888,580 810,635 760,595" fill="#2c3e54" opacity="0.55" />
+      <polygon points="355,552 500,522 645,552 560,595 440,595" fill="#25364a" opacity="0.6" />
+      <polygon points="190,635 310,615 230,695 140,660" fill="#0d1520" opacity="0.7" />
+      <polygon points="810,635 860,660 770,695 690,615" fill="#0d1520" opacity="0.7" />
+
+      <rect x="0" y="680" width="1000" height="220" fill="url(#bg-grad)" opacity="0.85" />
+    </g>
+
+    
+    <g id="left-paw">
+      <path d="M 164 572 C 164 496, 218 460, 276 462 C 330 464, 360 498, 360 550 C 344 568, 322 584, 296 594 C 266 604, 232 602, 204 590 C 186 582, 174 576, 164 572 Z" fill="url(#paw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+
+      <path d="M 176 535 C 188 487, 232 468, 274 470 C 314 472, 340 494, 348 522 C 320 498, 230 490, 176 535 Z" fill="#2d3445" opacity="0.55" />
+
+      
+      <path d="M 188 548 C 184 532, 198 520, 214 526 C 238 536, 254 562, 256 592 C 234 576, 208 562, 188 548 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 197 536 C 206 532, 222 542, 234 560" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+
+      
+      <path d="M 232 518 C 230 500, 246 490, 264 498 C 290 510, 306 544, 304 584 C 282 560, 256 536, 232 518 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 242 505 C 252 501, 270 514, 282 536" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+
+      
+      <path d="M 282 496 C 280 480, 298 472, 316 482 C 340 496, 352 530, 346 568 C 328 542, 306 515, 282 496 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 292 484 C 302 480, 318 494, 328 516" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+    </g>
+
+    
+    <g id="right-paw" transform="translate(1000, 0) scale(-1, 1)">
+      <path d="M 164 572 C 164 496, 218 460, 276 462 C 330 464, 360 498, 360 550 C 344 568, 322 584, 296 594 C 266 604, 232 602, 204 590 C 186 582, 174 576, 164 572 Z" fill="url(#paw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+
+      <path d="M 176 535 C 188 487, 232 468, 274 470 C 314 472, 340 494, 348 522 C 320 498, 230 490, 176 535 Z" fill="#2d3445" opacity="0.55" />
+
+      <path d="M 188 548 C 184 532, 198 520, 214 526 C 238 536, 254 562, 256 592 C 234 576, 208 562, 188 548 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 197 536 C 206 532, 222 542, 234 560" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+
+      <path d="M 232 518 C 230 500, 246 490, 264 498 C 290 510, 306 544, 304 584 C 282 560, 256 536, 232 518 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 242 505 C 252 501, 270 514, 282 536" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+
+      <path d="M 282 496 C 280 480, 298 472, 316 482 C 340 496, 352 530, 346 568 C 328 542, 306 515, 282 496 Z" fill="url(#claw-grad)" stroke="#090b10" stroke-width="4" stroke-linejoin="round" />
+      <path d="M 292 484 C 302 480, 318 494, 328 516" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+    </g>
+
+    
+    <g id="circuit-emblem" stroke="#36f2ff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none" filter="url(#cyan-glow)">
+      <line x1="466" y1="658" x2="534" y2="658" stroke-width="12" />
+      <line x1="500" y1="658" x2="500" y2="596" />
+      <circle cx="500" cy="578" r="18" stroke-width="9" />
+      <line x1="468" y1="656" x2="404" y2="594" />
+      <line x1="532" y1="656" x2="596" y2="594" />
+      <line x1="452" y1="656" x2="380" y2="658" stroke-width="9" />
+      <circle cx="363" cy="658" r="16" stroke-width="8" />
+      <line x1="548" y1="656" x2="620" y2="658" stroke-width="9" />
+      <circle cx="637" cy="658" r="16" stroke-width="8" />
+    </g>
+
+    
+    <g id="logo-text" transform="translate(500, 870)" text-anchor="middle" font-family="&#39;Montserrat&#39;, &#39;Nunito&#39;, &#39;Quicksand&#39;, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-weight="800" font-size="192" letter-spacing="-3">
+      <text x="0" y="0">
+        <tspan fill="#fcf5eb">Mole</tspan><tspan fill="url(#text-cyan)">CP</tspan>
+      </text>
+    </g>
+  </g>
+</svg>

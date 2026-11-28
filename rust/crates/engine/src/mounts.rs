@@ -1,0 +1,778 @@
+//! sshfs mounts over the session master (ADR 0008/0020).
+//!
+//! sshfs always runs in the foreground (`-f`, FUSE-T / newer macFUSE never daemonize) and writes to a log file
+//! (it outlives the app); "mounted" = the path appears in the mount table. **The mount point is never touched**
+//! (no stat/exists/canonicalize on it): on a dead connection every file system call blocks – that froze the app
+//! after LAN ↔ WLAN (3.2) and deadlocked sshfs' reconnect. Unmounting runs on worker threads with timeouts.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use molecp_platform::mounts::{self as mount_table, UnmountMode};
+use molecp_ssh::ssh_output::{self, LoginPhase};
+use serde::Serialize;
+
+use crate::config::Tools;
+use crate::engine::{Engine, Fx, State};
+use crate::process::{self, LogBuffer, Proc, spawn_thread};
+use crate::tunnels::split_hint;
+
+const UNMOUNT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Status of a server's SFTP mount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum MountStatus {
+    Unmounted,
+    WaitingForKey,
+    Mounting { phase: String },
+    Unmounting { phase: String },
+    Mounted,
+    Failed { message: String, hint: Option<String> },
+}
+
+impl MountStatus {
+    fn is_mounting(&self) -> bool {
+        matches!(self, Self::Mounting { .. })
+    }
+}
+
+/// sshfs arguments. sshfs splits `ssh_command` at spaces (quotes allowed) and the `-o` list at commas.
+/// `volname` exists only for macFUSE / FUSE-T (macOS); Linux FUSE rejects it.
+pub fn sshfs_args(
+    config: &Path,
+    remote: &str,
+    mount_path: &Path,
+    ssh: &Path,
+    mux: &[String],
+    extra: &str,
+    volname: bool,
+) -> Vec<String> {
+    let quoted: Vec<String> = mux
+        .iter()
+        .map(|o| if o.contains(' ') { format!("\"{o}\"") } else { o.clone() })
+        .collect();
+    let mut ssh_command = format!("ssh_command={} -v", ssh.display());
+    if !quoted.is_empty() {
+        ssh_command = format!("{ssh_command} {}", quoted.join(" "));
+    }
+    let mut options = vec![ssh_command];
+    if volname {
+        let name = mount_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        options.push(format!("volname={name}"));
+    }
+    options.push("ServerAliveInterval=15".into());
+    options.push("ServerAliveCountMax=3".into());
+    let extra = extra.trim();
+    if !extra.is_empty() {
+        options.push(extra.to_owned());
+    }
+    vec![
+        "-f".into(),
+        "-F".into(),
+        config.to_string_lossy().into_owned(),
+        remote.to_owned(),
+        mount_path.to_string_lossy().into_owned(),
+        "-o".into(),
+        options.join(","),
+    ]
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Mounts {
+    statuses: HashMap<String, MountStatus>,
+    /// Mount point per server id, for the mount-table poll.
+    tracked: HashMap<String, PathBuf>,
+    /// The poll must not reset these (mount/unmount in progress, waiting for the key).
+    busy: HashSet<String>,
+    /// Torn down after a network change – their sshfs ending is expected.
+    restarting: HashSet<String>,
+    /// Unmount attempts (the sshfs output is in the mount log file).
+    logs: HashMap<String, Arc<LogBuffer>>,
+    /// Session master per mount.
+    masters: HashMap<String, String>,
+    /// Mounts whose master still logs in (sshfs not started yet) – value: attempt id.
+    logging_in: HashMap<String, u64>,
+    attempts: u64,
+    /// Waiting for the security key, in request order: (server id, sftp alias).
+    waiting_for_key: Vec<(String, String)>,
+    starting_waiting: bool,
+    procs: HashMap<String, Arc<Proc>>,
+}
+
+impl Mounts {
+    pub fn status(&self, id: &str) -> MountStatus {
+        self.statuses.get(id).cloned().unwrap_or(MountStatus::Unmounted)
+    }
+
+    pub fn mounted_count(&self) -> usize {
+        self.statuses.values().filter(|s| **s == MountStatus::Mounted).count()
+    }
+
+    pub fn has_log(&self, id: &str) -> bool {
+        self.logs.contains_key(id)
+    }
+
+    /// A mount runs over the master of this alias ("Close terminal" must not end it).
+    pub fn uses_master(&self, alias: &str) -> bool {
+        self.masters
+            .iter()
+            .any(|(id, m)| m == alias && (self.status(id) == MountStatus::Mounted || self.procs.contains_key(id)))
+    }
+
+    pub fn masters_in_use(&self) -> BTreeSet<String> {
+        self.masters.values().filter(|m| self.uses_master(m)).cloned().collect()
+    }
+
+    pub fn master_of(&self, id: &str) -> Option<String> {
+        self.masters.get(id).cloned()
+    }
+
+    fn is_waiting_for_key(&self, id: &str) -> bool {
+        self.waiting_for_key.iter().any(|(i, _)| i == id)
+    }
+
+    fn set(&mut self, fx: &mut Fx, id: &str, status: MountStatus) {
+        if self.statuses.get(id) != Some(&status) {
+            self.statuses.insert(id.to_owned(), status);
+            fx.status(id);
+        }
+    }
+
+    fn log(&mut self, id: &str) -> Arc<LogBuffer> {
+        Arc::clone(self.logs.entry(id.to_owned()).or_default())
+    }
+}
+
+fn first_message(output: &str) -> Option<String> {
+    ssh_output::lines(output)
+        .into_iter()
+        .find(|l| !ssh_output::is_noise(l))
+        .map(str::to_owned)
+}
+
+fn failed(raw: &str, output: &str, cancelled: bool) -> MountStatus {
+    let explained = ssh_output::failure(raw, output, cancelled);
+    let (message, hint) = split_hint(raw, &explained.message);
+    MountStatus::Failed { message, hint }
+}
+
+impl Engine {
+    /// Registers the mount points so external mounts/unmounts (Finder eject) are noticed.
+    pub(crate) fn track_mounts(st: &mut State) {
+        let tracked: Vec<(String, PathBuf)> = st
+            .catalog
+            .selectable()
+            .filter(|s| s.sftp.is_some())
+            .filter_map(|s| st.view().mount_path(s).map(|p| (s.id.clone(), p)))
+            .collect();
+        for (id, path) in tracked {
+            st.mounts.tracked.insert(id, path);
+        }
+    }
+
+    pub(crate) fn mount_blocker(&self, st: &State) -> Option<String> {
+        if let Some(blocker) = self.blocker(st) {
+            return Some(blocker);
+        }
+        Tools::sshfs(&st.settings.sshfs_path).is_none().then(|| {
+            "sshfs not found – install macFUSE + sshfs (or FUSE-T; Linux: sshfs) and set the path in Settings"
+                .to_owned()
+        })
+    }
+
+    /// Mounts the server's SFTP endpoint: logs in over the shared master (`mount_master`), then starts sshfs over
+    /// its control socket – a terminal and the mount share one login, and sshfs' own `reconnect` reuses a living
+    /// master instead of asking for PIN and touch again.
+    pub fn mount(&self, id: &str) {
+        self.update(|st, fx| {
+            if self.mount_blocker(st).is_some() || st.mounts.busy.contains(id) {
+                return;
+            }
+            let Some(server) = st.server(id).filter(|s| s.sftp.is_some()) else {
+                return;
+            };
+            let Some(path) = st.view().mount_path(&server) else {
+                return;
+            };
+            st.mounts.tracked.insert(id.to_owned(), path.clone());
+            if mount_table::is_mounted(&path) {
+                st.mounts.set(fx, id, MountStatus::Mounted);
+                return;
+            }
+            let alias = server.sftp_alias();
+            if self.key_missing(st, &alias) {
+                st.mounts.busy.insert(id.to_owned());
+                st.mounts.set(fx, id, MountStatus::WaitingForKey);
+                if !st.mounts.is_waiting_for_key(id) {
+                    st.mounts.waiting_for_key.push((id.to_owned(), alias));
+                }
+                return;
+            }
+            let master = st.view().mount_master(&server);
+            st.mounts.attempts += 1;
+            let attempt = st.mounts.attempts;
+            st.mounts.logging_in.insert(id.to_owned(), attempt);
+            st.mounts.masters.insert(id.to_owned(), master.clone());
+            st.mounts.busy.insert(id.to_owned());
+            st.mounts.set(
+                fx,
+                id,
+                MountStatus::Mounting {
+                    phase: "Connecting…".into(),
+                },
+            );
+            self.follow_master_progress(id, &master, attempt);
+            let mount_id = id.to_owned();
+            fx.later(move |e| {
+                e.with_session(
+                    &master,
+                    Box::new(move |e, result| {
+                        e.update(|st, fx| {
+                            if st.mounts.logging_in.get(&mount_id) != Some(&attempt) {
+                                return; // cancelled meanwhile (the login may go on for a terminal)
+                            }
+                            st.mounts.logging_in.remove(&mount_id);
+                            st.mounts.busy.remove(&mount_id);
+                            match result {
+                                Ok(()) => e.start_sshfs(st, fx, &mount_id),
+                                Err(Some(message)) => {
+                                    st.mounts
+                                        .set(fx, &mount_id, MountStatus::Failed { message, hint: None });
+                                }
+                                Err(None) => st.mounts.set(fx, &mount_id, MountStatus::Unmounted),
+                            }
+                        });
+                    }),
+                );
+            });
+        });
+    }
+
+    /// Progress of the shared login while the mount waits for it.
+    fn follow_master_progress(&self, id: &str, master: &str, attempt: u64) {
+        let weak = self.weak();
+        let (id, master) = (id.to_owned(), master.to_owned());
+        spawn_thread("molecp-mount-login", move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(300));
+                let Some(e) = weak.upgrade() else { return };
+                let keep_going = e.update(|st, fx| {
+                    if st.mounts.logging_in.get(&id) != Some(&attempt) {
+                        return false;
+                    }
+                    if let crate::sessions::SessionStatus::Connecting { phase } = st.sessions.status(&master) {
+                        st.mounts.set(fx, &id, MountStatus::Mounting { phase });
+                    }
+                    true
+                });
+                if !keep_going {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn start_sshfs(&self, st: &mut State, fx: &mut Fx, id: &str) {
+        if st.mounts.busy.contains(id) {
+            return;
+        }
+        let Some(server) = st.server(id) else { return };
+        let Some(sftp) = server.sftp.clone() else { return };
+        let (Some(path), Some(sshfs)) = (st.view().mount_path(&server), Tools::sshfs(&st.settings.sshfs_path)) else {
+            return;
+        };
+        if mount_table::is_mounted(&path) {
+            st.mounts.set(fx, id, MountStatus::Mounted);
+            return;
+        }
+        if let Err(message) = self.write_config(st) {
+            st.mounts.set(fx, id, MountStatus::Failed { message, hint: None });
+            return;
+        }
+        // only reached when nothing is mounted there (mount table) – creating the folder touches no live mount
+        if std::fs::create_dir_all(&path).is_err() {
+            let message = format!(
+                "Cannot create {} – check permissions or change the mount folder in Settings",
+                path.display()
+            );
+            st.mounts.set(fx, id, MountStatus::Failed { message, hint: None });
+            return;
+        }
+        let master = st
+            .mounts
+            .master_of(id)
+            .unwrap_or_else(|| st.view().mount_master(&server));
+        let args = sshfs_args(
+            &self.cfg.paths.config_file(),
+            &format!("{}:{}", server.sftp_alias(), sftp.path),
+            &path,
+            &self.tools().ssh,
+            &self.mux_options(&master),
+            &st.settings.sshfs_options,
+            cfg!(target_os = "macos"),
+        );
+        st.mounts.logs.remove(id);
+        let log = self.cfg.paths.mount_log(id);
+        process::reset_log(&log, &format!("{}\n", process::command_line(&sshfs, &args)));
+        let mut cmd = process::command(&sshfs, &args, &self.hooks.child_env());
+        // a file, not a pipe: sshfs keeps running (and writing) after the app quits – the mount stays
+        if process::output_to_file(&mut cmd, &log).is_err() {
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        }
+        st.mounts.busy.insert(id.to_owned());
+        st.mounts.set(
+            fx,
+            id,
+            MountStatus::Mounting {
+                phase: "Mounting…".into(),
+            },
+        );
+        let proc = match Proc::spawn(&mut cmd) {
+            Ok(p) => p,
+            Err(e) => {
+                st.mounts.busy.remove(id);
+                st.mounts.set(
+                    fx,
+                    id,
+                    MountStatus::Failed {
+                        message: format!("Could not start sshfs: {e}"),
+                        hint: None,
+                    },
+                );
+                return;
+            }
+        };
+        let pid = proc.pid();
+        st.mounts.procs.insert(id.to_owned(), Arc::clone(&proc));
+        let weak = self.weak();
+        let (ended, ended_path) = (id.to_owned(), path.clone());
+        proc.watch(move |code| {
+            if let Some(e) = weak.upgrade() {
+                e.mount_process_ended(&ended, &ended_path, code, pid);
+            }
+        });
+        self.watch_mount(id, path, proc);
+    }
+
+    /// Mounted as soon as the path shows up in the mount table; progress from the log meanwhile.
+    fn watch_mount(&self, id: &str, path: PathBuf, proc: Arc<Proc>) {
+        let weak = self.weak();
+        let id = id.to_owned();
+        let started = Instant::now();
+        spawn_thread("molecp-mount-watch", move || {
+            loop {
+                let Some(e) = weak.upgrade() else { return };
+                let current = {
+                    let st = e.lock();
+                    st.mounts.procs.get(&id).is_some_and(|p| p.pid() == proc.pid())
+                        && st.mounts.status(&id).is_mounting()
+                };
+                if !current || !proc.is_running() {
+                    return;
+                }
+                let output = process::read_text(&e.cfg.paths.mount_log(&id));
+                e.hooks.note_output(&output, proc.pid());
+                if mount_table::is_mounted(&path) {
+                    e.update(|st, fx| {
+                        st.mounts.busy.remove(&id);
+                        st.mounts.set(fx, &id, MountStatus::Mounted);
+                    });
+                    e.hooks.mark_pins_verified();
+                    return;
+                }
+                if let Some(progress) = LoginPhase::last(&output) {
+                    let waited = started.elapsed().as_secs();
+                    let phase = if waited > 45 {
+                        format!("{progress} – still waiting ({waited}s), see the log")
+                    } else {
+                        progress
+                    };
+                    e.update(|st, fx| {
+                        if st.mounts.status(&id).is_mounting() {
+                            st.mounts.set(fx, &id, MountStatus::Mounting { phase });
+                        }
+                    });
+                }
+                drop(e);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+
+    /// sshfs ended: after an unmount that is expected; before the mount showed up it is an error.
+    fn mount_process_ended(&self, id: &str, path: &Path, code: i32, pid: u32) {
+        let output = process::read_text(&self.cfg.paths.mount_log(id));
+        let cancelled = self.hooks.login_was_cancelled(pid);
+        let mounted = mount_table::is_mounted(path);
+        self.update(|st, fx| {
+            if st.mounts.procs.get(id).is_some_and(|p| p.pid() == pid) {
+                st.mounts.procs.remove(id);
+            }
+            if st.mounts.restarting.contains(id) || !st.mounts.status(id).is_mounting() {
+                return;
+            }
+            st.mounts.busy.remove(id);
+            if mounted {
+                st.mounts.set(fx, id, MountStatus::Mounted);
+                return;
+            }
+            let raw = first_message(&output).unwrap_or_else(|| format!("sshfs exited with code {code}"));
+            st.mounts.set(fx, id, failed(&raw, &output, cancelled));
+            fx.log(id, "mount");
+        });
+        self.hooks.note_output(&output, pid);
+    }
+
+    /// Starts the mounts that waited for the security key, one after another (each needs the key).
+    pub(crate) fn mounts_start_waiting(&self) {
+        {
+            let mut st = self.lock();
+            if st.mounts.starting_waiting || st.mounts.waiting_for_key.is_empty() {
+                return;
+            }
+            st.mounts.starting_waiting = true;
+        }
+        let Some(me) = self.arc() else { return };
+        spawn_thread("molecp-mount-waiting", move || {
+            loop {
+                let next = {
+                    let mut st = me.lock();
+                    let index = st
+                        .mounts
+                        .waiting_for_key
+                        .iter()
+                        .position(|(_, alias)| !me.key_missing(&st, alias));
+                    let Some(index) = index else {
+                        st.mounts.starting_waiting = false;
+                        return;
+                    };
+                    let (id, _) = st.mounts.waiting_for_key.remove(index);
+                    st.mounts.busy.remove(&id);
+                    id
+                };
+                me.mount(&next);
+                me.mounts_wait_until_settled(&next, Duration::from_secs(120));
+            }
+        });
+    }
+
+    /// Unmounts (or cancels a mount waiting for the key / its login). Off the calling thread.
+    pub fn unmount(&self, id: &str) {
+        let job = self.update(|st, fx| {
+            if let Some(index) = st.mounts.waiting_for_key.iter().position(|(i, _)| i == id) {
+                st.mounts.waiting_for_key.remove(index);
+                st.mounts.busy.remove(id);
+                st.mounts.set(fx, id, MountStatus::Unmounted);
+                return None;
+            }
+            if st.mounts.logging_in.remove(id).is_some() {
+                st.mounts.busy.remove(id);
+                st.mounts.set(fx, id, MountStatus::Unmounted);
+                return None;
+            }
+            let path = st.mounts.tracked.get(id).cloned()?;
+            if st.mounts.busy.contains(id) {
+                return None;
+            }
+            st.mounts.busy.insert(id.to_owned());
+            st.mounts.set(
+                fx,
+                id,
+                MountStatus::Unmounting {
+                    phase: "Unmounting…".into(),
+                },
+            );
+            Some((path, st.mounts.procs.get(id).map(|p| p.pid()), st.mounts.log(id)))
+        });
+        let Some((path, pid, log)) = job else { return };
+        let Some(me) = self.arc() else { return };
+        let id = id.to_owned();
+        spawn_thread("molecp-unmount", move || {
+            let failure = unmount_with_timeout(&path, pid, &log);
+            me.update(|st, fx| {
+                st.mounts.busy.remove(&id);
+                let status = failure.map_or(MountStatus::Unmounted, |message| MountStatus::Failed {
+                    message,
+                    hint: None,
+                });
+                st.mounts.set(fx, &id, status);
+                fx.log(&id, "mount");
+            });
+        });
+    }
+
+    /// After a network change / key removal the sshfs connection is dead: end sshfs (with its ssh and askpass
+    /// children) and force the mount away, so sshfs does not reconnect on its own with unexpected PIN requests.
+    /// Blocking (timeouts inside). Returns true when the mount is gone.
+    pub(crate) fn mounts_tear_down(&self, id: &str, reason: &str) -> bool {
+        let job = self.update(|st, fx| {
+            let path = st.mounts.tracked.get(id).cloned()?;
+            st.mounts.logging_in.remove(id);
+            st.mounts.busy.insert(id.to_owned());
+            st.mounts.restarting.insert(id.to_owned());
+            st.mounts.set(
+                fx,
+                id,
+                MountStatus::Unmounting {
+                    phase: format!("{reason} – unmounting…"),
+                },
+            );
+            let log = st.mounts.log(id);
+            log.append(&format!("{reason} – ending sshfs and unmounting {}\n", path.display()));
+            Some((path, st.mounts.procs.get(id).map(|p| p.pid()), log))
+        });
+        let Some((path, pid, log)) = job else { return false };
+        force_unmount(&path, pid, &log);
+        let gone = !mount_table::is_mounted(&path);
+        self.update(|st, fx| {
+            st.mounts.procs.remove(id);
+            st.mounts.busy.remove(id);
+            st.mounts.restarting.remove(id);
+            let status = if gone {
+                MountStatus::Unmounted
+            } else {
+                MountStatus::Failed {
+                    message: format!("Could not unmount ({})", reason.to_lowercase()),
+                    hint: Some("eject it in the file manager".into()),
+                }
+            };
+            st.mounts.set(fx, id, status);
+            fx.log(id, "mount");
+        });
+        gone
+    }
+
+    /// Ends every mount `matching` accepts, also mounts being set up or waiting for the key. One after another.
+    pub(crate) fn mounts_tear_down_all(&self, reason: &str, matching: &dyn Fn(&str) -> bool) {
+        let (pending, active): (Vec<String>, Vec<String>) = {
+            let st = self.lock();
+            let pending = st
+                .mounts
+                .waiting_for_key
+                .iter()
+                .map(|(i, _)| i.clone())
+                .chain(st.mounts.logging_in.keys().cloned())
+                .filter(|i| matching(i))
+                .collect();
+            let active = st
+                .mounts
+                .tracked
+                .keys()
+                .filter(|i| {
+                    (st.mounts.status(i) == MountStatus::Mounted || st.mounts.procs.contains_key(*i)) && matching(i)
+                })
+                .cloned()
+                .collect();
+            (pending, active)
+        };
+        for id in pending {
+            self.unmount(&id);
+        }
+        for id in active {
+            self.mounts_tear_down(&id, reason);
+        }
+    }
+
+    /// Waits until a mount attempt is finished (mounted, failed or given up).
+    pub(crate) fn mounts_wait_until_settled(&self, id: &str, timeout: Duration) {
+        let end = Instant::now() + timeout;
+        while Instant::now() < end {
+            let settled = {
+                let st = self.lock();
+                let s = st.mounts.status(id);
+                !(s.is_mounting() || matches!(s, MountStatus::Unmounting { .. })) || st.mounts.is_waiting_for_key(id)
+            };
+            if settled {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Mount table poll (off any UI thread): external mounts/unmounts (Finder eject) update the status.
+    pub(crate) fn poll_mounts(&self) {
+        let tracked: Vec<(String, PathBuf)> = {
+            let st = self.lock();
+            st.mounts
+                .tracked
+                .iter()
+                .filter(|(id, _)| !st.mounts.busy.contains(*id))
+                .map(|(i, p)| (i.clone(), p.clone()))
+                .collect()
+        };
+        if tracked.is_empty() {
+            return;
+        }
+        let Ok(table) = mount_table::mounts() else { return };
+        let mounted: HashSet<String> = tracked
+            .iter()
+            .filter(|(_, p)| {
+                let target = mount_table::mount_table_path(p);
+                table.iter().any(|m| Path::new(&m.mount_point) == target)
+            })
+            .map(|(i, _)| i.clone())
+            .collect();
+        self.update(|st, fx| {
+            for (id, path) in &tracked {
+                if st.mounts.busy.contains(id) || st.mounts.tracked.get(id) != Some(path) {
+                    continue;
+                }
+                let is = mounted.contains(id);
+                match st.mounts.status(id) {
+                    MountStatus::Mounted if !is => st.mounts.set(fx, id, MountStatus::Unmounted),
+                    MountStatus::Unmounted | MountStatus::Failed { .. } if is => {
+                        st.mounts.set(fx, id, MountStatus::Mounted);
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    /// Shows the mount in the file manager – on a thread and without touching the path (a dead mount blocks).
+    pub fn open_in_finder(&self, id: &str) {
+        let path = {
+            let st = self.lock();
+            st.server(id).and_then(|s| st.view().mount_path(&s))
+        };
+        let Some(path) = path else { return };
+        // belongs into molecp-platform (file manager launcher) – kept here until it exists there
+        let program = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        spawn_thread("molecp-open-mount", move || {
+            let mut cmd = process::command(Path::new(program), &[path.to_string_lossy().into_owned()], &[]);
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            if let Ok(p) = Proc::spawn(&mut cmd) {
+                let _ = p.wait_timeout(Duration::from_secs(30));
+            }
+        });
+    }
+
+    /// Output of the last mount (sshfs log file) and of unmount attempts.
+    pub(crate) fn mount_log(&self, id: &str) -> Option<String> {
+        let file = process::read_text(&self.cfg.paths.mount_log(id));
+        let memory = self.lock().mounts.logs.get(id).map(|l| l.text());
+        let parts: Vec<String> = [Some(file).filter(|t| !t.is_empty()), memory.filter(|t| !t.is_empty())]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+}
+
+/// "Unmount": normal tools with a timeout; a tool that hangs means a dead connection → end sshfs and force. A
+/// refusal ("Resource busy" – a file is open) is reported and never forced. Returns an error text.
+fn unmount_with_timeout(path: &Path, known_pid: Option<u32>, log: &LogBuffer) -> Option<String> {
+    let report = mount_table::unmount(path, UnmountMode::Normal, UNMOUNT_TIMEOUT);
+    for run in &report.runs {
+        log.append(&format!("$ {} → {:?}\n{}", run.command, run.outcome, run.output));
+    }
+    if report.timed_out {
+        log.append("Unmount does not respond – the connection is probably dead; ending sshfs and forcing it\n");
+        force_unmount(path, known_pid, log);
+        return mount_table::is_mounted(path).then(|| "Unmount failed – the mount does not respond".to_owned());
+    }
+    if !report.still_mounted {
+        return None;
+    }
+    let last = report.runs.last();
+    Some(
+        last.and_then(|r| first_message(&r.output))
+            .unwrap_or_else(|| match last.map(|r| &r.outcome) {
+                Some(mount_table::ToolOutcome::Exited(code)) => format!("Unmount failed ({code})"),
+                _ => "Unmount failed".to_owned(),
+            }),
+    )
+}
+
+/// Ends the sshfs processes of a mount point (also from earlier app runs) with all descendants (ssh, askpass
+/// helpers), then unmounts with force. Blocking.
+fn force_unmount(path: &Path, known_pid: Option<u32>, log: &LogBuffer) {
+    let text = path.to_string_lossy();
+    if let Ok(table) = molecp_platform::procs::list_processes() {
+        let mut roots: Vec<i32> = table
+            .iter()
+            .filter(|e| {
+                e.program_name().is_some_and(|n| n.contains("sshfs")) && e.argv.iter().any(|a| a == text.as_ref())
+            })
+            .map(|e| e.pid)
+            .collect();
+        roots.extend(known_pid.and_then(|p| i32::try_from(p).ok()));
+        let targets = molecp_platform::procs::with_descendants(&table, &roots);
+        if !targets.is_empty() {
+            molecp_platform::procs::terminate(&targets, Duration::from_secs(2));
+            let list: Vec<String> = targets.iter().map(ToString::to_string).collect();
+            log.append(&format!("Ended processes: {}\n", list.join(" ")));
+        }
+    }
+    let report = mount_table::unmount(path, UnmountMode::Force, UNMOUNT_TIMEOUT);
+    for run in &report.runs {
+        log.append(&format!("$ {} → {:?}\n{}", run.command, run.outcome, run.output));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sshfs_argv() {
+        let mux = crate::sessions::mux_options(crate::config::SessionStrategy::ControlMaster, Path::new("/d/cm-s1"));
+        let args = sshfs_args(
+            Path::new("/d/connections.conf"),
+            "s1-sftp:/mnt/reports",
+            Path::new("/Users/me/mnt/reports"),
+            Path::new("/opt/homebrew/bin/ssh"),
+            &mux,
+            " reconnect,umask=0000 ",
+            true,
+        );
+        assert_eq!(
+            args,
+            [
+                "-f",
+                "-F",
+                "/d/connections.conf",
+                "s1-sftp:/mnt/reports",
+                "/Users/me/mnt/reports",
+                "-o",
+                "ssh_command=/opt/homebrew/bin/ssh -v -o ControlMaster=no -o ControlPath=/d/cm-s1,volname=reports,\
+                 ServerAliveInterval=15,ServerAliveCountMax=3,reconnect,umask=0000",
+            ]
+        );
+        let direct = sshfs_args(
+            Path::new("/c"),
+            "a:/p",
+            Path::new("/m/x"),
+            Path::new("/ssh"),
+            &[],
+            "",
+            false,
+        );
+        assert_eq!(
+            direct[6],
+            "ssh_command=/ssh -v,ServerAliveInterval=15,ServerAliveCountMax=3"
+        );
+        let spaced = sshfs_args(
+            Path::new("/c"),
+            "a:/p",
+            Path::new("/m/x"),
+            Path::new("/ssh"),
+            &["ControlPath=/a b".into()],
+            "",
+            false,
+        );
+        assert!(spaced[6].starts_with("ssh_command=/ssh -v \"ControlPath=/a b\","));
+    }
+}

@@ -1,0 +1,63 @@
+<script setup lang="ts">
+// New / edit database login: name, user, password (sent to the engine once, kept in the Keychain / Secret Service –
+// never shown again), default database.
+import { computed } from "vue";
+import { storeName } from "../../lib/platform";
+import { useMcpCatalog } from "../../stores/mcpCatalog";
+import { vDtip } from "../../components/data/tooltip";
+import DModal from "../../components/data/DModal.vue";
+
+const store = useMcpCatalog();
+const draft = computed(() => store.loginDraft);
+const user = computed(() => draft.value?.user.trim() ?? "");
+const valid = computed(() => !!user.value && !user.value.includes(" "));
+
+function cancel() {
+  if (draft.value) draft.value.password = "";
+  store.loginDraft = null;
+}
+</script>
+
+<template>
+  <DModal v-if="draft" :width="440" @close="cancel">
+    <h2>{{ draft.original ? "Edit Database Login" : "New Database Login" }}</h2>
+    <div class="d-export-grid" style="align-items: center">
+      <span>Name</span>
+      <input v-model="draft.name" class="d-input" placeholder="e.g. Reporting readonly" />
+      <span>User</span>
+      <input v-model="draft.user" class="d-input" placeholder="database user" autocomplete="off" />
+      <span>Password</span>
+      <div class="d-col" style="gap: 3px">
+        <input
+          v-model="draft.password"
+          class="d-input"
+          type="password"
+          autocomplete="new-password"
+          :placeholder="draft.original ? (draft.original.hasPassword ? 'saved – type to replace' : 'none saved – type to set') : 'empty = no password'"
+        />
+        <span class="d-muted d-caption">Saved in the {{ storeName() }}, used only by this app.</span>
+      </div>
+      <span>Database</span>
+      <div class="d-col" style="gap: 3px">
+        <input v-model="draft.database" class="d-input" :placeholder="draft.engine === 'postgresql' ? 'postgres' : 'optional'" />
+        <span class="d-muted d-caption">{{
+          draft.engine === "postgresql" ? "Default database to connect to – the catalog reads every database the user may connect to." : "Default database for queries without one."
+        }}</span>
+      </div>
+    </div>
+    <p v-if="draft.original?.usedBy.length" class="d-muted d-caption" style="margin: 10px 0 0">Used by: {{ draft.original.usedBy.join(", ") }}</p>
+    <div class="d-actions">
+      <button
+        v-if="draft.original"
+        v-dtip="'Removes the login and its password – its servers go back to using the SSH user'"
+        class="d-btn d-danger"
+        @click="store.deleteLogin(draft.original.id)"
+      >
+        Delete
+      </button>
+      <span class="d-spacer" />
+      <button class="d-btn" @click="cancel">Cancel</button>
+      <button class="d-btn d-primary" :disabled="!valid" @click="store.saveLogin()">Save</button>
+    </div>
+  </DModal>
+</template>

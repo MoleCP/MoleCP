@@ -1,0 +1,29 @@
+# Plans
+
+One file per larger change: `YYYY-MM-<topic>.md`. Write it before implementing (or afterwards as a record),
+keep it short and update the status while working.
+
+Template:
+
+```markdown
+# <Title>
+Status: planned | in progress | done
+## Goal
+What the user wants, in one or two sentences (quote the request if useful).
+## Decisions
+Options considered and why the chosen one (link rules in ../rules if a decision became a rule).
+## Steps
+- [ ] concrete, verifiable steps (files touched)
+## Verification
+How it is checked (CLI round trip, ssh -G, screenshot, what the user has to test).
+## Open points
+```
+
+Files:
+- `2026-10-molecp.md` – retrospective plan of the first builds (Alpha, 2026-10-07 … 2026-10-20).
+- `2026-11-sftp-browser.md`, `2026-11-data-browser.md` – SFTP file browser, Data tab.
+- `2026-11-linux.md` – Linux support with (almost) the same feature set, Windows prepared (ADR 0028).
+- `2026-11-connections.md` – Servers tab → Connections with modules, team/personal sharing, remote MCP gateway (planned).
+- `2026-11-reset.md` – Reset: Clear Cache / Clear Cache & Config (all app files, secrets and foreign entries; done, ADR 0039).
+- `2026-11-mcp-log.md` – MCP activity log with live list and data flow view (opt-in, retention; done, ADR 0040).
+- `backlog.md` – ideas and known gaps not implemented yet.

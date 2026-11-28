@@ -1,0 +1,205 @@
+//! Self-test cases of this crate (`mcpScope`, ADR 0025) – check names are stable.
+
+use molecp_core::check::Checks;
+use serde_json::json;
+
+use crate::mcp::{in_connect, not_in_connect_note};
+
+pub fn run(c: &mut Checks) {
+    mcp_scope(c);
+    remote_gateway(c);
+    remote_data(c);
+    files(c);
+    mcp_log(c);
+}
+
+/// MCP activity log (ADR 0040): requests only, the user's no is kept, retention by the file's date.
+fn mcp_log(c: &mut Checks) {
+    use crate::mcp_log::{Entry, MAX_REQUEST_CHARS, Status, cap, describe, expired};
+    let summary = describe(
+        "save_file_summary",
+        &json!({"source": "files:a", "path": "x", "summary": "Max Mustermann, Straße 1"}),
+    );
+    c.expect(
+        summary.2.as_deref() == Some("x") && describe("unknown_tool", &json!({"sql": "x"})).2.is_none(),
+        "mcp log: records requests, never summaries or unknown tools' arguments",
+    );
+    c.expect(
+        cap(&"a".repeat(MAX_REQUEST_CHARS * 2)).chars().count() < MAX_REQUEST_CHARS + 20,
+        "mcp log: request texts are capped",
+    );
+    let mut entry = Entry::start(
+        "1-1".into(),
+        0,
+        String::new(),
+        1,
+        "connect_server",
+        &json!({"server": "a"}),
+    );
+    entry.set_status(Status::Denied);
+    entry.finish(Some("denied"), 1, None);
+    c.expect(
+        entry.status == Status::Denied,
+        "mcp log: a denial is not overwritten by the generic error",
+    );
+    c.expect(
+        expired("mcp-2026-11-21.jsonl", "2026-11-28", 7)
+            && !expired("mcp-2026-11-22.jsonl", "2026-11-28", 7)
+            && !expired("glossary.yaml", "2026-11-28", 1),
+        "mcp log: retention by the date in the file name, foreign files never",
+    );
+}
+
+/// Files for AI assistants (ADR 0037): paths stay inside the source, summaries need the read version and pass the
+/// personal-data check.
+fn files(c: &mut Checks) {
+    use crate::files::{EntryKind, FileCatalog, FileEntry, check_summary, relative_path, sha256_hex};
+    c.expect(
+        relative_path("/srv/data", "../etc/passwd").is_err()
+            && relative_path("/srv/data", "/srv/database/x").is_err()
+            && relative_path("/srv/data", "a/\nb").is_err()
+            && relative_path("/srv/data", "/srv/data/a/./b").as_deref() == Ok("a/b"),
+        "files: paths cannot leave the source's root",
+    );
+    let mut catalog = FileCatalog::new("files:x", "x", "/r");
+    catalog.merge(
+        "",
+        vec![FileEntry::new("a.txt", EntryKind::File, Some(3), Some(1))],
+        1,
+        None,
+    );
+    let unread = catalog
+        .set_summary("a.txt", &sha256_hex(b"abc"), "x".into(), 2, None)
+        .is_err();
+    catalog.set_hash("a.txt", Some(3), Some(1), sha256_hex(b"abc"));
+    let wrong = catalog
+        .set_summary("a.txt", &sha256_hex(b"abd"), "x".into(), 2, None)
+        .is_err();
+    let right = catalog
+        .set_summary("a.txt", &sha256_hex(b"abc"), "x".into(), 2, None)
+        .is_ok();
+    c.expect(
+        unread && wrong && right,
+        "files: a summary needs the hash of the version that was read",
+    );
+    c.expect(
+        check_summary("Contact max.mustermann@example.com").is_err()
+            && check_summary("IBAN DE89 3704 0044 0532 0130 00").is_err()
+            && check_summary("password=hunter2").is_err()
+            && check_summary("Monthly revenue per plan, CSV with 12 columns").is_ok(),
+        "files: summaries with personal data or secrets are refused",
+    );
+}
+
+/// Remote MCP gateway (ADR 0034): PKCE, URLs the app may call, the tool review.
+fn remote_gateway(c: &mut Checks) {
+    use crate::remote::{Access, RemoteTool, Reviewed, ToolState, parse_auth_server, pkce_challenge};
+    c.expect(
+        pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "remote mcp: PKCE S256 challenge (RFC 7636 example)",
+    );
+    c.expect(
+        parse_auth_server(&json!({"authorization_endpoint": "file:///x", "token_endpoint": "https://a/t"})).is_err(),
+        "remote mcp: login server endpoints must be http/https",
+    );
+    let tool = RemoteTool {
+        name: "query".into(),
+        description: "read".into(),
+        schema: String::new(),
+        read_only_hint: Some(true),
+    };
+    let reviewed = Reviewed {
+        fingerprint: tool.fingerprint(),
+        access: Access::Read,
+    };
+    let mut changed = tool.clone();
+    changed.description = "now deletes".into();
+    c.expect(
+        ToolState::of(&tool, None).offered(true).is_none()
+            && ToolState::of(&tool, Some(&reviewed)).offered(false) == Some(Access::Read)
+            && ToolState::of(&changed, Some(&reviewed)).offered(true).is_none(),
+        "remote mcp: only reviewed, unchanged tools are offered (readOnlyHint is a suggestion)",
+    );
+    let write = Reviewed {
+        fingerprint: tool.fingerprint(),
+        access: Access::Write,
+    };
+    c.expect(
+        ToolState::of(&tool, Some(&write)).offered(false).is_none(),
+        "remote mcp: write tools only with write access",
+    );
+}
+
+/// MCP servers in the Data tab (ADR 0036): only callable tools are used, answers become rows, forms check input.
+fn remote_data(c: &mut Checks) {
+    use crate::remote::RemoteTool;
+    use crate::remote_data::{answer, arguments, data_tools, form};
+    let tool = |name: &str, schema: serde_json::Value| RemoteTool {
+        name: name.into(),
+        description: String::new(),
+        schema: schema.to_string(),
+        read_only_hint: None,
+    };
+    let tools = [
+        tool(
+            "query",
+            json!({"properties": {"sql": {"type": "string"}}, "required": ["sql"]}),
+        ),
+        tool(
+            "list_tables",
+            json!({"properties": {"token": {"type": "string"}}, "required": ["token"]}),
+        ),
+    ];
+    let found = data_tools(&tools);
+    c.expect(
+        found.query.is_some_and(|q| q.argument.as_deref() == Some("sql")) && found.list_tables.is_none(),
+        "remote data: tools needing arguments the Data tab can't fill are not used",
+    );
+    let rows = answer(&json!({"content": [{"type": "text", "text": "a\tb\n1\tNULL"}]})).table;
+    c.expect(
+        rows.is_some_and(|r| r.rows == vec![vec![Some("1".to_owned()), None]]),
+        "remote data: tab separated answers become rows (NULL = NULL)",
+    );
+    let fields = form(&json!({"properties": {"n": {"type": "integer"}}, "required": ["n"]}).to_string());
+    let mut values = std::collections::BTreeMap::new();
+    values.insert("n".to_owned(), "1; DROP".to_owned());
+    c.expect(
+        arguments(&fields, &values).is_err(),
+        "remote data: tool browser checks the argument types",
+    );
+}
+
+fn mcp_scope(c: &mut Checks) {
+    let servers = [
+        json!({"id": "ticked", "connect": true}),
+        json!({"id": "other", "connect": false}),
+        json!({"id": "unmarked"}),
+    ];
+    let ids: Vec<String> = in_connect(&servers)
+        .iter()
+        .filter_map(|s| s.get("id").and_then(|v| v.as_str()).map(str::to_owned))
+        .collect();
+    c.expect(
+        ids == ["ticked"],
+        "mcp: lists only Connect servers (no flag = not listed)",
+    );
+    c.expect(
+        not_in_connect_note(&servers[1]).contains("not selected for Connect"),
+        "mcp: named server outside Connect gets a note",
+    );
+    c.expect(
+        not_in_connect_note(&servers[0]).is_empty() && not_in_connect_note(&servers[2]).is_empty(),
+        "mcp: no note for Connect servers",
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn self_test_passes() {
+        let mut c = molecp_core::check::Checks::default();
+        super::run(&mut c);
+        assert_eq!(c.results.len(), 17);
+        assert!(c.failures().is_empty(), "{:?}", c.failures());
+    }
+}
