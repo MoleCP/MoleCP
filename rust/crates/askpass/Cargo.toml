@@ -1,0 +1,25 @@
+[package]
+name = "molecp-askpass"
+description = "SSH_ASKPASS helper of MoleCP: forwards ssh's prompt to the running app, prints the answer"
+version.workspace = true
+edition.workspace = true
+# Never below 1.89: File::try_lock (flock serialization of helpers while the app is not reachable) is stable since then
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "molecp-askpass"
+path = "src/main.rs"
+
+[dependencies]
+# Started on every prompt: std only, plus the socket protocol / prompt kinds (molecp-ssh is pure, no I/O deps).
+molecp-ssh = { path = "../ssh" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# End-to-end tests: the real helper binary against the real askpass server on a temp socket
+molecp-auth = { path = "../auth" }
+molecp-platform = { path = "../platform" }

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MoleCP",
+  "version": "0.9.0",
+  "identifier": "local.molecp",
+  "build": {
+    "frontendDist": "../../ui/dist",
+    "devUrl": "http://localhost:5199"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "macOSPrivateApi": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "MoleCP",
+        "url": "index.html",
+        "width": 980,
+        "height": 680,
+        "minWidth": 760,
+        "minHeight": 480,
+        "visible": false
+      },
+      {
+        "label": "panel",
+        "title": "MoleCP",
+        "url": "index.html#/panel",
+        "width": 340,
+        "height": 460,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visibleOnAllWorkspaces": true,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "freezePrototype": true
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "deb", "appimage"],
+    "category": "DeveloperTool",
+    "license": "MIT",
+    "copyright": "© 2026 Danny Meyer and the MoleCP contributors – MIT License",
+    "shortDescription": "SSH tunnels, SFTP and databases for your servers",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"],
+    "macOS": { "minimumSystemVersion": "14.0" },
+    "linux": { "deb": { "depends": ["openssh-client", "libwebkit2gtk-4.1-0"] } }
+  }
+}

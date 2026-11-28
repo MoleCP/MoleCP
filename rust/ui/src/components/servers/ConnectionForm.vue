@@ -1,0 +1,299 @@
+<script setup lang="ts">
+// One connection: an overview first (card with how it is reached, tiles per module with icons) – the input fields
+// appear only when you edit the connection or a module (the wizard is for creating). Edits the draft in place; any
+// input marks the drafts dirty, Rust validates (problems below and in the footer).
+import { computed, ref } from "vue";
+import type { ConnectionDraft, ModuleType } from "../../lib/api";
+import { storeName, thisDevice } from "../../lib/platform";
+import { MODULE_INFO, emptyModule, moduleScope, moduleSummary, useConnections } from "../../stores/connections";
+import { useOverview } from "../../stores/overview";
+import KnownHostConflicts from "../KnownHostConflicts.vue";
+import FormRow from "../ui/FormRow.vue";
+import FormSection from "../ui/FormSection.vue";
+import Icon from "../ui/Icon.vue";
+import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
+import Segmented from "../ui/Segmented.vue";
+import KeyFileField from "./KeyFileField.vue";
+import LoginTestSection from "./LoginTestSection.vue";
+import ModuleEditor from "./ModuleEditor.vue";
+import ModulePersonal from "./ModulePersonal.vue";
+import McpServersSection from "./McpServersSection.vue";
+import PersonalSection from "./PersonalSection.vue";
+
+const props = defineProps<{ draft: ConnectionDraft }>();
+const emit = defineEmits<{ newGroup: [] }>();
+const cs = useConnections();
+const o = useOverview();
+const d = computed(() => props.draft);
+const ssh = computed(() => d.value.host.trim() !== "");
+const problems = computed(() => cs.problems[d.value.id] ?? []);
+/** Connection fields shown (new connections and broken ones start in edit mode). */
+const editing = ref(d.value.originalName === null || problems.value.length > 0);
+/** Modules shown with their input fields. */
+const editingModules = ref<Set<string>>(new Set());
+const showPersonal = ref(false);
+function editModule(id: string, on: boolean) {
+  const next = new Set(editingModules.value);
+  if (on) next.add(id);
+  else next.delete(id);
+  editingModules.value = next;
+}
+const aliasText = computed(() => d.value.aliasList.filter(Boolean).slice(1).join(", "));
+const loginText = computed(() => {
+  const user = d.value.user.trim() || "your identity";
+  if (d.value.auth === "password") return `${user} · password`;
+  return d.value.key.trim() ? `${user} · key ${d.value.key.trim()}` : `${user} · key from Settings`;
+});
+const hostKeyCount = computed(() => d.value.hostKey.split(",").map((s) => s.trim()).filter(Boolean).length);
+const conflicts = computed(() => {
+  const id = cs.savedId(d.value);
+  return id ? (o.byId.get(id)?.knownHostConflicts ?? []).filter((c) => !c.sftp) : [];
+});
+const usedBy = computed(() => cs.usagesOf(d.value));
+const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== d.value.id).flatMap((x) => x.aliasList.filter(Boolean)));
+const hostKeyTip =
+  "Pinned host key: a matching key is trusted without asking, a different one is refused. Separate several keys with commas. Get it from the server's admin or with “Test Login”.";
+const hostKeyPlaceholder = "optional: SHA256:… or ssh-ed25519 AAAA… – “Test Login” shows it";
+
+function setAlias(i: number, v: string) {
+  d.value.aliasList[i] = v.replace(/\s/g, "");
+}
+const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
+const addItems = computed<MenuItem[]>(() =>
+  (Object.keys(MODULE_INFO) as ModuleType[])
+    // without SSH only direct MCP servers and local folders; a local folder never belongs to an SSH connection
+    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "folder"))
+    .map((t) => ({
+      label: MODULE_INFO[t].title,
+      icon: MODULE_INFO[t].icon,
+      tip: MODULE_INFO[t].hint,
+      disabled: single(t) && d.value.modules.some((m) => m.type === t),
+      action: () => {
+        const m = emptyModule(t, d.value);
+        d.value.modules.push(m);
+        if (t !== "terminal") editModule(m.id, true);
+        cs.touch();
+      },
+    })),
+);
+function removeModule(id: string) {
+  d.value.modules = d.value.modules.filter((m) => m.id !== id);
+  cs.touch();
+}
+function group(e: Event) {
+  const v = (e.target as HTMLSelectElement).value;
+  if (v === "__new") {
+    (e.target as HTMLSelectElement).value = d.value.group;
+    emit("newGroup");
+    return;
+  }
+  d.value.group = v;
+}
+const newTeam = ref("");
+function addTeam() {
+  const t = newTeam.value.trim();
+  if (t && !d.value.teams.includes(t)) d.value.teams.push(t);
+  newTeam.value = "";
+  cs.touch();
+}
+function scope(v: "team" | "personal") {
+  d.value.scope = v;
+  // a personal connection cannot contain team modules – they all become personal
+  if (v === "personal") for (const m of d.value.modules) m.scope = "inherit";
+  cs.touch();
+}
+</script>
+
+<template>
+  <div class="form scroll" @input="cs.touch()" @change="cs.touch()">
+    <!-- overview card -->
+    <div v-if="!editing" class="card">
+      <div class="row chead">
+        <Icon :name="d.jumpHost ? 'branch' : ssh ? 'server' : d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="20" />
+        <div class="col grow">
+          <span class="row cname">
+            <span class="ellipsis">{{ d.aliasList.find(Boolean) ?? "(unnamed)" }}</span>
+            <span v-if="d.scope === 'personal'" class="badge" v-tip="'Personal connection – only in personal exports'"><Icon name="person" :size="11" />personal</span>
+            <span v-else class="badge muted" v-tip="'Team connection – changes are team changes'"><Icon name="people" :size="11" />team</span>
+            <span v-if="d.jumpHost" class="badge" v-tip="'Other connections can log in through it'"><Icon name="branch" :size="11" />jump host</span>
+          </span>
+          <span v-if="aliasText" class="muted small">also: {{ aliasText }}</span>
+        </div>
+        <button class="btn" v-tip="'Change name, host, login and sharing'" @click="editing = true"><Icon name="pencil" />Edit</button>
+      </div>
+      <div class="facts">
+        <template v-if="ssh">
+          <span class="fact"><Icon name="network" :size="12" />{{ d.host }}{{ d.port ? `:${d.port}` : "" }}</span>
+          <span class="fact"><Icon name="branch" :size="12" />{{ d.via ? `via ${d.via}` : "direct" }}</span>
+          <span class="fact"><Icon name="key" :size="12" />{{ loginText }}</span>
+          <span class="fact" :class="{ orange: !hostKeyCount }"><Icon name="shield" :size="12" />{{ hostKeyCount ? `host key pinned${hostKeyCount > 1 ? ` (${hostKeyCount})` : ""}` : "no host key pinned" }}</span>
+        </template>
+        <span v-else class="fact"><Icon :name="d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="12" />no SSH – MCP servers by URL and local folders</span>
+        <span class="fact"><Icon name="folder" :size="12" />{{ d.group || "no group" }}</span>
+        <span v-for="t in d.teams" :key="t" class="fact"><Icon name="tag" :size="12" />{{ t }}</span>
+      </div>
+      <KnownHostConflicts v-if="conflicts.length" :conflicts="conflicts" />
+    </div>
+
+    <!-- device settings: collapsed, they apply immediately -->
+    <div v-if="ssh && !d.jumpHost && cs.savedId(d)" class="personal">
+      <button class="link row" @click="showPersonal = !showPersonal">
+        <Icon name="chevronRight" :size="12" class="chev" :class="{ open: showPersonal }" />
+        <Icon name="person" :size="13" /> Personal settings on {{ thisDevice() }}
+        <span class="muted small">(Connect, SSH identity – applied immediately; login, port and mount point are set in each module)</span>
+      </button>
+      <PersonalSection v-if="showPersonal" :draft="d" />
+    </div>
+
+    <template v-if="editing">
+    <FormSection title="General">
+      <FormRow v-for="(alias, i) in d.aliasList" :key="i" :label="i === 0 ? 'Name' : `Alias ${i}`">
+        <input :value="alias" :placeholder="i === 0 ? 'e.g. sales-db1' : 'further ssh name'" class="grow" @input="setAlias(i, ($event.target as HTMLInputElement).value)" />
+        <span v-if="alias && cs.usagesOfAlias(alias).length" class="muted small" v-tip="`Jump host of: ${cs.usagesOfAlias(alias).join(', ')}`">
+          <Icon name="branch" :size="12" /> {{ cs.usagesOfAlias(alias).length }}
+        </span>
+        <button
+          v-if="i > 0"
+          class="icon-btn"
+          :disabled="!!alias && cs.usagesOfAlias(alias).length > 0"
+          v-tip="alias && cs.usagesOfAlias(alias).length ? `Used by: ${cs.usagesOfAlias(alias).join(', ')}` : 'Remove alias'"
+          @click="d.aliasList.splice(i, 1), cs.touch()"
+        ><Icon name="trash" /></button>
+      </FormRow>
+      <FormRow><button class="link" @click="d.aliasList.push(''), cs.touch()"><Icon name="plus" /> Add alias</button></FormRow>
+      <FormRow label="Group">
+        <select :value="d.group" @change="group">
+          <option v-if="!d.group" value="">choose…</option>
+          <option v-for="g in cs.allGroups" :key="g" :value="g">{{ g }}</option>
+          <option v-if="d.group && !cs.allGroups.includes(d.group)" :value="d.group">{{ d.group }}</option>
+          <option value="__new">New…</option>
+        </select>
+      </FormRow>
+      <FormRow label="Teams" hint="tags for team exports">
+        <span v-for="t in d.teams" :key="t" class="tag row"><Icon name="tag" :size="11" />{{ t }}
+          <button class="icon-btn tiny" v-tip="`Remove team ${t}`" @click="d.teams = d.teams.filter((x) => x !== t), cs.touch()"><Icon name="x" :size="10" /></button>
+        </span>
+        <input v-model="newTeam" list="team-list" placeholder="add team…" class="team-input" @keydown.enter.prevent="addTeam" @change="addTeam" />
+        <datalist id="team-list"><option v-for="t in cs.allTeams" :key="t" :value="t" /></datalist>
+      </FormRow>
+      <FormRow label="Scope">
+        <Segmented
+          :model-value="d.scope"
+          :options="[{ value: 'team', label: 'Team' }, { value: 'personal', label: 'Personal' }]"
+          @update:model-value="scope($event as 'team' | 'personal')"
+        />
+        <span class="muted small">{{ d.scope === "personal" ? "Only in personal exports – all its modules are personal." : "Changes are team changes; single modules can be personal." }}</span>
+      </FormRow>
+    </FormSection>
+
+    <FormSection title="Connection" :footer="ssh ? undefined : 'Without a host the connection can only hold MCP servers reached by URL.'">
+      <FormRow label="Host"><input v-model="d.host" placeholder="e.g. db1.example.com – empty for a direct MCP URL" /></FormRow>
+      <template v-if="ssh">
+        <FormRow label="Port"><input v-model="d.port" placeholder="22" class="short" /></FormRow>
+        <FormRow label="Jump host">
+          <select v-model="d.via">
+            <option value="">none (direct)</option>
+            <option v-for="a in jumpChoices" :key="a" :value="a">{{ a }}</option>
+            <option v-if="d.via && !jumpChoices.includes(d.via)" :value="d.via">{{ d.via }} (missing)</option>
+          </select>
+        </FormRow>
+        <FormRow label="Host key"><input v-model="d.hostKey" :placeholder="hostKeyPlaceholder" v-tip="hostKeyTip" /></FormRow>
+        <FormRow v-if="conflicts.length"><KnownHostConflicts :conflicts="conflicts" /></FormRow>
+        <FormRow>
+          <label
+            class="check"
+            v-tip="usedBy.length ? `Used as jump host by: ${usedBy.join(', ')}` : 'Other connections can log in through this one (ProxyJump). It also shows up in Connect with its own modules.'"
+          >
+            <input v-model="d.jumpHost" type="checkbox" :disabled="usedBy.length > 0 && d.jumpHost" /> <Icon name="branch" :size="13" /> Offer as jump host
+          </label>
+        </FormRow>
+      </template>
+    </FormSection>
+
+    <FormSection v-if="ssh" title="Login" :footer="d.auth === 'password' ? `The password is asked for at the first login and can be saved in the ${storeName()}.` : `The key's passphrase, if any, is asked for at the first login and can be saved in the ${storeName()}.`">
+      <FormRow label="User"><input v-model="d.user" placeholder="empty = your identity from Settings" /></FormRow>
+      <FormRow label="Login with">
+        <Segmented v-model="d.auth" :options="[{ value: 'key', label: 'key' }, { value: 'password', label: 'password' }]" @update:model-value="cs.touch()" />
+      </FormRow>
+      <FormRow v-if="d.auth === 'key'" label="Key"><KeyFileField v-model="d.key" placeholder="empty = your identity from Settings" /></FormRow>
+    </FormSection>
+    <FormRow><button class="btn" :disabled="!d.aliasList.some(Boolean)" @click="editing = false"><Icon name="check" />Done</button></FormRow>
+    </template>
+
+    <FormSection title="Modules" footer="What you do with this connection. Every module shows up as a button in Connect and the menu bar.">
+      <div class="tiles">
+        <template v-for="m in d.modules" :key="m.id">
+          <ModuleEditor
+            v-if="editingModules.has(m.id)"
+            class="wide"
+            :draft="d"
+            :module="m"
+            closable
+            @remove="removeModule(m.id)"
+            @close="editModule(m.id, false)"
+          />
+          <div v-else class="tile" :class="{ personal: moduleScope(d, m) === 'personal' }">
+            <div class="row thead">
+              <Icon :name="MODULE_INFO[m.type].icon" :size="16" />
+              <span class="ttitle grow ellipsis">{{ MODULE_INFO[m.type].title }}<span v-if="m.name" class="muted"> · {{ m.name }}</span></span>
+              <Icon v-if="moduleScope(d, m) === 'personal'" name="person" :size="11" class="muted" v-tip="'Personal module'" />
+              <button v-if="m.type !== 'terminal'" class="icon-btn" v-tip="'Edit module'" @click="editModule(m.id, true)"><Icon name="pencil" /></button>
+              <button class="icon-btn" v-tip="'Remove module'" @click="removeModule(m.id)"><Icon name="trash" /></button>
+            </div>
+            <span v-for="line in moduleSummary(d, m).filter((l) => !l.startsWith('Personal'))" :key="line" class="muted small ellipsis selectable">{{ line }}</span>
+            <ModulePersonal :draft="d" :module="m" compact />
+          </div>
+        </template>
+        <div class="tile add">
+          <MenuButton :items="addItems" button-class="btn" align="left"><Icon name="plus" />Add module</MenuButton>
+          <span v-if="!d.modules.length" class="muted small">e.g. Terminal, Files, Database</span>
+        </div>
+      </div>
+    </FormSection>
+
+    <McpServersSection :draft="d" />
+
+    <FormSection v-if="ssh && editing" title="Advanced">
+      <FormRow label="ForwardAgent">
+        <select v-model="d.forwardAgent" class="short">
+          <option value="unset">not set</option>
+          <option value="yes">yes</option>
+          <option value="no">no</option>
+        </select>
+      </FormRow>
+      <FormRow label="ControlMaster"><input v-model="d.controlMaster" placeholder="e.g. auto" /></FormRow>
+      <FormRow label="ControlPath"><input v-model="d.controlPath" placeholder="e.g. /tmp/jp1-socket-%h:%p" /></FormRow>
+      <FormRow label="ControlPersist"><input v-model="d.controlPersist" placeholder="e.g. 1h" /></FormRow>
+    </FormSection>
+
+    <LoginTestSection v-if="ssh" :draft="d" :can-test="problems.length === 0" />
+
+    <FormSection v-if="problems.length">
+      <FormRow v-for="p in problems" :key="p"><span class="orange row"><Icon name="warning" />{{ p }}</span></FormRow>
+    </FormSection>
+  </div>
+</template>
+
+<style scoped>
+.form { height: 100%; padding: 14px 18px; }
+.short { max-width: 120px; flex: 0 0 120px !important; }
+.card { border: 0.5px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.chead { gap: 10px; }
+.cname { gap: 6px; font-size: 15px; font-weight: 600; min-width: 0; }
+.badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 400; padding: 0 5px; border-radius: 4px; background: var(--row-hover); }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.fact { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.personal { margin-bottom: 8px; }
+.chev { transition: transform 0.15s; }
+.chev.open { transform: rotate(90deg); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 4px 0; }
+.tile { border: 0.5px solid var(--line-strong); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tile.personal { border-style: dashed; }
+.tile.add { justify-content: center; align-items: flex-start; border-style: dashed; }
+.thead { gap: 6px; }
+.ttitle { font-weight: 600; }
+.wide { grid-column: 1 / -1; }
+.tag { gap: 2px; padding: 0 2px 0 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; }
+.tiny { padding: 1px; }
+.team-input { max-width: 140px; flex: 0 0 140px !important; min-width: 0 !important; }
+</style>

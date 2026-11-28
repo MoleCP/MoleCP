@@ -1,0 +1,12 @@
+//! Pure logic of MoleCP – no I/O, no processes, no OS APIs (see `.ai/rules/25-rust.md`).
+//! Behavior is pinned by the golden files (`tests/golden/`) and the self-test.
+
+pub mod check;
+pub mod config;
+pub mod connections;
+pub mod models;
+pub mod reset;
+pub mod self_test;
+pub mod sharing;
+pub mod text;
+pub mod yaml;

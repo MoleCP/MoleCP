@@ -1,0 +1,104 @@
+format: molecp-connections
+version: 1
+scope: complete
+connections:
+  # Jump hosts
+  - id: 3F386C83-2B2E-4905-8C37-17219392E950
+    name: EdgeJump EdgeJumpAlias
+    group: Jump hosts
+    host: jump.example.invalid
+    port: 2222
+    user: jumper
+    key: ~/.ssh/id_edge_jump
+    hostkey: SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    jump-host: yes
+    control:
+      master: auto
+      path: /tmp/edge-%h:%p
+      persist: 10m
+    modules:
+      - type: terminal
+      - type: files
+  # edge
+  - id: CA05780D-92EB-4E87-9B6D-B7CF7CE0C991
+    name: edge-password1 edge-pw
+    group: edge
+    host: pw.example.invalid
+    port: 2222
+    via: EdgeJumpAlias
+    user: "user: with colon"
+    auth: password
+    hostkey:
+      - SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+    modules:
+      - type: terminal
+      - type: database
+        name: postgres
+        engine: postgresql
+        local-port: 48999
+        target: 127.0.0.1:5432
+        ai: named
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33999
+        target: /var/run/mysqld/mysqld.sock
+        ai: named
+      - type: files
+        path: /home/upload
+        protocol: scp
+        ai: named
+        hidden-files: yes
+        summaries: never
+        max-age: 48
+      - type: mount
+        path: /home/upload
+        mount: edge
+  - id: 4E26C514-4CCD-4242-BD0C-AA98650CF0DE
+    name: edge-sftp-own
+    group: edge
+    host: own.example.invalid
+    via: EdgeJump
+    modules:
+      - type: terminal
+      - type: files
+      - type: mount
+        path: "/data # not a comment"
+        mount: ~/mnt/files
+        endpoint:
+          host: files.example.invalid
+          port: 2022
+          via: EdgeJump
+          user: filer
+          key: ~/.ssh/id_files
+          auth: key
+          hostkey: SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+  # legacy
+  - id: D319681D-33AF-441C-9F15-09561798A7B6
+    name: edge-legacy1
+    group: legacy
+    host: legacy.example.invalid
+    port: 22
+    agent: yes
+    modules:
+      - type: terminal
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33998
+        target: /var/run/mysqld/mysqld.sock
+      - type: files
+  # Local folders
+  - id: 5B1E0C2A-7D44-4F0B-9A61-2C8E3F9D1A07
+    name: edge-folders
+    group: Local folders
+    modules:
+      - type: folder
+        name: team-drive
+        path: ~/Library/CloudStorage/Example/Team
+        summaries: session
+      - type: folder
+        name: archive
+        path: "/Volumes/Archive # not a comment"
+        ai: named

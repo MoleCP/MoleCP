@@ -1,0 +1,22 @@
+# Dependency updates (monthly, grouped). Cargo: the MSRV-aware resolver holds some fixes back – see
+# .ai/rules/25-rust.md → Dependencies; no new crate without the owner's OK (ADR 0001).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /rust/ui
+    schedule:
+      interval: monthly
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

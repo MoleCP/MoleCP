@@ -1,0 +1,17 @@
+[package]
+name = "molecp-auth"
+description = "Askpass server of MoleCP: coordinator, PIN/password/one-time-code rules, secret store use, timeout lock, peer check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+molecp-core = { path = "../core" }           # ServerEntry (host key pins, login context)
+molecp-ssh = { path = "../ssh" }             # askpass protocol/kinds/texts, SecretCache (PIN rules), ssh -v parsing
+molecp-platform = { path = "../platform" }   # secret store, sockets, peer pid, process lookups, LocalAuthentication
+serde_json = "1"                            # the secrets item is JSON {account: value}
+
+[lints]
+workspace = true

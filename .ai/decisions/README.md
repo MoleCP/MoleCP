@@ -1,0 +1,49 @@
+# Decisions (ADRs)
+
+Short records of decisions that are not obvious from the code. Read the relevant one before changing that topic;
+if a decision changes, add a new record that supersedes the old one (don't rewrite history).
+
+Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequences**, optional **Rejected**.
+
+| # | Decision |
+|---|---|
+| 0001 | Rust + Tauri 2, OpenSSH binaries instead of an SSH library, few dependencies |
+| 0002 | Homebrew OpenSSH instead of macOS ssh |
+| 0003 | Separate app-internal SSH config |
+| 0004 | Askpass dialogs are shown by the running app (socket) |
+| 0005 | No ssh-agent for security keys |
+| 0006 | Security-key PIN: at most one failed automatic attempt |
+| 0007 | One Keychain item, read once, plus timeout lock |
+| 0008 | sshfs in foreground, mount detected via mount table |
+| 0009 | Terminal sessions via a pre-authenticated ControlMaster |
+| 0010 | servers.yaml is shipped separately, not bundled |
+| 0011 | Per-user data in the settings file, shared data in servers.yaml |
+| 0012 | Menu bar as a flat panel (window style), on by default |
+| 0013 | Dock icon only with an open window; open at login by default |
+| 0014 | Key errors are not PIN errors; a proven PIN is not deleted |
+| 0015 | Built-in read-only MCP server; tunnels only after approval |
+| 0016 | MCP finds servers via a per-user data catalog and a shared glossary |
+| 0017 | Per-server user/key/password login; passwords at most once per ssh process |
+| 0018 | Host key pinning (`hostkey:`) checked in the askpass prompt |
+| 0019 | PostgreSQL via psql, personal database logins, MCP queries run in the app |
+| 0020 | Mounts over the session master; dropped tunnels notify, reconnect only without touch |
+| 0021 | Connect selection separate from the SSH export; personal server settings in the Servers tab |
+| 0022 | Askpass answers only the app's helper under an ssh the app started; hardened runtime |
+| 0023 | Warn when a known_hosts entry bypasses a pinned host key |
+| 0024 | One-time codes (OTP / 2FA) are their own askpass kind and never saved |
+| 0025 | MCP searches only Connect servers; other servers only by name, with a note |
+| 0026 | SFTP file browser: own SFTP v3 client over the session master, Finder as the local side |
+| 0027 | Data tab: HeidiSQL-like table browser, read-only, building blocks shared with MCP |
+| 0028 | Linux support with (almost) the same feature set; Windows prepared, not built |
+| 0030 | Personal SSH identities: one default, others assigned per server; the user is optional |
+| 0031 | Several databases per server: one database source per MySQL/PostgreSQL forward |
+| 0032 | Linux tray: left click opens the panel window, right click the native menu |
+| 0033 | Connections with modules replace servers.yaml (team/personal, sharing with review) |
+| 0034 | Remote MCP servers through the MoleCP gateway (curl transport, OAuth on click, tool review) |
+| 0035 | Personal module settings (database login, own port, mount point) live in the module: "Your settings" |
+| 0036 | Remote MCP servers as Data tab sources (tools for table list / structure / query) and a tool browser |
+| 0037 | Files for AI assistants: SFTP, SCP, local folders – access like a tunnel, metadata + SHA-256, summaries with consent |
+| 0038 | Releases are built by GitHub Actions (tag `v<version>`) with `rust/build.sh`, as a draft release |
+| 0039 | Reset: Clear Cache / Clear Cache & Config (owner checks for foreign files, app quits, no uninstaller) |
+| 0041 | The app's ssh files (config, control sockets, scripts) go to the runtime folder, logs to the OS log folder – `~/.ssh` only for the SSH export |
+| 0040 | MCP activity log: requests and outcome only (no responses), opt-in, day files with retention, live list and flow view |

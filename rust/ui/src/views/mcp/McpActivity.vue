@@ -1,0 +1,223 @@
+<script setup lang="ts">
+// Activity tab / window (ADR 0040): what AI assistants do through MoleCP – live. Settings (record on/off, retention),
+// the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
+// the full request, the error text of a failed call and what the app executed (database, approval, file size +
+// SHA-256); the answer's size in bytes is a column. Requests and outcome only –
+// answers are never recorded. Older days come from the day files (paged).
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { api, type McpLogEntry } from "../../lib/api";
+import { vDtip } from "../../components/data/tooltip";
+import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
+import DModal from "../../components/data/DModal.vue";
+import Icon from "../../components/ui/Icon.vue";
+import type { IconName } from "../../components/ui/Icon.vue";
+import McpFlow from "./McpFlow.vue";
+
+/** Shown in its own window – no "open in a window" button there. */
+defineProps<{ standalone?: boolean }>();
+const act = useMcpActivity();
+async function openWindow() {
+  try {
+    await api.openActivityWindow();
+  } catch (e) {
+    act.error = String(e);
+  }
+}
+const confirmDelete = ref(false);
+const DAY_CHOICES = [1, 7, 30, 90];
+
+const state = computed(() => act.state);
+const recording = computed(() => !!state.value?.enabled && !!state.value?.mcpEnabled);
+const dayChoices = computed(() => {
+  const days = state.value?.days ?? 7;
+  return DAY_CHOICES.includes(days) ? DAY_CHOICES : [...DAY_CHOICES, days].sort((a, b) => a - b);
+});
+const totalBytes = computed(() => (state.value?.files ?? []).reduce((sum, f) => sum + f.bytes, 0));
+
+// `now` drives pulses and the one-minute window: fast while something moves, slow otherwise, never while hidden
+let timer: number | undefined;
+function schedule() {
+  window.clearInterval(timer);
+  if (document.visibilityState !== "visible") return;
+  timer = window.setInterval(() => (act.now = Date.now()), act.animating ? 250 : 5000);
+}
+watch(() => act.animating, schedule);
+const onVisibility = () => schedule();
+onMounted(() => {
+  act.attach();
+  schedule();
+  document.addEventListener("visibilitychange", onVisibility);
+});
+onBeforeUnmount(() => {
+  act.detach();
+  window.clearInterval(timer);
+  document.removeEventListener("visibilitychange", onVisibility);
+});
+
+const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", other: "ellipsis" };
+const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", unfinished: "Unfinished" };
+const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" ? "warn" : "bad");
+const timeText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const durationText = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+const sizeText = bytesText;
+const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+/** Remote tools by their own name (the gateway name `<connection>__<module>__<tool>` is in the tooltip). */
+const toolText = (e: McpLogEntry) => (e.kind === "remote" ? (e.details?.tool ?? e.tool.split("__").pop() ?? e.tool) : e.tool);
+const targetText = (e: McpLogEntry) => (e.kind === "catalog" ? (e.target ?? "") : targetTitle(e.kind, e.target ?? ""));
+const DETAIL_LABEL: Record<string, string> = {
+  database: "Database",
+  user: "Database user",
+  approval: "Your answer",
+  size: "File size",
+  sha256: "SHA-256",
+  tool: "Remote tool",
+  write: "Write access",
+};
+
+function toggle(e: McpLogEntry) {
+  act.expanded = act.expanded === e.id ? null : e.id;
+}
+function clearFilter() {
+  act.filter = { clients: [], targets: [], text: "" };
+}
+async function doDelete() {
+  confirmDelete.value = false;
+  await act.deleteLog();
+}
+</script>
+
+<template>
+  <div class="d-col d-grow" style="min-height: 0">
+    <div class="d-row head">
+      <label class="d-row" style="gap: 6px" v-dtip="'Records which tools AI assistants call and what they request (SQL, search words, paths) – never the answers'">
+        <input type="checkbox" :checked="state?.enabled" :disabled="!state" @change="act.setEnabled(!state?.enabled)" />
+        Record activity
+      </label>
+      <label class="d-row d-caption" style="gap: 6px">
+        Keep
+        <select class="d-input" :value="state?.days ?? 7" :disabled="!state" @change="act.setDays(Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="d in dayChoices" :key="d" :value="d">{{ d === 1 ? "today only" : `${d} days` }}</option>
+        </select>
+      </label>
+      <span class="d-grow" />
+      <select class="d-input" :value="act.view" v-dtip="'Live: this session as it happens · a day: the log file of that day'" @change="act.showDay(($event.target as HTMLSelectElement).value)">
+        <option value="live">Live</option>
+        <option v-for="f in state?.files ?? []" :key="f.day" :value="f.day">{{ dayLabel(f.day) }} · {{ sizeText(f.bytes) }}</option>
+      </select>
+      <button v-if="act.view === 'live'" class="d-btn" :class="{ 'd-primary': act.paused }" v-dtip="act.paused ? 'Show new calls again' : 'Freeze the list (recording goes on)'" @click="act.togglePause()">
+        {{ act.paused ? `Resume${act.newWhilePaused ? ` (${act.newWhilePaused} new)` : ""}` : "Pause" }}
+      </button>
+      <button v-if="!standalone" class="d-icon-btn" v-dtip="'Open in its own window – activity and connections side by side'" aria-label="Open in Window" @click="openWindow"><Icon name="window" :size="14" /></button>
+      <button class="d-icon-btn" v-dtip="`Open the log folder (${state?.folder ?? ''})`" aria-label="Open Log Folder" @click="act.openFolder()"><Icon name="folder" :size="14" /></button>
+      <button class="d-icon-btn" :disabled="!state?.files.length && !act.live.length" v-dtip="`Delete the log (${sizeText(totalBytes)})`" aria-label="Delete Log" @click="confirmDelete = true"><Icon name="trash" :size="14" /></button>
+    </div>
+
+    <div v-if="state && !recording && !act.live.length && act.view === 'live'" class="d-center d-col off">
+      <Icon name="eye" :size="22" class="d-muted" />
+      <strong>{{ state.mcpEnabled ? "Activity is not recorded" : "AI assistant access is off" }}</strong>
+      <span class="d-muted">
+        <template v-if="state.mcpEnabled">
+          Turn on <b>Record activity</b> to see live which tools your AI assistant calls through MoleCP: the SQL it sends,
+          what it searches, which files it reads and which remote MCP tools it uses – never the answers. The log stays on
+          this computer ({{ state.folder }}) and is kept {{ state.days === 1 ? "for today only" : `${state.days} days` }}.
+          Requests may contain personal data (e.g. values in SQL).
+        </template>
+        <template v-else>Allow AI assistants in Settings → MCP first.</template>
+      </span>
+    </div>
+
+    <template v-else>
+      <McpFlow v-if="act.view === 'live'" />
+      <div class="d-row filters">
+        <input v-model="act.filter.text" class="d-input d-grow" placeholder="Filter (tool, server, SQL, path…)" />
+        <button v-for="c in act.filter.clients" :key="`c-${c}`" class="chip" v-dtip="'Remove this filter'" @click="act.unpick('client', c)">
+          <Icon name="window" :size="11" />{{ c }}<Icon name="x" :size="10" />
+        </button>
+        <button v-for="t in act.filter.targets" :key="`t-${t}`" class="chip" v-dtip="'Remove this filter'" @click="act.unpick('target', t)">
+          {{ targetKeyTitle(t) }}<Icon name="x" :size="10" />
+        </button>
+        <button v-if="act.filter.clients.length || act.filter.targets.length || act.filter.text" class="d-link d-caption" @click="clearFilter">Clear filter</button>
+        <span class="d-caption d-muted">{{ act.rows.length }} call(s)</span>
+      </div>
+      <div class="d-grow list">
+        <div v-for="e in act.rows" :key="e.id" class="entry" :class="{ open: act.expanded === e.id, hl: act.hovered(e) }">
+          <div class="d-row line" @click="toggle(e)">
+            <span class="d-caption d-muted time">{{ timeText(e.time) }}</span>
+            <span class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
+            <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
+            <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
+            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' }">{{ e.request ?? "" }}</span>
+            <span v-if="isRunning(e)" class="status d-row"><span class="d-spinner" />running</span>
+            <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
+            <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
+            <span class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
+          </div>
+          <div v-if="act.expanded === e.id" class="detail">
+            <pre v-if="e.error" class="selectable error">{{ e.error }}</pre>
+            <pre v-if="e.request" class="selectable">{{ e.request }}</pre>
+            <div class="d-caption kv">
+              <template v-for="(value, key) in e.details ?? {}" :key="key">
+                <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" ? sizeText(Number(value)) : value }}</span>
+              </template>
+              <span class="d-muted">Client</span><span>{{ clientTitle(e) }} (session {{ e.session }})</span>
+              <span v-if="e.bytes !== undefined" class="d-muted">Answer</span><span v-if="e.bytes !== undefined">{{ bytesText(e.bytes) }} ({{ e.bytes.toLocaleString() }} bytes – content not recorded)</span>
+              <span class="d-muted">Started</span><span>{{ new Date(e.time).toLocaleString() }}</span>
+            </div>
+          </div>
+        </div>
+        <div v-if="!act.rows.length" class="d-center d-muted d-caption" style="padding: 24px">
+          {{ act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP." : "No calls recorded in this session.") : "No calls on this day." }}
+        </div>
+        <button v-if="act.view !== 'live' && !act.dayComplete && act.rows.length" class="d-link d-caption more" @click="act.more()">Show older calls</button>
+      </div>
+    </template>
+
+    <DModal v-if="confirmDelete" :width="380" @close="confirmDelete = false">
+      <div class="d-col" style="gap: 10px">
+        <strong>Delete the MCP activity log?</strong>
+        <span class="d-muted">Deletes every day file ({{ sizeText(totalBytes) }}) and the calls shown here. Recording goes on if it is turned on. This cannot be undone.</span>
+        <div class="d-row" style="gap: 8px; justify-content: flex-end">
+          <button class="d-btn" @click="confirmDelete = false">Cancel</button>
+          <button class="d-btn d-primary" @click="doDelete"><Icon name="trash" :size="12" />Delete</button>
+        </div>
+      </div>
+    </DModal>
+  </div>
+</template>
+
+<style scoped>
+.head { flex: none; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--d-line); }
+.filters { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); }
+.chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--d-accent); color: var(--d-accent); background: none; border-radius: 10px; padding: 0 8px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.chip:hover { background: var(--d-accent-soft); }
+/* rows of the flow node under the mouse */
+.entry.hl { outline: 1.5px solid var(--d-accent); outline-offset: -1px; border-radius: 4px; background: var(--d-accent-soft); }
+.off { gap: 8px; padding: 30px; max-width: 560px; margin: 0 auto; text-align: center; line-height: 1.45; }
+.list { overflow-y: auto; padding: 0 14px 10px; }
+.entry { border-bottom: 1px solid var(--d-line); }
+.line { gap: 10px; padding: 5px 0; cursor: pointer; }
+.line:hover { background: var(--d-row-hover, rgba(127, 127, 127, 0.06)); }
+.time { flex: none; width: 62px; font-variant-numeric: tabular-nums; }
+.client { flex: none; width: 92px; }
+.tool { flex: none; width: 140px; gap: 5px; font-size: 12px; min-width: 0; white-space: nowrap; }
+.target { flex: none; width: 130px; color: var(--d-muted); }
+.request { flex: 1; min-width: 0; font-size: 12px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.status { flex: none; width: 76px; gap: 5px; font-size: 11px; }
+.status.ok { color: var(--d-ok); }
+.status.warn { color: var(--d-orange); }
+.status.bad { color: var(--d-error); }
+.dur { flex: none; width: 52px; text-align: right; }
+.bytes { flex: none; width: 58px; text-align: right; }
+.detail { padding: 2px 0 10px 72px; display: flex; flex-direction: column; gap: 6px; }
+.detail pre.error { color: var(--d-error); border-left: 2px solid var(--d-error); }
+.detail pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--d-side); font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; }
+.more { display: block; margin: 10px auto; }
+.selectable { user-select: text; }
+/* narrow window: client and target are in the detail and the flow view */
+@media (max-width: 760px) {
+  .client, .target { display: none; }
+  .detail { padding-left: 0; }
+}
+</style>

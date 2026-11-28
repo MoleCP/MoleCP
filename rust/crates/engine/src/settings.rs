@@ -1,0 +1,522 @@
+//! Per-user settings, stored as one JSON file (camelCase field names) in the platform settings folder.
+//! Shared data (connections) lives in connections.yaml, never here (ADR 0021, 0033).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A favorites group (one click connects all its servers) – the model and its operations live in
+/// `molecp_catalog::favorites`.
+pub use molecp_catalog::favorites::FavoriteGroup;
+
+/// A personal database login (password only in the secret store, account `database <id>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseLogin {
+    pub id: String,
+    pub name: String,
+    pub user: String,
+    /// Default database – PostgreSQL connects to it (empty: `postgres`), MySQL uses it for queries without one.
+    #[serde(default)]
+    pub database: String,
+}
+
+impl DatabaseLogin {
+    pub const ACCOUNT_PREFIX: &'static str = "database ";
+
+    /// Secret store account of the password (`database <UUID>`).
+    pub fn secret_account(&self) -> String {
+        format!("{}{}", Self::ACCOUNT_PREFIX, self.id)
+    }
+
+    pub fn title(&self) -> String {
+        if self.name.is_empty() {
+            self.user.clone()
+        } else {
+            format!("{} ({})", self.name, self.user)
+        }
+    }
+}
+
+/// How an SSH identity logs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdentityAuth {
+    /// A key file (`IdentityFile` + `IdentitiesOnly yes`); an empty path = ssh's default keys.
+    #[default]
+    Key,
+    /// Password / keyboard-interactive (asked by the app, saved per `user@host` – ADR 0017).
+    Password,
+}
+
+/// A personal SSH login (ADR 0030): user and key or password. One is the default for servers without an own login;
+/// others are assigned per server in the Connections tab (`identityAssignments`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshIdentity {
+    pub id: String,
+    pub name: String,
+    /// Empty = no `User` line (ssh uses the local user name or the user's own `~/.ssh/config`).
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub auth: IdentityAuth,
+    /// Key file for `auth: key` (`~` allowed); empty = ssh's default keys.
+    #[serde(default)]
+    pub key: String,
+}
+
+impl SshIdentity {
+    /// The key file if this identity logs in with an explicit key.
+    pub fn key_file(&self) -> Option<String> {
+        let key = molecp_core::text::trim_blank(&self.key);
+        (self.auth == IdentityAuth::Key && !key.is_empty()).then(|| key.to_owned())
+    }
+
+    pub fn user_trimmed(&self) -> String {
+        molecp_core::text::trim_blank(&self.user).to_owned()
+    }
+
+    /// Display name: the name, else the user, else "Identity".
+    pub fn title(&self) -> String {
+        let name = molecp_core::text::trim_blank(&self.name);
+        if !name.is_empty() {
+            name.to_owned()
+        } else if !self.user_trimmed().is_empty() {
+            self.user_trimmed()
+        } else {
+            "Identity".to_owned()
+        }
+    }
+}
+
+pub const DEFAULT_SSHFS_OPTIONS_MACOS: &str = "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000";
+pub const DEFAULT_SSHFS_OPTIONS_LINUX: &str = "reconnect";
+
+fn yes() -> bool {
+    true
+}
+fn five() -> i64 {
+    5
+}
+fn default_sshfs_options() -> String {
+    if cfg!(target_os = "macos") {
+        DEFAULT_SSHFS_OPTIONS_MACOS
+    } else {
+        DEFAULT_SSHFS_OPTIONS_LINUX
+    }
+    .to_owned()
+}
+fn default_mount_base() -> String {
+    molecp_platform::paths::home()
+        .join("mnt")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Device settings of one remote MCP server (ADR 0034).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteMcpSettings {
+    /// Write tools may be offered (each call still asks).
+    #[serde(default)]
+    pub write_access: bool,
+    /// Tool name → the decision and the fingerprint it was made for.
+    #[serde(default)]
+    pub tools: BTreeMap<String, ToolReview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolReview {
+    pub fingerprint: String,
+    /// `read`, `write` or `blocked`.
+    pub access: String,
+}
+
+/// May AI assistants store file summaries (ADR 0037)? `None` in the settings = not chosen yet (asked once).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SummaryConsent {
+    /// "Yes" – stored without asking.
+    Always,
+    /// "Yes, ask once per session" – once per access session of a source.
+    Session,
+    /// "Never" – the tool is not offered.
+    Never,
+}
+
+fn default_mcp_log_days() -> u32 {
+    molecp_catalog::mcp_log::DEFAULT_DAYS
+}
+fn default_file_age() -> u32 {
+    24
+}
+
+/// Light or dark windows (Settings → General). `System` follows the OS – the default; the forced variants exist
+/// because a colleague's Linux desktop theme and the wish for the app differed (2026-11-28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// All settings. Unknown keys are kept (`ui`) so a newer UI's state survives an older engine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // one bool per settings switch – the keys are the file format
+pub struct Settings {
+    #[serde(default)]
+    pub add_keys_to_agent: bool,
+    /// Personal SSH logins (ADR 0030). Empty = no identity: ssh uses the local user name and its default keys
+    /// (`id_ed25519`, `id_ed25519_sk`, …). Users with a security key add an identity with it in Settings → SSH, so
+    /// the app knows to wait for the key (`uses_security_key`).
+    #[serde(default)]
+    pub ssh_identities: Vec<SshIdentity>,
+    /// Id of the identity used by servers without an own login (empty = none).
+    #[serde(default)]
+    pub default_identity: String,
+    /// Server id → identity id, chosen in the Connections tab's personal settings.
+    #[serde(default)]
+    pub identity_assignments: BTreeMap<String, String>,
+    /// Servers in the SSH export.
+    #[serde(default)]
+    pub selected_servers: BTreeSet<String>,
+    /// Servers in the Connect tab and the menu bar.
+    #[serde(default)]
+    pub connect_servers: BTreeSet<String>,
+    /// Local port per forward key (`<id>` / `<id>#<n>`); 0 = forward explicitly disabled by the user.
+    #[serde(default)]
+    pub port_overrides: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub mount_overrides: BTreeMap<String, String>,
+    /// Remote MCP modules (ADR 0034), key `<connection id>/<module name>`: the user's tool review and write access –
+    /// on this device only, never exported.
+    #[serde(default)]
+    pub mcp_remote: BTreeMap<String, RemoteMcpSettings>,
+    #[serde(default)]
+    pub sftp_user_overrides: BTreeMap<String, String>,
+    #[serde(default = "default_mount_base")]
+    pub mount_base: String,
+    #[serde(default)]
+    pub sshfs_path: String,
+    #[serde(default = "default_sshfs_options")]
+    pub sshfs_options: String,
+    #[serde(default)]
+    pub mysql_path: String,
+    #[serde(default)]
+    pub psql_path: String,
+    #[serde(default)]
+    pub terminal_app: String,
+    #[serde(default)]
+    pub favorite_groups: Vec<FavoriteGroup>,
+    #[serde(default)]
+    pub extra_categories: Vec<String>,
+    #[serde(default)]
+    pub database_logins: Vec<DatabaseLogin>,
+    /// Server id → database login id.
+    #[serde(default)]
+    pub database_login_assignments: BTreeMap<String, String>,
+    #[serde(default)]
+    pub glossary_path: Option<String>,
+    #[serde(default = "yes")]
+    pub askpass_auto_fill: bool,
+    #[serde(default = "yes")]
+    pub secret_lock_enabled: bool,
+    #[serde(default = "five")]
+    pub secret_lock_minutes: i64,
+    #[serde(default)]
+    pub appearance: Appearance,
+    #[serde(default = "yes")]
+    pub menu_bar_enabled: bool,
+    #[serde(default)]
+    pub show_window_at_launch: bool,
+    #[serde(default = "yes")]
+    pub launch_at_login: bool,
+    #[serde(default = "yes")]
+    pub mcp_enabled: bool,
+    #[serde(default = "yes")]
+    pub reconnect_on_network_change: bool,
+    #[serde(default = "yes")]
+    pub notify_tunnel_drop: bool,
+    #[serde(default = "yes")]
+    pub auto_reconnect_tunnels: bool,
+    #[serde(default = "yes")]
+    pub key_removal_watch: bool,
+    #[serde(default = "yes")]
+    pub key_removal_disconnect: bool,
+    #[serde(default = "yes")]
+    pub key_removal_lock: bool,
+    /// Stored file metadata older than this is read again when a source is accessed (a module may override it).
+    #[serde(default = "default_file_age")]
+    pub file_catalog_max_age_hours: u32,
+    /// `None` = not chosen yet: the first summary asks once.
+    #[serde(default)]
+    pub file_summaries: Option<SummaryConsent>,
+    /// MCP activity log (ADR 0040): off by default – requests may contain personal data (SQL literals, search words).
+    #[serde(default)]
+    pub mcp_log_enabled: bool,
+    /// Days the MCP log keeps its day files (1–365).
+    #[serde(default = "default_mcp_log_days")]
+    pub mcp_log_days: u32,
+    /// UI-only state (tabs, Data tab queries, hidden columns, export options, filter history, …), owned by the
+    /// frontend; the engine stores it verbatim.
+    #[serde(default)]
+    pub ui: BTreeMap<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        // An empty JSON object applies every serde default above – one source of truth for defaults.
+        serde_json::from_value(Value::Object(serde_json::Map::new())).unwrap_or_else(|_| unreachable_defaults())
+    }
+}
+
+/// Never reached (all fields have defaults); keeps `Default` free of `unwrap`.
+fn unreachable_defaults() -> Settings {
+    Settings {
+        add_keys_to_agent: false,
+        ssh_identities: Vec::new(),
+        default_identity: String::new(),
+        identity_assignments: BTreeMap::new(),
+        selected_servers: BTreeSet::new(),
+        connect_servers: BTreeSet::new(),
+        port_overrides: BTreeMap::new(),
+        mount_overrides: BTreeMap::new(),
+        mcp_remote: BTreeMap::new(),
+        sftp_user_overrides: BTreeMap::new(),
+        mount_base: default_mount_base(),
+        sshfs_path: String::new(),
+        sshfs_options: default_sshfs_options(),
+        mysql_path: String::new(),
+        psql_path: String::new(),
+        terminal_app: String::new(),
+        favorite_groups: Vec::new(),
+        extra_categories: Vec::new(),
+        database_logins: Vec::new(),
+        database_login_assignments: BTreeMap::new(),
+        glossary_path: None,
+        askpass_auto_fill: true,
+        secret_lock_enabled: true,
+        secret_lock_minutes: 5,
+        appearance: Appearance::System,
+        menu_bar_enabled: true,
+        show_window_at_launch: false,
+        launch_at_login: true,
+        mcp_enabled: true,
+        reconnect_on_network_change: true,
+        notify_tunnel_drop: true,
+        auto_reconnect_tunnels: true,
+        key_removal_watch: true,
+        key_removal_disconnect: true,
+        key_removal_lock: true,
+        file_catalog_max_age_hours: default_file_age(),
+        file_summaries: None,
+        mcp_log_enabled: false,
+        mcp_log_days: default_mcp_log_days(),
+        ui: BTreeMap::new(),
+    }
+}
+
+/// Login fields of builds before SSH identities (ADR 0030). No longer part of [`Settings`]: [`Settings::load`]
+/// turns them into one identity once and they vanish with the next save (conversion added 2026-11-28 – remove it
+/// when no colleague runs a build from before that date).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FormerLogin {
+    #[serde(default)]
+    last_user: String,
+    #[serde(default)]
+    identity_file: String,
+    #[serde(default = "yes")]
+    use_identity_file: bool,
+}
+
+/// Id of the converted identity – the id those builds already used, so assignments to it stay valid.
+const FORMER_LOGIN_ID: &str = "default";
+
+/// Adds the identity of the former login fields while no identity exists; nothing when they are empty (ssh's own
+/// user and keys – the same as no identity).
+fn take_former_login(settings: &mut Settings, text: &str) {
+    if !settings.ssh_identities.is_empty() {
+        return;
+    }
+    let Ok(former) = serde_json::from_str::<FormerLogin>(text) else {
+        return;
+    };
+    let user = molecp_core::text::trim_blank(&former.last_user).to_owned();
+    let key = if former.use_identity_file {
+        molecp_core::text::trim_blank(&former.identity_file).to_owned()
+    } else {
+        String::new()
+    };
+    if user.is_empty() && key.is_empty() {
+        return;
+    }
+    settings.ssh_identities.push(SshIdentity {
+        id: FORMER_LOGIN_ID.to_owned(),
+        name: "Default".to_owned(),
+        user,
+        auth: IdentityAuth::Key,
+        key,
+    });
+    FORMER_LOGIN_ID.clone_into(&mut settings.default_identity);
+}
+
+/// Settings file location.
+pub fn settings_path() -> PathBuf {
+    molecp_platform::paths::config_dir().join("settings.json")
+}
+
+/// Error while reading or writing the settings file.
+#[derive(Debug)]
+pub enum SettingsError {
+    Io(PathBuf, std::io::Error),
+    Format(PathBuf, serde_json::Error),
+}
+
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            Self::Format(p, e) => write!(f, "{}: invalid settings – {e}", p.display()),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+impl Settings {
+    /// Reads the settings file; a missing file gives the defaults.
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let mut settings: Self =
+                    serde_json::from_str(&text).map_err(|e| SettingsError::Format(path.to_owned(), e))?;
+                take_former_login(&mut settings, &text);
+                Ok(settings)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(SettingsError::Io(path.to_owned(), e)),
+        }
+    }
+
+    /// Writes atomically with 0600 (the file names servers and database users, no secrets).
+    pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| SettingsError::Format(path.to_owned(), e))?;
+        molecp_platform::fs::write_private(path, text.as_bytes()).map_err(|e| SettingsError::Io(path.to_owned(), e))
+    }
+
+    /// Settings whose default identity logs in as `user` with `key` (empty = ssh's default keys) – the starting point
+    /// of tests in the crates built on the settings.
+    pub fn with_default_login(user: &str, key: &str) -> Self {
+        let mut settings = Self::default();
+        settings.ssh_identities.push(SshIdentity {
+            id: "default".to_owned(),
+            name: "Default".to_owned(),
+            user: user.to_owned(),
+            auth: IdentityAuth::Key,
+            key: key.to_owned(),
+        });
+        "default".clone_into(&mut settings.default_identity);
+        settings
+    }
+
+    /// The default identity (`None` = servers without an own login get no user and no key from the app).
+    pub fn default_identity(&self) -> Option<SshIdentity> {
+        self.ssh_identities
+            .iter()
+            .find(|i| i.id == self.default_identity)
+            .cloned()
+    }
+
+    /// The identity assigned to a server in its personal settings (an assignment to a removed identity is ignored).
+    pub fn assigned_identity(&self, server_id: &str) -> Option<SshIdentity> {
+        let id = self.identity_assignments.get(server_id)?;
+        self.ssh_identities.iter().find(|i| &i.id == id).cloned()
+    }
+
+    /// Local port of a forward key: override (0 = off) or the yaml default.
+    pub fn forward_port(&self, key: &str, default: Option<i64>) -> Option<i64> {
+        match self.port_overrides.get(key) {
+            Some(0) => None,
+            Some(port) => Some(*port),
+            None => default,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults() {
+        let s = Settings::default();
+        assert!(s.menu_bar_enabled && s.launch_at_login && s.askpass_auto_fill && s.secret_lock_enabled);
+        assert!(!s.show_window_at_launch);
+        assert_eq!(s.secret_lock_minutes, 5);
+        assert!(s.ssh_identities.is_empty() && s.default_identity().is_none());
+        assert_eq!(s.appearance, Appearance::System);
+        let dark: Settings = serde_json::from_str(r#"{"appearance": "dark"}"#).unwrap();
+        assert_eq!(dark.appearance, Appearance::Dark);
+        assert!(serde_json::from_str::<Settings>(r#"{"appearance": "blue"}"#).is_err());
+    }
+
+    #[test]
+    fn former_login_becomes_an_identity_once() {
+        let load = |text: &str| {
+            let mut s: Settings = serde_json::from_str(text).unwrap();
+            take_former_login(&mut s, text);
+            s
+        };
+        let former = load(r#"{"lastUser":"me","identityFile":"~/.ssh/k","useIdentityFile":true}"#);
+        let default = former.default_identity().unwrap();
+        assert_eq!(
+            (default.id.as_str(), default.user.as_str(), default.key_file()),
+            ("default", "me", Some("~/.ssh/k".to_owned()))
+        );
+        let saved = serde_json::to_string(&former).unwrap();
+        assert!(
+            !saved.contains("lastUser") && !saved.contains("identityFile"),
+            "{saved}"
+        );
+        let off = load(r#"{"lastUser":"me","identityFile":"~/.ssh/k","useIdentityFile":false}"#);
+        assert_eq!(off.default_identity().unwrap().key_file(), None);
+        assert!(
+            load(r#"{"lastUser":" ","identityFile":""}"#).ssh_identities.is_empty(),
+            "empty = no identity"
+        );
+        let edited_already =
+            load(r#"{"lastUser":"old","sshIdentities":[{"id":"a","name":"A"}],"defaultIdentity":"a"}"#);
+        assert_eq!(edited_already.default_identity().unwrap().user, "", "identities win");
+    }
+
+    #[test]
+    fn identities_and_assignments() {
+        let edited: Settings = serde_json::from_str(
+            r#"{"lastUser":"old","sshIdentities":[{"id":"a","name":"Work","user":"w","auth":"password"},
+                {"id":"b","name":"Partner","key":"~/.ssh/p"}],"defaultIdentity":"a",
+                "identityAssignments":{"s1":"b","s2":"gone"}}"#,
+        )
+        .unwrap();
+        assert_eq!(edited.default_identity().unwrap().auth, IdentityAuth::Password);
+        assert_eq!(
+            edited.assigned_identity("s1").unwrap().key_file(),
+            Some("~/.ssh/p".to_owned())
+        );
+        assert!(edited.assigned_identity("s2").is_none(), "removed identity");
+        let none: Settings = serde_json::from_str(r#"{"sshIdentities":[{"id":"a","name":"A"}]}"#).unwrap();
+        assert!(none.default_identity().is_none(), "no default chosen");
+    }
+
+    #[test]
+    fn keeps_unknown_ui_state() {
+        let s: Settings = serde_json::from_str(r#"{"ui":{"mainTab":"data"}}"#).unwrap();
+        assert_eq!(s.ui.get("mainTab"), Some(&Value::String("data".into())));
+    }
+}

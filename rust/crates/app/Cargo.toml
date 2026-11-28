@@ -1,0 +1,49 @@
+[package]
+name = "molecp-app"
+description = "MoleCP – Tauri app shell (windows, tray, commands)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "molecp"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+molecp-core.workspace = true
+molecp-platform.workspace = true
+molecp-engine.workspace = true
+molecp-auth = { path = "../auth" }
+molecp-ssh = { path = "../ssh" }
+molecp-data = { path = "../data" }
+molecp-sql = { path = "../sql" }
+molecp-catalog = { path = "../catalog" }
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"             # native open/save panels (opened by Rust, never by the web view)
+tauri-plugin-clipboard-manager = "2"  # copy commands, JDBC URLs, rows (written by Rust)
+tauri-plugin-opener = "2"             # reveal files in Finder / file manager, open URLs (Cursor install link)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# StatusNotifierItem + DBusMenu tray (KDE, GNOME AppIndicator extension) – ADR 0028, no Qt. `async-io` instead of
+# the default `tokio`: ksni's `tokio` feature switches zbus to tokio, whose blocking API then builds its own runtime –
+# a blocking D-Bus call (Secret Service, notifications) on a Tauri async worker panicked with "Cannot start a runtime
+# from within a runtime" and left the tray menu empty.
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+# Already in the build through Tauri (same version); only to hand the tray host's XDG activation token to the panel
+# window (`gtk_window_set_startup_id`) – without it Wayland shows the panel without focus.
+gtk = "0.18"
+
+[lints]
+workspace = true
+
+[features]
+# Serve the bundled ui/dist (production). `tauri dev` builds without it and uses the Vite dev server.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

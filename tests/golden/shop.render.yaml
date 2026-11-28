@@ -1,0 +1,197 @@
+format: molecp-connections
+version: 1
+scope: complete
+connections:
+  # Jump hosts
+  - id: 0A1B2C3D-0000-4000-8000-000000000001
+    name: ShopJump ShopGateway
+    group: Jump hosts
+    teams:
+      - shop
+      - finance
+    host: jump.example.com
+    port: 2222
+    jump-host: yes
+    agent: yes
+    control:
+      master: auto
+      path: /tmp/shop-jump-%h:%p
+      persist: 1h
+    modules:
+      - type: terminal
+  - id: 0A1B2C3D-0000-4000-8000-000000000002
+    name: LabJump
+    group: Jump hosts
+    teams:
+      - lab
+    host: 192.0.2.10
+    user: gateway
+    hostkey: SHA256:7a9QbLxWm3c2Zr8kTn5YvE1uPd4FhG6sJ0oKqXwR2Ns
+    jump-host: yes
+    modules:
+      - type: terminal
+  # shop
+  - id: 0A1B2C3D-0000-4000-8000-000000000003
+    name: shop-db1
+    group: shop
+    teams:
+      - shop
+    host: db1.shop.example.com
+    port: 2222
+    via: ShopJump
+    hostkey:
+      - SHA256:Qm4bVx8ZtR2nLp6Wc9Yd3Ke7Ug1Hs5Ja0Fo2Ti4Mr6
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyForTestsOnly0000000000000000000
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33101
+        target: /var/run/mysqld/mysqld.sock
+      - type: mcp
+        name: common
+        url: http://127.0.0.1:8080/mcp
+        local-port: 48901
+        auth: oauth
+  - id: 0A1B2C3D-0000-4000-8000-000000000004
+    name: shop-replica1
+    group: shop
+    teams:
+      - shop
+    host: replica1.shop.example.com
+    port: 2222
+    via: ShopJump
+    modules:
+      - type: database
+        name: mysql
+        engine: mysql
+        local-port: 33102
+        target: 127.0.0.1:3306
+        ai: named
+      - type: database
+        name: reporting
+        engine: postgresql
+        local-port: 48102
+        target: 127.0.0.1:5432
+        data-tab: no
+  - id: 0A1B2C3D-0000-4000-8000-000000000008
+    name: stats1 stats
+    group: shop
+    teams:
+      - shop
+    host: stats1.shop.example.com
+    port: 2222
+    via: ShopJump
+    modules:
+      - type: terminal
+      - type: forward
+        name: grafana
+        local-port: 48300
+        target: 127.0.0.1:3000
+        open: http://127.0.0.1:48300/
+      - type: forward
+        scope: personal
+        name: notebook
+        local-port: 48301
+        target: 127.0.0.1:8888
+  # finance
+  - id: 0A1B2C3D-0000-4000-8000-000000000005
+    name: finance-reports1
+    group: finance
+    teams:
+      - finance
+    host: reports1.finance.example.com
+    port: 2222
+    via: ShopGateway
+    user: reports
+    key: ~/.ssh/reports_ed25519
+    modules:
+      - type: terminal
+      - type: files
+        path: /srv/reports
+        ai: auto
+        summaries: session
+        max-age: 48
+      - type: mount
+        path: /srv/reports
+        mount: reports
+        ai: named
+  - id: 0A1B2C3D-0000-4000-8000-000000000006
+    name: finance-archive
+    group: finance
+    teams:
+      - finance
+    host: archive.finance.example.com
+    via: ShopJump
+    modules:
+      - type: terminal
+      - type: mount
+        path: /archive
+        mount: ~/mnt/finance-archive
+        endpoint:
+          host: files.finance.example.com
+          port: 2221
+          via: ShopJump
+          user: archive_reader
+          hostkey: SHA256:Xc2Vb6Nm0Lk4Jh8Gf3Ds7Aq1Wz5Ex9Rt2Yu6Ip0Oa4
+  - id: 0A1B2C3D-0000-4000-8000-000000000007
+    name: partner-sftp1
+    group: finance
+    teams:
+      - finance
+    host: sftp.partner.example.com
+    port: 2223
+    user: partner_upload
+    auth: password
+    modules:
+      - type: files
+        protocol: scp
+        hidden-files: yes
+        summaries: never
+  # lab
+  - id: 0A1B2C3D-0000-4000-8000-000000000009
+    name: lab-train1
+    group: lab
+    teams:
+      - lab
+    host: train1.lab.example.com
+    via: LabJump
+    modules:
+      - type: terminal
+      - type: files
+  # personal
+  - id: 0A1B2C3D-0000-4000-8000-000000000010
+    name: my-sandbox
+    group: personal
+    scope: personal
+    host: 192.0.2.50
+    user: me
+    modules:
+      - type: terminal
+      - type: database
+        name: postgres
+        engine: postgresql
+        local-port: 48110
+        target: 127.0.0.1:5432
+  # services
+  - id: 0A1B2C3D-0000-4000-8000-000000000011
+    name: team-mcp
+    group: services
+    teams:
+      - shop
+    modules:
+      - type: mcp
+        name: common
+        url: https://mcp.example.com/mcp
+        auth: oauth
+  - id: 0A1B2C3D-0000-4000-8000-000000000012
+    name: shared-docs
+    group: services
+    teams:
+      - shop
+    modules:
+      - type: folder
+        name: handbook
+        path: ~/Documents/shop-handbook

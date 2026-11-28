@@ -1,0 +1,16 @@
+[package]
+name = "molecp-sql"
+description = "Pure SQL building blocks of MoleCP: Data tab queries, read-only check, lexer, completion, export (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+molecp-core = { path = "../core" }   # DatabaseEngine, ServerEntry, text helpers
+serde = { version = "1", features = ["derive"] }   # SavedQuery / ExportOptions / CatalogTable JSON (keys are a stable format)
+serde_json = "1"   # JSON validity checks (value viewer, export) and the query tab / export option files
+
+[lints]
+workspace = true

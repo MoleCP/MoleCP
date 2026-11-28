@@ -1,0 +1,25 @@
+[package]
+name = "molecp-cli"
+description = "Headless CLI of MoleCP (--print, --render-yaml, --self-test, --mcp)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "molecp-cli"
+path = "src/main.rs"
+
+[dependencies]
+molecp-core.workspace = true
+molecp-platform.workspace = true
+molecp-catalog = { path = "../catalog" }
+molecp-ssh = { path = "../ssh" }
+molecp-sql = { path = "../sql" }
+molecp-data = { path = "../data" }   # --mcp (stdio server) and --collect-catalog
+molecp-engine.workspace = true      # settings file (glossary path of --mcp)
+molecp-auth = { path = "../auth" }  # app_store_id – --reset all removes the secret store item
+
+[lints]
+workspace = true

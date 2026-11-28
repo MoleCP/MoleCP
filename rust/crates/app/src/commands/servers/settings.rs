@@ -1,0 +1,804 @@
+//! Settings window: settings apply immediately, derived status, native path panels,
+//! MCP client setup, requirements, PIN retries.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use molecp_core::models::DatabaseEngine;
+use molecp_data::registration::{self, Status};
+use molecp_engine::events::Event;
+use molecp_engine::servers::View;
+use molecp_engine::settings::{DEFAULT_SSHFS_OPTIONS_LINUX, DEFAULT_SSHFS_OPTIONS_MACOS, Settings};
+use molecp_platform::autostart::{self, AutostartStatus, LaunchTarget};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Emitter as _, Manager as _};
+
+use super::pin_retries::{self, PinRetries};
+use super::requirements::{self, Requirement};
+use super::{CmdResult, ServersState, blocking, copy_to_clipboard, locked, mcp_binary, panels, tilde};
+use crate::core::AppCore;
+
+// MARK: settings_get / settings_patch
+
+#[tauri::command]
+pub async fn settings_get(app: AppHandle) -> CmdResult<Settings> {
+    blocking(app, |core, _| Ok(core.settings())).await
+}
+
+/// Fields that are file paths or single-line values (no control characters – they end up in argv / configs).
+const SINGLE_LINE_FIELDS: [&str; 7] = [
+    "mountBase",
+    "sshfsPath",
+    "sshfsOptions",
+    "mysqlPath",
+    "psqlPath",
+    "terminalApp",
+    "glossaryPath",
+];
+
+/// Merges a partial settings object from the web view: top-level keys replace, `ui` keys are merged (`null` removes
+/// one). Unknown keys are ignored by the settings model; invalid values are rejected as a whole.
+pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
+    let Value::Object(patch) = patch else {
+        return Err("Invalid settings change".to_owned());
+    };
+    let Ok(Value::Object(mut merged)) = serde_json::to_value(current) else {
+        return Err("Settings could not be read".to_owned());
+    };
+    for (key, value) in patch {
+        if key == "ui" {
+            let Value::Object(changes) = value else {
+                return Err("Invalid UI state".to_owned());
+            };
+            let mut ui = match merged.remove("ui") {
+                Some(Value::Object(map)) => map,
+                _ => Map::new(),
+            };
+            for (k, v) in changes {
+                if v.is_null() {
+                    ui.remove(k);
+                } else {
+                    ui.insert(k.clone(), v.clone());
+                }
+            }
+            merged.insert("ui".to_owned(), Value::Object(ui));
+        } else {
+            if SINGLE_LINE_FIELDS.contains(&key.as_str())
+                && value.as_str().is_some_and(molecp_core::text::has_control_characters)
+            {
+                return Err(format!("{key} must be a single line"));
+            }
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    let mut settings: Settings =
+        serde_json::from_value(Value::Object(merged)).map_err(|e| format!("Invalid settings: {e}"))?;
+    settings.secret_lock_minutes = settings.secret_lock_minutes.clamp(1, 240);
+    settings.mcp_log_days = molecp_catalog::mcp_log::retention_days(settings.mcp_log_days);
+    validate_identities(&settings)?;
+    Ok(settings)
+}
+
+/// SSH identities end up in `connections.conf` (`User`, `IdentityFile`) – reject what would break a config line or
+/// look like an option, instead of fixing it up (ADR 0030).
+pub fn validate_identities(settings: &Settings) -> CmdResult<()> {
+    let mut ids = std::collections::BTreeSet::new();
+    for identity in &settings.ssh_identities {
+        let label = identity.title();
+        if identity.id.is_empty()
+            || identity.id.len() > 64
+            || !identity
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            || !ids.insert(identity.id.as_str())
+        {
+            return Err(format!("Identity “{label}”: invalid id"));
+        }
+        for (field, value) in [
+            ("name", &identity.name),
+            ("user", &identity.user),
+            ("key", &identity.key),
+        ] {
+            if molecp_core::text::has_control_characters(value) {
+                return Err(format!("Identity “{label}”: the {field} must be a single line"));
+            }
+        }
+        let user = identity.user_trimmed();
+        if user.chars().any(char::is_whitespace) || user.starts_with('-') {
+            return Err(format!(
+                "Identity “{label}”: the user must not contain spaces or start with “-”"
+            ));
+        }
+        if molecp_core::text::trim_blank(&identity.key).starts_with('-') {
+            return Err(format!("Identity “{label}”: the key path must not start with “-”"));
+        }
+    }
+    if !settings.ssh_identities.is_empty()
+        && !settings.default_identity.is_empty()
+        && !ids.contains(settings.default_identity.as_str())
+    {
+        return Err("The default identity does not exist".to_owned());
+    }
+    Ok(())
+}
+
+/// What to start at login: the `.app` bundle on macOS, the AppImage or the binary on Linux.
+pub fn launch_target() -> Option<LaunchTarget> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        return Some(LaunchTarget::Program {
+            path: PathBuf::from(appimage),
+            args: Vec::new(),
+        });
+    }
+    let exe = std::env::current_exe().ok()?;
+    if let Some(bundle) = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+    {
+        return Some(LaunchTarget::AppBundle(bundle.to_owned()));
+    }
+    Some(LaunchTarget::Program {
+        path: exe,
+        args: Vec::new(),
+    })
+}
+
+fn alert(core: &AppCore, title: &str, message: &str) {
+    let _ = core.app.emit(
+        "engine",
+        Event::Alert {
+            title: title.to_owned(),
+            message: message.to_owned(),
+        },
+    );
+}
+
+/// The MCP control socket answers (started at launch only while MCP was enabled).
+fn control_socket_served() -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(molecp_data::control::default_socket_path()).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Applied immediately; side effects: login item, connections.yaml path, MCP note. Lock settings reach `Auth` through
+/// `AppCore::update_settings`.
+#[tauri::command]
+pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings> {
+    let handle = app.clone();
+    blocking(app, move |core, _| {
+        let before = core.settings();
+        let mut error = None;
+        let after = core.update_settings(|s| match merge_patch(s, &patch) {
+            Ok(next) => *s = next,
+            Err(e) => error = Some(e),
+        });
+        if let Some(e) = error {
+            return Err(e);
+        }
+        if before.launch_at_login != after.launch_at_login {
+            match launch_target().map(|t| autostart::apply(after.launch_at_login, &t)) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => alert(core, "Open at login", &e.to_string()),
+                None => alert(core, "Open at login", "The app's location could not be determined."),
+            }
+        }
+        if before.appearance != after.appearance {
+            crate::commands::apply_appearance(&handle, after.appearance);
+        }
+        if before.mcp_log_days != after.mcp_log_days {
+            core.mcp_log.rotate(after.mcp_log_days);
+        }
+        if !before.mcp_enabled && after.mcp_enabled && !control_socket_served() {
+            alert(
+                core,
+                "AI assistant access",
+                "Quit and open MoleCP again – the MCP connection starts with the app.",
+            );
+        }
+        Ok(after)
+    })
+    .await
+}
+
+// MARK: settings_status
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpRegistration {
+    Registered,
+    Outdated,
+    Missing,
+}
+
+impl From<Status> for McpRegistration {
+    fn from(s: Status) -> Self {
+        match s {
+            Status::Registered => Self::Registered,
+            Status::Outdated => Self::Outdated,
+            Status::Missing => Self::Missing,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalChoice {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    pub found: bool,
+    pub install: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tools {
+    pub sshfs: ToolStatus,
+    pub mysql: ToolStatus,
+    pub psql: ToolStatus,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogStatus {
+    pub summary: String,
+    pub running: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossaryStatus {
+    pub count: usize,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStatus {
+    pub claude_code: McpRegistration,
+    pub command: String,
+    pub claude_desktop: Option<McpRegistration>,
+    pub claude_desktop_message: Option<String>,
+    pub claude_desktop_pending: bool,
+    pub cursor: Option<McpRegistration>,
+    pub name: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // the `SettingsStatus` shape of api.ts
+pub struct SettingsStatus {
+    pub user_error: Option<&'static str>,
+    /// All identities with their usage.
+    pub identities: Vec<IdentityStatus>,
+    pub available_keys: Vec<String>,
+    pub login_item_status: Option<String>,
+    pub terminal_apps: Vec<TerminalChoice>,
+    pub terminal_app_name: String,
+    pub servers_path: Option<String>,
+    pub has_saved_secrets: bool,
+    pub security_key_required: bool,
+    pub default_sshfs_options: &'static str,
+    pub tools: Tools,
+    pub has_postgres_servers: bool,
+    pub catalog: CatalogStatus,
+    pub glossary: GlossaryStatus,
+    pub mcp: McpStatus,
+    pub requirements_missing: bool,
+}
+
+/// One SSH identity in Settings → SSH (ADR 0030).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityStatus {
+    #[serde(flatten)]
+    pub identity: molecp_engine::settings::SshIdentity,
+    pub is_default: bool,
+    /// Servers whose login uses it, in file order (the popup groups them by group).
+    pub used_by: Vec<IdentityUse>,
+    pub key_warning: Option<&'static str>,
+    pub security_key: bool,
+}
+
+/// A server that uses an identity.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityUse {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    /// Assigned in the personal settings (else it takes the default identity).
+    pub assigned: bool,
+}
+
+fn identity_statuses(view: &View<'_>) -> Vec<IdentityStatus> {
+    let default_id = view.settings.default_identity().map(|d| d.id);
+    view.settings
+        .ssh_identities
+        .iter()
+        .cloned()
+        .map(|identity| {
+            let key = identity.key_file();
+            let used_by = view
+                .identity_usage(&identity.id)
+                .iter()
+                .filter_map(|id| {
+                    view.catalog.server(id).map(|s| IdentityUse {
+                        id: s.id.clone(),
+                        name: s.display_name(),
+                        group: s.group.clone(),
+                        assigned: view.settings.identity_assignments.contains_key(&s.id),
+                    })
+                })
+                .collect();
+            IdentityStatus {
+                is_default: default_id.as_deref() == Some(identity.id.as_str()),
+                used_by,
+                key_warning: key
+                    .as_deref()
+                    .filter(|k| !molecp_platform::paths::expand_tilde(k).exists())
+                    .map(|_| "File not found"),
+                security_key: key
+                    .as_deref()
+                    .is_some_and(molecp_platform::fido::is_security_key_identity),
+                identity,
+            }
+        })
+        .collect()
+}
+
+/// Hint when "Open at login" is on but the entry is missing or points elsewhere.
+fn login_item_status(settings: &Settings) -> Option<String> {
+    if !settings.launch_at_login {
+        return None;
+    }
+    let Some(target) = launch_target() else {
+        return Some("The app's location could not be determined".to_owned());
+    };
+    match autostart::status(&target) {
+        Ok(AutostartStatus::Enabled) => None,
+        Ok(AutostartStatus::Disabled) => Some("Not registered yet – turn “Open at login” off and on again".to_owned()),
+        Ok(AutostartStatus::Mismatch) => {
+            Some("Registered for another app location – turn “Open at login” off and on again".to_owned())
+        }
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+fn requirements_context(core: &AppCore, state: &ServersState) -> requirements::Context {
+    requirements::Context {
+        mcp_binary: mcp_binary(),
+        secret_store: !core.auth.is_memory_only(),
+        claude_desktop_message: locked(&state.claude_desktop).message.clone(),
+    }
+}
+
+fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
+    let catalog = core.catalog();
+    let settings = core.settings();
+    let view = View::new(&catalog, &settings);
+    let identities = identity_statuses(&view);
+    let terminals = molecp_platform::terminal::installed_terminals();
+    let terminal_app_name = molecp_platform::terminal::terminal_by_id(&settings.terminal_app)
+        .or_else(molecp_platform::terminal::default_terminal)
+        .map_or_else(|| "Terminal".to_owned(), |t| t.name);
+    let binary = mcp_binary();
+    let code_entries = registration::Entries::read(&registration::claude_code_config());
+    let code = code_entries.status(&binary);
+    let cursor = registration::cursor_installed()
+        .then(|| registration::status_in(&registration::cursor_config(), &binary).into());
+    let desktop = locked(&state.claude_desktop);
+    let (desktop_message, desktop_pending) = (desktop.message.clone(), desktop.pending);
+    drop(desktop);
+    let glossary_path = molecp_data::glossary_store::current_path(settings.glossary_path.as_deref());
+    let ctx = requirements_context(core, state);
+    let mysql_found = molecp_data::db::client_path(DatabaseEngine::Mysql, &settings.mysql_path).is_some();
+    let psql_found = molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some();
+    SettingsStatus {
+        user_error: view.user_error(),
+        security_key_required: identities
+            .iter()
+            .any(|i| i.security_key && (i.is_default || !i.used_by.is_empty())),
+        identities,
+        available_keys: molecp_engine::ssh_state::private_keys(&molecp_platform::paths::ssh_dir()),
+        login_item_status: login_item_status(&settings),
+        terminal_apps: terminals
+            .iter()
+            .map(|t| TerminalChoice {
+                path: t.id(),
+                name: t.name.clone(),
+            })
+            .collect(),
+        terminal_app_name,
+        servers_path: Some(tilde(&super::editor::store_path())),
+        has_saved_secrets: core.auth.has_saved_secrets(),
+        default_sshfs_options: if cfg!(target_os = "macos") {
+            DEFAULT_SSHFS_OPTIONS_MACOS
+        } else {
+            DEFAULT_SSHFS_OPTIONS_LINUX
+        },
+        tools: Tools {
+            sshfs: ToolStatus {
+                found: molecp_engine::config::Tools::sshfs(&settings.sshfs_path).is_some(),
+                install: requirements::sshfs_install(),
+            },
+            mysql: ToolStatus {
+                found: mysql_found,
+                install: requirements::client_install(DatabaseEngine::Mysql),
+            },
+            psql: ToolStatus {
+                found: psql_found,
+                install: requirements::client_install(DatabaseEngine::Postgresql),
+            },
+        },
+        has_postgres_servers: catalog.selectable().any(|s| {
+            s.forwards
+                .iter()
+                .any(|f| f.engine() == Some(DatabaseEngine::Postgresql))
+        }),
+        catalog: CatalogStatus {
+            summary: core.updater.summary().text,
+            running: core.updater.running().len(),
+        },
+        glossary: GlossaryStatus {
+            count: molecp_data::glossary_store::load(&glossary_path).map_or(0, |e| e.len()),
+            path: tilde(&glossary_path),
+        },
+        mcp: McpStatus {
+            claude_code: code.into(),
+            command: registration::command(&binary, &code_entries),
+            claude_desktop: registration::claude_desktop_installed()
+                .then(|| registration::status_in(&registration::claude_desktop_config(), &binary).into()),
+            claude_desktop_message: desktop_message,
+            claude_desktop_pending: desktop_pending,
+            cursor,
+            name: registration::NAME,
+        },
+        requirements_missing: requirements::all(&catalog, &settings, &ctx)
+            .iter()
+            .any(|r| !r.installed && !r.optional),
+    }
+}
+
+#[tauri::command]
+pub async fn settings_status(app: AppHandle) -> CmdResult<SettingsStatus> {
+    blocking(app, |core, state| Ok(status(core, state))).await
+}
+
+// MARK: settings_choose_path
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PathField {
+    SshfsPath,
+    MysqlPath,
+    PsqlPath,
+    TerminalApp,
+    MountBase,
+}
+
+fn bin_dir(mac: &str) -> PathBuf {
+    PathBuf::from(if cfg!(target_os = "macos") { mac } else { "/usr/bin" })
+}
+
+/// Native panel for a path field; cancelled = settings unchanged.
+#[tauri::command]
+pub async fn settings_choose_path(app: AppHandle, field: PathField) -> CmdResult<Settings> {
+    blocking(app, move |core, _| {
+        let chosen = match field {
+            PathField::SshfsPath => panels::pick_file(core, "Choose sshfs", Some(&bin_dir("/usr/local/bin")), None)
+                .map(|p| p.to_string_lossy().into_owned()),
+            PathField::MysqlPath | PathField::PsqlPath => {
+                panels::pick_file(core, "Choose the client", Some(&bin_dir("/opt/homebrew/bin")), None)
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+            PathField::TerminalApp => choose_terminal(core)?,
+            PathField::MountBase => {
+                panels::pick_folder(core, "Choose the mount folder", Some(&molecp_platform::paths::home()))
+                    .map(|p| p.to_string_lossy().into_owned())
+            }
+        };
+        let Some(value) = chosen else {
+            return Ok(core.settings());
+        };
+        if molecp_core::text::has_control_characters(&value) {
+            return Err("Paths with line breaks or control characters are not supported".to_owned());
+        }
+        Ok(core.update_settings(|s| {
+            let slot = match field {
+                PathField::SshfsPath => &mut s.sshfs_path,
+                PathField::MysqlPath => &mut s.mysql_path,
+                PathField::PsqlPath => &mut s.psql_path,
+                PathField::TerminalApp => &mut s.terminal_app,
+                PathField::MountBase => &mut s.mount_base,
+            };
+            slot.clone_from(&value);
+        }))
+    })
+    .await
+}
+
+/// A terminal app the session code can start (only the known ones – `terminal_by_id`).
+fn choose_terminal(core: &AppCore) -> CmdResult<Option<String>> {
+    let mac = cfg!(target_os = "macos");
+    let picked = if mac {
+        panels::pick_file(
+            core,
+            "Choose a terminal app",
+            Some(Path::new("/Applications")),
+            Some(("Application", &["app"])),
+        )
+    } else {
+        panels::pick_file(core, "Choose a terminal", Some(Path::new("/usr/bin")), None)
+    };
+    let Some(path) = picked else { return Ok(None) };
+    let id = if mac {
+        path.to_string_lossy().into_owned()
+    } else {
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    if molecp_platform::terminal::terminal_by_id(&id).is_none() {
+        let known: Vec<String> = molecp_platform::terminal::installed_terminals()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        return Err(format!(
+            "{} is not supported as terminal app. Installed and supported: {}",
+            tilde(&path),
+            if known.is_empty() {
+                "none".to_owned()
+            } else {
+                known.join(", ")
+            }
+        ));
+    }
+    Ok(Some(id))
+}
+
+// MARK: login items, catalog, MCP
+
+#[tauri::command]
+pub async fn open_login_items(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |_, _| {
+        if cfg!(target_os = "macos") {
+            std::process::Command::new("/usr/bin/open")
+                .arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| format!("Could not open System Settings: {e}"))
+        } else {
+            // Linux: XDG autostart has no system dialog to open – the entry is managed by the toggle.
+            Ok(())
+        }
+    })
+    .await
+}
+
+/// Settings → MCP → "Update Now": every connected server, regardless of age (may ask to unlock a password).
+#[tauri::command]
+pub async fn catalog_update_all(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core, _| {
+        if !core.settings().mcp_enabled {
+            return Err("Access for AI assistants is off (Settings → MCP)".to_owned());
+        }
+        core.updater
+            .update_all(core.data.app.as_ref(), core.data.secrets.as_ref());
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpClient {
+    ClaudeCode,
+    ClaudeDesktop,
+    Cursor,
+}
+
+fn write_claude_desktop(state: &ServersState, reopen: &str) {
+    let result = registration::add_to_claude_desktop(&registration::claude_desktop_config(), &mcp_binary());
+    let mut setup = locked(&state.claude_desktop);
+    setup.pending = false;
+    setup.message = Some(match result {
+        Ok(()) => format!("Added – {reopen}, and the tools will appear in the chat."),
+        Err(e) => format!("Could not add: {e}"),
+    });
+}
+
+/// Claude Desktop rewrites its config from memory while it runs: write now, or as soon as it has quit (polled –
+/// only the moment of writing depends on it, never a security decision).
+fn setup_claude_desktop(core: &AppCore, state: &ServersState) -> CmdResult<()> {
+    if !registration::claude_desktop_installed() {
+        return Err("Claude Desktop is not installed".to_owned());
+    }
+    if !registration::claude_desktop_running() {
+        write_claude_desktop(state, "open Claude");
+        return Ok(());
+    }
+    {
+        let mut setup = locked(&state.claude_desktop);
+        if setup.pending {
+            return Ok(());
+        }
+        setup.pending = true;
+        setup.message =
+            Some("Quit Claude – the entry is added as soon as Claude has quit. Then open it again.".to_owned());
+    }
+    let app = core.app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Some(state) = app.try_state::<ServersState>() else {
+                return;
+            };
+            if !locked(&state.claude_desktop).pending {
+                return;
+            }
+            if !registration::claude_desktop_running() {
+                write_claude_desktop(&state, "open Claude again");
+                let _ = app.emit("engine", Event::StateChanged);
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+fn setup_client(core: &AppCore, state: &ServersState, client: McpClient) -> CmdResult<()> {
+    match client {
+        McpClient::ClaudeCode => {
+            let binary = mcp_binary();
+            let entries = registration::Entries::read(&registration::claude_code_config());
+            copy_to_clipboard(core, &registration::command(&binary, &entries))
+        }
+        McpClient::ClaudeDesktop => setup_claude_desktop(core, state),
+        McpClient::Cursor => {
+            use tauri_plugin_opener::OpenerExt as _;
+            if !registration::cursor_installed() {
+                return Err("Cursor is not installed".to_owned());
+            }
+            core.app
+                .opener()
+                .open_url(registration::cursor_install_url(&mcp_binary()), None::<&str>)
+                .map_err(|e| format!("Could not open Cursor: {e}"))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn mcp_setup(app: AppHandle, client: McpClient) -> CmdResult<()> {
+    blocking(app, move |core, state| {
+        if !core.settings().mcp_enabled {
+            return Err("Access for AI assistants is off (Settings → MCP)".to_owned());
+        }
+        setup_client(core, state, client)
+    })
+    .await
+}
+
+// MARK: requirements
+
+#[tauri::command]
+pub async fn requirements(app: AppHandle) -> CmdResult<Vec<Requirement>> {
+    blocking(app, |core, state| {
+        Ok(requirements::all(
+            &core.catalog(),
+            &core.settings(),
+            &requirements_context(core, state),
+        ))
+    })
+    .await
+}
+
+/// The item's button: set up the MCP client, otherwise copy the install command (never runs it).
+#[tauri::command]
+pub async fn requirement_action(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(app, move |core, state| match id.as_str() {
+        "claudeDesktop" => setup_client(core, state, McpClient::ClaudeDesktop),
+        "cursor" => setup_client(core, state, McpClient::Cursor),
+        _ => {
+            let list = requirements::all(&core.catalog(), &core.settings(), &requirements_context(core, state));
+            let command = list
+                .into_iter()
+                .find(|r| r.id == id)
+                .and_then(|r| r.command)
+                .ok_or_else(|| "Unknown requirement".to_owned())?;
+            copy_to_clipboard(core, &command)
+        }
+    })
+    .await
+}
+
+// MARK: PIN retries
+
+#[tauri::command]
+pub async fn pin_retries(app: AppHandle) -> CmdResult<PinRetries> {
+    blocking(app, |core, state| {
+        let blocker = pin_retries::blocker(core, super::editor::tests_running(core, state));
+        Ok(locked(&state.pins).view(blocker))
+    })
+    .await
+}
+
+/// `fido2-token -L` / `-I` (read-only) – only while no login runs; otherwise the blocker is returned.
+#[tauri::command]
+pub async fn pin_retries_check(app: AppHandle) -> CmdResult<PinRetries> {
+    blocking(app, |core, state| {
+        let blocker = pin_retries::blocker(core, super::editor::tests_running(core, state));
+        let tool = pin_retries::tool();
+        let (Some(tool), None) = (tool, &blocker) else {
+            return Ok(locked(&state.pins).view(blocker));
+        };
+        {
+            let mut pins = locked(&state.pins);
+            if pins.checking {
+                return Ok(pins.view(None));
+            }
+            pins.checking = true;
+        }
+        let result = pin_retries::check(&tool);
+        let mut pins = locked(&state.pins);
+        *pins = result;
+        Ok(pins.view(None))
+    })
+    .await
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn patch_merges_ui_and_replaces_fields() {
+        let mut current = Settings::default();
+        current.ui.insert("mainTab".into(), json!("data"));
+        current.ui.insert("old".into(), json!(1));
+        let next = merge_patch(
+            &current,
+            &json!({"mountBase": "/m", "secretLockMinutes": 0, "ui": {"settingsTab": "ssh", "old": null},
+                    "selectedServers": ["a"], "unknownKey": true}),
+        )
+        .unwrap();
+        assert_eq!(next.mount_base, "/m");
+        assert_eq!(next.secret_lock_minutes, 1);
+        assert_eq!(next.ui.get("mainTab"), Some(&json!("data")));
+        assert_eq!(next.ui.get("settingsTab"), Some(&json!("ssh")));
+        assert!(!next.ui.contains_key("old"));
+        assert!(next.selected_servers.contains("a"));
+        assert_eq!(next.menu_bar_enabled, current.menu_bar_enabled);
+    }
+
+    #[test]
+    fn patch_rejects_invalid_values() {
+        let current = Settings::default();
+        assert!(merge_patch(&current, &json!({"sshfsPath": "/x\n-o evil"})).is_err());
+        assert!(merge_patch(&current, &json!({"menuBarEnabled": "yes"})).is_err());
+        assert!(merge_patch(&current, &json!(["not", "an", "object"])).is_err());
+        assert!(merge_patch(&current, &json!({"ui": 5})).is_err());
+    }
+
+    #[test]
+    fn path_fields_parse() {
+        let f: PathField = serde_json::from_value(json!("mountBase")).unwrap();
+        assert_eq!(f, PathField::MountBase);
+        let c: McpClient = serde_json::from_value(json!("claudeDesktop")).unwrap();
+        assert_eq!(c, McpClient::ClaudeDesktop);
+    }
+}

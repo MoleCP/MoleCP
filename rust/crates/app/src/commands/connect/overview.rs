@@ -1,0 +1,688 @@
+//! `overview` (Connect tab, menu bar panel, Linux tray): the engine snapshot plus settings, catalog and auth state in
+//! the shape of `Overview` in ui/src/lib/api.ts. The mapping is pure ([`build`]); [`collect`] gathers the inputs.
+//! Never contains secrets – only whether something is saved (the `-p` of the mysql copy command).
+
+use std::time::Duration;
+
+use molecp_core::models::{DatabaseEngine, Files, ForwardKind, LoginAuth, ServerEntry};
+use molecp_engine::Snapshot;
+use molecp_engine::mounts::MountStatus;
+use molecp_engine::servers::{Catalog, View};
+use molecp_engine::sessions::SessionStatus;
+use molecp_engine::settings::{FavoriteGroup, Settings};
+use molecp_engine::tunnels::TunnelStatus;
+use molecp_engine::uploads::UploadStatus;
+use molecp_ssh::host_keys::Conflict;
+use serde::Serialize;
+
+use crate::core::AppCore;
+
+/// Shown while a login waits for the security key to be plugged in.
+pub const WAITING_FOR_KEY: &str = "Waiting for the security key…";
+/// Shown while a tunnel waits for another login (one security-key touch at a time).
+pub const WAITING_FOR_LOGIN: &str = "Waiting for another login…";
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelView {
+    pub state: &'static str,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MountView {
+    pub state: &'static str,
+    pub message: Option<String>,
+    pub waiting_for_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub state: &'static str,
+    pub message: Option<String>,
+    pub terminal_ready: bool,
+    pub terminal_requested: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStates {
+    pub ssh: Option<&'static str>,
+    pub sftp: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadView {
+    pub state: &'static str,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictView {
+    pub server: String,
+    pub sftp: bool,
+    pub name: String,
+    pub known: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyItem {
+    pub title: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardView {
+    pub index: usize,
+    pub label: String,
+    pub target: String,
+    pub default_port: Option<i64>,
+    /// Current personal value ("" = forward off).
+    pub port_text: String,
+    pub engine: Option<&'static str>,
+    /// Database source id (ADR 0031) of a MySQL/PostgreSQL forward – key of its database login.
+    pub source: Option<String>,
+    pub copy_items: Vec<CopyItem>,
+    /// Module the forward comes from (ADR 0033): `database`, `forward`, `mcp`.
+    pub kind: &'static str,
+    /// http/https URL of "Open" (forward modules).
+    pub open: Option<String>,
+    /// Own tunnel of the module (ADR 0033): key `<server>+<module>`, state, log.
+    pub key: String,
+    pub tunnel: TunnelView,
+    pub has_log: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpView {
+    pub host_name: String,
+    pub port: Option<i64>,
+    pub path: String,
+    pub own_host: bool,
+    pub auth: &'static str,
+    pub user: String,
+    pub default_user: String,
+    pub mount_text: String,
+    pub default_mount: String,
+    pub mount_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogFlags {
+    pub tunnel: bool,
+    pub mount: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // flags of the JSON contract (stores/overview.ts)
+pub struct ServerView {
+    pub id: String,
+    pub display_name: String,
+    pub group: String,
+    pub host: String,
+    pub proxy: Option<String>,
+    pub forwards: Vec<ForwardView>,
+    pub can_forward: bool,
+    pub has_tunnel: bool,
+    pub in_connect: bool,
+    /// Identity assigned in the personal settings (`None` = connection login / default identity – ADR 0030).
+    pub identity: Option<String>,
+    /// User name the login sends (local user name when none is configured).
+    pub ssh_user: String,
+    pub sftp: Option<SftpView>,
+    pub tunnel: TunnelView,
+    pub mount: MountView,
+    pub session: SessionView,
+    pub browser: BrowserStates,
+    pub upload: Option<UploadView>,
+    pub logs: LogFlags,
+    pub known_host_conflicts: Vec<ConflictView>,
+    /// Offered as jump host (ADR 0033) – shows up in Connect with its own modules.
+    pub jump_host: bool,
+    /// Personal connection (not in team exports).
+    pub personal: bool,
+    /// Team tags (panel team filter).
+    pub teams: Vec<String>,
+    pub modules: ModuleFlags,
+}
+
+/// Which buttons a connection's row shows (ADR 0033: one button per module).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleFlags {
+    pub terminal: bool,
+    /// SFTP file browser.
+    pub files: bool,
+    /// Why there is no file browser although the connection has a files module (`protocol: scp`) – Connect shows a
+    /// disabled button with this text.
+    pub files_note: Option<&'static str>,
+    pub mount: bool,
+}
+
+impl ServerView {
+    /// Tunnel started (connecting or connected) – what "Disconnect" acts on.
+    pub fn tunnel_active(&self) -> bool {
+        matches!(self.tunnel.state, "connecting" | "connected")
+    }
+
+    pub fn mounted(&self) -> bool {
+        self.mount.state == "mounted"
+    }
+
+    /// Shown under "active" in the panel / tray (`isActive` in stores/overview.ts).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // used by the Linux tray
+    pub fn is_active(&self) -> bool {
+        self.tunnel_active() || self.mounted() || self.session.state == "ready"
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    pub active_tunnels: usize,
+    pub mounted: usize,
+    pub terminals_ready: usize,
+    pub ready_masters: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LockState {
+    pub enabled: bool,
+    pub minutes: i64,
+    /// Seconds until unlocked secrets are forgotten; `None` = locked (or the lock is off).
+    pub remaining_seconds: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchView {
+    pub text: String,
+}
+
+/// An SSH identity as the personal settings' picker shows it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityChoice {
+    pub id: String,
+    pub title: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub user: String,
+    pub identities: Vec<IdentityChoice>,
+    pub load_error: Option<String>,
+    pub has_servers: bool,
+    pub servers: Vec<ServerView>,
+    pub groups: Vec<String>,
+    pub favorites: Vec<FavoriteGroup>,
+    pub connection_blocker: Option<String>,
+    pub mount_blocker: Option<String>,
+    pub counts: Counts,
+    pub lock: LockState,
+    pub touch: Option<TouchView>,
+    pub mcp_enabled: bool,
+    pub terminal_app_name: String,
+}
+
+impl Overview {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // used by the Linux tray
+    pub fn server(&self, id: &str) -> Option<&ServerView> {
+        self.servers.iter().find(|s| s.id == id)
+    }
+}
+
+/// "message – hint" (the row shows both; hints name the next step).
+fn with_hint(message: &str, hint: Option<&String>) -> String {
+    match hint {
+        Some(h) if !h.is_empty() => format!("{message} – {h}"),
+        _ => message.to_owned(),
+    }
+}
+
+pub fn tunnel_view(status: &TunnelStatus) -> TunnelView {
+    let (state, message) = match status {
+        TunnelStatus::Idle => ("disconnected", None),
+        TunnelStatus::Queued => ("connecting", Some(WAITING_FOR_LOGIN.to_owned())),
+        TunnelStatus::WaitingForKey => ("connecting", Some(WAITING_FOR_KEY.to_owned())),
+        TunnelStatus::Connecting { phase } => ("connecting", Some(phase.clone())),
+        TunnelStatus::Connected => ("connected", None),
+        TunnelStatus::Failed { message, hint } => ("failed", Some(with_hint(message, hint.as_ref()))),
+    };
+    TunnelView { state, message }
+}
+
+/// `None` = the server has no mount module (shown as unmounted).
+pub fn mount_view(status: Option<&MountStatus>) -> MountView {
+    let (state, message, waiting_for_key) = match status {
+        None | Some(MountStatus::Unmounted) => ("unmounted", None, false),
+        Some(MountStatus::WaitingForKey) => ("busy", Some(WAITING_FOR_KEY.to_owned()), true),
+        Some(MountStatus::Mounting { phase } | MountStatus::Unmounting { phase }) => {
+            ("busy", Some(phase.clone()), false)
+        }
+        Some(MountStatus::Mounted) => ("mounted", None, false),
+        Some(MountStatus::Failed { message, hint }) => ("failed", Some(with_hint(message, hint.as_ref())), false),
+    };
+    MountView {
+        state,
+        message,
+        waiting_for_key,
+    }
+}
+
+pub fn session_view(status: &SessionStatus, terminal_ready: bool, terminal_requested: bool) -> SessionView {
+    let (state, message) = match status {
+        SessionStatus::Idle => ("idle", None),
+        SessionStatus::WaitingForKey => ("connecting", Some(WAITING_FOR_KEY.to_owned())),
+        SessionStatus::Connecting { phase } => ("connecting", Some(phase.clone())),
+        SessionStatus::Ready => ("ready", None),
+        SessionStatus::Failed { message, hint } => ("failed", Some(with_hint(message, hint.as_ref()))),
+    };
+    SessionView {
+        state,
+        message,
+        terminal_ready,
+        terminal_requested,
+    }
+}
+
+pub fn browser_state_name(state: &molecp_engine::browser::BrowserState) -> &'static str {
+    use molecp_engine::browser::BrowserState as B;
+    match state {
+        B::Idle => "idle",
+        B::Connecting { .. } => "connecting",
+        B::Ready => "ready",
+        B::Disconnected { .. } => "disconnected",
+    }
+}
+
+pub fn upload_view(status: &UploadStatus) -> UploadView {
+    match status {
+        UploadStatus::Uploading { text } => UploadView {
+            state: "uploading",
+            message: text.clone(),
+        },
+        UploadStatus::Done { text } => UploadView {
+            state: "done",
+            message: text.clone(),
+        },
+        UploadStatus::Failed { message } => UploadView {
+            state: "failed",
+            message: message.clone(),
+        },
+    }
+}
+
+fn auth_name(auth: LoginAuth) -> &'static str {
+    match auth {
+        LoginAuth::Password => "password",
+        LoginAuth::Key => "key",
+    }
+}
+
+/// Client program for the copy menu: the configured path, else the name (found via `PATH` in the user's shell).
+fn client_name(settings: &Settings, engine: DatabaseEngine) -> String {
+    let (path, name) = match engine {
+        DatabaseEngine::Mysql => (&settings.mysql_path, "mysql"),
+        DatabaseEngine::Postgresql => (&settings.psql_path, "psql"),
+    };
+    let path = path.trim();
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
+fn forward_views(
+    view: &View<'_>,
+    server: &ServerEntry,
+    has_saved_secrets: bool,
+    status: Option<&molecp_engine::ServerStatus>,
+) -> Vec<ForwardView> {
+    let settings = view.settings;
+    // each database forward has its own login (ADR 0031)
+    let sources = server.database_sources();
+    let source_of = |index: usize| sources.iter().find(|s| s.forward == index);
+    let login_of = |index: usize| {
+        let id = settings.database_login_assignments.get(&source_of(index)?.id)?;
+        settings.database_logins.iter().find(|l| &l.id == id)
+    };
+    server
+        .forwards
+        .iter()
+        .enumerate()
+        .map(|(index, f)| {
+            let copy_items = view
+                .database_strings(server, index, login_of(index), has_saved_secrets, &|e| {
+                    client_name(settings, e)
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(title, value)| CopyItem { title, value })
+                .collect();
+            ForwardView {
+                index,
+                label: f.label(),
+                target: f.target.clone(),
+                default_port: f.port,
+                port_text: view
+                    .forward_port(server, index)
+                    .map(|p| p.to_string())
+                    .unwrap_or_default(),
+                engine: f.engine().map(DatabaseEngine::as_str),
+                source: source_of(index).map(|s| s.id.clone()),
+                copy_items,
+                kind: match f.kind {
+                    ForwardKind::Database(_) => "database",
+                    ForwardKind::Plain => "forward",
+                    ForwardKind::Mcp => "mcp",
+                },
+                open: f.open.clone(),
+                key: server.tunnel_key(index).unwrap_or_default(),
+                tunnel: tunnel_view(
+                    &status
+                        .and_then(|s| s.forwards.get(index))
+                        .map_or(TunnelStatus::Idle, |f| f.tunnel.clone()),
+                ),
+                has_log: status.and_then(|s| s.forwards.get(index)).is_some_and(|f| f.has_log),
+            }
+        })
+        .collect()
+}
+
+fn sftp_view(view: &View<'_>, server: &ServerEntry, mount_path: Option<&String>) -> Option<SftpView> {
+    let sftp = server.sftp.as_ref()?;
+    Some(SftpView {
+        host_name: server.sftp_host_name(),
+        port: server.sftp_port(),
+        path: sftp.path.clone(),
+        own_host: sftp.host.is_some(),
+        auth: auth_name(server.sftp_auth()),
+        user: view.sftp_user(server),
+        default_user: view.default_sftp_user(server),
+        mount_text: view
+            .settings
+            .mount_overrides
+            .get(&server.id)
+            .cloned()
+            .unwrap_or_default(),
+        default_mount: view.default_mount(server),
+        mount_path: mount_path.cloned(),
+    })
+}
+
+/// Conflicts shown in a server's row: its own endpoints and those of its jump hosts (a jump host has no row – its
+/// conflict is removed with the jump host's id, see `known_hosts_remove`).
+fn conflicts_for(server: &ServerEntry, catalog: &Catalog, conflicts: &[Conflict]) -> Vec<ConflictView> {
+    let proxies: Vec<String> = server.proxy.iter().cloned().chain(server.sftp_proxy()).collect();
+    let proxies: Vec<&str> = proxies.iter().map(String::as_str).collect();
+    let jump_ids: Vec<&str> = catalog
+        .jump_proxies()
+        .into_iter()
+        .filter(|j| j.names.iter().any(|n| proxies.contains(&n.as_str())))
+        .map(|j| j.id.as_str())
+        .collect();
+    conflicts
+        .iter()
+        .filter(|c| c.server_id == server.id || jump_ids.contains(&c.server_id.as_str()))
+        .map(|c| ConflictView {
+            server: c.server_id.clone(),
+            sftp: c.sftp,
+            name: c.name.clone(),
+            known: c.known.clone(),
+        })
+        .collect()
+}
+
+/// Everything [`build`] needs besides catalog and settings.
+#[derive(Debug)]
+pub struct Inputs {
+    pub snapshot: Snapshot,
+    pub has_saved_secrets: bool,
+    pub lock_remaining: Option<Duration>,
+    pub touch: Option<String>,
+    pub terminal_app_name: String,
+    pub conflicts: Vec<Conflict>,
+}
+
+pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
+    let view = View::new(catalog, settings);
+    let snapshot = &inputs.snapshot;
+    let servers: Vec<ServerView> = catalog
+        .selectable()
+        .map(|server| {
+            let status = snapshot.servers.iter().find(|s| s.id == server.id);
+            let tunnel = status.map_or(TunnelStatus::Idle, |s| s.tunnel.clone());
+            let requested = snapshot.sessions.iter().any(|s| s.alias == server.id && s.terminal)
+                || status.is_some_and(|s| s.terminal_failed);
+            let session = status.map_or_else(
+                || session_view(&SessionStatus::Idle, false, false),
+                |s| session_view(&s.terminal, s.terminal_ready, requested),
+            );
+            ServerView {
+                id: server.id.clone(),
+                display_name: server.display_name(),
+                group: server.group.clone(),
+                host: server.host.clone(),
+                proxy: server.proxy.clone(),
+                forwards: forward_views(&view, server, inputs.has_saved_secrets, status),
+                can_forward: server.can_forward(),
+                has_tunnel: view.has_tunnel(server),
+                in_connect: settings.connect_servers.contains(&server.id),
+                identity: settings.assigned_identity(&server.id).map(|i| i.id),
+                ssh_user: view.ssh_user(server),
+                sftp: sftp_view(&view, server, status.and_then(|s| s.mount_path.as_ref())),
+                tunnel: tunnel_view(&tunnel),
+                mount: mount_view(status.and_then(|s| s.mount.as_ref())),
+                session,
+                browser: BrowserStates {
+                    ssh: status.and_then(|s| s.browser.as_ref()).map(browser_state_name),
+                    sftp: status.and_then(|s| s.sftp_browser.as_ref()).map(browser_state_name),
+                },
+                upload: status.and_then(|s| s.upload.as_ref()).map(upload_view),
+                logs: LogFlags {
+                    tunnel: status.is_some_and(|s| s.logs.tunnel),
+                    mount: status.is_some_and(|s| s.logs.mount || s.logs.upload),
+                },
+                known_host_conflicts: conflicts_for(server, catalog, &inputs.conflicts),
+                jump_host: server.jump_host,
+                personal: server.personal,
+                teams: server.teams.clone(),
+                modules: ModuleFlags {
+                    terminal: server.terminal,
+                    files: server.files.browser_start().is_some() || server.sftp.is_some(),
+                    files_note: (server.files == Files::ScpOnly && server.sftp.is_none()).then_some(
+                        "No file browser: this server has no SFTP (files module with protocol scp). AI assistants read \
+                         its files over SCP – MCP tab → File Sources.",
+                    ),
+                    mount: server.sftp.is_some(),
+                },
+            }
+        })
+        .collect();
+    let mut groups: Vec<String> = Vec::new();
+    for s in catalog.selectable() {
+        if !groups.contains(&s.group) {
+            groups.push(s.group.clone());
+        }
+    }
+    let counts = Counts {
+        active_tunnels: servers.iter().filter(|s| s.tunnel_active()).count(),
+        mounted: servers.iter().filter(|s| s.mounted()).count(),
+        terminals_ready: servers.iter().filter(|s| s.session.terminal_ready).count(),
+        ready_masters: snapshot
+            .sessions
+            .iter()
+            .filter(|s| s.status == SessionStatus::Ready)
+            .count(),
+    };
+    let default_id = settings.default_identity().map(|d| d.id);
+    Overview {
+        user: view.user(),
+        identities: settings
+            .ssh_identities
+            .iter()
+            .map(|i| IdentityChoice {
+                is_default: default_id.as_deref() == Some(i.id.as_str()),
+                title: i.title(),
+                id: i.id.clone(),
+            })
+            .collect(),
+        load_error: catalog.load_error.clone(),
+        has_servers: !catalog.servers.is_empty(),
+        servers,
+        groups,
+        favorites: settings.favorite_groups.clone(),
+        connection_blocker: snapshot.connection_blocker.clone(),
+        mount_blocker: snapshot.mount_blocker.clone(),
+        counts,
+        lock: LockState {
+            enabled: settings.secret_lock_enabled,
+            minutes: settings.secret_lock_minutes,
+            remaining_seconds: inputs.lock_remaining.map(|d| d.as_secs_f64()),
+        },
+        touch: inputs.touch.clone().map(|text| TouchView { text }),
+        mcp_enabled: settings.mcp_enabled,
+        terminal_app_name: inputs.terminal_app_name.clone(),
+    }
+}
+
+/// Name of the terminal app from the settings (or the default one).
+pub fn terminal_app_name(settings: &Settings) -> String {
+    molecp_platform::terminal::terminal_by_id(&settings.terminal_app)
+        .or_else(molecp_platform::terminal::default_terminal)
+        .map_or_else(|| "Terminal".to_owned(), |t| t.name)
+}
+
+/// Gathers the inputs from the running app (cheap: no processes, no mount point access; `known_hosts` is read only
+/// when a server pins a host key).
+pub fn collect(core: &AppCore) -> Overview {
+    let snapshot = core.engine.snapshot();
+    let catalog = core.catalog();
+    let settings = core.settings();
+    let inputs = Inputs {
+        snapshot,
+        has_saved_secrets: core.auth.has_saved_secrets(),
+        // `tick` also locks when the time is up (the 1 s ticker does the same) – never a prompt.
+        lock_remaining: core.auth.tick(),
+        touch: core.auth.current_touch().map(|n| n.headline),
+        terminal_app_name: terminal_app_name(&settings),
+        conflicts: super::known_hosts::conflicts(&catalog.servers, &super::known_hosts::user_files()),
+    };
+    build(&catalog, &settings, &inputs)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statuses_map_to_the_ui_states() {
+        assert_eq!(tunnel_view(&TunnelStatus::Idle).state, "disconnected");
+        assert_eq!(
+            tunnel_view(&TunnelStatus::WaitingForKey).message.as_deref(),
+            Some(WAITING_FOR_KEY)
+        );
+        let failed = TunnelStatus::Failed {
+            message: "Permission denied".into(),
+            hint: Some("ask for access".into()),
+        };
+        assert_eq!(
+            tunnel_view(&failed),
+            TunnelView {
+                state: "failed",
+                message: Some("Permission denied – ask for access".into())
+            }
+        );
+        assert_eq!(mount_view(None).state, "unmounted");
+        let waiting = mount_view(Some(&MountStatus::WaitingForKey));
+        assert!(waiting.waiting_for_key && waiting.state == "busy");
+        let unmounting = mount_view(Some(&MountStatus::Unmounting {
+            phase: "Unmounting…".into(),
+        }));
+        assert_eq!(unmounting.message.as_deref(), Some("Unmounting…"));
+        let s = session_view(&SessionStatus::Ready, true, true);
+        assert_eq!((s.state, s.terminal_ready), ("ready", true));
+        assert_eq!(
+            upload_view(&UploadStatus::Failed { message: "x".into() }).state,
+            "failed"
+        );
+    }
+
+    #[test]
+    fn overview_json_uses_the_contract_names() {
+        let catalog = Catalog {
+            servers: molecp_core::connections::servers_of(
+                "- name: J\n  group: Jump hosts\n  host: j.example\n  jump-host: yes\n  hostkey: SHA256:abc\n\
+                 \x20 modules:\n    - type: terminal\n    - type: files\n\
+                 - name: s1\n  group: dep\n  host: s1.example\n  via: J\n  modules:\n    - type: terminal\n\
+                 \x20   - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33001\n\
+                 \x20     target: /var/run/mysqld/mysqld.sock\n\
+                 \x20   - type: files\n      path: /data\n    - type: mount\n      path: /data\n      mount: data\n",
+            )
+            .unwrap(),
+            ..Catalog::default()
+        };
+        let settings = Settings::with_default_login("u", "");
+        let snapshot = Snapshot {
+            servers: Vec::new(),
+            sessions: Vec::new(),
+            browsers: Vec::new(),
+            touch_notices: Vec::new(),
+            connection_blocker: None,
+            mount_blocker: Some("sshfs missing".into()),
+            drop_notices: Vec::new(),
+            security_key_present: true,
+            active_tunnels: 0,
+            mounted: 0,
+        };
+        let conflict = Conflict {
+            server_id: "J".into(),
+            sftp: false,
+            name: "j.example".into(),
+            known: vec!["SHA256:x".into()],
+        };
+        let inputs = Inputs {
+            snapshot,
+            has_saved_secrets: false,
+            lock_remaining: None,
+            touch: Some("1/2 Jump host J".into()),
+            terminal_app_name: "Terminal".into(),
+            conflicts: vec![conflict],
+        };
+        let o = build(&catalog, &settings, &inputs);
+        assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");
+        assert!(o.servers[0].jump_host);
+        let s = &o.servers[1];
+        assert_eq!(
+            s.known_host_conflicts.len(),
+            1,
+            "jump host conflict shown in the row of its servers"
+        );
+        assert_eq!(s.forwards[0].port_text, "33001");
+        assert_eq!(s.forwards[0].copy_items.len(), 3);
+        let json = serde_json::to_value(&o).unwrap();
+        assert_eq!(json["servers"][1]["sftp"]["defaultUser"], "u");
+        assert_eq!(json["servers"][1]["knownHostConflicts"][0]["server"], "J");
+        assert_eq!(json["servers"][1]["mount"]["waitingForKey"], false);
+        assert_eq!(json["servers"][1]["modules"]["mount"], true);
+        assert_eq!(json["servers"][1]["forwards"][0]["kind"], "database");
+        assert_eq!(json["counts"]["activeTunnels"], 0);
+        assert_eq!(json["touch"]["text"], "1/2 Jump host J");
+        assert!(json["favorites"].is_array());
+    }
+}

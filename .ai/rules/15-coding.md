@@ -1,0 +1,69 @@
+# Coding rules (language independent)
+
+These apply to every language in this repo (Rust, TypeScript/Vue, zsh scripts – see `25-rust.md`). They are
+distilled from the existing code and from bugs that happened.
+
+## Principles
+- **Security first.** The app handles PINs, passphrases, passwords, Keychain items and database access of colleagues.
+  When convenience and safety conflict, safety wins and the trade-off is written into an ADR.
+- **Untrusted input** – validate before it reaches a config, a shell, a file name or a SQL statement:
+  `connections.yaml` / `glossary.yaml` (passed around in chats), remote file names (SFTP), server output (ssh `-v`,
+  psql/mysql results), MCP requests, askpass socket peers, environment variables. Reject instead of "fixing up"
+  silently; keep a second line of defense where an ADR asks for it (`molecp_core::config::single_line`, read-only
+  transaction + `ReadOnlySQL`).
+- **One implementation per rule.** Security-relevant logic (PIN handling, `ReadOnlySQL`, `unsafe_value_problem`,
+  `SFTPPath::is_safe_name`, `AskpassPeer`) exists exactly once. Reuse it (e.g. the Data tab and MCP share the
+  `molecp-sql` building blocks), never copy it into another file or language.
+- **Pure core, thin I/O.** Parsing, rendering, classification and query building live in side-effect-free types
+  (the pure crates `molecp-core`, `-ssh`, `-sql`, `-catalog`) that the CLI and
+  `--self-test` can run headless. Managers/views only orchestrate. New pure logic gets self-test cases.
+- **No new dependencies** (ADR 0001): only the crates in the workspace, the OS frameworks and the system/Homebrew
+  tools listed in Settings → Requirements. A new external tool needs a Requirements entry; a new library or language needs an ADR and the user's OK.
+- **No time-based heuristics** for security decisions ("asked again within N s = wrong PIN"). Decide on facts
+  (process ids, log lines, exit status); if the outcome is unclear, stop automatic behavior and ask the user.
+- **Fail visibly, never destructively.** Unknown state → show it ("unreadable", "locked", "unclear"), don't delete
+  or overwrite user data/secrets on a guess (Keychain read failure, PIN rejection by a key error).
+
+## Style
+- Identifiers, comments, UI texts, logs, docs, `.ai/` files, changelog in **English** (repository language);
+  talk to the user in German.
+- Doc comments (`///`) explain **why** and the edge case that forced the code ("seen 2026-11-12", "froze after
+  LAN ↔ WLAN"), not what the next line does. Reference ADRs by number (`ADR 0026`). Keep them when refactoring.
+- Line length ≈120 columns (soft), 4 spaces, no tabs. Match the surrounding file instead of reformatting it.
+- Small, named types instead of flags/strings: enums for states and kinds (`kind: passphrase | pin | password | code`),
+  structs for results. No sentinel values (`-1`, `""`) where an optional/enum fits.
+- No force operations on data from outside (`unwrap()`/`expect()`, TypeScript `!`/`as` on untrusted data); the
+  workspace lints deny `unwrap_used`/`expect_used`/`panic` outside tests – keep it that way.
+- Errors shown to users name the cause and the next step ("Port 33238 is in use by …", "re-plug the key"), never a
+  raw errno or a misleading generic message ("no password" while only locked).
+- Edits stay minimal and on topic: no drive-by renames or reformatting of unrelated code (small diffs are easy to
+  review).
+- Temporary test hooks are marked `// TEMP-TEST` and removed before delivery (`grep -rn TEMP-TEST rust` = 0).
+
+## Processes, files, secrets (all languages)
+- Start external programs with an argument array, never through a shell with interpolated values. In Rust create them
+  with `molecp_platform::command::command` (not `Command::new`): an AppImage's `LD_LIBRARY_PATH` & co. must not reach
+  ssh, the user's shell or the database clients.
+- Secrets go to child processes via environment or stdin, never via argv (visible in `ps`) and never into logs,
+  diagnostics, crash output or `Debug`/`description` strings.
+- Files the app writes: `0600`, folders `0700`; write atomically (temp file in the same folder + rename); write
+  through symlinks of user files (`~/.ssh/config`), never replace the link.
+- Never touch mount points with file system calls (see `25-rust.md` → Lessons from the field) – any language.
+- Unix socket paths ≤ 103 bytes; tests never bind or unlink the app's sockets (`$TMPDIR/molecp-*.sock`).
+- Child processes that may outlive the app log to files (`O_APPEND`), not pipes.
+
+## Shell scripts (`rust/build.sh`, `rust/cargo`, `tests/regression.sh`, helpers)
+- `#!/bin/zsh`, `set -euo pipefail` (test scripts that collect failures: `set -uo pipefail` + explicit `FAILED`),
+  `cd "${0:A:h}"` to be location independent, a header comment with usage and options.
+- Quote every expansion, flags in arrays (`BUILD_FLAGS=(…)`, `"${BUILD_FLAGS[@]}"`), temp dirs with `mktemp -d` +
+  `trap 'rm -rf …' EXIT`.
+- Never chain a run after a build with `;` – use `&&` (a failed build leaves an old binary, see `10-workflow.md`).
+- Scripts must run with only the Command Line Tools + Homebrew tools from Requirements; no network access in builds.
+
+## Git and snapshots
+- The project is a git repository (GitHub `MoleCP/MoleCP` = `origin`, prepared since 2026-11-28; CI in
+  `.github/workflows/ci.yml`). Commit, push or open pull requests only when the user asks. Generated and personal
+  files stay out of git (`.gitignore`: `testenv/.env`, `testenv/keys/`, `testenv/dev-connections.yaml`, build output,
+  team exports) – check `git status` for anything private before a commit.
+- Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
+  edit them, and exclude them from searches (`grep -r` in `..` finds old code).

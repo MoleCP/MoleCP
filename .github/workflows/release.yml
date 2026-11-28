@@ -1,0 +1,178 @@
+# Release builds on GitHub (ADR 0038): the same rust/build.sh as on the Mac, one job per platform, then a **draft**
+# release with every package, the user guide PDF and SHA256SUMS. Nothing is published until you press "Publish
+# release" on GitHub.
+#
+#   git tag v0.9.0 && git push origin v0.9.0           release 0.9.0
+#   git tag v0.9.0-beta.2 && git push origin v0.9.0-beta.2   further build of the same version → marked pre-release
+#   Actions → Release → Run workflow                   test build: packages as workflow artifacts, no release
+#
+# The tag must start with "v" + the package version (rust/Cargo.toml, tauri.conf.json, ui/package.json). The release
+# notes are the newest "### Build" section of CHANGELOG.md plus the install notes below.
+# macOS: ad-hoc signed with hardened runtime, not notarized (no Developer ID yet) – users remove the quarantine.
+# Linux arm64 runs on GitHub's arm64 runner (free for public repositories), not emulated.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Version and build time
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      build_time: ${{ steps.check.outputs.build_time }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package version matches in all three files (and the tag)
+        id: check
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, re, sys, time, tomllib
+          cargo = tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"]
+          tauri = json.load(open("rust/crates/app/tauri.conf.json"))["version"]
+          npm = json.load(open("rust/ui/package.json"))["version"]
+          if not cargo == tauri == npm:
+              sys.exit(f"Versions differ: Cargo.toml {cargo}, tauri.conf.json {tauri}, package.json {npm}")
+          prerelease = "false"
+          if os.environ["REF_TYPE"] == "tag":
+              tag = os.environ["REF_NAME"]
+              m = re.fullmatch(r"v(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?", tag)
+              if not m or m.group(1) != cargo:
+                  sys.exit(f"Tag {tag!r} does not match the package version {cargo} (expected v{cargo} or v{cargo}-<suffix>)")
+              prerelease = "true" if m.group(2) else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={cargo}\n")
+              out.write(f"build_time={time.strftime('%Y-%m-%d %H:%M', time.gmtime())}\n")  # UTC, like rust/build.sh
+              out.write(f"prerelease={prerelease}\n")
+          print(f"version {cargo}, pre-release {prerelease}")
+          EOF
+
+  macos:
+    name: macOS (universal)
+    needs: prepare
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain (rust-toolchain.toml, both macOS targets)
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: rust/build.sh --macos
+        env:
+          MOLECP_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+        run: rust/build.sh --macos
+      - name: The ZIP contains no connections file
+        run: |
+          if unzip -l rust/release/MoleCP.zip | grep -E '(servers|connections)\.yaml'; then
+            echo "connections file in the ZIP"; exit 1
+          fi
+      - name: Versioned file name
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: mv rust/release/MoleCP.zip "rust/release/MoleCP_${VERSION}_macos_universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: rust/release/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: zsh (build scripts)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+      - name: rust/build.sh --linux (build container rust/docker/linux-dev.Dockerfile, native architecture)
+        env:
+          MOLECP_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          MOLECP_LINUX_PLATFORM: ${{ matrix.arch }}
+        run: rust/build.sh --linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            rust/release/*.deb
+            rust/release/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft release
+    needs: [prepare, macos, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Guide PDF and checksums
+        run: |
+          cp docs/MoleCP-User-Guide.pdf dist/
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Release notes (newest "### Build" section of CHANGELOG.md + install notes)
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          {
+            awk '/^### Build /{ if (found) exit; found = 1; next } found && /^## /{ exit } found' CHANGELOG.md
+            cat <<EOF
+
+          ## Install
+
+          - **macOS 14+** (Apple Silicon and Intel): \`MoleCP_${VERSION}_macos_universal.zip\` – unzip, move \`MoleCP.app\` to
+            \`/Applications\`. The app is not notarized; remove the download quarantine once:
+            \`xattr -dr com.apple.quarantine "/Applications/MoleCP.app"\`
+          - **Linux**: \`.deb\` (\`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`) or the AppImage – amd64 and arm64
+            (\`aarch64\`).
+          - User guide: \`MoleCP-User-Guide.pdf\`. Checksums: \`sha256sum -c SHA256SUMS\`.
+          EOF
+          } > notes.md
+          cat notes.md
+      - name: Create the draft release (or replace its files on a re-run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=(--draft --verify-tag --title "MoleCP $VERSION Beta ($TAG)" --notes-file notes.md)
+            [[ "$PRERELEASE" == true ]] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}" dist/*
+          fi

@@ -1,0 +1,100 @@
+# connections.yaml (ADR 0033)
+
+```yaml
+format: molecp-connections        # first key – files are recognized by content, never by name
+version: 1                        # newer versions are rejected (update the app)
+scope: complete                   # store / "Complete" export; shared files: team | personal
+team: sales                       # optional, suffix of a shared file
+connections:
+  # Jump hosts                    # `# <group>` lines are written per group (free comments are lost on save)
+  - id: 7F3A2C1E-…                # stable UUID (generated for hand-written entries on load), never shown
+    name: FinanceJump SalesJump   # ssh aliases; the first is the name (settings key)
+    group: Jump hosts             # display only
+    teams:                        # tags – a team export takes every connection with the tag
+      - finance
+    host: jump-host.example.com
+    port: 2222
+    jump-host: yes                # offered as `via` (flag, not a type – jump hosts show up in Connect)
+    agent: yes                    # ForwardAgent
+    control:
+      master: auto
+      path: /tmp/jp1-socket-%h:%p
+      persist: 1h
+    modules:
+      - type: terminal
+      - type: files
+  - id: 91B20D4F-…
+    name: reports1
+    group: finance
+    host: reports1.example.com
+    via: FinanceJump              # alias of a connection with jump-host: yes
+    hostkey: SHA256:…             # one value or a list (also public key lines)
+    modules:
+      - type: terminal
+      - type: files               # browser over the SSH login; path = start folder (optional)
+        protocol: scp             # optional: no SFTP subsystem – AI file access via ssh ls/find + scp (ADR 0037)
+        ai: named                 # files, mount, folder: AI file access auto | named | off (files/mount default off)
+        hidden-files: yes         # optional: share names starting with "." (default no)
+        summaries: never          # optional: never | session | always – overrides Settings → MCP
+        max-age: 48               # optional: hours – metadata age, overrides Settings → MCP
+      - type: mount               # sshfs endpoint (`<name>-sftp` alias): remote path + mount point
+        path: /mnt/reports
+        mount: reports            # name below the mount folder or absolute/~ path
+        endpoint:                 # optional: the files live on another host (former `sftp:` block with own host)
+          host: sftp-reports.example.com
+          port: 2221
+          via: FinanceJump        # optional, default direct
+          user: docs_reader       # optional – user/key/auth default to the connection's
+          hostkey: SHA256:…
+      - type: database
+        name: mysql               # unique per connection; further databases are `<connection>/<name>` (ADR 0031)
+        engine: mysql             # explicit: mysql | postgresql – never guessed in this format
+        local-port: 33238
+        target: /var/run/mysqld/mysqld.sock   # socket or host:port
+        data-tab: yes             # default yes
+        ai: auto                  # auto | named (former `mcp: explicit`) | off
+      - type: forward
+        name: grafana
+        scope: personal           # module scope: inherited from the connection; only team → personal
+        local-port: 48300
+        target: 127.0.0.1:3000
+        open: http://127.0.0.1:48300/   # http/https only – a shared file never starts commands
+      - type: mcp                 # remote MCP server (ADR 0034)
+        name: common
+        url: http://mcp.example.test:8080/mcp
+        local-port: 48980         # set = through a tunnel of this connection; without host = direct only
+        auth: oauth               # none | oauth
+```
+
+- `type: folder` (`name`, `path` absolute or `~/…`, the AI keys above, `ai` default auto) only in a connection without
+  `host` – like an MCP server reached by URL (ADR 0037). A connection without host may hold only those two.
+- Login per connection (optional, also on jump hosts): `user`, `key` (IdentityFile + `IdentitiesOnly yes`),
+  `auth: password` (`PubkeyAuthentication no` + keyboard-interactive/password). Fallback: the user's default SSH
+  identity; a personal identity assigned to the connection wins (ADR 0030). Resolution exists once:
+  `molecp_core::config::server_login` / `sftp_login`.
+- An SFTP endpoint on another host is the mount module's `endpoint` (one connection with terminal + mount). A login
+  that is only for files is a connection with a files module (+ optional mount) and no terminal (preset "SFTP
+  account" = files only – browser and AI file access need no mount; one row in Connect).
+- `scope: personal` connections cannot contain team modules. Device settings (identity, ports, Connect selection,
+  database logins, MCP review / write access) never go into the file; secrets never.
+- The runtime works on `ServerEntry`, a projection (`Connection::server`); forwards = database + forward + tunnelled
+  mcp modules in module order (forward keys `<id>#<n>` count in that order – keep module order stable).
+- **Untrusted input:** shared files come from chat. `Connection::problem` rejects names/`via`/teams outside
+  `[letters digits . _ -]` or starting with `-`, control characters / line breaks in any value (a literal block
+  `host: |` would add `ProxyCommand` lines), values starting with `-`, non-http(s) `open`/`url`, duplicate module names,
+  team modules in personal connections, MCP-only connections with other modules; `ConnectionsFile::problem` checks
+  unique names/ids and that `via` names a jump host. `config::single_line` stays as defense in depth. Keep all of it
+  when adding fields, plus self-test cases.
+- Only connections files are read (import, CLI). The former servers.yaml format is gone completely (2026-11-28): no
+  import, no reader. Inline test fixtures and self-test cases use `connections::servers_of` (connection items without
+  the file header, checked like an import).
+- Own parser (`molecp_core::yaml`): block style only – maps, lists, scalars, quotes, comments, literal blocks. Values
+  with `: `, ` #`, leading special chars or yes/no-like words are quoted by `yaml::quote`.
+- Every format change: round trip (`--render-yaml` twice → identical; `tests/regression.sh` also checks the repo file),
+  config comparison per alias (`ssh -G`) against the previous output.
+- glossary.yaml (same parser): `term` (required), `topic`, `aliases`, `description`, `instructions`, `always: yes`
+  (team rule), `tables`, `columns`, `example` (literal blocks, read verbatim). Round trip: `--render-glossary` twice.
+- Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid
+  well-known local ports (5432, 3306).
+- Everyone should use the same local ports: per-user port changes exist but are **not documented** for users. For
+  "port in use" point to the blocking process (`lsof -nP -iTCP:<port> -sTCP:LISTEN`).

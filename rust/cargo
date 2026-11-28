@@ -1,0 +1,13 @@
+#!/bin/zsh
+# Runs cargo with the build folder outside the synced project folder (target/ grows to hundreds of MB).
+#   rust/cargo build | test | clippy …
+set -euo pipefail
+cd "${0:A:h}"
+export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
+if [[ "$(uname)" == Darwin ]]; then
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/molecp-cargo}"
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+else
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/molecp-cargo}"
+fi
+exec cargo "$@"

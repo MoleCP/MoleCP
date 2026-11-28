@@ -1,0 +1,322 @@
+// Connections tab (ADR 0033): drafts of connections.yaml (text fields, no secrets). Rust validates
+// (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
+import { defineStore } from "pinia";
+import { computed, ref, watch } from "vue";
+import { api, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType } from "../lib/api";
+import type { IconName } from "../components/ui/Icon.vue";
+import { useOverview } from "./overview";
+import { useSettings } from "./settings";
+
+let seq = 0;
+export const draftId = () => `draft-${Date.now().toString(36)}-${++seq}`;
+
+export const aliases = (d: ConnectionDraft) => d.aliasList.map((a) => a.trim()).filter((a) => a !== "");
+export const titleOf = (d: ConnectionDraft) => aliases(d)[0] ?? "(unnamed)";
+export const keyList = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
+export const moduleScope = (d: ConnectionDraft, m: ModuleDraft) => (m.scope === "inherit" ? d.scope : m.scope);
+export const hasPersonal = (d: ConnectionDraft) => d.scope === "personal" || d.modules.some((m) => moduleScope(d, m) === "personal");
+
+/** One icon per module type – the same in the list, Connect, the panel and the Data tab (rules/00). */
+export const MODULE_INFO: Record<ModuleType, { icon: IconName; title: string; hint: string }> = {
+  terminal: { icon: "terminal", title: "Terminal", hint: "Interactive shell (ssh) in your terminal app" },
+  files: { icon: "folder", title: "Files", hint: "SFTP file browser" },
+  mount: { icon: "drive", title: "Mount", hint: "Mount a remote folder as a local folder (sshfs)" },
+  database: { icon: "database", title: "Database", hint: "MySQL / PostgreSQL through a tunnel – Data tab and AI assistants" },
+  forward: { icon: "transfer", title: "Port forward", hint: "Any port through the tunnel, optionally with a web address to open" },
+  mcp: { icon: "sparkles", title: "MCP server", hint: "Remote MCP server for AI assistants (through MoleCP)" },
+  folder: { icon: "folderLocal", title: "Local folder", hint: "A folder on this computer for AI assistants (e.g. Dropbox)" },
+};
+
+/** AI file access of a files / mount / folder module in one line (list tooltip, overview tile). */
+export function fileAiText(m: ModuleDraft): string {
+  if (m.ai === "off") return "AI file access: off";
+  const parts = [`AI file access: ${m.ai === "named" ? "only when named" : "automatic"}`];
+  if (m.hiddenFiles) parts.push("hidden files too");
+  if (m.summaries !== "general") parts.push(`summaries: ${m.summaries === "session" ? "ask each session" : m.summaries}`);
+  if (m.maxAge.trim()) parts.push(`metadata ${m.maxAge.trim()} h`);
+  return parts.join(" · ");
+}
+
+/** Short description lines of a module (list tooltip, overview tiles). */
+export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
+  const lines: string[] = [];
+  if (m.type === "database") {
+    lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
+    lines.push(`Data tab: ${m.dataTab ? "yes" : "no"} · AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}`);
+  }
+  if (m.type === "forward") {
+    lines.push(`local ${m.localPort || "–"} → ${m.target || "–"}`);
+    if (m.open) lines.push(`Open: ${m.open}`);
+  }
+  if (m.type === "mcp") {
+    lines.push(m.url || "–");
+    lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · ${m.auth === "oauth" ? "OAuth login" : "no login"}`);
+  }
+  if (m.type === "mount") {
+    lines.push(`${m.path || "/"} → ${m.mount || "(name of the folder)"}`);
+    if (m.endpoint) lines.push(`on ${m.endpointHost || "–"}${m.endpointPort ? `:${m.endpointPort}` : ""}${m.endpointVia ? ` via ${m.endpointVia}` : ""}${m.endpointUser ? ` as ${m.endpointUser}` : ""}`);
+  }
+  if (m.type === "files") lines.push(`${m.path ? `starts in ${m.path}` : "starts in the login folder"}${m.protocol === "scp" ? " · SCP only" : ""}`);
+  if (m.type === "folder") lines.push(m.path || "–");
+  if (m.type === "files" || m.type === "mount" || m.type === "folder") lines.push(fileAiText(m));
+  if (m.type === "terminal") lines.push("ssh in your terminal app");
+  if (moduleScope(d, m) === "personal") lines.push("Personal – not in team exports");
+  return lines;
+}
+
+export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
+  const m: ModuleDraft = {
+    id: draftId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    dataTab: true, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
+  };
+  const used = new Set((d?.modules ?? []).map((x) => x.name));
+  const unique = (base: string) => {
+    let name = base;
+    for (let i = 2; used.has(name); i++) name = `${base}${i}`;
+    return name;
+  };
+  if (type === "database") Object.assign(m, { name: unique("mysql"), target: "/var/run/mysqld/mysqld.sock" });
+  if (type === "forward") m.name = unique("web");
+  if (type === "mcp") Object.assign(m, { name: unique("mcp"), auth: "oauth" });
+  if (type === "mount") m.path = "/";
+  // not every server is a file source for AI assistants – the user turns it on per module (ADR 0037)
+  if (type === "files" || type === "mount") m.ai = "off";
+  if (type === "folder") Object.assign(m, { name: unique("folder"), path: "~/" });
+  return m;
+}
+
+export function emptyConnection(): ConnectionDraft {
+  return {
+    id: draftId(), uid: "", originalName: null, aliasList: [""], group: "", teams: [], scope: "team", host: "", port: "22",
+    via: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
+    controlPath: "", controlPersist: "", modules: [],
+  };
+}
+
+/** Wizard presets (step 1): what is preselected – everything stays editable afterwards. */
+export type Preset = "server" | "jump" | "database" | "sftp" | "mcp" | "folder";
+export const PRESETS: { id: Preset; icon: IconName; title: string; hint: string }[] = [
+  { id: "server", icon: "server", title: "Server", hint: "SSH login, add modules" },
+  { id: "jump", icon: "branch", title: "Jump host", hint: "Gateway for other connections" },
+  { id: "database", icon: "database", title: "Database", hint: "MySQL / PostgreSQL via SSH" },
+  { id: "sftp", icon: "folder", title: "SFTP account", hint: "Browse files – mount optional" },
+  { id: "mcp", icon: "sparkles", title: "MCP server", hint: "For AI assistants" },
+  { id: "folder", icon: "folderLocal", title: "Local folder", hint: "Files for AI assistants" },
+];
+export function fromPreset(p: Preset): ConnectionDraft {
+  const d = emptyConnection();
+  if (p === "server") d.modules.push(emptyModule("terminal"));
+  if (p === "jump") {
+    Object.assign(d, { jumpHost: true, controlMaster: "auto", controlPath: "/tmp/jp-socket-%h:%p", controlPersist: "1h" });
+    d.modules.push(emptyModule("terminal"), emptyModule("files"));
+  }
+  if (p === "database") d.modules.push(emptyModule("database"));
+  // files only: browsing and AI file access need no mount (sshfs/FUSE) – "Add module" adds one when wanted
+  if (p === "sftp") d.modules.push(emptyModule("files"));
+  if (p === "mcp") {
+    d.port = "";
+    d.modules.push({ ...emptyModule("mcp"), url: "https://" });
+  }
+  if (p === "folder") {
+    d.port = "";
+    d.modules.push(emptyModule("folder"));
+  }
+  return d;
+}
+
+export const useConnections = defineStore("connections", () => {
+  const drafts = ref<ConnectionDraft[]>([]);
+  const savedNames = ref<string[]>([]);
+  const storePath = ref("");
+  const availableKeys = ref<string[]>([]);
+  const teams = ref<string[]>([]);
+  const selectedId = ref<string | null>(null);
+  const dirty = ref(false);
+  const problems = ref<Record<string, string[]>>({});
+  const loaded = ref(false);
+  const busy = ref(false);
+  const message = ref<{ title: string; text: string } | null>(null);
+  const teamFilter = ref<string>("");
+
+  function applyPayload(p: { drafts: ConnectionDraft[]; savedNames: string[]; storePath: string; availableKeys: string[]; teams: string[] }) {
+    drafts.value = p.drafts;
+    savedNames.value = p.savedNames;
+    storePath.value = p.storePath;
+    availableKeys.value = p.availableKeys;
+    teams.value = p.teams;
+    dirty.value = false;
+    loaded.value = true;
+  }
+
+  /** Connection to select once the drafts are loaded (opened from another tab before the Connections tab). */
+  let wantedName: string | null = null;
+  /** Selects a saved connection by name – right away, or when the drafts load. */
+  function show(name: string) {
+    const found = drafts.value.find((d) => d.originalName === name);
+    if (found) selectedId.value = found.id;
+    else wantedName = name;
+  }
+
+  async function reset() {
+    const keep = selected.value?.originalName ?? null;
+    applyPayload(await api.connectionsDrafts());
+    // keep the selected connection (drafts get new ids)
+    const wanted = wantedName ?? keep;
+    wantedName = null;
+    const byName = wanted !== null ? drafts.value.find((d) => d.originalName === wanted)?.id : undefined;
+    selectedId.value = byName ?? drafts.value.find((d) => !d.jumpHost)?.id ?? drafts.value[0]?.id ?? null;
+    await validate();
+  }
+
+  let validateTimer: number | undefined;
+  async function validate() {
+    try {
+      problems.value = await api.connectionsValidate(drafts.value);
+    } catch {
+      /* keep the previous problems */
+    }
+  }
+  watch(
+    drafts,
+    () => {
+      window.clearTimeout(validateTimer);
+      validateTimer = window.setTimeout(() => void validate(), 200);
+    },
+    { deep: true },
+  );
+
+  const selected = computed(() => drafts.value.find((d) => d.id === selectedId.value) ?? null);
+  const jumpAliases = computed(() => drafts.value.filter((d) => d.jumpHost).flatMap(aliases));
+  const allTeams = computed(() => [...new Set([...teams.value, ...drafts.value.flatMap((d) => d.teams)])].sort());
+  const problemList = computed(() =>
+    drafts.value.filter((d) => (problems.value[d.id] ?? []).length > 0).map((d) => ({ draft: d, problems: problems.value[d.id] ?? [] })),
+  );
+
+  function touch() {
+    dirty.value = true;
+  }
+
+  /** Saved name of a draft (personal settings are keyed by it), null for new drafts. */
+  function savedId(d: ConnectionDraft): string | null {
+    return d.originalName !== null && savedNames.value.includes(d.originalName) ? d.originalName : null;
+  }
+
+  // groups – extra empty groups live in the settings (`extraCategories`)
+  const settingsStore = useSettings();
+  const extraGroups = computed(() => settingsStore.settings?.extraCategories ?? []);
+  const allGroups = computed(() => {
+    const seen: string[] = [];
+    for (const d of drafts.value) if (d.group && !seen.includes(d.group)) seen.push(d.group);
+    for (const e of extraGroups.value) if (!seen.includes(e)) seen.push(e);
+    return seen;
+  });
+  const connectionsIn = (group: string) => drafts.value.filter((d) => d.group === group).map(titleOf);
+  function addGroup(name: string): string | null {
+    const t = name.trim();
+    if (!t || allGroups.value.includes(t)) return null;
+    void settingsStore.patch({ extraCategories: [...extraGroups.value, t] });
+    return t;
+  }
+  function renameGroup(old: string, name: string) {
+    const t = name.trim();
+    if (!t || t === old) return;
+    let changed = false;
+    for (const d of drafts.value) if (d.group === old) ((d.group = t), (changed = true));
+    if (changed) touch();
+    const extra = [...new Set(extraGroups.value.map((e) => (e === old ? t : e)))];
+    void settingsStore.patch({ extraCategories: extra });
+  }
+  function removeGroup(name: string) {
+    if (connectionsIn(name).length) return;
+    void settingsStore.patch({ extraCategories: extraGroups.value.filter((e) => e !== name) });
+  }
+
+  // jump host usage
+  const usagesOfAlias = (alias: string) => drafts.value.filter((d) => d.via.trim() === alias).map(titleOf);
+  const usagesOf = (d: ConnectionDraft) => aliases(d).flatMap(usagesOfAlias);
+
+  // list operations
+  function add(d: ConnectionDraft) {
+    if (!d.group) {
+      const current = selected.value;
+      d.group = d.jumpHost ? "Jump hosts" : current && !current.jumpHost ? current.group : allGroups.value[0] ?? "";
+    }
+    drafts.value.push(d);
+    selectedId.value = d.id;
+    touch();
+  }
+  function duplicate() {
+    const current = selected.value;
+    if (!current) return;
+    const copy: ConnectionDraft = JSON.parse(JSON.stringify(current));
+    copy.id = draftId();
+    copy.uid = "";
+    copy.originalName = null;
+    copy.aliasList = aliases(current).map((a, i) => (i === 0 ? `${a}-copy` : a)).slice(0, 1);
+    copy.modules = copy.modules.map((m) => ({ ...m, id: draftId(), localPort: "" }));
+    drafts.value.splice(drafts.value.indexOf(current) + 1, 0, copy);
+    selectedId.value = copy.id;
+    touch();
+  }
+  function remove() {
+    const current = selected.value;
+    if (!current || usagesOf(current).length) return;
+    const i = drafts.value.indexOf(current);
+    drafts.value.splice(i, 1);
+    selectedId.value = drafts.value[Math.min(i, drafts.value.length - 1)]?.id ?? null;
+    touch();
+  }
+
+  async function save() {
+    if (problemList.value.length || busy.value) return;
+    busy.value = true;
+    try {
+      const keep = selected.value ? aliases(selected.value)[0] : null;
+      applyPayload(await api.connectionsSave(drafts.value));
+      selectedId.value = drafts.value.find((d) => d.originalName === keep)?.id ?? drafts.value[0]?.id ?? null;
+      void useOverview().refresh();
+    } catch (e) {
+      message.value = { title: "Could not save connections", text: String(e) };
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  // sharing
+  async function exportFile(ids: string[], scope: FileScope, suffix: string): Promise<string | null> {
+    try {
+      return await api.connectionsExport(ids, scope, suffix);
+    } catch (e) {
+      message.value = { title: "Export failed", text: String(e) };
+      return null;
+    }
+  }
+
+  /** Merged drafts from the import dialog – saved right away when valid. */
+  async function applyImport(merged: ConnectionDraft[]) {
+    drafts.value = merged;
+    selectedId.value = selected.value?.id ?? drafts.value.find((d) => !d.jumpHost)?.id ?? drafts.value[0]?.id ?? null;
+    touch();
+    await validate();
+    if (!problemList.value.length) await save();
+    else message.value = { title: "Import not saved yet", text: "Some connections have problems (marked in the list). Fix them, then click Save." };
+  }
+
+  /** Pins a host key the login test saw – of the connection, or (`mount`) of the mount's own host. */
+  function pin(d: ConnectionDraft, fingerprint: string, mount = false) {
+    const m = mount ? d.modules.find((x) => x.type === "mount" && x.endpoint) : undefined;
+    const list = keyList(m ? m.endpointHostKey : d.hostKey);
+    if (!list.includes(fingerprint)) list.push(fingerprint);
+    if (m) m.endpointHostKey = list.join(", ");
+    else d.hostKey = list.join(", ");
+    touch();
+  }
+
+  return {
+    drafts, savedNames, storePath, availableKeys, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
+    jumpAliases, allGroups, allTeams, teamFilter,
+    reset, show, validate, touch, savedId, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
+    duplicate, remove, save, exportFile, applyImport, pin,
+  };
+});

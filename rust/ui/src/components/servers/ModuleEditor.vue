@@ -1,0 +1,262 @@
+<script setup lang="ts">
+// One module of a connection: the fields of its type, team/personal switch (only on team connections – a personal
+// connection cannot contain team modules), remove, and below "Your settings" (login, own port, mount point – only on
+// this machine, ADR 0035).
+import { computed } from "vue";
+import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
+import { MODULE_INFO, useConnections } from "../../stores/connections";
+import KeyFileField from "./KeyFileField.vue";
+import ModulePersonal from "./ModulePersonal.vue";
+import FormRow from "../ui/FormRow.vue";
+import Icon from "../ui/Icon.vue";
+import Segmented from "../ui/Segmented.vue";
+
+const props = defineProps<{ draft: ConnectionDraft; module: ModuleDraft; closable?: boolean }>();
+const emit = defineEmits<{ remove: []; close: [] }>();
+const cs = useConnections();
+const m = computed(() => props.module);
+const info = computed(() => MODULE_INFO[m.value.type]);
+const scope = computed({
+  get: () => (m.value.scope === "personal" ? "personal" : "team"),
+  set: (v: string) => {
+    m.value.scope = v === "personal" ? "personal" : "inherit";
+    cs.touch();
+  },
+});
+const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== props.draft.id).flatMap((x) => x.aliasList.filter(Boolean)));
+const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432" } as const;
+const aiTip =
+  "AI assistants (MoleCP's MCP file tools): not shared = no file source; offered = listed in list_file_sources; only when named = only when you name it. You are asked before any access; remote files are read over SFTP, never through a mount.";
+async function chooseFolder() {
+  const path = await api.chooseFolder().catch(() => null);
+  if (path) {
+    m.value.path = path;
+    cs.touch();
+  }
+}
+function engine(v: "mysql" | "postgresql") {
+  const old = m.value.engine;
+  m.value.engine = v;
+  if (!m.value.target || m.value.target === databaseTargets[old]) m.value.target = databaseTargets[v];
+  if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : "mysql";
+  cs.touch();
+}
+</script>
+
+<template>
+  <div class="module" :class="{ personal: draft.scope === 'personal' || module.scope === 'personal' }">
+    <div class="mhead row">
+      <Icon :name="info.icon" />
+      <span class="mtitle">{{ info.title }}</span>
+      <span class="muted small ellipsis grow">{{ info.hint }}</span>
+      <Segmented
+        v-if="draft.scope === 'team'"
+        v-model="scope"
+        :options="[{ value: 'team', label: 'Team' }, { value: 'personal', label: 'Personal' }]"
+        v-tip="'Personal modules stay out of team exports – e.g. your own web UI forward on a team server'"
+      />
+      <button class="icon-btn" v-tip="'Remove module'" @click="emit('remove')"><Icon name="trash" /></button>
+      <button v-if="closable" class="btn" v-tip="'Back to the overview'" @click="emit('close')"><Icon name="check" />Done</button>
+    </div>
+
+    <template v-if="module.type === 'files'">
+      <FormRow label="Start folder"><input v-model="module.path" placeholder="empty = the login folder" /></FormRow>
+      <FormRow label="Protocol">
+        <Segmented
+          v-model="module.protocol"
+          :options="[{ value: 'sftp', label: 'SFTP' }, { value: 'scp', label: 'SCP only' }]"
+          v-tip="'SCP only: the server has no SFTP subsystem – AI file access lists with a shell command and downloads with scp'"
+          @update:model-value="cs.touch()"
+        />
+      </FormRow>
+      <FormRow label="AI assistants">
+        <select v-model="module.ai" class="short" v-tip="aiTip">
+          <option value="off">Files: not shared</option>
+          <option value="auto">Files: offered</option>
+          <option value="named">Files: only when named</option>
+        </select>
+      </FormRow>
+      <template v-if="module.ai !== 'off'">
+        <FormRow label="">
+          <label class="check" v-tip="'Names starting with a dot (.env, .ssh, .git) – left out by default'"><input v-model="module.hiddenFiles" type="checkbox" @change="cs.touch()" /> Include hidden files and folders</label>
+        </FormRow>
+        <FormRow label="AI summaries">
+          <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
+            <option value="general">like Settings → MCP</option>
+            <option value="never">never</option>
+            <option value="session">ask once per session</option>
+            <option value="always">yes</option>
+          </select>
+        </FormRow>
+        <FormRow label="Metadata age">
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <span class="muted small">hours</span>
+        </FormRow>
+      </template>
+    </template>
+
+    <template v-else-if="module.type === 'mount'">
+      <FormRow label="Remote folder"><input v-model="module.path" placeholder="/" /></FormRow>
+      <FormRow label="Mount point"><input v-model="module.mount" placeholder="name below the mount folder, or an absolute path" /></FormRow>
+
+      <FormRow label="Host">
+        <Segmented
+          :model-value="module.endpoint ? 'other' : 'same'"
+          :options="[{ value: 'same', label: 'this connection' }, { value: 'other', label: 'another host' }]"
+          @update:model-value="module.endpoint = $event === 'other'; cs.touch()"
+        />
+        <span class="muted small">{{ module.endpoint ? "e.g. a separate SFTP server for the files of this server" : "mounts over the connection's own login" }}</span>
+      </FormRow>
+      <template v-if="module.endpoint">
+        <FormRow label="SFTP host"><input v-model="module.endpointHost" placeholder="e.g. sftp-files.example.com" /></FormRow>
+        <FormRow label="Port"><input v-model="module.endpointPort" placeholder="22" class="port" /></FormRow>
+        <FormRow label="Jump host">
+          <select v-model="module.endpointVia">
+            <option value="">none (direct)</option>
+            <option v-for="a in jumpChoices" :key="a" :value="a">{{ a }}</option>
+            <option v-if="module.endpointVia && !jumpChoices.includes(module.endpointVia)" :value="module.endpointVia">{{ module.endpointVia }} (missing)</option>
+          </select>
+        </FormRow>
+        <FormRow label="User"><input v-model="module.endpointUser" placeholder="empty = user of the connection" /></FormRow>
+        <FormRow label="Login with">
+          <Segmented
+            v-model="module.endpointAuth"
+            :options="[{ value: 'inherit', label: 'like the connection' }, { value: 'key', label: 'key' }, { value: 'password', label: 'password' }]"
+            @update:model-value="cs.touch()"
+          />
+        </FormRow>
+        <FormRow v-if="module.endpointAuth === 'key' || (module.endpointAuth === 'inherit' && draft.auth === 'key')" label="Key">
+          <KeyFileField v-model="module.endpointKey" placeholder="empty = key of the connection" />
+        </FormRow>
+        <FormRow label="Host key">
+          <input v-model="module.endpointHostKey" placeholder="optional: SHA256:… – “Test Login” shows it" v-tip="'Pinned host key of the SFTP host'" />
+        </FormRow>
+      </template>
+      <FormRow label="AI assistants">
+        <select v-model="module.ai" class="short" v-tip="aiTip">
+          <option value="off">Files: not shared</option>
+          <option value="auto">Files: offered</option>
+          <option value="named">Files: only when named</option>
+        </select>
+      </FormRow>
+      <template v-if="module.ai !== 'off'">
+        <FormRow label="">
+          <label class="check" v-tip="'Names starting with a dot (.env, .ssh, .git) – left out by default'"><input v-model="module.hiddenFiles" type="checkbox" @change="cs.touch()" /> Include hidden files and folders</label>
+        </FormRow>
+        <FormRow label="AI summaries">
+          <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
+            <option value="general">like Settings → MCP</option>
+            <option value="never">never</option>
+            <option value="session">ask once per session</option>
+            <option value="always">yes</option>
+          </select>
+        </FormRow>
+        <FormRow label="Metadata age">
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <span class="muted small">hours</span>
+        </FormRow>
+      </template>
+    </template>
+
+    <template v-else-if="module.type === 'database'">
+      <FormRow label="Engine">
+        <Segmented
+          :model-value="module.engine"
+          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'postgresql', label: 'PostgreSQL' }]"
+          @update:model-value="engine($event as 'mysql' | 'postgresql')"
+        />
+      </FormRow>
+      <FormRow label="Name"><input v-model="module.name" placeholder="e.g. mysql" class="short" /></FormRow>
+      <FormRow label="Forward">
+        <input v-model="module.localPort" placeholder="33059" class="port" v-tip="'Local port'" />
+        <Icon name="arrowRight" class="muted" />
+        <input v-model="module.target" placeholder="/var/run/mysqld/mysqld.sock or host:port" class="grow" />
+      </FormRow>
+      <FormRow label="Use">
+        <label class="check" v-tip="'Offer this database in the Data tab'"><input v-model="module.dataTab" type="checkbox" /> Data tab</label>
+        <select v-model="module.ai" class="short" v-tip="'AI assistants (MCP): automatic = they may pick it when looking for data; only when named = when you name the connection; off = never'">
+          <option value="auto">AI: automatic</option>
+          <option value="named">AI: only when named</option>
+          <option value="off">AI: off</option>
+        </select>
+      </FormRow>
+    </template>
+
+    <template v-else-if="module.type === 'forward'">
+      <FormRow label="Name"><input v-model="module.name" placeholder="e.g. grafana" class="short" /></FormRow>
+      <FormRow label="Forward">
+        <input v-model="module.localPort" placeholder="48300" class="port" v-tip="'Local port'" />
+        <Icon name="arrowRight" class="muted" />
+        <input v-model="module.target" placeholder="host:port or socket on the server side" class="grow" />
+      </FormRow>
+      <FormRow label="Open">
+        <input v-model="module.open" :placeholder="module.localPort ? `optional: http://127.0.0.1:${module.localPort}/` : 'optional: http://127.0.0.1:<port>/'" v-tip="'Web address for the “Open” button – http/https only, never a command'" />
+      </FormRow>
+    </template>
+
+    <template v-else-if="module.type === 'folder'">
+      <FormRow label="Name"><input v-model="module.name" placeholder="e.g. team-drive" class="short" /></FormRow>
+      <FormRow label="Folder">
+        <input v-model="module.path" placeholder="~/Library/CloudStorage/… or /Volumes/…" class="grow" />
+        <button class="btn" v-tip="'Choose the folder'" @click="chooseFolder"><Icon name="folder" />Choose…</button>
+      </FormRow>
+      <FormRow label="AI assistants">
+        <select v-model="module.ai" class="short" v-tip="aiTip">
+          <option value="off">Files: not shared</option>
+          <option value="auto">Files: offered</option>
+          <option value="named">Files: only when named</option>
+        </select>
+      </FormRow>
+      <template v-if="module.ai !== 'off'">
+        <FormRow label="">
+          <label class="check" v-tip="'Names starting with a dot (.env, .ssh, .git) – left out by default'"><input v-model="module.hiddenFiles" type="checkbox" @change="cs.touch()" /> Include hidden files and folders</label>
+        </FormRow>
+        <FormRow label="AI summaries">
+          <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
+            <option value="general">like Settings → MCP</option>
+            <option value="never">never</option>
+            <option value="session">ask once per session</option>
+            <option value="always">yes</option>
+          </select>
+        </FormRow>
+        <FormRow label="Metadata age">
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <span class="muted small">hours</span>
+        </FormRow>
+      </template>
+      <span class="muted small hint">Read only after you allow access (MCP tab → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>
+    </template>
+
+    <template v-else-if="module.type === 'mcp'">
+      <FormRow label="Name"><input v-model="module.name" placeholder="e.g. common" class="short" /></FormRow>
+      <FormRow label="URL"><input v-model="module.url" placeholder="https://mcp.example.com/mcp" /></FormRow>
+      <FormRow v-if="draft.host.trim()" label="Reach">
+        <Segmented
+          :model-value="module.tunnel ? 'tunnel' : 'direct'"
+          :options="[{ value: 'direct', label: 'directly' }, { value: 'tunnel', label: 'through this server' }]"
+          @update:model-value="module.tunnel = $event === 'tunnel'; cs.touch()"
+        />
+        <input v-if="module.tunnel" v-model="module.localPort" placeholder="local port" class="port" v-tip="'Local port of the tunnel to the URL’s host'" />
+      </FormRow>
+      <FormRow label="Login">
+        <Segmented
+          v-model="module.auth"
+          :options="[{ value: 'none', label: 'none' }, { value: 'oauth', label: 'OAuth' }]"
+          @update:model-value="cs.touch()"
+        />
+      </FormRow>
+    </template>
+
+    <ModulePersonal :draft="draft" :module="module" />
+  </div>
+</template>
+
+<style scoped>
+.module { border: 0.5px solid var(--line-strong); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+.module.personal { border-style: dashed; }
+.mhead { gap: 6px; min-height: 28px; }
+.mtitle { font-weight: 600; }
+.short { max-width: 200px; flex: 0 0 200px !important; }
+.port { flex: 0 0 90px !important; min-width: 0 !important; }
+.hint { display: block; margin: 2px 0 6px; }
+</style>

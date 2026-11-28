@@ -1,0 +1,832 @@
+//! Drafts of the Connections tab (ADR 0033): every field as text, converted to a `molecp_core::connections::Connection`
+//! for validation, saving and the login test. Drafts come from the web view and are untrusted – the problems below
+//! block saving, and a save renders the file and loads it again with the same checks as a file from chat.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use molecp_core::connections::{
+    self, Connection, ConnectionsFile, DatabaseModule, FileAi, FileProtocol, FileScope, FolderModule, ForwardModule,
+    McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
+};
+use molecp_core::models::{AiAccess, DatabaseEngine, LoginAuth, ServerEntry, is_valid_alias};
+use molecp_core::text::{last_path_component, trim_blank};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Agent {
+    #[default]
+    Unset,
+    Yes,
+    No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Auth {
+    #[default]
+    Key,
+    Password,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeDraft {
+    #[default]
+    Team,
+    Personal,
+}
+
+/// Module scope: `inherit` = the connection's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ModuleScopeDraft {
+    #[default]
+    Inherit,
+    Team,
+    Personal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ModuleType {
+    #[default]
+    Terminal,
+    Files,
+    Mount,
+    Database,
+    Forward,
+    Mcp,
+    /// Local folder for AI assistants (connection without SSH, ADR 0037).
+    Folder,
+}
+
+/// `summaries:` of a file module – `general` = the user's setting (Settings → MCP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SummariesDraft {
+    #[default]
+    General,
+    Never,
+    Session,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum EngineDraft {
+    #[default]
+    Mysql,
+    Postgresql,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AiDraft {
+    #[default]
+    Auto,
+    Named,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ProtocolDraft {
+    #[default]
+    Sftp,
+    Scp,
+}
+
+impl From<AiAccess> for AiDraft {
+    fn from(ai: AiAccess) -> Self {
+        match ai {
+            AiAccess::Auto => Self::Auto,
+            AiAccess::Named => Self::Named,
+            AiAccess::Off => Self::Off,
+        }
+    }
+}
+
+impl From<AiDraft> for AiAccess {
+    fn from(ai: AiDraft) -> Self {
+        match ai {
+            AiDraft::Auto => Self::Auto,
+            AiDraft::Named => Self::Named,
+            AiDraft::Off => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum McpAuthDraft {
+    #[default]
+    None,
+    Oauth,
+}
+
+/// `ModuleDraft` in ui/src/lib/api.ts – one flat shape for every module type (the form shows the fields of `type`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)] // one flat shape for every module type – the fields are the JSON contract
+pub struct ModuleDraft {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: ModuleType,
+    pub scope: ModuleScopeDraft,
+    pub name: String,
+    pub path: String,
+    pub mount: String,
+    pub engine: EngineDraft,
+    pub local_port: String,
+    pub target: String,
+    pub data_tab: bool,
+    /// Database, files and mount modules: use by AI assistants (ADR 0033, 0037).
+    pub ai: AiDraft,
+    /// Files module: `scp` = the server has no SFTP subsystem – AI file access uses `scp -O` (ADR 0037).
+    pub protocol: ProtocolDraft,
+    /// Files / mount / folder: hidden files (“.*”) are shared with AI assistants (ADR 0037).
+    pub hidden_files: bool,
+    /// Files / mount / folder: summaries policy of the module.
+    pub summaries: SummariesDraft,
+    /// Files / mount / folder: metadata age in hours ("" = the general setting).
+    pub max_age: String,
+    pub open: String,
+    pub url: String,
+    /// MCP: reach the URL through a tunnel of the connection (local port) instead of directly.
+    pub tunnel: bool,
+    pub auth: McpAuthDraft,
+    /// Mount on another host – the `endpoint*` fields.
+    pub endpoint: bool,
+    pub endpoint_host: String,
+    pub endpoint_port: String,
+    pub endpoint_via: String,
+    pub endpoint_user: String,
+    pub endpoint_key: String,
+    /// `inherit` (like the connection), `key`, `password`.
+    pub endpoint_auth: EndpointAuth,
+    /// Pinned host keys of the mount host, comma separated.
+    pub endpoint_host_key: String,
+}
+
+/// Login of a mount's own host: `inherit` = like the connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum EndpointAuth {
+    #[default]
+    Inherit,
+    Key,
+    Password,
+}
+
+/// `ConnectionDraft` in ui/src/lib/api.ts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionDraft {
+    /// Draft id (UI only).
+    pub id: String,
+    /// Stable connection id ("" = new, assigned on save).
+    pub uid: String,
+    /// Name before editing (None = new) – carries selections, favorites and logins over a rename.
+    pub original_name: Option<String>,
+    pub alias_list: Vec<String>,
+    pub group: String,
+    pub teams: Vec<String>,
+    pub scope: ScopeDraft,
+    pub host: String,
+    pub port: String,
+    pub via: String,
+    pub user: String,
+    pub key: String,
+    pub auth: Auth,
+    /// Pinned host keys, comma separated (public key lines contain spaces).
+    pub host_key: String,
+    pub jump_host: bool,
+    pub forward_agent: Agent,
+    pub control_master: String,
+    pub control_path: String,
+    pub control_persist: String,
+    pub modules: Vec<ModuleDraft>,
+}
+
+/// Fresh ids for drafts and modules (the UI only needs them unique within a session).
+pub fn new_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("draft-r{:x}-{n}", molecp_platform::time::unix_now())
+}
+
+fn text(s: &str) -> Option<String> {
+    let t = trim_blank(s);
+    (!t.is_empty()).then(|| t.to_owned())
+}
+
+/// `"a, b ,, c"` → `a`, `b`, `c`.
+pub fn key_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(trim_blank)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn port_text(port: Option<i64>) -> String {
+    port.map(|p| p.to_string()).unwrap_or_default()
+}
+
+/// A port field: empty = none, else 1–65535.
+fn port(value: &str, label: &str, problems: &mut Vec<String>) -> Option<i64> {
+    let value = trim_blank(value);
+    if value.is_empty() {
+        return None;
+    }
+    match value.parse::<i64>() {
+        Ok(p) if (1..=65_535).contains(&p) => Some(p),
+        _ => {
+            problems.push(format!("{label} must be 1–65535"));
+            None
+        }
+    }
+}
+
+impl ModuleDraft {
+    pub fn from_module(m: &Module) -> Self {
+        let mut d = Self {
+            id: new_id(),
+            scope: match m.scope {
+                None => ModuleScopeDraft::Inherit,
+                Some(Scope::Team) => ModuleScopeDraft::Team,
+                Some(Scope::Personal) => ModuleScopeDraft::Personal,
+            },
+            data_tab: true,
+            ..Self::default()
+        };
+        match &m.kind {
+            ModuleKind::Terminal => d.kind = ModuleType::Terminal,
+            ModuleKind::Files { path, protocol, ai } => {
+                d.kind = ModuleType::Files;
+                d.path = path.clone().unwrap_or_default();
+                d.protocol = match protocol {
+                    FileProtocol::Sftp => ProtocolDraft::Sftp,
+                    FileProtocol::Scp => ProtocolDraft::Scp,
+                };
+                d.set_file_ai(ai);
+            }
+            ModuleKind::Mount {
+                path,
+                mount,
+                endpoint,
+                ai,
+            } => {
+                d.kind = ModuleType::Mount;
+                d.path.clone_from(path);
+                d.mount.clone_from(mount);
+                d.set_file_ai(ai);
+                if let Some(e) = endpoint {
+                    d.endpoint = true;
+                    d.endpoint_host.clone_from(&e.host);
+                    d.endpoint_port = port_text(e.port);
+                    d.endpoint_via = e.via.clone().unwrap_or_default();
+                    d.endpoint_user = e.user.clone().unwrap_or_default();
+                    d.endpoint_key = e.key.clone().unwrap_or_default();
+                    d.endpoint_auth = match e.auth {
+                        None => EndpointAuth::Inherit,
+                        Some(LoginAuth::Key) => EndpointAuth::Key,
+                        Some(LoginAuth::Password) => EndpointAuth::Password,
+                    };
+                    d.endpoint_host_key = e.host_keys.join(", ");
+                }
+            }
+            ModuleKind::Database(db) => {
+                d.kind = ModuleType::Database;
+                d.name.clone_from(&db.name);
+                d.engine = match db.engine {
+                    DatabaseEngine::Mysql => EngineDraft::Mysql,
+                    DatabaseEngine::Postgresql => EngineDraft::Postgresql,
+                };
+                d.local_port = port_text(db.local_port);
+                d.target.clone_from(&db.target);
+                d.data_tab = db.data_tab;
+                d.ai = AiDraft::from(db.ai);
+            }
+            ModuleKind::Forward(f) => {
+                d.kind = ModuleType::Forward;
+                d.name.clone_from(&f.name);
+                d.local_port = port_text(f.local_port);
+                d.target.clone_from(&f.target);
+                d.open = f.open.clone().unwrap_or_default();
+            }
+            ModuleKind::Mcp(mcp) => {
+                d.kind = ModuleType::Mcp;
+                d.name.clone_from(&mcp.name);
+                d.url.clone_from(&mcp.url);
+                d.tunnel = mcp.local_port.is_some();
+                d.local_port = port_text(mcp.local_port);
+                d.auth = match mcp.auth {
+                    McpAuth::None => McpAuthDraft::None,
+                    McpAuth::Oauth => McpAuthDraft::Oauth,
+                };
+            }
+            ModuleKind::Folder(f) => {
+                d.kind = ModuleType::Folder;
+                d.name.clone_from(&f.name);
+                d.path.clone_from(&f.path);
+                d.set_file_ai(&f.ai);
+            }
+        }
+        d
+    }
+
+    /// AI file access of a files / mount / folder module (`ai: off` = no access).
+    fn set_file_ai(&mut self, ai: &FileAi) {
+        self.ai = ai.access.map_or(AiDraft::Off, AiDraft::from);
+        self.hidden_files = ai.hidden;
+        self.summaries = match ai.summaries {
+            None => SummariesDraft::General,
+            Some(SummaryPolicy::Never) => SummariesDraft::Never,
+            Some(SummaryPolicy::Session) => SummariesDraft::Session,
+            Some(SummaryPolicy::Always) => SummariesDraft::Always,
+        };
+        self.max_age = ai.max_age_hours.map(|h| h.to_string()).unwrap_or_default();
+    }
+
+    fn file_ai(&self, label: &str, problems: &mut Vec<String>) -> FileAi {
+        let max_age = trim_blank(&self.max_age);
+        let max_age_hours = if max_age.is_empty() {
+            None
+        } else {
+            match max_age.parse::<u32>() {
+                Ok(h) if (1..=connections::MAX_AGE_HOURS).contains(&h) => Some(h),
+                _ => {
+                    problems.push(format!(
+                        "{label}: metadata age must be 1–{} hours",
+                        connections::MAX_AGE_HOURS
+                    ));
+                    None
+                }
+            }
+        };
+        FileAi {
+            access: match AiAccess::from(self.ai) {
+                AiAccess::Off => None,
+                other => Some(other),
+            },
+            hidden: self.hidden_files,
+            summaries: match self.summaries {
+                SummariesDraft::General => None,
+                SummariesDraft::Never => Some(SummaryPolicy::Never),
+                SummariesDraft::Session => Some(SummaryPolicy::Session),
+                SummariesDraft::Always => Some(SummaryPolicy::Always),
+            },
+            max_age_hours,
+        }
+    }
+
+    fn to_module(&self, index: usize, problems: &mut Vec<String>) -> Module {
+        let label = format!("Module {}", index + 1);
+        let name = trim_blank(&self.name).to_owned();
+        let kind = match self.kind {
+            ModuleType::Terminal => ModuleKind::Terminal,
+            ModuleType::Files => ModuleKind::Files {
+                path: text(&self.path),
+                protocol: match self.protocol {
+                    ProtocolDraft::Sftp => FileProtocol::Sftp,
+                    ProtocolDraft::Scp => FileProtocol::Scp,
+                },
+                ai: self.file_ai(&label, problems),
+            },
+            ModuleType::Mount => {
+                let path = text(&self.path).unwrap_or_else(|| "/".into());
+                let mount = text(&self.mount).unwrap_or_else(|| last_path_component(&path));
+                let endpoint = self.endpoint.then(|| MountEndpoint {
+                    host: trim_blank(&self.endpoint_host).to_owned(),
+                    port: port(
+                        &self.endpoint_port,
+                        &format!("{label}: port of the mount host"),
+                        problems,
+                    ),
+                    via: text(&self.endpoint_via),
+                    user: text(&self.endpoint_user),
+                    key: if self.endpoint_auth == EndpointAuth::Password {
+                        None
+                    } else {
+                        text(&self.endpoint_key)
+                    },
+                    auth: match self.endpoint_auth {
+                        EndpointAuth::Inherit => None,
+                        EndpointAuth::Key => Some(LoginAuth::Key),
+                        EndpointAuth::Password => Some(LoginAuth::Password),
+                    },
+                    host_keys: key_list(&self.endpoint_host_key),
+                });
+                ModuleKind::Mount {
+                    path,
+                    mount,
+                    endpoint,
+                    ai: self.file_ai(&label, problems),
+                }
+            }
+            ModuleType::Database => {
+                let engine = match self.engine {
+                    EngineDraft::Mysql => DatabaseEngine::Mysql,
+                    EngineDraft::Postgresql => DatabaseEngine::Postgresql,
+                };
+                ModuleKind::Database(DatabaseModule {
+                    name: if name.is_empty() {
+                        engine.as_str().to_owned()
+                    } else {
+                        name
+                    },
+                    engine,
+                    local_port: port(&self.local_port, &format!("{label}: local port"), problems),
+                    target: trim_blank(&self.target).to_owned(),
+                    data_tab: self.data_tab,
+                    ai: self.ai.into(),
+                })
+            }
+            ModuleType::Forward => ModuleKind::Forward(ForwardModule {
+                name,
+                local_port: port(&self.local_port, &format!("{label}: local port"), problems),
+                target: trim_blank(&self.target).to_owned(),
+                open: text(&self.open),
+            }),
+            ModuleType::Mcp => ModuleKind::Mcp(McpModule {
+                name,
+                url: trim_blank(&self.url).to_owned(),
+                local_port: if self.tunnel {
+                    let p = port(&self.local_port, &format!("{label}: local port"), problems);
+                    if p.is_none() && trim_blank(&self.local_port).is_empty() {
+                        problems.push(format!("{label}: a tunnel needs a local port"));
+                    }
+                    p
+                } else {
+                    None
+                },
+                auth: match self.auth {
+                    McpAuthDraft::None => McpAuth::None,
+                    McpAuthDraft::Oauth => McpAuth::Oauth,
+                },
+            }),
+            ModuleType::Folder => ModuleKind::Folder(FolderModule {
+                name,
+                path: trim_blank(&self.path).to_owned(),
+                ai: self.file_ai(&label, problems),
+            }),
+        };
+        Module {
+            scope: match self.scope {
+                ModuleScopeDraft::Inherit => None,
+                ModuleScopeDraft::Team => Some(Scope::Team),
+                ModuleScopeDraft::Personal => Some(Scope::Personal),
+            },
+            kind,
+        }
+    }
+}
+
+impl ConnectionDraft {
+    pub fn aliases(&self) -> Vec<&str> {
+        self.alias_list
+            .iter()
+            .map(|a| trim_blank(a))
+            .filter(|a| !a.is_empty())
+            .collect()
+    }
+
+    pub fn from_connection(c: &Connection) -> Self {
+        Self {
+            id: new_id(),
+            uid: c.id.clone(),
+            original_name: Some(c.name().to_owned()),
+            alias_list: c.names.clone(),
+            group: c.group.clone(),
+            teams: c.teams.clone(),
+            scope: match c.scope {
+                Scope::Team => ScopeDraft::Team,
+                Scope::Personal => ScopeDraft::Personal,
+            },
+            host: c.host.clone(),
+            port: port_text(c.port),
+            via: c.via.clone().unwrap_or_default(),
+            user: c.user.clone().unwrap_or_default(),
+            key: c.key.clone().unwrap_or_default(),
+            auth: if c.auth == Some(LoginAuth::Password) {
+                Auth::Password
+            } else {
+                Auth::Key
+            },
+            host_key: c.host_keys.join(", "),
+            jump_host: c.jump_host,
+            forward_agent: match c.forward_agent {
+                None => Agent::Unset,
+                Some(true) => Agent::Yes,
+                Some(false) => Agent::No,
+            },
+            control_master: c.control_master.clone().unwrap_or_default(),
+            control_path: c.control_path.clone().unwrap_or_default(),
+            control_persist: c.control_persist.clone().unwrap_or_default(),
+            modules: c.modules.iter().map(ModuleDraft::from_module).collect(),
+        }
+    }
+
+    /// The connection and the problems of the text fields (ports, empty modules) – the model's own checks come on
+    /// top ([`ConnectionDraft::problems`]).
+    pub fn to_connection(&self) -> (Connection, Vec<String>) {
+        let mut problems = Vec::new();
+        let password = self.auth == Auth::Password;
+        let modules = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| m.to_module(i, &mut problems))
+            .collect();
+        let connection = Connection {
+            id: trim_blank(&self.uid).to_owned(),
+            names: self.aliases().into_iter().map(str::to_owned).collect(),
+            group: text(&self.group).unwrap_or_else(|| "Ungrouped".into()),
+            teams: {
+                let mut seen = BTreeSet::new();
+                self.teams
+                    .iter()
+                    .map(|t| trim_blank(t).to_owned())
+                    .filter(|t| !t.is_empty() && seen.insert(t.clone()))
+                    .collect()
+            },
+            scope: match self.scope {
+                ScopeDraft::Team => Scope::Team,
+                ScopeDraft::Personal => Scope::Personal,
+            },
+            host: trim_blank(&self.host).to_owned(),
+            port: port(&self.port, "Port", &mut problems),
+            via: text(&self.via),
+            user: text(&self.user),
+            key: if password { None } else { text(&self.key) },
+            auth: password.then_some(LoginAuth::Password),
+            host_keys: key_list(&self.host_key),
+            jump_host: self.jump_host,
+            forward_agent: match self.forward_agent {
+                Agent::Unset => None,
+                Agent::Yes => Some(true),
+                Agent::No => Some(false),
+            },
+            control_master: text(&self.control_master),
+            control_path: text(&self.control_path),
+            control_persist: text(&self.control_persist),
+            modules,
+        };
+        (connection, problems)
+    }
+
+    /// The runtime view for the login test (`None` without SSH host).
+    pub fn to_entry(&self) -> Option<ServerEntry> {
+        self.to_connection().0.server()
+    }
+
+    /// Problems that prevent saving (empty = fine).
+    pub fn problems(&self, all: &[ConnectionDraft]) -> Vec<String> {
+        let (connection, mut list) = self.to_connection();
+        let aliases = self.aliases();
+        if aliases.is_empty() {
+            list.push("Name is required".to_owned());
+        }
+        if connection.host.is_empty()
+            && connection
+                .modules
+                .iter()
+                .any(|m| !matches!(m.kind, ModuleKind::Mcp(_) | ModuleKind::Folder(_)))
+        {
+            list.push("Host is required".to_owned());
+        }
+        if connection.host.is_empty() && connection.modules.is_empty() {
+            list.push("Add a host, an MCP server or a local folder".to_owned());
+        }
+        if !aliases.is_empty()
+            && let Some(problem) = connection.problem()
+        {
+            list.push(problem);
+        }
+        let others: HashSet<&str> = all
+            .iter()
+            .filter(|d| d.id != self.id)
+            .flat_map(ConnectionDraft::aliases)
+            .collect();
+        if let Some(duplicate) = aliases.iter().find(|a| others.contains(*a)) {
+            list.push(format!("Name “{duplicate}” is used twice"));
+        }
+        let ports: Vec<i64> = connection
+            .modules
+            .iter()
+            .filter_map(|m| match &m.kind {
+                ModuleKind::Database(d) => d.local_port,
+                ModuleKind::Forward(f) => f.local_port,
+                ModuleKind::Mcp(x) => x.local_port,
+                _ => None,
+            })
+            .collect();
+        if ports.iter().collect::<HashSet<_>>().len() != ports.len() {
+            list.push("Two modules use the same local port".to_owned());
+        }
+        if let Some(via) = &connection.via {
+            match all.iter().find(|d| d.aliases().contains(&via.as_str())) {
+                None => list.push(format!("Jump host “{via}” does not exist")),
+                Some(j) if !j.jump_host => list.push(format!("“{via}” is not marked as a jump host")),
+                Some(j) if j.id == self.id => list.push("A connection cannot be its own jump host".to_owned()),
+                _ => {}
+            }
+        }
+        if trim_blank(&self.user).contains(' ') {
+            list.push("User must not contain spaces".to_owned());
+        }
+        for team in &connection.teams {
+            if !is_valid_alias(team) {
+                list.push(format!(
+                    "Team “{team}” may only contain letters, digits, “.”, “_” and “-”"
+                ));
+            }
+        }
+        if let Some(e) = connection.mount_endpoint() {
+            if let Some(via) = &e.via
+                && !all.iter().any(|d| d.jump_host && d.aliases().contains(&via.as_str()))
+            {
+                list.push(format!("Jump host “{via}” of the mount does not exist"));
+            }
+            if trim_blank(&e.user.clone().unwrap_or_default()).contains(' ') {
+                list.push("Mount user must not contain spaces".to_owned());
+            }
+        }
+        let endpoint_keys = connection
+            .mount_endpoint()
+            .map(|e| e.host_keys.clone())
+            .unwrap_or_default();
+        for key in connection.host_keys.iter().chain(&endpoint_keys) {
+            if molecp_ssh::host_keys::fingerprint(key).is_none() {
+                let short: String = key.chars().take(30).collect();
+                list.push(format!("Host key “{short}” is neither SHA256:… nor a public key line"));
+            }
+        }
+        if !self.jump_host {
+            let name = aliases.first().copied().unwrap_or_default();
+            let users: Vec<String> = all
+                .iter()
+                .filter(|d| d.id != self.id && !name.is_empty() && aliases.contains(&trim_blank(&d.via)))
+                .map(|d| d.aliases().first().map_or_else(String::new, |a| (*a).to_owned()))
+                .collect();
+            if !users.is_empty() {
+                list.push(format!(
+                    "Used as jump host by {} – keep “Offer as jump host” on",
+                    users.join(", ")
+                ));
+            }
+        }
+        list.dedup();
+        list
+    }
+
+    /// Fingerprints of the pinned keys – for "pinned" / "Pin (differs!)" after a test.
+    pub fn pinned(&self) -> Vec<String> {
+        key_list(&self.host_key)
+            .iter()
+            .filter_map(|k| molecp_ssh::host_keys::fingerprint(k))
+            .collect()
+    }
+
+    /// Fingerprints pinned for the mount's own host (empty without one).
+    pub fn mount_pinned(&self) -> Vec<String> {
+        self.modules
+            .iter()
+            .filter(|m| m.kind == ModuleType::Mount && m.endpoint)
+            .flat_map(|m| key_list(&m.endpoint_host_key))
+            .filter_map(|k| molecp_ssh::host_keys::fingerprint(&k))
+            .collect()
+    }
+}
+
+/// Problems per draft id (only drafts with problems).
+pub fn validate(drafts: &[ConnectionDraft]) -> BTreeMap<String, Vec<String>> {
+    drafts
+        .iter()
+        .map(|d| (d.id.clone(), d.problems(drafts)))
+        .filter(|(_, p)| !p.is_empty())
+        .collect()
+}
+
+/// The drafts as a store file (no checks) – for review and merge.
+pub fn to_file(drafts: &[ConnectionDraft]) -> ConnectionsFile {
+    ConnectionsFile {
+        scope: FileScope::Complete,
+        team: None,
+        connections: drafts.iter().map(|d| d.to_connection().0).collect(),
+    }
+}
+
+/// Validates the drafts, assigns ids to new connections, renders the store file and loads the text again (the same
+/// checks as for a file from chat) – only text that loads again is ever written.
+pub fn render_checked(drafts: &[ConnectionDraft], new_id: impl FnMut() -> String) -> Result<String, String> {
+    if let Some((draft, problems)) = drafts
+        .iter()
+        .map(|d| (d, d.problems(drafts)))
+        .find(|(_, p)| !p.is_empty())
+    {
+        let title = draft.aliases().first().map_or("(unnamed)", |a| a).to_owned();
+        return Err(format!("{title}: {} – fix it first.", problems.join("; ")));
+    }
+    let mut file = to_file(drafts);
+    file.fill_ids(new_id);
+    let text = connections::render(&file);
+    connections::load(&text).map_err(|e| format!("The connections could not be written: {e}"))?;
+    Ok(text)
+}
+
+/// Renamed connections (old name → new name) – selections, favorites and database logins follow them.
+pub fn renames(drafts: &[ConnectionDraft], saved_names: &[String]) -> BTreeMap<String, String> {
+    drafts
+        .iter()
+        .filter_map(|d| {
+            let old = d.original_name.as_ref().filter(|o| saved_names.contains(o))?;
+            let new = d.aliases().first().map(|a| (*a).to_owned())?;
+            (old != &new).then(|| (old.clone(), new))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "format: molecp-connections\nversion: 1\nconnections:\n\
+        - id: J\n  name: J J2\n  group: Jump hosts\n  host: j.example\n  port: 2222\n  agent: yes\n  jump-host: yes\n\
+        \x20 control:\n    master: auto\n    path: /tmp/jp-%h:%p\n    persist: 1h\n  modules:\n    - type: terminal\n\
+        - id: S\n  name: s1 s1b\n  group: team\n  teams:\n    - sales\n  host: s.example\n  port: 2222\n\
+        \x20 via: J2\n  hostkey: SHA256:abc\n  modules:\n    - type: terminal\n    - type: database\n      name: mysql\n\
+        \x20     engine: mysql\n      local-port: 33238\n      target: /var/run/mysqld/mysqld.sock\n      ai: named\n\
+        \x20   - type: forward\n      name: web\n      scope: personal\n      local-port: 8080\n      target: 127.0.0.1:80\n\
+        \x20     open: http://127.0.0.1:8080/\n    - type: files\n      path: /data\n    - type: mount\n      path: /data\n\
+        \x20     mount: data\n\
+        - id: M\n  name: mcp1\n  group: team\n  modules:\n    - type: mcp\n      name: common\n      url: https://mcp.example/mcp\n\
+        \x20     auth: oauth\n";
+
+    fn drafts() -> Vec<ConnectionDraft> {
+        connections::load(FILE)
+            .unwrap()
+            .connections
+            .iter()
+            .map(ConnectionDraft::from_connection)
+            .collect()
+    }
+
+    #[test]
+    fn round_trip_through_drafts() {
+        let file = connections::load(FILE).unwrap();
+        let d = drafts();
+        assert_eq!(validate(&d), BTreeMap::new());
+        let text = render_checked(&d, || "X".into()).unwrap();
+        assert_eq!(connections::load(&text).unwrap(), file);
+    }
+
+    #[test]
+    fn problems() {
+        let mut d = drafts();
+        d[1].via = "nope".into();
+        d[1].modules[1].local_port = "70000".into();
+        d[0].alias_list = vec!["-bad".into()];
+        let p = validate(&d);
+        let s1 = &p[&d[1].id];
+        assert!(s1.iter().any(|x| x.contains("nope")), "{s1:?}");
+        assert!(s1.iter().any(|x| x.contains("1–65535")), "{s1:?}");
+        assert!(p[&d[0].id].iter().any(|x| x.contains("may only contain")));
+        let mut d = drafts();
+        d[0].jump_host = false;
+        assert!(validate(&d)[&d[0].id].iter().any(|x| x.contains("Used as jump host")));
+        let mut d = drafts();
+        d[1].modules[2].open = "file:///etc/passwd".into();
+        assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("http")));
+    }
+
+    #[test]
+    fn renames_follow_names() {
+        let mut d = drafts();
+        d[1].alias_list[0] = "s2".into();
+        let r = renames(&d, &["J".into(), "s1".into()]);
+        assert_eq!(r.get("s1").map(String::as_str), Some("s2"));
+    }
+
+    #[test]
+    fn new_connections_get_ids() {
+        let mut d = drafts();
+        let mut extra = ConnectionDraft {
+            id: "n".into(),
+            alias_list: vec!["new1".into()],
+            host: "h".into(),
+            ..ConnectionDraft::default()
+        };
+        extra.modules.push(ModuleDraft {
+            kind: ModuleType::Terminal,
+            ..ModuleDraft::default()
+        });
+        d.push(extra);
+        let text = render_checked(&d, || "NEWID".into()).unwrap();
+        assert!(text.contains("id: NEWID"));
+    }
+}

@@ -1,0 +1,232 @@
+<script setup lang="ts">
+// Query pane: named tabs (saved per server; double-click renames, context menu rename / duplicate / close), SQL
+// editor, database, limit, result grid. ⌘↩ / F9 runs the selection or the statement under the cursor – the engine
+// puts SET @variables in and checks SELECT-only before anything reaches the server.
+import { computed, nextTick, ref } from "vue";
+import { copyText } from "../../lib/api-data";
+import { useBrowser } from "./browserKey";
+import { seconds } from "./dataFormat";
+import { openMenu } from "./menu";
+import { vDtip } from "./tooltip";
+import { useDataShared } from "../../stores/dataShared";
+import DIcon from "./DIcon.vue";
+import McpLoginAction from "./McpLoginAction.vue";
+import DSplitter from "./DSplitter.vue";
+import FunctionHintBar from "./FunctionHintBar.vue";
+import ResultGrid from "./ResultGrid.vue";
+import SqlEditor from "./SqlEditor.vue";
+import SqlText from "./SqlText.vue";
+
+const browser = useBrowser();
+const shared = useDataShared();
+const editorHeight = ref(180);
+const renaming = ref<string | null>(null);
+const renameText = ref("");
+const renameInput = ref<HTMLInputElement[] | HTMLInputElement | null>(null);
+
+const query = computed(() => browser.currentQuery);
+const outcome = computed(() => browser.currentOutcome);
+const hidden = computed(() => browser.hidden(browser.queryHiddenKey));
+const complete = browser.completer(
+  () => browser.currentQuery?.database ?? null,
+  () => null,
+);
+
+function startRename(id: string, name: string) {
+  renaming.value = id;
+  renameText.value = name;
+  void nextTick(() => {
+    const el = Array.isArray(renameInput.value) ? renameInput.value[0] : renameInput.value;
+    el?.focus();
+    el?.select();
+  });
+}
+function finishRename(save: boolean) {
+  const id = renaming.value;
+  renaming.value = null;
+  if (save && id && renameText.value.trim()) void browser.renameQuery(id, renameText.value);
+}
+function tabMenu(event: MouseEvent, id: string, name: string) {
+  event.preventDefault();
+  openMenu(event.clientX, event.clientY, [
+    { label: "Rename…", action: () => startRename(id, name) },
+    { label: "Duplicate", action: () => void browser.duplicateQuery(id) },
+    { separator: true },
+    { label: "Close", action: browser.queries.length > 1 ? () => void browser.closeQuery(id) : undefined },
+  ]);
+}
+function setDatabase(value: string) {
+  if (query.value) void browser.setQueryDatabase(query.value.id, value || null);
+}
+</script>
+
+<template>
+  <div class="d-col d-grow">
+    <div class="d-bar d-qtabs" style="padding: 0 4px 0 6px">
+      <div class="d-row d-grow" style="overflow-x: auto; gap: 2px; scrollbar-width: none">
+        <div
+          v-for="tab in browser.queries"
+          :key="tab.id"
+          v-dtip="tab.sql ? tab.sql.slice(0, 300) : tab.name"
+          class="d-qtab"
+          :class="{ 'd-qtab-on': query?.id === tab.id }"
+          @click="browser.selectQuery(tab.id)"
+          @dblclick="startRename(tab.id, tab.name)"
+          @contextmenu="tabMenu($event, tab.id, tab.name)"
+        >
+          <DIcon name="lines" :size="11" class="d-muted" />
+          <input
+            v-if="renaming === tab.id"
+            ref="renameInput"
+            v-model="renameText"
+            class="d-input"
+            style="height: 18px; width: 140px"
+            maxlength="60"
+            @keydown.enter.prevent="finishRename(true)"
+            @keydown.esc.prevent.stop="finishRename(false)"
+            @blur="finishRename(true)"
+            @click.stop
+          />
+          <span v-else class="d-ellipsis" style="max-width: 180px">{{ tab.name }}</span>
+          <span v-if="browser.outcomes[tab.id]?.loading" class="d-spinner" style="width: 9px; height: 9px" />
+          <button v-if="browser.queries.length > 1" v-dtip="'Close the tab (deletes the query)'" class="d-icon-btn d-qclose" @click.stop="browser.closeQuery(tab.id)">
+            <DIcon name="x" :size="9" />
+          </button>
+        </div>
+      </div>
+      <button v-dtip="'New query tab'" class="d-icon-btn" @click="browser.newQuery()"><DIcon name="plus" /></button>
+    </div>
+    <div class="d-bar">
+      <button
+        v-dtip="'Run the selection, or the statement under the cursor (⌘↩ or F9) – SELECT only'"
+        class="d-btn"
+        :disabled="outcome?.loading || !query"
+        @click="browser.runQuery()"
+      >
+        <span v-if="outcome?.loading" class="d-spinner" />
+        <DIcon v-else name="play" :size="10" fill />
+        Run
+      </button>
+      <select
+        v-if="query"
+        v-dtip="'Unqualified table names resolve in this database'"
+        class="d-select"
+        style="max-width: 260px"
+        :value="query.database ?? ''"
+        @change="setDatabase(($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">Login's default database</option>
+        <option v-for="db in browser.databases" :key="db" :value="db">{{ db }}</option>
+        <option v-if="query.database && !browser.databases.includes(query.database)" :value="query.database">{{ query.database }}</option>
+      </select>
+      <span class="d-spacer" />
+      <span class="d-muted d-caption">Limit</span>
+      <input
+        v-model="browser.limitText"
+        v-dtip="`At most this many rows are shown (1–${shared.settings.maxLimit.toLocaleString('en-US')})`"
+        class="d-input d-num"
+        style="width: 62px; text-align: right"
+        @keydown.enter="browser.storeLimit()"
+        @blur="browser.storeLimit()"
+      />
+    </div>
+    <div class="d-col" :style="{ height: `${editorHeight}px`, flex: 'none' }">
+      <SqlEditor
+        v-if="query"
+        class="d-grow"
+        :model-value="query.sql"
+        :doc-id="`${browser.serverId}|${query.id}`"
+        :engine="browser.engine ?? 'mysql'"
+        :complete="complete"
+        placeholder="SELECT … FROM … – ⌘↩ runs the statement under the cursor"
+        @update:model-value="browser.updateSql(query.id, $event)"
+        @selection="browser.editorSelection = $event"
+        @run="browser.runQuery()"
+        @hint="browser.functionHint = $event"
+      />
+      <FunctionHintBar v-if="browser.functionHint" :hint="browser.functionHint" />
+    </div>
+    <DSplitter v-model:size="editorHeight" axis="y" :min="70" :max="900" />
+    <div class="d-grow" style="position: relative; display: flex; min-height: 120px">
+      <ResultGrid
+        v-if="outcome?.result"
+        class="d-grow"
+        :result="outcome.result"
+        :version="outcome.version"
+        :order="outcome.sortColumn ? [{ column: outcome.sortColumn, descending: outcome.descending }] : []"
+        :hidden="hidden"
+        @sort="(column) => browser.sortQueryResult(column)"
+        @hide="browser.setHidden(browser.queryHiddenKey, $event)"
+        @export="browser.exportQuery($event)"
+        @show-value="browser.showValue({ ...$event, context: query?.name ?? 'Query' })"
+      />
+      <div class="d-overlay-msg">
+        <div v-if="outcome?.error" class="d-error-card">
+          <DIcon name="warning" :size="22" />
+          <span>{{ outcome.error.message }}</span>
+          <button v-if="outcome.error.kind === 'tunnel' && outcome.error.tunnel === 'disconnected'" class="d-link" @click="browser.connect()">Connect</button>
+          <McpLoginAction :error="outcome.error" />
+        </div>
+        <span v-else-if="outcome?.loading && !outcome.result" class="d-spinner d-big" />
+        <span v-else-if="outcome?.result && !outcome.result.rows.length" class="d-muted">No rows</span>
+        <div v-else-if="!outcome?.result" class="d-center" style="max-width: 560px">
+          <span class="d-muted">Write a SELECT query and press ⌘↩.</span>
+          <span class="d-faint d-caption">
+            Several queries in one tab: separate them with ; – ⌘↩ runs the one under the cursor (or the selection). SET @name = value; above a query: the value
+            is put into the query (MySQL).
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="d-bar d-foot d-caption">
+      <template v-if="outcome?.result">
+        <span class="d-num">{{ outcome.result.rows.length === 1 ? "1 row" : `${outcome.result.rows.length.toLocaleString("en-US")} rows` }}</span>
+        <span v-if="outcome.more" class="d-warn-text">– more rows exist (limit {{ browser.limit }})</span>
+      </template>
+      <span v-if="outcome?.elapsedMs != null" class="d-muted d-num">{{ seconds(outcome.elapsedMs) }}</span>
+      <span v-if="outcome?.variables.length" v-dtip="'Substituted into the query before sending:\n' + outcome.variables.join('\n')" class="d-muted">
+        {{ outcome.variables.length === 1 ? "1 variable" : `${outcome.variables.length} variables` }}
+      </span>
+      <span v-if="hidden.length" class="d-row" style="gap: 4px">
+        <span v-dtip="[...hidden].sort().join(', ')" class="d-muted">{{ hidden.length === 1 ? "1 hidden column" : `${hidden.length} hidden columns` }}</span>
+        <button class="d-link" @click="browser.setHidden(browser.queryHiddenKey, [])">Show All</button>
+      </span>
+      <button v-dtip="'Export the rows as CSV, JSON, SQL INSERT or Markdown – to a file or the clipboard'" class="d-link d-row" style="gap: 3px" :disabled="!outcome?.result?.rows.length" @click="browser.exportQuery()">
+        <DIcon name="export" :size="11" /> Export…
+      </button>
+      <span class="d-spacer" />
+      <template v-if="outcome?.sql">
+        <SqlText class="d-ellipsis" style="user-select: text; max-width: 60%" :sql="outcome.sql" :engine="browser.engine ?? 'mysql'" />
+        <button v-dtip="'Copy the SQL'" class="d-icon-btn" @click="copyText(outcome.sql)"><DIcon name="copy" :size="12" /></button>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style>
+.d-qtabs {
+  min-height: 30px;
+}
+.d-qtab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 5px;
+  cursor: default;
+  white-space: nowrap;
+  flex: none;
+  height: 22px;
+}
+.d-qtab:hover {
+  background: var(--d-hover);
+}
+.d-qtab.d-qtab-on {
+  background: var(--d-accent-soft);
+}
+.d-qclose {
+  height: 16px;
+  min-width: 16px;
+  padding: 0;
+}
+</style>

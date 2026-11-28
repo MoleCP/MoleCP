@@ -1,0 +1,462 @@
+//! The OS secret store holding the app's ONE secrets item (JSON `{account: value}`, ADR 0007): macOS Keychain generic
+//! password (service "MoleCP", account "secrets"), Linux Freedesktop Secret Service (ADR 0028). Policy (read once,
+//! never write while unread, lock) lives in `molecp-auth`; this module only reads, writes and deletes the item.
+//!
+//! No Secret Service on Linux → [`StoreError::Unavailable`]: the auth layer keeps secrets in memory only – there is
+//! deliberately no file fallback.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+/// Which item: service + account (+ label when it is created). Tests use a throwaway service name – never the
+/// real item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreId {
+    pub service: String,
+    pub account: String,
+    /// Label of a new macOS Keychain item (Linux items are labelled with `service`).
+    pub label: String,
+}
+
+/// Bytes of the item (all saved secrets): never printed, zeroed on drop (best effort).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretBytes(Vec<u8>);
+
+impl SecretBytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    /// No secret store on this system (Linux without a Secret Service / D-Bus session, Windows for now).
+    Unavailable(String),
+    /// The OS prompt was denied or cancelled (macOS keychain access, Secret Service unlock prompt).
+    Denied,
+    Other(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(why) => write!(f, "no secret store available ({why})"),
+            Self::Denied => f.write_str("access to the secret store was denied or cancelled"),
+            Self::Other(why) => write!(f, "secret store error: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+/// Result of a read.
+#[derive(Debug)]
+pub struct StoreRead {
+    /// None = no item saved
+    pub data: Option<SecretBytes>,
+    /// How long the read took – a long read means the OS showed its password/unlock prompt (the lock uses
+    /// this to avoid a second Touch ID prompt right after the keychain prompt).
+    pub took: Duration,
+}
+
+pub trait SecretStore: Send + Sync + fmt::Debug {
+    /// Reads the item; may show the OS prompt (keychain access, collection unlock).
+    fn read(&self) -> Result<StoreRead, StoreError>;
+    /// Creates or replaces the item.
+    fn write(&self, data: &[u8]) -> Result<(), StoreError>;
+    /// Removes every item of the service.
+    fn delete_all(&self) -> Result<(), StoreError>;
+    /// Whether an item exists – attributes only, never a prompt.
+    fn exists(&self) -> bool;
+}
+
+/// The system's secret store for `id`.
+pub fn system_store(id: StoreId) -> Box<dyn SecretStore> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(keychain::Keychain { id })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(secret_service::SecretServiceStore { id })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Box::new(UnsupportedStore { id })
+    }
+}
+
+/// Stub for systems without an implementation yet (Windows): every access is `Unavailable`.
+#[derive(Debug)]
+pub struct UnsupportedStore {
+    pub id: StoreId,
+}
+
+impl SecretStore for UnsupportedStore {
+    fn read(&self) -> Result<StoreRead, StoreError> {
+        Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
+    }
+    fn write(&self, _data: &[u8]) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
+    }
+    fn delete_all(&self) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
+    }
+    fn exists(&self) -> bool {
+        false
+    }
+}
+
+/// In-memory store for tests (engine and auth): scripted failures, read/write counters.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    state: std::sync::Mutex<MemoryState>,
+}
+
+#[derive(Debug, Default)]
+struct MemoryState {
+    data: Option<Vec<u8>>,
+    fail_reads: Option<StoreError>,
+    read_delay: Duration,
+    reads: usize,
+    writes: usize,
+}
+
+impl MemoryStore {
+    pub fn with_data(data: &str) -> Self {
+        let store = Self::default();
+        store.lock().data = Some(data.as_bytes().to_vec());
+        store
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Following reads fail with `error` (None: succeed again).
+    pub fn fail_reads(&self, error: Option<StoreError>) {
+        self.lock().fail_reads = error;
+    }
+
+    /// Reads take this long (simulates the OS prompt).
+    pub fn set_read_delay(&self, delay: Duration) {
+        self.lock().read_delay = delay;
+    }
+
+    pub fn data(&self) -> Option<String> {
+        self.lock()
+            .data
+            .as_ref()
+            .map(|d| String::from_utf8_lossy(d).into_owned())
+    }
+
+    pub fn reads(&self) -> usize {
+        self.lock().reads
+    }
+
+    pub fn writes(&self) -> usize {
+        self.lock().writes
+    }
+}
+
+impl SecretStore for MemoryStore {
+    fn read(&self) -> Result<StoreRead, StoreError> {
+        let start = Instant::now();
+        let (result, delay) = {
+            let mut state = self.lock();
+            state.reads += 1;
+            let result = match &state.fail_reads {
+                Some(error) => Err(error.clone()),
+                None => Ok(state.data.clone()),
+            };
+            (result, state.read_delay)
+        };
+        std::thread::sleep(delay);
+        Ok(StoreRead {
+            data: result?.map(SecretBytes::new),
+            took: start.elapsed(),
+        })
+    }
+
+    fn write(&self, data: &[u8]) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        state.writes += 1;
+        state.data = Some(data.to_vec());
+        Ok(())
+    }
+
+    fn delete_all(&self) -> Result<(), StoreError> {
+        let mut state = self.lock();
+        state.writes += 1;
+        state.data = None;
+        Ok(())
+    }
+
+    fn exists(&self) -> bool {
+        self.lock().data.is_some()
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod keychain {
+    use super::{SecretBytes, SecretStore, StoreError, StoreId, StoreRead};
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password_options};
+    use std::time::Instant;
+
+    const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+    const ERR_SEC_USER_CANCELED: i32 = -128;
+    const ERR_SEC_AUTH_FAILED: i32 = -25293;
+    const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
+
+    /// Generic password item in the login keychain (not the data protection keychain).
+    #[derive(Debug)]
+    pub struct Keychain {
+        pub id: StoreId,
+    }
+
+    fn map(error: security_framework::base::Error) -> StoreError {
+        match error.code() {
+            ERR_SEC_USER_CANCELED | ERR_SEC_AUTH_FAILED | ERR_SEC_INTERACTION_NOT_ALLOWED => StoreError::Denied,
+            code => StoreError::Other(format!("OSStatus {code}")),
+        }
+    }
+
+    impl SecretStore for Keychain {
+        fn read(&self) -> Result<StoreRead, StoreError> {
+            let start = Instant::now();
+            let result = generic_password(PasswordOptions::new_generic_password(
+                &self.id.service,
+                &self.id.account,
+            ));
+            let took = start.elapsed();
+            match result {
+                Ok(bytes) => Ok(StoreRead {
+                    data: Some(SecretBytes::new(bytes)),
+                    took,
+                }),
+                Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(StoreRead { data: None, took }),
+                Err(e) => Err(map(e)),
+            }
+        }
+
+        fn write(&self, data: &[u8]) -> Result<(), StoreError> {
+            // add with label, or update only the data of the existing item (keeps its label and ACL)
+            let mut options = PasswordOptions::new_generic_password(&self.id.service, &self.id.account);
+            options.set_label(&self.id.label);
+            set_generic_password_options(data, options).map_err(map)
+        }
+
+        fn delete_all(&self) -> Result<(), StoreError> {
+            match ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(&self.id.service)
+                .delete()
+            {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
+                Err(e) => Err(map(e)),
+            }
+        }
+
+        fn exists(&self) -> bool {
+            ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(&self.id.service)
+                .load_attributes(true)
+                .limit(Limit::Max(1))
+                .search()
+                .is_ok_and(|items| !items.is_empty())
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod secret_service {
+    use super::{SecretBytes, SecretStore, StoreError, StoreId, StoreRead};
+    use ::secret_service::blocking::{Collection, SecretService};
+    use ::secret_service::{EncryptionType, Error};
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    /// Attribute naming the app's items (`application=molecp`); `service` of the [`StoreId`] is used as
+    /// its value, so tests with a throwaway service never match the real item.
+    const APPLICATION: &str = "application";
+    const ACCOUNT: &str = "account";
+
+    /// One item in the default collection with attributes `application=<id.service>`, `account=<id.account>`.
+    /// Remember: on Linux every process of the session can read it (no per-app ACL) – the timeout lock matters.
+    #[derive(Debug)]
+    pub struct SecretServiceStore {
+        pub id: StoreId,
+    }
+
+    fn map(error: Error) -> StoreError {
+        match error {
+            Error::Prompt => StoreError::Denied,
+            Error::Unavailable => StoreError::Unavailable("no Secret Service on the D-Bus session".to_owned()),
+            Error::Zbus(e) => StoreError::Unavailable(e.to_string()),
+            other => StoreError::Other(other.to_string()),
+        }
+    }
+
+    impl SecretServiceStore {
+        fn application(&self) -> String {
+            // "MoleCP" → "molecp"
+            self.id.service.to_lowercase().replace(' ', "-")
+        }
+
+        fn connect() -> Result<SecretService<'static>, StoreError> {
+            SecretService::connect(EncryptionType::Dh).map_err(map)
+        }
+
+        fn collection<'a>(service: &'a SecretService<'a>) -> Result<Collection<'a>, StoreError> {
+            let collection = match service.get_default_collection() {
+                Ok(c) => c,
+                Err(Error::NoResult) => service
+                    .get_any_collection()
+                    .or_else(|_| service.create_collection("Login", "default"))
+                    .map_err(map)?,
+                Err(e) => return Err(map(e)),
+            };
+            if collection.is_locked().map_err(map)? {
+                collection.unlock().map_err(map)?; // the keyring's unlock prompt
+                if collection.is_locked().map_err(map)? {
+                    return Err(StoreError::Denied);
+                }
+            }
+            Ok(collection)
+        }
+    }
+
+    impl SecretStore for SecretServiceStore {
+        fn read(&self) -> Result<StoreRead, StoreError> {
+            let start = Instant::now();
+            let service = Self::connect()?;
+            let application = self.application();
+            let attributes = HashMap::from([(APPLICATION, application.as_str()), (ACCOUNT, self.id.account.as_str())]);
+            let found = service.search_items(attributes).map_err(map)?;
+            let item = match (found.unlocked.into_iter().next(), found.locked.into_iter().next()) {
+                (Some(item), _) => item,
+                (None, Some(item)) => {
+                    item.unlock().map_err(map)?; // unlock prompt of the collection
+                    if item.is_locked().map_err(map)? {
+                        return Err(StoreError::Denied);
+                    }
+                    item
+                }
+                (None, None) => {
+                    return Ok(StoreRead {
+                        data: None,
+                        took: start.elapsed(),
+                    });
+                }
+            };
+            let secret = item.get_secret().map_err(map)?;
+            Ok(StoreRead {
+                data: Some(SecretBytes::new(secret)),
+                took: start.elapsed(),
+            })
+        }
+
+        fn write(&self, data: &[u8]) -> Result<(), StoreError> {
+            let service = Self::connect()?;
+            let collection = Self::collection(&service)?;
+            let application = self.application();
+            let attributes = HashMap::from([(APPLICATION, application.as_str()), (ACCOUNT, self.id.account.as_str())]);
+            collection
+                // label = the service name ("MoleCP"): what keyring browsers (Seahorse, KWallet) show
+                .create_item(&self.id.service, attributes, data, true, "application/json")
+                .map(|_| ())
+                .map_err(map)
+        }
+
+        fn delete_all(&self) -> Result<(), StoreError> {
+            let service = Self::connect()?;
+            let application = self.application();
+            let found = service
+                .search_items(HashMap::from([(APPLICATION, application.as_str())]))
+                .map_err(map)?;
+            for item in &found.locked {
+                item.unlock().map_err(map)?;
+            }
+            for item in found.unlocked.iter().chain(found.locked.iter()) {
+                item.delete().map_err(map)?;
+            }
+            Ok(())
+        }
+
+        fn exists(&self) -> bool {
+            let Ok(service) = Self::connect() else {
+                return false;
+            };
+            let application = self.application();
+            service
+                .search_items(HashMap::from([(APPLICATION, application.as_str())]))
+                .is_ok_and(|found| !found.unlocked.is_empty() || !found.locked.is_empty())
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn throwaway() -> StoreId {
+        StoreId {
+            service: format!("molecp-test-{}", std::process::id()),
+            account: "secrets".to_owned(),
+            label: "molecp-cli test item".to_owned(),
+        }
+    }
+
+    #[test]
+    fn memory_store() {
+        let store = MemoryStore::with_data("{}");
+        assert!(store.exists());
+        assert_eq!(store.read().unwrap().data.unwrap().expose(), b"{}");
+        store.fail_reads(Some(StoreError::Denied));
+        assert_eq!(store.read().unwrap_err(), StoreError::Denied);
+        store.delete_all().unwrap();
+        assert!(!store.exists());
+        assert_eq!(format!("{:?}", SecretBytes::new(b"x".to_vec())), "***");
+    }
+
+    /// Real OS store with a throwaway service name (macOS: login keychain, may prompt; Linux: needs a running
+    /// Secret Service, see `rust/docker/secret-service-test.sh`). Never touches the real item.
+    #[test]
+    #[ignore = "needs the macOS login keychain or a Linux Secret Service (rust/docker/secret-service-test.sh)"]
+    fn system_store_round_trip() {
+        let id = throwaway();
+        assert_ne!(id.service, "MoleCP");
+        let store = system_store(id);
+        let _ = store.delete_all();
+        assert!(!store.exists());
+        assert!(store.read().unwrap().data.is_none());
+        store.write(br#"{"a":"1"}"#).unwrap();
+        assert!(store.exists());
+        assert_eq!(store.read().unwrap().data.unwrap().expose(), br#"{"a":"1"}"#);
+        store.write(br#"{"a":"2"}"#).unwrap();
+        assert_eq!(store.read().unwrap().data.unwrap().expose(), br#"{"a":"2"}"#);
+        store.delete_all().unwrap();
+        assert!(!store.exists());
+    }
+}

@@ -1,0 +1,6 @@
+# Product and protocol names that are fine in doc comments without backticks ("…" keeps clippy's defaults).
+doc-valid-idents = [
+    "..", "MySQL", "PostgreSQL", "MariaDB", "MoleCP", "YubiKey", "OpenSSH", "StatusNotifierItem",
+    "DBusMenu", "AppImage", "WebKitGTK", "LocalAuthentication", "IOKit", "SecretService", "ControlMaster",
+    "ProxyJump", "IdentityFile", "IdentityAgent", "macOS", "AppKit",
+]

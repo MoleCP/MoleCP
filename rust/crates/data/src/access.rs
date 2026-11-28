@@ -1,0 +1,142 @@
+//! What this crate needs from the rest of the app. The app implements the traits on top of the engine (tunnels,
+//! settings), the askpass/secret layer (`molecp-auth`) and the UI (approval dialog) – this crate never starts ssh,
+//! never reads the secret store itself and never shows a window.
+
+use std::sync::Arc;
+
+use molecp_engine::servers::Catalog;
+use molecp_engine::settings::Settings;
+pub use molecp_ssh::remote_cmd::{Listed, ListedKind};
+pub use molecp_ssh::secrets::{Secret, StoredSecret};
+
+/// Tunnel state of a server (with the detail texts the control socket reports).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelStatus {
+    Disconnected,
+    /// Progress text ("Connecting to jump host …", "Touch your security key").
+    Connecting(String),
+    Connected,
+    /// Error text of the failed attempt.
+    Failed(String),
+}
+
+impl TunnelStatus {
+    /// Value of `status` in the control socket's server list.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Disconnected => "disconnected",
+            Self::Connecting(_) => "connecting",
+            Self::Connected => "connected",
+            Self::Failed(_) => "failed",
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Connecting(text) | Self::Failed(text) => Some(text),
+            Self::Disconnected | Self::Connected => None,
+        }
+    }
+}
+
+/// Servers, settings and tunnels – implemented by the app on top of the engine.
+pub trait TunnelInfo: Send + Sync {
+    /// The loaded connections (with `load_error`).
+    fn servers(&self) -> Arc<Catalog>;
+    /// Snapshot of the current settings (database logins, paths, `ui` map, Connect selection, MCP switch).
+    fn settings(&self) -> Settings;
+    /// Changes the settings and saves them (the engine owns the settings file). Used for database logins and the
+    /// Data tab's stored state (`ui` map).
+    fn update_settings(&self, change: &mut dyn FnMut(&mut Settings));
+    fn tunnel_state(&self, id: &str) -> TunnelStatus;
+    /// Connected, connecting or queued (tunnel active).
+    fn is_active(&self, id: &str) -> bool;
+    /// Local port of forward `index` of the server (`None` = off or invalid).
+    fn forward_port(&self, id: &str, index: usize) -> Option<u16>;
+    /// Starts the tunnel through the normal path (queue, askpass, status) – only after the user's approval or click.
+    fn connect(&self, id: &str);
+    /// Why connections cannot be started right now (user name missing, connections.yaml broken, …).
+    fn connection_blocker(&self) -> Option<String>;
+}
+
+/// Saved secrets of database logins (account `database <id>`), implemented on top of `molecp-auth`.
+pub trait SecretAccess: Send + Sync {
+    /// `interactive`: a locked store may be unlocked (Touch ID / password prompt) – only for actions the user or an
+    /// AI assistant asked for; automatic catalog updates pass `false` and must never cause a prompt.
+    fn stored_secret(&self, account: &str, interactive: bool) -> StoredSecret;
+    /// Saves the value (and remembers it for this session as verified).
+    fn save(&self, account: &str, value: &Secret);
+    /// Removes the saved value and forgets it for this session.
+    fn delete(&self, account: &str);
+}
+
+/// Login, listing and reading of remote file sources (ADR 0037) – implemented by the app on top of the engine
+/// (shared session master; SFTP client or SCP). `key` is the source id. Every call blocks.
+pub trait RemoteFiles: Send + Sync {
+    /// Logs in (only after the user's approval or click) and returns the login folder.
+    fn open(&self, key: &str, server: &str, mount: bool, scp: bool) -> Result<String, String>;
+    fn is_open(&self, key: &str) -> bool;
+    fn close(&self, key: &str);
+    fn list(&self, key: &str, path: &str) -> Result<Vec<Listed>, String>;
+    fn stat(&self, key: &str, path: &str) -> Result<Listed, String>;
+    /// Streams the file to `sink` until EOF or `sink` returns `false`.
+    fn read(&self, key: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String>;
+}
+
+/// The user's answer to "store file summaries?" (ADR 0037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryAnswer {
+    /// "Yes" (always).
+    Always,
+    /// "Yes, ask once per session" – or "Allow" in a later session.
+    Session,
+    /// "Never".
+    Never,
+    /// "Not now" (later sessions in session mode) / dialog closed.
+    NotNow,
+}
+
+/// The approval dialog before an MCP client opens a tunnel (ADR 0015): no Return/Escape shortcuts, on all Spaces.
+pub trait Approver: Send + Sync {
+    /// `client`: "Claude Code", "Cursor", … (`None` = unknown MCP client); `note`: extra text for the dialog, e.g.
+    /// "srv-x is not selected in the Connect tab, so you may not have access to it." (ADR 0025). Blocks until the user decided.
+    fn ask_tunnel_approval(
+        &self,
+        server: &molecp_core::models::ServerEntry,
+        client: Option<&str>,
+        note: Option<&str>,
+    ) -> bool;
+
+    /// Before every call of a remote MCP tool the user classified as writing (ADR 0034). `server`: "connection ·
+    /// module", `arguments`: the call's arguments as JSON text. Blocks until decided; default: not allowed.
+    fn ask_remote_write(&self, server: &str, tool: &str, arguments: &str, client: Option<&str>) -> bool {
+        let _ = (server, tool, arguments, client);
+        false
+    }
+
+    /// An AI assistant called a tool of a remote MCP server that needs a login (OAuth, ADR 0034): ask like a tunnel
+    /// approval instead of failing with "not logged in" (user's wish 2026-11-26). Default: not allowed.
+    fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
+        let _ = (server, client);
+        false
+    }
+
+    /// An AI assistant asks for access to a file source (ADR 0037): like a tunnel approval. Default: not allowed.
+    fn ask_file_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        let _ = (source, client, note);
+        false
+    }
+
+    /// An AI assistant wants to store a file summary. `first`: nothing chosen yet – the one-time dialog with
+    /// "Yes" / "Yes, ask once per session" / "Never"; otherwise (session mode) "Allow for this session?".
+    fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
+        let _ = (source, first, client);
+        SummaryAnswer::NotNow
+    }
+
+    /// Opens the login page in the system browser (after `ask_remote_login`).
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        let _ = url;
+        Err("No browser available".into())
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "molecp-ssh"
+description = "Pure SSH logic of MoleCP: ssh -v output, login context, host keys, askpass prompts and PIN rules, SFTP v3 codec (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# ServerEntry (servers.yaml model) and the shared text helpers
+molecp-core = { path = "../core" }
+# SHA256 host key fingerprints (`ssh-keygen -lf` format)
+sha2 = "0.10"
+# base64 of key blobs, fingerprints, hashed known_hosts names and the askpass socket protocol
+base64 = "0.22"
+
+[lints]
+workspace = true

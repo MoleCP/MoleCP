@@ -1,0 +1,13 @@
+[package]
+name = "molecp-core"
+description = "Pure logic of MoleCP: servers.yaml, SSH config, ssh output parsing, host keys (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

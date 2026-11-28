@@ -1,0 +1,257 @@
+<script setup lang="ts">
+// Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
+// Search: Return switches the first result, Escape clears. Sizes to its content (panel_set_height).
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { api, type MainTab } from "../lib/api";
+import { groupServers, matchesSearch } from "../lib/format";
+import { appInfo, isMac } from "../lib/platform";
+import { useOverview } from "../stores/overview";
+import { useSettings } from "../stores/settings";
+import PanelGroup from "../components/panel/PanelGroup.vue";
+import PanelFavoriteRow from "../components/panel/PanelFavoriteRow.vue";
+import PanelServerRow from "../components/panel/PanelServerRow.vue";
+import TouchBanner from "../components/TouchBanner.vue";
+import Icon, { type IconName } from "../components/ui/Icon.vue";
+
+const o = useOverview();
+o.start();
+const st = useSettings();
+st.start();
+const search = ref("");
+const searchField = ref<HTMLInputElement | null>(null);
+const pinned = ref(new Set<string>());
+const hovered = ref<string | null>(null);
+const diagnostics = ref<string | null>(null);
+const content = ref<HTMLElement | null>(null);
+
+const d = computed(() => o.data);
+const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
+const summary = computed(() => {
+  const c = counts.value;
+  const parts = [`${c.activeTunnels} tunnel${c.activeTunnels === 1 ? "" : "s"}`];
+  if (c.mounted) parts.push(`${c.mounted} mounted`);
+  if (c.readyMasters) parts.push(`${c.readyMasters} terminal`);
+  return parts.join(" · ");
+});
+const active = computed(() => o.servers.filter(o.isActive));
+// Team filter: only offered when the loaded connections carry more than one team tag; "" = all teams. It narrows the
+// Connections section – favorites, active connections and the search (Return connects the first hit) stay complete.
+const teams = computed(() => [...new Set(o.servers.flatMap((s) => s.teams))].sort((a, b) => a.localeCompare(b)));
+const team = computed(() => {
+  const chosen = st.ui("panelTeam") ?? "";
+  return teams.value.length > 1 && teams.value.includes(chosen) ? chosen : "";
+});
+function chooseTeam(value: string) {
+  st.setUi("panelTeam", value);
+}
+const serverGroups = computed(() =>
+  groupServers(
+    d.value?.groups ?? [],
+    o.servers.filter((s) => (s.inConnect || o.isActive(s)) && (!team.value || s.teams.includes(team.value))),
+  ),
+);
+const results = computed(() => (search.value.trim() ? o.servers.filter((s) => matchesSearch(s, search.value)) : []));
+
+function hover(name: string, inside: boolean) {
+  if (inside) hovered.value = name;
+  else if (hovered.value === name) hovered.value = null;
+}
+function togglePin(name: string) {
+  const next = new Set(pinned.value);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  pinned.value = next;
+}
+function submit() {
+  if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
+}
+function openTab(tab: MainTab) {
+  void api.openMainWindow(tab);
+}
+async function copyDiagnostics() {
+  diagnostics.value = "Collecting…";
+  try {
+    diagnostics.value = await api.copyDiagnostics();
+  } catch (e) {
+    diagnostics.value = String(e);
+  }
+  window.setTimeout(() => (diagnostics.value = null), 4000);
+}
+// Same icons as the main window's tabs; MCP only while it is enabled (like its tab).
+const openButtons = computed(() => {
+  const list: { tab: MainTab; title: string; icon: IconName }[] = [
+    { tab: "connect", title: "Connect", icon: "boltHorizontal" },
+    { tab: "data", title: "Data", icon: "stack3d" },
+    { tab: "servers", title: "Connections", icon: "rack" },
+  ];
+  if (d.value?.mcpEnabled) list.push({ tab: "mcp", title: "MCP", icon: "sparkles" });
+  return list;
+});
+
+// The native panel window takes the size of the content (scrolling only beyond 460 px of list). Measured from the
+// parts' natural heights: the filler between list and footer takes whatever the window has more (Linux compositors
+// do not always shrink the window – the footer stays at the bottom then, 2026-11-28), so the panel's own height
+// would only report the window size back.
+// Groups unfold on hover: the list counts the biggest group that unfolds on hover (not pinned) as if it were open, so
+// moving the mouse over the groups never resizes the window – the extra space sits in the filler while none is open.
+const LIST_MAX = 460;
+function listHeight(list: HTMLElement): number {
+  let reserve = 0;
+  let open = 0;
+  for (const rows of Array.from(list.querySelectorAll<HTMLElement>("[data-hover-reserve]"))) {
+    reserve = Math.max(reserve, rows.scrollHeight);
+    if (!rows.classList.contains("folded")) open += rows.scrollHeight;
+  }
+  return Math.min(list.scrollHeight - open + reserve, LIST_MAX);
+}
+let lastHeight = 0;
+function contentHeight(): number {
+  const panel = document.querySelector(".panel");
+  if (!panel) return 0;
+  let h = 0;
+  for (const child of Array.from(panel.children)) {
+    if (!(child instanceof HTMLElement) || child.classList.contains("fill")) continue;
+    const style = getComputedStyle(child); // margins of the search and team fields count too
+    h += parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+    h += child.classList.contains("list") ? listHeight(child) : child.offsetHeight;
+  }
+  return h;
+}
+async function reportHeight() {
+  await nextTick();
+  const h = Math.ceil(contentHeight());
+  if (h && Math.abs(h - lastHeight) > 1) {
+    lastHeight = h;
+    void api.panelSetHeight(h).catch(() => undefined);
+  }
+}
+watch([() => o.data, search, pinned, hovered, team], () => void reportHeight(), { deep: false });
+onMounted(() => {
+  searchField.value?.focus();
+  window.addEventListener("focus", () => searchField.value?.focus());
+});
+</script>
+
+<template>
+  <div class="panel" :class="{ framed: !isMac() }">
+    <header class="row">
+      <div class="col grow">
+        <span class="nowrap">
+          <strong>MoleCP</strong>
+          <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
+        </span>
+        <span class="muted small">{{ summary }}</span>
+      </div>
+      <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
+      <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="`Open the window – ${b.title}`" @click="openTab(b.tab)">
+        <Icon :name="b.icon" :size="15" />
+        <span>{{ b.title }}</span>
+      </button>
+    </header>
+    <label class="search row">
+      <Icon name="search" class="muted" />
+      <input
+        ref="searchField"
+        v-model="search"
+        type="text"
+        placeholder="Search connections – Return connects the first"
+        @keydown.enter.prevent="submit"
+        @keydown.esc.prevent="search = ''"
+      />
+      <button v-if="search" class="icon-btn grey" @click="search = ''"><Icon name="xCircle" /></button>
+    </label>
+    <label v-if="teams.length > 1" class="team row" v-tip="'Show the connections of one team – favorites, active connections and the search stay complete'">
+      <Icon name="people" class="muted" />
+      <select :value="team" aria-label="Team" @change="chooseTeam(($event.target as HTMLSelectElement).value)">
+        <option value="">All teams</option>
+        <option v-for="t in teams" :key="t" :value="t">{{ t }}</option>
+      </select>
+    </label>
+    <TouchBanner />
+    <div class="divider" />
+
+    <div ref="content" class="list scroll">
+      <template v-if="search.trim()">
+        <div v-if="!results.length" class="muted pad">No server matches “{{ search }}”.</div>
+        <template v-else>
+          <div class="title section-title">{{ results.length === 1 ? "1 connection" : `${results.length} connections` }}</div>
+          <div class="indent"><PanelServerRow v-for="s in results.slice(0, 15)" :key="s.id" :server="s" /></div>
+          <div v-if="results.length > 15" class="muted small indent">… and {{ results.length - 15 }} more – type more of the name</div>
+        </template>
+      </template>
+      <template v-else>
+        <template v-if="d?.favorites.length">
+          <div class="title section-title">Favorites</div>
+          <PanelFavoriteRow v-for="g in d.favorites" :key="g.id" :group="g" />
+        </template>
+        <template v-if="active.length">
+          <div class="title section-title">Active</div>
+          <div class="indent"><PanelServerRow v-for="s in active" :key="s.id" :server="s" /></div>
+        </template>
+        <div v-if="d && !d.hasServers" class="muted pad">No connections yet – import them in the app.</div>
+        <div v-else-if="team && !serverGroups.length" class="muted pad">No connection of team “{{ team }}” is ticked for Connect.</div>
+        <template v-else-if="serverGroups.length">
+          <div class="title section-title">Connections{{ team ? ` · ${team}` : "" }}</div>
+          <PanelGroup
+            v-for="dep in serverGroups"
+            :key="dep.name"
+            :name="dep.name"
+            :servers="dep.items"
+            :pinned="pinned.has(dep.name)"
+            :hovered="hovered === dep.name"
+            @toggle-pin="togglePin(dep.name)"
+            @hover="hover(dep.name, $event)"
+          />
+        </template>
+      </template>
+    </div>
+
+    <div class="fill" />
+    <div class="divider" />
+    <footer class="col">
+      <div class="row">
+        <button class="btn small" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">Disconnect all</button>
+        <button class="btn small" :disabled="counts.mounted === 0" @click="o.run(api.unmountAll)">Unmount all</button>
+        <button class="btn small" :disabled="counts.terminalsReady === 0" @click="o.run(api.closeAllTerminals)">Close terminals</button>
+      </div>
+      <div class="row links">
+        <button class="link icon-link" @click="api.openSettings()"><Icon name="gear" />Settings</button>
+        <button
+          class="link icon-link"
+          v-tip="diagnostics ?? 'Copies versions, setup, connection states and recent logs for a support request (no passwords)'"
+          @click="copyDiagnostics"
+        >
+          <Icon :name="diagnostics?.startsWith('Copied') ? 'check' : 'lifebuoy'" />
+          {{ diagnostics ? (diagnostics.startsWith("Copied") ? "Copied" : "Collecting…") : "Diagnostics" }}
+        </button>
+        <span class="spacer" />
+        <button class="link icon-link" @click="api.quit()"><Icon name="power" />Quit</button>
+      </div>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.panel { width: 100%; max-width: 420px; height: 100vh; display: flex; flex-direction: column; background: var(--pane); }
+/* Linux: the undecorated panel window has no system shadow – an inset frame sets it off the desktop (Linux test
+   2026-11-25: the panel blended into the dark window behind it). Inset, so the measured height stays the same. */
+.panel.framed { box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 2px 0 0 var(--accent); }
+header { padding: 10px 12px 6px 14px; gap: 2px; }
+.open { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 46px; height: 34px; justify-content: center; border: none; background: none; color: var(--accent); font-size: 9px; border-radius: 5px; }
+.open:hover { background: var(--row-hover); }
+.search { margin: 0 12px 8px; padding: 0 8px; height: 26px; border-radius: 6px; background: var(--row-hover); gap: 6px; }
+.search input { flex: 1; border: none; background: none; box-shadow: none; padding: 0; }
+.list { flex: 0 1 auto; max-height: 460px; padding: 6px 0; }
+/* takes the space the window has beyond the content – the footer stays at the bottom */
+.fill { flex: 1 1 0; min-height: 0; }
+.team { margin: 0 12px 8px; gap: 6px; }
+.team select { flex: 1; }
+.title { padding: 8px 14px 2px; font-size: 10px; }
+.indent { padding: 0 14px; }
+.pad { padding: 14px; }
+footer { gap: 6px; padding: 8px 10px; flex: none; }
+.links { gap: 4px 12px; flex-wrap: wrap; }
+.icon-link { display: inline-flex; align-items: center; gap: 4px; }
+.nowrap { white-space: nowrap; }
+.version { margin-left: 5px; }
+</style>

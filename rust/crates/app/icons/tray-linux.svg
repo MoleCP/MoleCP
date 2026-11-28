@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%">
+  <!-- Linux tray icon badges (SNI, colored – ADR 0032). The tray icon is the app icon itself (app-icon.svg with its tile,
+       user's choice 2026-11-28 – the own mole head read as a ghost at 22 px); render.sh lays this file over it for the
+       states active / touch, the badge of a state is switched on by removing its display="none". -->
+  <g class="badge-active" display="none">
+    <circle cx="52" cy="52" r="10.5" fill="#22c55e" stroke="#0b0d12" stroke-width="2.5" />
+  </g>
+  <g class="badge-touch" display="none">
+    <circle cx="51" cy="51" r="12" fill="#f59e0b" stroke="#0b0d12" stroke-width="2.5" />
+    <rect x="49.4" y="43" width="3.2" height="10" rx="1.6" fill="#ffffff" />
+    <circle cx="51" cy="57" r="1.9" fill="#ffffff" />
+  </g>
+</svg>

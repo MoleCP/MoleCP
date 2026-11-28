@@ -1,0 +1,718 @@
+//! Database clients (connection of a server, MySQL/PostgreSQL client processes). The argument lists and the read-only
+//! wrapper come from `molecp_sql::client`; this module starts the client, passes the password via environment only
+//! (`MYSQL_PWD`, `PGPASSWORD` – never argv, visible in `ps`), reads stdout/stderr concurrently, caps the output and
+//! kills the client after the timeout.
+
+use std::fmt;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use molecp_catalog::catalog::RunOutput;
+use molecp_core::models::{DatabaseEngine, DatabaseSource, ServerEntry, source_server_id};
+use molecp_engine::servers::View;
+use molecp_engine::settings::Settings;
+use molecp_sql::client;
+use molecp_sql::tabular::TabularResult;
+use molecp_sql::text::trim_ws_nl;
+use molecp_ssh::secrets::{Secret, StoredSecret};
+
+use crate::access::{SecretAccess, TunnelInfo};
+use crate::logins;
+
+/// `mysql` candidates: Homebrew (Apple silicon, Intel, Linuxbrew), the distribution's client, the MySQL installer.
+/// One list for every OS – paths of other systems simply do not exist there.
+pub const MYSQL_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/mysql",
+    "/opt/homebrew/opt/mysql-client/bin/mysql",
+    "/opt/homebrew/opt/mysql-client@8.4/bin/mysql",
+    "/opt/homebrew/opt/mysql-client@8.0/bin/mysql",
+    "/opt/homebrew/opt/mysql/bin/mysql",
+    "/opt/homebrew/opt/mysql@8.4/bin/mysql",
+    "/opt/homebrew/opt/mysql@8.0/bin/mysql",
+    "/usr/local/bin/mysql",
+    "/usr/local/opt/mysql-client/bin/mysql",
+    "/usr/local/mysql/bin/mysql",
+    "/home/linuxbrew/.linuxbrew/bin/mysql",
+    "/home/linuxbrew/.linuxbrew/opt/mysql-client/bin/mysql",
+    // MariaDB's own name first: invoked as `mysql`, MariaDB 11+ prints "Deprecated program name …" to stderr, which
+    // would precede every real error message (Arch / CachyOS only ship MariaDB's client; it reads MySQL 8 fine)
+    "/usr/bin/mariadb",
+    "/usr/bin/mysql",
+];
+
+/// `psql` candidates (libpq keg first – `brew install libpq` does not link it into bin).
+pub const PSQL_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/opt/libpq/bin/psql",
+    "/opt/homebrew/bin/psql",
+    "/opt/homebrew/opt/postgresql@18/bin/psql",
+    "/opt/homebrew/opt/postgresql@17/bin/psql",
+    "/opt/homebrew/opt/postgresql@16/bin/psql",
+    "/usr/local/opt/libpq/bin/psql",
+    "/usr/local/bin/psql",
+    "/Applications/Postgres.app/Contents/Versions/latest/bin/psql",
+    "/home/linuxbrew/.linuxbrew/opt/libpq/bin/psql",
+    "/home/linuxbrew/.linuxbrew/bin/psql",
+    "/usr/bin/psql",
+];
+
+/// Install command shown when no client was found (Requirements tab).
+pub fn install_hint(engine: DatabaseEngine) -> &'static str {
+    let mac = std::env::consts::OS == "macos";
+    match (engine, mac) {
+        (DatabaseEngine::Mysql, true) => "brew install mysql-client",
+        (DatabaseEngine::Postgresql, true) => "brew install libpq",
+        (DatabaseEngine::Mysql, false) => "sudo apt install default-mysql-client (or your distribution's mysql client)",
+        (DatabaseEngine::Postgresql, false) => "sudo apt install postgresql-client (or your distribution's psql)",
+    }
+}
+
+pub fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+/// First installed client of the engine.
+pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
+    let candidates = match engine {
+        DatabaseEngine::Mysql => MYSQL_CANDIDATES,
+        DatabaseEngine::Postgresql => PSQL_CANDIDATES,
+    };
+    candidates.iter().map(PathBuf::from).find(|p| is_executable(p))
+}
+
+/// The path from the Settings if it is executable, otherwise the detected client.
+pub fn client_path(engine: DatabaseEngine, configured: &str) -> Option<PathBuf> {
+    let configured = configured.trim();
+    if !configured.is_empty() && is_executable(Path::new(configured)) {
+        return Some(PathBuf::from(configured));
+    }
+    detect_client(engine)
+}
+
+// MARK: Running a client
+
+/// Hard cap of a client's stdout (the catalog of all servers is ≈ 7 MB, an export of 1,000,000 rows may be large).
+/// More output kills the client – the app must not run out of memory on a runaway query.
+pub const MAX_CLIENT_STDOUT: usize = 512 * 1024 * 1024;
+/// Cap of stderr (error messages).
+pub const MAX_CLIENT_STDERR: usize = 1024 * 1024;
+
+pub const MYSQL_TIMEOUT: Duration = Duration::from_secs(120);
+pub const PSQL_TIMEOUT: Duration = Duration::from_secs(130);
+
+/// Everything needed to start one client run. `Debug` never shows the password.
+#[derive(Clone)]
+pub struct CommandSpec {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Inherited environment variables starting with this prefix are removed (`MYSQL`, `PG`): a user's `MYSQL_PWD`,
+    /// `PGHOST`, `PGSERVICE` must not redirect or authenticate the app's runs.
+    pub env_remove_prefix: &'static str,
+    pub env: Vec<(String, String)>,
+    /// The password variable (`MYSQL_PWD` / `PGPASSWORD`) – the only place a password goes.
+    pub secret_env: Option<(&'static str, Secret)>,
+    pub stdin: Option<String>,
+    pub timeout: Duration,
+}
+
+impl fmt::Debug for CommandSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CommandSpec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .field("secret_env", &self.secret_env.as_ref().map(|(name, _)| (*name, "***")))
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How a client run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientStatus {
+    /// Exit code (-1 = ended by a signal).
+    Exited(i32),
+    TimedOut,
+    /// More than [`MAX_CLIENT_STDOUT`] bytes – the client was killed.
+    TooMuchOutput,
+    /// The program could not be started (message names the program and the cause).
+    SpawnFailed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientOutput {
+    pub status: ClientStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn read_capped(mut source: impl std::io::Read, cap: usize, overflow: &AtomicBool) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        match source.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if data.len() + n > cap {
+                    overflow.store(true, Ordering::SeqCst);
+                    // keep draining (the client is killed) so it never blocks on a full pipe
+                    continue;
+                }
+                data.extend_from_slice(&buffer[..n]);
+            }
+        }
+    }
+    data
+}
+
+/// Runs the client: stdout and stderr are read on their own threads (a big result must not block the client on a
+/// full pipe), stdin is written on a thread too. Blocking – call off the UI thread.
+pub fn run_client(spec: &CommandSpec) -> ClientOutput {
+    let name = spec.program.file_name().map_or_else(
+        || spec.program.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let mut command = molecp_platform::command::command(&spec.program);
+    command.args(&spec.args);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with(spec.env_remove_prefix) {
+            command.env_remove(&key);
+        }
+    }
+    for (key, value) in &spec.env {
+        command.env(key, value);
+    }
+    if let Some((key, value)) = &spec.secret_env {
+        command.env(key, value.expose());
+    }
+    command
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return ClientOutput {
+                status: ClientStatus::SpawnFailed(format!("Could not start {name}: {e}")),
+                stdout: String::new(),
+                stderr: String::new(),
+            };
+        }
+    };
+    let overflow = Arc::new(AtomicBool::new(false));
+    let stdin_thread = match (child.stdin.take(), spec.stdin.clone()) {
+        (Some(mut pipe), Some(input)) => Some(std::thread::spawn(move || {
+            // BrokenPipe: the client already exited (it reports its own error)
+            let _ = pipe.write_all(input.as_bytes());
+        })),
+        _ => None,
+    };
+    let out_thread = child.stdout.take().map(|pipe| {
+        let overflow = Arc::clone(&overflow);
+        std::thread::spawn(move || read_capped(pipe, MAX_CLIENT_STDOUT, &overflow))
+    });
+    let err_thread = child.stderr.take().map(|pipe| {
+        let ignored = Arc::new(AtomicBool::new(false));
+        std::thread::spawn(move || read_capped(pipe, MAX_CLIENT_STDERR, &ignored))
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(exit)) => break ClientStatus::Exited(exit.code().unwrap_or(-1)),
+            Ok(None) => {}
+            Err(e) => break ClientStatus::SpawnFailed(format!("{name}: {e}")),
+        }
+        if overflow.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break ClientStatus::TooMuchOutput;
+        }
+        if started.elapsed() >= spec.timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            break ClientStatus::TimedOut;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let join = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        handle
+            .and_then(|h| h.join().ok())
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
+    };
+    let stdout = join(out_thread);
+    let stderr = join(err_thread);
+    if let Some(handle) = stdin_thread {
+        let _ = handle.join();
+    }
+    ClientOutput { status, stdout, stderr }
+}
+
+// MARK: Connection
+
+/// Everything needed to run a statement on a server's database through its tunnel (local port).
+#[derive(Clone)]
+pub struct DatabaseConnection {
+    pub engine: DatabaseEngine,
+    pub client: PathBuf,
+    pub port: u16,
+    pub user: String,
+    pub password: Option<Secret>,
+    /// Default database (PostgreSQL: always set)
+    pub database: Option<String>,
+}
+
+impl fmt::Debug for DatabaseConnection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatabaseConnection")
+            .field("engine", &self.engine)
+            .field("client", &self.client)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "***"))
+            .field("database", &self.database)
+            .finish()
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// A path that does not exist: libpq skips a missing password/service file silently (`/dev/null` gives "password file
+/// is not a plain file" in front of every message).
+fn no_pgpass_path() -> String {
+    std::env::temp_dir()
+        .join(format!("molecp-no-pgpass-{}", molecp_platform::ffi::uid()))
+        .to_string_lossy()
+        .into_owned()
+}
+
+impl DatabaseConnection {
+    fn secret_env(&self, name: &'static str) -> Option<(&'static str, Secret)> {
+        self.password
+            .as_ref()
+            .filter(|p| !p.expose().is_empty())
+            .map(|p| (name, p.clone()))
+    }
+
+    /// `mysql` run: statement via stdin inside the read-only wrapper (`client::mysql_script`).
+    pub fn mysql_command(&self, statement: &str, database: Option<&str>, max_rows: i64) -> CommandSpec {
+        CommandSpec {
+            program: self.client.clone(),
+            args: client::mysql_arguments(self.port, &self.user, database),
+            env_remove_prefix: "MYSQL",
+            env: Vec::new(),
+            secret_env: self.secret_env("MYSQL_PWD"),
+            stdin: Some(client::mysql_script(statement, max_rows)),
+            timeout: MYSQL_TIMEOUT,
+        }
+    }
+
+    /// `psql` run: `BEGIN TRANSACTION READ ONLY`, cursor for SELECT/WITH, read-only session default and statement
+    /// timeout via `PGOPTIONS`, no `~/.pgpass` / service file.
+    pub fn psql_command(&self, statement: &str, database: &str, max_rows: i64, structured: bool) -> CommandSpec {
+        let none = no_pgpass_path();
+        CommandSpec {
+            program: self.client.clone(),
+            args: client::psql_arguments(self.port, &self.user, database, statement, max_rows, structured),
+            env_remove_prefix: "PG",
+            env: vec![
+                ("PGPASSFILE".into(), none.clone()),
+                ("PGSERVICEFILE".into(), none),
+                ("PGCONNECT_TIMEOUT".into(), "10".into()),
+                ("PGAPPNAME".into(), "MoleCP".into()),
+                ("PGOPTIONS".into(), client::PG_OPTIONS.into()),
+            ],
+            secret_env: self.secret_env("PGPASSWORD"),
+            stdin: None,
+            timeout: PSQL_TIMEOUT,
+        }
+    }
+
+    /// Runs the client; `Err` = error text (already the message the user/AI sees).
+    fn execute(&self, spec: &CommandSpec) -> Result<String, String> {
+        let output = run_client(spec);
+        let program = match self.engine {
+            DatabaseEngine::Mysql => "mysql",
+            DatabaseEngine::Postgresql => "psql",
+        };
+        match output.status {
+            ClientStatus::Exited(0) => Ok(output.stdout),
+            ClientStatus::Exited(code) => {
+                let error = molecp_sql::client::client_error(&output.stderr);
+                Err(if error.is_empty() {
+                    format!("{program} exited with code {code}")
+                } else {
+                    error
+                })
+            }
+            ClientStatus::TimedOut => Err(format!(
+                "Query timed out after {} s and was aborted.",
+                spec.timeout.as_secs()
+            )),
+            ClientStatus::TooMuchOutput => Err(format!(
+                "The result is larger than {} MB and was aborted – narrow the query (columns, WHERE, LIMIT).",
+                MAX_CLIENT_STDOUT / 1024 / 1024
+            )),
+            ClientStatus::SpawnFailed(message) => Err(message),
+        }
+    }
+
+    /// Text result (MCP format, catalog): tab separated with header, "(no rows)", capped at `max_output` characters,
+    /// a note when the row limit was reached. Blocking.
+    pub fn run(&self, statement: &str, database: Option<&str>, max_rows: i64, max_output: Option<usize>) -> RunOutput {
+        let target = non_empty(database).or(self.database.as_deref());
+        let result = match self.engine {
+            DatabaseEngine::Mysql => self
+                .execute(&self.mysql_command(statement, target, max_rows))
+                .map(|out| client::finish_output(&out, max_rows, max_output, true)),
+            DatabaseEngine::Postgresql => self
+                .execute(&self.psql_command(statement, target.unwrap_or("postgres"), max_rows, false))
+                .map(|out| client::finish_output(&out, max_rows, max_output, client::postgres_uses_cursor(statement))),
+        };
+        match result {
+            Ok(text) => RunOutput { text, failed: false },
+            Err(text) => RunOutput { text, failed: true },
+        }
+    }
+
+    /// Rows as a table (Data tab): MySQL batch output (escaped), PostgreSQL structured output (line breaks and tabs in
+    /// values stay inside the value, NULL distinct from 'NULL'). `Err` = error text. Blocking.
+    pub fn run_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
+        match self.engine {
+            DatabaseEngine::Mysql => {
+                let output = self.run(statement, database, max_rows, None);
+                if output.failed {
+                    return Err(trim_ws_nl(&output.text).to_owned());
+                }
+                Ok(TabularResult::parse_mysql_table(&output.text))
+            }
+            DatabaseEngine::Postgresql => {
+                let target = non_empty(database).or(self.database.as_deref()).unwrap_or("postgres");
+                let out = self
+                    .execute(&self.psql_command(statement, target, max_rows, true))
+                    .map_err(|e| trim_ws_nl(&e).to_owned())?;
+                Ok(TabularResult::parse_postgres(&out))
+            }
+        }
+    }
+
+    /// Login refused (wrong user/password, no grants) – the server is remembered as "no access".
+    pub fn is_access_denied(&self, error: &str) -> bool {
+        client::is_access_denied(self.engine, error)
+    }
+
+    /// Unknown table or database: the catalog of the server is probably outdated.
+    pub fn is_unknown_object(&self, error: &str) -> bool {
+        client::is_unknown_object(self.engine, error)
+    }
+}
+
+// MARK: Resolving the connection of a server
+
+/// Why no connection could be built – the message names the cause and the next step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseError {
+    pub message: String,
+}
+
+impl DatabaseError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for DatabaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for DatabaseError {}
+
+/// Which login the denied connection used and where the user changes it (the colleague who saw "Access denied" for
+/// a password user had no idea a database login existed – 2026-11-24).
+pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &str, password: Option<bool>) -> String {
+    // the login is set where the database is defined: its module (ADR 0035)
+    let place = format!(
+        "Connections tab → {} → module “{}” ({}) → Your settings → Login",
+        source.server,
+        source.label,
+        source.engine.title()
+    );
+    match logins::login_for(settings, &source.id) {
+        None => format!(
+            "No database login is set for {} – MoleCP used the SSH user “{}” without password{}. Choose or create a \
+             login in MoleCP: {place}.",
+            source.title(),
+            user,
+            if source.engine == DatabaseEngine::Mysql {
+                " (MySQL auth_socket)"
+            } else {
+                ""
+            }
+        ),
+        Some(login) if password == Some(false) => format!(
+            "No password is saved for the database login “{}” – set it in MoleCP: Settings → Databases → Edit.",
+            login.title()
+        ),
+        Some(login) => format!(
+            "The database rejected the login “{}” (user {}) – check user and password in MoleCP: Settings → \
+             Databases, or choose another login: {place}.",
+            login.title(),
+            login.user
+        ),
+    }
+}
+
+/// A server's database by source id (ADR 0031) among the selectable servers.
+pub fn find_source(app: &dyn TunnelInfo, id: &str) -> Option<(ServerEntry, DatabaseSource)> {
+    let catalog = app.servers();
+    let server = catalog.selectable().find(|s| s.id == source_server_id(id))?;
+    let source = server.database_source(id)?;
+    Some((server.clone(), source))
+}
+
+/// All databases of the selectable servers (servers in file order, then forward order).
+pub fn all_sources(app: &dyn TunnelInfo) -> Vec<(ServerEntry, DatabaseSource)> {
+    let catalog = app.servers();
+    catalog
+        .selectable()
+        .flat_map(|server| server.database_sources().into_iter().map(|s| (server.clone(), s)))
+        .collect()
+}
+
+/// Local port of the source's forward (`None` = turned off in the Connect tab).
+pub fn source_port(app: &dyn TunnelInfo, source: &DatabaseSource) -> Option<u16> {
+    app.forward_port(&source.server, source.forward)
+}
+
+/// Client, port and login for one database of a server. `interactive`: a locked saved password may be unlocked
+/// (Touch ID / password prompt) – only for actions the user or an AI assistant asked for (ADR 0019).
+pub fn database_connection(
+    app: &dyn TunnelInfo,
+    secrets: &dyn SecretAccess,
+    server: &ServerEntry,
+    source: &DatabaseSource,
+    interactive: bool,
+) -> Result<DatabaseConnection, DatabaseError> {
+    let engine = source.engine;
+    let Some(port) = source_port(app, source) else {
+        return Err(DatabaseError::new(format!(
+            "{} has no active database forward (local port of “{}” turned off in the Connect tab?)",
+            source.title(),
+            source.label
+        )));
+    };
+    let settings = app.settings();
+    let configured = match engine {
+        DatabaseEngine::Mysql => &settings.mysql_path,
+        DatabaseEngine::Postgresql => &settings.psql_path,
+    };
+    let Some(client) = client_path(engine, configured) else {
+        let name = if engine == DatabaseEngine::Mysql {
+            "mysql"
+        } else {
+            "psql"
+        };
+        return Err(DatabaseError::new(format!(
+            "No {name} client found – install it with `{}` or set the path in Settings → Databases.",
+            install_hint(engine)
+        )));
+    };
+    let postgres_default = (engine == DatabaseEngine::Postgresql).then(|| "postgres".to_owned());
+    let Some(login) = logins::login_for(&settings, &source.id).cloned() else {
+        let catalog = app.servers();
+        let view = View::new(&catalog, &settings);
+        return Ok(DatabaseConnection {
+            engine,
+            client,
+            port,
+            user: view.ssh_user(server),
+            password: None,
+            database: postgres_default,
+        });
+    };
+    let password = match secrets.stored_secret(&login.secret_account(), interactive) {
+        StoredSecret::Found(value) => Some(value),
+        StoredSecret::NotSaved => None, // login without password ("empty = no password" in the login sheet)
+        StoredSecret::Locked => {
+            return Err(DatabaseError::new(if interactive {
+                "The saved passwords in MoleCP are locked and were not unlocked (Touch ID / password \
+                 prompt cancelled or failed) – ask the user to confirm the prompt, then try again."
+            } else {
+                "Saved passwords are locked – use “Update Now” to unlock them."
+            }));
+        }
+        StoredSecret::Unreadable => {
+            return Err(DatabaseError::new(
+                "MoleCP could not read its saved passwords (access to the keychain / secret service \
+                 denied or cancelled) – ask the user to allow the access, then try again.",
+            ));
+        }
+    };
+    let database = login.database.trim();
+    Ok(DatabaseConnection {
+        engine,
+        client,
+        port,
+        user: login.user.clone(),
+        password,
+        database: if database.is_empty() {
+            postgres_default
+        } else {
+            Some(database.to_owned())
+        },
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn connection(engine: DatabaseEngine) -> DatabaseConnection {
+        DatabaseConnection {
+            engine,
+            client: PathBuf::from("/usr/bin/false"),
+            port: 33238,
+            user: "dm".into(),
+            password: Some(Secret::new("s3cret-pw".into())),
+            database: None,
+        }
+    }
+
+    #[test]
+    fn denied_hint_names_login_and_place() {
+        let servers = molecp_core::connections::servers_of(
+            "- name: multi\n  host: h\n  modules:\n    - type: database\n      name: mysql\n      engine: mysql\n\
+             \x20     target: db:3306\n    - type: database\n      name: mysql-socket\n      engine: mysql\n\
+             \x20     target: /run/mysqld2/mysqld.sock\n",
+        )
+        .unwrap();
+        let sources = servers[0].database_sources();
+        let mut settings = Settings::default();
+        let hint = access_denied_hint(&settings, &sources[1], "pwuser", Some(false));
+        assert!(
+            hint.contains("No database login is set for multi · mysql-socket"),
+            "{hint}"
+        );
+        assert!(hint.contains("“pwuser” without password (MySQL auth_socket)"), "{hint}");
+        assert!(
+            hint.contains("Connections tab → multi → module “mysql-socket” (MySQL) → Your settings → Login"),
+            "{hint}"
+        );
+        let login = logins::new_login("ro", "reader", "");
+        settings
+            .database_login_assignments
+            .insert("multi".into(), login.id.clone());
+        settings.database_logins.push(login);
+        let hint = access_denied_hint(&settings, &sources[0], "reader", Some(false));
+        assert!(
+            hint.starts_with("No password is saved for the database login “ro (reader)”"),
+            "{hint}"
+        );
+        let hint = access_denied_hint(&settings, &sources[0], "reader", Some(true));
+        assert!(
+            hint.contains("rejected the login “ro (reader)” (user reader)"),
+            "{hint}"
+        );
+        // the other database of the server has no login of its own
+        assert!(access_denied_hint(&settings, &sources[1], "pwuser", None).starts_with("No database login"));
+    }
+
+    #[test]
+    fn mysql_password_only_in_environment() {
+        let spec = connection(DatabaseEngine::Mysql).mysql_command("SELECT 1", Some("db"), 100);
+        assert!(spec.args.iter().all(|a| !a.contains("s3cret")));
+        assert!(spec.args.contains(&"--no-defaults".to_owned()));
+        assert!(spec.args.contains(&"--database=db".to_owned()));
+        let (name, value) = spec.secret_env.as_ref().unwrap();
+        assert_eq!((*name, value.expose()), ("MYSQL_PWD", "s3cret-pw"));
+        assert!(
+            spec.stdin
+                .as_deref()
+                .unwrap()
+                .starts_with("SET SESSION TRANSACTION READ ONLY;")
+        );
+        assert!(!format!("{spec:?}").contains("s3cret"));
+        assert!(!format!("{:?}", connection(DatabaseEngine::Mysql)).contains("s3cret"));
+        assert_eq!(spec.env_remove_prefix, "MYSQL");
+    }
+
+    #[test]
+    fn psql_password_only_in_environment() {
+        let spec = connection(DatabaseEngine::Postgresql).psql_command("SELECT 1", "dwh", 10, true);
+        assert!(spec.args.iter().all(|a| !a.contains("s3cret")));
+        assert_eq!(spec.secret_env.as_ref().unwrap().0, "PGPASSWORD");
+        assert!(
+            spec.env
+                .iter()
+                .any(|(k, v)| k == "PGOPTIONS" && v.contains("default_transaction_read_only=on"))
+        );
+        assert!(
+            spec.env
+                .iter()
+                .any(|(k, v)| k == "PGPASSFILE" && v.contains("molecp-no-pgpass-"))
+        );
+        assert!(spec.args.contains(&"BEGIN TRANSACTION READ ONLY".to_owned()));
+        // an empty password is not passed at all
+        let mut empty = connection(DatabaseEngine::Postgresql);
+        empty.password = Some(Secret::new(String::new()));
+        assert!(empty.psql_command("SELECT 1", "x", 1, false).secret_env.is_none());
+    }
+
+    #[test]
+    fn runner_timeout_errors_and_env() {
+        let spec = |program: &str, args: &[&str], timeout: u64| CommandSpec {
+            program: PathBuf::from(program),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            env_remove_prefix: "MOLECP_TEST_",
+            env: vec![("MOLECP_X".into(), "1".into())],
+            secret_env: Some(("MOLECP_SECRET", Secret::new("v".into()))),
+            stdin: Some("input\n".into()),
+            timeout: Duration::from_secs(timeout),
+        };
+        let out = run_client(&spec(
+            "/bin/sh",
+            &["-c", "cat; printf %s \"$MOLECP_SECRET$MOLECP_X\"; echo err >&2"],
+            10,
+        ));
+        assert_eq!(out.status, ClientStatus::Exited(0));
+        assert_eq!(out.stdout, "input\nv1");
+        assert_eq!(out.stderr, "err\n");
+        let slow = run_client(&spec("/bin/sleep", &["5"], 1));
+        assert_eq!(slow.status, ClientStatus::TimedOut);
+        let missing = run_client(&spec("/nonexistent/mysql", &[], 1));
+        assert!(matches!(missing.status, ClientStatus::SpawnFailed(ref m) if m.starts_with("Could not start mysql")));
+        let failing = connection(DatabaseEngine::Mysql).run("SELECT 1", None, 10, None);
+        assert_eq!(
+            failing,
+            RunOutput {
+                text: "mysql exited with code 1".into(),
+                failed: true
+            }
+        );
+    }
+}

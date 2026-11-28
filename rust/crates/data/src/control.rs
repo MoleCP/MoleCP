@@ -1,0 +1,907 @@
+//! Control socket of the running app for the MCP mode (ADR 0015, 0019, 0025, 0031): lists the
+//! databases (one entry per MySQL/PostgreSQL forward: `<server>` for the first, `<server>/<forward>` for further ones)
+//! and their tunnel status, asks the user before opening a tunnel and runs
+//! read-only queries with the user's database login – the password stays in the app. The MCP process never starts
+//! ssh itself.
+//!
+//! Protocol – one
+//! request per connection, one JSON object per line:
+//! ```text
+//! {"op":"servers"}                → {"ok":true,"enabled":…,"user":…,"glossary":…,"servers":[…]} – only servers selected
+//!                                   for Connect or with an active tunnel; "all":true lists every server, each with
+//!                                   "connect":true|false (ADR 0025)
+//! {"op":"connect","server":"id"}  → {"ok":true,"result":"approved|denied|active"} – blocks while the dialog shows
+//!                                   ("recent":true = denied less than a minute ago, no dialog)
+//! {"op":"refreshCatalog","server":"id"} → {"ok":true} – starts a catalog update in the background
+//! {"op":"refreshCatalog","server":"id","wait":true} → {"ok":true,"text":"…"} – collects it now (MCP refresh_catalog)
+//! {"op":"query","server":"id","sql":"…","database":"…","max_rows":1000} → {"ok":true,"text":"…","failed":false}
+//! {"op":"remoteTools"}            → {"ok":true,"tools":[{name,description,inputSchema,write}]} – reviewed remote MCP
+//!                                   tools (ADR 0034)
+//! {"op":"remoteCall","name":"…","arguments":{…}} → {"ok":true,"result":{…}} or {"ok":true,"text":"…","isError":true}
+//!                                   – asks before a write tool and before opening the connection's tunnel
+//! {"op":"fileTools"}              → {"ok":true,"tools":[…]} – the file tools (ADR 0037; without
+//!                                   save_file_summary when the user chose "Never")
+//! {"op":"files","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – asks before access
+//! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
+//!                                   (ADR 0040; `null` = the log is off)
+//! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
+//! "call":"<id>" on connect / query / files / remoteCall attaches what the app executed to that log entry
+//! errors                          → {"ok":false,"error":"…"}
+//! ```
+//! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder), so the app checks
+//! every statement again and asks before every tunnel.
+
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use molecp_core::models::{AiAccess, DatabaseEngine, DatabaseSource, ServerEntry};
+use molecp_core::text::trim_blank;
+use molecp_engine::servers::View;
+use molecp_platform::peer::{self, BindError, LocalStream, SocketIdentity};
+use molecp_sql::{client, read_only};
+use serde_json::{Map, Value, json};
+
+use crate::access::{Approver, SecretAccess, TunnelInfo, TunnelStatus};
+use crate::db;
+use crate::glossary_store;
+use crate::logins;
+use crate::mcp_log::McpLog;
+use crate::remote::{Endpoint, RemoteError};
+use crate::updater::CatalogUpdater;
+
+/// Answer text while the MCP mode is disabled.
+pub const DISABLED: &str = molecp_catalog::mcp::DISABLED;
+/// Request lines longer than this are dropped.
+pub const MAX_REQUEST_LINE: usize = 65_536;
+/// Answers may be long (query text up to 80 000 characters, JSON-escaped). A client limited to 64 KiB would
+/// take a longer answer for "app not running"; the client reads up to this.
+pub const MAX_RESPONSE_LINE: usize = 16 * 1024 * 1024;
+/// A denied server is not asked again for a minute (the client may retry in a loop).
+pub const DENIED_PAUSE: Duration = Duration::from_secs(60);
+
+/// Default socket: macOS `$TMPDIR/molecp-control-<uid>.sock` (one app instance per socket), Linux
+/// `$XDG_RUNTIME_DIR/molecp-control.sock`.
+pub fn default_socket_path() -> PathBuf {
+    peer::socket_path("control")
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads one `\n`-terminated line of at most `max` bytes (`None`: EOF before the newline, too long, not UTF-8).
+pub fn read_line_limited(reader: &mut impl std::io::BufRead, max: usize) -> Option<String> {
+    let mut data = Vec::new();
+    let limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+    reader.take(limit).read_until(b'\n', &mut data).ok()?;
+    if data.last() != Some(&b'\n') {
+        return None;
+    }
+    data.pop();
+    String::from_utf8(data).ok()
+}
+
+// MARK: Client side (MCP process)
+
+/// Sends one request to the running app. `None` = app not running (or too old to know the socket).
+pub fn send(path: &Path, request: &Value) -> Option<Value> {
+    let mut stream = LocalStream::connect(path).ok()?;
+    let line = format!("{request}\n");
+    stream.write_all(line.as_bytes()).ok()?;
+    let mut reader = BufReader::new(stream);
+    let answer = read_line_limited(&mut reader, MAX_RESPONSE_LINE)?;
+    serde_json::from_str::<Value>(&answer).ok().filter(Value::is_object)
+}
+
+// MARK: Server side (app)
+
+fn error(text: impl Into<String>) -> Value {
+    json!({"ok": false, "error": text.into()})
+}
+
+/// `as? Int` of a JSON number (integers, and doubles without fraction like Foundation's `NSNumber`).
+fn json_int(value: Option<&Value>) -> Option<i64> {
+    let number = value?.as_number()?;
+    number.as_i64().or_else(|| {
+        number
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15)
+            .map(|f| {
+                #[allow(clippy::cast_possible_truncation)]
+                let int = f as i64;
+                int
+            })
+    })
+}
+
+/// Answers control requests; owns the approval flow.
+pub struct ControlHandler {
+    pub app: Arc<dyn TunnelInfo>,
+    pub secrets: Arc<dyn SecretAccess>,
+    pub approver: Arc<dyn Approver>,
+    pub updater: Arc<CatalogUpdater>,
+    /// Remote MCP servers (gateway, ADR 0034).
+    pub remote: Arc<crate::remote::Remote>,
+    /// File access (ADR 0037) – set by the app after start (`None`: the file tools answer "not available").
+    files: Mutex<Option<Arc<crate::files::FileAccess>>>,
+    /// MCP activity log (ADR 0040) – set by the app after start (`None`: calls are not recorded).
+    log: Mutex<Option<Arc<McpLog>>>,
+    denied_at: Mutex<HashMap<String, Instant>>,
+    /// One approval dialog at a time.
+    dialog: Mutex<()>,
+}
+
+impl std::fmt::Debug for ControlHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControlHandler").finish_non_exhaustive()
+    }
+}
+
+impl ControlHandler {
+    pub fn new(
+        app: Arc<dyn TunnelInfo>,
+        secrets: Arc<dyn SecretAccess>,
+        approver: Arc<dyn Approver>,
+        updater: Arc<CatalogUpdater>,
+        remote: Arc<crate::remote::Remote>,
+    ) -> Self {
+        Self {
+            app,
+            secrets,
+            approver,
+            updater,
+            remote,
+            files: Mutex::new(None),
+            log: Mutex::new(None),
+            denied_at: Mutex::new(HashMap::new()),
+            dialog: Mutex::new(()),
+        }
+    }
+
+    pub fn set_files(&self, files: Arc<crate::files::FileAccess>) {
+        *locked(&self.files) = Some(files);
+    }
+
+    pub fn set_log(&self, log: Arc<McpLog>) {
+        *locked(&self.log) = Some(log);
+    }
+
+    /// Changes the log entry of the request's call (`"call"`), if the log records it.
+    fn log_update(&self, request: &Value, change: impl FnOnce(&mut molecp_catalog::mcp_log::Entry)) {
+        let Some(id) = request.get("call").and_then(Value::as_str) else {
+            return;
+        };
+        if let Some(log) = locked(&self.log).clone() {
+            log.update(id, change);
+        }
+    }
+
+    /// `logStart`: a call id while the log is on, `null` otherwise (the MCP process then sends nothing more).
+    fn log_start(&self, request: &Value, requester: Option<&str>) -> Value {
+        let settings = self.app.settings();
+        let log = locked(&self.log).clone();
+        let (Some(log), true) = (log, settings.mcp_enabled && settings.mcp_log_enabled) else {
+            return json!({"ok": true, "call": null});
+        };
+        let tool = request.get("tool").and_then(Value::as_str).unwrap_or_default();
+        let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let session = json_int(request.get("session"))
+            .and_then(|p| u32::try_from(p).ok())
+            .unwrap_or_default();
+        let id = log.start(settings.mcp_log_days, requester, session, tool, &arguments);
+        json!({"ok": true, "call": id})
+    }
+
+    fn log_end(&self, request: &Value) -> Value {
+        let id = request.get("call").and_then(Value::as_str).unwrap_or_default();
+        let error = request.get("error").and_then(Value::as_str);
+        let number = |key: &str| json_int(request.get(key)).and_then(|n| u64::try_from(n).ok());
+        if let Some(log) = locked(&self.log).clone() {
+            log.end(id, error, number("ms").unwrap_or_default(), number("bytes"));
+        }
+        json!({"ok": true})
+    }
+
+    fn file_tools(&self) -> Value {
+        let summaries = self.app.settings().file_summaries != Some(molecp_engine::settings::SummaryConsent::Never);
+        let available = locked(&self.files).is_some();
+        let tools = if available {
+            molecp_catalog::files::tools(summaries)
+        } else {
+            Vec::new()
+        };
+        json!({"ok": true, "tools": tools})
+    }
+
+    fn file_call(&self, request: &Value, requester: Option<&str>) -> Value {
+        let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let Some(files) = locked(&self.files).clone() else {
+            return json!({"ok": true, "text": "File access is not available in this MoleCP", "isError": true});
+        };
+        let asker = crate::files::Asker {
+            approver: self.approver.as_ref(),
+            dialog: &self.dialog,
+            client: requester,
+        };
+        let result = files.call(name, &arguments, &asker);
+        if name == "read_file" && result.is_ok() {
+            let arg = |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or_default();
+            if let Some((size, sha256)) = files.file_version(arg("source"), arg("path")) {
+                self.log_update(request, |e| {
+                    if let Some(size) = size {
+                        e.detail("size", &size.to_string());
+                    }
+                    if let Some(sha256) = &sha256 {
+                        e.detail("sha256", sha256);
+                    }
+                });
+            }
+        }
+        match result {
+            Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+            Err(text) => json!({"ok": true, "text": text, "isError": true}),
+        }
+    }
+
+    /// A database by any alias of its server, case-insensitive: `alias` = the first database, `alias/<forward>` a
+    /// further one (ADR 0031).
+    fn find(&self, name: Option<&Value>) -> Option<(ServerEntry, DatabaseSource)> {
+        let wanted = trim_blank(name?.as_str()?).to_lowercase();
+        let (alias, forward) = match wanted.split_once(DatabaseSource::SEPARATOR) {
+            Some((alias, forward)) => (alias, Some(forward)),
+            None => (wanted.as_str(), None),
+        };
+        let catalog = self.app.servers();
+        let server = catalog
+            .selectable()
+            .find(|s| s.names.iter().any(|n| n.to_lowercase() == alias))?;
+        let sources: Vec<DatabaseSource> = server
+            .database_sources()
+            .into_iter()
+            .filter(|s| s.ai != AiAccess::Off)
+            .collect();
+        let source = match forward {
+            None => sources.into_iter().next(),
+            Some(forward) => {
+                let id = format!("{}{}{forward}", server.id, DatabaseSource::SEPARATOR).to_lowercase();
+                sources
+                    .into_iter()
+                    .find(|s| s.id.to_lowercase() == id || (s.primary && s.label.to_lowercase() == forward))
+            }
+        }?;
+        Some((server.clone(), source))
+    }
+
+    /// Servers the user works with: ticked for Connect, or with an active tunnel (also one connected by name).
+    fn in_connect(&self, server: &ServerEntry, connect_servers: &std::collections::BTreeSet<String>) -> bool {
+        connect_servers.contains(&server.id) || self.app.is_active(&server.id)
+    }
+
+    /// One request (blocks while an approval dialog is shown or a query runs).
+    pub fn handle(&self, request: &Value, requester: Option<&str>) -> Value {
+        let op = request.get("op").and_then(Value::as_str);
+        let name = request.get("server");
+        let server_text = || name.and_then(Value::as_str).unwrap_or_default().to_owned();
+        match op {
+            Some("servers") => self.server_list(request.get("all").and_then(Value::as_bool) == Some(true)),
+            Some("logStart") => self.log_start(request, requester),
+            Some("logEnd") => self.log_end(request),
+            Some("refreshCatalog") if request.get("wait").and_then(Value::as_bool) == Some(true) => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let Some((server, source)) = self.find(name) else {
+                    return error(format!("Unknown server: {}", server_text()));
+                };
+                self.refresh_now(&server, &source)
+            }
+            Some("refreshCatalog") => {
+                // the MCP process saw "table doesn't exist": the catalog of that server is outdated
+                if let Some((_, source)) = self.find(name) {
+                    self.updater
+                        .update_source(self.app.as_ref(), self.secrets.as_ref(), &source.id, true, true);
+                }
+                json!({"ok": true})
+            }
+            Some("connect") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let Some((server, source)) = self.find(name) else {
+                    return error(format!("Unknown server: {}", server_text()));
+                };
+                let answer = self.connect(&server, &source, requester);
+                if let Some(result) = answer.get("result").and_then(Value::as_str) {
+                    self.log_update(request, |e| {
+                        e.set_target(&source.id);
+                        e.detail("approval", result);
+                        if result == "denied" {
+                            e.set_status(molecp_catalog::mcp_log::Status::Denied);
+                        }
+                    });
+                }
+                answer
+            }
+            Some("query") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let Some((server, source)) = self.find(name) else {
+                    return error(format!(
+                        "Unknown server: {} – call list_servers for the available ids.",
+                        server_text()
+                    ));
+                };
+                self.query(&server, &source, request)
+            }
+            Some("remoteTools") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.remote_tools()
+            }
+            Some("remoteCall") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.remote_call(request, requester)
+            }
+            Some("fileTools") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.file_tools()
+            }
+            Some("files") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.file_call(request, requester)
+            }
+            _ => error("Unknown request"),
+        }
+    }
+
+    fn remote_tools(&self) -> Value {
+        let catalog = self.app.servers();
+        let tools: Vec<Value> = self
+            .remote
+            .offered(&catalog, &self.app.settings())
+            .into_iter()
+            .map(|o| {
+                let schema: Value = serde_json::from_str(&o.tool.schema).unwrap_or_else(|_| json!({"type": "object"}));
+                json!({
+                    "name": o.gateway_name,
+                    "description": format!("[{} – remote MCP server through MoleCP] {}", o.endpoint.title(), o.tool.description),
+                    "inputSchema": schema,
+                    "write": o.access == molecp_catalog::remote::Access::Write,
+                })
+            })
+            .collect();
+        json!({"ok": true, "tools": tools})
+    }
+
+    /// One remote tool call: write tools only after the user allowed this call; the connection's tunnel only after
+    /// approval (like a database tunnel, ADR 0015).
+    fn remote_call(&self, request: &Value, requester: Option<&str>) -> Value {
+        let failed = |text: String| json!({"ok": true, "text": text, "isError": true});
+        let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let catalog = self.app.servers();
+        let Some(offered) = self
+            .remote
+            .offered(&catalog, &self.app.settings())
+            .into_iter()
+            .find(|o| o.gateway_name == name)
+        else {
+            return failed(format!(
+                "Unknown or not allowed tool: {name} – review its tools in MoleCP (MCP tab)"
+            ));
+        };
+        let ep = &offered.endpoint;
+        self.log_update(request, |e| {
+            e.set_target(&ep.title());
+            e.detail("tool", &offered.tool.name);
+        });
+        if offered.access == molecp_catalog::remote::Access::Write {
+            let text = serde_json::to_string_pretty(&arguments).unwrap_or_default();
+            let short: String = text.chars().take(2000).collect();
+            let allowed = {
+                let _dialog = locked(&self.dialog);
+                self.approver
+                    .ask_remote_write(&ep.title(), &offered.tool.name, &short, requester)
+            };
+            self.log_update(request, |e| {
+                e.detail("write", if allowed { "allowed" } else { "denied" });
+                if !allowed {
+                    e.set_status(molecp_catalog::mcp_log::Status::Denied);
+                }
+            });
+            if !allowed {
+                return failed(format!(
+                    "The user did not allow {} on {}.",
+                    offered.tool.name,
+                    ep.title()
+                ));
+            }
+        }
+        if let Some((_, _, key)) = &ep.tunnel
+            && let Err(text) = self.ensure_tunnel(key, requester, &ep.title())
+        {
+            return failed(text);
+        }
+        let call = || {
+            self.remote.call_tool(
+                self.app.as_ref(),
+                self.secrets.as_ref(),
+                ep,
+                &offered.tool.name,
+                &arguments,
+            )
+        };
+        let result = match call() {
+            Err(RemoteError::NeedsLogin) => match self.login_for_call(ep, requester) {
+                Ok(()) => call(),
+                Err(text) => return failed(text),
+            },
+            other => other,
+        };
+        match result {
+            Ok(result) => json!({"ok": true, "result": result}),
+            Err(e) => failed(e.text(ep)),
+        }
+    }
+
+    /// No (valid) login for a remote tool call: ask the user like a tunnel approval, then run the OAuth login in the
+    /// browser (≤ 5 minutes). The dialog lock is held only while asking – the login itself waits for the browser.
+    fn login_for_call(&self, ep: &Endpoint, requester: Option<&str>) -> Result<(), String> {
+        let allowed = {
+            let _dialog = locked(&self.dialog);
+            self.approver.ask_remote_login(&ep.title(), requester)
+        };
+        if !allowed {
+            return Err(format!(
+                "{}: not logged in – the user did not log in now (MoleCP: Connections tab → the connection's MCP \
+                 login, or MCP tab → Remote Servers).",
+                ep.title()
+            ));
+        }
+        self.remote
+            .login(self.app.as_ref(), self.secrets.as_ref(), ep, &|url: &str| {
+                self.approver.open_url(url)
+            })
+            .map_err(|e| format!("{}: login failed – {e}", ep.title()))
+    }
+
+    /// The tunnel a remote MCP server is reached through: approval, connect, wait (≤ 3 minutes – login with the
+    /// security key).
+    fn ensure_tunnel(&self, key: &str, requester: Option<&str>, title: &str) -> Result<(), String> {
+        let server_id = molecp_core::models::server_of(key);
+        if self.app.tunnel_state(key) == TunnelStatus::Connected {
+            return Ok(());
+        }
+        if !self.app.is_active(key) {
+            if let Some(blocker) = self.app.connection_blocker() {
+                return Err(blocker);
+            }
+            let catalog = self.app.servers();
+            let Some(server) = catalog.server(server_id) else {
+                return Err(format!("Unknown connection {server_id}"));
+            };
+            let note = format!("This tunnel leads to the remote MCP server {title}.");
+            let approved = {
+                let _dialog = locked(&self.dialog);
+                self.approver.ask_tunnel_approval(server, requester, Some(&note))
+            };
+            if !approved {
+                return Err(format!("The user did not allow connecting {server_id}."));
+            }
+            self.app.connect(key);
+        }
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while Instant::now() < deadline {
+            match self.app.tunnel_state(key) {
+                TunnelStatus::Connected => return Ok(()),
+                TunnelStatus::Failed(text) => return Err(format!("{server_id}: {text}")),
+                TunnelStatus::Disconnected if !self.app.is_active(key) => {
+                    return Err(format!("{server_id}: the tunnel was not started"));
+                }
+                _ => std::thread::sleep(Duration::from_millis(500)),
+            }
+        }
+        Err(format!("{server_id}: the tunnel did not connect in time"))
+    }
+
+    fn connect(&self, server: &ServerEntry, source: &DatabaseSource, requester: Option<&str>) -> Value {
+        if let Some(blocker) = self.app.connection_blocker() {
+            return error(blocker);
+        }
+        if db::source_port(self.app.as_ref(), source).is_none() {
+            return error(format!(
+                "{} has no active database forward (local port turned off in the Connect tab?)",
+                source.id
+            ));
+        }
+        if self.app.is_active(&source.tunnel) {
+            return json!({"ok": true, "result": "active"});
+        }
+        let recently_denied =
+            |map: &HashMap<String, Instant>| map.get(&server.id).is_some_and(|t| t.elapsed() < DENIED_PAUSE);
+        if recently_denied(&locked(&self.denied_at)) {
+            return json!({"ok": true, "result": "denied", "recent": true}); // no dialog shown
+        }
+        let _dialog = locked(&self.dialog);
+        // another request may have connected or been denied while this one waited for the dialog
+        if self.app.is_active(&source.tunnel) {
+            return json!({"ok": true, "result": "active"});
+        }
+        if recently_denied(&locked(&self.denied_at)) {
+            return json!({"ok": true, "result": "denied", "recent": true});
+        }
+        let settings = self.app.settings();
+        let note = (!self.in_connect(server, &settings.connect_servers)).then(|| {
+            format!(
+                "{} is not selected in the Connect tab, so you may not have access to it.",
+                server.id
+            )
+        });
+        let approved = self.approver.ask_tunnel_approval(server, requester, note.as_deref());
+        if approved {
+            locked(&self.denied_at).remove(&server.id);
+            // only this database's own tunnel (ADR 0033)
+            self.app.connect(&source.tunnel);
+        } else {
+            locked(&self.denied_at).insert(server.id.clone(), Instant::now());
+        }
+        json!({"ok": true, "result": if approved { "approved" } else { "denied" }})
+    }
+
+    /// `refresh_catalog`: collects the catalog of one database now, through its connected tunnel, with the database
+    /// login (a locked saved password may be unlocked – the user's assistant asked). An update already running (the
+    /// connect hook) is waited for first instead of starting a second one.
+    fn refresh_now(&self, server: &ServerEntry, source: &DatabaseSource) -> Value {
+        let id = &source.id;
+        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+            return error(format!("{id} is not connected – call connect_server first."));
+        }
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while self.updater.is_running(id) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, true) {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        match self.updater.run_update(id, &connection) {
+            Ok(schema) => json!({"ok": true, "text": molecp_catalog::mcp::refresh_text(id, &schema)}),
+            Err(e) => error(format!("{id}: the catalog could not be collected – {e}")),
+        }
+    }
+
+    /// Checks the statement again (any local process can use the socket), resolves the login – a locked saved
+    /// password may be unlocked (the user's AI assistant asked) – and runs it.
+    fn query(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
+        let id = &source.id;
+        // Check first – before the tunnel state and the login: a write is rejected even on a server that is not
+        // connected (the assistant was told to connect first, only to be refused after the user's approval – seen
+        // 2026-11-29), when no client is installed or the password is locked (no unlock prompt for a statement that
+        // would be refused anyway).
+        let sql = request.get("sql").and_then(Value::as_str).unwrap_or_default();
+        self.log_update(request, |e| e.set_target(id));
+        let rejected = |rejection: String| {
+            self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
+            error(format!("Rejected: {rejection}"))
+        };
+        if let Err(rejection) = read_only::check(sql, source.engine) {
+            return rejected(rejection.to_string());
+        }
+        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+            return error(format!(
+                "{id} is not connected – call connect_server first (the user has to approve it)."
+            ));
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, true) {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        // Again with the connection's engine – the statement that is sent is always the checked one.
+        let statement = match read_only::check(sql, connection.engine) {
+            Ok(normalized) => normalized,
+            Err(rejection) => return rejected(rejection.to_string()),
+        };
+        let database = request.get("database").and_then(Value::as_str);
+        self.log_update(request, |e| {
+            e.set_request(&statement);
+            if let Some(database) = database.or(connection.database.as_deref()).filter(|d| !d.is_empty()) {
+                e.detail("database", database);
+            }
+            e.detail("user", &connection.user);
+        });
+        let max_rows = client::clamp_max_rows(json_int(request.get("max_rows")));
+        let output = connection.run(&statement, database, max_rows, Some(client::MAX_OUTPUT));
+        if output.failed && connection.is_unknown_object(&output.text) {
+            // tables may have moved – collect the catalog of this server again
+            self.updater
+                .update_source(self.app.as_ref(), self.secrets.as_ref(), id, true, true);
+            return json!({"ok": true, "failed": true, "text": format!(
+                "{}\n(The data catalog of {id} is being updated – call find_data again in a few seconds.)", output.text
+            )});
+        }
+        if output.failed && connection.is_access_denied(&output.text) {
+            let hint = db::access_denied_hint(
+                &self.app.settings(),
+                source,
+                &connection.user,
+                Some(connection.password.is_some()),
+            );
+            return json!({"ok": true, "failed": true, "text": format!("{}\n({hint})", output.text)});
+        }
+        json!({"ok": true, "failed": output.failed, "text": output.text})
+    }
+
+    /// `all: false` (old MCP processes) leaves out servers not selected for Connect.
+    fn server_list(&self, all: bool) -> Value {
+        let settings = self.app.settings();
+        let catalog = self.app.servers();
+        let view = View::new(&catalog, &settings);
+        let mut servers = Vec::new();
+        for server in catalog.selectable() {
+            let connect = self.in_connect(server, &settings.connect_servers);
+            if !all && !connect {
+                continue;
+            }
+            // one entry per database (ADR 0031): `<server>` for the first, `<server>/<forward>` for further ones
+            // `ai: off` databases are not offered to AI assistants at all (ADR 0033)
+            let sources: Vec<DatabaseSource> = server
+                .database_sources()
+                .into_iter()
+                .filter(|s| s.ai != AiAccess::Off)
+                .collect();
+            let several = sources.len() > 1;
+            for source in sources {
+                let engine = source.engine;
+                let suffix = &source.id[server.id.len()..];
+                let aliases: Vec<String> = server.names.iter().map(|n| format!("{n}{suffix}")).collect();
+                let mut item = Map::new();
+                item.insert("id".into(), json!(source.id));
+                item.insert("group".into(), json!(server.group));
+                item.insert("aliases".into(), json!(aliases));
+                item.insert("explicit".into(), json!(source.ai == AiAccess::Named));
+                item.insert("engine".into(), json!(engine.title()));
+                item.insert("connect".into(), json!(connect));
+                if several {
+                    item.insert("forward".into(), json!(source.label));
+                }
+                let login = logins::login_for(&settings, &source.id);
+                let database = login.map(|l| l.database.trim().to_owned()).unwrap_or_default();
+                if !database.is_empty() {
+                    item.insert("database".into(), json!(database));
+                } else if engine == DatabaseEngine::Postgresql {
+                    item.insert("database".into(), json!("postgres"));
+                }
+                if let Some(port) = db::source_port(self.app.as_ref(), &source) {
+                    item.insert("port".into(), json!(port));
+                }
+                let status = self.app.tunnel_state(&source.tunnel);
+                item.insert("status".into(), json!(status.name()));
+                if let Some(detail) = status.detail() {
+                    item.insert("detail".into(), json!(detail));
+                }
+                servers.push(Value::Object(item));
+            }
+        }
+        let glossary = glossary_store::current_path(settings.glossary_path.as_deref());
+        json!({
+            "ok": true,
+            "enabled": settings.mcp_enabled,
+            "user": view.user(),
+            "glossary": glossary.to_string_lossy(),
+            "servers": servers,
+        })
+    }
+}
+
+// MARK: Requester name
+
+/// Launch helpers between the MCP client and the MCP process (Claude starts MCP servers through `disclaimer`).
+const HELPERS: &[&str] = &[
+    "disclaimer",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "env",
+    "npx",
+    "node",
+    "timeout",
+    "nohup",
+    "setsid",
+    "stdbuf",
+    "uv",
+    "uvx",
+];
+
+/// A launcher between the client and the MCP process: the names above, and an AppImage's runtime (the AppImage file
+/// itself is the parent of its app – MCP clients start `molecp.AppImage --mcp`, ADR 0015 update 2026-11-29).
+fn is_helper(name: &str) -> bool {
+    HELPERS.contains(&name) || name.to_lowercase().ends_with(".appimage")
+}
+
+/// A script interpreter is named by its script: `mcp_drive.py (python3.14)` instead of `python3.14` (seen
+/// 2026-11-29 – a test script showed only the interpreter).
+fn interpreter_label(name: &str, argv: &[String]) -> Option<String> {
+    let interpreter = name.starts_with("python") || ["ruby", "perl", "deno", "bun"].contains(&name);
+    if !interpreter {
+        return None;
+    }
+    let mut args = argv.iter().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "-m" {
+            return args.next().map(|module| format!("{module} ({name})"));
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        let script = arg.rsplit('/').next().unwrap_or(arg);
+        return Some(format!("{script} ({name})"));
+    }
+    None
+}
+
+/// The Claude Code CLI is called "claude"; app helpers (e.g. "Cursor Helper (Plugin)") get the name of their app.
+pub fn display_name(path: &str, executable: &str) -> String {
+    if executable == "claude" {
+        return "Claude Code".to_owned();
+    }
+    // Linux packages of the desktop apps (macOS takes the name of the .app below)
+    if executable == "claude-desktop" {
+        return "Claude Desktop".to_owned();
+    }
+    if let Some(index) = path.find(".app/") {
+        let app = &path[..index];
+        return app.rsplit('/').next().unwrap_or(app).to_owned();
+    }
+    executable.to_owned()
+}
+
+/// Name of the program that started the MCP process – shown in the approval dialog: "Claude Code", "Claude",
+/// "Cursor", …
+pub fn requester_name(stream: &LocalStream) -> Option<String> {
+    let mut current = peer::peer_pid(stream).filter(|p| *p > 0)?;
+    for _ in 0..5 {
+        let parent = peer::parent_pid(current).filter(|p| *p > 1)?;
+        let path = peer::executable_path(parent)?;
+        let path = path.to_string_lossy().into_owned();
+        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        if !is_helper(&name) {
+            let argv = molecp_platform::procs::arguments(parent).unwrap_or_default();
+            return Some(interpreter_label(&name, &argv).unwrap_or_else(|| display_name(&path, &name)));
+        }
+        current = parent;
+    }
+    None
+}
+
+// MARK: Listener
+
+/// The listening control socket; `stop` (or drop) ends the accept loop and removes the socket file if it is still
+/// ours.
+#[derive(Debug)]
+pub struct ControlServer {
+    path: PathBuf,
+    identity: SocketIdentity,
+    stopped: Arc<AtomicBool>,
+}
+
+impl ControlServer {
+    /// Listens on `path` (0600). A socket another process answers on (e.g. a second instance) is
+    /// **not** taken over (`BindError::AlreadyServed`). Tests must pass their own short path – never the default.
+    pub fn start(path: &Path, handler: Arc<ControlHandler>) -> Result<Self, BindError> {
+        let (listener, identity) = peer::bind_private(path)?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stopped);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(stream) = stream else { continue };
+                let handler = Arc::clone(&handler);
+                std::thread::spawn(move || serve(stream, &handler));
+            }
+        });
+        Ok(Self {
+            path: path.to_owned(),
+            identity,
+            stopped,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn stop(&self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // wake the accept loop so it sees the flag
+        let _ = LocalStream::connect(&self.path);
+        peer::remove_own_socket(&self.path, self.identity);
+    }
+}
+
+impl Drop for ControlServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn serve(stream: LocalStream, handler: &ControlHandler) {
+    let requester = requester_name(&stream);
+    let Ok(reader_stream) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(reader_stream);
+    let Some(line) = read_line_limited(&mut reader, MAX_REQUEST_LINE) else {
+        return;
+    };
+    let Ok(request) = serde_json::from_str::<Value>(&line) else {
+        return;
+    };
+    if !request.is_object() {
+        return;
+    }
+    let response = handler.handle(&request, requester.as_deref());
+    let mut stream = stream;
+    // the peer may be gone (MCP client cancelled): BrokenPipe is "peer gone"
+    let _ = stream.write_all(format!("{response}\n").as_bytes());
+    let _ = stream.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_lines() {
+        assert_eq!(display_name("/usr/local/bin/claude", "claude"), "Claude Code");
+        assert_eq!(
+            display_name(
+                "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin)",
+                "Cursor Helper (Plugin)"
+            ),
+            "Cursor"
+        );
+        assert_eq!(display_name("/usr/bin/python3", "python3"), "python3");
+        assert_eq!(
+            display_name("/usr/lib/claude-desktop/claude-desktop", "claude-desktop"),
+            "Claude Desktop"
+        );
+        let argv = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            interpreter_label(
+                "python3.14",
+                &argv(&["python3", "-I", "/tmp/x/mcp_drive.py", "parallel"])
+            )
+            .as_deref(),
+            Some("mcp_drive.py (python3.14)")
+        );
+        assert_eq!(
+            interpreter_label("python3", &argv(&["python3", "-m", "agent"])).as_deref(),
+            Some("agent (python3)")
+        );
+        assert_eq!(interpreter_label("claude", &argv(&["claude"])), None);
+        assert!(is_helper("timeout") && is_helper("molecp.AppImage") && !is_helper("cursor"));
+        let mut input = std::io::Cursor::new(b"{\"op\":1}\nrest".to_vec());
+        assert_eq!(read_line_limited(&mut input, 100).as_deref(), Some("{\"op\":1}"));
+        assert_eq!(read_line_limited(&mut input, 100), None); // no newline
+        let mut long = std::io::Cursor::new(vec![b'a'; 20].into_iter().chain([b'\n']).collect::<Vec<u8>>());
+        assert_eq!(read_line_limited(&mut long, 10), None);
+        assert_eq!(json_int(Some(&json!(5.0))), Some(5));
+        assert_eq!(json_int(Some(&json!("5"))), None);
+    }
+}

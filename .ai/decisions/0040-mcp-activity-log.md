@@ -1,0 +1,52 @@
+# 0040 MCP activity log: requests only, opt-in, day files with retention, live view
+**Status:** accepted (2026-11-28, with the user) – plan `../plan/2026-11-mcp-log.md`.
+
+**Context:** The user wants to see what AI assistants do through MoleCP's MCP server: which tools they call, what they
+read, which requests go to which server – live while the assistant works, and as a data flow picture ("like a solar
+system feeding a house", translated). Responses must not be logged. The log is optional and has a retention.
+
+The MCP server is a separate process per AI client session (`molecp-cli --mcp`). It answers `list_servers`,
+`find_data` and `describe_table` itself from the catalog files; tunnels, queries, file tools and remote MCP tools are
+requests to the app over the control socket. The app alone therefore does not see every call.
+
+**Decision:**
+- **The app is the only writer.** For every `tools/call` the MCP process sends `{"op":"logStart","tool","arguments",
+  "session":<its pid>}`; the app answers with a call id when the log is on (`null` otherwise – one local round trip per
+  call, no state in the MCP process) and the process sends `{"op":"logEnd","call","error","ms","size"}` when the call
+  is answered. Control requests made during the call carry `"call"`, so the app attaches what it executed itself: the
+  statement actually sent after the read-only check, the database, the approval result, size and SHA-256 of a file
+  read, the remote server and whether a write was allowed. The client name ("Claude Code", "Cursor") comes from the
+  app's peer lookup (`requester_name`), not from the client.
+- **Requests and outcome, never response content:** tool, target, request text (SQL, search words, path, remote
+  arguments), status (`ok` / `error` / `denied` / `rejected` / `unfinished`), duration, the size of the answer in
+  bytes (the serialized JSON-RPC result the client received) and, for a failed call, its error text (without the team
+  rules block, ≤ 2 000 characters – *update 2026-11-29, the user wants errors in the log; the first version left them
+  out because a database error may quote the statement, which the request field holds anyway*). Request texts are
+  capped (8 000 characters, marked as truncated). The pure part (what is extracted per tool, line format, retention) lives in
+  `molecp_catalog::mcp_log` with self-test cases.
+- **Opt-in:** `mcpLogEnabled` (default off) – SQL literals and search words may contain personal data. Off = nothing
+  recorded, not even in memory. Local only, never in diagnostics or exports.
+- **Storage:** JSON Lines, one file per local day `<log folder>/mcp-YYYY-MM-DD.jsonl` (ADR 0041) (0600), one line per
+  finished call. Retention `mcpLogDays` (default 7, 1–365): files whose date is older are deleted at launch, at the
+  first call of a new day and when the setting changes – by the date in the name, not the mtime. A day file stops at
+  20 MB with one marker line (an assistant in a loop must not fill the disk). The log janitor of the ssh logs ignores
+  these files (it only touches `*.log`).
+- **Live:** running calls exist in memory only; the app keeps the last 500 entries and sends changed entries as event
+  `mcp-log`, coalesced (≤ 10 per second). A call without `logEnd` (MCP process killed) is written as `unfinished`
+  after 15 minutes.
+- **UI:** the **Activity** main tab next to MCP (only while MCP access and the log are on; its icon shows running
+  calls and the number of new ones – *update 2026-11-29, the user wanted it more prominent*) and its own window
+  (`#/activity`, `activity_window_open`): settings (on/off, retention), a data flow view (AI clients → MoleCP → databases,
+  file sources, remote MCP servers; moving dots while a call runs, a coloured pulse when it ends, edge width = calls
+  of the last minute; plain SVG + CSS, `prefers-reduced-motion` respected, animation only while visible and active)
+  and the list with filters, day picker, Delete Log and Open Log Folder.
+
+**Consequences:** the control socket gains `logStart` / `logEnd` and an optional `call` field; an old MCP process
+without them simply does not appear in the log. Log lines come from processes of the same user (socket 0600) – they
+are data: length-capped, stored as JSON strings, never rendered as HTML. Clear Cache of the planned reset
+(`2026-11-reset.md`) deletes the MCP log too.
+
+**Rejected:** logging responses (data would leave the database into a second place); the MCP process writing the file
+itself (several processes, no live events, no rotation owner); a log in the settings file or the catalog folder (it is
+diagnostics, it belongs to the logs); row counts per query (the MCP answer is text – the size is neutral for all
+tools).

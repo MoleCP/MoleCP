@@ -1,0 +1,230 @@
+# Project: MoleCP
+
+Desktop app for macOS and Linux (Rust + Tauri 2, Vue 3 frontend; ADR 0001; Windows prepared, not built – ADR 0028) to manage
+SSH port forwards, SFTP mounts, a file browser, terminal sessions and read-only database access (Data tab, MCP server
+for AI assistants) for the connections in `connections.yaml` (ADR 0033: connections with modules – terminal, files,
+mount, database, port forward, remote MCP server), and to generate an SSH config from them.
+Cargo workspace in `rust/` (crates `molecp-*`, rules `25-rust.md`), frontend in `rust/ui/`.
+Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; macOS bundle executable `MoleCP` –
+`tauri.macos.conf.json`, system UIs like Control Center show the process name with only the first letter capitalized:
+"Molecp"), `molecp-cli` (headless CLI + MCP server),
+`molecp-askpass` (SSH_ASKPASS helper); folders/sockets `molecp` / `molecp-*`, env vars `MOLECP_*`.
+
+## Communication
+- Talk to the user in **German** (chat only).
+- **Repository language is English** (user, 2026-11-27): everything written into the repo – code, comments, UI texts,
+  logs, README, docs, CHANGELOG, `.ai/` rules/decisions/plans/prompts, test names, scripts – is English. Quotes of
+  the user's German wishes in plans/ADRs are translated (marked "translated"). German is allowed only as test or
+  dummy data where it is the point: non-ASCII handling (umlauts, "Straße"), German search words (glossary aliases,
+  `find_data` stop words), German-style dummy names/addresses.
+- The user tests with colleagues. Bugs often come as chat quotes or pasted logs from *their* machines – setups differ
+  (FUSE-T vs macFUSE, 1Password agent, no Touch ID, Linux desktops, …).
+- When asked a pure question (the user writes e.g. "just a question", "do NOT implement" in German) answer only – do not implement.
+- UX preference: quick actions over detailed overviews – one click for common tasks (e.g. connect a favorite), flat
+  menus without deep submenus, compact rows (favorites as one line with "n/m"). Ask before adding detail views.
+- UI conventions: clickable text buttons in the accent color, informational text (version, counts) grey; settings
+  apply immediately – the Settings "Close" button with "Changes are saved automatically." only closes the window
+  (same as the red close button; no Return shortcut, it would close while typing).
+- Wording: the tab is **Connections** (id `servers` in settings/routes for compatibility), a connection has **modules**,
+  a group is a **group** (never "department", also not in code), scope **Team / Personal** (ADR 0033).
+- Icons wherever they help recognition (user's wish, 2026-11-24): action buttons, choice dialogs ("Skip" /
+  "Take over"), export/import variants, module chips, connection types. Icon + text for actions and choices;
+  icon-only only in compact rows/toolbars, then with a tooltip and `aria-label`. Use the bundled inline-SVG sets
+  (`components/ui/Icon.vue`, `components/data/DIcon.vue`) and add new paths there – no icon fonts, no remote assets
+  (strict CSP), no emoji in the UI. One icon per meaning across the app (the same module icon in list, Connect,
+  panel and Data tab).
+- The window should rarely appear on its own: in menu bar mode the app starts without window; don't add flows that
+  open/activate the main window unless the user triggered them.
+
+## Layout
+Keep this table complete – every module in `rust/crates/*/src/` has a row (check:
+`for f in rust/crates/*/src/*.rs rust/crates/*/src/*/*.rs; do grep -q "${f#rust/crates/}" .ai/rules/00-project.md || echo $f; done`;
+modules in `commands/<area>/` only need their name in the area row).
+Crate responsibilities and what a crate must not contain: `25-rust.md` → Architecture.
+
+| Module | Purpose |
+|---|---|
+| `core/src/lib.rs` | Pure logic root: connections, SSH config, text helpers – no I/O |
+| `core/src/models.rs` | Runtime view `ServerEntry` (forwards, SFTP endpoint, database sources, `unsafe_value_problem`), projected from connections.yaml |
+| `core/src/connections.rs` | connections.yaml (ADR 0033): `Connection` + modules, reader/writer, validation, projection to `ServerEntry`, editable YAML blocks, `servers_of` for inline test fixtures |
+| `core/src/reset.rs` | Reset rules, pure (ADR 0039): levels, which catalog/data/temp files go, owner checks for the SSH export file and our Include block |
+| `core/src/sharing.rs` | Export filter (Team/Personal/Complete), import review (actions, changes, risks) and merge |
+| `core/src/yaml.rs` | Own minimal YAML parser (block style, literal blocks) and `quote` for connections.yaml / glossary.yaml |
+| `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
+| `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
+| `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
+| `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
+| `ssh/src/lib.rs` | Pure SSH logic root – no I/O |
+| `ssh/src/ssh_output.rs` | Interpreting `ssh -v` output: progress, noise, root-cause errors, PIN/signing failures, login phases |
+| `ssh/src/login_context.rs` | Which login an askpass request is for (jump host 1/2 or server 2/2) from the asking ssh's argv |
+| `ssh/src/askpass.rs` | Askpass decision logic: prompt kinds (passphrase, PIN, password, code, host key, touch), wire format |
+| `ssh/src/secrets.rs` | Secret values (`***` in Debug), secret-store entry names, in-memory PIN/passphrase/password state |
+| `ssh/src/host_keys.rs` | `HostKeyPins` (`hostkey:` → fingerprints) and `known_hosts` entries that bypass a pin |
+| `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
+| `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
+| `ssh/src/remote_cmd.rs` | SCP file sources (ADR 0037): the only path quoting for the remote shell, `find`/`ls` listing parser |
+| `ssh/src/text.rs` | String helpers of the crate |
+| `ssh/src/self_test.rs` | Self-test cases: PIN errors, prompt kinds, host keys, known_hosts |
+| `sql/src/lib.rs` | Pure SQL building blocks root (Data tab and MCP share them – ADR 0027) |
+| `sql/src/read_only.rs` | `ReadOnlySQL`: single read-only statements only (MySQL + PostgreSQL dialect), `check_select` |
+| `sql/src/quote.rs` | `SQLQuote`: identifier and literal quoting per engine |
+| `sql/src/table.rs` | `TableRef`, `SortKey`, `TableQuery` (filter/order/limit/offset, `checked`) |
+| `sql/src/tabular.rs` | Parser for `mysql --batch` / `psql` output (structured mode for the Data tab) |
+| `sql/src/structure.rs` | Columns (with collation), keys, foreign keys of one table; table metadata line |
+| `sql/src/overview.rs` | Schema overview: tables with engine/rows/sizes/collation/times, columns with another collation |
+| `sql/src/lexer.rs` | SQL tokens (colors), statement under the cursor, SELECT-only check |
+| `sql/src/completion.rs` | Autocompletion of the Query editor and WHERE filter from the catalog |
+| `sql/src/variables.rs` | MySQL user variables in the Query tab (`SET @var` substitution before the check) |
+| `sql/src/qualify.rs` | Database prefix for table names of a query sent to a remote MCP query tool without a database argument (runs before the read-only check) |
+| `sql/src/saved.rs` | Named query tabs (`SavedQuery`/`QueryStore`) |
+| `sql/src/kind.rs` | Column kind for type colors |
+| `sql/src/binary.rs` | Binary columns as readable text (UUIDs, hex) |
+| `sql/src/format.rs` / `sql/src/xml.rs` | Value viewer formats (JSON/XML pretty, hex); minimal XML parser + printer |
+| `sql/src/export.rs` | Export rendering (CSV, TSV, JSON, SQL, Markdown, …) and options |
+| `sql/src/functions.rs` | Short help for ≈100 MySQL/PostgreSQL functions, call/argument under the cursor |
+| `sql/src/grid.rs` | Text helpers of the Data grid (copy formats, menus) |
+| `sql/src/source.rs` | Server picker icons of the Data tab |
+| `sql/src/catalog.rs` | Catalog tables as the completion needs them |
+| `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
+| `sql/src/text.rs` | String helpers of the crate |
+| `sql/src/self_test.rs` | Self-test cases: Data tab queries, read-only check, formats |
+| `catalog/src/lib.rs` | Pure logic of the MCP data features root |
+| `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts |
+| `catalog/src/catalog.rs` | Per-user data catalog model (JSON per server) |
+| `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more) |
+| `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
+| `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
+| `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
+| `catalog/src/remote.rs` | Remote MCP gateway, pure (ADR 0034): HTTP/SSE parsing, JSON-RPC, OAuth helpers (PKCE, metadata URLs), tool review, gateway names |
+| `catalog/src/files.rs` | Files for AI assistants, pure (ADR 0037): file catalog (metadata, SHA-256, summaries), paths inside a source, search, personal-data check of summaries, file tool definitions |
+| `catalog/src/remote_data.rs` | MCP servers in the Data tab, pure (ADR 0036): tool roles (list tables / describe / query), answers → rows (JSON, TSV, Markdown, CSV), tool browser form + argument check |
+| `catalog/src/text.rs` | String helpers of the crate |
+| `catalog/src/self_test.rs` | Self-test cases: MCP scope |
+| `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
+| `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
+| `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
+| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007) |
+| `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
+| `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
+| `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
+| `platform/src/mounts.rs` | Mount table (`getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo`) and unmount helpers |
+| `platform/src/peer.rs` | IPC sockets and peer lookups for the askpass peer check (ADR 0022) |
+| `platform/src/command.rs` | `command()` for external tools: children get no AppImage library/data paths |
+| `platform/src/desktop.rs` | Linux AppImage: desktop entry + hicolor icon so Wayland shows the logo as window icon |
+| `platform/src/procs.rs` | Parent pid, executable path, argv, process list, descendants, signals |
+| `platform/src/terminal.rs` | Opens a terminal running a command script |
+| `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart) |
+| `platform/src/notify.rs` | Notifications with a click action (dropped tunnels) |
+| `platform/src/time.rs` | Local timestamps without a date crate |
+| `platform/src/ids.rs` | UUID text for connections/logins/query tabs; OS randomness (`/dev/urandom`) for OAuth |
+| `platform/src/ffi.rs` / `platform/src/ffi/auth.rs` | The only `unsafe`: thin libc / framework wrappers |
+| `auth/src/lib.rs` | Askpass server and secrets layer root (security critical – `30-ssh-security-keys.md`) |
+| `auth/src/server.rs` | Askpass unix socket, peer check (ADR 0004, 0022) |
+| `auth/src/coordinator.rs` | One dialog at a time, one ssh per security key operation, touch notices, cancelled logins |
+| `auth/src/responder.rs` | Answers one request: saved values, PIN/passphrase/password/one-time-code rules |
+| `auth/src/presenter.rs` | What the UI must implement for askpass dialogs |
+| `auth/src/vault.rs` | The one secrets item: read once, never write while unread |
+| `auth/src/lock.rs` | Timeout lock for remembered secrets |
+| `auth/src/tests.rs` | Rule tests with a scripted presenter and an in-memory store |
+| `askpass/src/main.rs` | `SSH_ASKPASS` helper: forwards the prompt, prints the answer |
+| `askpass/src/client.rs` | Helper → app request over the askpass socket |
+| `askpass/src/fallback.rs` / `askpass/src/dialog.rs` | App not running: serialized own dialogs, no secret store access |
+| `askpass/src/output.rs` | The helper's only stdout writer (protocol) |
+| `engine/src/lib.rs` | Orchestration root |
+| `engine/src/engine.rs` | The engine: settings, servers, connection managers |
+| `engine/src/settings.rs` | Per-user settings file (`settings.json`, camelCase keys) |
+| `engine/src/servers.rs` | Loaded servers and derived state (selection, ports, aliases) |
+| `engine/src/config.rs` | Engine paths, binaries, session strategy |
+| `engine/src/process.rs` | Child processes: argument arrays, askpass environment, log files |
+| `engine/src/tunnels.rs` | One `ssh -N` per forward module (`<server>+<module>`, ADR 0033; a server id = all of them), queue, status, orphaned tunnels at launch |
+| `engine/src/sessions.rs` | Pre-authenticated ControlMaster per host alias (ADR 0009/0020) |
+| `engine/src/mounts.rs` | sshfs mounts over the session master, tear-down, reconnect |
+| `engine/src/browser.rs` / `engine/src/sftp_client.rs` | SFTP file browser: state, queue, transfers; client over `ssh -s … sftp` |
+| `engine/src/uploads.rs` | Uploads with `sftp -b` |
+| `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
+| `engine/src/login_test.rs` | "Test Login" in the Connections tab |
+| `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
+| `engine/src/ssh_state.rs` | SSH setup state (keys, `Include`, foreign `Host` patterns) |
+| `engine/src/logs.rs` | Caps/cleans log files |
+| `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
+| `engine/src/hooks.rs` | What the managers need from `molecp-auth` |
+| `data/src/lib.rs` | Database and MCP parts root |
+| `data/src/db.rs` | Database connection of a server, MySQL/PostgreSQL client processes (read-only transaction) |
+| `data/src/logins.rs` | Personal database logins (ADR 0019) |
+| `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
+| `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
+| `data/src/glossary_store.rs` | Glossary file (own copy or chosen file), file watch |
+| `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
+| `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
+| `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Cursor |
+| `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
+| `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
+| `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
+| `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
+| `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
+| `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
+| `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
+| `app/src/main.rs` | Tauri app: windows (hidden at start), tray, single instance, startup |
+| `app/src/core.rs` | Central app state: engine, auth, data |
+| `app/src/auth_setup.rs` / `app/src/dialogs.rs` | Askpass layer with dialog windows as presenter; MCP approval dialog |
+| `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
+| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
+| `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
+| `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (MCP tab → Remote Servers), `file_sources` (MCP tab → File Sources, Clear All), `mcp_log` (MCP tab → Activity), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries` |
+| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab, Data windows, MCP tab: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
+
+Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Servers / MCP, PanelView, SettingsView,
+BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
+contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
+
+## Files the app writes
+Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets). Settings → General → Reset /
+`molecp-cli --reset` (ADR 0039, `molecp_data::reset`) removes all of them – a new place must be added there too.
+- Askpass and MCP control sockets `molecp-askpass-<uid>.sock`, `molecp-control-<uid>.sock` (0600) in `$TMPDIR`
+  (`$XDG_RUNTIME_DIR`).
+- App runtime folder (ADR 0041, `paths::app_runtime_dir`, 0700): macOS `~/Library/Caches/MoleCP/` (Linux
+  `/run/user/<uid>/molecp/`, fallback `/tmp/molecp-<uid>/`): `connections.conf` (app-internal config, written before
+  every ssh start), `cm-*` control sockets, terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
+  `test-login.batch` / `upload-<id>.batch`.
+- Logs (ADR 0041, `paths::log_dir`, 0700, `EnginePaths::log_file`): macOS `~/Library/Logs/MoleCP/` (Linux
+  `~/.local/state/molecp/log/`): `session-*.log`, `mount-*.log`, `tunnel-*.log` (all attempts appended,
+  `=== Connect <time> ===`), `browse-*.log` (file browser's ssh), `upload-*.log`, `test-login*.log`. `~/.ssh/molecp/`
+  of builds before 2026-11-29 is removed once at launch (`Engine::clean_former_dir`).
+- `molecp-drag/` in the temp folder – files dragged from the file browser (cleared when the first browser opens and at
+  quit); downloads write `.<name>.molecp-download` next to the target until complete.
+- `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
+- Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
+  only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
+  chosen in the MCP tab), `catalog/<server>.json` (0600, folder 0700; further databases of a server
+  `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
+  of a remote MCP server (ADR 0034); `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
+  SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
+  (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
+  `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
+  `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
+- Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
+  extra groups (`extraCategories`), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
+  (`fileCatalogMaxAgeHours` default 24, `fileSummaries` absent = ask once – ADR 0037; modules may override both), MCP
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
+  ssh's own user name and default keys), database logins (`databaseLogins`,
+  `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
+  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off.
+  Two server selections: `connectServers` (Connect tab + menu bar, ticked in the Connections tab) and
+  `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
+  "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
+- "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
+- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (`NoDisplay=true`, marker `X-MoleCP-AppImage=true` –
+  a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
+  when the AppImage moved (`molecp_platform::desktop`).
+- Secret store: one item, macOS Keychain generic password service "MoleCP" / account "secrets"; Linux Secret Service
+  attributes `application=molecp`, `account=secrets` (JSON of passphrases/PINs/passwords).
+
+## Team data (outside the repo)
+The user's team data – `connections.yaml` (team export, converted from the former `servers.yaml` on 2026-11-24,
+ADR 0033), the old `servers.yaml`, the team `glossary.yaml` and `user.yaml` – lives **outside the project** in
+`../MoleCP-team/` since 2026-11-25 (the repo must not show the employer's systems – `50-user-files-and-release.md`).
+It is not app code: hostnames come from the team's infrastructure repos – ask the user for the source of truth before
+adding or correcting hosts, and only add servers the user asked for. Never copy it (or parts of it) back into the
+repo; examples, fixtures and test data use neutral names.

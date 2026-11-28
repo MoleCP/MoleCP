@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MoleCP – User Guide</title>
+<!-- Source of docs/MoleCP-User-Guide.pdf – edit here, then run docs/guide/render.sh. Screenshots: mock data only. -->
+<style>
+  @page { size: A4; margin: 16mm 15mm 18mm 15mm; }
+  :root { --accent: #2563eb; --muted: #5b6270; --line: #d9dde4; --soft: #f3f5f8; --warn: #b45309; }
+  * { box-sizing: border-box; }
+  body { font: 10.5pt/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; color: #1c2027; margin: 0; }
+  h1 { font-size: 26pt; margin: 0 0 4px; letter-spacing: -0.5px; }
+  h2 { font-size: 15pt; margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 1.5px solid var(--line); break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 16px 0 4px; break-after: avoid; }
+  p { margin: 6px 0; }
+  ul, ol { margin: 6px 0; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code { font: 9pt "SF Mono", Menlo, monospace; background: var(--soft); padding: 1px 4px; border-radius: 3px; }
+  pre { font: 8.8pt/1.45 "SF Mono", Menlo, monospace; background: var(--soft); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; break-inside: avoid; }
+  figure { margin: 10px 0 14px; break-inside: avoid; }
+  figure img { width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+  figure.narrow img { width: 46%; }
+  figcaption { color: var(--muted); font-size: 9pt; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.5pt; break-inside: avoid; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--soft); font-weight: 600; }
+  .lead { font-size: 12pt; color: var(--muted); margin-bottom: 14px; }
+  .meta { color: var(--muted); font-size: 9pt; }
+  .note { border-left: 3px solid var(--accent); background: #eef3fe; padding: 6px 10px; border-radius: 0 6px 6px 0; margin: 10px 0; break-inside: avoid; }
+  .warn { border-left-color: var(--warn); background: #fdf3e7; }
+  .cover { border-bottom: 3px solid var(--accent); padding-bottom: 12px; margin-bottom: 10px; }
+  .toc { columns: 2; font-size: 10pt; margin: 8px 0 0; }
+  .toc li { break-inside: avoid; }
+  .page-break { break-before: page; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>MoleCP</h1>
+  <div class="lead">Connections to your servers, databases, files and team MCP servers – from the menu bar.</div>
+  <div class="meta">User guide · Beta · macOS and Linux · as of November 2026</div>
+</div>
+
+<ol class="toc">
+  <li>What MoleCP does</li>
+  <li>Install</li>
+  <li>First start: import your team's connections</li>
+  <li>Connect tab and menu bar</li>
+  <li>Connections and modules</li>
+  <li>Creating a connection (wizard)</li>
+  <li>Team, personal and sharing</li>
+  <li>Data tab</li>
+  <li>AI assistants (MCP)</li>
+  <li>Security</li>
+  <li>Troubleshooting</li>
+</ol>
+
+<h2>1. What MoleCP does</h2>
+<p>MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file
+browser, terminal sessions and read-only database access – also for AI assistants such as Claude or Cursor. It uses
+the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own
+dialogs and can keep them in the Keychain.</p>
+<p>Everything is organized as <b>connections</b>: a connection says <i>how</i> you reach something (a host, maybe
+through a jump host), its <b>modules</b> say <i>what</i> you do there – terminal, files, mount, database, port forward
+or a remote MCP server.</p>
+
+<h2>2. Install</h2>
+<h3>macOS (14 or newer)</h3>
+<ol>
+  <li>Unzip <code>MoleCP.zip</code> and move <code>MoleCP.app</code> to <code>Applications</code>.</li>
+  <li>The app is not notarized. On the first start macOS says it “cannot verify” the app – open
+    <b>System Settings → Privacy &amp; Security → Open Anyway</b>, or run once:
+    <pre>xattr -dr com.apple.quarantine /Applications/MoleCP.app</pre></li>
+  <li>MoleCP lives in the menu bar (mole icon). It starts at login and opens no window on its own.</li>
+</ol>
+<h3>Linux</h3>
+<p>Install the <code>.deb</code> package or start the AppImage. GNOME needs the AppIndicator extension for the tray
+icon; without a tray everything works from the main window.</p>
+<h3>Requirements</h3>
+<p><b>Settings → Requirements</b> shows what is missing and copies the install command:</p>
+<table>
+  <tr><th>Tool</th><th>Needed for</th></tr>
+  <tr><td>OpenSSH from Homebrew (macOS)</td><td>logins with a security key – Apple's ssh can't use them</td></tr>
+  <tr><td>sshfs + macFUSE or FUSE-T</td><td>mounting SFTP folders in the Finder</td></tr>
+  <tr><td><code>mysql</code> / <code>psql</code> client</td><td>Data tab and AI assistants on MySQL / PostgreSQL</td></tr>
+  <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
+</table>
+
+<h3>Reset and uninstall</h3>
+<p><b>Settings → General → Reset</b> shows a list (with sizes) before anything is removed:</p>
+<ul>
+  <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
+    collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
+  <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
+    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop and Cursor. Every
+    connection ends, then MoleCP quits. Export your connections first if you want to keep them (Connections tab →
+    Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
+</ul>
+<p>Afterwards delete the app itself: move <code>MoleCP.app</code> to the Trash, delete the AppImage, or
+<code>sudo apt remove molecp</code>. Not touched: <code>~/.ssh/known_hosts</code>, your mount folder, a glossary file
+you chose elsewhere and exported files. If the app does not start any more: <code>molecp-cli --reset all</code>
+(add <code>--dry-run</code> to only see the list).</p>
+
+<h2>3. First start: import your team's connections</h2>
+<p>The first start opens the <b>Connections</b> tab. Click <b>Import…</b> and choose the file you got from your team
+(for example <code>connections_team_sales.yaml</code>). MoleCP asks how to treat it:</p>
+<ul>
+  <li><b>My file – import</b>: your own export (e.g. from your other Mac) – imported right away.</li>
+  <li><b>Foreign file – review</b>: from a colleague or chat – you see every connection with what is new, what changes
+    and what to look at before anything is imported.</li>
+</ul>
+<figure><img src="img/import-review.png" alt="Import review">
+<figcaption>Review of a foreign file: new and changed connections, points to check (missing host keys, jump hosts,
+addresses that are opened), and a connection that only carries personal modules – skip it or take it over as your own
+copy. The document icon opens a connection as YAML to adjust it before importing.</figcaption></figure>
+<p>Then tick <b>Connect</b> next to the connections you use – they appear in the Connect tab and in the menu bar.
+Your SSH user and key are set once in <b>Settings → SSH</b> (identities). Light or dark windows:
+<b>Settings → General → Appearance</b> (System follows your Mac or desktop).</p>
+
+<h2 class="page-break">4. Connect tab and menu bar</h2>
+<figure><img src="img/connect.png" alt="Connect tab">
+<figcaption>Connect tab: one row per connection with one button per module. A connection with several databases or
+forwards gets one row per module – each connects on its own. The SFTP row below a server mounts its folder.</figcaption></figure>
+<ul>
+  <li><b>Connect / Disconnect</b> starts or ends a tunnel. The local port is shown next to it – AI assistants, the Data
+    tab and your own tools (DBeaver, browser) use it. The copy icon copies a ready command or JDBC URL.</li>
+  <li><b>Modules each have their own tunnel</b>: on a server with <code>mysql</code> and <code>grafana</code> you can
+    connect just one of them. Each tunnel logs in on its own – with a security key that is one touch per module.</li>
+  <li><b>Mount</b> mounts the SFTP folder (Finder icon opens it, upload by button or drag &amp; drop on the row).</li>
+  <li>The <b>file browser</b> (arrows icon) and the <b>terminal</b> open over the same login – one touch for both.
+    On a server with <b>SCP only</b> the arrows icon is grey: the file browser needs SFTP, your assistant reads the files
+    over SCP.</li>
+  <li>The <b>☆</b> on a row puts exactly that into a favorites group: a module tunnel, the tunnels of a server or its
+    mount. Favorites connect with one click (Connect tab and menu bar, “2/3 connected”).</li>
+</ul>
+<div class="two">
+<figure><img src="img/panel.png" alt="Menu bar panel"><figcaption>Menu bar panel: favorites, active connections,
+groups. Return in the search field connects the first hit. With connections of several teams a drop-down shows one
+team or all.</figcaption></figure>
+<div>
+<h3>Security key</h3>
+<p>While ssh waits for your key, MoleCP shows “Touch your security key” with the step (“1/2 Jump host …”). Pull the key
+and MoleCP ends its connections (Settings → SSH). Network changes (LAN ↔ Wi-Fi) reconnect the tunnels that ran.</p>
+<h3>Jump hosts</h3>
+<p>Jump hosts have their own row: open a terminal or the file browser on them directly.</p>
+</div>
+</div>
+
+<h2 class="page-break">5. Connections and modules</h2>
+<figure><img src="img/connections.png" alt="Connections tab">
+<figcaption>Connections tab: the list shows each connection with its module icons (hover for details), team tags and a
+person icon for personal parts. On the right the overview – fields only appear when you click Edit or the pencil of a
+module.</figcaption></figure>
+<table>
+  <tr><th>Module</th><th>What it does</th></tr>
+  <tr><td>Terminal</td><td>ssh session in your terminal app</td></tr>
+  <tr><td>Files</td><td>file browser over the SSH login (start folder optional)</td></tr>
+  <tr><td>Mount</td><td>SFTP folder in the Finder – on the connection's host or on <b>another host</b> (own port,
+    jump host, user, host key)</td></tr>
+  <tr><td>Database</td><td>MySQL / PostgreSQL through its own tunnel; choose whether it appears in the Data tab and
+    whether AI assistants may use it automatically, only when named, or not at all</td></tr>
+  <tr><td>Port forward</td><td>any port, optionally with a web address for “Open” (http/https only)</td></tr>
+  <tr><td>MCP server</td><td>a remote MCP server for AI assistants – directly by URL or through the connection</td></tr>
+</table>
+<p><b>Personal settings on this Mac</b> (below the overview) are yours only and never exported: Connect selection and
+SSH identity. Settings of a single module are in the module itself, under <b>Your settings</b>: the database login,
+your own local port, the SFTP user and mount point. Both apply immediately, without Save, and never go into exports.</p>
+<p><b>Test Login</b> logs in once with the current values (also unsaved) and offers to <b>pin</b> the host key it saw.</p>
+
+<h2>6. Creating a connection (wizard)</h2>
+<figure><img src="img/wizard-type.png" alt="New connection wizard">
+<figcaption>New… opens the wizard: choose what you connect, then name and login (with Test Login), the modules and
+finally group, teams and whether it is a team or personal connection.</figcaption></figure>
+<p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
+“Offer as jump host”: other connections can log in through it.</p>
+
+<h2 class="page-break">7. Team, personal and sharing</h2>
+<ul>
+  <li><b>Team</b> connections are what your team shares; editing one is a team change.</li>
+  <li><b>Personal</b>: a whole connection or single modules (e.g. your own forward to a web UI on a team server). The
+    connection's choice is inherited by its modules and can be switched per module.</li>
+  <li><b>Teams</b> are tags on connections (one connection can belong to several teams). <b>Groups</b> only arrange
+    the list.</li>
+  <li>Passwords, PINs and tokens are never part of a file – they stay in the Keychain (Linux: Secret Service).</li>
+</ul>
+<figure><img src="img/export.png" alt="Export dialog">
+<figcaption>Export: pick connections (filter by team), then Personal, Team or Complete. The file name follows the
+suffix you type, e.g. <code>connections_team_sales.yaml</code>. Jump hosts the connections need travel along.</figcaption></figure>
+
+<h2>8. Data tab</h2>
+<p>Browse tables, filter, sort and run SELECT queries on the databases of your connections – always read-only (read-only
+transaction plus a check of every statement). Database logins are set per database in its module (<i>Your settings → Login</i>).
+If the database's tunnel is not connected yet, the Data tab offers to connect just that one – once it is up, the
+table, its structure or the schema overview load again by themselves.</p>
+<ul>
+  <li><b>Schema overview</b>: click a schema (MySQL database / PostgreSQL schema) in the sidebar to see all its tables
+    with engine, estimated rows, data and index size, collation, auto increment, created / updated and comment. Click a
+    column header to sort, a row to open the table. The collations in use are listed on top – mixed collations are
+    marked, because joining text columns of different collations may need <code>COLLATE</code> and skip indexes. The
+    arrow only folds the schema.</li>
+  <li><b>Structure</b> shows each column's collation (other than the table's: orange) and a line with engine, table
+    collation, rows, sizes and times.</li>
+</ul>
+<h3>MCP servers in the Data tab</h3>
+<figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">
+<figcaption>An MCP server in the Data tab (badge <b>MCP</b>): the Tools pane builds a form from each tool's input
+schema and shows the answer as a table, JSON or text.</figcaption></figure>
+<p>The MCP server modules of your connections show up in the server list too. MoleCP uses the server's tools where it
+can recognize them: a tool that <b>lists tables</b> fills the sidebar, one that <b>describes a table</b> fills
+<b>Structure</b>, and a <b>query</b> tool runs the <b>Data</b> pages, Count and the <b>Query</b> tab – still SELECT
+only. What works depends on the server; the <b>Tools</b> pane always lets you call any tool by hand. The database
+chosen in the Query tab goes to the query tool – as its database argument, or as the prefix of the table names after
+FROM/JOIN (visible in the sent statement).</p>
+<ul>
+  <li>Only tools you confirmed for <b>reading</b> run – review new tools right in the Tools pane, in the Connections tab
+    (connection → <b>MCP login and tools</b>) or under MCP → Remote Servers (the same decision applies to AI
+    assistants). Tools that write never run from the Data tab.</li>
+  <li>An MCP server starts <b>not connected</b> (grey dot), also when it is reachable by its URL. <b>Connect</b> in the
+    sidebar starts its tunnel (if it has one), opens the login in your browser when the server needs one and none is
+    saved (<b>Connect &amp; Log In</b>), and opens a session – then the dot turns green. <b>Disconnect</b> ends the
+    session (a tunnel stays; disconnect it in the Connect tab). Opening a table while not connected asks
+    <b>Connect to …?</b> first.</li>
+  <li><b>Log in…</b> also appears right next to a login error in the Data tab; the login fetches the tools too.
+    <b>Fetch Tools</b> reads the tool list again.</li>
+  <li>If no tool names MySQL or PostgreSQL, MoleCP assumes MySQL quoting (shown in the Tools pane).</li>
+</ul>
+
+<h2>9. AI assistants (MCP)</h2>
+<p>Under <b>Settings → MCP</b> MoleCP registers itself in Claude Code, Claude Desktop or Cursor (listed there as
+<b>MoleCP</b>). The assistant can then
+list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
+catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
+the catalog, the assistant can collect it again for a connected server (<i>refresh_catalog</i>).</p>
+<h3>Remote MCP servers</h3>
+<figure><img src="img/mcp-remote.png" alt="Remote MCP servers">
+<figcaption>MCP tab → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.</figcaption></figure>
+<p>The same card is in the Connections tab under each connection with an MCP module (<b>MCP login and tools</b>);
+each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).</p>
+<ul>
+  <li><b>Log in…</b> opens the server's login page in your browser (OAuth) – only when you click it – and fetches the
+    tools afterwards. When your assistant calls a tool and you are not logged in, MoleCP asks you in a dialog (like
+    before a tunnel): <b>Log in…</b> continues the request after the login, <b>Not Now</b> declines it.</li>
+  <li><b>Fetch tools</b>, then decide per tool: <b>Read</b>, <b>Write</b> or <b>Blocked</b>. The server's own “read
+    only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is blocked
+    until you confirm it again.</li>
+  <li><b>Allow writing tools on this Mac</b> (Linux: <i>this computer</i>) offers Write tools – and MoleCP still asks before every single call.</li>
+  <li>After a login or review MoleCP tells your assistant that its tool list changed – a running session picks up the
+    tools by itself (if an older assistant does not, restart its MCP connection).</li>
+  <li><b>MCP → Data Catalog</b> lists the remote servers too, with the tables read through their confirmed tools
+    (<i>find_data</i> does not search them – the assistant uses the server's own tools). <b>Update Now</b> reads them
+    again; servers behind a tunnel have a <b>Connect</b> button right there.</li>
+</ul>
+
+<h3>Files for your assistant</h3>
+<figure><img src="img/mcp-files.png" alt="File sources">
+<figcaption>MCP tab → File Sources: what your assistant may read – with the stored metadata and AI summaries.</figcaption></figure>
+<p>Your assistant can find and read files of the <b>Files</b> and <b>Mount</b> modules of your connections (SFTP, or
+<b>SCP only</b> for servers without SFTP) and of <b>Local folder</b> modules – a connection without SSH, like an MCP
+server by URL (<b>New… → Local folder</b>, e.g. a Dropbox folder). A Files or Mount module is no file source until you
+turn on <b>AI assistants</b> in the module.</p>
+<ul>
+  <li>Per module: <b>Files: offered / only when named / not shared</b>, <b>Include hidden files and folders</b> (names
+    starting with a dot such as <code>.env</code> are left out by default), <b>AI summaries</b> and <b>Metadata age</b>
+    – both override the general settings in <b>Settings → MCP → Files</b>.</li>
+  <li>Nothing is read before you allow it: the assistant asks with <b>Allow file access?</b>, or you click
+    <b>Access</b> in <b>MCP → File Sources</b>. <b>End Access</b> stops it. Remote folders log in like the file browser
+    and are read over SFTP – never through a mount.</li>
+  <li>On access MoleCP reads the folder list again when it is older than the limit (default 24 hours); <b>Refresh</b>
+    forces it. Reading a file stores its SHA-256; <b>Index with Checksums</b> does it for all files.</li>
+  <li><b>AI summaries</b>: the assistant may store a short summary of a file it read. Unless the module decides, MoleCP
+    asks once: <b>Yes</b>, <b>Ask Each Session</b> or <b>Never</b> (change it in Settings → MCP). Summaries stay on your
+    computer, belong to that version of the file and must not contain personal or confidential data – texts with
+    e-mail addresses, phone numbers, IBANs, card numbers or passwords are refused. <b>Clear Summaries…</b> removes them,
+    <b>Clear Stored Metadata…</b> everything of a source; <b>Data Catalog → Clear All…</b> removes every stored
+    catalog.</li>
+</ul>
+
+<h3>Activity log</h3>
+<figure><img src="img/mcp-activity.png" alt="MCP activity">
+<figcaption>The Activity tab: what your assistants do through MoleCP, live – as a data flow and as a list.</figcaption></figure>
+<p>Turn on <b>Record activity</b> (Settings → MCP → Activity log) to get the <b>Activity</b> tab next to MCP. Its icon shows a
+pulsing dot while a call runs and the number of new calls since you last looked (red when one was not OK); the window
+button opens it in its own window, next to the Connect tab. It shows which tools your
+assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after the read-only check), what it
+searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval
+dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. The log is off by default because requests can contain
+personal data (for example values in SQL).</p>
+<ul>
+  <li>The <b>data flow</b> shows your assistants on the left, MoleCP in the middle and databases, file sources, remote
+    MCP servers and the catalog on the right. A running call moves along its line; when it ends, the line flashes green
+    (OK), orange (you denied it, or the read-only check rejected it) or red (error). Thicker lines = more calls in the
+    last minute. Hovering a box outlines its calls in the list; a click filters by it, <b>Ctrl-click</b>
+    (<b>⌘-click</b> on the Mac) adds or removes a box – also <b>+n more</b>, which stands for everything it hides.</li>
+  <li>Click a row for the whole request and the details; a failed call shows its error message there and as a
+    tooltip over <b>Error</b>. The size column says how big the answer was (its content is not recorded).
+    <b>Pause</b> freezes the list while recording goes on.</li>
+  <li>The log stays on your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and is kept for the
+    days you choose (<b>Keep</b>: today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b> menu.
+    The trash button deletes it.</li>
+</ul>
+
+<h2 class="page-break">10. Security</h2>
+<ul>
+  <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
+    <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
+  <li>Saved passphrases, PINs and passwords live in one Keychain item. A timeout lock forgets them after inactivity
+    (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>
+  <li>Pinned host keys: a matching key is trusted without asking, a different one is refused.</li>
+  <li>Files from colleagues are checked on import: no shell commands, only http/https addresses, names without
+    special characters. Review foreign files before importing them.</li>
+  <li>Databases are read-only for the Data tab and AI assistants. Still use a read-only database user where you can.</li>
+  <li>Files: AI assistants read only after you allowed access, and never change files. Paths cannot leave the shared
+    folder; local folders on network mounts are refused.</li>
+</ul>
+
+<h2>11. Troubleshooting</h2>
+<p>First step for any connection problem: the <b>log</b> icon of the row (full ssh output). <b>Settings → General →
+Support → Copy Diagnostics</b> collects versions, setup and recent logs without secrets – send it to the team.</p>
+<table>
+  <tr><th>Message</th><th>Cause and fix</th></tr>
+  <tr><td>Local port … is already in use</td><td>another program holds the port:
+    <code>lsof -nP -iTCP:&lt;port&gt; -sTCP:LISTEN</code> shows which one.</td></tr>
+  <tr><td>the server is not reachable</td><td>the host can't be reached: connect the VPN, check the network.</td></tr>
+  <tr><td>Permission denied (publickey)</td><td>on macOS with a security key: install OpenSSH from Homebrew (Settings
+    → Requirements); otherwise the key is not authorized on the server.</td></tr>
+  <tr><td>Tunnel connected, but connections fail (<i>administratively prohibited</i>)</td><td>the login may not forward
+    ports – a server setting (<code>restrict</code> / <code>no-port-forwarding</code>).</td></tr>
+  <tr><td>Terminal: PTY allocation request failed</td><td>the login allows no terminal (sftp-only, <code>no-pty</code>);
+    use files and mount instead.</td></tr>
+  <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in the Connections
+    tab (MCP login and tools) or in MCP → Remote Servers (connect the tunnel first if the server is reached through
+    one).</td></tr>
+  <tr><td>Remote MCP: the saved login could not be read</td><td>the saved passwords are locked and the unlock prompt
+    was cancelled (or the keychain access denied): click <b>Try again</b> and confirm the prompt – no new login
+    needed.</td></tr>
+  <tr><td>Remote tools don't show up</td><td>log in, review and confirm them – the assistant is told within a few
+    seconds; an assistant that ignores the notice needs its MCP connection restarted.</td></tr>
+</table>
+
+</body>
+</html>

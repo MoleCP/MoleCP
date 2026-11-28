@@ -1,0 +1,283 @@
+//! Local IPC sockets and process lookups for the askpass peer check (ADR 0022) and `LoginContext`.
+//!
+//! Peer pid: macOS `LOCAL_PEERPID`, Linux `SO_PEERCRED`; process lookups (exe, parent, argv, signals) come from
+//! [`crate::procs`]. Windows (later): named pipes behind the same names.
+//!
+//! The auth crate only uses [`LocalListener`] / [`LocalStream`] and the functions here – no Unix API outside this
+//! crate.
+
+use crate::ffi::auth as ffi;
+use crate::procs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Listening IPC endpoint (unix socket).
+#[cfg(unix)]
+pub type LocalListener = std::os::unix::net::UnixListener;
+/// Connected IPC stream (unix socket).
+#[cfg(unix)]
+pub type LocalStream = std::os::unix::net::UnixStream;
+
+/// macOS `sockaddr_un.sun_path` holds 104 bytes incl. NUL, Linux 108 – stay at the smaller limit everywhere.
+pub const MAX_SOCKET_PATH: usize = 103;
+
+/// Default askpass socket: macOS `NSTemporaryDirectory()/molecp-askpass-<uid>.sock` (one app
+/// instance per socket), Linux `$XDG_RUNTIME_DIR/molecp-askpass.sock` (fallback `/tmp/molecp-<uid>/`, 0700).
+pub fn askpass_socket_path() -> PathBuf {
+    socket_path("askpass")
+}
+
+/// `<runtime dir>/molecp-<name>[-<uid>].sock` – shared by the askpass and control sockets.
+pub fn socket_path(name: &str) -> PathBuf {
+    let uid = crate::ffi::uid();
+    #[cfg(target_os = "macos")]
+    {
+        let dir = ffi::user_temp_dir().unwrap_or_else(std::env::temp_dir);
+        dir.join(format!("molecp-{name}-{uid}.sock"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let dir = runtime_dir(std::env::var_os("XDG_RUNTIME_DIR"), uid, &|dir| {
+            owned_private_dir(dir, uid)
+        });
+        if dir.starts_with("/tmp") {
+            let _ = crate::fs::create_private_dir(&dir); // bind fails visibly if this did not work
+        }
+        dir.join(format!("molecp-{name}.sock"))
+    }
+}
+
+/// Linux runtime folder of the sockets: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` when it is the user's own folder
+/// (systemd-logind creates it 0700), else `/tmp/molecp-<uid>`. Claude Desktop starts MCP servers with an almost empty
+/// environment (no `XDG_RUNTIME_DIR`, 2026-11-29): the MCP process looked in `/tmp/molecp-<uid>/` while the app served
+/// `/run/user/<uid>/` and every tool answered "MoleCP is not running". App and helpers must find the same folder.
+#[cfg(not(target_os = "macos"))]
+pub fn runtime_dir(xdg: Option<std::ffi::OsString>, uid: u32, usable: &dyn Fn(&Path) -> bool) -> PathBuf {
+    if let Some(dir) = xdg.filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    let run_user = PathBuf::from(format!("/run/user/{uid}"));
+    if usable(&run_user) {
+        return run_user;
+    }
+    PathBuf::from(format!("/tmp/molecp-{uid}"))
+}
+
+/// The runtime folder of this user (see [`runtime_dir`]).
+#[cfg(not(target_os = "macos"))]
+pub fn user_runtime_dir() -> PathBuf {
+    let uid = crate::ffi::uid();
+    runtime_dir(std::env::var_os("XDG_RUNTIME_DIR"), uid, &|dir| {
+        owned_private_dir(dir, uid)
+    })
+}
+
+/// A folder owned by `uid` that nobody else may enter (the user's runtime folder).
+#[cfg(not(target_os = "macos"))]
+fn owned_private_dir(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // no group/other bits (mode & 0o077 == 0)
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode().trailing_zeros() >= 6)
+}
+
+/// Errors of [`bind_private`].
+#[derive(Debug)]
+pub enum BindError {
+    /// The path is longer than [`MAX_SOCKET_PATH`] bytes.
+    PathTooLong(PathBuf),
+    /// Another process answers on the socket – it is not taken over.
+    AlreadyServed(PathBuf),
+    Io(PathBuf, io::Error),
+}
+
+impl std::fmt::Display for BindError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PathTooLong(path) => write!(
+                f,
+                "socket path {} is longer than {MAX_SOCKET_PATH} bytes",
+                path.display()
+            ),
+            Self::AlreadyServed(path) => write!(f, "another process already serves {}", path.display()),
+            Self::Io(path, error) => write!(f, "cannot listen on {}: {error}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for BindError {}
+
+/// Identity of a socket file (device, inode) – `stop()` only unlinks the file it created itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SocketIdentity {
+    dev: u64,
+    ino: u64,
+}
+
+/// Identity of the file at `path` (no symlink following), None if missing.
+#[cfg(unix)]
+pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some(SocketIdentity {
+        dev: meta.dev(),
+        ino: meta.ino(),
+    })
+}
+
+/// Another process answers on this socket (a stale file of a crashed app refuses the connection).
+#[cfg(unix)]
+pub fn is_served(path: &Path) -> bool {
+    LocalStream::connect(path).is_ok()
+}
+
+/// Listens on `path` with mode 0600. A socket another process answers on is **not** taken over (a second
+/// instance once broke the running app's askpass that way); a stale/broken socket file is replaced.
+#[cfg(unix)]
+pub fn bind_private(path: &Path) -> Result<(LocalListener, SocketIdentity), BindError> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    if path.as_os_str().as_bytes().len() > MAX_SOCKET_PATH {
+        return Err(BindError::PathTooLong(path.to_owned()));
+    }
+    if is_served(path) {
+        return Err(BindError::AlreadyServed(path.to_owned()));
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(BindError::Io(path.to_owned(), e)),
+    }
+    let listener = LocalListener::bind(path).map_err(|e| BindError::Io(path.to_owned(), e))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| BindError::Io(path.to_owned(), e))?;
+    let identity = socket_identity(path).ok_or_else(|| {
+        BindError::Io(
+            path.to_owned(),
+            io::Error::new(io::ErrorKind::NotFound, "socket file vanished"),
+        )
+    })?;
+    Ok((listener, identity))
+}
+
+/// Removes the socket file only if it is still the one identified by `identity` (another instance may own it now).
+#[cfg(unix)]
+pub fn remove_own_socket(path: &Path, identity: SocketIdentity) {
+    if socket_identity(path) == Some(identity) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Process id of the peer of a connected stream.
+#[cfg(unix)]
+pub fn peer_pid(stream: &LocalStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    ffi::peer_pid(stream.as_raw_fd())
+}
+
+/// Executable path of a process (`procs::executable_path`).
+pub fn executable_path(pid: i32) -> Option<PathBuf> {
+    procs::executable_path(pid)
+}
+
+/// Parent process id (`procs::parent_pid`).
+pub fn parent_pid(pid: i32) -> Option<i32> {
+    procs::parent_pid(pid)
+}
+
+/// argv of a process (argv\[0\] included) – for `LoginContext` (which login asks).
+pub fn process_args(pid: i32) -> Option<Vec<String>> {
+    procs::arguments(pid)
+}
+
+/// Whether the asking ssh still exists – requests and touch notices of ended processes are dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessState {
+    Alive,
+    /// Gone (or a zombie nobody reaped yet – it cannot ask or log in anymore)
+    Ended,
+}
+
+pub fn process_state(pid: i32) -> ProcessState {
+    if procs::alive(pid) {
+        ProcessState::Alive
+    } else {
+        ProcessState::Ended
+    }
+}
+
+/// SIGTERM to one process ("Cancel" in the touch notice ends the waiting ssh). Never pid ≤ 1 or the app itself.
+pub fn terminate(pid: i32) -> bool {
+    procs::send_signal(pid, procs::Signal::Term).is_ok()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn runtime_dir_without_xdg_finds_the_systemd_folder() {
+        let yes = |_: &Path| true;
+        let no = |_: &Path| false;
+        assert_eq!(
+            runtime_dir(Some("/run/user/7".into()), 7, &no),
+            PathBuf::from("/run/user/7")
+        );
+        assert_eq!(
+            runtime_dir(Some("".into()), 7, &yes),
+            PathBuf::from("/run/user/7"),
+            "empty = unset"
+        );
+        assert_eq!(
+            runtime_dir(None, 7, &yes),
+            PathBuf::from("/run/user/7"),
+            "Claude Desktop's MCP environment"
+        );
+        assert_eq!(runtime_dir(None, 7, &no), PathBuf::from("/tmp/molecp-7"));
+    }
+
+    #[test]
+    fn own_process_lookups() {
+        let me = i32::try_from(std::process::id()).unwrap();
+        let exe = executable_path(me).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap(),
+            std::fs::canonicalize(exe).unwrap()
+        );
+        let parent = parent_pid(me).unwrap();
+        assert!(parent > 0);
+        assert_eq!(i32::try_from(std::os::unix::process::parent_id()).unwrap(), parent);
+        let args = process_args(me).unwrap();
+        assert!(!args.is_empty());
+    }
+
+    #[test]
+    fn socket_peer_and_ownership() {
+        let path = PathBuf::from(format!("/tmp/molecp-pt-{}.sock", std::process::id()));
+        let (listener, identity) = bind_private(&path).unwrap();
+        let client = LocalStream::connect(&path).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        assert_eq!(peer_pid(&server), Some(i32::try_from(std::process::id()).unwrap()));
+        assert!(matches!(bind_private(&path), Err(BindError::AlreadyServed(_))));
+        drop((client, server, listener));
+        // Other tests spawn processes in parallel; on macOS a child forked before `CLOEXEC` is set inherits the
+        // listening socket and keeps it served for a moment – wait until the file is really stale.
+        for _ in 0..100 {
+            if !is_served(&path) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // stale file (nobody listens) → taken over, with a new identity
+        let (listener, second) = bind_private(&path).unwrap();
+        assert_ne!(identity, second);
+        remove_own_socket(&path, identity);
+        assert!(path.exists(), "not ours anymore – kept");
+        remove_own_socket(&path, second);
+        assert!(!path.exists());
+        drop(listener);
+        let long = PathBuf::from(format!("/tmp/{}.sock", "x".repeat(120)));
+        assert!(matches!(bind_private(&long), Err(BindError::PathTooLong(_))));
+    }
+}
