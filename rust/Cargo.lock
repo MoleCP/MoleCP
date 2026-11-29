@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "gtk",
  "ksni",
@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-askpass"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-auth",
  "molecp-platform",
@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-auth"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-core",
  "molecp-platform",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-catalog"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-auth",
  "molecp-catalog",
@@ -2547,11 +2547,11 @@ dependencies = [
 
 [[package]]
 name = "molecp-core"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "molecp-data"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-catalog",
  "molecp-core",
@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-engine"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-catalog",
  "molecp-core",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-platform"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "block2",
  "libc",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-sql"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-ssh"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

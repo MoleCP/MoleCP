@@ -23,7 +23,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - `rust/build.sh` removes `rust/ui/node_modules` after a successful run (the project lives in a synced folder); while
   iterating use `--keep-build`. Cargo's target dir lives outside the project (`~/Library/Caches/molecp-cargo`).
 - Version: the app shows the release stage **Beta** plus the build time `MOLECP_BUILD_TIME` in UTC, shown with "UTC" (Settings → Version, panel, diagnostics);
-  the semver package version (`0.9.0`) lives in `rust/Cargo.toml`, `rust/crates/app/tauri.conf.json`,
+  the semver package version (`0.10.0`) lives in `rust/Cargo.toml`, `rust/crates/app/tauri.conf.json`,
   `rust/ui/package.json` (`25-rust.md` → Toolchain). Change it only when the user asks.
 - Every release / user-visible change gets an entry in `CHANGELOG.md` (English, user-oriented) – under the current
   stage (`## Beta`), one `### Build <date>` section per build.

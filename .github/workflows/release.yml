@@ -2,8 +2,8 @@
 # release with every package, the user guide PDF and SHA256SUMS. Nothing is published until you press "Publish
 # release" on GitHub.
 #
-#   git tag v0.9.0 && git push origin v0.9.0           release 0.9.0
-#   git tag v0.9.0-beta.2 && git push origin v0.9.0-beta.2   further build of the same version → marked pre-release
+#   git tag v0.10.0 && git push origin v0.10.0         release 0.10.0
+#   git tag v0.10.0-beta.2 && git push origin v0.10.0-beta.2   further build of the same version → marked pre-release
 #   Actions → Release → Run workflow                   test build: packages as workflow artifacts, no release
 #
 # The tag must start with "v" + the package version (rust/Cargo.toml, tauri.conf.json, ui/package.json). The release
