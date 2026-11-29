@@ -92,6 +92,10 @@ function engine(v: "mysql" | "postgresql") {
           <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
           <span class="muted small">hours</span>
         </FormRow>
+        <FormRow label="Max file size">
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <span class="muted small">MB</span>
+        </FormRow>
       </template>
     </template>
 
@@ -154,6 +158,10 @@ function engine(v: "mysql" | "postgresql") {
         <FormRow label="Metadata age">
           <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
           <span class="muted small">hours</span>
+        </FormRow>
+        <FormRow label="Max file size">
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <span class="muted small">MB</span>
         </FormRow>
       </template>
     </template>
@@ -222,6 +230,10 @@ function engine(v: "mysql" | "postgresql") {
         <FormRow label="Metadata age">
           <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
           <span class="muted small">hours</span>
+        </FormRow>
+        <FormRow label="Max file size">
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <span class="muted small">MB</span>
         </FormRow>
       </template>
       <span class="muted small hint">Read only after you allow access (MCP tab → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>

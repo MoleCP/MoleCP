@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
+  assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
+  its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
+  limit (default 10 MB, up to 100 MB), a files, mount or folder module can set its own ("Max file size",
+  `max-file-size:` in `connections.yaml`).
 - **Linux AppImage: one file name for every version**: README, user guide and release notes recommend saving the
   AppImage as `~/Applications/MoleCP.AppImage` and replacing it under that name on updates – "Open at login" and the
   MCP setup store its path, which a versioned file name broke with every update.

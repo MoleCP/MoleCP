@@ -8,16 +8,16 @@ const str = (a: Args, k: string) => String(a[k] ?? "");
 
 const now = new Date("2026-11-27T09:12:00Z").toISOString();
 const sources: FileSourceView[] = [
-  { id: "files:reports-sftp1", title: "reports-sftp1 · files", kind: "sftp", connection: "reports-sftp1", ai: "auto", connect: true, start: "/mnt/reports", accessed: false, since: null, busy: null, updated: now, root: "/mnt/reports", entries: 5, files: 4, hashed: 2, summaries: 1, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null },
-  { id: "files:partner-sftp1/mount", title: "partner-sftp1 · mount", kind: "sftp", connection: "partner-sftp1", ai: "named", connect: true, start: "/upload", accessed: false, since: null, busy: null, updated: "", root: "", entries: 0, files: 0, hashed: 0, summaries: 0, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null },
-  { id: "files:legacy-reports1", title: "legacy-reports1 · files", kind: "scp", connection: "legacy-reports1", ai: "auto", connect: true, start: "", accessed: false, since: null, busy: null, updated: "", root: "", entries: 0, files: 0, hashed: 0, summaries: 0, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null },
+  { id: "files:reports-sftp1", title: "reports-sftp1 · files", kind: "sftp", connection: "reports-sftp1", ai: "auto", connect: true, start: "/mnt/reports", accessed: false, since: null, busy: null, updated: now, root: "/mnt/reports", entries: 5, files: 4, hashed: 2, summaries: 1, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null, maxFileSizeMb: null },
+  { id: "files:partner-sftp1/mount", title: "partner-sftp1 · mount", kind: "sftp", connection: "partner-sftp1", ai: "named", connect: true, start: "/upload", accessed: false, since: null, busy: null, updated: "", root: "", entries: 0, files: 0, hashed: 0, summaries: 0, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null, maxFileSizeMb: null },
+  { id: "files:legacy-reports1", title: "legacy-reports1 · files", kind: "scp", connection: "legacy-reports1", ai: "auto", connect: true, start: "", accessed: false, since: null, busy: null, updated: "", root: "", entries: 0, files: 0, hashed: 0, summaries: 0, limit: null, hidden: false, summaryPolicy: null, maxAgeHours: null, maxFileSizeMb: null },
 ];
 const local = (): FileSourceView[] => [
   {
     id: "local:team-drive/shared", title: "team-drive · shared", kind: "local", connection: "", ai: "auto", connect: true,
     start: "/Users/demo/Library/CloudStorage/Dropbox/Team", accessed: accessed.has("local:team-drive/shared"),
     since: accessed.has("local:team-drive/shared") ? now : null, busy: null, updated: now, root: "/Users/demo/Library/CloudStorage/Dropbox/Team",
-    entries: 3, files: 3, hashed: 1, summaries: 0, limit: null, hidden: false, summaryPolicy: "never", maxAgeHours: 72,
+    entries: 3, files: 3, hashed: 1, summaries: 0, limit: null, hidden: false, summaryPolicy: "never", maxAgeHours: 72, maxFileSizeMb: 25,
   },
 ];
 const accessed = new Set<string>();

@@ -34,8 +34,6 @@ const MAX_DEPTH: usize = 16;
 const WALK_TIME: Duration = Duration::from_secs(90);
 /// Files larger than this get no checksum (`read_file` then returns the start of the text only).
 pub const HASH_LIMIT: u64 = 64 * 1024 * 1024;
-/// Bytes kept in memory for a text window.
-const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 /// Time and bytes an "index with checksums" may spend.
 const INDEX_TIME: Duration = Duration::from_secs(300);
 const INDEX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -93,6 +91,21 @@ pub struct FileSource {
     pub summaries: Option<SummaryPolicy>,
     /// The module's metadata age (`None` = the general setting).
     pub max_age_hours: Option<u32>,
+    /// The module's `read_file` size limit in MB (`None` = the general setting).
+    pub max_file_size_mb: Option<u32>,
+}
+
+/// Answer of a file tool: its text and, for `read_file` of an image or binary file, the file as MCP content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAnswer {
+    pub text: String,
+    pub attachment: Option<pure::Attachment>,
+}
+
+impl From<String> for FileAnswer {
+    fn from(text: String) -> Self {
+        Self { text, attachment: None }
+    }
 }
 
 /// Every file source: `files` / `mount` modules with AI file access on (`ai: auto | named` – off by default, not
@@ -121,6 +134,7 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
                 hidden: ai.hidden,
                 summaries: ai.summaries,
                 max_age_hours: ai.max_age_hours,
+                max_file_size_mb: ai.max_file_size_mb,
             };
             match &m.kind {
                 ModuleKind::Files { path, protocol, .. } if server.is_some() => list.push(base(
@@ -753,8 +767,8 @@ impl FileAccess {
     // MARK: Tools
 
     /// One file tool of the MCP server (`isError` answers are `Err`).
-    pub fn call(&self, name: &str, arguments: &Value, asker: &Asker<'_>) -> Result<String, String> {
-        match name {
+    pub fn call(&self, name: &str, arguments: &Value, asker: &Asker<'_>) -> Result<FileAnswer, String> {
+        let answer = match name {
             "list_file_sources" => Ok(self.sources_text()),
             "find_files" => self.find_text(arg(arguments, "keywords").unwrap_or_default(), arg(arguments, "source")),
             "file_info" => {
@@ -772,12 +786,12 @@ impl FileAccess {
             }
             "read_file" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
-                self.read_text(
+                return self.read(
                     &source,
                     arg(arguments, "path").unwrap_or_default(),
                     arg_usize(arguments, "offset").unwrap_or(0),
                     arg_usize(arguments, "length").unwrap_or(pure::DEFAULT_READ_CHARS),
-                )
+                );
             }
             "refresh_files" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
@@ -795,7 +809,8 @@ impl FileAccess {
                 )
             }
             _ => Err(format!("Unknown file tool {name}")),
-        }
+        };
+        answer.map(FileAnswer::from)
     }
 
     fn sources_text(&self) -> String {
@@ -975,8 +990,10 @@ impl FileAccess {
         ))
     }
 
-    /// Reads a text window and stores the file's SHA-256 (the whole file is read for it, up to `HASH_LIMIT`).
-    pub fn read_text(&self, source: &FileSource, path: &str, offset: usize, length: usize) -> Result<String, String> {
+    /// Reads a file and stores its SHA-256 (the whole file is read for it, up to `HASH_LIMIT`): a text window, or the
+    /// whole image / binary file as an attachment – up to the read limit (module `max-file-size`, else Settings →
+    /// MCP; ADR 0037, amended 2026-11-29). Above it only the metadata goes back.
+    pub fn read(&self, source: &FileSource, path: &str, offset: usize, length: usize) -> Result<FileAnswer, String> {
         let root = self.require_access(source)?;
         let rel = Self::resolve(source, &root, path)?;
         if rel.is_empty() {
@@ -987,6 +1004,8 @@ impl FileAccess {
         if stat.kind == ListedKind::Dir {
             return Err(format!("{abs} is a folder – use list_files"));
         }
+        let limit = pure::read_limit_bytes(source.max_file_size_mb, self.app.settings().file_read_max_mb);
+        let limit_mb = limit / (1024 * 1024);
         let mut hash = ContentHash::default();
         let mut data: Vec<u8> = Vec::new();
         let mut total: u64 = 0;
@@ -996,12 +1015,15 @@ impl FileAccess {
             if hashable {
                 hash.update(chunk);
             }
-            if data.len() < TEXT_LIMIT {
-                let room = TEXT_LIMIT - data.len();
+            // one byte more than the limit: tells "exactly the limit" from "larger"
+            if data.len() <= limit {
+                let room = limit + 1 - data.len();
                 data.extend_from_slice(&chunk[..chunk.len().min(room)]);
             }
-            (hashable && total <= HASH_LIMIT) || data.len() < TEXT_LIMIT
+            (hashable && total <= HASH_LIMIT) || data.len() <= limit
         })?;
+        let complete = u64::try_from(data.len()).unwrap_or(u64::MAX) == total && data.len() <= limit;
+        data.truncate(limit);
         let sha = (hashable && total <= HASH_LIMIT).then(|| hash.finish());
         if let Some(sha) = &sha
             && let Ok(_writing) = self.write_guard(&source.id)
@@ -1024,9 +1046,31 @@ impl FileAccess {
             sha.as_deref()
                 .unwrap_or("not computed (file larger than the checksum limit)")
         );
-        if !pure::is_text(&data) {
-            text.push_str("Binary file – no text to show.\n");
-            return Ok(text);
+        let kind = pure::content_kind(&rel, &data);
+        if kind != pure::FileContent::Text {
+            let mime = match kind {
+                pure::FileContent::Image(m) | pure::FileContent::Binary(m) => m,
+                pure::FileContent::Text => "",
+            };
+            if !complete {
+                let _ = writeln!(
+                    text,
+                    "{mime} file larger than the read limit of {limit_mb} MB – metadata only. The user can raise the \
+                     limit in MoleCP (Settings → MCP, or the module's max file size)."
+                );
+                return Ok(text.into());
+            }
+            let attachment = pure::Attachment::of(kind, &source.id, &rel, data);
+            let _ = writeln!(
+                text,
+                "{mime} file – {}",
+                if attachment.as_ref().is_some_and(pure::Attachment::is_image) {
+                    "attached as an image."
+                } else {
+                    "attached as an embedded file; open it in your work environment."
+                }
+            );
+            return Ok(FileAnswer { text, attachment });
         }
         let (window, next) = pure::text_window(&data, offset, length);
         let _ = writeln!(
@@ -1035,13 +1079,12 @@ impl FileAccess {
             offset + window.chars().count(),
             match next {
                 Some(n) => format!(" (more: read again with offset {n})"),
-                None if data.len() >= TEXT_LIMIT && u64::try_from(data.len()).unwrap_or(0) < total =>
-                    " (only the first 8 MB can be read)".to_owned(),
+                None if !complete => format!(" (only the first {limit_mb} MB can be read – the read limit)"),
                 None => " (end of file)".to_owned(),
             }
         );
         text.push_str(&window);
-        Ok(text)
+        Ok(text.into())
     }
 
     fn save_summary(
