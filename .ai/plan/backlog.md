@@ -39,7 +39,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
 - MCP on the Data tab's building blocks (ADR 0027): tool `browse_table(server, table, filter, order, limit)` via
   `TableQuery`, keys and foreign keys in `describe_table` via `TableStructure` (live; maybe also in the catalog).
-- Mounts: end the shared master after unmount unless a terminal uses it (same as the file browser, `release`).
 - MCP `query`: accept `SET @var = …;` scripts via `molecp_sql::variables::prepare` (substitute, then the read-only
   check).
 - Data tab export of a locally sorted query result: `ExportRequest` has no sort → "shown/selected" rows export
