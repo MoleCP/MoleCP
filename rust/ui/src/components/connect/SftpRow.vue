@@ -96,7 +96,7 @@ const conflicts = computed(() => (sftp.value.ownHost ? props.server.knownHostCon
       v-tip="o.blocker ?? `Upload files or folders to ${sftp.path} (or drop them on this row)`"
       @click="o.run(() => api.uploadChoose(server.id))"
     ><Icon name="upload" /></button>
-    <FavoriteMenu :server="server" :part="server.canForward ? 'mount' : 'whole'" @new-group="emit('newGroup', $event)" />
+    <FavoriteMenu :server="server" :entry="`${server.id}:mount`" @new-group="emit('newGroup', $event)" />
     <button class="icon-btn" :class="{ invisible: !server.logs.mount }" :disabled="!server.logs.mount" v-tip="'Show the SFTP log'" @click="emit('log', 'mount')">
       <Icon name="log" />
     </button>

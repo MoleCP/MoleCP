@@ -388,9 +388,14 @@ function terminal(id: string) {
     changed();
   });
 }
+/** Server id of a favorite entry (`<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – `memberEntry` in the store. */
+function entryServer(e: string): string {
+  const plus = e.lastIndexOf("+");
+  return plus > 0 ? e.slice(0, plus) : e.replace(/:(tunnel|mount)$/, "");
+}
 function groupServers(gid: string): MockServer[] {
   const g = settings.favoriteGroups.find((x) => x.id === gid);
-  return g ? servers.filter((s) => g.serverIDs.some((e) => e.replace(/:(tunnel|mount)$/, "") === s.id)) : [];
+  return g ? servers.filter((s) => g.serverIDs.some((e) => entryServer(e) === s.id)) : [];
 }
 
 // ---------------------------------------------------------------- connections editor (ADR 0033)
@@ -891,8 +896,22 @@ const handlers: Record<string, (a: Args) => unknown> = {
   favorite_toggle: (a) => {
     const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
     const id = str(a, "server");
-    const base = id.replace(/:(tunnel|mount)$/, "");
-    if (g) g.serverIDs = g.serverIDs.includes(id) ? g.serverIDs.filter((x) => x !== id) : [...g.serverIDs.filter((x) => x.replace(/:(tunnel|mount)$/, "") !== base), id];
+    // like `molecp_catalog::favorites::toggle`: the whole connection replaces its parts (and the reverse), `:tunnel`
+    // replaces single module tunnels; module tunnels and `:mount` coexist
+    const parse = (e: string) => {
+      const server = entryServer(e);
+      const module = e.lastIndexOf("+") > 0;
+      const part = module || e.endsWith(":tunnel") ? "tunnel" : e.endsWith(":mount") ? "mount" : "whole";
+      return { id: server, part, module };
+    };
+    const me = parse(id);
+    const overlaps = (e: string) => {
+      const o = parse(e);
+      if (o.id !== me.id) return false;
+      if (me.part === "whole" || o.part === "whole" || (me.part === "mount" && o.part === "mount")) return true;
+      return me.part === "tunnel" && o.part === "tunnel" && me.module !== o.module;
+    };
+    if (g) g.serverIDs = g.serverIDs.includes(id) ? g.serverIDs.filter((x) => x !== id) : [...g.serverIDs.filter((x) => !overlaps(x)), id];
     changed();
   },
 
