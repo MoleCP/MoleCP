@@ -26,6 +26,12 @@ cd rust/ui && npm run dev                              # UI in the browser again
 platform. Releases on GitHub: push a tag `v<version>` – `.github/workflows/release.yml` builds every platform with
 `rust/build.sh` and creates a draft release (ADR 0038). End-to-end tests: `testenv/` (see its README).
 
+## Pull requests
+
+`main` changes only through pull requests: branch off `main`, push, open a PR (the template lists the checks). The CI
+jobs `Linux (fmt, clippy, tests, regression)` and `macOS (clippy, tests)` must pass; the maintainer reviews and
+merges. Workflow runs of first-time contributors start after the maintainer's approval.
+
 ## Rules that matter most
 
 - **Security first** – shared files, server output, MCP requests and remote file names are untrusted input; secrets
