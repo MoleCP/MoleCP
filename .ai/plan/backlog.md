@@ -37,8 +37,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - SFTP file browser: done (`2026-11-sftp-browser.md`); open: row upload on the own SFTP client.
 - Embedded terminal instead of opening Terminal/iTerm.
 - Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
-- Mounts: end the shared master after unmount unless a terminal uses it (same as the file browser, `release`).
-- "Open at login" is applied only when toggled (not at first start) – apply the default (on) at first start.
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
   remember open Data windows across restarts.
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
@@ -52,16 +50,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   2026-11-17, ADR 0022): tunnels listen on 127.0.0.1 TCP – other local users of the Mac could use them (MySQL `auth_socket`
   as the tunnel owner). Only relevant on shared Macs.
 
-- Tunnels on logins without port forwarding (`restrict`, `no-port-forwarding`, `AllowTcpForwarding no`) look
-  connected while every connection fails with `open failed: administratively prohibited` (checked 2026-11-24, see
-  troubleshooting) – detect the line in the tunnel output and show "Port forwarding not allowed for this login".
-
 ## Platforms (ADR 0028)
 - Windows build (prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
   connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
-- Test environment (`testenv/`): one-time code host (PAM + OTP) for the `code` askpass kind. (MySQL `auth_socket`:
-  done 2026-11-24 – `db-mysql-authsocket` behind `dev-multidb-password`.)
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 

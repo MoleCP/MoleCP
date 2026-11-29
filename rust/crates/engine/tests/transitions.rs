@@ -202,6 +202,53 @@ fn connect_then_drop(dir: &Path, e: &molecp_engine::Engine, port: u16) {
     )));
 }
 
+/// A login without port forwarding: ssh stays up and holds the port, the refusal only shows when a connection
+/// goes through. The tunnel is ended with a clear failure – no drop, no automatic reconnect.
+#[test]
+fn refused_forward_ends_the_tunnel_with_a_clear_failure() {
+    let dir = temp_dir("tr-refused");
+    let refuse = dir.join("refuse");
+    let ssh = script(
+        &dir,
+        "ssh",
+        &format!(
+            "trap 'exit 143' TERM\nwhile [ ! -f '{}' ]; do sleep 0.1; done\n\
+             echo 'channel 2: open failed: administratively prohibited: open failed' >&2\n\
+             while :; do sleep 0.1; done",
+            refuse.display()
+        ),
+    );
+    let port = free_port();
+    let e = engine(
+        EngineConfig::for_tests(&dir, ssh),
+        settings("me"),
+        &yaml(&[port]),
+        Arc::new(NoAuth::default()),
+    );
+    e.connect("s1");
+    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    assert!(wait_for(T, || e.tunnel_state("s1") == TunnelStatus::Connected));
+    std::fs::write(&refuse, "").unwrap();
+    assert!(
+        wait_for(T, || matches!(e.tunnel_state("s1"), TunnelStatus::Failed { .. })),
+        "{:?}",
+        e.tunnel_state("s1")
+    );
+    let TunnelStatus::Failed { message, hint } = e.tunnel_state("s1") else {
+        unreachable!()
+    };
+    assert_eq!(message, "Port forwarding not allowed for this login");
+    assert!(hint.is_some_and(|h| h.contains("AllowTcpForwarding no")));
+    assert!(!e.is_active("s1"));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(runs(&dir, "s1+mysql"), 1, "a refused forward is no drop – no reconnect");
+    assert!(e.snapshot().drop_notices.is_empty());
+    let log = std::fs::read_to_string(dir.join("log").join("tunnel-s1+mysql.log")).unwrap();
+    assert!(log.contains("the server refused port forwarding"), "{log}");
+    drop(listener);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn dropped_tunnel_reconnects_automatically_when_unlocked() {
     let dir = temp_dir("tr-drop");

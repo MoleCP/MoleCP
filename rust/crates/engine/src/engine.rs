@@ -733,6 +733,10 @@ impl Engine {
         self.lock().tunnels.status(id)
     }
 
+    pub fn mount_state(&self, id: &str) -> MountStatus {
+        self.lock().mounts.status(id)
+    }
+
     /// Tunnel running or queued.
     pub fn is_active(&self, id: &str) -> bool {
         self.lock().tunnels.is_active(id)
