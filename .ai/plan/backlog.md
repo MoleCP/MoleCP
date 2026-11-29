@@ -69,8 +69,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
 - Control socket (`molecp-data::control`): check the peer's uid (`getpeereid` / `SO_PEERCRED`) instead of relying
   on the 0600 socket in the user's runtime/temp folder only.
-- Test environment (`testenv/`): one-time code host (PAM + OTP) for the `code` askpass kind. (MySQL `auth_socket`:
-  done 2026-11-24 – `db-mysql-authsocket` behind `dev-multidb-password`.)
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 

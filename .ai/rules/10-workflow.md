@@ -79,7 +79,8 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `scp-only`, `db-*`, `mcp-*`, `web-internal`, connections `dev-<target>-<login>`): jump host, MySQL host (socket
   forward), PostgreSQL host, multi-database host with password + passphrase logins (MySQL, PostgreSQL, a second MySQL
   with `auth_socket` only), SFTP-only account (files without mount + mount endpoint), SCP-only host (no SFTP subsystem,
-  BusyBox), internal web app behind a forward, MySQL 8.4, PostgreSQL 17, an OAuth MCP server (tunnel + public) and one
+  BusyBox), a login without port forwarding (`ssh-noforward`), a one-time code host (`ssh-otp`: key + TOTP over PAM,
+  `setup.sh --otp-code`), internal web app behind a forward, MySQL 8.4, PostgreSQL 17, an OAuth MCP server (tunnel + public) and one
   without login, a local folder (`testenv/local-files`), dummy data, generated `dev-connections.yaml` (team `dev`, pinned host keys, test keys in `testenv/keys`, passwords in `testenv/.env`).
   `testenv/setup.sh` (writes the files, builds and starts the containers, checks every login; `--check` only checks).
   New use case → container + generated connection in `setup.sh` + a check in `check_all` + a README row. Automated end-to-end checks: own ssh config in
