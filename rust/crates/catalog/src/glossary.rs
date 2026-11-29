@@ -1,4 +1,4 @@
-//! glossary.yaml: model, reader and writer (ADR 0016) plus the pure parts of
+//! glossary.yaml: model, reader and writer (ADR 0016; scopes and bound tables ADR 0042) plus the pure parts of
 //! `GlossaryStore` (validation, topics, import merge, catalog table index for the table picker).
 //! File watching, drafts persistence and the panels are engine/UI work.
 
@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use molecp_core::models::CatalogError;
+use molecp_core::models::{CatalogError, is_valid_alias};
 use molecp_core::text::{split_newlines, trim_blank};
 use molecp_core::yaml::quote;
 use molecp_core::yaml::{self, Value};
@@ -40,9 +40,89 @@ pub struct GlossaryColumn {
     pub description: String,
 }
 
+/// A connection (`reports1` – all its databases) or one database module of it (`reports1/mysql`) – the scope of a
+/// term and the source a table is bound to (ADR 0042). Both parts are names like connection names: glossary files
+/// come from chats, so anything else is refused (`parse`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceScope {
+    pub connection: String,
+    pub module: Option<String>,
+}
+
+impl SourceScope {
+    /// `connection` or `connection/module`, surrounding blanks ignored.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value = trim_blank(text);
+        let (connection, module) = match value.split_once('/') {
+            Some((c, m)) => (c, Some(m)),
+            None => (value, None),
+        };
+        let valid = |name: &str| is_valid_alias(name);
+        if !valid(connection) || module.is_some_and(|m| !valid(m)) {
+            return Err(format!(
+                "“{value}” is not a connection or connection/module name (letters, digits, . _ -)"
+            ));
+        }
+        Ok(Self {
+            connection: connection.to_owned(),
+            module: module.map(str::to_owned),
+        })
+    }
+
+    pub fn text(&self) -> String {
+        match &self.module {
+            Some(module) => format!("{}/{module}", self.connection),
+            None => self.connection.clone(),
+        }
+    }
+
+    /// Does this scope cover the database source `id` (`<server>` or `<server>/<label>`, ADR 0031) whose module
+    /// label is `module`? The first database's id is the bare server id, so `reports1/mysql` also matches the source
+    /// `reports1` with the module `mysql`. Case-insensitive like MCP server names.
+    pub fn matches(&self, id: &str, module: Option<&str>) -> bool {
+        let (server, suffix) = match id.split_once('/') {
+            Some((s, m)) => (s, Some(m)),
+            None => (id, None),
+        };
+        if !case_insensitive_eq(server, &self.connection) {
+            return false;
+        }
+        self.module.as_deref().is_none_or(|wanted| {
+            suffix.is_some_and(|m| case_insensitive_eq(m, wanted))
+                || module.is_some_and(|m| case_insensitive_eq(m, wanted))
+        })
+    }
+}
+
+/// One table reference of a term: `schema.table`, optionally bound to a database source (ADR 0042). Unbound, the
+/// data catalog finds the servers that have it (ADR 0016); bound, that source is named first – and when it no longer
+/// has the table (moved), the catalog lookup still finds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GlossaryTable {
+    pub name: String,
+    /// `connection` or `connection/module` as written (checked by `GlossaryEntry::problems` / `load`).
+    pub source: Option<String>,
+}
+
+impl GlossaryTable {
+    pub fn unbound(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            source: None,
+        }
+    }
+
+    /// The bound source, if any and valid.
+    pub fn bound(&self) -> Option<SourceScope> {
+        let text = self.source.as_deref().map(trim_blank).filter(|s| !s.is_empty())?;
+        SourceScope::parse(text).ok()
+    }
+}
+
 /// One term of the glossary (glossary.yaml): what it means and in which tables the data lives.
-/// Tables are named as `schema.table` only – which server has them comes from the data catalog, so moving a
-/// table to another server needs no glossary change.
+/// Tables are named as `schema.table` – which server has them comes from the data catalog, so moving a table to
+/// another server needs no glossary change; a table may be bound to one source (ADR 0042). A term may be scoped to
+/// connections or database modules; without a scope it is global.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlossaryEntry {
     pub id: EntryId,
@@ -51,7 +131,9 @@ pub struct GlossaryEntry {
     /// Comma separated in the editor and in the file
     pub aliases: String,
     pub description: String,
-    pub tables: Vec<String>,
+    /// `connection` / `connection/module` values (ADR 0042); empty = global.
+    pub scopes: Vec<String>,
+    pub tables: Vec<GlossaryTable>,
     pub columns: Vec<GlossaryColumn>,
     pub example: String,
     /// Instructions for AI assistants, like a prompt ("always use LIMIT 100") – given whenever the term comes up,
@@ -81,11 +163,61 @@ impl GlossaryEntry {
             .collect()
     }
 
+    /// Table names (trimmed, without empty ones).
     pub fn table_list(&self) -> Vec<String> {
+        self.bound_tables().into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// Table names with their bound source (`None` = any server).
+    pub fn bound_tables(&self) -> Vec<(String, Option<SourceScope>)> {
         self.tables
             .iter()
-            .map(|t| trim_blank(t).to_owned())
-            .filter(|t| !t.is_empty())
+            .map(|t| (trim_blank(&t.name).to_owned(), t.bound()))
+            .filter(|(name, _)| !name.is_empty())
+            .collect()
+    }
+
+    /// Valid scopes (trimmed, empty ones left out); empty = global term.
+    pub fn scope_list(&self) -> Vec<SourceScope> {
+        self.scopes
+            .iter()
+            .filter(|s| !trim_blank(s).is_empty())
+            .filter_map(|s| SourceScope::parse(s).ok())
+            .collect()
+    }
+
+    pub fn is_global(&self) -> bool {
+        self.scopes.iter().all(|s| trim_blank(s).is_empty())
+    }
+
+    /// Does this term apply to one of the sources (`(id, module)`)? Global terms always do.
+    pub fn applies_to<'a>(&self, sources: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> bool {
+        if self.is_global() {
+            return true;
+        }
+        let scopes = self.scope_list();
+        sources
+            .into_iter()
+            .any(|(id, module)| scopes.iter().any(|s| s.matches(id, module)))
+    }
+
+    /// "reports1, reports1/mysql" – for answers and the editor.
+    pub fn scope_text(&self) -> String {
+        self.scope_list()
+            .iter()
+            .map(SourceScope::text)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Problems of the scope and bound-source values (shared by `problems` and `load`).
+    fn name_problems(&self) -> Vec<String> {
+        let scopes = self.scopes.iter().map(String::as_str);
+        let sources = self.tables.iter().filter_map(|t| t.source.as_deref());
+        scopes
+            .chain(sources)
+            .filter(|s| !trim_blank(s).is_empty())
+            .filter_map(|s| SourceScope::parse(s).err())
             .collect()
     }
 
@@ -104,13 +236,17 @@ impl GlossaryEntry {
             list.push(format!("Term “{name}” is used twice"));
         }
         for table in self.table_list() {
-            if split_omitting_empty(&table, '.').len() != 2 {
-                list.push(format!("Table “{table}” must be written as schema.table"));
+            // PostgreSQL catalogs name tables database.schema.table (catalog.rs `qualified_name`).
+            if !matches!(split_omitting_empty(&table, '.').len(), 2 | 3) {
+                list.push(format!(
+                    "Table “{table}” must be written as schema.table (PostgreSQL: database.schema.table)"
+                ));
             }
         }
         if self.always && trim_ws_nl(&self.instructions).is_empty() {
             list.push("“Apply to every question” needs instructions".to_owned());
         }
+        list.extend(self.name_problems());
         list
     }
 
@@ -169,6 +305,11 @@ pub fn load(text: &str) -> Result<GlossaryFile, CatalogError> {
             None => text_of(item.get("aliases")),
         };
         let tables = match item.get("tables") {
+            Some(Value::List(list)) => list.iter().filter_map(table_of).collect(),
+            Some(Value::Scalar(s)) => vec![GlossaryTable::unbound(s.clone())],
+            _ => Vec::new(),
+        };
+        let scopes = match item.get("scope") {
             Some(Value::List(list)) => list.iter().filter_map(Value::as_string).collect(),
             Some(Value::Scalar(s)) => vec![s.clone()],
             _ => Vec::new(),
@@ -186,20 +327,42 @@ pub fn load(text: &str) -> Result<GlossaryFile, CatalogError> {
                 })
             })
             .collect();
-        entries.push(GlossaryEntry {
+        let entry = GlossaryEntry {
             id: EntryId::new(),
             topic: text_of(item.get("topic")),
             term: term.to_owned(),
             aliases,
             description: text_of(item.get("description")),
+            scopes,
             tables,
             columns,
             example: text_of(item.get("example")),
             instructions: text_of(item.get("instructions")),
             always: item.get("always").and_then(Value::as_bool).unwrap_or(false),
-        });
+        };
+        // Scopes and bound sources are names – a shared file with anything else is refused (ADR 0042)
+        if let Some(problem) = entry.name_problems().first() {
+            return Err(CatalogError(format!(
+                "Glossary entry {} ({term}): {problem}",
+                index + 1
+            )));
+        }
+        entries.push(entry);
     }
     Ok(GlossaryFile { entries })
+}
+
+/// A `tables` item: `schema.table` or `{table: schema.table, source: connection[/module]}`.
+fn table_of(value: &Value) -> Option<GlossaryTable> {
+    if let Some(name) = value.as_string() {
+        return Some(GlossaryTable::unbound(name));
+    }
+    let name = value.get("table")?.as_string()?;
+    let source = value
+        .get("source")
+        .and_then(Value::as_string)
+        .filter(|s| !trim_blank(s).is_empty());
+    Some(GlossaryTable { name, source })
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -233,11 +396,44 @@ pub fn render(file: &GlossaryFile) -> String {
         if entry.always {
             out += "  always: yes\n";
         }
-        let tables = entry.table_list();
+        let scopes: Vec<&str> = entry
+            .scopes
+            .iter()
+            .map(|s| trim_blank(s))
+            .filter(|s| !s.is_empty())
+            .collect();
+        match scopes.as_slice() {
+            [] => {}
+            [one] => out += &field("  scope", one, 2),
+            several => {
+                out += "  scope:\n";
+                for scope in several {
+                    let _ = writeln!(out, "    - {}", quote(scope));
+                }
+            }
+        }
+        let tables: Vec<(&str, Option<&str>)> = entry
+            .tables
+            .iter()
+            .map(|t| {
+                (
+                    trim_blank(&t.name),
+                    t.source.as_deref().map(trim_blank).filter(|s| !s.is_empty()),
+                )
+            })
+            .filter(|(name, _)| !name.is_empty())
+            .collect();
         if !tables.is_empty() {
             out += "  tables:\n";
-            for table in tables {
-                let _ = writeln!(out, "    - {}", quote(&table));
+            for (name, source) in tables {
+                match source {
+                    None => {
+                        let _ = writeln!(out, "    - {}", quote(name));
+                    }
+                    Some(source) => {
+                        let _ = writeln!(out, "    - table: {}\n      source: {}", quote(name), quote(source));
+                    }
+                }
             }
         }
         let columns: Vec<&GlossaryColumn> = entry
@@ -340,7 +536,7 @@ pub fn entry_for_table(table: &str) -> GlossaryEntry {
         .map_or_else(|| table.to_owned(), |s| (*s).to_owned());
     GlossaryEntry {
         term,
-        tables: vec![table.to_owned()],
+        tables: vec![GlossaryTable::unbound(table)],
         ..GlossaryEntry::new()
     }
 }
@@ -397,19 +593,24 @@ pub fn catalog_index(catalogs: &[ServerSchema]) -> HashMap<String, IndexedTable>
     index
 }
 
-/// Catalog tables matching the picker's search text (all words, in any order), shortest names first, at most 80.
+/// Catalog tables matching the picker's search text (all words, in any order; empty = all), at most 80.
 pub fn picker_results<S: BuildHasher>(index: &HashMap<String, IndexedTable, S>, filter: &str) -> Vec<String> {
     let lowered = filter.to_lowercase();
     let words = split_omitting_empty(&lowered, ' ');
-    if words.is_empty() {
-        return Vec::new();
-    }
     let mut found: Vec<String> = index
         .iter()
         .filter(|(key, _)| words.iter().all(|w| key.contains(w)))
         .map(|(_, t)| t.name.clone())
         .collect();
-    found.sort_by(|a, b| char_count(a).cmp(&char_count(b)).then_with(|| a.cmp(b)));
+    // Without a filter the whole catalog is listed alphabetically; with one the shortest names come first.
+    found.sort_by(|a, b| {
+        let by_length = if words.is_empty() {
+            std::cmp::Ordering::Equal
+        } else {
+            char_count(a).cmp(&char_count(b))
+        };
+        by_length.then_with(|| a.cmp(b))
+    });
     found.truncate(80);
     found
 }
@@ -462,7 +663,7 @@ mod tests {
         let file = load(text).unwrap();
         let entry = &file.entries[0];
         assert_eq!(entry.aliases, "ord, bestellung");
-        assert_eq!(entry.tables, vec!["shop.orders"]);
+        assert_eq!(entry.tables, vec![GlossaryTable::unbound("shop.orders")]);
         assert_eq!(entry.columns[0].description, "1 = open\n2 = done");
         let rendered = render(&file);
         assert!(rendered.contains("# general\n- term: Orders\n  aliases: ord, bestellung\n"));
@@ -487,7 +688,8 @@ mod tests {
         );
         let mut a = GlossaryEntry {
             term: "PRO".into(),
-            tables: vec!["a.b.c".into()],
+            // database.schema.table (PostgreSQL) is fine, four parts are not
+            tables: vec![GlossaryTable::unbound("a.b.c"), GlossaryTable::unbound("a.b.c.d")],
             always: true,
             ..Default::default()
         };
@@ -526,5 +728,73 @@ mod tests {
             (drafts.len(), drafts[0].id, drafts[0].description.as_str()),
             (1, id, "d")
         );
+    }
+
+    #[test]
+    fn scopes_and_bound_tables_round_trip() {
+        let text = "- term: Status\n  scope: reports1/mysql\n  tables:\n    - shop.orders\n    - table: shop.invoices\n      \
+                    source: reports1\n- term: Archive\n  scope:\n    - archive\n    - reports1/pg\n";
+        let file = load(text).unwrap();
+        let status = &file.entries[0];
+        assert_eq!(status.scopes, vec!["reports1/mysql"]);
+        assert_eq!(status.tables[1].source.as_deref(), Some("reports1"));
+        assert_eq!(status.table_list(), vec!["shop.orders", "shop.invoices"]);
+        let rendered = render(&file);
+        assert!(
+            rendered.contains(
+                "  scope: reports1/mysql\n  tables:\n    - shop.orders\n    - table: shop.invoices\n      source: reports1\n"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  scope:\n    - archive\n    - reports1/pg\n"),
+            "{rendered}"
+        );
+        assert_eq!(render(&load(&rendered).unwrap()), rendered);
+        assert!(!status.is_global() && GlossaryEntry::new().is_global());
+        assert_eq!(file.entries[1].scope_text(), "archive, reports1/pg");
+    }
+
+    #[test]
+    fn scope_matching() {
+        let module = SourceScope::parse(" reports1/mysql ").unwrap();
+        let connection = SourceScope::parse("Reports1").unwrap();
+        // the first database's id is the bare server id
+        assert!(module.matches("reports1", Some("mysql")));
+        assert!(module.matches("reports1/MySQL", None));
+        assert!(!module.matches("reports1/pg", Some("pg")));
+        assert!(!module.matches("reports1", None));
+        assert!(connection.matches("reports1/pg", Some("pg")) && connection.matches("reports1", None));
+        assert!(!connection.matches("reports10", None));
+        let scoped = GlossaryEntry {
+            scopes: vec!["reports1/pg".into()],
+            ..Default::default()
+        };
+        assert!(scoped.applies_to([("reports1/pg", Some("pg"))]));
+        assert!(!scoped.applies_to([("reports1", Some("mysql"))]));
+        assert!(GlossaryEntry::new().applies_to(std::iter::empty()));
+    }
+
+    #[test]
+    fn invalid_scopes_are_refused() {
+        for bad in ["-x", "a/b/c", "a b", "a/", "/b", "x\ny", "a;rm"] {
+            assert!(SourceScope::parse(bad).is_err(), "{bad:?}");
+        }
+        let error = load("- term: A\n  scope: \"a b\"\n").unwrap_err().0;
+        assert!(
+            error.starts_with("Glossary entry 1 (A): “a b” is not a connection"),
+            "{error}"
+        );
+        assert!(load("- term: A\n  tables:\n    - table: s.t\n      source: -o\n").is_err());
+        let entry = GlossaryEntry {
+            term: "A".into(),
+            scopes: vec!["ok".into(), "not ok".into()],
+            tables: vec![GlossaryTable {
+                name: "s.t".into(),
+                source: Some("x/y/z".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(entry.problems(&[]).len(), 2);
     }
 }

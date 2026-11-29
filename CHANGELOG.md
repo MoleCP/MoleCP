@@ -7,6 +7,13 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Glossary terms for one connection or database**: MCP tab → Glossary → **Used for** limits a term (and its team
+  rule) to connections or databases – the assistant sees it only when one of them is involved; terms without a choice
+  count everywhere as before. A table of a term can be **bound to one database**: the assistant is pointed there
+  first, and a table that moved is still found on the other servers. In `glossary.yaml`: `scope:` and table entries
+  with `table:` / `source:`.
+  The table picker lists the whole data catalog before you type, and PostgreSQL tables (`database.schema.table`)
+  no longer count as a problem.
 - **AI assistants can browse a table**: new MCP tool `browse_table` – rows of one table with a filter, sort order,
   limit and offset, built and checked like a Data tab page (no SQL written by the assistant).
 - **Keys in `describe_table`**: when the server is connected, the answer adds the table's primary key, unique keys,

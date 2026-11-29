@@ -89,9 +89,9 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/text.rs` | String helpers of the crate |
 | `sql/src/self_test.rs` | Self-test cases: Data tab queries, read-only check, formats |
 | `catalog/src/lib.rs` | Pure logic of the MCP data features root |
-| `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts |
+| `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts; term scopes and bound tables (`SourceScope`, ADR 0042) |
 | `catalog/src/catalog.rs` | Per-user data catalog model (JSON per server) |
-| `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more) |
+| `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more); scoped terms/rules, bound tables first |
 | `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
