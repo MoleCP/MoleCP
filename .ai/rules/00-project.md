@@ -218,8 +218,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
-- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (`NoDisplay=true`, marker `X-MoleCP-AppImage=true` –
-  a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
+- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker
+  `X-MoleCP-AppImage=true` – a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
   when the AppImage moved (`molecp_platform::desktop`).
 - Secret store: one item, macOS Keychain generic password service "MoleCP" / account "secrets"; Linux Secret Service
   attributes `application=molecp`, `account=secrets` (JSON of passphrases/PINs/passwords).
