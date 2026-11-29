@@ -348,8 +348,10 @@ Support → Copy Diagnostics</b> collects versions, setup and recent logs withou
   <tr><td>the server is not reachable</td><td>the host can't be reached: connect the VPN, check the network.</td></tr>
   <tr><td>Permission denied (publickey)</td><td>on macOS with a security key: install OpenSSH from Homebrew (Settings
     → Requirements); otherwise the key is not authorized on the server.</td></tr>
-  <tr><td>Tunnel connected, but connections fail (<i>administratively prohibited</i>)</td><td>the login may not forward
-    ports – a server setting (<code>restrict</code> / <code>no-port-forwarding</code>).</td></tr>
+  <tr><td>Port forwarding not allowed for this login</td><td>the server refused the first connection through the tunnel
+    (<i>open failed: administratively prohibited</i>) and the app ended the tunnel: the login may not forward ports – a
+    server setting (<code>restrict</code> / <code>no-port-forwarding</code> / <code>AllowTcpForwarding no</code>). Ask the
+    server's admin; a jump host needs forwarding as well.</td></tr>
   <tr><td>Terminal: PTY allocation request failed</td><td>the login allows no terminal (sftp-only, <code>no-pty</code>);
     use files and mount instead.</td></tr>
   <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in the Connections
