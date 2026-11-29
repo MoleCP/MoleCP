@@ -635,10 +635,26 @@ pub struct ExportRequestDto {
     pub result_id: String,
     pub name: String,
     pub rows: ExportRows,
+    /// rows "selected": indexes into the shown rows (display order, see `row_order`)
     #[serde(default)]
     pub row_indexes: Vec<usize>,
+    /// A locally sorted query result (header click): the shown rows as indexes into the kept result, in display
+    /// order – the engine keeps the server's order. `None` = shown as kept.
+    #[serde(default)]
+    pub row_order: Option<Vec<usize>>,
+    /// The local sort, applied to "All rows" (run again in server order).
+    #[serde(default)]
+    pub sort: Option<ExportSort>,
     pub columns: Vec<usize>,
     pub options: ExportOptions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSort {
+    /// Index into the result's columns
+    pub column: usize,
+    pub descending: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

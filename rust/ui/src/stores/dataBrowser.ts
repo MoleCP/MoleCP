@@ -40,6 +40,8 @@ export interface QueryOutcome {
   request: number;
   sortColumn: string | null;
   descending: boolean;
+  /** Local sort: the shown rows as indexes into `original` (the engine's order) – sent with an export */
+  rowOrder: number[] | null;
 }
 
 export interface ExportSheetRequest {
@@ -52,6 +54,9 @@ export interface ExportSheetRequest {
   selected: number[] | null;
   /** "All rows" possible (a page, or the query hit the limit) */
   canFetchAll: boolean;
+  /** Local sort of a query result: display order as engine row indexes, and the sort for "All rows" */
+  rowOrder?: number[] | null;
+  sort?: { column: number; descending: boolean } | null;
 }
 
 export interface ValueViewRequest {
@@ -731,6 +736,7 @@ export function useDataBrowser(windowId: string) {
         request: 0,
         sortColumn: null,
         descending: false,
+        rowOrder: null,
       };
       return outcomes[id] as QueryOutcome;
     }
@@ -774,6 +780,7 @@ export function useDataBrowser(windowId: string) {
         }
         state.sortColumn = null;
         state.descending = false;
+        state.rowOrder = null;
         state.version = nextVersion();
       } catch (e) {
         if (mine === state.request) state.error = { kind: "input", message: errorText(e) };
@@ -793,15 +800,17 @@ export function useDataBrowser(windowId: string) {
       if (state.sortColumn === column && state.descending) {
         state.sortColumn = null;
         state.descending = false;
+        state.rowOrder = null;
         state.result = original;
       } else {
         const descending = state.sortColumn === column;
         state.sortColumn = column;
         state.descending = descending;
         const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-        const rows = [...original.rows].sort((a, b) => {
-          const x = a[index] ?? null;
-          const y = b[index] ?? null;
+        // sorted as indexes: the export sends them (the engine keeps the server's order)
+        const order = original.rows.map((_r, i) => i).sort((i, j) => {
+          const x = original.rows[i]?.[index] ?? null;
+          const y = original.rows[j]?.[index] ?? null;
           let c: number;
           if (x === null || y === null) c = x === y ? 0 : x === null ? -1 : 1;
           else {
@@ -811,7 +820,8 @@ export function useDataBrowser(windowId: string) {
           }
           return descending ? -c : c;
         });
-        state.result = { ...original, rows };
+        state.rowOrder = order;
+        state.result = { ...original, rows: order.map((i) => original.rows[i] ?? []) };
       }
     }
 
@@ -866,6 +876,11 @@ export function useDataBrowser(windowId: string) {
         visible: shown.columns.map((_c, i) => i).filter((i) => !hiddenNames.includes(shown.columns[i] ?? "")),
         selected,
         canFetchAll: state.more,
+        rowOrder: state.rowOrder,
+        sort:
+          state.sortColumn !== null && state.original
+            ? { column: state.original.columns.indexOf(state.sortColumn), descending: state.descending }
+            : null,
       };
     }
 

@@ -32,6 +32,8 @@ function exportRequest(): ExportRequest | null {
     name: props.request.name,
     rows: rows.value,
     rowIndexes: props.request.selected ?? [],
+    rowOrder: props.request.rowOrder ?? null,
+    sort: props.request.sort ?? null,
     columns: columns.value,
     options: options.value,
   };

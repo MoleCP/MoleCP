@@ -711,6 +711,40 @@ fn value_and_export(c: &mut Checks) {
             == "| id | note |\n| ---: | --- |\n| 1 |  |\n| 2 | x\\|y |\n",
         "export: Markdown (pipe escaped, numbers right)",
     );
+    let ids = |r: &TabularResult| {
+        r.rows
+            .iter()
+            .map(|row| row[0].clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    c.expect(
+        export::reordered(&result, &[1, 0]).is_some_and(|r| ids(&r) == ["2", "1"])
+            && export::reordered(&result, &[0, 0]).is_none()
+            && export::reordered(&result, &[0]).is_none()
+            && export::reordered(&result, &[0, 2]).is_none(),
+        "export: locally sorted rows in display order (a permutation of all rows only)",
+    );
+    let mut sorted = TabularResult::new(
+        strings(&["v"]),
+        vec![
+            vec![s("a10")],
+            vec![s("10")],
+            vec![None],
+            vec![s("B")],
+            vec![s("a2")],
+            vec![s("9")],
+        ],
+    );
+    export::sort_rows(&mut sorted, 0, false);
+    let values: Vec<String> = sorted
+        .rows
+        .iter()
+        .map(|r| r[0].clone().unwrap_or_else(|| "NULL".into()))
+        .collect();
+    c.expect(
+        values == ["NULL", "9", "10", "a2", "a10", "B"],
+        &format!("export: all rows sorted like the grid – NULL first, numbers by value, natural text ({values:?})"),
+    );
 }
 
 fn table(schema: &str, name: &str, rows: Option<i64>, columns: &[(&str, &str)]) -> CatalogTable {
