@@ -154,7 +154,7 @@ function columnMenu(event: MouseEvent) {
         <div class="d-col" style="gap: 8px; height: 330px">
           <input v-model="store.tablePickerFilter" class="d-input" placeholder="Search your data catalog, e.g. orders" autofocus />
           <span v-if="!store.catalogIndex.length" class="d-muted d-caption">No data catalog yet – it is collected when a tunnel connects. You can still add a table as schema.table.</span>
-          <span v-else-if="!typed" class="d-muted d-caption">{{ store.catalogIndex.length }} tables in your data catalog – type part of a name.</span>
+          <span v-else-if="!typed" class="d-muted d-caption">{{ store.catalogIndex.length }} tables in your data catalog – type part of a name to filter.</span>
           <div class="d-col d-grow" style="overflow-y: auto; gap: 1px">
             <button v-for="name in store.pickerResults" :key="name" class="g-pick" @click="pick(name)">
               <span>{{ name }}</span>
