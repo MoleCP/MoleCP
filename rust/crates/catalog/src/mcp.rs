@@ -26,7 +26,9 @@ pub fn negotiate_protocol(requested: &str) -> &'static str {
         .unwrap_or(PROTOCOL_VERSIONS[0])
 }
 
-pub const NOT_RUNNING: &str = "MoleCP is not running – please start the app.";
+/// No answer on the control socket: the app does not run, or MCP is off (no socket then – `AppCore::set_control`).
+pub const NOT_RUNNING: &str =
+    "MoleCP is not running (or MCP access is turned off in its Settings → MCP) – please start the app.";
 
 /// Answer while MCP is turned off – the same text the control socket (engine) sends.
 pub const DISABLED: &str = "MCP access is turned off in MoleCP → Settings → MCP.";
