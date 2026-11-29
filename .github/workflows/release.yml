@@ -36,7 +36,7 @@ jobs:
       build_time: ${{ steps.check.outputs.build_time }}
       prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package version matches in all three files (and the tag)
         id: check
         env:
@@ -69,7 +69,7 @@ jobs:
     needs: prepare
     runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -109,7 +109,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: zsh (build scripts)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       - name: rust/build.sh --linux (build container rust/docker/linux-dev.Dockerfile, native architecture)
@@ -134,7 +134,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           path: dist
