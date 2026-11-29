@@ -128,6 +128,7 @@ const settings: Settings = {
   launchAtLogin: true,
   mcpEnabled: true,
   fileCatalogMaxAgeHours: 24,
+  fileReadMaxMb: 10,
   // on in the mock (off by default in the app) so MCP tab → Activity shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,
@@ -400,7 +401,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
-    hiddenFiles: false, summaries: "general", maxAge: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
+    hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
 }
 function emptyDraft(): ConnectionDraft {

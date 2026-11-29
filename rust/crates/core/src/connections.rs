@@ -172,6 +172,8 @@ pub struct FileAi {
     pub summaries: Option<SummaryPolicy>,
     /// `max-age:` (hours) – overrides the general metadata age for this module.
     pub max_age_hours: Option<u32>,
+    /// `max-file-size:` (MB) – overrides the general limit of what `read_file` hands to an assistant.
+    pub max_file_size_mb: Option<u32>,
 }
 
 /// Summaries of a module (ADR 0037): `never`, `session` (ask once per access session), `always`.
@@ -545,6 +547,13 @@ impl Connection {
             {
                 return Some(format!(
                     "{label}: max-age {hours} is not between 1 and {MAX_AGE_HOURS} hours"
+                ));
+            }
+            if let Some(mb) = module.kind.file_ai().and_then(|a| a.max_file_size_mb)
+                && !(1..=MAX_FILE_SIZE_MB).contains(&mb)
+            {
+                return Some(format!(
+                    "{label}: max-file-size {mb} is not between 1 and {MAX_FILE_SIZE_MB} MB"
                 ));
             }
         }
@@ -938,6 +947,9 @@ fn connection(item: &Value) -> Result<Connection, String> {
 
 /// Longest `max-age` of a file module (one year).
 pub const MAX_AGE_HOURS: u32 = 24 * 365;
+/// Largest `max-file-size` (MB) of a file module and of the general setting: the file goes base64-encoded through
+/// the control socket and the MCP client's stdio pipe.
+pub const MAX_FILE_SIZE_MB: u32 = 100;
 
 /// AI file access of a files / mount / folder module; `default` = access without an `ai:` key (files, mount: none;
 /// folder: auto – it exists for AI assistants).
@@ -959,11 +971,16 @@ fn file_ai_of(item: &Value, default: Option<AiAccess>) -> Result<FileAi, String>
         None => None,
         Some(h) => Some(u32::try_from(h).map_err(|_| format!("max-age {h} is not a number of hours"))?),
     };
+    let max_file_size_mb = match port_of(item, "max-file-size")? {
+        None => None,
+        Some(mb) => Some(u32::try_from(mb).map_err(|_| format!("max-file-size {mb} is not a number of MB"))?),
+    };
     Ok(FileAi {
         access,
         hidden: bool_of(item, "hidden-files")?.unwrap_or(false),
         summaries,
         max_age_hours,
+        max_file_size_mb,
     })
 }
 
@@ -980,6 +997,9 @@ fn write_file_ai(out: &mut String, ai: &FileAi, default: Option<AiAccess>) {
     }
     if let Some(h) = ai.max_age_hours {
         let _ = writeln!(out, "        max-age: {h}");
+    }
+    if let Some(mb) = ai.max_file_size_mb {
+        let _ = writeln!(out, "        max-file-size: {mb}");
     }
 }
 

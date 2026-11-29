@@ -97,6 +97,7 @@ function optionsText(s: FileSourceView): string {
   const parts = [s.ai === "named" ? "only when named" : "offered", s.hidden ? "hidden files included" : "hidden files left out"];
   if (s.summaryPolicy) parts.push(`summaries: ${s.summaryPolicy === "session" ? "ask each session" : s.summaryPolicy} (module)`);
   if (s.maxAgeHours) parts.push(`metadata age ${s.maxAgeHours} h (module)`);
+  if (s.maxFileSizeMb) parts.push(`files up to ${s.maxFileSizeMb} MB (module)`);
   return parts.join(" · ");
 }
 function more(event: MouseEvent, s: FileSourceView) {

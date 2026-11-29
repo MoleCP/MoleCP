@@ -76,8 +76,10 @@ or a remote MCP server.</p>
   <li>MoleCP lives in the menu bar (mole icon). It starts at login and opens no window on its own.</li>
 </ol>
 <h3>Linux</h3>
-<p>Install the <code>.deb</code> package or start the AppImage. GNOME needs the AppIndicator extension for the tray
-icon; without a tray everything works from the main window.</p>
+<p>Install the <code>.deb</code> package or start the AppImage. Save the AppImage without the version in its name,
+as <code>~/Applications/MoleCP.AppImage</code> (made executable with <code>chmod +x</code>): “Open at login” and the
+AI assistants’ setup store its path, so replace the file under the same name when you update. GNOME needs the
+AppIndicator extension for the tray icon; without a tray everything works from the main window.</p>
 <h3>Requirements</h3>
 <p><b>Settings → Requirements</b> shows what is missing and copies the install command:</p>
 <table>
@@ -279,13 +281,17 @@ server by URL (<b>New… → Local folder</b>, e.g. a Dropbox folder). A Files o
 turn on <b>AI assistants</b> in the module.</p>
 <ul>
   <li>Per module: <b>Files: offered / only when named / not shared</b>, <b>Include hidden files and folders</b> (names
-    starting with a dot such as <code>.env</code> are left out by default), <b>AI summaries</b> and <b>Metadata age</b>
-    – both override the general settings in <b>Settings → MCP → Files</b>.</li>
+    starting with a dot such as <code>.env</code> are left out by default), <b>AI summaries</b>, <b>Metadata age</b>
+    and <b>Max file size</b> – they override the general settings in <b>Settings → MCP → Files</b>.</li>
   <li>Nothing is read before you allow it: the assistant asks with <b>Allow file access?</b>, or you click
     <b>Access</b> in <b>MCP → File Sources</b>. <b>End Access</b> stops it. Remote folders log in like the file browser
     and are read over SFTP – never through a mount.</li>
   <li>On access MoleCP reads the folder list again when it is older than the limit (default 24 hours); <b>Refresh</b>
     forces it. Reading a file stores its SHA-256; <b>Index with Checksums</b> does it for all files.</li>
+  <li>Text files are read in windows. <b>Images</b> reach the assistant as an image; <b>PDF, Word, Excel</b> and other
+    files as an attached file the assistant opens in its work environment (Claude Desktop). Files larger than
+    <b>Hand files to assistants up to</b> (Settings → MCP → Files, default 10 MB, at most 100 MB) – or the module's
+    <b>Max file size</b> – return only their size, date and checksum.</li>
   <li><b>AI summaries</b>: the assistant may store a short summary of a file it read. Unless the module decides, MoleCP
     asks once: <b>Yes</b>, <b>Ask Each Session</b> or <b>Never</b> (change it in Settings → MCP). Summaries stay on your
     computer, belong to that version of the file and must not contain personal or confidential data – texts with

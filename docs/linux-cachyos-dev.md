@@ -92,10 +92,13 @@ MCP): `testenv/setup.sh --credentials`.
 
 ```bash
 mkdir -p ~/Applications
-cp rust/release/*_amd64.AppImage ~/Applications/molecp.AppImage
-chmod +x ~/Applications/molecp.AppImage
-~/Applications/molecp.AppImage       # logs go to this terminal
+cp rust/release/*_amd64.AppImage ~/Applications/MoleCP.AppImage
+chmod +x ~/Applications/MoleCP.AppImage
+~/Applications/MoleCP.AppImage       # logs go to this terminal
 ```
+
+Keep the name without version: "Open at login" and the MCP setup store the AppImage's path – an update that
+replaces the file under the same name keeps both working.
 
 **Or build it here** (Docker, native x86_64 – a few minutes):
 
