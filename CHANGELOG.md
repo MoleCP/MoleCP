@@ -7,6 +7,8 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Version 0.10.0** (was 0.9.0). Saved passwords move to a new format on first use – an older MoleCP no longer
+  finds them and asks again.
 - **Saved passwords are encrypted with a master key**: passphrases, PINs and passwords live in an encrypted file
   (`secrets.bin`); the Keychain (Linux: secret store) keeps only its master key. Existing saved values move over by
   themselves on first use. Settings → Keychain → **Show Master Key** (after Touch ID / your password) lets you keep a

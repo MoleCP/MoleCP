@@ -50,7 +50,7 @@ pub struct AppInfo {
 
 /// Release stage shown as the version in Settings, the panel and diagnostics (together with the build time, which
 /// tells builds apart). The package version in `Cargo.toml` / `tauri.conf.json` / `package.json` stays semver
-/// (`0.9.0`) because Cargo, Tauri and the bundle formats need a number.
+/// (`0.10.0`) because Cargo, Tauri and the bundle formats need a number.
 const RELEASE_STAGE: &str = "Beta";
 
 /// The version as users see it: the release stage ("Beta").
