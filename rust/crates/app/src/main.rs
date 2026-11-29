@@ -83,6 +83,13 @@ fn main() {
                     eprintln!("desktop entry for the AppImage could not be written: {e}");
                 }
             });
+            // first start: the default "Open at login" (on) is written once (files – off the main thread)
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Some(core) = handle.try_state::<core::AppCore>() {
+                    commands::servers::settings::apply_login_item_default(&core);
+                }
+            });
             if show_window {
                 commands::show_main(app.handle());
             }

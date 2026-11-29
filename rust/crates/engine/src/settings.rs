@@ -240,6 +240,11 @@ pub struct Settings {
     pub show_window_at_launch: bool,
     #[serde(default = "yes")]
     pub launch_at_login: bool,
+    /// "Open at login" reached the OS once – at the first start (default on) or by the toggle. From then on only the
+    /// toggle changes the login item: a user who removed it elsewhere is not overridden at every start. Builds before
+    /// 2026-11-29 wrote the login item only when toggled, so the default never took effect.
+    #[serde(default)]
+    pub launch_at_login_applied: bool,
     #[serde(default = "yes")]
     pub mcp_enabled: bool,
     #[serde(default = "yes")]
@@ -313,6 +318,7 @@ fn unreachable_defaults() -> Settings {
         menu_bar_enabled: true,
         show_window_at_launch: false,
         launch_at_login: true,
+        launch_at_login_applied: false,
         mcp_enabled: true,
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
@@ -398,6 +404,12 @@ impl std::fmt::Display for SettingsError {
 impl std::error::Error for SettingsError {}
 
 impl Settings {
+    /// The login item still has to be written for "Open at login" (on, never applied yet – first start). Never true
+    /// for a user who switched it off.
+    pub fn login_item_pending(&self) -> bool {
+        self.launch_at_login && !self.launch_at_login_applied
+    }
+
     /// Reads the settings file; a missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, SettingsError> {
         match std::fs::read_to_string(path) {
@@ -462,11 +474,33 @@ impl Settings {
 mod tests {
     use super::*;
 
+    /// Builds before 2026-11-29 stored `launchAtLogin` without ever writing the login item: still pending once. A
+    /// user who switched it off is never touched.
+    #[test]
+    fn login_item_pending_only_when_on_and_not_applied() {
+        let earlier: Settings = serde_json::from_str(r#"{"launchAtLogin": true}"#).unwrap();
+        assert!(earlier.login_item_pending());
+        let off: Settings = serde_json::from_str(r#"{"launchAtLogin": false}"#).unwrap();
+        assert!(!off.login_item_pending());
+        let applied: Settings =
+            serde_json::from_str(r#"{"launchAtLogin": true, "launchAtLoginApplied": true}"#).unwrap();
+        assert!(!applied.login_item_pending());
+        assert!(
+            serde_json::to_string(&applied)
+                .unwrap()
+                .contains("\"launchAtLoginApplied\":true")
+        );
+    }
+
     #[test]
     fn defaults() {
         let s = Settings::default();
         assert!(s.menu_bar_enabled && s.launch_at_login && s.askpass_auto_fill && s.secret_lock_enabled);
         assert!(!s.show_window_at_launch);
+        assert!(
+            s.login_item_pending(),
+            "first start: the default login item is still to be written"
+        );
         assert_eq!(s.secret_lock_minutes, 5);
         assert!(s.ssh_identities.is_empty() && s.default_identity().is_none());
         assert_eq!(s.appearance, Appearance::System);

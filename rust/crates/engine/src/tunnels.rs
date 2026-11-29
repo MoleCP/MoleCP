@@ -119,6 +119,9 @@ struct Running {
     last_activity: Instant,
     phase: LoginPhase,
     proxy: Option<String>,
+    /// The server refused a connection through the tunnel (`open failed: administratively prohibited`): the app
+    /// ended the tunnel – it can never carry a connection. Its end is a failure, not a drop (no reconnect).
+    forward_refused: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -348,6 +351,7 @@ impl Engine {
                 last_activity: Instant::now(),
                 phase: LoginPhase::default(),
                 proxy,
+                forward_refused: false,
             },
         );
         st.tunnels.set(
@@ -429,6 +433,12 @@ impl Engine {
                 if running.last_error.is_none() && !ssh_output::is_noise(line) {
                     running.last_error = Some(line.to_owned());
                 }
+                // a login without port forwarding: ssh stays up and the port listens, but every connection is
+                // refused – end the tunnel and say why instead of showing it connected
+                if ssh_output::is_forward_refused(line) && !running.forward_refused && !running.stopping {
+                    running.forward_refused = true;
+                    running.proc.terminate();
+                }
             }
             if let (Some(phase), true) = (progress, connecting) {
                 st.tunnels.set(fx, id, TunnelStatus::Connecting { phase });
@@ -462,6 +472,8 @@ impl Engine {
             let was_connected = st.tunnels.status(id) == TunnelStatus::Connected;
             let note = if running.stopping {
                 ", disconnected in the app"
+            } else if running.forward_refused {
+                ", ended by the app: the server refused port forwarding"
             } else if was_connected {
                 ", connection dropped"
             } else {
@@ -473,6 +485,12 @@ impl Engine {
             fx.log(id, "tunnel");
             if running.stopping {
                 st.tunnels.set(fx, id, TunnelStatus::Idle);
+            } else if running.forward_refused {
+                let status = TunnelStatus::Failed {
+                    message: ssh_output::FORWARD_REFUSED.to_owned(),
+                    hint: Some(ssh_output::FORWARD_REFUSED_HINT.to_owned()),
+                };
+                st.tunnels.set(fx, id, status);
             } else {
                 let raw = running
                     .last_error

@@ -17,6 +17,14 @@ entries are sorted by build date, newest first.
   no restart. The app also answers only processes of your own user account (checked on every connection).
 - Fixed: exporting a query result sorted by a header click wrote the rows in the server's order, and "selected" rows
   could export other rows than the ones selected.
+- **"Port forwarding not allowed for this login"**: a tunnel on a login that may not forward ports (`restrict`,
+  `no-port-forwarding`, `AllowTcpForwarding no` on the server) looked connected while every connection through it
+  failed. The app now ends it at the first refused connection and says why – no reconnect attempts. A jump host
+  without forwarding gets the same hint.
+- **"Open at login" works from the first start**: the setting was on by default, but the login item was only written
+  when you toggled it. The first start now registers it once; if you switched it off, nothing changes.
+- **Mounts end their login when unmounted**: unmounting (or ejecting) a mount now also ends the SSH login it opened,
+  unless a terminal, the file browser or AI file access still uses it – no idle connection stays behind.
 - **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
   "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
   call. On Linux the tray's right-click menu has an "Activity" item too.

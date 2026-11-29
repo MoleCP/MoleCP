@@ -3,12 +3,16 @@
 #
 # Environment:
 #   SSH_USERS      space separated "name:mode[:uid]" – mode: key (public key, also security keys), password (password
-#                  only), sftp (public key, SFTP only, chrooted to /srv/sftp, writable folder /srv/sftp/upload); uid
+#                  only), sftp (public key, SFTP only, chrooted to /srv/sftp, writable folder /srv/sftp/upload),
+#                  noforward (public key, no port forwarding – AllowTcpForwarding no), otp (public key AND a one-time
+#                  code: keyboard-interactive over PAM with pam_google_authenticator, TOTP secret OTP_SECRET); uid
 #                  fixed when another container must know the user by uid (MySQL auth_socket, db-mysql-socket)
 #   SSH_PASSWORD   password of the "password" users (from testenv/.env)
 #   SAMPLE_FILES   yes = put sample files into ~/files of the key users and /srv/sftp/upload/files of the sftp users
 #                  (file browser, upload, drag, AI file access: text documents, hidden names, umlauts, symlinks)
 #   SFTP_SUBSYSTEM no = no SFTP subsystem at all (SCP-only host: `sftp` fails, `scp -O` and `ls`/`find` work)
+#   OTP_SECRET     base32 TOTP secret of the "otp" users (from testenv/.env); `oathtool --totp -b "$OTP_SECRET"` in the
+#                  container prints the current code (testenv/setup.sh --otp-code)
 #
 # Mounts: /keys/authorized_keys (public keys of the test keys + your security key), /hostkeys (pre-generated host
 # key, so dev-servers.yaml can pin it with `hostkey:`).
@@ -62,6 +66,8 @@ DOC
 
 password_auth=no
 sftp_users=""
+noforward_users=""
+otp_users=""
 for entry in ${SSH_USERS:-}; do
     name=${entry%%:*}
     rest=${entry#*:}
@@ -82,9 +88,19 @@ for entry in ${SSH_USERS:-}; do
             echo "$name:$SSH_PASSWORD" | chpasswd
             password_auth=yes
             ;;
-        key|sftp)
+        key|sftp|noforward|otp)
             # not locked ("!"): without PAM sshd refuses locked accounts even for public keys
             echo "$name:*" | chpasswd -e
+            [ "$mode" = noforward ] && noforward_users="$noforward_users $name"
+            if [ "$mode" = otp ]; then
+                [ -n "${OTP_SECRET:-}" ] || { echo "OTP_SECRET is not set"; exit 1; }
+                otp_users="$otp_users $name"
+                # pam_google_authenticator's file: secret, then options – no DISALLOW_REUSE (the setup check and the
+                # app may log in twice within 30 s), a window of 3 codes for clock skew
+                printf '%s\n" RATE_LIMIT 10 30\n" WINDOW_SIZE 3\n" TOTP_AUTH\n' "$OTP_SECRET" > "/home/$name/.google_authenticator"
+                chown "$name:$name" "/home/$name/.google_authenticator"
+                chmod 0400 "/home/$name/.google_authenticator"
+            fi
             if [ "$mode" = sftp ]; then
                 home=/srv/sftp
                 sftp_users="$sftp_users $name"
@@ -105,12 +121,27 @@ for entry in ${SSH_USERS:-}; do
     esac
 done
 
+# one-time codes go through PAM (only on hosts with otp users – the other hosts keep running without PAM): the code
+# is the only PAM auth step, the key is checked by sshd itself (AuthenticationMethods publickey,keyboard-interactive)
+sshd=/usr/sbin/sshd
+kbd_auth=no
+if [ -n "$otp_users" ]; then
+    sshd=/usr/sbin/sshd.pam
+    kbd_auth=yes
+    cat > /etc/pam.d/sshd <<'PAM'
+auth     required pam_google_authenticator.so
+account  include  base-account
+session  include  base-session
+PAM
+fi
+
 {
     echo "Port 22"
     echo "HostKey /etc/ssh/ssh_host_ed25519_key"
     echo "PubkeyAuthentication yes"
     echo "PasswordAuthentication $password_auth"
-    echo "KbdInteractiveAuthentication no"
+    echo "KbdInteractiveAuthentication $kbd_auth"
+    [ -z "$otp_users" ] || echo "UsePAM yes"
     echo "PermitRootLogin no"
     echo "UseDNS no"
     echo "AllowTcpForwarding yes"
@@ -126,6 +157,17 @@ done
         echo "    AllowTcpForwarding no"
         echo "    AllowStreamLocalForwarding no"
     done
+    # a login that may not forward: ssh connects, the local port listens, every connection through it is refused
+    # ("open failed: administratively prohibited") – the app ends such a tunnel with a clear message
+    for name in $noforward_users; do
+        echo "Match User $name"
+        echo "    AllowTcpForwarding no"
+        echo "    AllowStreamLocalForwarding no"
+    done
+    for name in $otp_users; do
+        echo "Match User $name"
+        echo "    AuthenticationMethods publickey,keyboard-interactive"
+    done
 } > /etc/ssh/sshd_config
 
-exec /usr/sbin/sshd -D -e
+exec "$sshd" -D -e

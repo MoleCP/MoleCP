@@ -124,6 +124,22 @@ pub fn is_jump_master_error(line: &str) -> bool {
             || line.contains("master hello exchange failed"))
 }
 
+/// The server refused a forward of this login: `channel 2: open failed: administratively prohibited: open failed`
+/// (`restrict` / `no-port-forwarding` in `authorized_keys`, `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
+/// `PermitOpen`; checked 2026-11-24 against a local sshd). ssh keeps running and the local port listens – the
+/// refusal only shows per connection, so a tunnel looked connected while every connection through it failed. A jump
+/// host without forwarding prints the same line for the ProxyJump's `-W` channel.
+pub fn is_forward_refused(line: &str) -> bool {
+    !line.starts_with("debug") && line.contains("open failed: administratively prohibited")
+}
+
+/// Tunnel status after [`is_forward_refused`] (the engine ends such a tunnel – it can never carry a connection).
+pub const FORWARD_REFUSED: &str = "Port forwarding not allowed for this login";
+/// Hint shown with [`FORWARD_REFUSED`].
+pub const FORWARD_REFUSED_HINT: &str = "the server refused the connection through the tunnel (open failed: \
+     administratively prohibited) – the login has no port forwarding (restrict / no-port-forwarding in \
+     authorized_keys, AllowTcpForwarding no in sshd_config). Ask the server's admin to allow it.";
+
 /// Error text for the user plus what it means for the PIN cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explanation {
@@ -147,6 +163,14 @@ pub fn explain(message: &str, output: &str) -> Explanation {
     } else if all.iter().any(|l| is_unreachable(l)) {
         (
             format!("{message} – the server is not reachable. Check your network connection (VPN?)."),
+            false,
+        )
+    } else if all.iter().any(|l| is_forward_refused(l)) {
+        (
+            format!(
+                "{message} – port forwarding is not allowed for this login (restrict / no-port-forwarding, \
+                 AllowTcpForwarding no). A jump host needs it too – ask the server's admin to allow it."
+            ),
             false,
         )
     } else if all.iter().any(|l| is_key_error(l)) {
@@ -281,6 +305,11 @@ mod tests {
         assert_eq!(explain("x", "").message, "x");
         let e = explain("Exit 255", "subsystem request failed on channel 0");
         assert!(!e.wrong_pin && e.message.starts_with("The server offers no SFTP"));
+        let e = explain(
+            "channel 0: open failed: administratively prohibited: open failed",
+            "stdio forwarding failed",
+        );
+        assert!(!e.wrong_pin && e.message.contains("port forwarding is not allowed for this login"));
         let f = failure("Exit 255", WRONG, true);
         assert!(!f.wrong_pin && f.message == LOGIN_CANCELLED);
     }

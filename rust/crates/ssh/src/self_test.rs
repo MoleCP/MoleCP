@@ -71,6 +71,15 @@ pub fn pin_errors(c: &mut Checks) {
         ssh_output::is_jump_master_error("mux_client_request_session: read from master failed"),
         "ssh: mux error = jump master",
     );
+    c.expect(
+        ssh_output::is_forward_refused("channel 2: open failed: administratively prohibited: open failed"),
+        "ssh: refused forward = no port forwarding for this login",
+    );
+    c.expect(
+        !ssh_output::is_forward_refused("debug1: channel 2: open failed: administratively prohibited: open failed")
+            && !ssh_output::is_forward_refused("channel 2: open failed: connect failed: Connection refused"),
+        "ssh: debug lines and a refused target port are no forwarding ban",
+    );
 }
 
 // MARK: askpass prompt kinds (which prompts may be saved / sent automatically)

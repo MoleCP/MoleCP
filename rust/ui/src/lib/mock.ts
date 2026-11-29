@@ -126,6 +126,7 @@ const settings: Settings = {
   menuBarEnabled: true,
   showWindowAtLaunch: false,
   launchAtLogin: true,
+  launchAtLoginApplied: true,
   mcpEnabled: true,
   fileCatalogMaxAgeHours: 24,
   fileReadMaxMb: 10,
