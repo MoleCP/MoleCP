@@ -255,6 +255,12 @@ setup, states and recent logs without secrets.
 - Expected on first start: import the team export (`connections_team*.yaml`) that was sent along – the first import is saved automatically
   (only if it has problems, e.g. duplicate names, it stays unsaved and the problems are shown).
 
+### GitHub Actions: macOS job cancelled, "The configuration 'macos-14-arm64-us-xl' is not supported"
+- **Cause:** the `runs-on` image was retired by GitHub (macos-14 on 2026-11-02); the job is cancelled before any step.
+- **Fix:** move `runs-on` in `ci.yml` and `release.yml` to a supported image (`macos-15` since 2026-11-29). The
+  runner image does not decide the minimum macOS – `MACOSX_DEPLOYMENT_TARGET` does (14.0). A release tag pushed
+  before the fix runs the old workflow file: move the tag to the fixed commit or push a new one.
+
 ## Data tab / databases
 
 ### `ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)`

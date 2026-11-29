@@ -62,7 +62,7 @@ jobs:
 
   macos:
     name: macOS (clippy, tests)
-    runs-on: macos-14
+    runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
