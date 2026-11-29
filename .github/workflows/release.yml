@@ -70,7 +70,7 @@ jobs:
     runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Rust toolchain (rust-toolchain.toml, both macOS targets)
