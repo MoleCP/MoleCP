@@ -237,6 +237,9 @@ setup, states and recent logs without secrets.
 - macOS: the app installs a LaunchAgent `~/Library/LaunchAgents/local.molecp.autostart.plist`; it takes effect at the
   next login. System Settings → General → Login Items must allow it ("Allow in the Background"). Check:
   `sfltool dumpbtm | grep -A6 molecp`. Linux: `~/.config/autostart/molecp.desktop`.
+- Builds before 2026-11-29 wrote the entry only when the setting was toggled – the default "on" never took effect.
+  Now the first start writes it once (`launchAtLoginApplied` in settings.json); a debug build never does. An entry
+  removed outside the app later stays removed – toggle the setting off and on to write it again.
 
 ### "Do I have to save the settings?"
 - No – settings apply immediately. The "Close" button and the window's close button both just close the window.
@@ -393,12 +396,16 @@ setup, states and recent logs without secrets.
 - **Fix:** none on the client side; use the file browser / mount. (Connections plan: such a connection simply gets
   no terminal module.)
 
-### Tunnel "connected", but every connection through it fails: `open failed: administratively prohibited`
+### "Port forwarding not allowed for this login" (`open failed: administratively prohibited`)
 - **Cause:** the login may not forward ports – `restrict` or `no-port-forwarding` in `authorized_keys`,
   `AllowTcpForwarding no` / `AllowStreamLocalForwarding no` (socket targets) / `PermitOpen` in sshd_config. ssh keeps
-  running and the local port listens, so the tunnel looks up; the refusal only appears per connection in the
-  tunnel log. Such a login can't be a jump host either (ProxyJump needs forwarding too).
-- **Fix:** server side (`restrict,port-forwarding` re-enables forwards); the app does not detect this yet (backlog).
+  running and the local port listens, so the tunnel looks up; the refusal only appears per connection. Since
+  2026-11-29 the app ends the tunnel at the first refused connection (`ssh_output::is_forward_refused`) and shows
+  this message – no drop, no automatic reconnect. Before the first connection the tunnel still shows "connected"
+  (the app never probes the target). Such a login can't be a jump host either: ProxyJump fails with the same line
+  plus `stdio forwarding failed` ("port forwarding is not allowed for this login" hint). Reproduce: testenv
+  `dev-web-noforward`.
+- **Fix:** server side (`restrict,port-forwarding` re-enables forwards).
 
 ## Remote MCP servers (ADR 0034)
 
