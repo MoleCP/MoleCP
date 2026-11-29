@@ -59,10 +59,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   2026-11-17, ADR 0022): tunnels listen on 127.0.0.1 TCP – other local users of the Mac could use them (MySQL `auth_socket`
   as the tunnel owner). Only relevant on shared Macs.
 
-- Tunnels on logins without port forwarding (`restrict`, `no-port-forwarding`, `AllowTcpForwarding no`) look
-  connected while every connection fails with `open failed: administratively prohibited` (checked 2026-11-24, see
-  troubleshooting) – detect the line in the tunnel output and show "Port forwarding not allowed for this login".
-
 ## Platforms (ADR 0028)
 - Windows build (prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
   connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).

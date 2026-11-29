@@ -393,12 +393,16 @@ setup, states and recent logs without secrets.
 - **Fix:** none on the client side; use the file browser / mount. (Connections plan: such a connection simply gets
   no terminal module.)
 
-### Tunnel "connected", but every connection through it fails: `open failed: administratively prohibited`
+### "Port forwarding not allowed for this login" (`open failed: administratively prohibited`)
 - **Cause:** the login may not forward ports – `restrict` or `no-port-forwarding` in `authorized_keys`,
   `AllowTcpForwarding no` / `AllowStreamLocalForwarding no` (socket targets) / `PermitOpen` in sshd_config. ssh keeps
-  running and the local port listens, so the tunnel looks up; the refusal only appears per connection in the
-  tunnel log. Such a login can't be a jump host either (ProxyJump needs forwarding too).
-- **Fix:** server side (`restrict,port-forwarding` re-enables forwards); the app does not detect this yet (backlog).
+  running and the local port listens, so the tunnel looks up; the refusal only appears per connection. Since
+  2026-11-29 the app ends the tunnel at the first refused connection (`ssh_output::is_forward_refused`) and shows
+  this message – no drop, no automatic reconnect. Before the first connection the tunnel still shows "connected"
+  (the app never probes the target). Such a login can't be a jump host either: ProxyJump fails with the same line
+  plus `stdio forwarding failed` ("port forwarding is not allowed for this login" hint). Reproduce: testenv
+  `dev-web-noforward`.
+- **Fix:** server side (`restrict,port-forwarding` re-enables forwards).
 
 ## Remote MCP servers (ADR 0034)
 
