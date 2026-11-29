@@ -360,6 +360,21 @@ fn variables_cases(c: &mut Checks) {
             && refused("SET @a = 1;\nSELECT 1;\nSELECT 2", None, Utf16Range::new(0, 25)),
         "variables: unknown variable, SET other than @var, cursor on SET, two queries in a selection refused",
     );
+    let script_of = |text: &str, engine| {
+        variables::prepare_script(text, engine)
+            .map(|s| s.trim().to_owned())
+            .map_err(|r| r.message)
+    };
+    c.expect(
+        script_of("SET @d = '2026-01-01';\nSELECT * FROM t WHERE d >= @d;", MYSQL).as_deref()
+            == Ok("SELECT * FROM t WHERE d >= '2026-01-01'")
+            && script_of("SELECT @x; DELETE FROM t", MYSQL).as_deref() == Ok("SELECT @x; DELETE FROM t")
+            && script_of("SET @a = 1; SELECT @a; SELECT 2", MYSQL).is_err()
+            && script_of("SET @a = 1; DELETE FROM t WHERE id = @a", MYSQL)
+                .is_ok_and(|s| read_only::check(&s, MYSQL).is_err())
+            && script_of("SET search_path = x; SELECT 1", PG).is_err(),
+        "variables: MCP query scripts – SET values put in, no SET unchanged, one query only, check still refuses writes",
+    );
     match variables::prepare("SET @a = 2; SET @b = @a * 3;\nSELECT @b, @@version", none, 40, MYSQL) {
         Ok(chained) => c.expect(
             chained.statement == "SELECT ((2) * 3), @@version" || chained.statement == "SELECT (2 * 3), @@version",
