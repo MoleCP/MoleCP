@@ -1,86 +1,62 @@
 <script setup lang="ts">
-// ☆ of one row (ADR 0033: favorites point to a connection or a part of it). `part`: what this row stands for –
-// "tunnel" (forward row of a connection that also mounts), "mount" (its SFTP row) or "whole" (the connection has only
-// one of them). The other part's entry is kept: ticking both parts makes it the whole connection again. `module`: a
-// module tunnel row `<server>+<module>` – covered by the whole connection or `:tunnel` too.
+// ☆ of one row (ADR 0033). Every ☆ stands for exactly one entry and is toggled on its own (user, 2026-11-29): a
+// forward / module row is its module tunnel `<server>+<module>`, an SFTP row is `<server>:mount`. Ticking every ☆
+// of a connection never merges them into the whole connection. Older entries for the whole connection (`<server>`)
+// or all its tunnels (`<server>:tunnel`) still count for the ☆ they cover; un-ticking one of those ☆ replaces the old
+// entry with the other ☆ it covered.
 import { computed } from "vue";
 import { api, type FavoriteGroup, type ServerView } from "../../lib/api";
 import { memberEntry, useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 
-const props = withDefaults(defineProps<{ server: ServerView; part?: "whole" | "tunnel" | "mount"; module?: string }>(), {
-  part: "whole",
-  module: undefined,
-});
+const props = defineProps<{ server: ServerView; entry: string }>();
 const emit = defineEmits<{ newGroup: [entry: string] }>();
 const o = useOverview();
 const id = computed(() => props.server.id);
-const own = computed(() => props.module ?? (props.part === "whole" ? id.value : `${id.value}:${props.part}`));
-const other = computed(() => (props.part === "tunnel" ? `${id.value}:mount` : `${id.value}:tunnel`));
+const isMount = computed(() => props.entry === `${id.value}:mount`);
 
-function entries(g: FavoriteGroup): string[] {
-  return g.serverIDs.filter((e) => memberEntry(e).id === id.value);
+/** Every ☆ of the connection: its module tunnels and the mount. */
+const stars = computed(() => [
+  ...props.server.forwards.map((f) => f.key),
+  ...(props.server.sftp ? [`${id.value}:mount`] : []),
+]);
+/** The ☆ an entry of this connection covers. */
+function covered(entry: string): string[] {
+  if (entry === id.value) return stars.value;
+  if (entry === `${id.value}:tunnel`) return props.server.forwards.map((f) => f.key);
+  return [entry];
 }
-/** This row is in the group: the whole connection or exactly this part. */
-function inGroup(g: FavoriteGroup): boolean {
-  const list = entries(g);
-  if (props.module) return list.includes(props.module) || list.includes(id.value) || list.includes(`${id.value}:tunnel`);
-  return props.part === "whole" ? list.length > 0 : list.includes(id.value) || list.includes(own.value);
+/** The entry of the group that ticks this ☆ (itself or an older, broader one). */
+function coveringEntry(g: FavoriteGroup): string | undefined {
+  return g.serverIDs.find((e) => memberEntry(e).id === id.value && covered(e).includes(props.entry));
 }
-/** Takes one module out of a group that holds the whole connection or all its tunnels: the other modules (and the
- *  mount, when the whole connection was in it) stay. */
-async function removeModule(g: FavoriteGroup, key: string) {
-  const list = entries(g);
-  const rest = props.server.forwards.map((f) => f.key).filter((k) => k !== key);
-  const keepMount = list.includes(id.value) && props.server.modules.mount && props.server.sftp !== null;
-  await o.run(async () => {
-    for (const k of rest) await api.favoriteToggle(g.id, k);
-    if (keepMount && !list.includes(`${id.value}:mount`)) await api.favoriteToggle(g.id, `${id.value}:mount`);
-    if (!rest.length) await api.favoriteToggle(g.id, list.includes(id.value) ? id.value : `${id.value}:tunnel`);
-  });
-}
-/** One toggle per click; the backend keeps entries of one connection free of overlaps. */
 function toggle(g: FavoriteGroup) {
-  const list = entries(g);
-  if (props.module) {
-    if (list.includes(props.module) || !(list.includes(id.value) || list.includes(`${id.value}:tunnel`))) {
-      void o.run(() => api.favoriteToggle(g.id, props.module!));
-    } else {
-      void removeModule(g, props.module);
-    }
+  const by = coveringEntry(g);
+  if (by === undefined || by === props.entry) {
+    void o.run(() => api.favoriteToggle(g.id, props.entry));
     return;
   }
-  let entry = own.value;
-  if (props.part !== "whole") {
-    if (list.includes(id.value)) entry = other.value; // whole → keep only the other part
-    else if (!list.includes(own.value) && list.includes(other.value)) entry = id.value; // both parts → whole
-  } else if (list.length && !list.includes(id.value)) {
-    entry = list[0] ?? id.value; // a part of it is in the group → remove it
-  }
-  void o.run(() => api.favoriteToggle(g.id, entry));
+  // an older entry covers several ☆: keep the others as entries of their own (adding the first one replaces it)
+  const rest = covered(by).filter((s) => s !== props.entry);
+  void o.run(async () => {
+    if (!rest.length) await api.favoriteToggle(g.id, by);
+    for (const s of rest) await api.favoriteToggle(g.id, s);
+  });
 }
-const fav = computed(() => (o.data?.favorites ?? []).some(inGroup));
+const fav = computed(() => (o.data?.favorites ?? []).some((g) => coveringEntry(g) !== undefined));
 const items = computed<MenuItem[]>(() => {
   const list: MenuItem[] = (o.data?.favorites ?? []).map((g) => ({
     label: g.name,
     icon: "star",
-    checked: inGroup(g),
+    checked: coveringEntry(g) !== undefined,
     action: () => toggle(g),
   }));
   if (list.length) list.push({ divider: true });
-  list.push({ label: "New Favorites Group…", icon: "plus", action: () => emit("newGroup", own.value) });
+  list.push({ label: "New Favorites Group…", icon: "plus", action: () => emit("newGroup", props.entry) });
   return list;
 });
-const tip = computed(() =>
-  props.module
-    ? "Favorites – this module"
-    : props.part === "tunnel"
-      ? "Favorites – the tunnel"
-      : props.part === "mount"
-        ? "Favorites – the mount"
-        : "Favorites",
-);
+const tip = computed(() => (isMount.value ? "Favorites – the mount" : "Favorites – this module"));
 </script>
 
 <template>

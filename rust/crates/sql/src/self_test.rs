@@ -22,7 +22,7 @@ use crate::read_only;
 use crate::saved::{self, SavedQuery};
 use crate::source::{DataSourceKind, ServerStatusDot, TunnelState};
 use crate::structure::{Column, ForeignKey, Key, TableStructure};
-use crate::table::{SortKey, TableQuery, TableRef};
+use crate::table::{self, SortKey, TableQuery, TableRef};
 use crate::tabular::TabularResult;
 use crate::text::utf16;
 use crate::variables;
@@ -247,8 +247,55 @@ fn data_queries(c: &mut Checks) {
             && TableStructure::columns_query(&TableRef::new(MYSQL, "o'k", "t")).is_some_and(|q| q.contains("'o''k'")),
         "data: structure query literals (quote doubled, backslash refused)",
     );
+    c.expect(
+        structure.keys_text()
+            == "Keys:\nPRIMARY KEY (id)\nUNIQUE mail (email)\nINDEX idx_shop (shop_id, id)\n\
+                Foreign keys:\nfk_shop (shop_id) → shop.shops (id)"
+            && TableStructure::default().keys_text() == "Keys:\nnone\nForeign keys:\nnone",
+        "data: keys and foreign keys as MCP describe_table text",
+    );
+    mcp_browse_table(c);
     structure_collations(c);
     data_query_tab(c);
+}
+
+/// MCP `browse_table`: table names like the catalog's, a sort order as text, the Data tab's `TableQuery` + check.
+fn mcp_browse_table(c: &mut Checks) {
+    let pg = TableRef::from_name(PG, "webstats.tracking.sessions");
+    c.expect(
+        pg.as_ref().is_some_and(|t| {
+            t.database.as_deref() == Some("webstats") && t.schema == "tracking" && t.table == "sessions"
+        }) && TableRef::from_name(MYSQL, "orders").is_none()
+            && TableRef::from_name(MYSQL, "shop.").is_none(),
+        "mcp: browse_table names (schema.table, PostgreSQL database.schema.table, no bare table)",
+    );
+    let order = table::parse_order("created_at DESC, `id`");
+    c.expect(
+        order
+            .as_ref()
+            .is_ok_and(|o| *o == vec![SortKey::desc("created_at"), SortKey::asc("id")])
+            && table::parse_order("RAND()").is_err()
+            && table::parse_order("id; DELETE FROM t").is_err()
+            && table::parse_order("id,").is_err(),
+        "mcp: browse_table order (columns + ASC/DESC only, no expressions)",
+    );
+    let Some(reference) = TableRef::from_name(MYSQL, "shop.orders") else {
+        return c.expect(false, "mcp: browse_table statement");
+    };
+    let mut query = TableQuery::new(reference);
+    query.filter = "status = 'paid'".into();
+    query.order = order.unwrap_or_default();
+    query.limit = 20;
+    c.expect(
+        query.checked(&query.select()).as_deref()
+            == Ok("SELECT * FROM `shop`.`orders` WHERE status = 'paid' ORDER BY `created_at` DESC, `id` LIMIT 20"),
+        "mcp: browse_table statement built by TableQuery and checked",
+    );
+    query.filter = "1=1; DELETE FROM shop.orders".into();
+    c.expect(
+        query.checked(&query.select()).is_err(),
+        "mcp: browse_table filter with a second statement refused",
+    );
 }
 
 /// Column collations in the Structure pane and the schema overview – mixed collations break MySQL joins.
@@ -359,6 +406,21 @@ fn variables_cases(c: &mut Checks) {
             && refused("SET @a = 1;", Some(3), none)
             && refused("SET @a = 1;\nSELECT 1;\nSELECT 2", None, Utf16Range::new(0, 25)),
         "variables: unknown variable, SET other than @var, cursor on SET, two queries in a selection refused",
+    );
+    let script_of = |text: &str, engine| {
+        variables::prepare_script(text, engine)
+            .map(|s| s.trim().to_owned())
+            .map_err(|r| r.message)
+    };
+    c.expect(
+        script_of("SET @d = '2026-01-01';\nSELECT * FROM t WHERE d >= @d;", MYSQL).as_deref()
+            == Ok("SELECT * FROM t WHERE d >= '2026-01-01'")
+            && script_of("SELECT @x; DELETE FROM t", MYSQL).as_deref() == Ok("SELECT @x; DELETE FROM t")
+            && script_of("SET @a = 1; SELECT @a; SELECT 2", MYSQL).is_err()
+            && script_of("SET @a = 1; DELETE FROM t WHERE id = @a", MYSQL)
+                .is_ok_and(|s| read_only::check(&s, MYSQL).is_err())
+            && script_of("SET search_path = x; SELECT 1", PG).is_err(),
+        "variables: MCP query scripts – SET values put in, no SET unchanged, one query only, check still refuses writes",
     );
     match variables::prepare("SET @a = 2; SET @b = @a * 3;\nSELECT @b, @@version", none, 40, MYSQL) {
         Ok(chained) => c.expect(
@@ -648,6 +710,40 @@ fn value_and_export(c: &mut Checks) {
         export::render(&result, &[0, 3], &kinds, &options, MYSQL)
             == "| id | note |\n| ---: | --- |\n| 1 |  |\n| 2 | x\\|y |\n",
         "export: Markdown (pipe escaped, numbers right)",
+    );
+    let ids = |r: &TabularResult| {
+        r.rows
+            .iter()
+            .map(|row| row[0].clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    c.expect(
+        export::reordered(&result, &[1, 0]).is_some_and(|r| ids(&r) == ["2", "1"])
+            && export::reordered(&result, &[0, 0]).is_none()
+            && export::reordered(&result, &[0]).is_none()
+            && export::reordered(&result, &[0, 2]).is_none(),
+        "export: locally sorted rows in display order (a permutation of all rows only)",
+    );
+    let mut sorted = TabularResult::new(
+        strings(&["v"]),
+        vec![
+            vec![s("a10")],
+            vec![s("10")],
+            vec![None],
+            vec![s("B")],
+            vec![s("a2")],
+            vec![s("9")],
+        ],
+    );
+    export::sort_rows(&mut sorted, 0, false);
+    let values: Vec<String> = sorted
+        .rows
+        .iter()
+        .map(|r| r[0].clone().unwrap_or_else(|| "NULL".into()))
+        .collect();
+    c.expect(
+        values == ["NULL", "9", "10", "a2", "a10", "B"],
+        &format!("export: all rows sorted like the grid – NULL first, numbers by value, natural text ({values:?})"),
     );
 }
 

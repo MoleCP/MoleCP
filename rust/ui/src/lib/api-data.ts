@@ -490,8 +490,12 @@ export interface ExportRequest {
   /** File name / SQL INSERT table: table name or query tab name */
   name: string;
   rows: "selected" | "shown" | "all";
-  /** rows "selected": indexes into the shown rows */
+  /** rows "selected": indexes into the shown rows (display order) */
   rowIndexes: number[];
+  /** Locally sorted query result: the shown rows as indexes into the kept result, in display order */
+  rowOrder?: number[] | null;
+  /** The local sort (column index) – applied to "all" rows, which come again in server order */
+  sort?: { column: number; descending: boolean } | null;
   /** Indexes into result.columns, in order (visible only or all) */
   columns: number[];
   options: ExportOptions;

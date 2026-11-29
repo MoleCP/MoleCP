@@ -211,13 +211,15 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
-  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off.
+  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
+  `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
+  changes it.
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in the Connections tab) and
   `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
-- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (`NoDisplay=true`, marker `X-MoleCP-AppImage=true` –
-  a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
+- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker
+  `X-MoleCP-AppImage=true` – a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
   when the AppImage moved (`molecp_platform::desktop`).
 - Secret store: one item, macOS Keychain generic password service "MoleCP" / account "secrets"; Linux Secret Service
   attributes `application=molecp`, `account=secrets` (JSON of passphrases/PINs/passwords).

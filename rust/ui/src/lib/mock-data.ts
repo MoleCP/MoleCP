@@ -1514,7 +1514,20 @@ function renderExport(result: TabularResult, columns: number[], options: ExportO
 function exportRows(request: ExportRequest, all: boolean): TabularResult | null {
   const kept = results.get(request.resultId);
   if (!kept) return null;
-  const base = all ? kept.all() : kept.result;
+  let base = all ? kept.all() : kept.result;
+  // a locally sorted query result: display order (shown/selected), the sort itself for all rows (like the engine)
+  if (!all && request.rowOrder) base = { ...base, rows: request.rowOrder.map((i) => base.rows[i]).filter((r): r is Row => !!r) };
+  const sort = request.sort;
+  if (all && sort) {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const rows = [...base.rows].sort((a, b) => {
+      const x = a[sort.column] ?? null;
+      const y = b[sort.column] ?? null;
+      const c = x === null || y === null ? (x === y ? 0 : x === null ? -1 : 1) : collator.compare(x, y);
+      return sort.descending ? -c : c;
+    });
+    base = { ...base, rows };
+  }
   if (request.rows === "selected") return { ...base, rows: request.rowIndexes.map((i) => base.rows[i]).filter((r): r is Row => !!r) };
   return base;
 }

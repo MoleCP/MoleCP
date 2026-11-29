@@ -23,14 +23,28 @@ pub const MAX_DAYS: u32 = 365;
 pub const MAX_ERROR_CHARS: usize = 2_000;
 /// Marker appended to a cut request text.
 pub const TRUNCATED: &str = " … (truncated)";
+/// The tray shows a call this long after it ended: a short call would only flash, a burst of calls would flicker.
+pub const BUSY_LINGER_MS: i64 = 2_000;
+
+/// The tray's MCP badge (user 2026-11-29): a call runs, or one ended less than [`BUSY_LINGER_MS`] before `now`
+/// (Unix milliseconds). Unfinished calls (no end reported) count as ended at their start.
+pub fn busy<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> bool {
+    entries.into_iter().any(|e| {
+        e.is_running()
+            || e.ms.is_some_and(|ms| {
+                e.time.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)) > now.saturating_sub(BUSY_LINGER_MS)
+            })
+    })
+}
 
 /// What a call works on – the flow view groups its targets by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Glossary and data catalog, answered by the MCP process itself (`list_servers`, `find_data`, `describe_table`).
+    /// Glossary and data catalog, answered by the MCP process itself (`list_servers`, `find_data`, `describe_table` –
+    /// its live keys come from the app).
     Catalog,
-    /// A database: `connect_server`, `query`.
+    /// A database: `connect_server`, `query`, `browse_table`.
     Database,
     /// File sources (ADR 0037).
     Files,
@@ -217,6 +231,8 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         "describe_table" => (Kind::Catalog, server(), text(arguments, "table")),
         "connect_server" | "refresh_catalog" => (Kind::Database, server(), None),
         "query" => (Kind::Database, server(), text(arguments, "sql")),
+        // the app replaces the request with the statement it built and sent
+        "browse_table" => (Kind::Database, server(), text(arguments, "table")),
         "list_file_sources" => (Kind::Files, None, None),
         "find_files" => (Kind::Files, source(), text(arguments, "keywords")),
         "access_files" => (Kind::Files, source(), None),
@@ -344,6 +360,13 @@ mod tests {
         assert_eq!(request.as_deref(), Some(r#"{"q":"refunds"}"#));
         assert_eq!(describe("list_servers", &json!({"x": 1})), (Kind::Catalog, None, None));
         assert_eq!(describe("unknown", &json!({"sql": "x"})), (Kind::Other, None, None));
+        assert_eq!(
+            describe(
+                "browse_table",
+                &json!({"server": "db1", "table": "shop.orders", "filter": "id = 1"})
+            ),
+            (Kind::Database, Some("db1".into()), Some("shop.orders".into()))
+        );
     }
 
     #[test]
