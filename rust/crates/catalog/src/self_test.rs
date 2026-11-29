@@ -15,7 +15,7 @@ pub fn run(c: &mut Checks) {
 
 /// MCP activity log (ADR 0040): requests only, the user's no is kept, retention by the file's date.
 fn mcp_log(c: &mut Checks) {
-    use crate::mcp_log::{Entry, MAX_REQUEST_CHARS, Status, cap, describe, expired};
+    use crate::mcp_log::{BUSY_LINGER_MS, Entry, MAX_REQUEST_CHARS, Status, busy, cap, describe, expired};
     let summary = describe(
         "save_file_summary",
         &json!({"source": "files:a", "path": "x", "summary": "Max Mustermann, Straße 1"}),
@@ -41,6 +41,22 @@ fn mcp_log(c: &mut Checks) {
     c.expect(
         entry.status == Status::Denied,
         "mcp log: a denial is not overwritten by the generic error",
+    );
+    let running = Entry::start(
+        "1-2".into(),
+        1_000,
+        String::new(),
+        1,
+        "query",
+        &json!({"sql": "SELECT 1"}),
+    );
+    let ended_at = 1; // `entry` started at 0 and took 1 ms; `running` has no end
+    c.expect(
+        busy([&running], 1_000_000)
+            && busy([&entry], ended_at + BUSY_LINGER_MS - 1)
+            && !busy([&entry], ended_at + BUSY_LINGER_MS)
+            && !busy(std::iter::empty(), 0),
+        "mcp log: tray badge while a call runs and shortly after it ended",
     );
     c.expect(
         expired("mcp-2026-11-21.jsonl", "2026-11-28", 7)
@@ -233,7 +249,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 20);
+        assert_eq!(c.results.len(), 21);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

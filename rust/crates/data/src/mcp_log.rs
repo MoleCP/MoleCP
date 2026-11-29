@@ -163,6 +163,11 @@ impl McpLog {
         locked(&self.state).recent.iter().cloned().collect()
     }
 
+    /// A call runs or ended a moment ago – the tray's MCP badge (`molecp_catalog::mcp_log::busy`).
+    pub fn busy(&self) -> bool {
+        pure::busy(&locked(&self.state).recent, molecp_platform::time::unix_millis())
+    }
+
     /// Entries changed since the last call (one per id, the latest state) – the payload of the live event.
     pub fn take_changes(&self) -> Vec<Entry> {
         let changed = std::mem::take(&mut locked(&self.state).changed);
