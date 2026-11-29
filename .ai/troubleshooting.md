@@ -261,6 +261,15 @@ setup, states and recent logs without secrets.
   runner image does not decide the minimum macOS – `MACOSX_DEPLOYMENT_TARGET` does (14.0). A release tag pushed
   before the fix runs the old workflow file: move the tag to the fixed commit or push a new one.
 
+### GitHub Actions: regression step "no such file or directory: …/rust/target/debug/molecp-cli"
+- **Cause:** `cargo test` builds test harnesses, not the `molecp-cli` binary (the crate has no integration tests), and
+  `tests/regression.sh` does not build when `MOLECP_BIN` is set.
+- **Fix:** `ci.yml` builds `-p molecp-cli` right before the regression step – keep it when changing the steps.
+
+### GitHub Actions: `socket_peer_and_ownership` fails with equal `SocketIdentity` (dev, ino)
+- **Cause:** the runner's file system reused the inode number of the replaced socket file. `SocketIdentity` holds the
+  birth time since 2026-11-29 (`molecp_platform::peer`); keep it – (dev, ino) alone is not unique over time.
+
 ## Data tab / databases
 
 ### `ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)`
