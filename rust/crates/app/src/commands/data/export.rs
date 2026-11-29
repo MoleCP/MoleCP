@@ -56,21 +56,39 @@ fn check_request(request: &ExportRequestDto, result: &TabularResult) -> CmdResul
     {
         return Err(CommandError::input(format!("Unknown row index {bad}")));
     }
+    if let Some(order) = &request.row_order
+        && export::reordered(result, order).is_none()
+    {
+        return Err(CommandError::input(
+            "The row order does not match the result – run it again",
+        ));
+    }
+    if let Some(sort) = request.sort
+        && sort.column >= result.columns.len()
+    {
+        return Err(CommandError::input(format!("Unknown sort column {}", sort.column)));
+    }
     Ok(())
 }
 
-/// The shown rows, or the selected ones in the order given.
+/// The shown rows in display order (a local sort applied – `row_order`), or the selected ones of them in the order
+/// given (their indexes count in display order, as the grid sends them).
 fn shown_rows(request: &ExportRequestDto, result: &TabularResult) -> TabularResult {
+    let shown = request
+        .row_order
+        .as_deref()
+        .and_then(|order| export::reordered(result, order))
+        .unwrap_or_else(|| result.clone());
     match request.rows {
         ExportRows::Selected => TabularResult::new(
-            result.columns.clone(),
+            shown.columns.clone(),
             request
                 .row_indexes
                 .iter()
-                .filter_map(|&r| result.rows.get(r).cloned())
+                .filter_map(|&r| shown.rows.get(r).cloned())
                 .collect(),
         ),
-        ExportRows::Shown | ExportRows::All => result.clone(),
+        ExportRows::Shown | ExportRows::All => shown,
     }
 }
 
@@ -143,9 +161,17 @@ fn export_rows(
     request: &ExportRequestDto,
 ) -> Result<(TabularResult, bool), String> {
     if request.rows == ExportRows::All {
-        data.data
+        let (mut rows, capped) = data
+            .data
             .fetch_all(&kept.server, &kept.source)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // the same columns as the shown result – then its local sort applies to all rows too
+        if let Some(sort) = request.sort
+            && rows.columns == kept.result.columns
+        {
+            export::sort_rows(&mut rows, sort.column, sort.descending);
+        }
+        Ok((rows, capped))
     } else {
         Ok((shown_rows(request, &kept.result), false))
     }
@@ -232,6 +258,8 @@ mod tests {
             name: "orders".into(),
             rows,
             row_indexes,
+            row_order: None,
+            sort: None,
             columns,
             options: ExportOptions::default(),
         }
@@ -251,6 +279,25 @@ mod tests {
         assert!(check_request(&request(ExportRows::All, vec![5], vec![0]), &result).is_ok());
         let selected = shown_rows(&request(ExportRows::Selected, vec![1], vec![0]), &result);
         assert_eq!(selected.rows, vec![vec![Some("2".into()), None]]);
+        // locally sorted (header click): shown rows in display order, selected indexes count in that order
+        let mut sorted = request(ExportRows::Shown, vec![], vec![0]);
+        sorted.row_order = Some(vec![1, 0]);
+        assert!(check_request(&sorted, &result).is_ok());
+        assert_eq!(shown_rows(&sorted, &result).rows[0][0].as_deref(), Some("2"));
+        sorted.rows = ExportRows::Selected;
+        sorted.row_indexes = vec![1];
+        assert_eq!(
+            shown_rows(&sorted, &result).rows,
+            vec![vec![Some("1".into()), Some("a".into())]]
+        );
+        sorted.row_order = Some(vec![1, 1]);
+        assert!(check_request(&sorted, &result).is_err(), "not a permutation");
+        sorted.row_order = None;
+        sorted.sort = Some(super::super::dto::ExportSort {
+            column: 2,
+            descending: false,
+        });
+        assert!(check_request(&sorted, &result).is_err(), "unknown sort column");
         let mut bad = request(ExportRows::Shown, vec![], vec![0]);
         bad.options.delimiter = "x".into();
         assert!(check_request(&bad, &result).is_err());

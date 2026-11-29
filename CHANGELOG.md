@@ -7,6 +7,16 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **AI assistants can browse a table**: new MCP tool `browse_table` – rows of one table with a filter, sort order,
+  limit and offset, built and checked like a Data tab page (no SQL written by the assistant).
+- **Keys in `describe_table`**: when the server is connected, the answer adds the table's primary key, unique keys,
+  indexes and foreign keys, read live – assistants join tables on the right columns.
+- **`SET @var` in MCP queries**: the `query` tool accepts `SET @name = value;` lines before the statement (MySQL),
+  like the Query tab – the values are put in and only the checked statement runs.
+- **MCP access applies at once**: turning it on or off in Settings → MCP starts or stops the app's MCP connection –
+  no restart. The app also answers only processes of your own user account (checked on every connection).
+- Fixed: exporting a query result sorted by a header click wrote the rows in the server's order, and "selected" rows
+  could export other rows than the ones selected.
 - **"Port forwarding not allowed for this login"**: a tunnel on a login that may not forward ports (`restrict`,
   `no-port-forwarding`, `AllowTcpForwarding no` on the server) looked connected while every connection through it
   failed. The app now ends it at the first refused connection and says why – no reconnect attempts. A jump host

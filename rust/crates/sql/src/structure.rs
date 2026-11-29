@@ -231,6 +231,37 @@ impl TableStructure {
         marks
     }
 
+    /// Keys and foreign keys as text for an AI assistant (MCP `describe_table`, read live – the catalog stores
+    /// columns only): one line each, `PRIMARY KEY (id)`, `UNIQUE uq_email (email)`, `INDEX idx_a (a, b)`,
+    /// `fk_c (customer_id) → shop.customers (id)`.
+    pub fn keys_text(&self) -> String {
+        let mut lines = vec!["Keys:".to_owned()];
+        if self.keys.is_empty() {
+            lines.push("none".to_owned());
+        }
+        for key in &self.keys {
+            let columns = key.columns.join(", ");
+            lines.push(match key.display_kind() {
+                "PRIMARY" => format!("PRIMARY KEY ({columns})"),
+                kind => format!("{kind} {} ({columns})", key.name),
+            });
+        }
+        lines.push("Foreign keys:".to_owned());
+        if self.foreign_keys.is_empty() {
+            lines.push("none".to_owned());
+        }
+        for fk in &self.foreign_keys {
+            lines.push(format!(
+                "{} ({}) → {} ({})",
+                fk.name,
+                fk.columns.join(", "),
+                fk.referenced_table,
+                fk.referenced_columns.join(", ")
+            ));
+        }
+        lines.join("\n")
+    }
+
     // Queries (name values come from the catalog – quoted as literals)
 
     pub fn columns_query(table: &TableRef) -> Option<String> {

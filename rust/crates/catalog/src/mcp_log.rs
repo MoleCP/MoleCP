@@ -41,9 +41,10 @@ pub fn busy<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> bool 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Glossary and data catalog, answered by the MCP process itself (`list_servers`, `find_data`, `describe_table`).
+    /// Glossary and data catalog, answered by the MCP process itself (`list_servers`, `find_data`, `describe_table` –
+    /// its live keys come from the app).
     Catalog,
-    /// A database: `connect_server`, `query`.
+    /// A database: `connect_server`, `query`, `browse_table`.
     Database,
     /// File sources (ADR 0037).
     Files,
@@ -230,6 +231,8 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         "describe_table" => (Kind::Catalog, server(), text(arguments, "table")),
         "connect_server" | "refresh_catalog" => (Kind::Database, server(), None),
         "query" => (Kind::Database, server(), text(arguments, "sql")),
+        // the app replaces the request with the statement it built and sent
+        "browse_table" => (Kind::Database, server(), text(arguments, "table")),
         "list_file_sources" => (Kind::Files, None, None),
         "find_files" => (Kind::Files, source(), text(arguments, "keywords")),
         "access_files" => (Kind::Files, source(), None),
@@ -357,6 +360,13 @@ mod tests {
         assert_eq!(request.as_deref(), Some(r#"{"q":"refunds"}"#));
         assert_eq!(describe("list_servers", &json!({"x": 1})), (Kind::Catalog, None, None));
         assert_eq!(describe("unknown", &json!({"sql": "x"})), (Kind::Other, None, None));
+        assert_eq!(
+            describe(
+                "browse_table",
+                &json!({"server": "db1", "table": "shop.orders", "filter": "id = 1"})
+            ),
+            (Kind::Database, Some("db1".into()), Some("shop.orders".into()))
+        );
     }
 
     #[test]

@@ -37,13 +37,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - SFTP file browser: done (`2026-11-sftp-browser.md`); open: row upload on the own SFTP client.
 - Embedded terminal instead of opening Terminal/iTerm.
 - Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
-- MCP on the Data tab's building blocks (ADR 0027): tool `browse_table(server, table, filter, order, limit)` via
-  `TableQuery`, keys and foreign keys in `describe_table` via `TableStructure` (live; maybe also in the catalog).
-- MCP `query`: accept `SET @var = …;` scripts via `molecp_sql::variables::prepare` (substitute, then the read-only
-  check).
-- Data tab export of a locally sorted query result: `ExportRequest` has no sort → "shown/selected" rows export
-  unsorted / wrong indexes. Add the sort to the contract (or send row indexes in engine order).
-- MCP control server cannot be started at runtime (enabling MCP needs an app restart) – add start/stop to `AppCore`.
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
   remember open Data windows across restarts.
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
@@ -61,8 +54,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Windows build (prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
   connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
-- Control socket (`molecp-data::control`): check the peer's uid (`getpeereid` / `SO_PEERCRED`) instead of relying
-  on the 0600 socket in the user's runtime/temp folder only.
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 
