@@ -34,6 +34,7 @@ export function fileAiText(m: ModuleDraft): string {
   if (m.hiddenFiles) parts.push("hidden files too");
   if (m.summaries !== "general") parts.push(`summaries: ${m.summaries === "session" ? "ask each session" : m.summaries}`);
   if (m.maxAge.trim()) parts.push(`metadata ${m.maxAge.trim()} h`);
+  if (m.maxFileSize.trim()) parts.push(`files up to ${m.maxFileSize.trim()} MB`);
   return parts.join(" · ");
 }
 
@@ -67,7 +68,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
     id: draftId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
   };
   const used = new Set((d?.modules ?? []).map((x) => x.name));

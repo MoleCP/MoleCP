@@ -206,7 +206,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
-  (`fileCatalogMaxAgeHours` default 24, `fileSummaries` absent = ask once – ADR 0037; modules may override both), MCP
+  (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
+  modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,

@@ -21,6 +21,12 @@ pub const DEFAULT_READ_CHARS: usize = 20_000;
 pub const MAX_READ_CHARS: usize = 100_000;
 /// Entries a listing answer shows at most.
 pub const MAX_LISTED: usize = 500;
+/// Largest file `read_file` hands to an assistant (MB) unless the setting `fileReadMaxMb` or the module's
+/// `max-file-size` says otherwise – the bound of both is `molecp_core::connections::MAX_FILE_SIZE_MB`.
+pub const DEFAULT_READ_MAX_MB: u32 = 10;
+/// Images up to this size go to the model as an image; larger ones are handed over as a file (the Claude API
+/// refuses bigger images).
+pub const IMAGE_LIMIT: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -371,6 +377,185 @@ pub fn text_window(data: &[u8], offset: usize, length: usize) -> (String, Option
     let total = text.chars().count();
     let end = offset.saturating_add(window.chars().count());
     (window, (end < total).then_some(end))
+}
+
+// MARK: Binary content
+
+/// What `read_file` hands over (ADR 0037, amended 2026-11-29): text as a window; images as MCP image content (the
+/// model sees them directly); every other binary file as an embedded resource with its MIME type – Claude Desktop
+/// saves it as a file the assistant opens in its work environment (seen 2026-11-29 with PDF, DOCX, XLSX).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileContent {
+    Text,
+    Image(&'static str),
+    Binary(&'static str),
+}
+
+/// Kind of a file by its first bytes (magic numbers win over the name) and, for containers, its extension.
+pub fn content_kind(name: &str, data: &[u8]) -> FileContent {
+    if let Some(mime) = image_mime(data) {
+        return FileContent::Image(mime);
+    }
+    if !data.starts_with(b"%PDF-") && is_text(data) {
+        return FileContent::Text;
+    }
+    FileContent::Binary(binary_mime(name, data))
+}
+
+fn image_mime(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP".as_slice()) {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// MIME type of a non-image binary file. Office files are ZIP containers – their type comes from the extension;
+/// unknown files are `application/octet-stream`.
+fn binary_mime(name: &str, data: &[u8]) -> &'static str {
+    if data.starts_with(b"%PDF-") {
+        return "application/pdf";
+    }
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let by_ext = match ext.as_str() {
+        "pdf" => "application/pdf",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "doc" => "application/msword",
+        "xls" => "application/vnd.ms-excel",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "rtf" => "application/rtf",
+        "zip" => "application/zip",
+        "gz" | "tgz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "csv" => "text/csv",
+        "txt" | "log" => "text/plain",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        "heic" => "image/heic",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "sqlite" | "db" => "application/vnd.sqlite3",
+        _ => "",
+    };
+    if !by_ext.is_empty() {
+        by_ext
+    } else if data.starts_with(b"PK\x03\x04") {
+        "application/zip"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// Content part of a `read_file` answer next to its text.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Attachment {
+    Image {
+        mime: &'static str,
+        data: Vec<u8>,
+    },
+    Resource {
+        mime: &'static str,
+        uri: String,
+        data: Vec<u8>,
+    },
+}
+
+impl std::fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // the file content never goes into a log line or panic message
+        match self {
+            Self::Image { mime, data } => write!(f, "Image({mime}, {} bytes)", data.len()),
+            Self::Resource { mime, uri, data } => write!(f, "Resource({mime}, {uri}, {} bytes)", data.len()),
+        }
+    }
+}
+
+impl Attachment {
+    /// The file as MCP content: images by their own type up to [`IMAGE_LIMIT`], everything else (and bigger images)
+    /// as an embedded resource. `None` for text.
+    pub fn of(kind: FileContent, source: &str, path: &str, data: Vec<u8>) -> Option<Self> {
+        match kind {
+            FileContent::Text => None,
+            FileContent::Image(mime) if data.len() <= IMAGE_LIMIT => Some(Self::Image { mime, data }),
+            FileContent::Image(mime) | FileContent::Binary(mime) => Some(Self::Resource {
+                mime,
+                uri: resource_uri(source, path),
+                data,
+            }),
+        }
+    }
+
+    pub fn mime(&self) -> &'static str {
+        match self {
+            Self::Image { mime, .. } | Self::Resource { mime, .. } => mime,
+        }
+    }
+
+    pub fn is_image(&self) -> bool {
+        matches!(self, Self::Image { .. })
+    }
+
+    /// The MCP content part (`image` / `resource` with a base64 `blob`).
+    pub fn to_mcp(&self) -> Value {
+        match self {
+            Self::Image { mime, data } => {
+                json!({"type": "image", "mimeType": mime, "data": molecp_core::text::base64(data)})
+            }
+            Self::Resource { mime, uri, data } => json!({
+                "type": "resource",
+                "resource": {"uri": uri, "mimeType": mime, "blob": molecp_core::text::base64(data)},
+            }),
+        }
+    }
+}
+
+/// `molecp://files/<source>/<path>` – names the file for the client (it is never fetched): everything outside
+/// letters, digits and `-._~/` percent-encoded.
+pub fn resource_uri(source: &str, path: &str) -> String {
+    let encode = |text: &str, keep_slash: bool| {
+        text.bytes().fold(String::new(), |mut out, b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || (keep_slash && b == b'/') {
+                out.push(char::from(b));
+            } else {
+                let _ = write!(out, "%{b:02X}");
+            }
+            out
+        })
+    };
+    format!(
+        "molecp://files/{}/{}",
+        encode(source, false),
+        encode(path.trim_start_matches('/'), true)
+    )
+}
+
+/// Effective `read_file` limit in bytes: the module's `max-file-size`, else the general setting (MB, clamped to
+/// 1…`MAX_FILE_SIZE_MB`).
+pub fn read_limit_bytes(module_mb: Option<u32>, general_mb: u32) -> usize {
+    let mb = module_mb
+        .unwrap_or(general_mb)
+        .clamp(1, molecp_core::connections::MAX_FILE_SIZE_MB);
+    usize::try_from(mb).unwrap_or(1).saturating_mul(1024 * 1024)
 }
 
 // MARK: Search
@@ -852,8 +1037,10 @@ pub fn tools(summaries: bool) -> Vec<Value> {
         ),
         tool(
             "read_file",
-            "Reads a text file of an accessed source (offset/length in characters, default 20000, at most 100000). \
-             Returns the SHA-256 of the whole file; binary files return metadata only.",
+            "Reads a file of an accessed source. Text files: a window (offset/length in characters, default 20000, \
+             at most 100000). Images come back as an image; other binary files (PDF, Word, Excel, …) as an embedded \
+             file with its MIME type – open it in your work environment. Files above the size limit return metadata \
+             only. Always returns the SHA-256 of the whole file.",
             &json!({"source": source, "path": path, "offset": {"type": "integer", "minimum": 0}, "length": {"type": "integer", "minimum": 1, "maximum": MAX_READ_CHARS}}),
             &["source", "path"],
         ),
