@@ -1,9 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%">
   <!-- Linux tray icon badges (SNI, colored – ADR 0032). The tray icon is the app icon itself (app-icon.svg with its tile,
        user's choice 2026-11-28 – the own mole head read as a ghost at 22 px); render.sh lays this file over it for the
-       states active / touch, the badge of a state is switched on by removing its display="none". -->
+       states active / touch (plus the MCP badge for the "-mcp" variants); a badge is switched on by removing its
+       display="none". -->
   <g class="badge-active" display="none">
     <circle cx="52" cy="52" r="10.5" fill="#22c55e" stroke="#0b0d12" stroke-width="2.5" />
+  </g>
+  <!-- MCP badge bottom left (an assistant's call runs or just ended – user 2026-11-29): the app's MCP sparkle
+       (ui Icon.vue "sparkles"), independent of the state badge in the other corner -->
+  <g class="badge-mcp" display="none">
+    <circle cx="12" cy="52" r="10.5" fill="#8b5cf6" stroke="#0b0d12" stroke-width="2.5" />
+    <path transform="translate(4.2 43.55) scale(1.3)" d="M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2z" fill="#ffffff" />
   </g>
   <g class="badge-touch" display="none">
     <circle cx="51" cy="51" r="12" fill="#f59e0b" stroke="#0b0d12" stroke-width="2.5" />

@@ -110,6 +110,10 @@ pub fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<Str
 /// brought to the front when it is open already.
 #[tauri::command]
 pub async fn activity_window_open(app: AppHandle) -> Result<(), String> {
+    // opened from the menu bar panel: the panel closes first, like for the main window
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
     if let Some(window) = app.get_webview_window("activity") {
         let _ = window.show();
         let _ = window.set_focus();

@@ -50,3 +50,14 @@ are data: length-capped, stored as JSON strings, never rendered as HTML. Clear C
 itself (several processes, no live events, no rotation owner); a log in the settings file or the catalog folder (it is
 diagnostics, it belongs to the logs); row counts per query (the MCP answer is text – the size is neutral for all
 tools).
+
+**Addendum 2026-11-29 – tray badge (user: "show MCP activity in the tray, bottom left"):** while the log is on, the
+tray shows that an assistant's call runs – `molecp_catalog::mcp_log::busy`: a running call or one that ended less than
+`BUSY_LINGER_MS` (2 s) ago, so short calls do not just flash and bursts do not flicker. The app's log relay sends
+`mcp-busy` only when that state changes (and looks again every 500 ms while it is on, the linger has no event of its
+own); both trays rebuild on it like on engine events. Linux: a violet badge with the app's MCP sparkle bottom left –
+the connection badge keeps the bottom right, both show at once. macOS: template variants `tray/{idle,active}-mcp.png`
+with the sparkle cut into the free bottom left corner – same size, so the menu bar items next to it never move;
+colored badges do not fit template images, a title text ("✦ 2") would change its width with every call. A waiting
+touch keeps the hand icon on macOS. No animation (every frame would be an icon swap over D-Bus / the status item) and
+no "failed" badge that stays (the Activity tab shows that) – the badge is a "something is reading now" light.
