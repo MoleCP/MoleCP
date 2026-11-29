@@ -134,8 +134,8 @@ forwards gets one row per module – each connects on its own. The SFTP row belo
   <li>The <b>file browser</b> (arrows icon) and the <b>terminal</b> open over the same login – one touch for both.
     On a server with <b>SCP only</b> the arrows icon is grey: the file browser needs SFTP, your assistant reads the files
     over SCP.</li>
-  <li>The <b>☆</b> on a row puts exactly that into a favorites group: a module tunnel, the tunnels of a server or its
-    mount. Favorites connect with one click (Connect tab and menu bar, “2/3 connected”).</li>
+  <li>The <b>☆</b> on a row puts exactly that into a favorites group: one module tunnel or one
+    mount – each ☆ on its own. Favorites connect with one click (Connect tab and menu bar, “2/3 connected”).</li>
 </ul>
 <div class="two">
 <figure><img src="img/panel.png" alt="Menu bar panel"><figcaption>Menu bar panel: favorites, active connections,
@@ -204,6 +204,8 @@ table, its structure or the schema overview load again by themselves.</p>
     arrow only folds the schema.</li>
   <li><b>Structure</b> shows each column's collation (other than the table's: orange) and a line with engine, table
     collation, rows, sizes and times.</li>
+  <li><b>Export</b> of a query result you sorted by clicking a column header keeps that order – for the shown rows,
+    the selected ones and “All rows”.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>
 <figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">
@@ -235,6 +237,16 @@ FROM/JOIN (visible in the sent statement).</p>
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
 the catalog, the assistant can collect it again for a connected server (<i>refresh_catalog</i>).</p>
+<ul>
+  <li><i>describe_table</i> answers from the catalog; when the server is connected it adds the table's keys and
+    foreign keys, read live (they are not stored in the catalog).</li>
+  <li><i>browse_table</i> reads rows of one table with a filter, sort order and limit – the same read-only statement
+    the Data tab builds, without the assistant writing SQL.</li>
+  <li><i>query</i> accepts <code>SET @name = value;</code> lines before the statement on MySQL, like the Query tab:
+    MoleCP puts the values in and sends only the one checked statement.</li>
+  <li>Turning MCP access on or off in Settings → MCP applies at once – no restart. Only processes of your own user
+    account can talk to the app.</li>
+</ul>
 <h3>Glossary</h3>
 <p><b>MCP tab → Glossary</b> explains the words your team uses in questions: what a term means, which tables hold
 the data and instructions for the assistant (with <b>Apply to every question</b> they become team rules). The servers
@@ -319,7 +331,9 @@ turn on <b>AI assistants</b> in the module.</p>
 <figcaption>The Activity tab: what your assistants do through MoleCP, live – as a data flow and as a list.</figcaption></figure>
 <p>Turn on <b>Record activity</b> (Settings → MCP → Activity log) to get the <b>Activity</b> tab next to MCP. Its icon shows a
 pulsing dot while a call runs and the number of new calls since you last looked (red when one was not OK); the window
-button opens it in its own window, next to the Connect tab. It shows which tools your
+button opens it in its own window, next to the Connect tab. The <b>Activity</b> button in the menu bar panel opens that
+window directly (on Linux also the tray's right-click menu). While a call runs, the menu bar icon shows the MCP sparkle in
+its bottom left corner (Linux: a violet badge, bottom left). It shows which tools your
 assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after the read-only check), what it
 searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval
 dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. The log is off by default because requests can contain
@@ -362,8 +376,10 @@ Support → Copy Diagnostics</b> collects versions, setup and recent logs withou
   <tr><td>the server is not reachable</td><td>the host can't be reached: connect the VPN, check the network.</td></tr>
   <tr><td>Permission denied (publickey)</td><td>on macOS with a security key: install OpenSSH from Homebrew (Settings
     → Requirements); otherwise the key is not authorized on the server.</td></tr>
-  <tr><td>Tunnel connected, but connections fail (<i>administratively prohibited</i>)</td><td>the login may not forward
-    ports – a server setting (<code>restrict</code> / <code>no-port-forwarding</code>).</td></tr>
+  <tr><td>Port forwarding not allowed for this login</td><td>the server refused the first connection through the tunnel
+    (<i>open failed: administratively prohibited</i>) and the app ended the tunnel: the login may not forward ports – a
+    server setting (<code>restrict</code> / <code>no-port-forwarding</code> / <code>AllowTcpForwarding no</code>). Ask the
+    server's admin; a jump host needs forwarding as well.</td></tr>
   <tr><td>Terminal: PTY allocation request failed</td><td>the login allows no terminal (sftp-only, <code>no-pty</code>);
     use files and mount instead.</td></tr>
   <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in the Connections

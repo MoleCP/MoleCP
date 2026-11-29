@@ -1,16 +1,58 @@
 #!/bin/zsh
 # Renders the icons (headless Google Chrome for the SVGs, ImageMagick/sips/iconutil for the rest).
-#   rust/crates/app/icons/render.sh
+#   rust/crates/app/icons/render.sh          everything (macOS: needs Chrome, sips, iconutil, ImageMagick)
+#   rust/crates/app/icons/render.sh --tray   only the tray icons below (ImageMagick with librsvg – Linux too; the
+#                                            Linux tray starts from the committed icon.png)
 # app-icon.svg → app icons: macOS icon.icns at 824/1024 with transparent margin (Apple's icon grid);
 #   PNGs/ICO (Linux, Windows, Tauri window icon): full bleed. The mole is bigger than in logo.svg and has no name –
 #   the full artwork was hard to recognize at Dock/taskbar sizes.
 # logo.svg → copied to ui/src/assets (shown in Settings → General).
-# tray-linux/{idle,active,touch}-{22,32,64}.png: the app icon (with its tile) plus the state badges of tray-linux.svg
-#   (colored SNI icons; the macOS tray/ are template images from SF Symbols, Apple platforms only).
+# tray-linux/{idle,active,touch}[-mcp]-{22,32,64}.png: the app icon (with its tile) plus the state badges of
+#   tray-linux.svg (colored SNI icons); "-mcp" adds the MCP badge bottom left (an assistant's call runs).
+# tray/{idle,active}-mcp.png: the macOS templates tray/{idle,active}.png (from SF Symbols, Apple platforms only – not
+#   rendered here) with the MCP sparkle of tray-mac-mcp.svg cut into the bottom left corner.
 set -euo pipefail
 cd "${0:A:h}"
+TRAY_ONLY=0
+for arg in "$@"; do
+    case "$arg" in
+        --tray) TRAY_ONLY=1 ;;
+        *) echo "Unknown option: $arg (use --tray or nothing)"; exit 2 ;;
+    esac
+done
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+render_tray() {
+    mkdir -p tray-linux
+    magick icon.png -resize 256x256 "$TMP/tray-base.png"
+    local state mcp s
+    for state in idle active touch; do
+        for mcp in "" "-mcp"; do
+            # a badge is shown by dropping its display="none" (idle without MCP: no badge, the plain app icon)
+            local edits=(-e "s/class=\"badge-$state\" display=\"none\"/class=\"badge-$state\"/"
+                -e 's/width="100%" height="100%"/width="256" height="256"/')
+            [[ -n "$mcp" ]] && edits+=(-e 's/class="badge-mcp" display="none"/class="badge-mcp"/')
+            sed "${edits[@]}" tray-linux.svg > "$TMP/tray-$state$mcp.svg"
+            magick -background none "$TMP/tray-$state$mcp.svg" "$TMP/tray-$state$mcp.png"
+            magick "$TMP/tray-base.png" "$TMP/tray-$state$mcp.png" -composite "$TMP/tray-$state$mcp-full.png"
+            for s in 22 32 64; do
+                magick "$TMP/tray-$state$mcp-full.png" -resize "${s}x${s}" -strip "PNG32:tray-linux/$state$mcp-$s.png"
+            done
+        done
+    done
+    sed 's/class="cut" display="none"/class="cut"/' tray-mac-mcp.svg > "$TMP/mac-cut.svg"
+    sed 's/class="mark" display="none"/class="mark"/' tray-mac-mcp.svg > "$TMP/mac-mark.svg"
+    for state in idle active; do
+        magick "tray/$state.png" \( -background none "$TMP/mac-cut.svg" \) -compose DstOut -composite \
+            \( -background none "$TMP/mac-mark.svg" \) -compose Over -composite -strip "PNG32:tray/$state-mcp.png"
+    done
+}
+if (( TRAY_ONLY )); then
+    render_tray
+    echo "Rendered the tray icons from tray-linux.svg, tray-mac-mcp.svg"
+    exit 0
+fi
 cp app-icon.svg "$TMP/"
 cp logo.svg ../../../ui/src/assets/logo.svg
 
@@ -38,18 +80,5 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o icon.icns
 
-mkdir -p tray-linux
-magick "$TMP/full.png" -resize 256x256 "$TMP/tray-base.png"
-for state in idle active touch; do
-    # the badge of a state is shown by dropping its display="none" (idle: no badge, the plain app icon)
-    sed "s/class=\"badge-$state\" display=\"none\"/class=\"badge-$state\"/" tray-linux.svg > "$TMP/tray-$state.svg"
-    print -r -- "<!doctype html><html><body style=\"margin:0;background:transparent\"><img src=\"tray-$state.svg\" \
-style=\"width:256px;height:256px\"></body></html>" > "$TMP/tray-$state.html"
-    "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
-        --default-background-color=00000000 --window-size=256,256 --screenshot="$TMP/tray-$state.png" \
-        "file://$TMP/tray-$state.html" >/dev/null 2>&1
-    [[ -s "$TMP/tray-$state.png" ]] || { echo "rendering tray-$state failed"; exit 1; }
-    magick "$TMP/tray-base.png" "$TMP/tray-$state.png" -composite "$TMP/tray-$state-full.png"
-    for s in 22 32 64; do magick "$TMP/tray-$state-full.png" -resize "${s}x${s}" -strip "PNG32:tray-linux/$state-$s.png"; done
-done
-echo "Rendered icons from app-icon.svg, tray-linux.svg"
+render_tray
+echo "Rendered icons from app-icon.svg, tray-linux.svg, tray-mac-mcp.svg"

@@ -33,7 +33,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Icons: `rust/crates/app/icons/render.sh` renders everything (needs Google Chrome + ImageMagick): `app-icon.svg` →
   app icons (bigger mole, no name – readable at Dock size), `logo.svg` (full artwork) → copy in
   `rust/ui/src/assets/` (Settings → General), the app icon + the state badges of `tray-linux.svg` → colored Linux tray pixmaps `tray-linux/*.png`.
-  The macOS tray icons `tray/` are SF Symbols templates (Apple platforms only).
+  The macOS tray icons `tray/` are SF Symbols templates (Apple platforms only); their `-mcp` variants (MCP sparkle
+  bottom left, ADR 0040) are rendered from them. `render.sh --tray` renders only the tray icons – ImageMagick with
+  librsvg, runs on Linux too.
 
 ## Verify before claiming done
 - **Run `tests/regression.sh` after every change** (builds the debug CLI, ≈10 s warm): renders the configs of the
@@ -79,7 +81,8 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `scp-only`, `db-*`, `mcp-*`, `web-internal`, connections `dev-<target>-<login>`): jump host, MySQL host (socket
   forward), PostgreSQL host, multi-database host with password + passphrase logins (MySQL, PostgreSQL, a second MySQL
   with `auth_socket` only), SFTP-only account (files without mount + mount endpoint), SCP-only host (no SFTP subsystem,
-  BusyBox), internal web app behind a forward, MySQL 8.4, PostgreSQL 17, an OAuth MCP server (tunnel + public) and one
+  BusyBox), a login without port forwarding (`ssh-noforward`), a one-time code host (`ssh-otp`: key + TOTP over PAM,
+  `setup.sh --otp-code`), internal web app behind a forward, MySQL 8.4, PostgreSQL 17, an OAuth MCP server (tunnel + public) and one
   without login, a local folder (`testenv/local-files`), dummy data, generated `dev-connections.yaml` (team `dev`, pinned host keys, test keys in `testenv/keys`, passwords in `testenv/.env`).
   `testenv/setup.sh` (writes the files, builds and starts the containers, checks every login; `--check` only checks).
   New use case → container + generated connection in `setup.sh` + a check in `check_all` + a README row. Automated end-to-end checks: own ssh config in

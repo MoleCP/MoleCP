@@ -149,6 +149,25 @@ pub fn launch_target() -> Option<LaunchTarget> {
     })
 }
 
+/// First start: writes the login item of the default "Open at login" (on) once – before, it was written only when the
+/// setting was toggled, so new users never got it. Never for a user who switched it off, and only once
+/// (`launchAtLoginApplied`): a login item removed outside the app stays removed. A failure is retried at the next
+/// start. Debug builds skip it – they would register the build folder's binary as the login item.
+pub fn apply_login_item_default(core: &AppCore) {
+    if cfg!(debug_assertions) || !core.settings().login_item_pending() {
+        return;
+    }
+    let Some(target) = launch_target() else {
+        return;
+    };
+    match autostart::apply(true, &target) {
+        Ok(()) => {
+            core.update_settings(|s| s.launch_at_login_applied = true);
+        }
+        Err(e) => eprintln!("open at login could not be registered: {e}"),
+    }
+}
+
 fn alert(core: &AppCore, title: &str, message: &str) {
     let _ = core.app.emit(
         "engine",
@@ -159,19 +178,7 @@ fn alert(core: &AppCore, title: &str, message: &str) {
     );
 }
 
-/// The MCP control socket answers (started at launch only while MCP was enabled).
-fn control_socket_served() -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::net::UnixStream::connect(molecp_data::control::default_socket_path()).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-/// Applied immediately; side effects: login item, connections.yaml path, MCP note. Lock settings reach `Auth` through
+/// Applied immediately; side effects: login item, connections.yaml path, MCP control socket on/off. Lock settings reach `Auth` through
 /// `AppCore::update_settings`.
 #[tauri::command]
 pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings> {
@@ -188,7 +195,9 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         }
         if before.launch_at_login != after.launch_at_login {
             match launch_target().map(|t| autostart::apply(after.launch_at_login, &t)) {
-                Some(Ok(())) => {}
+                Some(Ok(())) => {
+                    core.update_settings(|s| s.launch_at_login_applied = true);
+                }
                 Some(Err(e)) => alert(core, "Open at login", &e.to_string()),
                 None => alert(core, "Open at login", "The app's location could not be determined."),
             }
@@ -199,12 +208,10 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
         }
-        if !before.mcp_enabled && after.mcp_enabled && !control_socket_served() {
-            alert(
-                core,
-                "AI assistant access",
-                "Quit and open MoleCP again – the MCP connection starts with the app.",
-            );
+        if before.mcp_enabled != after.mcp_enabled
+            && let Err(e) = core.set_control(after.mcp_enabled)
+        {
+            alert(core, "AI assistant access", &e);
         }
         Ok(after)
     })

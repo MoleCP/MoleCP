@@ -1,6 +1,6 @@
 //! MySQL user variables in the Query tab: `SET @name = value;`
 //! statements are not sent – their values are put into the query in place of `@name` (also for a later MCP use: one
-//! plain statement reaches the server). The read-only check runs on the result afterwards
+//! plain statement reaches the server – `prepare_script`). The read-only check runs on the result afterwards
 //! (`read_only::check_select` – nothing is replaced after it). Order: substitute → check → server (ADR 0027).
 
 use molecp_core::models::DatabaseEngine;
@@ -88,6 +88,21 @@ pub fn prepare(
     }
     let statement = substitute(&text_of(target), engine, &variables)?;
     Ok(Prepared { statement, variables })
+}
+
+/// MCP `query` (backlog 2026-11-29): a script of `SET @var = …;` statements and one query becomes that query with the
+/// values put in – the same rules as the Query tab with the whole script selected. A script without a SET statement
+/// comes back unchanged (one plain statement, or several that the read-only check refuses). The caller runs the
+/// read-only check on the result as the last step.
+pub fn prepare_script(script: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    let u = utf16(script);
+    let has_set = lexer::statements_utf16(&u, engine)
+        .iter()
+        .any(|r| is_set(&substring(&u, r.location, r.length), engine));
+    if !has_set {
+        return Ok(script.to_owned());
+    }
+    prepare(script, Utf16Range::new(0, u.len()), u.len(), engine).map(|p| p.statement)
 }
 
 /// `SET …` statement (first keyword)

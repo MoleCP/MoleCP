@@ -406,28 +406,44 @@ impl Engine {
         });
     }
 
-    /// sshfs ended: after an unmount that is expected; before the mount showed up it is an error.
+    /// sshfs ended: after an unmount that is expected; before the mount showed up it is an error. Either way the
+    /// mount no longer needs its session master – it is released (ended unless a terminal, a file browser or an AI
+    /// file session uses it, like the browser's `session_release`). Not while a tear-down restarts the mount (network
+    /// change, key removal: those end the masters themselves, after the mount is gone).
     fn mount_process_ended(&self, id: &str, path: &Path, code: i32, pid: u32) {
         let output = process::read_text(&self.cfg.paths.mount_log(id));
         let cancelled = self.hooks.login_was_cancelled(pid);
         let mounted = mount_table::is_mounted(path);
-        self.update(|st, fx| {
+        let release = self.update(|st, fx| {
             if st.mounts.procs.get(id).is_some_and(|p| p.pid() == pid) {
                 st.mounts.procs.remove(id);
             }
-            if st.mounts.restarting.contains(id) || !st.mounts.status(id).is_mounting() {
-                return;
+            if st.mounts.restarting.contains(id) {
+                return None;
+            }
+            if !st.mounts.status(id).is_mounting() {
+                return Self::mount_released_master(st, id);
             }
             st.mounts.busy.remove(id);
             if mounted {
                 st.mounts.set(fx, id, MountStatus::Mounted);
-                return;
+                return None;
             }
             let raw = first_message(&output).unwrap_or_else(|| format!("sshfs exited with code {code}"));
             st.mounts.set(fx, id, failed(&raw, &output, cancelled));
             fx.log(id, "mount");
+            Self::mount_released_master(st, id)
         });
         self.hooks.note_output(&output, pid);
+        if let Some(master) = release {
+            self.session_release(&master);
+        }
+    }
+
+    /// The master of a mount that is no longer mounted (and has no sshfs left) – to be released.
+    fn mount_released_master(st: &State, id: &str) -> Option<String> {
+        let gone = st.mounts.status(id) != MountStatus::Mounted && !st.mounts.procs.contains_key(id);
+        gone.then(|| st.mounts.master_of(id)).flatten()
     }
 
     /// Starts the mounts that waited for the security key, one after another (each needs the key).
@@ -496,15 +512,25 @@ impl Engine {
         let id = id.to_owned();
         spawn_thread("molecp-unmount", move || {
             let failure = unmount_with_timeout(&path, pid, &log);
-            me.update(|st, fx| {
+            let release = me.update(|st, fx| {
                 st.mounts.busy.remove(&id);
+                let unmounted = failure.is_none();
                 let status = failure.map_or(MountStatus::Unmounted, |message| MountStatus::Failed {
                     message,
                     hint: None,
                 });
                 st.mounts.set(fx, &id, status);
                 fx.log(&id, "mount");
+                // sshfs may still be ending – then `mount_process_ended` releases the master
+                if unmounted {
+                    Self::mount_released_master(st, &id)
+                } else {
+                    None
+                }
             });
+            if let Some(master) = release {
+                me.session_release(&master);
+            }
         });
     }
 

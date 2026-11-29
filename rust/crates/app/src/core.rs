@@ -244,6 +244,8 @@ pub struct AppCore {
     pub secrets: Arc<dyn SecretAccess>,
     pub settings_path: PathBuf,
     askpass: Mutex<Option<AskpassServer>>,
+    /// Answers the control socket; kept while MCP is off so it can start again at runtime.
+    control_handler: Arc<ControlHandler>,
     control: Mutex<Option<ControlServer>>,
 }
 
@@ -328,28 +330,17 @@ impl AppCore {
         mcp_log.rotate(settings.mcp_log_days);
         relay_mcp_log(app, &mcp_log);
 
-        let control = if settings.mcp_enabled {
-            let handler = Arc::new(ControlHandler::new(
-                access.clone(),
-                secrets.clone(),
-                Arc::new(DialogApprover(dialogs.clone())),
-                updater.clone(),
-                remote.clone(),
-            ));
-            handler.set_files(files.clone());
-            handler.set_log(mcp_log.clone());
-            match ControlServer::start(&molecp_data::control::default_socket_path(), handler) {
-                Ok(server) => Some(server),
-                Err(e) => {
-                    eprintln!("MCP control socket not started: {e}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let control_handler = Arc::new(ControlHandler::new(
+            access.clone(),
+            secrets.clone(),
+            Arc::new(DialogApprover(dialogs.clone())),
+            updater.clone(),
+            remote.clone(),
+        ));
+        control_handler.set_files(files.clone());
+        control_handler.set_log(mcp_log.clone());
 
-        Self {
+        let core = Self {
             app: app.clone(),
             engine,
             auth,
@@ -363,8 +354,33 @@ impl AppCore {
             secrets,
             settings_path,
             askpass: Mutex::new(askpass),
-            control: Mutex::new(control),
+            control_handler,
+            control: Mutex::new(None),
+        };
+        if settings.mcp_enabled
+            && let Err(e) = core.set_control(true)
+        {
+            eprintln!("{e}");
         }
+        core
+    }
+
+    /// Starts or stops the MCP control socket (Settings → MCP applies at once – before 2026-11-29 it needed a
+    /// restart). Off = no socket at all, like a launch with MCP off; the handler (denied-dialog pauses, log) stays.
+    /// Err = the socket could not be bound (another instance serves it, path too long).
+    pub fn set_control(&self, on: bool) -> Result<(), String> {
+        let mut control = self.control.lock().unwrap_or_else(PoisonError::into_inner);
+        match (on, control.is_some()) {
+            (true, false) => {
+                let path = molecp_data::control::default_socket_path();
+                let server = ControlServer::start(&path, self.control_handler.clone())
+                    .map_err(|e| format!("MCP control socket not started: {e}"))?;
+                *control = Some(server);
+            }
+            (false, true) => drop(control.take()),
+            _ => {}
+        }
+        Ok(())
     }
 
     pub fn settings(&self) -> Settings {
@@ -427,8 +443,13 @@ impl AppCore {
 }
 
 /// Live view of the MCP activity log: the log's change hook only signals; a worker coalesces bursts (≤ 10 events per
-/// second, rule in `25-rust.md`) and sends the changed entries as `mcp-log` (`{"entries":[…]}`).
+/// second, rule in `25-rust.md`) and sends the changed entries as `mcp-log` (`{"entries":[…]}`). It also sends
+/// `mcp-busy` (true/false) when the tray's MCP badge turns on or off – while it is on, the worker looks again every
+/// 500 ms, because the badge outlasts the call (`BUSY_LINGER_MS`) and nothing else would clear it.
 fn relay_mcp_log(app: &AppHandle, log: &Arc<molecp_data::mcp_log::McpLog>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     log.set_on_change(Box::new(move || {
         let _ = tx.send(());
@@ -436,13 +457,35 @@ fn relay_mcp_log(app: &AppHandle, log: &Arc<molecp_data::mcp_log::McpLog>) {
     let weak = Arc::downgrade(log);
     let app = app.clone();
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            while rx.try_recv().is_ok() {}
+        let mut busy = false;
+        loop {
+            let changed = if busy {
+                match rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(()) => true,
+                    Err(RecvTimeoutError::Timeout) => false,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            } else {
+                if rx.recv().is_err() {
+                    return;
+                }
+                true
+            };
+            if changed {
+                std::thread::sleep(Duration::from_millis(100));
+                while rx.try_recv().is_ok() {}
+            }
             let Some(log) = weak.upgrade() else { return };
-            let entries = log.take_changes();
-            if !entries.is_empty() {
-                let _ = app.emit("mcp-log", serde_json::json!({ "entries": entries }));
+            if changed {
+                let entries = log.take_changes();
+                if !entries.is_empty() {
+                    let _ = app.emit("mcp-log", serde_json::json!({ "entries": entries }));
+                }
+            }
+            let now_busy = log.busy();
+            if now_busy != busy {
+                busy = now_busy;
+                let _ = app.emit("mcp-busy", busy);
             }
         }
     });

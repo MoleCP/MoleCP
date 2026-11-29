@@ -7,6 +7,7 @@
 #   testenv/setup.sh [--sk-pubkey FILE] [--host ADDR] [--bind ADDR] [--keep-data] [--no-start]
 #   testenv/setup.sh --credentials    only print the test logins (users, passwords from .env) and what to enter where
 #   testenv/setup.sh --check          only check the running containers (logins, databases, MCP)
+#   testenv/setup.sh --otp-code       print the current one-time code of dev-otp-code (TOTP, computed in ssh-otp)
 #
 #   --sk-pubkey FILE  public key of your security key (sk-ssh-ed25519@openssh.com …), allowed on every SSH test host.
 #                     Default: testenv/keys/security-key.pub, else ~/.ssh/*_sk.pub. A passphrase-protected key file
@@ -20,7 +21,8 @@
 #
 # Writes (all test values, git/sync safe to delete – rerun creates them again):
 #   .env                       passwords (0600) – DEV_SSH_PASSWORD (pwuser), DEV_DB_PASSWORD (database logins dev /
-#                              pwuser), DEV_KEY_PASSPHRASE (id_ed25519_dev_pass), DEV_MCP_PASSWORD (MCP OAuth login)
+#                              pwuser), DEV_KEY_PASSPHRASE (id_ed25519_dev_pass), DEV_MCP_PASSWORD (MCP OAuth login),
+#                              DEV_OTP_SECRET (base32 TOTP secret of dev-otp-code)
 #   keys/id_ed25519_dev(.pub)       test key without passphrase
 #   keys/id_ed25519_dev_pass(.pub)  test key with passphrase DEV_KEY_PASSPHRASE
 #   keys/hostkeys/<host>/      fixed host keys, pinned in dev-connections.yaml (hostkey:)
@@ -50,8 +52,10 @@ credentials() {
 Test logins (values from testenv/.env – test values only)
   1. Connections tab → Import… → testenv/dev-connections.yaml → "My file – import".
   2. SSH – what the dialogs ask for:
-    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward
+    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward, dev-web-noforward
                           nothing (key testenv/keys/id_ed25519_dev is set in dev-connections.yaml)
+    dev-otp-code          one-time code ("Verification code"): testenv/setup.sh --otp-code prints the current one;
+                          or add the TOTP secret  $(v DEV_OTP_SECRET)  to an authenticator app
     dev-multidb-password  user pwuser, password  $(v DEV_SSH_PASSWORD)
     dev-mysql-passphrase  passphrase of testenv/keys/id_ed25519_dev_pass:  $(v DEV_KEY_PASSPHRASE)
     *-yubikey connections your security key (identity in Settings → SSH, e.g. ~/.ssh/id_ed25519_sk)
@@ -72,16 +76,22 @@ Test logins (values from testenv/.env – test values only)
 EOF2
 }
 
+# Current TOTP code of the otp user – computed inside ssh-otp (oathtool), so the host needs no OTP tool.
+otp_code() {
+    docker compose exec -T ssh-otp sh -c 'oathtool --totp -b "$OTP_SECRET"'
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --credentials) credentials; exit $? ;;
         --check) ONLY_CHECK=yes; shift ;;
+        --otp-code) otp_code; exit $? ;;
         --keep-data) KEEP_DATA=yes; shift ;;
         --no-start) START=no; shift ;;
         --sk-pubkey) SK_PUBKEY="$2"; shift 2 ;;
         --host) HOST_ADDR="$2"; shift 2 ;;
         --bind) BIND_ADDR="$2"; shift 2 ;;
-        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "Unknown option $1 (see --help)"; exit 2 ;;
     esac
 done
@@ -114,7 +124,7 @@ check_all() {
     addr=$(env_value BIND)
     case "$addr" in ""|0.0.0.0) addr=127.0.0.1 ;; esac
     tmp=$(mktemp -d)
-    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126; do
+    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126 ssh-noforward:42127 ssh-otp:42128; do
         printf '[%s]:%s %s\n' "$addr" "${host#*:}" "$(cut -d' ' -f1,2 "keys/hostkeys/${host%%:*}/ssh_host_ed25519_key.pub")"
     done > "$tmp/known_hosts"
     for host in ssh-mysql ssh-postgres; do
@@ -163,6 +173,18 @@ check_all() {
     scp -O "${sftp_base[@]}" -P 42126 "dev@$addr:files/docs/plans.md" "$tmp/plans.md" </dev/null >/dev/null 2>&1 \
         && ! echo "ls" | sftp "${sftp_base[@]}" -P 42126 -b - "dev@$addr" >/dev/null 2>&1
     result $? "dev-scp-only: scp -O works, SFTP is refused"
+    # the -W ssh fails by design (pipefail) – only grep decides
+    ssh "${base[@]}" "${devkey[@]}" -p 42127 "dev@$addr" true </dev/null >/dev/null 2>&1 \
+        && { ssh -o LogLevel=INFO "${base[@]}" "${devkey[@]}" -p 42127 -W web-internal.molecp.test:8080 "dev@$addr" \
+            </dev/null 2>&1 || true; } | grep -q 'open failed: administratively prohibited'
+    result $? "dev-web-noforward: key login works, every forward is refused (administratively prohibited)"
+    # wrong code refused, the current one (computed in the container) accepted; the code goes through SSH_ASKPASS
+    local code
+    code=$(otp_code 2>/dev/null)
+    ! askpass 000000 ssh "${base[@]}" "${devkey[@]}" -p 42128 "dev@$addr" true </dev/null >/dev/null 2>&1 \
+        && [ -n "$code" ] \
+        && askpass "$code" ssh "${base[@]}" "${devkey[@]}" -p 42128 "dev@$addr" true </dev/null >/dev/null 2>&1
+    result $? "dev-otp-code: key + one-time code (wrong code refused, current code accepted)"
     retry 180 docker compose exec -T db-mysql mysql -h127.0.0.1 -udev -e 'SELECT COUNT(*) FROM shop_dev.customers'
     result $? "MySQL: user dev without password, dummy data loaded"
     MYSQL_PWD=$(env_value DEV_DB_PASSWORD) retry 30 docker compose exec -T -e MYSQL_PWD db-mysql \
@@ -215,6 +237,11 @@ if [ ! -f .env ]; then
     } > .env
     echo "Created .env (passwords)"
 fi
+# values added after the first setup run: appended to an existing .env (the other values stay)
+if ! grep -q '^DEV_OTP_SECRET=' .env; then
+    echo "DEV_OTP_SECRET=$(LC_ALL=C tr -dc 'A-Z2-7' < /dev/urandom | head -c 32)" >> .env
+    echo "Added DEV_OTP_SECRET to .env (one-time code host)"
+fi
 if [ -n "$BIND_ADDR" ]; then
     sed -i.bak "s/^BIND=.*/BIND=$BIND_ADDR/" .env && rm -f .env.bak
 fi
@@ -227,7 +254,7 @@ chmod 700 keys
 [ -f keys/id_ed25519_dev ] || ssh-keygen -q -t ed25519 -N "" -C "molecp-dev" -f keys/id_ed25519_dev
 [ -f keys/id_ed25519_dev_pass ] || ssh-keygen -q -t ed25519 -N "$passphrase" -C "molecp-dev-passphrase" \
     -f keys/id_ed25519_dev_pass
-for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only; do
+for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only ssh-noforward ssh-otp; do
     mkdir -p "keys/hostkeys/$host"
     [ -f "keys/hostkeys/$host/ssh_host_ed25519_key" ] || \
         ssh-keygen -q -t ed25519 -N "" -C "$host.molecp.test" -f "keys/hostkeys/$host/ssh_host_ed25519_key"
@@ -285,6 +312,8 @@ FP_POSTGRES=$(fp keys/hostkeys/ssh-postgres/ssh_host_ed25519_key.pub)
 FP_MULTIDB=$(fp keys/hostkeys/ssh-multidb/ssh_host_ed25519_key.pub)
 FP_SFTP=$(fp keys/hostkeys/sftp-only/ssh_host_ed25519_key.pub)
 FP_SCP=$(fp keys/hostkeys/scp-only/ssh_host_ed25519_key.pub)
+FP_NOFORWARD=$(fp keys/hostkeys/ssh-noforward/ssh_host_ed25519_key.pub)
+FP_OTP=$(fp keys/hostkeys/ssh-otp/ssh_host_ed25519_key.pub)
 FP_WRONG=$(fp keys/wrong-hostkey.pub)
 
 cat > dev-connections.yaml <<YAML
@@ -558,6 +587,39 @@ connections:
         local-port: 48310
         target: web-internal.molecp.test:8080
         open: http://127.0.0.1:48310/
+  # the same forward on a login without port forwarding (AllowTcpForwarding no): logs in, then the first connection
+  # is refused – the tunnel shows "Port forwarding not allowed for this login"
+  - id: DEV-WEB-NOFORWARD
+    name: dev-web-noforward
+    group: dev-forward
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42127
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_NOFORWARD}
+    modules:
+      - type: terminal
+      - type: forward
+        name: web
+        local-port: 48311
+        target: web-internal.molecp.test:8080
+        open: http://127.0.0.1:48311/
+  # dev-otp: test key AND a one-time code (askpass kind code – never saved, never sent automatically, ADR 0024)
+  - id: DEV-OTP-CODE
+    name: dev-otp-code
+    group: dev-otp
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42128
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_OTP}
+    modules:
+      - type: terminal
+      - type: files
   # dev-hostkey: pinned host key mismatch
   - id: DEV-WRONG-HOSTKEY
     name: dev-wrong-hostkey

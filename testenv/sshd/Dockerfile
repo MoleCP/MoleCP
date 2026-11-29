@@ -3,7 +3,10 @@
 FROM alpine:3.20
 
 # openssh-client-common brings the server side of `scp -O` (the legacy protocol the app uses for SCP sources, ADR 0037)
+# openssh-server-pam + google-authenticator + oathtool: the one-time code host (ssh-otp, sshd.pam with a TOTP PAM
+# module; oathtool prints the current code for the setup check)
 RUN apk add --no-cache openssh-server openssh-sftp-server openssh-client-common \
+    openssh-server-pam google-authenticator oath-toolkit-oathtool \
     # the database hosts share the MySQL socket folder of the database container (named volume); the folder must be
     # usable even if this container creates the volume first
     && mkdir -p /var/run/mysqld && chmod 1777 /var/run/mysqld \

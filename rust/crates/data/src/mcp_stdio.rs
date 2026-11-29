@@ -430,6 +430,20 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
                 Some(reply) => mcp::refresh_answer(&reply),
             }
         }
+        ToolCall::Browse { server, prefix } => {
+            let answer = match mcp::browse_request(&server, arguments) {
+                Err(answer) => answer,
+                Ok(request) => match control::send(socket, &tagged(request, log_call)) {
+                    None => Answer::error(mcp::NOT_RUNNING),
+                    Some(reply) => mcp::query_answer(&reply),
+                },
+            };
+            prefixed(&prefix, &answer)
+        }
+        ToolCall::Describe { answer, server, table } => {
+            let reply = control::send(socket, &tagged(mcp::structure_request(&server, &table), log_call));
+            mcp::with_structure(answer, &server, reply.as_ref())
+        }
         ToolCall::Query { server, prefix } => {
             let answer = match mcp::query_request(&server, arguments) {
                 Err(answer) => answer,
