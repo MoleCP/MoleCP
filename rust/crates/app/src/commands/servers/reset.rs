@@ -145,7 +145,7 @@ fn run(core: &AppCore, level: Level) -> Vec<ResetOutcomeView> {
     let plan = reset_files::plan(level, &ctx);
     let delete_secrets = || {
         core.auth.delete_all();
-        // the secrets file's master key too (ADR 0042) – every item of the service
+        // the secrets file's master key too (ADR 0043) – every item of the service
         molecp_platform::secrets::system_store(molecp_auth::app_store_id())
             .delete_all()
             .map_err(|e| e.to_string())

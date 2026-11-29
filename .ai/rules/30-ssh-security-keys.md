@@ -167,7 +167,7 @@
   read-only database user anyway (`SELECT dblink_exec(…)` or side-effect functions are not caught).
 
 ## Secret store & lock
-- ADR 0042: the values (JSON) are sealed in `secrets.bin` (`molecp_ssh::sealed`, `molecp_auth` `SealedStore` as the
+- ADR 0043: the values (JSON) are sealed in `secrets.bin` (`molecp_ssh::sealed`, `molecp_auth` `SealedStore` as the
   vault's store); the OS store (macOS Keychain service "MoleCP", Linux Secret Service, `25-rust.md`) keeps only the
   master key (account "master-key"), or a password manager command prints it (once per app run, argv, no shell). Read
   once per app run, written only when a value changed – every access of the ad-hoc signed app can trigger a macOS
@@ -241,4 +241,9 @@
   check is always the last step; never transform the statement after it.
 - psql output for the Data tab: structured mode (NUL records, U+001F fields, U+001E NULL) – the plain `-A` output
   splits values with line breaks into rows. MCP keeps the tab format.
-- Reuse the `molecp_sql` building blocks for MCP instead of writing new SQL strings (backlog: `browse_table`).
+- Reuse the `molecp_sql` building blocks for MCP instead of writing new SQL strings: `browse_table` is a
+  `TableQuery` (`TableRef::from_name`, `table::parse_order`), `describe_table`'s keys come from `TableStructure`
+  (`browser::read_structure`), MCP `query` runs `variables::prepare_script` before `read_only::check` (ADR 0027
+  addendum 2026-11-29).
+- The control socket answers only peers with the app's uid (`peer::is_same_user`) – the 0600 socket file is the
+  first line, not the only one. `AppCore::set_control` binds/releases it when Settings → MCP changes.

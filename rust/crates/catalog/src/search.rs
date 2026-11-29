@@ -3,6 +3,8 @@
 //! Servers with `ai: named` ("explicit only") are left out of the search; servers without database access never appear.
 //! Only servers selected for Connect (or with an active tunnel) are passed in – see `mcp::in_connect` (ADR 0025).
 //! Loading the glossary and catalog files is the caller's part (`GlossaryLoad`, the `load` closure of `sources`).
+//! Scoped terms and team rules count only for their connections/databases, bound tables name their source first
+//! (ADR 0042).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -12,7 +14,7 @@ use molecp_core::text::trim_blank;
 use serde_json::Value;
 
 use crate::catalog::{CatalogColumn, CatalogTable, ServerSchema, Timestamp};
-use crate::glossary::{GlossaryEntry, GlossaryFile};
+use crate::glossary::{GlossaryEntry, GlossaryFile, SourceScope};
 use crate::text::{case_insensitive_eq, char_count, characters, split_omitting_empty};
 
 /// Text of a tool answer and whether it is an error (`isError` of the MCP result).
@@ -47,11 +49,18 @@ pub struct Source {
     pub catalog: Option<ServerSchema>,
     /// "`MySQL`" / "`PostgreSQL`"
     pub engine: String,
+    /// Module label of the database (`mysql`) – glossary scopes may name it (ADR 0042).
+    pub module: Option<String>,
 }
 
 impl Source {
     pub fn usable(&self) -> bool {
         self.catalog.as_ref().is_some_and(|c| c.access)
+    }
+
+    /// `(id, module)` as glossary scopes match it.
+    pub fn key(&self) -> Key<'_> {
+        (self.id.as_str(), self.module.as_deref())
     }
 
     pub fn label(&self) -> String {
@@ -61,6 +70,21 @@ impl Source {
             format!("{} ({})", self.id, self.status)
         }
     }
+}
+
+/// A database source as glossary scopes see it: id and module label (`SourceScope::matches`).
+pub type Key<'a> = (&'a str, Option<&'a str>);
+
+fn keys<'a>(sources: &[&'a Source]) -> Vec<Key<'a>> {
+    sources.iter().map(|s| s.key()).collect()
+}
+
+/// Key of a control socket server item (`module`; older apps only sent `forward` for further databases).
+fn value_key(server: &Value) -> Key<'_> {
+    (
+        json_str(server, "id").unwrap_or_default(),
+        json_str(server, "module").or_else(|| json_str(server, "forward")),
+    )
 }
 
 /// String field of a control socket value.
@@ -92,6 +116,7 @@ pub fn sources(servers: &[Value], load: &dyn Fn(&str) -> Option<ServerSchema>) -
                 explicit: json_bool(server, "explicit").unwrap_or(false),
                 catalog: load(&id),
                 engine: json_str(server, "engine").unwrap_or("MySQL").to_owned(),
+                module: value_key(server).1.map(str::to_owned),
                 id,
             }
         })
@@ -129,33 +154,55 @@ pub fn minute_text(time: Timestamp, utc_offset: i64) -> String {
 }
 
 /// Glossary terms marked "apply to every question": put in front of every tool answer (and the MCP
-/// instructions), so Claude follows them even when it never searches the glossary.
+/// instructions), so Claude follows them even when it never searches the glossary. All of them – scoped rules with
+/// an `[only for …]` prefix (`list_servers`, MCP instructions: the text must not depend on the selection).
 pub fn rules_lines(glossary: &[GlossaryEntry]) -> Vec<String> {
+    rules_of(glossary, None)
+}
+
+/// Rules that apply when these sources are involved: global ones plus the scoped ones matching a source (ADR 0042).
+pub fn rules_lines_for(glossary: &[GlossaryEntry], sources: &[Key<'_>]) -> Vec<String> {
+    rules_of(glossary, Some(sources))
+}
+
+fn rules_of(glossary: &[GlossaryEntry], sources: Option<&[Key<'_>]>) -> Vec<String> {
     let rules: Vec<&GlossaryEntry> = glossary
         .iter()
         .filter(|e| e.always && !e.instructions.is_empty())
+        .filter(|e| sources.is_none_or(|keys| e.applies_to(keys.iter().copied())))
         .collect();
     if rules.is_empty() {
         return Vec::new();
     }
     let mut lines = vec!["TEAM RULES (from the glossary – always follow them):".to_owned()];
-    lines.extend(
-        rules
-            .iter()
-            .map(|e| format!("- {}: {}", e.term, e.instructions.replace('\n', "\n  "))),
-    );
+    lines.extend(rules.iter().map(|e| {
+        let only = if e.is_global() {
+            String::new()
+        } else {
+            format!("[only for {}] ", e.scope_text())
+        };
+        format!("- {only}{}: {}", e.term, e.instructions.replace('\n', "\n  "))
+    }));
     lines.push(String::new());
     lines
 }
 
-/// Rules of the glossary the app uses, as text in front of a tool answer ("" without rules).
-pub fn rules_text(glossary: &[GlossaryEntry]) -> String {
-    let lines = rules_lines(glossary);
+fn joined(lines: &[String]) -> String {
     if lines.is_empty() {
         String::new()
     } else {
         lines.join("\n") + "\n"
     }
+}
+
+/// Rules of the glossary the app uses, as text in front of a tool answer ("" without rules).
+pub fn rules_text(glossary: &[GlossaryEntry]) -> String {
+    joined(&rules_lines(glossary))
+}
+
+/// Rules for a `query` on this server (control socket item): global ones plus those scoped to it.
+pub fn rules_text_for_server(glossary: &[GlossaryEntry], server: &Value) -> String {
+    joined(&rules_lines_for(glossary, &[value_key(server)]))
 }
 
 /// Short catalog state for `list_servers`.
@@ -208,11 +255,15 @@ pub fn find(query: &str, glossary: &GlossaryLoad, all: &[Source]) -> Answer {
         return Answer::error("Give some keywords, e.g. “newsletter signups per month”.");
     }
     let searched: Vec<&Source> = all.iter().filter(|s| !s.explicit && s.usable()).collect();
+    // Scoped terms count when one of their sources is in the search – also before its catalog exists (ADR 0042)
+    let in_search: Vec<&Source> = all.iter().filter(|s| !s.explicit).collect();
+    let in_search = keys(&in_search);
 
     // Glossary terms first: they name the right tables for business terms
     let mut scored: Vec<(&GlossaryEntry, i64)> = glossary
         .entries
         .iter()
+        .filter(|e| e.applies_to(in_search.iter().copied()))
         .map(|e| (e, score_entry(e, &asked)))
         .filter(|(_, p)| *p > 0)
         .collect();
@@ -223,6 +274,15 @@ pub fn find(query: &str, glossary: &GlossaryLoad, all: &[Source]) -> Answer {
         .iter()
         .flat_map(|e| e.table_list().into_iter().map(|t| t.to_lowercase()))
         .collect();
+    // Bound tables name their source first (ADR 0042)
+    let mut bound: HashMap<String, Vec<SourceScope>> = HashMap::new();
+    for entry in &terms {
+        for (table, scope) in entry.bound_tables() {
+            if let Some(scope) = scope {
+                bound.entry(table.to_lowercase()).or_default().push(scope);
+            }
+        }
+    }
     // A term found by its name or alias also searches for its codes (term and short aliases): "VIP customers"
     // → GOLD → "gold" (when schemas or tables carry such codes, the glossary needs no table lists).
     // Longer aliases are words ("Upgrade") – rare in the catalog, they would outweigh the question.
@@ -301,7 +361,7 @@ pub fn find(query: &str, glossary: &GlossaryLoad, all: &[Source]) -> Answer {
             .then_with(|| b.table.rows.unwrap_or(0).cmp(&a.table.rows.unwrap_or(0)))
     });
 
-    let mut out = rules_lines(&glossary.entries);
+    let mut out = rules_lines_for(&glossary.entries, &in_search);
     if let Some(error) = &glossary.error {
         out.push(format!("Glossary could not be read – {error}"));
     }
@@ -322,7 +382,12 @@ pub fn find(query: &str, glossary: &GlossaryLoad, all: &[Source]) -> Answer {
         out.push("TABLES (best matches first, from the user's data catalog):".to_owned());
         for hit in ranked.iter().take(15) {
             out.push(table_line(hit.table));
-            out.push(format!("  servers: {}", labels(&ordered(&hit.servers))));
+            let key = hit.table.qualified_name().to_lowercase();
+            let scopes = bound.get(&key).map_or(&[][..], Vec::as_slice);
+            out.push(format!(
+                "  servers: {}",
+                labels(&bound_first(&ordered(&hit.servers), scopes))
+            ));
             if !hit.columns.is_empty() {
                 let columns: Vec<String> = hit
                     .columns
@@ -473,6 +538,9 @@ fn glossary_lines(entry: &GlossaryEntry, sources: &[&Source]) -> Vec<String> {
     if !aliases.is_empty() {
         let _ = write!(first, " (also: {})", aliases.join(", "));
     }
+    if !entry.is_global() {
+        let _ = write!(first, " (only for {})", entry.scope_text());
+    }
     let mut lines = vec![first];
     if !entry.description.is_empty() {
         lines.push(format!("  {}", entry.description.replace('\n', "\n  ")));
@@ -483,17 +551,32 @@ fn glossary_lines(entry: &GlossaryEntry, sources: &[&Source]) -> Vec<String> {
             entry.instructions.replace('\n', "\n  ")
         ));
     }
-    for table in entry.table_list() {
+    for (table, scope) in entry.bound_tables() {
         let having: Vec<&Source> = sources.iter().copied().filter(|s| has(s, &table)).collect();
         let having = ordered(&having);
-        lines.push(format!(
-            "  table {table}: {}",
-            if having.is_empty() {
-                "not in your data catalog (no access, or server never connected)".to_owned()
+        let missing = "not in your data catalog (no access, or server never connected)";
+        let Some(scope) = scope else {
+            let found = if having.is_empty() {
+                missing.to_owned()
             } else {
                 format!("on {}", labels(&having))
-            }
-        ));
+            };
+            lines.push(format!("  table {table}: {found}"));
+            continue;
+        };
+        let on_bound: Vec<&Source> = having.iter().copied().filter(|s| matches(&scope, s)).collect();
+        let found = if !on_bound.is_empty() {
+            format!("on {}", labels(&on_bound))
+        } else if having.is_empty() {
+            missing.to_owned()
+        } else {
+            // the binding never hides a table: it was moved, renamed or the bound catalog is missing
+            format!(
+                "not in the catalog of its bound source (moved?) – found on {}",
+                labels(&having)
+            )
+        };
+        lines.push(format!("  table {table} (bound to {}): {found}", scope.text()));
     }
     for column in &entry.columns {
         let note = if column.description.is_empty() {
@@ -565,6 +648,18 @@ fn has(source: &Source, qualified: &str) -> bool {
     })
 }
 
+fn matches(scope: &SourceScope, source: &Source) -> bool {
+    let (id, module) = source.key();
+    scope.matches(id, module)
+}
+
+/// Sources a glossary binding names first, the rest in their order.
+fn bound_first<'a>(sources: &[&'a Source], scopes: &[SourceScope]) -> Vec<&'a Source> {
+    let is_bound = |s: &&Source| scopes.iter().any(|scope| matches(scope, s));
+    let first = sources.iter().copied().filter(is_bound);
+    first.chain(sources.iter().copied().filter(|s| !is_bound(s))).collect()
+}
+
 /// Connected servers first.
 fn ordered<'a>(sources: &[&'a Source]) -> Vec<&'a Source> {
     let connected = sources.iter().copied().filter(|s| s.status == "connected");
@@ -598,7 +693,20 @@ pub fn describe(
         .filter(|s| s.usable() && server.map_or(!s.explicit, |id| s.id == id))
         .collect();
     let having_unordered: Vec<&Source> = candidates.iter().copied().filter(|s| has(s, &wanted)).collect();
-    let having = ordered(&having_unordered);
+    // Terms naming the table: global ones and those scoped to a source that has it (ADR 0042)
+    let having_keys = keys(&having_unordered);
+    let terms: Vec<&GlossaryEntry> = glossary
+        .iter()
+        .filter(|e| e.table_list().iter().any(|t| case_insensitive_eq(t, &wanted)))
+        .filter(|e| e.applies_to(having_keys.iter().copied()))
+        .collect();
+    let scopes: Vec<SourceScope> = terms
+        .iter()
+        .flat_map(|e| e.bound_tables())
+        .filter(|(t, _)| case_insensitive_eq(t, &wanted))
+        .filter_map(|(_, scope)| scope)
+        .collect();
+    let having = bound_first(&ordered(&having_unordered), &scopes);
     let found = having.first().and_then(|first| {
         let table = first
             .catalog
@@ -637,10 +745,6 @@ pub fn describe(
         return Answer::error(text);
     };
 
-    let terms: Vec<&GlossaryEntry> = glossary
-        .iter()
-        .filter(|e| e.table_list().iter().any(|t| case_insensitive_eq(t, &wanted)))
-        .collect();
     let mut column_notes: HashMap<String, String> = HashMap::new();
     for column in terms.iter().flat_map(|e| &e.columns) {
         if column.description.is_empty() {
@@ -654,7 +758,7 @@ pub fn describe(
         column_notes.insert(key, column.description.clone());
     }
 
-    let mut out = rules_lines(glossary);
+    let mut out = rules_lines_for(glossary, &having_keys);
     out.push(table_line(table));
     out.push(format!("servers: {}", labels(&having)));
     if let Some(catalog) = &first.catalog {
@@ -728,6 +832,7 @@ mod tests {
                 engine: None,
             }),
             engine: "MySQL".into(),
+            module: None,
         }
     }
 
@@ -754,6 +859,7 @@ mod tests {
                 explicit: false,
                 catalog: None,
                 engine: "MySQL".into(),
+                module: None,
             },
         ];
         let glossary = GlossaryLoad {
@@ -804,7 +910,7 @@ mod tests {
         ];
         let glossary = vec![GlossaryEntry {
             term: "Orders".into(),
-            tables: vec!["Shop.Orders".into()],
+            tables: vec![crate::glossary::GlossaryTable::unbound("Shop.Orders")],
             columns: vec![crate::glossary::GlossaryColumn {
                 name: "orders.state".into(),
                 description: "1 = open".into(),
@@ -826,5 +932,91 @@ mod tests {
              If the server was changed recently, run DESCRIBE other.orders with query."
         );
         assert!(describe("orders", None, &glossary, &all, &fmt).is_error);
+    }
+
+    #[test]
+    fn scoped_terms_rules_and_bound_tables() {
+        use crate::glossary::GlossaryTable;
+        let mut live = source("live", "disconnected", vec![table("shop", "orders", 5, &["status"])]);
+        live.module = Some("mysql".into());
+        let archive = source("archive", "connected", vec![table("shop", "orders", 9, &["status"])]);
+        let all = vec![live, archive];
+        let entries = vec![
+            GlossaryEntry {
+                term: "Order status".into(),
+                scopes: vec!["live/mysql".into()],
+                tables: vec![GlossaryTable {
+                    name: "shop.orders".into(),
+                    source: Some("live".into()),
+                }],
+                instructions: "status 3 = paid".into(),
+                always: true,
+                ..Default::default()
+            },
+            GlossaryEntry {
+                term: "Legacy status".into(),
+                scopes: vec!["gone".into()],
+                instructions: "never shown".into(),
+                always: true,
+                ..Default::default()
+            },
+        ];
+        let glossary = GlossaryLoad {
+            entries: entries.clone(),
+            error: None,
+        };
+        let text = find("order status", &glossary, &all).text;
+        assert!(
+            text.contains("- [only for live/mysql] Order status: status 3 = paid"),
+            "{text}"
+        );
+        assert!(!text.contains("Legacy"), "{text}");
+        assert!(text.contains("- Order status (only for live/mysql)"), "{text}");
+        assert!(
+            text.contains("  table shop.orders (bound to live): on live (disconnected)"),
+            "{text}"
+        );
+        // the bound source comes first although the other one is connected
+        assert!(
+            text.contains("  servers: live (disconnected), archive (connected)"),
+            "{text}"
+        );
+        // without the scoped source the term and its rule are gone
+        let only_archive = vec![all[1].clone()];
+        let text = find("order status", &glossary, &only_archive).text;
+        assert!(!text.contains("Order status"), "{text}");
+        // moved: the binding never hides the table
+        let mut emptied = source("live", "connected", vec![]);
+        emptied.module = Some("mysql".into());
+        let moved = vec![emptied, all[1].clone()];
+        let text = find("order status", &glossary, &moved).text;
+        assert!(
+            text.contains("(bound to live): not in the catalog of its bound source (moved?) – found on archive"),
+            "{text}"
+        );
+        // list_servers / instructions: every rule, scoped ones marked
+        let rules = rules_text(&entries);
+        assert!(rules.contains("[only for gone] Legacy status") && rules.contains("[only for live/mysql]"));
+        let query = rules_text_for_server(&entries, &serde_json::json!({"id": "archive"}));
+        assert!(query.is_empty(), "{query}");
+        let query = rules_text_for_server(&entries, &serde_json::json!({"id": "live", "module": "mysql"}));
+        assert!(query.contains("status 3 = paid"), "{query}");
+        // describe_table: columns from the bound source, scoped rule only where it applies
+        let fmt = |_: Timestamp| "D".to_owned();
+        let answer = describe("shop.orders", None, &entries, &all, &fmt);
+        assert!(
+            answer
+                .text
+                .contains("servers: live (disconnected), archive (connected)"),
+            "{}",
+            answer.text
+        );
+        assert!(
+            answer.text.contains("columns from the catalog of live"),
+            "{}",
+            answer.text
+        );
+        let answer = describe("shop.orders", Some("archive"), &entries, &all, &fmt);
+        assert!(!answer.text.contains("status 3"), "{}", answer.text);
     }
 }

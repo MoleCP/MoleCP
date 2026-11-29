@@ -83,7 +83,7 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
     fn write(&self, data: &[u8]) -> Result<(), StoreError>;
     /// Removes every item of the service (Reset: the secrets file's key and the former item alike).
     fn delete_all(&self) -> Result<(), StoreError>;
-    /// Removes only this item (service + account) – the master key or the former secrets item (ADR 0042).
+    /// Removes only this item (service + account) – the master key or the former secrets item (ADR 0043).
     fn delete_item(&self) -> Result<(), StoreError>;
     /// Whether this item (service + account) exists – attributes only, never a prompt.
     fn exists(&self) -> bool;

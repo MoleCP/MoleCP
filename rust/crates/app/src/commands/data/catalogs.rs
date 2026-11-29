@@ -120,6 +120,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                     direct: false,
                     title: source.title(),
                     server: server.id.clone(),
+                    module: source.label.clone(),
                     engine: source.engine.as_str(),
                     tunnel: TunnelDto::new(
                         info.tunnel_state(if source.tunnel.is_empty() {
@@ -159,6 +160,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                 direct: source.tunnel().is_none(),
                 title: source.title(),
                 server: source.endpoint.connection.clone(),
+                module: String::new(),
                 engine: source.engine.as_str(),
                 tunnel: TunnelDto::new(mcp_data::connection_state(info, &state.data.remote, &source), || {
                     blocker.clone()

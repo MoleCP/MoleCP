@@ -23,6 +23,31 @@ entries are sorted by build date, newest first.
 - **The tray shows when an assistant reads**: while "Record activity" is on, the menu bar icon gets the MCP sparkle in
   its bottom left corner as long as an assistant's call runs (and two seconds after it). On Linux it is a violet badge
   bottom left; the connection state stays bottom right.
+- **Glossary terms for one connection or database**: MCP tab → Glossary → **Used for** limits a term (and its team
+  rule) to connections or databases – the assistant sees it only when one of them is involved; terms without a choice
+  count everywhere as before. A table of a term can be **bound to one database**: the assistant is pointed there
+  first, and a table that moved is still found on the other servers. In `glossary.yaml`: `scope:` and table entries
+  with `table:` / `source:`.
+  The table picker lists the whole data catalog before you type, and PostgreSQL tables (`database.schema.table`)
+  no longer count as a problem.
+- **AI assistants can browse a table**: new MCP tool `browse_table` – rows of one table with a filter, sort order,
+  limit and offset, built and checked like a Data tab page (no SQL written by the assistant).
+- **Keys in `describe_table`**: when the server is connected, the answer adds the table's primary key, unique keys,
+  indexes and foreign keys, read live – assistants join tables on the right columns.
+- **`SET @var` in MCP queries**: the `query` tool accepts `SET @name = value;` lines before the statement (MySQL),
+  like the Query tab – the values are put in and only the checked statement runs.
+- **MCP access applies at once**: turning it on or off in Settings → MCP starts or stops the app's MCP connection –
+  no restart. The app also answers only processes of your own user account (checked on every connection).
+- Fixed: exporting a query result sorted by a header click wrote the rows in the server's order, and "selected" rows
+  could export other rows than the ones selected.
+- **"Port forwarding not allowed for this login"**: a tunnel on a login that may not forward ports (`restrict`,
+  `no-port-forwarding`, `AllowTcpForwarding no` on the server) looked connected while every connection through it
+  failed. The app now ends it at the first refused connection and says why – no reconnect attempts. A jump host
+  without forwarding gets the same hint.
+- **"Open at login" works from the first start**: the setting was on by default, but the login item was only written
+  when you toggled it. The first start now registers it once; if you switched it off, nothing changes.
+- **Mounts end their login when unmounted**: unmounting (or ejecting) a mount now also ends the SSH login it opened,
+  unless a terminal, the file browser or AI file access still uses it – no idle connection stays behind.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
@@ -34,6 +59,12 @@ entries are sorted by build date, newest first.
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).
+- Fixed: **favorites per ☆** – ticking a ☆ in the Connect tab adds exactly that module tunnel or mount to the group;
+  ticking every ☆ of a connection no longer turns it into the whole connection, and "n/m connected" counts the ☆.
+  Older favorites that hold a whole connection keep working; un-ticking one of its ☆ keeps the others.
+- **Linux AppImage in the start menu**: MoleCP now shows up when you search for it in the start menu / launcher
+  (the entry it writes for the window icon was hidden before). It appears after the next start of the AppImage.
+- Fixed: the ☆, log and Open buttons of a connection with one web forward were one column off.
 - Fixed: an app instance that quit could remove the askpass/MCP socket of a newer instance that had replaced its
   broken socket (the file system reused the file number) – that instance then had no askpass and no MCP.
 

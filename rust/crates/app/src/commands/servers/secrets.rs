@@ -64,7 +64,7 @@ pub struct HostKeyRow {
     pub fingerprint: String,
 }
 
-/// The secrets file (ADR 0042) as Settings → Keychain shows it – never the key itself.
+/// The secrets file (ADR 0043) as Settings → Keychain shows it – never the key itself.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -346,7 +346,7 @@ pub async fn secrets_remove_all(app: tauri::AppHandle) -> super::CmdResult<Secre
     .await
 }
 
-// MARK: master key (ADR 0042)
+// MARK: master key (ADR 0043)
 
 /// The master key's text – shown only after the owner authentication, never logged or sent in an event.
 #[derive(Clone, Serialize)]

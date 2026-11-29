@@ -438,6 +438,8 @@ function server(id: string): MockServer | undefined {
 }
 
 const serverOf = (entry: MockServer) => entry.server ?? entry.id;
+/** Module label of a database (glossary scopes, ADR 0042) */
+const moduleOf = (entry: MockServer) => (entry.kind === "mcp" ? "" : entry.server ? entry.id.slice(entry.server.length + 1) : entry.engine === "postgresql" ? "postgres" : "mysql");
 const titleOf = (entry: MockServer) => entry.title ?? (entry.server ? `${entry.server} · ${entry.id.slice(entry.server.length + 1)}` : entry.id);
 
 // MARK: Remote MCP server in the Data tab (ADR 0036)
@@ -1512,7 +1514,20 @@ function renderExport(result: TabularResult, columns: number[], options: ExportO
 function exportRows(request: ExportRequest, all: boolean): TabularResult | null {
   const kept = results.get(request.resultId);
   if (!kept) return null;
-  const base = all ? kept.all() : kept.result;
+  let base = all ? kept.all() : kept.result;
+  // a locally sorted query result: display order (shown/selected), the sort itself for all rows (like the engine)
+  if (!all && request.rowOrder) base = { ...base, rows: request.rowOrder.map((i) => base.rows[i]).filter((r): r is Row => !!r) };
+  const sort = request.sort;
+  if (all && sort) {
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const rows = [...base.rows].sort((a, b) => {
+      const x = a[sort.column] ?? null;
+      const y = b[sort.column] ?? null;
+      const c = x === null || y === null ? (x === y ? 0 : x === null ? -1 : 1) : collator.compare(x, y);
+      return sort.descending ? -c : c;
+    });
+    base = { ...base, rows };
+  }
   if (request.rows === "selected") return { ...base, rows: request.rowIndexes.map((i) => base.rows[i]).filter((r): r is Row => !!r) };
   return base;
 }
@@ -1760,6 +1775,7 @@ let glossaryEntries: GlossaryEntry[] = [
     term: "Test data",
     aliases: "tests, dummy rows",
     description: "Test customers and test orders created by QA. They are marked, not deleted.",
+    scopes: [],
     tables: [],
     columns: [],
     example: "",
@@ -1772,7 +1788,8 @@ let glossaryEntries: GlossaryEntry[] = [
     term: "Conversion",
     aliases: "Abschluss, Sale, CR",
     description: "A paid order. Count orders with status paid or shipped, without tests.",
-    tables: ["shop.orders"],
+    scopes: [],
+    tables: [{ name: "shop.orders", source: "" }],
     columns: [
       { id: "c-1", name: "status", description: "paid / shipped count as conversion" },
       { id: "c-2", name: "is_test", description: "1 = test order, always exclude" },
@@ -1787,7 +1804,11 @@ let glossaryEntries: GlossaryEntry[] = [
     term: "Open invoice",
     aliases: "offene Rechnung, OP",
     description: "Invoice with status open or dunning.",
-    tables: ["finance.invoices", "finance.payments"],
+    scopes: [],
+    tables: [
+      { name: "finance.invoices", source: "shop-db1" },
+      { name: "finance.payments", source: "" },
+    ],
     columns: [],
     example: "",
     instructions: "Always use LIMIT 100 when reading invoices.",
@@ -1799,11 +1820,15 @@ let glossaryEntries: GlossaryEntry[] = [
     term: "Dashboard",
     aliases: "KPI board, Kennzahlen",
     description: "BI dashboard – the content column holds the XML.",
-    tables: ["public.dashboards", "public.unknown_table"],
+    scopes: ["bi-dwh1/postgres"],
+    tables: [
+      { name: "public.dashboards", source: "bi-dwh1" },
+      { name: "public.unknown_table", source: "" },
+    ],
     columns: [],
     example: "",
-    instructions: "",
-    always: false,
+    instructions: "Dashboards are drafts unless published = true.",
+    always: true,
   },
 ];
 let glossaryPath = "~/Library/Application Support/MoleCP/glossary.yaml";
@@ -2156,6 +2181,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
             kind: s.kind === "mcp" ? "mcp" : "database",
             direct: false,
             server: serverOf(s),
+            module: moduleOf(s),
             title: titleOf(s),
             engine: s.engine ?? "mysql",
             tunnel: s.tunnel,
@@ -2220,7 +2246,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "glossary_export":
       return true;
     case "glossary_import":
-      return [{ id: `g-${Date.now()}`, topic: "products", term: "Lead", aliases: "Anfrage", description: "A request before the order.", tables: ["shop.orders"], columns: [], example: "", instructions: "", always: false }] satisfies GlossaryEntry[];
+      return [{ id: `g-${Date.now()}`, topic: "products", term: "Lead", aliases: "Anfrage", description: "A request before the order.", scopes: [], tables: [{ name: "shop.orders", source: "" }], columns: [], example: "", instructions: "", always: false }] satisfies GlossaryEntry[];
     case "db_logins":
       return loginsState();
     case "db_login_assign": {

@@ -38,7 +38,7 @@ general rules in `15-coding.md` apply as well.
   Code must work with both – never assume a master exists.
 
 ## Platform specifics
-- **Secrets** (ADR 0042): the values live sealed in `secrets.bin` on every OS; the OS store keeps only the master
+- **Secrets** (ADR 0043): the values live sealed in `secrets.bin` on every OS; the OS store keeps only the master
   key (account "master-key") unless a password manager command holds it. macOS Keychain (`security-framework`), service "MoleCP". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
   pure-Rust crypto), one item with attributes `application=molecp`, `account=secrets`. Locked
   collection → Secret Service unlock prompt (like the macOS keychain prompt): one read per app run, never write while

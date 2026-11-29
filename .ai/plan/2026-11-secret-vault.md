@@ -1,6 +1,6 @@
 # Encrypted secrets file with a master key (password manager optional)
 Status: in progress (2026-11-29) – implemented on branch `feat/secret-vault`, user test at work pending. Decision:
-ADR 0042.
+ADR 0043.
 
 ## Goal
 "Create a random, large master key, store it in the Keychain and decrypt the password file with it. The passwords may
@@ -10,7 +10,7 @@ Keychain storage?" – and: "let's implement it including B" (B = the password m
 every value). (translated)
 
 ## Decisions
-See ADR 0042: XChaCha20-Poly1305 file `secrets.bin`, 256-bit random key with a checksummed text form, key in the OS
+See ADR 0043: XChaCha20-Poly1305 file `secrets.bin`, 256-bit random key with a checksummed text form, key in the OS
 store or printed by a password manager command (1Password, Proton Pass, Bitwarden via rbw, custom), switching
 checks the key, showing it needs the owner authentication, a file without its key is never overwritten (recovery
 or explicit discard), migration from the former single item.
@@ -23,7 +23,7 @@ or explicit discard), migration from the former single item.
 - [x] Settings `secretKeySource` (blocked in `settings_patch`), app start, commands `secrets_master_key`,
       `secrets_recover`, `secrets_discard`, `secrets_key_source`, Reset removes the key.
 - [x] UI: Settings → Keychain → "Master key" (`MasterKeyPane.vue`), mocks.
-- [x] Docs: ADR 0042, rules, troubleshooting, changelog, guide text.
+- [x] Docs: ADR 0043, rules, troubleshooting, changelog, guide text.
 - [ ] User test on the work Mac (below); guide screenshot + PDF with the next release.
 
 ## Verification

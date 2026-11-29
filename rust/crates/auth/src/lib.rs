@@ -50,7 +50,7 @@ pub fn app_store_id() -> StoreId {
     }
 }
 
-/// The OS store item holding the master key of the secrets file (ADR 0042) – same service as the former item.
+/// The OS store item holding the master key of the secrets file (ADR 0043) – same service as the former item.
 pub fn key_store_id() -> StoreId {
     StoreId {
         service: KEYCHAIN_SERVICE.to_owned(),
@@ -288,7 +288,7 @@ impl Auth {
         self.vault.delete_all();
     }
 
-    /// Owner authentication before the master key is shown (ADR 0042): Touch ID / Mac password, where the OS has
+    /// Owner authentication before the master key is shown (ADR 0043): Touch ID / Mac password, where the OS has
     /// none (Linux) the app's own unlock dialog.
     pub fn confirm_owner(&self, reason: &str) -> bool {
         self.authenticate(reason)

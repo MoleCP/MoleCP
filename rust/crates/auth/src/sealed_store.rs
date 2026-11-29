@@ -1,4 +1,4 @@
-//! The secrets file with its master key (ADR 0042) as the [`SecretStore`] of the vault: `secrets.bin` in the data
+//! The secrets file with its master key (ADR 0043) as the [`SecretStore`] of the vault: `secrets.bin` in the data
 //! folder (XChaCha20-Poly1305, `molecp_ssh::sealed`), the key in the OS secret store (account `master-key`) or in
 //! the user's password manager (a command that prints it). The vault's rules (read once, never write while unread,
 //! ADR 0007) stay unchanged – this store only decides where the bytes come from.
@@ -192,7 +192,7 @@ impl SealedStore {
     }
 
     /// The key to seal with: the existing one, or a new one – only while no file exists (a file without its key
-    /// waits for the recovery, ADR 0042).
+    /// waits for the recovery, ADR 0043).
     fn key_for_write(&self, inner: &mut Inner) -> Result<MasterKey, StoreError> {
         if let Some(key) = self.fetch_key(inner)? {
             return Ok(key);

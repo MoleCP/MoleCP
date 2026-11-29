@@ -39,6 +39,39 @@ pub fn peer_pid(fd: std::os::fd::RawFd) -> Option<i32> {
     (status == 0 && cred.pid > 0).then_some(cred.pid)
 }
 
+/// User id of the other end of a connected unix socket (`getpeereid`).
+#[cfg(target_os = "macos")]
+pub fn peer_uid(fd: std::os::fd::RawFd) -> Option<u32> {
+    let mut uid: libc::uid_t = libc::uid_t::MAX;
+    let mut gid: libc::gid_t = libc::gid_t::MAX;
+    // SAFETY: `uid` and `gid` are valid, writable out-parameters; getpeereid only writes them.
+    let status = unsafe { libc::getpeereid(fd, &raw mut uid, &raw mut gid) };
+    (status == 0 && uid != libc::uid_t::MAX).then_some(uid)
+}
+
+/// User id of the other end of a connected unix socket (`SO_PEERCRED`).
+#[cfg(target_os = "linux")]
+pub fn peer_uid(fd: std::os::fd::RawFd) -> Option<u32> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: libc::uid_t::MAX,
+        gid: libc::gid_t::MAX,
+    };
+    let mut length = libc::socklen_t::try_from(std::mem::size_of::<libc::ucred>()).ok()?;
+    // SAFETY: `cred` is a valid, writable ucred and `length` holds its size; getsockopt writes at most `length`
+    // bytes.
+    let status = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &raw mut length,
+        )
+    };
+    (status == 0 && cred.uid != libc::uid_t::MAX).then_some(cred.uid)
+}
+
 /// `NSTemporaryDirectory()` – the per-user temp folder (`confstr(_CS_DARWIN_USER_TEMP_DIR)`), independent of
 /// `$TMPDIR`, so the app and its helpers agree on the askpass socket path.
 #[cfg(target_os = "macos")]

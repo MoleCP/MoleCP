@@ -22,7 +22,7 @@ pub fn run(c: &mut Checks) {
     sealed_file(c);
 }
 
-/// Secrets file (ADR 0042): a wrong key or a changed byte never opens, a typo in the key text is caught.
+/// Secrets file (ADR 0043): a wrong key or a changed byte never opens, a typo in the key text is caught.
 fn sealed_file(c: &mut Checks) {
     use crate::sealed::{KeyCommand, KeyTextError, MasterKey, OpenError, key_command, open, seal};
     let (Some(key), Some(other)) = (MasterKey::from_bytes(&[1; 32]), MasterKey::from_bytes(&[2; 32])) else {
@@ -108,6 +108,15 @@ pub fn pin_errors(c: &mut Checks) {
     c.expect(
         ssh_output::is_jump_master_error("mux_client_request_session: read from master failed"),
         "ssh: mux error = jump master",
+    );
+    c.expect(
+        ssh_output::is_forward_refused("channel 2: open failed: administratively prohibited: open failed"),
+        "ssh: refused forward = no port forwarding for this login",
+    );
+    c.expect(
+        !ssh_output::is_forward_refused("debug1: channel 2: open failed: administratively prohibited: open failed")
+            && !ssh_output::is_forward_refused("channel 2: open failed: connect failed: Connection refused"),
+        "ssh: debug lines and a refused target port are no forwarding ban",
     );
 }
 

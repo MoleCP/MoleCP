@@ -18,7 +18,9 @@
   topic: shop
   aliases: Verträge, Vertrag, subscriptions, Abos
   description: Subscription contracts with plan code, tariff, status and yearly fee.
-  tables: shop_dev.contracts, shop_dev.v_active_contracts
+  tables:
+    - shop_dev.contracts
+    - shop_dev.v_active_contracts
   columns:
     - name: product
       description: basic, plus, pro, team, student, business
@@ -34,25 +36,34 @@
   topic: shop
   aliases: Anfragen, lead, conversion
   description: Leads per plan and source; converted = became a contract.
-  tables: shop_dev.leads
+  tables:
+    - shop_dev.leads
 - term: Payments
   topic: finance
   aliases: Zahlungen, Beiträge, Kontoauszug, bank statements
   description: Due and paid fees (shop_dev.payments) and the matching bank statement lines (finance_dev).
-  tables: shop_dev.payments, finance_dev.bank_statements
+  tables:
+    - shop_dev.payments
+    - finance_dev.bank_statements
 # webstats
 - term: Web tracking
   topic: webstats
   aliases: Tracking, events, sessions, page views
   description: Web sessions and events of the website (PostgreSQL on dev-postgres-key, database webstats).
-  tables: webstats.tracking.events, webstats.tracking.sessions
+  tables:
+    - webstats.tracking.events
+    - webstats.tracking.sessions
 - term: Daily KPIs
   topic: webstats
   aliases: KPI, revenue, Umsatz, sales per day
   description: Leads, sales and revenue per day and plan; monthly sums in the view reporting.monthly_revenue.
-  tables: webstats.reporting.daily_kpis, webstats.reporting.monthly_revenue
+  tables:
+    - webstats.reporting.daily_kpis
+    - webstats.reporting.monthly_revenue
 - term: Tickets
   topic: crm
   aliases: Kundenservice, customer service, support
   description: Customer service tickets (PostgreSQL database crm).
-  tables: crm.public.tickets, crm.public.agents
+  tables:
+    - crm.public.tickets
+    - crm.public.agents

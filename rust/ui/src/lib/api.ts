@@ -122,7 +122,7 @@
 //   secrets_show_entries                             → SecretsStatus  (may trigger the keychain prompt)
 //   secret_remove         { account }                → SecretsStatus
 //   secrets_remove_all                               → SecretsStatus
-//   secrets_master_key                               → { key }  (ADR 0042: after Touch ID / confirmation – the only
+//   secrets_master_key                               → { key }  (ADR 0043: after Touch ID / confirmation – the only
 //                                                                secret the UI ever receives; never stored or logged)
 //   secrets_recover       { key }                    → SecretsStatus  (key must open the existing secrets file)
 //   secrets_discard                                  → SecretsStatus  (only while the file cannot be read)
@@ -635,12 +635,14 @@ export interface Settings {
   askpassAutoFill: boolean;
   secretLockEnabled: boolean;
   secretLockMinutes: number;
-  /** Where the master key of the secrets file lives (ADR 0042) – changed only with `secretsKeySource`. */
+  /** Where the master key of the secrets file lives (ADR 0043) – changed only with `secretsKeySource`. */
   secretKeySource: SecretKeySource;
   appearance: Appearance;
   menuBarEnabled: boolean;
   showWindowAtLaunch: boolean;
   launchAtLogin: boolean;
+  /** The login item was written once (first start or toggle) – owned by the backend. */
+  launchAtLoginApplied: boolean;
   mcpEnabled: boolean;
   /** AI file access (ADR 0037): metadata age, read limit (MB, 1–100) and summaries – a module may override them;
    *  fileSummaries null = ask once */
@@ -746,7 +748,7 @@ export interface SecretKeySource {
 }
 export type VaultState =
   | "unknown" | "empty" | "open" | "former" | "missingKey" | "wrongKey" | "damaged" | "commandFailed" | "denied" | "unavailable";
-/** The encrypted secrets file (ADR 0042) – never the key. */
+/** The encrypted secrets file (ADR 0043) – never the key. */
 export interface VaultInfo {
   state: VaultState;
   /** The file cannot be read until the key is entered or the values are discarded. */

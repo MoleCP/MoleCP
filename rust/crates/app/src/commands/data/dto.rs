@@ -635,10 +635,26 @@ pub struct ExportRequestDto {
     pub result_id: String,
     pub name: String,
     pub rows: ExportRows,
+    /// rows "selected": indexes into the shown rows (display order, see `row_order`)
     #[serde(default)]
     pub row_indexes: Vec<usize>,
+    /// A locally sorted query result (header click): the shown rows as indexes into the kept result, in display
+    /// order – the engine keeps the server's order. `None` = shown as kept.
+    #[serde(default)]
+    pub row_order: Option<Vec<usize>>,
+    /// The local sort, applied to "All rows" (run again in server order).
+    #[serde(default)]
+    pub sort: Option<ExportSort>,
     pub columns: Vec<usize>,
     pub options: ExportOptions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSort {
+    /// Index into the result's columns
+    pub column: usize,
+    pub descending: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -735,6 +751,8 @@ pub struct CatalogServerDto {
     /// MCP server reached by its URL – no tunnel to connect.
     pub direct: bool,
     pub server: String,
+    /// Module label of a database (`mysql`) – the glossary's scope picker offers `<connection>/<module>` (ADR 0042).
+    pub module: String,
     pub title: String,
     pub engine: &'static str,
     pub tunnel: TunnelDto,
@@ -762,6 +780,14 @@ pub struct GlossaryColumnDto {
     pub description: String,
 }
 
+/// A table of a term; `source` "" = any server (ADR 0042).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlossaryTableDto {
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlossaryEntryDto {
     #[serde(default)]
@@ -773,8 +799,11 @@ pub struct GlossaryEntryDto {
     pub aliases: String,
     #[serde(default)]
     pub description: String,
+    /// `connection` / `connection/module`; empty = global (ADR 0042)
     #[serde(default)]
-    pub tables: Vec<String>,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub tables: Vec<GlossaryTableDto>,
     #[serde(default)]
     pub columns: Vec<GlossaryColumnDto>,
     #[serde(default)]
