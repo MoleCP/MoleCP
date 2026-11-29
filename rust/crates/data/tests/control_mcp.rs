@@ -54,7 +54,7 @@ fn control_protocol_round_trip() {
     assert_eq!(
         servers[0],
         json!({"id": "dbsrv", "group": "sales", "aliases": ["dbsrv", "dbalias"], "explicit": false,
-               "engine": "MySQL", "connect": true, "port": 3399, "status": "disconnected"})
+               "engine": "MySQL", "connect": true, "module": "mysql", "port": 3399, "status": "disconnected"})
     );
     assert_eq!(servers[1]["database"], "postgres");
     assert_eq!(servers[1]["explicit"], true);

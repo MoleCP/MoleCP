@@ -49,6 +49,15 @@
     FROM shop.orders
     WHERE status IN ('paid', 'shipped') AND is_test = 0
     GROUP BY month;
+- term: Archive orders
+  topic: shop
+  description: Orders older than two years, moved to the archive servers.
+  scope:
+    - archive1
+    - archive2/pg
+  tables:
+    - table: shop.orders_archive
+      source: archive1
 # marketing
 - term: Newsletter signups
   topic: marketing
@@ -56,3 +65,15 @@
   description: Double opt-in confirmations of the newsletter form.
   tables:
     - shop_log.newsletter_signups
+# finance
+- term: Invoice status
+  topic: finance
+  aliases: Rechnungsstatus
+  description: 1 = open, 2 = paid, 3 = dunning – only on the finance database.
+  instructions: Never count status 3 as paid.
+  always: yes
+  scope: finance-db/mysql
+  tables:
+    - table: finance.invoices
+      source: finance-db/mysql
+    - finance.payments

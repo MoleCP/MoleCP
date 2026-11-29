@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use molecp_catalog::glossary::{self, GlossaryColumn, GlossaryEntry};
+use molecp_catalog::glossary::{self, GlossaryColumn, GlossaryEntry, GlossaryTable};
 use molecp_data::glossary_store::{self, GlossaryStore};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt as _;
 
-use super::dto::{GlossaryColumnDto, GlossaryEntryDto, GlossaryStateDto, TermProblems};
+use super::dto::{GlossaryColumnDto, GlossaryEntryDto, GlossaryStateDto, GlossaryTableDto, TermProblems};
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
 
 /// Terms of one glossary at most (the file is passed around – a sanity bound, not a product limit).
@@ -45,7 +45,15 @@ fn to_dto(entries: &[GlossaryEntry], known: &[(String, String)]) -> Vec<Glossary
                 term: e.term.clone(),
                 aliases: e.aliases.clone(),
                 description: e.description.clone(),
-                tables: e.tables.clone(),
+                scopes: e.scopes.clone(),
+                tables: e
+                    .tables
+                    .iter()
+                    .map(|t| GlossaryTableDto {
+                        name: t.name.clone(),
+                        source: t.source.clone().unwrap_or_default(),
+                    })
+                    .collect(),
                 columns: e
                     .columns
                     .iter()
@@ -86,7 +94,12 @@ fn from_dto(entries: &[GlossaryEntryDto]) -> CmdResult<Vec<GlossaryEntry>> {
                 check_field(what, value)?;
             }
             for table in &e.tables {
-                validate::text("Table", table, validate::MAX_NAME, false)?;
+                validate::text("Table", &table.name, validate::MAX_NAME, false)?;
+                validate::text("Table source", &table.source, validate::MAX_NAME, false)?;
+            }
+            // the names themselves are checked by `problems` (kind "invalid", shown per term)
+            for scope in &e.scopes {
+                validate::text("Scope", scope, validate::MAX_NAME, false)?;
             }
             for column in &e.columns {
                 validate::text("Column", &column.name, validate::MAX_NAME, false)?;
@@ -97,7 +110,23 @@ fn from_dto(entries: &[GlossaryEntryDto]) -> CmdResult<Vec<GlossaryEntry>> {
                 term: e.term.clone(),
                 aliases: e.aliases.clone(),
                 description: e.description.clone(),
-                tables: e.tables.clone(),
+                scopes: e
+                    .scopes
+                    .iter()
+                    .map(|s| molecp_core::text::trim_blank(s).to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+                tables: e
+                    .tables
+                    .iter()
+                    .map(|t| {
+                        let source = molecp_core::text::trim_blank(&t.source);
+                        GlossaryTable {
+                            name: t.name.clone(),
+                            source: (!source.is_empty()).then(|| source.to_owned()),
+                        }
+                    })
+                    .collect(),
                 columns: e
                     .columns
                     .iter()
@@ -304,7 +333,11 @@ mod tests {
             term: term.into(),
             aliases: String::new(),
             description: String::new(),
-            tables: vec!["shop.orders".into()],
+            scopes: Vec::new(),
+            tables: vec![GlossaryTableDto {
+                name: "shop.orders".into(),
+                source: String::new(),
+            }],
             columns: vec![GlossaryColumnDto {
                 id: "c".into(),
                 name: "id".into(),
@@ -326,8 +359,19 @@ mod tests {
         assert_eq!(problems.len(), 3);
         assert_eq!(problems[2]["term"], "(unnamed)");
         let mut bad = dto("a", "X");
-        bad.tables = vec!["orders".into()];
+        bad.tables[0].name = "orders".into();
         assert!(validated(&[bad]).is_err());
+        let mut scoped = dto("a", "X");
+        scoped.scopes = vec!["reports1/mysql".into()];
+        scoped.tables[0].source = "reports1".into();
+        let entries = validated(&[scoped.clone()]).unwrap();
+        assert_eq!(entries[0].tables[0].source.as_deref(), Some("reports1"));
+        assert_eq!(to_dto(&entries, &[])[0].tables[0].source, "reports1");
+        scoped.scopes = vec!["not a name".into()];
+        assert_eq!(
+            serde_json::to_value(validated(&[scoped]).unwrap_err()).unwrap()["kind"],
+            "invalid"
+        );
         let mut control = dto("a", "X");
         control.term = "a\u{7}".into();
         assert_eq!(

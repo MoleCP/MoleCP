@@ -369,7 +369,7 @@ pub fn dispatch(name: &str, arguments: &Value, ctx: &CallContext<'_>) -> ToolCal
             };
             ToolCall::Query {
                 server: server.clone(),
-                prefix: rules(),
+                prefix: search::rules_text_for_server(&ctx.glossary.entries, server),
             }
         }
         "refresh_catalog" => {

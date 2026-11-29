@@ -681,6 +681,7 @@ impl ControlHandler {
                 item.insert("explicit".into(), json!(source.ai == AiAccess::Named));
                 item.insert("engine".into(), json!(engine.title()));
                 item.insert("connect".into(), json!(connect));
+                item.insert("module".into(), json!(source.label)); // glossary scopes (ADR 0042)
                 if several {
                     item.insert("forward".into(), json!(source.label));
                 }
