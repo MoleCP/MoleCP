@@ -7,6 +7,9 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Linux AppImage: one file name for every version**: README, user guide and release notes recommend saving the
+  AppImage as `~/Applications/MoleCP.AppImage` and replacing it under that name on updates – "Open at login" and the
+  MCP setup store its path, which a versioned file name broke with every update.
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).
