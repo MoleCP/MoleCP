@@ -16,7 +16,15 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    ignore:
+      # TypeScript 7 is the native compiler without the JS API – vue-tsc cannot load it ("Package subpath './lib/tsc'
+      # is not defined by exports", 2026-11-29). Raise the major by hand once vue-tsc supports it.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:                 # one PR for all actions – upload-/download-artifact must move together
+        patterns: ["*"]
