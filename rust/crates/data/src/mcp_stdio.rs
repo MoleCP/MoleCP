@@ -330,7 +330,16 @@ fn file_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) ->
         .unwrap_or("MoleCP sent no answer");
     let is_error = reply.get("isError").and_then(Value::as_bool).unwrap_or(true)
         || reply.get("ok").and_then(Value::as_bool) == Some(false);
-    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+    let mut content = vec![json!({"type": "text", "text": text})];
+    // read_file of an image / binary file (ADR 0037): the app built the MCP content part – only those two kinds pass
+    if let Some(part) = reply
+        .get("attachment")
+        .filter(|p| matches!(p.get("type").and_then(Value::as_str), Some("image" | "resource")))
+        && !is_error
+    {
+        content.push(part.clone());
+    }
+    json!({"content": content, "isError": is_error})
 }
 
 /// A remote tool call through the app (approval, tunnel, token stay there); the remote result goes back as it is.

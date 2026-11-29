@@ -128,6 +128,8 @@
   characters refused). `scp -O -T` (name check off) only into one fixed file of the private temp folder, never `-r`.
 - Only modules with `ai: auto|named` (files/mount default off) and `folder` modules are sources; hidden names stay out
   unless `hidden-files: yes` – also `read_file` refuses them (`.env`, `.ssh`).
+- `read_file` hands images over as MCP `image` content and other binary files as an embedded `resource` blob, up to
+  the read limit (`fileReadMaxMb` / module `max-file-size`, addendum 2026-11-29); above it metadata only.
 - Nothing is listed or read before access (user click or `fileAccess` approval). Summaries need the consent setting
   and pass `molecp_catalog::files::check_summary` (personal data / secrets refused) – keep its self-test cases.
 

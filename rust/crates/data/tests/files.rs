@@ -19,14 +19,14 @@ use serde_json::json;
 use common::FakeApp;
 
 /// `files1` shares its files module with AI assistants, `hidden1` does not (the default), `team-drive` is a
-/// connection without SSH with a local folder module.
+/// connection without SSH with a local folder module (read limit 1 MB instead of the general 10 MB).
 fn connections(local: &std::path::Path) -> String {
     format!(
         "format: molecp-connections\nversion: 1\nconnections:\n  - id: C1\n    name: files1\n    group: t\n    \
          host: files.example.test\n    modules:\n      - type: terminal\n      - type: files\n        path: /srv/data\n        \
          ai: auto\n        summaries: never\n  - id: C2\n    name: hidden1\n    group: t\n    host: hidden.example.test\n    modules:\n      \
          - type: files\n  - id: C3\n    name: team-drive\n    group: t\n    modules:\n      - type: folder\n        \
-         name: shared\n        path: {}\n",
+         name: shared\n        path: {}\n        max-file-size: 1\n",
         local.display()
     )
 }
@@ -154,7 +154,7 @@ fn call(
         dialog,
         client: Some("Test"),
     };
-    files.call(name, &args, &asker)
+    files.call(name, &args, &asker).map(|answer| answer.text)
 }
 
 #[test]
@@ -228,7 +228,55 @@ fn local_and_sftp_sources_with_access_hash_and_summaries() {
         json!({"source": "local:team-drive/shared", "path": "sub/data.bin"}),
     )
     .unwrap();
-    assert!(binary.contains("Binary file"), "{binary}");
+    assert!(binary.contains("application/octet-stream"), "{binary}");
+
+    // images and other binary files go back as MCP content, up to the module's read limit (1 MB here)
+    let local = dir.join("shared");
+    std::fs::write(local.join("sub/logo.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    std::fs::write(local.join("sub/q1.pdf"), b"%PDF-1.4\n%\xe2\xe3\n1 0 obj").unwrap();
+    std::fs::write(local.join("sub/big.bin"), vec![0u8; 1024 * 1024 + 1]).unwrap();
+    std::fs::write(local.join("sub/limit.bin"), vec![0u8; 1024 * 1024]).unwrap();
+    let asker = Asker {
+        approver: answers.as_ref(),
+        dialog: &dialog,
+        client: Some("Test"),
+    };
+    let read = |path: &str| {
+        files
+            .call(
+                "read_file",
+                &json!({"source": "local:team-drive/shared", "path": path}),
+                &asker,
+            )
+            .unwrap()
+    };
+    let attached = |path: &str| read(path).attachment.map(|a| a.to_mcp()).unwrap_or_default();
+    let image = attached("sub/logo.png");
+    assert_eq!(image["type"], "image");
+    assert_eq!(image["mimeType"], "image/png");
+    let pdf = attached("sub/q1.pdf");
+    assert_eq!(pdf["type"], "resource");
+    assert_eq!(pdf["resource"]["mimeType"], "application/pdf");
+    assert_eq!(
+        pdf["resource"]["uri"],
+        "molecp://files/local%3Ateam-drive%2Fshared/sub/q1.pdf"
+    );
+    let data = attached("sub/data.bin");
+    assert_eq!(data["resource"]["blob"], "AAECAw==");
+    assert_eq!(
+        attached("sub/limit.bin")["type"],
+        "resource",
+        "exactly the limit is still read"
+    );
+    let big = read("sub/big.bin");
+    assert!(big.attachment.is_none());
+    assert!(
+        big.text.contains("larger than the read limit of 1 MB") && big.text.contains("sha256: "),
+        "{}",
+        big.text
+    );
+    let text = read("notes.txt");
+    assert!(text.attachment.is_none() && text.text.contains("Revenue notes"));
 
     // SFTP source over the (fake) engine: root = module path, listing from the walk
     c("access_files", json!({"source": "files:files1"})).unwrap();

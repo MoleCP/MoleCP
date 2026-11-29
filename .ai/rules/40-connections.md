@@ -37,6 +37,7 @@ connections:
         hidden-files: yes         # optional: share names starting with "." (default no)
         summaries: never          # optional: never | session | always – overrides Settings → MCP
         max-age: 48               # optional: hours – metadata age, overrides Settings → MCP
+        max-file-size: 25         # optional: MB 1–100 – largest file read_file hands over, overrides Settings → MCP
       - type: mount               # sshfs endpoint (`<name>-sftp` alias): remote path + mount point
         path: /mnt/reports
         mount: reports            # name below the mount folder or absolute/~ path

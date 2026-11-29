@@ -58,6 +58,20 @@ const regText = (r: McpRegistration | null, name: string) =>
         <span>hours</span>
       </div>
       <div class="row" :class="{ dim: off }">
+        <span>Hand files to assistants up to</span>
+        <input
+          type="number"
+          min="1"
+          max="100"
+          class="hours"
+          :value="s.fileReadMaxMb"
+          :disabled="off"
+          v-tip="'Images go to the assistant as an image, PDF, Word, Excel and other files as an attached file. Larger files: metadata only. A module may set its own limit.'"
+          @change="st.patch({ fileReadMaxMb: Math.min(Math.max(Math.round(Number(($event.target as HTMLInputElement).value)) || 10, 1), 100) })"
+        />
+        <span>MB</span>
+      </div>
+      <div class="row" :class="{ dim: off }">
         <span>AI summaries of files</span>
         <select :value="s.fileSummaries ?? 'ask'" :disabled="off" @change="setSummaries(($event.target as HTMLSelectElement).value)">
           <option value="ask">Ask the first time</option>

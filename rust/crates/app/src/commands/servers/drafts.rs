@@ -152,6 +152,8 @@ pub struct ModuleDraft {
     pub summaries: SummariesDraft,
     /// Files / mount / folder: metadata age in hours ("" = the general setting).
     pub max_age: String,
+    /// Files / mount / folder: `read_file` size limit in MB ("" = the general setting).
+    pub max_file_size: String,
     pub open: String,
     pub url: String,
     /// MCP: reach the URL through a tunnel of the connection (local port) instead of directly.
@@ -349,6 +351,7 @@ impl ModuleDraft {
             Some(SummaryPolicy::Always) => SummariesDraft::Always,
         };
         self.max_age = ai.max_age_hours.map(|h| h.to_string()).unwrap_or_default();
+        self.max_file_size = ai.max_file_size_mb.map(|mb| mb.to_string()).unwrap_or_default();
     }
 
     fn file_ai(&self, label: &str, problems: &mut Vec<String>) -> FileAi {
@@ -367,6 +370,21 @@ impl ModuleDraft {
                 }
             }
         };
+        let max_file_size = trim_blank(&self.max_file_size);
+        let max_file_size_mb = if max_file_size.is_empty() {
+            None
+        } else {
+            match max_file_size.parse::<u32>() {
+                Ok(mb) if (1..=connections::MAX_FILE_SIZE_MB).contains(&mb) => Some(mb),
+                _ => {
+                    problems.push(format!(
+                        "{label}: max file size must be 1–{} MB",
+                        connections::MAX_FILE_SIZE_MB
+                    ));
+                    None
+                }
+            }
+        };
         FileAi {
             access: match AiAccess::from(self.ai) {
                 AiAccess::Off => None,
@@ -380,6 +398,7 @@ impl ModuleDraft {
                 SummariesDraft::Always => Some(SummaryPolicy::Always),
             },
             max_age_hours,
+            max_file_size_mb,
         }
     }
 

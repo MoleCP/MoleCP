@@ -92,3 +92,26 @@ catalog (all source kinds). 3. summaries (setting, one-time dialog, tool, view, 
   `localFolders` is gone. Source ids: `files:<connection>`, `files:<connection>/mount`, `local:<connection>/<module>`.
 - The settings moved: general metadata age and summaries are in Settings → MCP ("Files"); the MCP tab's File Sources
   only shows the sources, their module options and the stored metadata ("Connection…" opens the module).
+
+**Addendum 2026-11-29 – binary files go to the assistant, up to a size limit (user's wish, translated: "I would like
+to allow such files too – make the file size configurable, in the general settings (default 10 MB) and per
+connection"):**
+- **Tested first with a probe MCP server** (stdio, one tool per content shape) in Claude Desktop: `image` content and a
+  `resource` with an image `blob` both reach the model as an image. PDF, DOCX and XLSX as `resource` + `blob` (MIME
+  type set) are saved by the client as a file with the right extension (`/tmp/claude-tool-results/…`) that the
+  assistant opens in its work environment – all three code words were read. A PDF sent as `type: image` is treated
+  the same as a resource, so only the standard shapes are used. Claude Code behaves alike (file under its
+  `tool-results` folder). Without a work environment only images are usable – not tested.
+- **`read_file`**: text stays a window. Images (PNG, JPEG, GIF, WebP by their first bytes) up to 5 MB go as `image`
+  content; every other binary file – and bigger images – as an embedded `resource` with its MIME type (magic bytes
+  first: `%PDF-`; ZIP containers like DOCX/XLSX by extension; else `application/octet-stream`) and the URI
+  `molecp://files/<source>/<path>` (names the file, never fetched). The text part keeps the metadata and SHA-256.
+  Pure parts: `molecp_catalog::files::{content_kind, Attachment, resource_uri, read_limit_bytes}`.
+- **Size limit**: `fileReadMaxMb` (Settings → MCP → Files, default 10, 1–100) and the module key `max-file-size: <MB>`
+  (files, mount, folder; overrides the setting). A binary file above the limit returns metadata only, with a hint
+  where the user raises it; a text file is readable up to the limit (it replaces the former fixed 8 MB). 100 MB is
+  the bound because the file travels base64-encoded through the control socket (`MAX_RESPONSE_LINE` 160 MB) and the
+  client's stdio pipe.
+- **Unchanged**: access approval, hidden files, never through a mount, the activity log records size and SHA-256 but
+  never content (ADR 0040), summaries still need consent and the personal-data check. Sharing a binary file shares
+  everything in it – the limit is the only knob besides `ai: off`.

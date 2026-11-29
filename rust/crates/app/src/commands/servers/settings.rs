@@ -80,6 +80,9 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         serde_json::from_value(Value::Object(merged)).map_err(|e| format!("Invalid settings: {e}"))?;
     settings.secret_lock_minutes = settings.secret_lock_minutes.clamp(1, 240);
     settings.mcp_log_days = molecp_catalog::mcp_log::retention_days(settings.mcp_log_days);
+    settings.file_read_max_mb = settings
+        .file_read_max_mb
+        .clamp(1, molecp_core::connections::MAX_FILE_SIZE_MB);
     validate_identities(&settings)?;
     Ok(settings)
 }

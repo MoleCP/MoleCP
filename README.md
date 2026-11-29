@@ -125,7 +125,7 @@ running; it asks you before anything is opened). The command (the part after `--
 |---|---|---|
 | macOS app | `/Applications/MoleCP.app/Contents/MacOS/molecp-cli` | `--mcp` |
 | Linux `.deb` | `/usr/bin/molecp-cli` | `--mcp` |
-| Linux AppImage | the AppImage itself, e.g. `~/Applications/MoleCP_0.9.0_amd64.AppImage` | `--mcp` |
+| Linux AppImage | the AppImage itself, e.g. `~/Applications/MoleCP.AppImage` | `--mcp` |
 
 | Assistant | How to add it |
 |---|---|
@@ -185,7 +185,9 @@ xattr -dr com.apple.quarantine "/Applications/MoleCP.app"
 (or System Settings → Privacy & Security → *Open Anyway*). Logins with a security key need OpenSSH from Homebrew
 (`brew install openssh`) – Apple's ssh cannot use them; mounts need sshfs with macFUSE or FUSE-T.
 
-**Linux** (x86_64, arm64): install the `.deb` (`sudo apt install ./MoleCP_<version>_amd64.deb`) or run the AppImage.
+**Linux** (x86_64, arm64): install the `.deb` (`sudo apt install ./MoleCP_<version>_amd64.deb`) or run the AppImage
+– saved as `~/Applications/MoleCP.AppImage` (made executable with `chmod +x`): "Open at login" and the MCP setup store
+its path, so an update replaces the file under the same name.
 It needs `openssh-client`, a Secret Service (GNOME Keyring, KWallet) for saved secrets and on GNOME the AppIndicator
 extension for the tray icon. `testenv/setup-linux.sh` checks and – after asking – installs the packages
 (pacman / apt / dnf); Arch / CachyOS notes: [docs/linux-cachyos-dev.md](docs/linux-cachyos-dev.md).

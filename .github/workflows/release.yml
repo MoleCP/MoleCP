@@ -157,7 +157,8 @@ jobs:
             \`/Applications\`. The app is not notarized; remove the download quarantine once:
             \`xattr -dr com.apple.quarantine "/Applications/MoleCP.app"\`
           - **Linux**: \`.deb\` (\`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`) or the AppImage – amd64 and arm64
-            (\`aarch64\`).
+            (\`aarch64\`). Save the AppImage as \`~/Applications/MoleCP.AppImage\` (\`chmod +x\`) and replace it under
+            that name on updates: "Open at login" and the MCP setup store its path.
           - User guide: \`MoleCP-User-Guide.pdf\`. Checksums: \`sha256sum -c SHA256SUMS\`.
           EOF
           } > notes.md
