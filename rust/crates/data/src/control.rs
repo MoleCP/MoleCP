@@ -43,7 +43,7 @@ use molecp_core::models::{AiAccess, DatabaseEngine, DatabaseSource, ServerEntry}
 use molecp_core::text::trim_blank;
 use molecp_engine::servers::View;
 use molecp_platform::peer::{self, BindError, LocalStream, SocketIdentity};
-use molecp_sql::{client, read_only};
+use molecp_sql::{client, read_only, variables};
 use serde_json::{Map, Value, json};
 
 use crate::access::{Approver, SecretAccess, TunnelInfo, TunnelStatus};
@@ -605,7 +605,10 @@ impl ControlHandler {
             self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
             error(format!("Rejected: {rejection}"))
         };
-        if let Err(rejection) = read_only::check(sql, source.engine) {
+        // `SET @var = …;` lines first (MySQL user variables, like the Query tab): their values are put into the
+        // query, the check below runs on the result – nothing is changed after it (ADR 0027 order)
+        let prepare = |engine| variables::prepare_script(sql, engine).and_then(|s| read_only::check(&s, engine));
+        if let Err(rejection) = prepare(source.engine) {
             return rejected(rejection.to_string());
         }
         if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
@@ -618,7 +621,7 @@ impl ControlHandler {
             Err(e) => return error(e.message),
         };
         // Again with the connection's engine – the statement that is sent is always the checked one.
-        let statement = match read_only::check(sql, connection.engine) {
+        let statement = match prepare(connection.engine) {
             Ok(normalized) => normalized,
             Err(rejection) => return rejected(rejection.to_string()),
         };

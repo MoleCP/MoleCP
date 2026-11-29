@@ -105,12 +105,12 @@ pub fn tools() -> Value {
         },
         {
             "name": "query",
-            "description": "Runs one read-only SQL statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH … SELECT; PostgreSQL: no DESCRIBE) on a connected server, inside a read-only transaction. Result as tab-separated text with a header line. Example: SHOW DATABASES (MySQL), SELECT datname FROM pg_database (PostgreSQL).",
+            "description": "Runs one read-only SQL statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH … SELECT; PostgreSQL: no DESCRIBE) on a connected server, inside a read-only transaction. Result as tab-separated text with a header line. Example: SHOW DATABASES (MySQL), SELECT datname FROM pg_database (PostgreSQL). MySQL: SET @name = value; statements may come before the statement – MoleCP puts their values in place of @name (only the one statement is sent).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "server": {"type": "string", "description": "Server id or alias from list_servers"},
-                    "sql": {"type": "string", "description": "One read-only SQL statement"},
+                    "sql": {"type": "string", "description": "One read-only SQL statement (MySQL: optionally preceded by SET @name = value; lines)"},
                     "database": {"type": "string", "description": "Default database (optional; PostgreSQL: the database to connect to, default from list_servers)"},
                     "max_rows": {"type": "integer", "description": "Row limit for SELECTs without LIMIT (default 1000, max 10000)"},
                 },
