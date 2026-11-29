@@ -201,6 +201,10 @@ general rules in `15-coding.md` apply as well.
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
 - An "is the socket served?" probe leaves a connection in the listen backlog – the next `accept` returns that closed
   connection (peer pid unknown). Servers must tolerate it (skip, don't treat it as an attack or crash).
+- The Docker volumes (`molecp-linux-target`, cargo registry) are shared by **every worktree** – each mounts itself
+  at `/src`, so cargo sees the same paths. After a build in another checkout, files with older mtimes look fresh and
+  cargo links stale crates (seen 2026-11-29: `delete_item` "not a member of trait" right after a merge). Before
+  checking or building a worktree another checkout built in between: `find rust/crates -name '*.rs' -exec touch {} +`.
 - Docker helper `rust/docker/linux.sh <cmd>` runs Linux builds/tests headless (Ubuntu 24.04);
   `rust/docker/secret-service-test.sh` runs the Secret Service round trip against a throwaway gnome-keyring. GUI,
   tray, FUSE, uevents and security keys still need a real Linux desktop.
