@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
+  assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
+  its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
+  limit (default 10 MB, up to 100 MB), a files, mount or folder module can set its own ("Max file size",
+  `max-file-size:` in `connections.yaml`).
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).
