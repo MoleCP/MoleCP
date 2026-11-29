@@ -204,6 +204,8 @@ table, its structure or the schema overview load again by themselves.</p>
     arrow only folds the schema.</li>
   <li><b>Structure</b> shows each column's collation (other than the table's: orange) and a line with engine, table
     collation, rows, sizes and times.</li>
+  <li><b>Export</b> of a query result you sorted by clicking a column header keeps that order – for the shown rows,
+    the selected ones and “All rows”.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>
 <figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">
@@ -235,6 +237,16 @@ FROM/JOIN (visible in the sent statement).</p>
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
 the catalog, the assistant can collect it again for a connected server (<i>refresh_catalog</i>).</p>
+<ul>
+  <li><i>describe_table</i> answers from the catalog; when the server is connected it adds the table's keys and
+    foreign keys, read live (they are not stored in the catalog).</li>
+  <li><i>browse_table</i> reads rows of one table with a filter, sort order and limit – the same read-only statement
+    the Data tab builds, without the assistant writing SQL.</li>
+  <li><i>query</i> accepts <code>SET @name = value;</code> lines before the statement on MySQL, like the Query tab:
+    MoleCP puts the values in and sends only the one checked statement.</li>
+  <li>Turning MCP access on or off in Settings → MCP applies at once – no restart. Only processes of your own user
+    account can talk to the app.</li>
+</ul>
 <h3>Other assistants</h3>
 <p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and
 let it start <code>molecp-cli</code> with the argument <code>--mcp</code> – no environment variables, no API key. The
