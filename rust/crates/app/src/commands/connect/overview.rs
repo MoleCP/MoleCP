@@ -220,6 +220,7 @@ pub struct IdentityChoice {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // independent flags of a UI snapshot, no state machine
 pub struct Overview {
     pub user: String,
     pub identities: Vec<IdentityChoice>,
@@ -234,6 +235,11 @@ pub struct Overview {
     pub lock: LockState,
     pub touch: Option<TouchView>,
     pub mcp_enabled: bool,
+    /// MCP on and "Record activity" on (ADR 0040): the panel's Activity button and the Linux tray item.
+    pub activity_enabled: bool,
+    /// An MCP call runs or just ended while the activity is on – the tray badge only (the panel follows `mcp-log`).
+    #[serde(skip)]
+    pub mcp_busy: bool,
     pub terminal_app_name: String,
 }
 
@@ -456,6 +462,8 @@ pub struct Inputs {
     pub touch: Option<String>,
     pub terminal_app_name: String,
     pub conflicts: Vec<Conflict>,
+    /// `McpLog::busy` – the activity log knows the running calls.
+    pub mcp_busy: bool,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -556,6 +564,8 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         },
         touch: inputs.touch.clone().map(|text| TouchView { text }),
         mcp_enabled: settings.mcp_enabled,
+        activity_enabled: settings.mcp_enabled && settings.mcp_log_enabled,
+        mcp_busy: settings.mcp_enabled && settings.mcp_log_enabled && inputs.mcp_busy,
         terminal_app_name: inputs.terminal_app_name.clone(),
     }
 }
@@ -581,6 +591,7 @@ pub fn collect(core: &AppCore) -> Overview {
         touch: core.auth.current_touch().map(|n| n.headline),
         terminal_app_name: terminal_app_name(&settings),
         conflicts: super::known_hosts::conflicts(&catalog.servers, &super::known_hosts::user_files()),
+        mcp_busy: core.mcp_log.busy(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -663,6 +674,7 @@ mod tests {
             touch: Some("1/2 Jump host J".into()),
             terminal_app_name: "Terminal".into(),
             conflicts: vec![conflict],
+            mcp_busy: false,
         };
         let o = build(&catalog, &settings, &inputs);
         assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");

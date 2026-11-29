@@ -483,3 +483,11 @@ setup, states and recent logs without secrets.
   (confirm the prompt); a real missing login offers "Log in…" right there. The MCP server's container log shows
   whether the app sent anything at all (`docker logs molecp-dev-mcp-oauth-public-1` in the test environment).
 
+
+### `rust/docker/linux.sh cargo clippy|test`: errors in crates you did not touch (`missing: <method>`, unknown items)
+- Every checkout (main folder, `.claude/worktrees/*`) is mounted at the same `/src` and shares the Docker volume
+  `molecp-linux-target`. Cargo's freshness check is by path + modification time, so a crate built from another
+  worktree (another branch, another session) can count as fresh – seen 2026-11-29: `molecp-auth` failed with
+  `missing: delete_item`, a method that only existed on another worktree's branch. Fix: rebuild the workspace crates,
+  e.g. `rust/docker/linux.sh cargo clean -p molecp-platform -p molecp-auth -p molecp-engine -p molecp-data
+  -p molecp-app -p molecp-cli -p molecp-askpass` (dependencies stay cached), then run the check again.
