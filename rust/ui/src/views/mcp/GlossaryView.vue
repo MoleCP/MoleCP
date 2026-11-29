@@ -4,7 +4,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { openMenuBelow } from "../../components/data/menu";
 import { vDtip } from "../../components/data/tooltip";
-import { aliasList, problemsOf, titleOf, useGlossary } from "../../stores/mcpGlossary";
+import { aliasList, problemsOf, scopeList, titleOf, useGlossary } from "../../stores/mcpGlossary";
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import DSplitter from "../../components/data/DSplitter.vue";
@@ -60,6 +60,7 @@ function fileMenu(event: MouseEvent) {
                 v-dtip="entry.always ? 'Team rule: instructions for every question' : 'Has instructions for AI assistants'"
                 :style="{ color: entry.always ? 'var(--d-accent)' : 'var(--d-muted)' }"
               ><DIcon name="sparkles" :size="13" /></span>
+              <span v-if="scopeList(entry).length" v-dtip="`Used only for ${scopeList(entry).map(store.scopeLabel).join(', ')}`" style="color: var(--d-muted)"><DIcon name="cylinder" :size="13" /></span>
               <span v-if="problemsOf(entry, store.drafts).length" style="color: var(--d-orange)"><DIcon name="warning" :size="13" /></span>
             </div>
           </template>

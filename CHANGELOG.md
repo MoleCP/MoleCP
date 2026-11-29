@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Glossary terms for one connection or database**: MCP tab → Glossary → **Used for** limits a term (and its team
+  rule) to connections or databases – the assistant sees it only when one of them is involved; terms without a choice
+  count everywhere as before. A table of a term can be **bound to one database**: the assistant is pointed there
+  first, and a table that moved is still found on the other servers. In `glossary.yaml`: `scope:` and table entries
+  with `table:` / `source:`.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the

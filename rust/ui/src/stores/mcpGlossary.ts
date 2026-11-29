@@ -3,7 +3,7 @@
 // announces changes on disk (`glossary-file-changed`) – with unsaved drafts the user decides.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { errorText, mcpApi, onDataEvent, type GlossaryEntry, type GlossaryState, type IndexedTable } from "../lib/api-data";
+import { errorText, mcpApi, onDataEvent, type CatalogServer, type GlossaryEntry, type GlossaryState, type IndexedTable } from "../lib/api-data";
 
 /** Deep copy that also works on Vue proxies (structuredClone throws on them) */
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -13,12 +13,28 @@ let idCounter = 0;
 const newId = () => `new-${Date.now().toString(36)}-${++idCounter}`;
 
 export function emptyEntry(): GlossaryEntry {
-  return { id: newId(), topic: "", term: "", aliases: "", description: "", tables: [], columns: [], example: "", instructions: "", always: false };
+  return { id: newId(), topic: "", term: "", aliases: "", description: "", scopes: [], tables: [], columns: [], example: "", instructions: "", always: false };
 }
 
 export const titleOf = (entry: GlossaryEntry) => (entry.term.trim() ? entry.term : "(unnamed)");
 export const aliasList = (entry: GlossaryEntry) => entry.aliases.split(",").map((a) => a.trim()).filter(Boolean);
-export const tableList = (entry: GlossaryEntry) => entry.tables.map((t) => t.trim()).filter(Boolean);
+export const tableList = (entry: GlossaryEntry) => entry.tables.map((t) => t.name.trim()).filter(Boolean);
+export const scopeList = (entry: GlossaryEntry) => entry.scopes.map((s) => s.trim()).filter(Boolean);
+
+/** Same rule as `SourceScope::parse` (connection names: letters, digits, . _ -, not starting with -) – the engine
+ * checks again on save. */
+const NAME = /^[\p{L}\p{N}._][\p{L}\p{N}._-]*$/u;
+export function isScopeName(value: string): boolean {
+  const parts = value.trim().split("/");
+  return parts.length <= 2 && parts.every((p) => NAME.test(p));
+}
+const scopeProblem = (value: string) => `“${value.trim()}” is not a connection or connection/module name (letters, digits, . _ -)`;
+
+/** A scope / binding value as shown: the database's title when the catalog knows it. */
+export interface ScopeOption {
+  value: string;
+  label: string;
+}
 
 /** Problems that prevent saving (GlossaryEntry.problems – the engine checks again on save). */
 export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[]): string[] {
@@ -28,6 +44,7 @@ export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[]): string[]
   if (name && all.some((e) => e.id !== entry.id && e.term.trim().toLowerCase() === name.toLowerCase())) list.push(`Term “${name}” is used twice`);
   for (const table of tableList(entry)) if (table.split(".").length !== 2) list.push(`Table “${table}” must be written as schema.table`);
   if (entry.always && !entry.instructions.trim()) list.push("“Apply to every question” needs instructions");
+  for (const value of [...scopeList(entry), ...entry.tables.map((t) => t.source).filter((s) => s.trim())]) if (!isScopeName(value)) list.push(scopeProblem(value));
   return list;
 }
 
@@ -40,6 +57,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   const changedOnDisk = ref(false);
   const alert = ref<{ title: string; message: string } | null>(null);
   const catalogIndex = ref<IndexedTable[]>([]);
+  const databases = ref<CatalogServer[]>([]);
   const tablePickerOpen = ref(false);
   const tablePickerFilter = ref("");
   const showColumnNotes = ref(false);
@@ -64,7 +82,8 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     const query = filter.value.trim().toLowerCase();
     const out: { name: string; entries: GlossaryEntry[] }[] = [];
     for (const entry of drafts.value) {
-      if (query && ![entry.term, entry.aliases, entry.topic, entry.description, entry.instructions, entry.tables.join(" ")].some((v) => v.toLowerCase().includes(query))) continue;
+      const tables = entry.tables.map((t) => `${t.name} ${t.source}`).join(" ");
+      if (query && ![entry.term, entry.aliases, entry.topic, entry.description, entry.instructions, tables, entry.scopes.join(" ")].some((v) => v.toLowerCase().includes(query))) continue;
       const name = entry.topic.trim() || "other";
       const section = out.find((s) => s.name === name);
       if (section) section.entries.push(entry);
@@ -82,6 +101,21 @@ export const useGlossary = defineStore("mcp-glossary", () => {
       .sort((a, b) => a.length - b.length || a.localeCompare(b))
       .slice(0, 80);
   });
+
+  /** "Used for" choices: every connection with a database, plus each database of connections with several. */
+  const scopeOptions = computed<ScopeOption[]>(() => {
+    const out: ScopeOption[] = [];
+    const list = databases.value;
+    for (const server of [...new Set(list.map((d) => d.server))]) {
+      const own = list.filter((d) => d.server === server);
+      out.push({ value: server, label: own.length > 1 ? `${server} (all databases)` : server });
+      if (own.length > 1) for (const d of own) if (d.module) out.push({ value: `${server}/${d.module}`, label: `${server} · ${d.module}` });
+    }
+    return out;
+  });
+  const scopeLabel = (value: string) => scopeOptions.value.find((o) => o.value.toLowerCase() === value.trim().toLowerCase())?.label ?? value.trim();
+  /** Database sources that have the table (catalog) – the choices for binding it; remote MCP servers are no find_data sources */
+  const sourcesOf = (table: string) => (indexed(table)?.servers ?? []).filter((s) => !s.startsWith("mcp:"));
 
   function apply(next: GlossaryState) {
     state.value = next;
@@ -124,6 +158,11 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     } catch {
       /* keep the old index */
     }
+    try {
+      databases.value = (await mcpApi.catalogServers()).filter((s) => s.kind === "database");
+    } catch {
+      /* keep the old list */
+    }
   }
 
   const indexed = (table: string) => indexMap.value.get(table.trim().toLowerCase());
@@ -147,7 +186,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   function addTable(table: string) {
     const entry = emptyEntry();
     entry.term = table.split(".").pop() ?? table;
-    entry.tables = [table];
+    entry.tables = [{ name: table, source: "" }];
     drafts.value.push(entry);
     selectedId.value = entry.id;
     filter.value = "";
@@ -241,6 +280,10 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     changedOnDisk,
     alert,
     catalogIndex,
+    databases,
+    scopeOptions,
+    scopeLabel,
+    sourcesOf,
     tablePickerOpen,
     tablePickerFilter,
     showColumnNotes,

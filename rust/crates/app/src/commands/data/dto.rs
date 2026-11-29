@@ -735,6 +735,8 @@ pub struct CatalogServerDto {
     /// MCP server reached by its URL – no tunnel to connect.
     pub direct: bool,
     pub server: String,
+    /// Module label of a database (`mysql`) – the glossary's scope picker offers `<connection>/<module>` (ADR 0042).
+    pub module: String,
     pub title: String,
     pub engine: &'static str,
     pub tunnel: TunnelDto,
@@ -762,6 +764,14 @@ pub struct GlossaryColumnDto {
     pub description: String,
 }
 
+/// A table of a term; `source` "" = any server (ADR 0042).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlossaryTableDto {
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlossaryEntryDto {
     #[serde(default)]
@@ -773,8 +783,11 @@ pub struct GlossaryEntryDto {
     pub aliases: String,
     #[serde(default)]
     pub description: String,
+    /// `connection` / `connection/module`; empty = global (ADR 0042)
     #[serde(default)]
-    pub tables: Vec<String>,
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub tables: Vec<GlossaryTableDto>,
     #[serde(default)]
     pub columns: Vec<GlossaryColumnDto>,
     #[serde(default)]
