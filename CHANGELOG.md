@@ -17,6 +17,12 @@ entries are sorted by build date, newest first.
 - **Master key from your password manager** (optional): 1Password (`op`), Proton Pass (`pass-cli`), Bitwarden
   (`rbw`) or any command that prints the key – MoleCP then asks the password manager once per start instead of the
   Keychain.
+- **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
+  "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
+  call. On Linux the tray's right-click menu has an "Activity" item too.
+- **The tray shows when an assistant reads**: while "Record activity" is on, the menu bar icon gets the MCP sparkle in
+  its bottom left corner as long as an assistant's call runs (and two seconds after it). On Linux it is a violet badge
+  bottom left; the connection state stays bottom right.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
