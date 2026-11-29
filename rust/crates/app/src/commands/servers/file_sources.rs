@@ -38,10 +38,11 @@ pub struct FileSourceView {
     pub summaries: usize,
     pub limit: Option<String>,
     /// Module options: hidden files shared, summaries policy (`null` = general setting), metadata age of the module
-    /// (`null` = general setting).
+    /// (`null` = general setting), `read_file` size limit of the module in MB (`null` = general setting).
     pub hidden: bool,
     pub summary_policy: Option<&'static str>,
     pub max_age_hours: Option<u32>,
+    pub max_file_size_mb: Option<u32>,
 }
 
 fn iso(secs: i64) -> String {
@@ -75,6 +76,7 @@ fn view(state: SourceState) -> FileSourceView {
         hidden: s.hidden,
         summary_policy: s.summaries.map(molecp_core::connections::SummaryPolicy::as_str),
         max_age_hours: s.max_age_hours,
+        max_file_size_mb: s.max_file_size_mb,
     }
 }
 

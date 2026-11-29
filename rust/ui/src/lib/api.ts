@@ -79,7 +79,7 @@
 //   file_source_clear_summaries { id }               → FileSourcesView
 //   file_source_entries   { id, filter, summaries }  → FileEntryView[]  (≤ 500)
 //   choose_folder                                    → string | null  (native folder panel, "~/…" – folder module)
-//   General settings: settings_patch { fileCatalogMaxAgeHours, fileSummaries } (Settings → MCP); modules override them
+//   General settings: settings_patch { fileCatalogMaxAgeHours, fileReadMaxMb, fileSummaries } (Settings → MCP); modules override them
 //   catalog_clear_all                                → void   (database catalogs, MCP table lists, file catalogs)
 //   event "files-changed" {}                         → reload (access, walk, summaries changed)
 //
@@ -351,6 +351,8 @@ export interface ModuleDraft {
   summaries: "general" | "never" | "session" | "always";
   /** files, mount, folder: metadata age in hours ("" = Settings → MCP). */
   maxAge: string;
+  /** files, mount, folder: largest file read_file hands to an assistant, MB 1–100 ("" = Settings → MCP). */
+  maxFileSize: string;
   /** forward: http/https URL for "Open". */
   open: string;
   /** mcp: endpoint URL. */
@@ -467,10 +469,12 @@ export interface FileSourceView {
   hashed: number;
   summaries: number;
   limit: string | null;
-  /** Module options: hidden files shared, summaries (null = general setting), metadata age (null = general setting) */
+  /** Module options: hidden files shared, summaries (null = general setting), metadata age and read limit in MB
+   *  (null = general setting) */
   hidden: boolean;
   summaryPolicy: "never" | "session" | "always" | null;
   maxAgeHours: number | null;
+  maxFileSizeMb: number | null;
 }
 export interface FileSourcesView {
   sources: FileSourceView[];
@@ -636,8 +640,10 @@ export interface Settings {
   showWindowAtLaunch: boolean;
   launchAtLogin: boolean;
   mcpEnabled: boolean;
-  /** AI file access (ADR 0037): metadata age and summaries – a module may override both; null = ask once */
+  /** AI file access (ADR 0037): metadata age, read limit (MB, 1–100) and summaries – a module may override them;
+   *  fileSummaries null = ask once */
   fileCatalogMaxAgeHours: number;
+  fileReadMaxMb: number;
   fileSummaries: "always" | "session" | "never" | null;
   /** MCP activity log (ADR 0040) – off by default */
   mcpLogEnabled: boolean;

@@ -153,6 +153,10 @@ fn default_file_age() -> u32 {
     24
 }
 
+fn default_file_read_mb() -> u32 {
+    molecp_catalog::files::DEFAULT_READ_MAX_MB
+}
+
 /// Where the master key of the secrets file lives (ADR 0042), Settings → Keychain. Changed only through the
 /// command that checks the key (`secrets_key_source`), never by a plain settings patch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,6 +308,9 @@ pub struct Settings {
     /// Stored file metadata older than this is read again when a source is accessed (a module may override it).
     #[serde(default = "default_file_age")]
     pub file_catalog_max_age_hours: u32,
+    /// Largest file `read_file` hands to an assistant, in MB (1–100; a module's `max-file-size` overrides it).
+    #[serde(default = "default_file_read_mb")]
+    pub file_read_max_mb: u32,
     /// `None` = not chosen yet: the first summary asks once.
     #[serde(default)]
     pub file_summaries: Option<SummaryConsent>,
@@ -366,6 +373,7 @@ fn unreachable_defaults() -> Settings {
         key_removal_disconnect: true,
         key_removal_lock: true,
         file_catalog_max_age_hours: default_file_age(),
+        file_read_max_mb: default_file_read_mb(),
         file_summaries: None,
         mcp_log_enabled: false,
         mcp_log_days: default_mcp_log_days(),
