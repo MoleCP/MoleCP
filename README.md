@@ -7,10 +7,10 @@
 **Give your AI assistant safe, read-only access to your databases, server files and team MCP servers – through your
 own SSH logins.**
 
-MoleCP is a desktop app for macOS and Linux. It is an MCP server for Claude Code, Claude Desktop and Cursor that finds
-the right table, asks you before it opens a tunnel and runs read-only queries – and it is also the place where you
-manage the SSH side of your daily work: port forwards, SFTP mounts, a file browser, terminals and a read-only SQL
-browser. Built with Rust and Tauri 2. OpenSSH does the logins (security keys such as YubiKey included).
+MoleCP is a desktop app for macOS and Linux. It is an MCP server for any AI assistant that speaks MCP – Claude,
+Cursor, GitHub Copilot, Codex, LM Studio with local models and more. It finds the right table, asks you before it
+opens a tunnel and runs read-only queries – and it is also the place where you manage the SSH side of your daily work:
+port forwards, SFTP mounts, a file browser, terminals and a read-only SQL browser. Built with Rust and Tauri 2. OpenSSH does the logins (security keys such as YubiKey included).
 
 <p align="center"><img src="docs/guide/img/mcp-catalog.png" width="860" alt="MCP tab: the data catalog your assistant searches"></p>
 
@@ -23,7 +23,7 @@ cannot write.
 
 ```mermaid
 flowchart LR
-    A["AI assistant<br/>Claude Code · Claude Desktop · Cursor"] -- "MCP (stdio)" --> C["molecp-cli --mcp"]
+    A["AI assistant<br/>any MCP client"] -- "MCP (stdio)" --> C["molecp-cli --mcp"]
     C -- "local socket" --> M["MoleCP app"]
     M -- "approval dialog" --> U(("you"))
     M -- "SSH tunnel<br/>your login, your key" --> DB[("MySQL / PostgreSQL")]
@@ -114,6 +114,31 @@ Settings → **MCP** registers MoleCP with your assistant: *Copy Command* for Cl
 ```bash
 claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp
 ```
+
+#### Other assistants
+
+MoleCP is a plain **stdio MCP server**: every assistant that can start a local MCP server works with it. Name it
+`MoleCP`, start `molecp-cli` with the argument `--mcp` – no environment variables, no URL, no API key (the app must be
+running; it asks you before anything is opened). The command (the part after `--` of *Copy Command*) is:
+
+| Installed as | Command | Arguments |
+|---|---|---|
+| macOS app | `/Applications/MoleCP.app/Contents/MacOS/molecp-cli` | `--mcp` |
+| Linux `.deb` | `/usr/bin/molecp-cli` | `--mcp` |
+| Linux AppImage | the AppImage itself, e.g. `~/Applications/MoleCP_0.9.0_amd64.AppImage` | `--mcp` |
+
+| Assistant | How to add it |
+|---|---|
+| **GitHub Copilot** in VS Code | `code --add-mcp '{"name":"MoleCP","command":"<command>","args":["--mcp"]}'` – or *MCP: Open User Configuration* (`mcp.json`, key `servers`) |
+| **GitHub Copilot CLI** | `/mcp add` in the CLI (type local / stdio), or `~/.copilot/mcp-config.json` (key `mcpServers`) |
+| **OpenAI Codex** – CLI, IDE extension, ChatGPT desktop app (one shared config) | `codex mcp add MoleCP -- <command> --mcp` – or `[mcp_servers.MoleCP]` in `~/.codex/config.toml` |
+| **LM Studio** (local models) | Program → Install → *Edit mcp.json*: `{"mcpServers": {"MoleCP": {"command": "<command>", "args": ["--mcp"]}}}` |
+| **Goose** (local models via Ollama) | `goose configure` → *Add Extension* → *Command-line Extension* → `<command> --mcp` |
+| Others (Cline, Continue, Zed, Cherry Studio, …) | Their MCP settings, "stdio" / "command" server: `<command>` with the argument `--mcp` |
+
+ChatGPT in the browser (chatgpt.com) only connects to remote MCP servers over HTTPS and cannot start MoleCP. With
+local models, pick one that is trained for tool calls (e.g. Qwen, Llama 3.1+, Mistral) – small models often call
+tools badly; MoleCP's limits (read-only, your approval) apply to every assistant alike.
 
 Queries need the `mysql` or `psql` client (Settings → Requirements shows what is missing and copies the install
 command). Database logins are set per database module (Connections tab → module → *Your settings*).

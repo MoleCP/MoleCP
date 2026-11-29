@@ -5,6 +5,14 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-11-29 (not yet released)
+
+- **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
+  GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
+  other client that starts a local MCP server (`molecp-cli --mcp`).
+- Fixed: an app instance that quit could remove the askpass/MCP socket of a newer instance that had replaced its
+  broken socket (the file system reused the file number) – that instance then had no askpass and no MCP.
+
 ### Build 2026-11-28 (not yet released)
 
 - **Activity has its own tab**: next to MCP while MCP access and "Record activity" are on (⌘5 / Ctrl+5). Its icon
