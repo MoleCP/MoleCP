@@ -11,9 +11,9 @@ publish.workspace = true
 # ServerEntry (servers.yaml model) and the shared text helpers
 molecp-core = { path = "../core" }
 # SHA256 host key fingerprints (`ssh-keygen -lf` format)
-sha2 = "0.10"
+sha2 = "0.11"
 # base64 of key blobs, fingerprints, hashed known_hosts names and the askpass socket protocol
-base64 = "0.22"
+base64 = "0.23"
 
 [lints]
 workspace = true

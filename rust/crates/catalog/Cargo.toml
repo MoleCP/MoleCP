@@ -11,7 +11,7 @@ publish.workspace = true
 molecp-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }   # catalog JSON and favorites (stored formats, keys must stay stable)
 serde_json = "1"                                      # same; MCP tool answers work on the control socket's JSON objects
-sha2 = "0.10"                                         # PKCE S256 and remote tool fingerprints (ADR 0034) – already used by molecp-ssh
+sha2 = "0.11"                                         # PKCE S256 and remote tool fingerprints (ADR 0034) – already used by molecp-ssh
 
 [lints]
 workspace = true
