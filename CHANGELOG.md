@@ -18,6 +18,10 @@ entries are sorted by build date, newest first.
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).
+- Fixed: **favorites per ☆** – ticking a ☆ in the Connect tab adds exactly that module tunnel or mount to the group;
+  ticking every ☆ of a connection no longer turns it into the whole connection, and "n/m connected" counts the ☆.
+  Older favorites that hold a whole connection keep working; un-ticking one of its ☆ keeps the others.
+- Fixed: the ☆, log and Open buttons of a connection with one web forward were one column off.
 - Fixed: an app instance that quit could remove the askpass/MCP socket of a newer instance that had replaced its
   broken socket (the file system reused the file number) – that instance then had no askpass and no MCP.
 

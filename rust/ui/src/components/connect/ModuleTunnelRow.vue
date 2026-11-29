@@ -28,7 +28,7 @@ const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.
       <span v-if="statusText" class="small selectable two" :class="t.state === 'failed' ? 'red' : 'muted'">{{ statusText }}</span>
     </div>
     <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label />
-    <FavoriteMenu :server="server" :module="f.key" @new-group="emit('newGroup', $event)" />
+    <FavoriteMenu :server="server" :entry="f.key" @new-group="emit('newGroup', $event)" />
     <button class="icon-btn" :class="{ invisible: !f.hasLog }" :disabled="!f.hasLog" v-tip="'Show the ssh log of this module'" @click="emit('log', f.key)">
       <Icon name="log" />
     </button>
