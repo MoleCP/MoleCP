@@ -106,11 +106,18 @@ impl std::fmt::Display for BindError {
 
 impl std::error::Error for BindError {}
 
-/// Identity of a socket file (device, inode) – `stop()` only unlinks the file it created itself.
+/// Identity of a socket file – `stop()` only unlinks the file it created itself.
+///
+/// Device + inode alone are not unique over time: a file system hands a freed inode number to the next new file
+/// (seen 2026-11-29 on the GitHub Linux runner – a taken-over stale socket got the old inode back), so an instance
+/// would have removed the socket of the instance that replaced it. The birth time (status change time where the
+/// file system has none) tells the two files apart. A later `chmod` of the file changes the status change time –
+/// then the file just counts as foreign and stays (never deleted on a guess).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SocketIdentity {
     dev: u64,
     ino: u64,
+    born: std::time::SystemTime,
 }
 
 /// Identity of the file at `path` (no symlink following), None if missing.
@@ -118,9 +125,15 @@ pub struct SocketIdentity {
 pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(path).ok()?;
+    let born = meta.created().ok().or_else(|| {
+        let secs = u64::try_from(meta.ctime()).ok()?;
+        let nanos = u32::try_from(meta.ctime_nsec()).ok()?;
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
+    })?;
     Some(SocketIdentity {
         dev: meta.dev(),
         ino: meta.ino(),
+        born,
     })
 }
 
@@ -269,7 +282,10 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        // stale file (nobody listens) → taken over, with a new identity
+        // File times come from a coarse clock (one tick ≤ 10 ms): a replacement created within the same tick could
+        // get the old inode *and* the same birth time. Between two app instances far more time passes.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        // stale file (nobody listens) → taken over, with a new identity (the inode number may be reused)
         let (listener, second) = bind_private(&path).unwrap();
         assert_ne!(identity, second);
         remove_own_socket(&path, identity);
