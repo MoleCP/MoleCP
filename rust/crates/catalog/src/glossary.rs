@@ -236,8 +236,11 @@ impl GlossaryEntry {
             list.push(format!("Term “{name}” is used twice"));
         }
         for table in self.table_list() {
-            if split_omitting_empty(&table, '.').len() != 2 {
-                list.push(format!("Table “{table}” must be written as schema.table"));
+            // PostgreSQL catalogs name tables database.schema.table (catalog.rs `qualified_name`).
+            if !matches!(split_omitting_empty(&table, '.').len(), 2 | 3) {
+                list.push(format!(
+                    "Table “{table}” must be written as schema.table (PostgreSQL: database.schema.table)"
+                ));
             }
         }
         if self.always && trim_ws_nl(&self.instructions).is_empty() {
@@ -590,19 +593,24 @@ pub fn catalog_index(catalogs: &[ServerSchema]) -> HashMap<String, IndexedTable>
     index
 }
 
-/// Catalog tables matching the picker's search text (all words, in any order), shortest names first, at most 80.
+/// Catalog tables matching the picker's search text (all words, in any order; empty = all), at most 80.
 pub fn picker_results<S: BuildHasher>(index: &HashMap<String, IndexedTable, S>, filter: &str) -> Vec<String> {
     let lowered = filter.to_lowercase();
     let words = split_omitting_empty(&lowered, ' ');
-    if words.is_empty() {
-        return Vec::new();
-    }
     let mut found: Vec<String> = index
         .iter()
         .filter(|(key, _)| words.iter().all(|w| key.contains(w)))
         .map(|(_, t)| t.name.clone())
         .collect();
-    found.sort_by(|a, b| char_count(a).cmp(&char_count(b)).then_with(|| a.cmp(b)));
+    // Without a filter the whole catalog is listed alphabetically; with one the shortest names come first.
+    found.sort_by(|a, b| {
+        let by_length = if words.is_empty() {
+            std::cmp::Ordering::Equal
+        } else {
+            char_count(a).cmp(&char_count(b))
+        };
+        by_length.then_with(|| a.cmp(b))
+    });
     found.truncate(80);
     found
 }
@@ -680,7 +688,8 @@ mod tests {
         );
         let mut a = GlossaryEntry {
             term: "PRO".into(),
-            tables: vec![GlossaryTable::unbound("a.b.c")],
+            // database.schema.table (PostgreSQL) is fine, four parts are not
+            tables: vec![GlossaryTable::unbound("a.b.c"), GlossaryTable::unbound("a.b.c.d")],
             always: true,
             ..Default::default()
         };

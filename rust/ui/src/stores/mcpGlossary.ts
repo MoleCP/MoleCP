@@ -42,7 +42,8 @@ export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[]): string[]
   const name = entry.term.trim();
   if (!name) list.push("Term is required");
   if (name && all.some((e) => e.id !== entry.id && e.term.trim().toLowerCase() === name.toLowerCase())) list.push(`Term “${name}” is used twice`);
-  for (const table of tableList(entry)) if (table.split(".").length !== 2) list.push(`Table “${table}” must be written as schema.table`);
+  // PostgreSQL catalogs name tables database.schema.table.
+  for (const table of tableList(entry)) if (![2, 3].includes(table.split(".").filter(Boolean).length)) list.push(`Table “${table}” must be written as schema.table (PostgreSQL: database.schema.table)`);
   if (entry.always && !entry.instructions.trim()) list.push("“Apply to every question” needs instructions");
   for (const value of [...scopeList(entry), ...entry.tables.map((t) => t.source).filter((s) => s.trim())]) if (!isScopeName(value)) list.push(scopeProblem(value));
   return list;

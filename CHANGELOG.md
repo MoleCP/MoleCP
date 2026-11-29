@@ -12,6 +12,8 @@ entries are sorted by build date, newest first.
   count everywhere as before. A table of a term can be **bound to one database**: the assistant is pointed there
   first, and a table that moved is still found on the other servers. In `glossary.yaml`: `scope:` and table entries
   with `table:` / `source:`.
+  The table picker lists the whole data catalog before you type, and PostgreSQL tables (`database.schema.table`)
+  no longer count as a problem.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
