@@ -13,6 +13,8 @@ entries are sorted by build date, newest first.
   without forwarding gets the same hint.
 - **"Open at login" works from the first start**: the setting was on by default, but the login item was only written
   when you toggled it. The first start now registers it once; if you switched it off, nothing changes.
+- **Mounts end their login when unmounted**: unmounting (or ejecting) a mount now also ends the SSH login it opened,
+  unless a terminal, the file browser or AI file access still uses it – no idle connection stays behind.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
