@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Master key of the secrets file (ADR 0042): where it lives (secret store or a password manager), "Show Master Key"
+// Master key of the secrets file (ADR 0043): where it lives (secret store or a password manager), "Show Master Key"
 // (after Touch ID / the system's confirmation – the only secret the UI ever shows), recovery with a typed key or
 // discarding a file whose key is lost. The key is kept only in this component while shown.
 import { computed, ref, watch } from "vue";

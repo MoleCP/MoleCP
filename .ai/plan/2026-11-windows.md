@@ -39,9 +39,9 @@ Status: on hold (2026-11-29, user: the secrets question first – `2026-11-secre
   meaning: `GetNamedPipeClientProcessId` → `QueryFullProcessImageNameW` (= bundled `molecp-askpass.exe`), parent pid
   via Toolhelp snapshot, parent image `ssh.exe`, argv for `LoginContext` from the PEB (`NtQueryInformationProcess`).
   The `IpcListener` trait hides socket vs pipe from `molecp-auth` / `molecp-data`.
-- **Secrets (settled by ADR 0042):** the values live in the sealed `secrets.bin` on every OS – Windows only stores
+- **Secrets (settled by ADR 0043):** the values live in the sealed `secrets.bin` on every OS – Windows only stores
   the 32-byte master key (Credential Manager item, well below its 2560-byte limit) or reads it from a password
-  manager. The analysis before ADR 0042: `SecretStore` impl on Windows Credential Manager (`CredWriteW`/`CredReadW`, target "MoleCP/secrets",
+  manager. The analysis before ADR 0043: `SecretStore` impl on Windows Credential Manager (`CredWriteW`/`CredReadW`, target "MoleCP/secrets",
   `CRED_PERSIST_LOCAL_MACHINE`). Limit: a credential blob holds at most 2560 bytes – the JSON item can exceed that
   (many logins). Proposal: keep the **one** JSON item, encrypted with DPAPI (`CryptProtectData`, user scope), in
   `%LOCALAPPDATA%\MoleCP\secrets.bin` (atomic write, same read-once / never-write-while-unread rules). Not a plaintext
@@ -93,7 +93,7 @@ Status: on hold (2026-11-29, user: the secrets question first – `2026-11-secre
 
 ## Steps
 ### Phase 0 – compiles and is tested on Windows (no features yet)
-- [ ] ADR "Windows support" with the decisions above; update ADR 0028 status ("Windows: see 0042").
+- [ ] ADR "Windows support" with the decisions above; update ADR 0028 status ("Windows: see <that ADR>").
 - [ ] Docker cross-check: `rust/docker/windows.sh cargo clippy --target x86_64-pc-windows-msvc` (cargo-xwin).
 - [ ] Move the Unix APIs listed in "Starting point" behind `molecp-platform` helpers (`fs::set_private`,
       `procs::parent_id`, `procs::terminate`, `peer::is_served`, `ExitStatus` → `procs::exit_reason`).
@@ -106,7 +106,7 @@ Status: on hold (2026-11-29, user: the secrets question first – `2026-11-secre
 - [ ] `Tools::detect` for `ssh.exe`/`sftp.exe`/`ssh-keygen.exe`; `connections.conf` rendering checked with
       `ssh.exe -G` (Windows paths in `IdentityFile`, `UserKnownHostsFile`).
 - [ ] Named-pipe `IpcListener` + peer check; askpass helper client over the pipe; fallback dialog lock file.
-- [ ] Master key item in Credential Manager (ADR 0042), lock + unlock dialog.
+- [ ] Master key item in Credential Manager (ADR 0043), lock + unlock dialog.
 - [ ] Tunnels, Test Login, file browser, uploads, AI file sessions with `SessionStrategy::Direct` end to end
       against `testenv/` (Docker Desktop on the Windows test machine or the Linux host over the LAN).
 - [ ] Terminal launcher, Data tab (MySQL/PostgreSQL clients), MCP control pipe + `--mcp` + registration paths.

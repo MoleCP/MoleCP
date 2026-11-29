@@ -1,4 +1,4 @@
-//! The encrypted secrets file (ADR 0042), pure: file format, the master key and its text form, the password
+//! The encrypted secrets file (ADR 0043), pure: file format, the master key and its text form, the password
 //! manager commands that may hold the key. No I/O – the caller passes the random nonce, reads and writes files and
 //! runs commands (`molecp-auth` `sealed_store`).
 //!

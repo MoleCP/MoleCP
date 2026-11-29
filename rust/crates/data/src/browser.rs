@@ -32,6 +32,30 @@ use crate::remote::Remote;
 use crate::store;
 use crate::updater::CatalogUpdater;
 
+/// Runs the three structure queries (columns, keys, foreign keys – `TableStructure::*_query`) and, with
+/// `table_info`, the table's metadata (optional: the structure stands without it). Shared by the Data tab and the
+/// MCP `describe_table` keys (control socket).
+pub(crate) fn read_structure(
+    connection: &DatabaseConnection,
+    reference: &TableRef,
+    [columns, keys, foreign]: [String; 3],
+    table_info: bool,
+) -> Result<TableStructure, DataError> {
+    let database = Some(reference.connection_database());
+    let run = |sql: &str| {
+        connection
+            .run_table(sql, database, STRUCTURE_MAX_ROWS)
+            .map_err(DataError::Query)
+    };
+    let (c, k, f) = (run(&columns), run(&keys), run(&foreign));
+    let info = table_info
+        .then(|| TableInfo::query(reference.engine, &reference.schema, Some(&reference.table)))
+        .flatten()
+        .and_then(|sql| run(&sql).ok())
+        .and_then(|rows| TableInfo::parse(&rows).into_iter().next());
+    Ok(TableStructure::parse(&c?, &k?, &f?).with_table(info, reference.engine))
+}
+
 /// Rows of an export of "all rows" at most (client row cap; the export runs in memory).
 pub const EXPORT_MAX_ROWS: i64 = 1_000_000;
 /// Row cap of the structure queries.
@@ -430,17 +454,7 @@ impl DataContext {
         let connection = self
             .connection(&source)
             .map_err(|_| DataError::Connection("No database connection".into()))?;
-        let database = Some(reference.connection_database());
-        let run = |sql: &str| {
-            connection
-                .run_table(sql, database, STRUCTURE_MAX_ROWS)
-                .map_err(DataError::Query)
-        };
-        let (c, k, f) = (run(&columns), run(&keys), run(&foreign));
-        let info = TableInfo::query(reference.engine, &reference.schema, Some(&reference.table))
-            .and_then(|sql| run(&sql).ok())
-            .and_then(|rows| TableInfo::parse(&rows).into_iter().next());
-        Ok(TableStructure::parse(&c?, &k?, &f?).with_table(info, reference.engine))
+        read_structure(&connection, &reference, [columns, keys, foreign], true)
     }
 
     /// Schema overview: every table of a MySQL database / PostgreSQL schema (catalog schema name) with engine, row

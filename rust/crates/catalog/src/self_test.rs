@@ -11,6 +11,46 @@ pub fn run(c: &mut Checks) {
     remote_data(c);
     files(c);
     mcp_log(c);
+    glossary_scopes(c);
+}
+
+/// Glossary scopes and bound tables (ADR 0042): names only, a moved table is still found, scoped rules stay scoped.
+fn glossary_scopes(c: &mut Checks) {
+    use crate::glossary::{GlossaryEntry, SourceScope, load};
+    use crate::search::rules_text_for_server;
+    c.expect(
+        ["-oProxyCommand=x", "a b", "a/b/c", "a\nb", "a;b", "/x", "x/"]
+            .iter()
+            .all(|bad| SourceScope::parse(bad).is_err())
+            && SourceScope::parse("reports1/mysql").is_ok(),
+        "glossary: scopes and bound sources are connection[/module] names only",
+    );
+    c.expect(
+        load("- term: A\n  scope: \"-x\"\n").is_err()
+            && load("- term: A\n  tables:\n    - table: s.t\n      source: \"a b\"\n").is_err()
+            && load("- term: A\n  scope: r1\n  tables:\n    - table: s.t\n      source: r1/pg\n").is_ok(),
+        "glossary: a file with an invalid scope or source is refused",
+    );
+    let first = SourceScope::parse("reports1/mysql").ok();
+    c.expect(
+        first
+            .as_ref()
+            .is_some_and(|s| s.matches("reports1", Some("mysql")) && !s.matches("reports10", Some("mysql"))),
+        "glossary: a module scope matches the first database by its module label",
+    );
+    let rule = GlossaryEntry {
+        term: "R".into(),
+        scopes: vec!["live".into()],
+        instructions: "x".into(),
+        always: true,
+        ..GlossaryEntry::new()
+    };
+    let rules = [rule];
+    c.expect(
+        rules_text_for_server(&rules, &json!({"id": "other"})).is_empty()
+            && !rules_text_for_server(&rules, &json!({"id": "live/pg", "module": "pg"})).is_empty(),
+        "glossary: scoped team rules come only with answers about their sources",
+    );
 }
 
 /// MCP activity log (ADR 0040): requests only, the user's no is kept, retention by the file's date.
@@ -249,7 +289,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 21);
+        assert_eq!(c.results.len(), 25);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

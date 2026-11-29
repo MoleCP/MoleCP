@@ -94,7 +94,10 @@ connections:
 - Every format change: round trip (`--render-yaml` twice → identical; `tests/regression.sh` also checks the repo file),
   config comparison per alias (`ssh -G`) against the previous output.
 - glossary.yaml (same parser): `term` (required), `topic`, `aliases`, `description`, `instructions`, `always: yes`
-  (team rule), `tables`, `columns`, `example` (literal blocks, read verbatim). Round trip: `--render-glossary` twice.
+  (team rule), `scope` (connection or `connection/module`, one value or a list – ADR 0042), `tables` (`schema.table`
+  or `{table, source}` bound to a database), `columns`, `example` (literal blocks, read verbatim). Scope and source
+  values are names (`glossary::SourceScope::parse`) – a file with anything else is refused. Round trip:
+  `--render-glossary` twice.
 - Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid
   well-known local ports (5432, 3306).
 - Everyone should use the same local ports: per-user port changes exist but are **not documented** for users. For

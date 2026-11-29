@@ -5,7 +5,7 @@ to the server) – it contains the full `ssh -v` / sshfs output. Logs on disk: m
 `session-*.log`, `mount-*.log`, `browse-*.log`). "Copy Diagnostics" (Settings → General → Support) collects versions,
 setup, states and recent logs without secrets.
 
-## Saved passwords (secrets file, ADR 0042)
+## Saved passwords (secrets file, ADR 0043)
 
 ### Settings → Keychain: "The master key of the secrets file is missing" / "does not belong to the secrets file"
 - **Cause:** `secrets.bin` exists, but the Keychain / Secret Service has no `master-key` item (new login keychain,
@@ -253,6 +253,9 @@ setup, states and recent logs without secrets.
 - macOS: the app installs a LaunchAgent `~/Library/LaunchAgents/local.molecp.autostart.plist`; it takes effect at the
   next login. System Settings → General → Login Items must allow it ("Allow in the Background"). Check:
   `sfltool dumpbtm | grep -A6 molecp`. Linux: `~/.config/autostart/molecp.desktop`.
+- Builds before 2026-11-29 wrote the entry only when the setting was toggled – the default "on" never took effect.
+  Now the first start writes it once (`launchAtLoginApplied` in settings.json); a debug build never does. An entry
+  removed outside the app later stays removed – toggle the setting off and on to write it again.
 
 ### "Do I have to save the settings?"
 - No – settings apply immediately. The "Close" button and the window's close button both just close the window.
@@ -320,9 +323,12 @@ setup, states and recent logs without secrets.
 
 ## Claude / MCP mode
 
-### "MoleCP is not running – please start the app."
+### "MoleCP is not running (or MCP access is turned off in its Settings → MCP) – please start the app."
 - The MCP process (`molecp-cli --mcp`) could not reach the control socket `molecp-control-<uid>.sock`: app not
-  running, or MCP was enabled after the app started (enabling MCP needs an app restart).
+  running, or MCP is off (no socket while off). Builds before 2026-11-29 also needed an app restart after enabling
+  MCP; newer ones start/stop the socket when the setting changes (`AppCore::set_control`; an alert names the cause
+  when it cannot bind, e.g. another instance serves it). A connection from another user id gets no answer at all
+  (peer uid check) – also shows up as this text.
 - Linux, app runs, sockets in `/run/user/<uid>/`: builds before 2026-11-29 looked in `/tmp/molecp-<uid>/` when the
   MCP client started them without `XDG_RUNTIME_DIR` (Claude Desktop passes only ~5 variables – check
   `tr '\0' '\n' < /proc/<pid of molecp-cli>/environ`). Fixed by `peer::runtime_dir`; with an old build a symlink
@@ -409,12 +415,16 @@ setup, states and recent logs without secrets.
 - **Fix:** none on the client side; use the file browser / mount. (Connections plan: such a connection simply gets
   no terminal module.)
 
-### Tunnel "connected", but every connection through it fails: `open failed: administratively prohibited`
+### "Port forwarding not allowed for this login" (`open failed: administratively prohibited`)
 - **Cause:** the login may not forward ports – `restrict` or `no-port-forwarding` in `authorized_keys`,
   `AllowTcpForwarding no` / `AllowStreamLocalForwarding no` (socket targets) / `PermitOpen` in sshd_config. ssh keeps
-  running and the local port listens, so the tunnel looks up; the refusal only appears per connection in the
-  tunnel log. Such a login can't be a jump host either (ProxyJump needs forwarding too).
-- **Fix:** server side (`restrict,port-forwarding` re-enables forwards); the app does not detect this yet (backlog).
+  running and the local port listens, so the tunnel looks up; the refusal only appears per connection. Since
+  2026-11-29 the app ends the tunnel at the first refused connection (`ssh_output::is_forward_refused`) and shows
+  this message – no drop, no automatic reconnect. Before the first connection the tunnel still shows "connected"
+  (the app never probes the target). Such a login can't be a jump host either: ProxyJump fails with the same line
+  plus `stdio forwarding failed` ("port forwarding is not allowed for this login" hint). Reproduce: testenv
+  `dev-web-noforward`.
+- **Fix:** server side (`restrict,port-forwarding` re-enables forwards).
 
 ## Remote MCP servers (ADR 0034)
 

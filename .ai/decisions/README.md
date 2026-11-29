@@ -22,7 +22,7 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0013 | Dock icon only with an open window; open at login by default |
 | 0014 | Key errors are not PIN errors; a proven PIN is not deleted |
 | 0015 | Built-in read-only MCP server; tunnels only after approval |
-| 0016 | MCP finds servers via a per-user data catalog and a shared glossary |
+| 0016 | MCP finds servers via a per-user data catalog and a shared glossary (in part superseded by 0042) |
 | 0017 | Per-server user/key/password login; passwords at most once per ssh process |
 | 0018 | Host key pinning (`hostkey:`) checked in the askpass prompt |
 | 0019 | PostgreSQL via psql, personal database logins, MCP queries run in the app |
@@ -47,4 +47,5 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0039 | Reset: Clear Cache / Clear Cache & Config (owner checks for foreign files, app quits, no uninstaller) |
 | 0041 | The app's ssh files (config, control sockets, scripts) go to the runtime folder, logs to the OS log folder – `~/.ssh` only for the SSH export |
 | 0040 | MCP activity log: requests and outcome only (no responses), opt-in, day files with retention, live list and flow view |
-| 0042 | Saved secrets sealed in `secrets.bin` (XChaCha20-Poly1305), master key in the OS store or printed by a password manager; never overwritten without its key |
+| 0042 | Glossary terms scoped to a connection or database (`scope:`), tables optionally bound to a database source |
+| 0043 | Saved secrets sealed in `secrets.bin` (XChaCha20-Poly1305), master key in the OS store or printed by a password manager; never overwritten without its key |

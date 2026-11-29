@@ -1,4 +1,4 @@
-# 0042 Saved secrets in an encrypted file, its master key in the OS store or a password manager
+# 0043 Saved secrets in an encrypted file, its master key in the OS store or a password manager
 **Status:** accepted (2026-11-29, with the user) – extends 0007 (one item, read once, timeout lock stay the rules).
 Plan: `.ai/plan/2026-11-secret-vault.md`.
 

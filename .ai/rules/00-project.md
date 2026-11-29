@@ -59,7 +59,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/login_context.rs` | Which login an askpass request is for (jump host 1/2 or server 2/2) from the asking ssh's argv |
 | `ssh/src/askpass.rs` | Askpass decision logic: prompt kinds (passphrase, PIN, password, code, host key, touch), wire format |
 | `ssh/src/secrets.rs` | Secret values (`***` in Debug), secret-store entry names, in-memory PIN/passphrase/password state |
-| `ssh/src/sealed.rs` | Secrets file format (ADR 0042): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text, password manager commands |
+| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text, password manager commands |
 | `ssh/src/host_keys.rs` | `HostKeyPins` (`hostkey:` → fingerprints) and `known_hosts` entries that bypass a pin |
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
@@ -90,9 +90,9 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/text.rs` | String helpers of the crate |
 | `sql/src/self_test.rs` | Self-test cases: Data tab queries, read-only check, formats |
 | `catalog/src/lib.rs` | Pure logic of the MCP data features root |
-| `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts |
+| `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts; term scopes and bound tables (`SourceScope`, ADR 0042) |
 | `catalog/src/catalog.rs` | Per-user data catalog model (JSON per server) |
-| `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more) |
+| `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more); scoped terms/rules, bound tables first |
 | `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
@@ -125,7 +125,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `auth/src/responder.rs` | Answers one request: saved values, PIN/passphrase/password/one-time-code rules |
 | `auth/src/presenter.rs` | What the UI must implement for askpass dialogs |
 | `auth/src/vault.rs` | The one secrets item: read once, never write while unread |
-| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0042): `secrets.bin` + master key from the OS store or a password manager command, migration, recovery, discard |
+| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store or a password manager command, migration, recovery, discard |
 | `auth/src/lock.rs` | Timeout lock for remembered secrets |
 | `auth/src/tests.rs` | Rule tests with a scripted presenter and an in-memory store |
 | `askpass/src/main.rs` | `SSH_ASKPASS` helper: forwards the prompt, prints the answer |
@@ -213,15 +213,17 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
-  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off.
+  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
+  `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
+  changes it.
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in the Connections tab) and
   `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
-- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (`NoDisplay=true`, marker `X-MoleCP-AppImage=true` –
-  a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
+- Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker
+  `X-MoleCP-AppImage=true` – a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten
   when the AppImage moved (`molecp_platform::desktop`).
-- Saved secrets (ADR 0042): `secrets.bin` in the data folder (0600, JSON of passphrases/PINs/passwords sealed with
+- Saved secrets (ADR 0043): `secrets.bin` in the data folder (0600, JSON of passphrases/PINs/passwords sealed with
   XChaCha20-Poly1305 – never plain on disk); its master key in the secret store: macOS Keychain generic password
   service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key` –
   or only in the user's password manager (`secretKeySource` in settings.json). The former single item (account

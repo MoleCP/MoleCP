@@ -1,7 +1,8 @@
 //! End to end against a throwaway MySQL server (see `.ai/rules/10-workflow.md` → MySQL tests): runs only when
 //! `MOLECP_TEST_MYSQL_PORT` and `MOLECP_TEST_MYSQL_PASSWORD` are set (user `molecp`, database `shop` with the table
-//! `orders` (id, city, note, token BINARY(16)) and the view `cities`; the user has INSERT/UPDATE/DELETE grants on
-//! purpose – the read-only transaction must stop writes that pass the statement check).
+//! `orders` (id, city, note, token BINARY(16)), the view `cities` and `order_items` (`id`, `order_id` → `orders.id`, `sku`;
+//! unique key `uq_order_sku`) for the MCP keys; the user has INSERT/UPDATE/DELETE grants on purpose – the read-only
+//! transaction must stop writes that pass the statement check).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
@@ -264,6 +265,49 @@ fn mysql_end_to_end() {
     );
     let find = mcp_stdio::call("find_data", &json!({"keywords": "orders city"}), &env);
     assert!(find.text.contains("shop.orders"), "{}", find.text);
+    // MCP query with SET @var: values put in, one statement sent
+    let set = mcp_stdio::call(
+        "query",
+        &json!({"server": "dbsrv", "sql": "SET @c = 'Köln';\nSELECT id FROM shop.orders WHERE city = @c;"}),
+        &env,
+    );
+    assert_eq!((set.is_error, set.text.as_str()), (false, "id\n2\n"));
+    // browse_table: TableQuery of the Data tab (filter, order, limit), read-only check
+    let browse = mcp_stdio::call(
+        "browse_table",
+        &json!({"server": "dbsrv", "table": "shop.orders", "filter": "id IN (1, 2)", "order": "id DESC", "limit": 1}),
+        &env,
+    );
+    assert!(
+        !browse.is_error
+            && browse.text.starts_with("id\tcity\tnote\ttoken\n2\tKöln")
+            && !browse.text.contains("München"),
+        "{}",
+        browse.text
+    );
+    let paged = mcp_stdio::call(
+        "browse_table",
+        &json!({"server": "dbsrv", "table": "shop.orders", "order": "id", "limit": 1, "offset": 2}),
+        &env,
+    );
+    assert!(paged.text.contains("\n3\tBerlin"), "{}", paged.text);
+    let write = mcp_stdio::call(
+        "browse_table",
+        &json!({"server": "dbsrv", "table": "shop.orders", "filter": "1=1; DELETE FROM shop.orders"}),
+        &env,
+    );
+    assert!(write.is_error && write.text.contains("Rejected:"), "{}", write.text);
+    // describe_table: catalog columns + live keys and foreign keys
+    let described = mcp_stdio::call("describe_table", &json!({"table": "shop.order_items"}), &env);
+    assert!(
+        described.text.contains("order_id")
+            && described
+                .text
+                .contains("Live from dbsrv:\nKeys:\nPRIMARY KEY (id)\nUNIQUE uq_order_sku (order_id, sku)")
+            && described.text.contains("fk_items_order (order_id) → shop.orders (id)"),
+        "{}",
+        described.text
+    );
     // wrong password → access denied text
     secrets
         .values

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // Form of one glossary term: term, aliases, meaning, group; instructions for AI assistants (+ "every question");
 // tables picked from the data catalog; optional column notes and example query (folded, no animation).
+// "Used for" scopes the term to connections/databases, a table can be bound to one database (ADR 0042).
 import { computed } from "vue";
-import type { GlossaryEntry } from "../../lib/api-data";
+import type { GlossaryEntry, GlossaryTable } from "../../lib/api-data";
 import { openMenu, openMenuBelow, type MenuItem } from "../../components/data/menu";
 import { vDtip } from "../../components/data/tooltip";
-import { problemsOf, tableList, useGlossary } from "../../stores/mcpGlossary";
+import { problemsOf, scopeList, tableList, useGlossary } from "../../stores/mcpGlossary";
 import DIcon from "../../components/data/DIcon.vue";
 import DPopover from "../../components/data/DPopover.vue";
 
@@ -26,12 +27,41 @@ function openPicker() {
   store.tablePickerOpen = true;
 }
 function pick(table: string) {
-  if (!tableList(props.entry).some((t) => t.toLowerCase() === table.toLowerCase())) props.entry.tables.push(table);
+  if (!tableList(props.entry).some((t) => t.toLowerCase() === table.toLowerCase())) props.entry.tables.push({ name: table, source: "" });
   store.tablePickerOpen = false;
 }
-function removeTable(table: string) {
-  props.entry.tables = props.entry.tables.filter((t) => t.trim() !== table);
+function removeTable(table: GlossaryTable) {
+  props.entry.tables = props.entry.tables.filter((t) => t !== table);
 }
+const shownTables = computed(() => props.entry.tables.filter((t) => t.name.trim()));
+function scopeMenu(event: MouseEvent) {
+  const chosen = scopeList(props.entry).map((s) => s.toLowerCase());
+  const items: MenuItem[] = store.scopeOptions
+    .filter((o) => !chosen.includes(o.value.toLowerCase()))
+    .map((o) => ({ label: o.label, action: () => props.entry.scopes.push(o.value) }));
+  if (!items.length) items.push({ label: store.databases.length ? "Every database is chosen" : "No databases in your connections yet", disabled: true });
+  openMenuBelow(event.currentTarget as HTMLElement, items);
+}
+function removeScope(scope: string) {
+  props.entry.scopes = props.entry.scopes.filter((s) => s !== scope);
+}
+function bindMenu(event: MouseEvent, table: GlossaryTable) {
+  const current = table.source.trim().toLowerCase();
+  const items: MenuItem[] = [
+    { label: "Any server – found in the data catalog", checked: !current, action: () => (table.source = "") },
+    { separator: true },
+  ];
+  const sources = store.sourcesOf(table.name);
+  if (current && !sources.some((s) => s.toLowerCase() === current)) sources.unshift(table.source.trim());
+  if (!sources.length) items.push({ label: "No database has this table in your data catalog", disabled: true });
+  for (const source of sources) items.push({ label: store.scopeLabel(source), checked: source.toLowerCase() === current, action: () => (table.source = source) });
+  openMenuBelow(event.currentTarget as HTMLElement, items);
+}
+const boundMissing = (table: GlossaryTable) => {
+  const source = table.source.trim().toLowerCase();
+  if (!source || !store.catalogIndex.length || !store.indexed(table.name)) return false;
+  return !store.sourcesOf(table.name).some((s) => s.toLowerCase() === source || s.toLowerCase().startsWith(source + "/"));
+};
 function addColumn(name = "") {
   props.entry.columns.push({ id: `col-${Date.now().toString(36)}-${++columnCounter}`, name, description: "" });
 }
@@ -68,6 +98,20 @@ function columnMenu(event: MouseEvent) {
         <input v-model="entry.topic" class="d-input" style="flex: 1" placeholder="optional, e.g. products" />
         <button v-if="store.topics.length" class="d-btn" @click="chooseTopic">Choose <DIcon name="chevron-down" :size="10" /></button>
       </div>
+      <div class="g-field g-top">
+        <span>Used for</span>
+        <div class="d-col" style="gap: 4px; flex: 1">
+          <div class="d-row" style="gap: 6px; flex-wrap: wrap">
+            <span v-if="!scopeList(entry).length" class="d-muted">Everywhere</span>
+            <span v-for="scope in entry.scopes.filter((s) => s.trim())" :key="scope" class="g-chip">
+              <DIcon name="cylinder" :size="11" /> {{ store.scopeLabel(scope) }}
+              <button v-dtip="'Remove'" :aria-label="`Remove ${scope}`" class="g-chip-x" @click="removeScope(scope)"><DIcon name="x" :size="9" /></button>
+            </span>
+            <button class="d-link d-row" style="gap: 4px" @click="scopeMenu"><DIcon name="plus" :size="11" /> Connection or Database…</button>
+          </div>
+          <span class="d-muted d-caption">Optional – only when the term means something on these databases only. AI assistants see it (and its team rule) only when one of them is involved.</span>
+        </div>
+      </div>
     </section>
 
     <section class="g-section">
@@ -82,14 +126,25 @@ function columnMenu(event: MouseEvent) {
 
     <section class="g-section">
       <div class="g-header">Tables</div>
-      <div v-for="table in tableList(entry)" :key="table" class="d-row g-table-row">
+      <div v-for="(table, index) in shownTables" :key="`${index}-${table.name}`" class="d-row g-table-row">
         <div class="d-col d-grow">
-          <span>{{ table }}</span>
-          <span v-if="store.indexed(table)" class="d-muted d-caption">on {{ store.indexed(table)?.servers.join(", ") }}</span>
+          <span>{{ table.name.trim() }}</span>
+          <span v-if="boundMissing(table)" class="d-warn-text d-caption d-row" style="gap: 4px">
+            <DIcon name="warning" :size="11" /> Not on {{ store.scopeLabel(table.source) }} in your data catalog – AI assistants are pointed to {{ store.sourcesOf(table.name).join(", ") }} (moved?)
+          </span>
+          <span v-else-if="store.indexed(table.name)" class="d-muted d-caption">on {{ store.indexed(table.name)?.servers.join(", ") }}</span>
           <span v-else-if="store.catalogIndex.length" class="d-warn-text d-caption d-row" style="gap: 4px">
             <DIcon name="warning" :size="11" /> Not in your data catalog (typo, no access, or the server was never connected)
           </span>
         </div>
+        <button
+          v-dtip="'Bind the table to one database – it is still found elsewhere when it moves'"
+          class="d-btn"
+          :aria-label="`Database of ${table.name}`"
+          @click="bindMenu($event, table)"
+        >
+          <DIcon :name="table.source.trim() ? 'link' : 'search'" :size="11" /> {{ table.source.trim() ? store.scopeLabel(table.source) : "Any server" }} <DIcon name="chevron-down" :size="10" />
+        </button>
         <button v-dtip="'Remove table'" class="d-icon-btn" @click="removeTable(table)"><DIcon name="trash" /></button>
       </div>
       <DPopover :open="store.tablePickerOpen" :width="520" @close="store.tablePickerOpen = false">
@@ -99,19 +154,19 @@ function columnMenu(event: MouseEvent) {
         <div class="d-col" style="gap: 8px; height: 330px">
           <input v-model="store.tablePickerFilter" class="d-input" placeholder="Search your data catalog, e.g. orders" autofocus />
           <span v-if="!store.catalogIndex.length" class="d-muted d-caption">No data catalog yet – it is collected when a tunnel connects. You can still add a table as schema.table.</span>
-          <span v-else-if="!typed" class="d-muted d-caption">{{ store.catalogIndex.length }} tables in your data catalog – type part of a name.</span>
+          <span v-else-if="!typed" class="d-muted d-caption">{{ store.catalogIndex.length }} tables in your data catalog – type part of a name to filter.</span>
           <div class="d-col d-grow" style="overflow-y: auto; gap: 1px">
             <button v-for="name in store.pickerResults" :key="name" class="g-pick" @click="pick(name)">
               <span>{{ name }}</span>
               <span class="d-muted d-caption d-ellipsis">{{ store.indexed(name)?.servers.join(", ") }}</span>
             </button>
           </div>
-          <button v-if="typed.split('.').length === 2 && !typed.includes(' ') && !store.indexed(typed)" class="d-link" style="align-self: flex-start" @click="pick(typed)">
+          <button v-if="[2, 3].includes(typed.split('.').filter(Boolean).length) && !typed.includes(' ') && !store.indexed(typed)" class="d-link" style="align-self: flex-start" @click="pick(typed)">
             Add “{{ typed }}” (not in your data catalog)
           </button>
         </div>
       </DPopover>
-      <div class="d-muted d-caption">Optional – only when one specific table is the right one. The servers that have it are found automatically, so moving a table needs no change here.</div>
+      <div class="d-muted d-caption">Optional – only when one specific table is the right one. The servers that have it are found automatically, so moving a table needs no change here; bind it to a database only when several have a table of that name.</div>
     </section>
 
     <section class="g-section">
@@ -183,6 +238,23 @@ function columnMenu(event: MouseEvent) {
 }
 .g-table-row {
   padding: 2px 0;
+  gap: 6px;
+}
+.g-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--d-line);
+  border-radius: 10px;
+  padding: 1px 4px 1px 8px;
+}
+.g-chip-x {
+  display: inline-flex;
+  background: none;
+  border: none;
+  padding: 2px;
+  color: var(--d-muted);
+  cursor: pointer;
 }
 .g-fold {
   display: flex;

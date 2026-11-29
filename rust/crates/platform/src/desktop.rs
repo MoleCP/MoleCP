@@ -1,11 +1,13 @@
-//! Desktop integration of the Linux AppImage: the window icon on Wayland.
+//! Desktop integration of the Linux AppImage: the window icon on Wayland and the start menu entry.
 //!
 //! Wayland compositors ignore the icon a window sets; they look for the desktop entry named after the window's app id
 //! (`molecp`, GTK's program name) and show its `Icon=`. The .deb installs one (`MoleCP.desktop` with
 //! `StartupWMClass=molecp`), an AppImage does not – KDE showed its generic "W" Wayland icon in the title bar
-//! (2026-11-27). Running as an AppImage the app writes `$XDG_DATA_HOME/applications/molecp.desktop` (hidden from the
-//! menu, `NoDisplay=true`) and the logo into the user's hicolor icon theme. A `molecp.desktop` the app did not write
-//! (no [`MARKER`] line – the user's own or an AppImage integrator's) is never replaced.
+//! (2026-11-27). Running as an AppImage the app writes `$XDG_DATA_HOME/applications/molecp.desktop` and the logo into
+//! the user's hicolor icon theme. The entry is shown in the start menu (user, 2026-11-29: searching "MoleCP" in the
+//! KDE launcher found nothing while it carried `NoDisplay=true`); an entry of an earlier build is rewritten at the next
+//! start because its text differs. A `molecp.desktop` the app did not write (no [`MARKER`] line – the user's own or an
+//! AppImage integrator's) is never replaced.
 
 use std::path::{Path, PathBuf};
 
@@ -46,7 +48,7 @@ pub fn render_entry(appimage: &Path) -> Option<String> {
     let exec = crate::autostart::desktop_exec_arg(&path);
     Some(format!(
         "[Desktop Entry]\nType=Application\nName=MoleCP\nComment=SSH tunnels, SFTP and databases for your servers\n\
-         Exec={exec}\nIcon={ICON_NAME}\nStartupWMClass=molecp\nTerminal=false\nNoDisplay=true\n{MARKER}\n"
+         Exec={exec}\nIcon={ICON_NAME}\nStartupWMClass=molecp\nTerminal=false\nCategories=Network;\n{MARKER}\n"
     ))
 }
 
@@ -120,7 +122,11 @@ mod tests {
     fn entry_text() {
         let text = render_entry(Path::new("/home/max/Apps/MoleCP 1.AppImage")).unwrap();
         assert!(text.contains("\nExec=\"/home/max/Apps/MoleCP 1.AppImage\"\n"));
-        assert!(text.contains("\nIcon=molecp\n") && text.contains("\nNoDisplay=true\n"));
+        assert!(text.contains("\nIcon=molecp\n") && text.contains("\nCategories=Network;\n"));
+        assert!(
+            !text.contains("NoDisplay"),
+            "the entry is the AppImage's start menu entry"
+        );
         assert!(text.lines().any(|l| l == MARKER));
         assert_eq!(
             render_entry(Path::new("/tmp/a\nExec=evil")),

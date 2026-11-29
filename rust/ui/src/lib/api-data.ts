@@ -490,8 +490,12 @@ export interface ExportRequest {
   /** File name / SQL INSERT table: table name or query tab name */
   name: string;
   rows: "selected" | "shown" | "all";
-  /** rows "selected": indexes into the shown rows */
+  /** rows "selected": indexes into the shown rows (display order) */
   rowIndexes: number[];
+  /** Locally sorted query result: the shown rows as indexes into the kept result, in display order */
+  rowOrder?: number[] | null;
+  /** The local sort (column index) – applied to "all" rows, which come again in server order */
+  sort?: { column: number; descending: boolean } | null;
   /** Indexes into result.columns, in order (visible only or all) */
   columns: number[];
   options: ExportOptions;
@@ -527,6 +531,8 @@ export interface CatalogServer {
   /** MCP server reached by its URL – no tunnel */
   direct: boolean;
   server: string;
+  /** Module label of a database ("mysql"); "" for MCP servers – glossary scopes name `<connection>/<module>` */
+  module: string;
   title: string;
   engine: Engine;
   tunnel: TunnelStatus;
@@ -552,6 +558,14 @@ export interface GlossaryColumn {
   description: string;
 }
 
+/** A table of a term (ADR 0042). */
+export interface GlossaryTable {
+  /** schema.table */
+  name: string;
+  /** Bound database source: "<connection>" or "<connection>/<module>"; "" = any server (found by the catalog) */
+  source: string;
+}
+
 export interface GlossaryEntry {
   id: string;
   topic: string;
@@ -559,7 +573,9 @@ export interface GlossaryEntry {
   /** Comma separated, as in the editor and the file */
   aliases: string;
   description: string;
-  tables: string[];
+  /** "<connection>" / "<connection>/<module>" the term is used for; empty = everywhere (ADR 0042) */
+  scopes: string[];
+  tables: GlossaryTable[];
   columns: GlossaryColumn[];
   example: string;
   instructions: string;

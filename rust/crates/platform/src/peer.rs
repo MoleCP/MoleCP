@@ -187,6 +187,25 @@ pub fn peer_pid(stream: &LocalStream) -> Option<i32> {
     ffi::peer_pid(stream.as_raw_fd())
 }
 
+/// User id of the peer of a connected stream (`getpeereid` / `SO_PEERCRED`); `None` = unknown.
+#[cfg(unix)]
+pub fn peer_uid(stream: &LocalStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    ffi::peer_uid(stream.as_raw_fd())
+}
+
+/// The peer runs as this user. An unknown peer uid counts as another user – a socket server that relies on it
+/// refuses the connection (control socket, backlog 2026-11-29: not only the 0600 file mode).
+#[cfg(unix)]
+pub fn is_same_user(stream: &LocalStream) -> bool {
+    same_user(peer_uid(stream), crate::ffi::uid())
+}
+
+/// [`is_same_user`] without the socket.
+pub fn same_user(peer: Option<u32>, own: u32) -> bool {
+    peer == Some(own)
+}
+
 /// Executable path of a process (`procs::executable_path`).
 pub fn executable_path(pid: i32) -> Option<PathBuf> {
     procs::executable_path(pid)
@@ -272,6 +291,9 @@ mod tests {
         let client = LocalStream::connect(&path).unwrap();
         let (server, _) = listener.accept().unwrap();
         assert_eq!(peer_pid(&server), Some(i32::try_from(std::process::id()).unwrap()));
+        assert_eq!(peer_uid(&server), Some(crate::ffi::uid()));
+        assert!(is_same_user(&server));
+        assert!(same_user(Some(501), 501) && !same_user(Some(0), 501) && !same_user(None, 501));
         assert!(matches!(bind_private(&path), Err(BindError::AlreadyServed(_))));
         drop((client, server, listener));
         // Other tests spawn processes in parallel; on macOS a child forked before `CLOEXEC` is set inherits the

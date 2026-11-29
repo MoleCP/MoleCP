@@ -16,8 +16,10 @@ your security key).
   │                         passphrase  │        │ mcp-oauth.molecp.test:8080  common MCP (OAuth) ─▶ db-mysql       │
   │ sftp-only        :42125 SFTP only   │        │ web-internal.molecp.test:8080  internal web app (static page)   │
   │ scp-only         :42126 no SFTP     │        │ ssh-multidb ── tcp ──▶ db-mysql, db-postgres;                    │
-  │ mcp-oauth-public :42180 MCP (OAuth) │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
-  │ mcp-open-public  :42181 MCP, no auth│        └───────────────────────────────────────────────────────────────┘
+  │ ssh-noforward    :42127 no forwards │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
+  │ ssh-otp          :42128 key + code  │        │ ssh-noforward ── (every forward refused) ✕ web-internal         │
+  │ mcp-oauth-public :42180 MCP (OAuth) │        └───────────────────────────────────────────────────────────────┘
+  │ mcp-open-public  :42181 MCP, no auth│
   └─────────────────────────────────────┘
   local folder: testenv/local-files (dev-local-folder, no container)
 ```
@@ -78,6 +80,8 @@ the next `up`); keys and `.env` stay.
 | `dev-mcp-oauth-direct` (dev-mcp) | OAuth in the browser, user `dev`, password `DEV_MCP_PASSWORD` | MCP-only connection **without SSH**: the common MCP server once more as `mcp-oauth-public`, reachable by domain at `http://mcp.molecp.localhost:42180/mcp` (`*.localhost` = 127.0.0.1 without `/etc/hosts`; with `--host` the given address) – OAuth login, tool review, Data tab and MCP gateway without a tunnel |
 | `dev-mcp-open-direct` (dev-mcp) | none | MCP server **without login** (`auth: none`, `mcp-open-public`, port 42181): Connect works without a browser page |
 | `dev-web-forward` (dev-forward) | test key | **forward module** with `open:` – connection without terminal; Connect, then "Open" shows the `web-internal` page on `http://127.0.0.1:48310/` |
+| `dev-web-noforward` (dev-forward) | test key | **login without port forwarding** (`ssh-noforward`, `AllowTcpForwarding no`): the tunnel logs in and listens; "Open" (or any connection to `127.0.0.1:48311`) is refused by the server (`open failed: administratively prohibited`) → the app ends the tunnel with "Port forwarding not allowed for this login". The terminal works |
+| `dev-otp-code` (dev-otp) | test key **and** a one-time code | **one-time code** (`ssh-otp`, PAM with `pam_google_authenticator`, TOTP): after the key the server asks "Verification code" → askpass kind `code` (ADR 0024): the dialog has no "Remember", the code is never saved or sent automatically – every login asks again. Current code: `testenv/setup.sh --otp-code` (or the secret `DEV_OTP_SECRET` from `.env` in an authenticator app) |
 | `dev-wrong-hostkey` (dev-hostkey) | test key | pinned host key mismatch → critical alert with only "Reject" |
 
 All hosts have pinned host keys (`hostkey:`), so the first connect needs no host key dialog – except the wrong one.
@@ -147,5 +151,5 @@ enough.
 
 ## Not covered
 
-One-time codes (keyboard-interactive OTP needs PAM), real network/VPN conditions, LAN ↔ WLAN switches (pull the
+Real network/VPN conditions, LAN ↔ WLAN switches (pull the
 cable while a tunnel is up to test that).

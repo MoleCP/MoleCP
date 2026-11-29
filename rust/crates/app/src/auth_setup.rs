@@ -41,7 +41,7 @@ pub fn auth_settings(settings: &Settings) -> AuthSettings {
     }
 }
 
-/// Where the master key comes from (ADR 0042). An invalid command in a hand-edited settings file stays a command
+/// Where the master key comes from (ADR 0043). An invalid command in a hand-edited settings file stays a command
 /// that fails visibly ("No command configured") – never a silent switch to the secret store.
 pub fn key_source(settings: &Settings) -> KeySource {
     match settings.secret_key_source.command_line() {
@@ -71,7 +71,7 @@ pub fn start(
             molecp_platform::secrets::system_store(id),
         ))
     };
-    // ADR 0042: the values in the sealed file, its key in the OS store (or a password manager); the former single
+    // ADR 0043: the values in the sealed file, its key in the OS store (or a password manager); the former single
     // item is migrated on the first read
     let sealed = Arc::new(SealedStore::new(
         molecp_platform::paths::data_dir().join(molecp_ssh::sealed::FILE_NAME),

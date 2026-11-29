@@ -39,6 +39,18 @@ impl TableRef {
         }
     }
 
+    /// A table named like the catalog does (MCP `browse_table`): MySQL `schema.table`, PostgreSQL
+    /// `database.schema.table` or `schema.table` (database `None` – the caller fills in the connection's). `None` =
+    /// no schema part or an empty piece. The table is the part after the last dot.
+    pub fn from_name(engine: DatabaseEngine, name: &str) -> Option<Self> {
+        let (schema, table) = trim_ws_nl(name).rsplit_once('.')?;
+        let reference = Self::new(engine, schema, table);
+        let empty = reference.schema.is_empty()
+            || reference.table.is_empty()
+            || reference.database.as_deref().is_some_and(str::is_empty);
+        (!empty).then_some(reference)
+    }
+
     pub fn qualified(&self) -> String {
         format!(
             "{}.{}",
@@ -303,6 +315,48 @@ pub fn binary_columns<'a>(column_types: impl IntoIterator<Item = (&'a str, &'a s
         .collect()
 }
 
+/// Sort order as text (MCP `browse_table`): `created_at DESC, id` – columns separated by commas, each optionally
+/// followed by `ASC` / `DESC` (any case). A name may be quoted with backticks or double quotes; it is quoted again by
+/// `quote::identifier` when the statement is built, so nothing here reaches the SQL unquoted.
+pub fn parse_order(text: &str) -> Result<Vec<SortKey>, Rejection> {
+    let text = trim_ws_nl(text);
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut keys = Vec::new();
+    for part in text.split(',') {
+        let part = trim_ws_nl(part);
+        let (column, descending) = match part.rsplit_once(char::is_whitespace) {
+            Some((column, word)) if word.eq_ignore_ascii_case("desc") => (trim_ws_nl(column), true),
+            Some((column, word)) if word.eq_ignore_ascii_case("asc") => (trim_ws_nl(column), false),
+            _ => (part, false),
+        };
+        let column = ['`', '"']
+            .iter()
+            .find_map(|q| column.strip_prefix(*q).and_then(|c| c.strip_suffix(*q)))
+            .unwrap_or(column);
+        if column.is_empty() {
+            return Err(Rejection::new(format!(
+                "order: “{part}” names no column – write e.g. created_at DESC, id"
+            )));
+        }
+        if column
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '`' | '"' | '(' | ')' | ';'))
+            || column.contains(' ')
+        {
+            return Err(Rejection::new(format!(
+                "order: “{column}” is not a column name – only columns with ASC/DESC are allowed (no expressions)"
+            )));
+        }
+        keys.push(SortKey {
+            column: column.to_owned(),
+            descending,
+        });
+    }
+    Ok(keys)
+}
+
 /// Row limit field (Data tab / Query tab): a number in 1…`MAX_LIMIT`, anything else the default.
 pub fn parse_limit(text: &str) -> i64 {
     molecp_core::text::trim_blank(text)
@@ -367,6 +421,7 @@ pub fn appended_filter(current: &str, condition: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -395,6 +450,32 @@ mod tests {
             Ok("`u` = 0x0a0b")
         );
         assert_eq!(appended_filter("  a > 1 ", "`b` = 2"), "a > 1 AND `b` = 2");
+    }
+
+    #[test]
+    fn names_and_order_for_mcp() {
+        let my = TableRef::from_name(DatabaseEngine::Mysql, " shop.orders ").unwrap();
+        assert_eq!(
+            (my.schema.as_str(), my.table.as_str(), my.database),
+            ("shop", "orders", None)
+        );
+        let pg = TableRef::from_name(DatabaseEngine::Postgresql, "webstats.tracking.sessions").unwrap();
+        assert_eq!(pg.database.as_deref(), Some("webstats"));
+        assert_eq!((pg.schema.as_str(), pg.table.as_str()), ("tracking", "sessions"));
+        let short = TableRef::from_name(DatabaseEngine::Postgresql, "tracking.sessions").unwrap();
+        assert_eq!((short.database, short.schema.as_str()), (None, "tracking"));
+        assert!(TableRef::from_name(DatabaseEngine::Mysql, "orders").is_none());
+        assert!(TableRef::from_name(DatabaseEngine::Mysql, "shop.").is_none());
+        assert!(TableRef::from_name(DatabaseEngine::Postgresql, ".x.t").is_none());
+        assert_eq!(
+            parse_order("created_at DESC, `id`, name asc").unwrap(),
+            vec![SortKey::desc("created_at"), SortKey::asc("id"), SortKey::asc("name")]
+        );
+        assert_eq!(parse_order("  ").unwrap(), vec![]);
+        assert!(parse_order("id, ").is_err());
+        assert!(parse_order("RAND()").is_err());
+        assert!(parse_order("a; DROP TABLE x").is_err());
+        assert!(parse_order("a b DESC").is_err());
     }
 
     #[test]
