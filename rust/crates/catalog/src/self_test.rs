@@ -53,7 +53,10 @@ fn mcp_log(c: &mut Checks) {
 /// Files for AI assistants (ADR 0037): paths stay inside the source, summaries need the read version and pass the
 /// personal-data check.
 fn files(c: &mut Checks) {
-    use crate::files::{EntryKind, FileCatalog, FileEntry, check_summary, relative_path, sha256_hex};
+    use crate::files::{
+        Attachment, EntryKind, FileCatalog, FileContent, FileEntry, IMAGE_LIMIT, check_summary, content_kind,
+        read_limit_bytes, relative_path, resource_uri, sha256_hex,
+    };
     c.expect(
         relative_path("/srv/data", "../etc/passwd").is_err()
             && relative_path("/srv/data", "/srv/database/x").is_err()
@@ -88,6 +91,37 @@ fn files(c: &mut Checks) {
             && check_summary("password=hunter2").is_err()
             && check_summary("Monthly revenue per plan, CSV with 12 columns").is_ok(),
         "files: summaries with personal data or secrets are refused",
+    );
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    c.expect(
+        content_kind("a.png", png) == FileContent::Image("image/png")
+            && content_kind("photo", &[0xFF, 0xD8, 0xFF, 0xE0]) == FileContent::Image("image/jpeg")
+            && content_kind("notes.txt", "Grüße\n".as_bytes()) == FileContent::Text
+            && content_kind("x.pdf", b"%PDF-1.4\n1 0 obj") == FileContent::Binary("application/pdf")
+            && content_kind("t.XLSX", b"PK\x03\x04\x14\0")
+                == FileContent::Binary("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            && content_kind("a.zip", b"PK\x03\x04\x14\0") == FileContent::Binary("application/zip")
+            && content_kind("random.bin", &[0, 1, 2, 0xFF]) == FileContent::Binary("application/octet-stream")
+            && content_kind("fake.txt", png) == FileContent::Image("image/png"),
+        "files: content kind by magic bytes first, then extension",
+    );
+    let big = Attachment::of(FileContent::Image("image/png"), "s", "a.png", vec![0; IMAGE_LIMIT + 1]);
+    let small = Attachment::of(FileContent::Image("image/png"), "s", "a.png", vec![0; 4]);
+    c.expect(
+        small.as_ref().is_some_and(Attachment::is_image)
+            && big.as_ref().is_some_and(|a| !a.is_image() && a.mime() == "image/png")
+            && Attachment::of(FileContent::Text, "s", "a.txt", vec![b'a']).is_none()
+            && !format!("{small:?}").contains("[0"),
+        "files: images go as images up to the limit, bigger ones as a file; no content in Debug",
+    );
+    c.expect(
+        resource_uri("files:reports1/mount", "/Q1 2026/Ümsatz.xlsx")
+            == "molecp://files/files%3Areports1%2Fmount/Q1%202026/%C3%9Cmsatz.xlsx"
+            && read_limit_bytes(None, 10) == 10 * 1024 * 1024
+            && read_limit_bytes(Some(2), 10) == 2 * 1024 * 1024
+            && read_limit_bytes(Some(0), 10) == 1024 * 1024
+            && read_limit_bytes(None, 100_000) == 100 * 1024 * 1024,
+        "files: resource URIs are encoded; the module's size limit wins and is bounded",
     );
 }
 
@@ -199,7 +233,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 17);
+        assert_eq!(c.results.len(), 20);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

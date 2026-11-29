@@ -57,9 +57,10 @@ use crate::updater::CatalogUpdater;
 pub const DISABLED: &str = molecp_catalog::mcp::DISABLED;
 /// Request lines longer than this are dropped.
 pub const MAX_REQUEST_LINE: usize = 65_536;
-/// Answers may be long (query text up to 80 000 characters, JSON-escaped). A client limited to 64 KiB would
-/// take a longer answer for "app not running"; the client reads up to this.
-pub const MAX_RESPONSE_LINE: usize = 16 * 1024 * 1024;
+/// Answers may be long (query text up to 80 000 characters, JSON-escaped; `read_file` of a binary file carries it
+/// base64-encoded – up to `MAX_FILE_SIZE_MB` = 100 MB → ≈134 MB). A client limited to 64 KiB would take a longer
+/// answer for "app not running"; the client reads up to this.
+pub const MAX_RESPONSE_LINE: usize = 160 * 1024 * 1024;
 /// A denied server is not asked again for a minute (the client may retry in a loop).
 pub const DENIED_PAUSE: Duration = Duration::from_secs(60);
 
@@ -243,7 +244,13 @@ impl ControlHandler {
             }
         }
         match result {
-            Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+            Ok(answer) => {
+                let mut reply = json!({"ok": true, "text": answer.text, "isError": false});
+                if let Some(attachment) = &answer.attachment {
+                    reply["attachment"] = attachment.to_mcp();
+                }
+                reply
+            }
             Err(text) => json!({"ok": true, "text": text, "isError": true}),
         }
     }

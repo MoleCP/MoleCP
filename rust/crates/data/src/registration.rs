@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use molecp_core::text::base64;
 use serde_json::{Map, Value, json};
 
 /// The name the clients list the server under (the product name; user, 2026-11-27).
@@ -127,27 +128,6 @@ pub fn claude_desktop_running() -> bool {
 /// Status of our entry in a config file with `mcpServers` at the top level.
 pub fn status_in(path: &Path, binary: &str) -> Status {
     Entries::read(path).status(binary)
-}
-
-fn base64(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 /// Cursor's install link: `config` = base64 of `{"command": binary, "args": ["--mcp"]}`. `+` is percent-encoded

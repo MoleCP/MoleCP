@@ -93,6 +93,7 @@ connections:
         ai: auto
         summaries: session
         max-age: 48
+        max-file-size: 25
       - type: mount
         path: /srv/reports
         mount: reports
