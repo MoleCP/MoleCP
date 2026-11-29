@@ -28,8 +28,9 @@
 //! "call":"<id>" on connect / query / files / remoteCall attaches what the app executed to that log entry
 //! errors                          → {"ok":false,"error":"…"}
 //! ```
-//! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder), so the app checks
-//! every statement again and asks before every tunnel.
+//! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder; connections of
+//! another uid are closed without an answer – `peer::is_same_user`), so the app checks every statement again and asks
+//! before every tunnel.
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -850,6 +851,12 @@ impl Drop for ControlServer {
 }
 
 fn serve(stream: LocalStream, handler: &ControlHandler) {
+    // Only processes of this user (backlog 2026-11-29): the 0600 socket in the user's folder is the first line, the
+    // peer's uid the second – a root process or a changed folder mode must not reach the databases. No answer: the
+    // peer learns nothing.
+    if !peer::is_same_user(&stream) {
+        return;
+    }
     let requester = requester_name(&stream);
     let Ok(reader_stream) = stream.try_clone() else { return };
     let mut reader = BufReader::new(reader_stream);
