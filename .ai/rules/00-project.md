@@ -211,7 +211,9 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
-  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off.
+  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
+  `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
+  changes it.
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in the Connections tab) and
   `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.

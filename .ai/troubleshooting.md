@@ -237,6 +237,9 @@ setup, states and recent logs without secrets.
 - macOS: the app installs a LaunchAgent `~/Library/LaunchAgents/local.molecp.autostart.plist`; it takes effect at the
   next login. System Settings → General → Login Items must allow it ("Allow in the Background"). Check:
   `sfltool dumpbtm | grep -A6 molecp`. Linux: `~/.config/autostart/molecp.desktop`.
+- Builds before 2026-11-29 wrote the entry only when the setting was toggled – the default "on" never took effect.
+  Now the first start writes it once (`launchAtLoginApplied` in settings.json); a debug build never does. An entry
+  removed outside the app later stays removed – toggle the setting off and on to write it again.
 
 ### "Do I have to save the settings?"
 - No – settings apply immediately. The "Close" button and the window's close button both just close the window.
