@@ -15,6 +15,10 @@
 //! {"op":"refreshCatalog","server":"id"} → {"ok":true} – starts a catalog update in the background
 //! {"op":"refreshCatalog","server":"id","wait":true} → {"ok":true,"text":"…"} – collects it now (MCP refresh_catalog)
 //! {"op":"query","server":"id","sql":"…","database":"…","max_rows":1000} → {"ok":true,"text":"…","failed":false}
+//! {"op":"browse","server":"id","table":"schema.table","filter":"…","order":"a DESC, b","limit":100,"offset":0,
+//!  "database":"…"}                 → like query – the statement is built by `TableQuery` (Data tab, ADR 0027)
+//! {"op":"structure","server":"id","table":"schema.table"} → {"ok":true,"text":"Keys:…"} – keys and foreign keys,
+//!                                   read live (MCP describe_table); never prompts for a locked password
 //! {"op":"remoteTools"}            → {"ok":true,"tools":[{name,description,inputSchema,write}]} – reviewed remote MCP
 //!                                   tools (ADR 0034)
 //! {"op":"remoteCall","name":"…","arguments":{…}} → {"ok":true,"result":{…}} or {"ok":true,"text":"…","isError":true}
@@ -25,7 +29,7 @@
 //! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
-//! "call":"<id>" on connect / query / files / remoteCall attaches what the app executed to that log entry
+//! "call":"<id>" on connect / query / browse / structure / files / remoteCall attaches what the app executed to that log entry
 //! errors                          → {"ok":false,"error":"…"}
 //! ```
 //! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder; connections of
@@ -43,6 +47,8 @@ use molecp_core::models::{AiAccess, DatabaseEngine, DatabaseSource, ServerEntry}
 use molecp_core::text::trim_blank;
 use molecp_engine::servers::View;
 use molecp_platform::peer::{self, BindError, LocalStream, SocketIdentity};
+use molecp_sql::structure::TableStructure;
+use molecp_sql::table::{self, TableQuery, TableRef};
 use molecp_sql::{client, read_only, variables};
 use serde_json::{Map, Value, json};
 
@@ -347,6 +353,22 @@ impl ControlHandler {
                 };
                 self.query(&server, &source, request)
             }
+            Some(op @ ("browse" | "structure")) => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let Some((server, source)) = self.find(name) else {
+                    return error(format!(
+                        "Unknown server: {} – call list_servers for the available ids.",
+                        server_text()
+                    ));
+                };
+                if op == "browse" {
+                    self.browse(&server, &source, request)
+                } else {
+                    self.structure(&server, &source, request)
+                }
+            }
             Some("remoteTools") => {
                 if !self.app.settings().mcp_enabled {
                     return error(DISABLED);
@@ -635,6 +657,130 @@ impl ControlHandler {
         });
         let max_rows = client::clamp_max_rows(json_int(request.get("max_rows")));
         let output = connection.run(&statement, database, max_rows, Some(client::MAX_OUTPUT));
+        self.answer(source, &connection, &output)
+    }
+
+    /// The table, filter and order of a `browse` request as the Data tab's `TableQuery` – identifiers quoted by
+    /// `molecp_sql::quote`, the filter is user text and goes through the read-only check with the rest. PostgreSQL
+    /// `schema.table` uses `database` (request, else the login's default).
+    fn browse_query(request: &Value, engine: DatabaseEngine, database: Option<&str>) -> Result<TableQuery, String> {
+        let name = request.get("table").and_then(Value::as_str).unwrap_or_default();
+        let Some(mut reference) = TableRef::from_name(engine, name) else {
+            return Err(format!(
+                "Table “{name}” – name it as in the catalog: schema.table (PostgreSQL: database.schema.table)."
+            ));
+        };
+        if reference.database.is_none() && engine == DatabaseEngine::Postgresql {
+            reference.database = database.map(str::to_owned);
+        }
+        let mut query = TableQuery::new(reference);
+        request
+            .get("filter")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .clone_into(&mut query.filter);
+        query.order = table::parse_order(request.get("order").and_then(Value::as_str).unwrap_or_default())
+            .map_err(|r| format!("Rejected: {r}"))?;
+        query.limit = client::clamp_max_rows(Some(
+            json_int(request.get("limit")).unwrap_or(TableQuery::DEFAULT_LIMIT),
+        ));
+        query.offset = json_int(request.get("offset")).unwrap_or(0).max(0);
+        Ok(query)
+    }
+
+    /// `browse_table`: rows of one table through `TableQuery::checked` – the same order as `query`: check first
+    /// (before tunnel and login), then again with the connection's engine; the checked statement is what runs.
+    fn browse(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
+        let id = &source.id;
+        self.log_update(request, |e| e.set_target(id));
+        let rejected = |rejection: String| {
+            self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
+            error(rejection)
+        };
+        let requested_database = request
+            .get("database")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty());
+        let build = |engine, database| {
+            let query = Self::browse_query(request, engine, database)?;
+            let statement = query.checked(&query.select()).map_err(|r| format!("Rejected: {r}"))?;
+            Ok::<_, String>((query, statement))
+        };
+        if let Err(text) = build(source.engine, requested_database) {
+            return rejected(text);
+        }
+        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+            return error(format!(
+                "{id} is not connected – call connect_server first (the user has to approve it)."
+            ));
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, true) {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        let (query, statement) = match build(connection.engine, requested_database.or(connection.database.as_deref())) {
+            Ok(built) => built,
+            Err(text) => return rejected(text),
+        };
+        let database = query.table.connection_database().to_owned();
+        self.log_update(request, |e| {
+            e.set_request(&statement);
+            e.detail("database", &database);
+            e.detail("user", &connection.user);
+        });
+        let output = connection.run(&statement, Some(&database), query.limit, Some(client::MAX_OUTPUT));
+        self.answer(source, &connection, &output)
+    }
+
+    /// Keys and foreign keys of one table for `describe_table`, read live. Never unlocks a saved password (the
+    /// catalog answer is complete without the keys) and never connects – the MCP process asks only for connected
+    /// servers.
+    fn structure(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
+        let id = &source.id;
+        let name = request.get("table").and_then(Value::as_str).unwrap_or_default();
+        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+            return error(format!("{id} is not connected"));
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, false)
+        {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        let Some(mut reference) = TableRef::from_name(connection.engine, name) else {
+            return error(format!("“{name}” is not schema.table"));
+        };
+        if reference.database.is_none() && connection.engine == DatabaseEngine::Postgresql {
+            reference.database.clone_from(&connection.database);
+        }
+        let (Some(columns), Some(keys), Some(foreign)) = (
+            TableStructure::columns_query(&reference),
+            TableStructure::keys_query(&reference),
+            TableStructure::foreign_keys_query(&reference),
+        ) else {
+            return error("unsupported characters in the table name");
+        };
+        self.log_update(request, |e| {
+            e.detail("keys", id);
+            e.detail("user", &connection.user);
+        });
+        match crate::browser::read_structure(&connection, &reference, [columns, keys, foreign], false) {
+            Ok(structure) if structure.columns.is_empty() => error(format!(
+                "{name} was not found on {id} (call refresh_catalog if it moved)"
+            )),
+            Ok(structure) => json!({"ok": true, "text": structure.keys_text()}),
+            Err(e) => error(e.to_string()),
+        }
+    }
+
+    /// The reply to a statement that ran: on "unknown table" the catalog is collected again, on "access denied" the
+    /// login hint is added.
+    fn answer(
+        &self,
+        source: &DatabaseSource,
+        connection: &db::DatabaseConnection,
+        output: &molecp_catalog::catalog::RunOutput,
+    ) -> Value {
+        let id = &source.id;
         if output.failed && connection.is_unknown_object(&output.text) {
             // tables may have moved – collect the catalog of this server again
             self.updater

@@ -93,6 +93,53 @@ fn control_protocol_round_trip() {
         missing["error"],
         "pgsrv is not connected – call connect_server first (the user has to approve it)."
     );
+    // SET @var scripts: values put in, the check runs on the result – a write stays refused
+    let set_write = control::send(
+        &path,
+        &json!({"op": "query", "server": "dbsrv", "sql": "SET @id = 1;\nDELETE FROM t WHERE id = @id"}),
+    )
+    .unwrap();
+    assert!(
+        set_write["error"].as_str().unwrap().starts_with("Rejected:"),
+        "{set_write}"
+    );
+    let unset = control::send(
+        &path,
+        &json!({"op": "query", "server": "dbsrv", "sql": "SET @a = 1; SELECT @b"}),
+    )
+    .unwrap();
+    assert!(unset["error"].as_str().unwrap().contains("@b is not set"), "{unset}");
+    // browse_table: TableQuery + check before the tunnel state; names and order validated
+    let browse = |extra: Value| {
+        let mut request = json!({"op": "browse", "server": "pgsrv", "table": "shop.orders"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        control::send(&path, &request).unwrap()
+    };
+    let filter_write = browse(json!({"filter": "1=1; DELETE FROM shop.orders"}));
+    assert!(
+        filter_write["error"].as_str().unwrap().starts_with("Rejected:"),
+        "{filter_write}"
+    );
+    let expression = browse(json!({"order": "RAND()"}));
+    assert!(
+        expression["error"].as_str().unwrap().starts_with("Rejected: order:"),
+        "{expression}"
+    );
+    let bare = browse(json!({"table": "orders"}));
+    assert!(bare["error"].as_str().unwrap().contains("schema.table"), "{bare}");
+    assert_eq!(
+        browse(json!({"order": "id DESC", "limit": 5}))["error"],
+        "pgsrv is not connected – call connect_server first (the user has to approve it)."
+    );
+    let structure = control::send(
+        &path,
+        &json!({"op": "structure", "server": "pgsrv", "table": "shop.orders"}),
+    )
+    .unwrap();
+    assert_eq!(structure["error"], "pgsrv is not connected");
     let unknown = control::send(&path, &json!({"op": "query", "server": "nope", "sql": "SELECT 1"})).unwrap();
     assert_eq!(
         unknown["error"],
@@ -207,7 +254,7 @@ fn mcp_stdio_round_trip() {
             .unwrap()
             .contains("- Tests: Exclude test leads.")
     );
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
     let find = &replies[2];
     assert_eq!(find["id"], "f");
     assert_eq!(find["result"]["isError"], false);

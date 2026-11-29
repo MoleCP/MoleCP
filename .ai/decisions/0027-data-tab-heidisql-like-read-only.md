@@ -98,3 +98,23 @@ virtualized columns (`ResultGrid.vue`). PostgreSQL is untested end to end (no se
 - **Filter history (later the same day):** per "server|table" the last 10 filters that ran without error
   (`DataStore`, settings `ui.dataFilterHistory`), menu "WHERE" left of the filter. The one-line filter editor must never scroll vertically – its text could scroll
   out of sight and the filter looked empty.
+
+## Addendum 2026-11-29: MCP on the Data tab's building blocks
+- **`browse_table`** (MCP tool, control op `browse`): rows of one table with filter (WHERE text), order, limit
+  (default 100, 1–10 000) and offset, built by `TableQuery` exactly like a Data tab page – no SQL string of its own.
+  The table is named like the catalog (`TableRef::from_name`: MySQL `schema.table`, PostgreSQL
+  `database.schema.table` or `schema.table` + `database`); the order is parsed by `table::parse_order` into
+  `SortKey`s (columns with ASC/DESC only – no expressions, quoting by `quote::identifier`). `TableQuery::checked`
+  runs before the tunnel state is looked at and again with the connection's engine; the checked statement is the one
+  sent (and logged, ADR 0040). Binary columns are not rewritten to HEX (the MCP path has no catalog types at hand –
+  same as free queries).
+- **Keys in `describe_table`:** read **live** (control op `structure`, the Data tab's three structure queries via
+  `browser::read_structure`, `TableStructure::keys_text`) when the named server – or, without a name, the first
+  connected server whose catalog has the table – is connected; otherwise the catalog answer stands alone. Never
+  connects and never unlocks a saved password (the catalog answer is complete without keys). The catalog does **not**
+  store keys: collecting them for every table on every connect costs two more metadata queries per server and grows
+  every catalog file, while the assistant needs them only for the table it is about to join – and then the server is
+  connected anyway. Rejected: keys in the catalog (cost above; stale after schema changes like the columns).
+- **`SET @var` scripts in MCP `query`:** `variables::prepare_script` = the Query tab's `prepare` with the whole script
+  selected (SETs + exactly one statement); a script without SET is passed unchanged. The read-only check
+  (`read_only::check` – MCP also allows SHOW/DESCRIBE/EXPLAIN) runs on the result as the last step.

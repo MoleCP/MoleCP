@@ -35,7 +35,8 @@ pub const INSTRUCTIONS: &str = "Read-only access to the MySQL and PostgreSQL dat
     If the user does not name the server, call find_data with keywords from the question \
     (business terms, product codes, table or column words) – it searches the team's \
     glossary and the user's data catalog and says which server has the tables. Glossary entries take precedence over \
-    table-name guesses. Prefer a server that is already connected; use describe_table for the columns. If find_data \
+    table-name guesses. Prefer a server that is already connected; use describe_table for the columns (and keys when \
+    connected), browse_table to look at rows of one table, query for anything else. If find_data \
     finds nothing clear, ask the user instead of connecting servers to look around. Servers marked \"explicit only\" \
     in list_servers must only be used when the user names them. list_servers and find_data only cover the servers \
     the user selected for Connect in the app; other servers in MoleCP are used only when the user names them \
@@ -82,7 +83,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "describe_table",
-            "description": "Columns (name, type, description) of a table from the data catalog plus its glossary notes, and the servers that have it – no tunnel needed.",
+            "description": "Columns (name, type, description) of a table from the data catalog plus its glossary notes, and the servers that have it – no tunnel needed. When the server is connected, the keys (primary, unique, indexes) and foreign keys are read live and added.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -115,6 +116,24 @@ pub fn tools() -> Value {
                     "max_rows": {"type": "integer", "description": "Row limit for SELECTs without LIMIT (default 1000, max 10000)"},
                 },
                 "required": ["server", "sql"],
+            },
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "browse_table",
+            "description": "Reads rows of one table on a connected server without writing SQL: optional filter (a WHERE condition), sort order and row limit, inside a read-only transaction – like the table view of MoleCP's Data tab. Result as tab-separated text with a header line. Use query for joins or aggregates.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "Server id or alias from list_servers"},
+                    "table": {"type": "string", "description": "schema.table as in the catalog, e.g. shop.orders (PostgreSQL: database.schema.table or schema.table)"},
+                    "filter": {"type": "string", "description": "WHERE condition without the keyword (optional), e.g. status = 'paid' AND created_at >= '2026-01-01'"},
+                    "order": {"type": "string", "description": "Sort columns (optional), e.g. created_at DESC, id"},
+                    "limit": {"type": "integer", "description": "Rows (default 100, max 10000)"},
+                    "offset": {"type": "integer", "description": "Rows to skip (optional, for paging)"},
+                    "database": {"type": "string", "description": "PostgreSQL: database for a schema.table name (default from list_servers)"},
+                },
+                "required": ["server", "table"],
             },
             "annotations": {"readOnlyHint": true},
         },
@@ -270,6 +289,15 @@ pub enum ToolCall {
     Query { server: Value, prefix: String },
     /// Collect the server's catalog in the app now (`refresh_request` / `refresh_answer`).
     Refresh { server: Value },
+    /// Read rows of one table in the app (`browse_request`, answer like a query); `prefix` = the team rules.
+    Browse { server: Value, prefix: String },
+    /// `describe_table` from the catalog (`answer`), plus the keys read live on `server` (connected) –
+    /// `structure_request` / `with_structure`. Without an answer from the app the catalog answer stands alone.
+    Describe {
+        answer: Answer,
+        server: Value,
+        table: String,
+    },
 }
 
 /// Data a tool call works with (loaded by the engine for this call).
@@ -337,17 +365,35 @@ pub fn dispatch(name: &str, arguments: &Value, ctx: &CallContext<'_>) -> ToolCal
                 note = not_in_connect_note(found);
             }
             let scope = if server.is_none() { &selected } else { &servers };
+            let table = json_str(arguments, "table").unwrap_or_default();
             let answer = search::describe(
-                json_str(arguments, "table").unwrap_or_default(),
+                table,
                 server.as_deref(),
                 &ctx.glossary.entries,
                 &search::sources(scope, ctx.load_catalog),
                 ctx.date_text,
             );
-            ToolCall::Answer(Answer {
+            let answer = Answer {
                 text: note + &answer.text,
                 is_error: answer.is_error,
-            })
+            };
+            match live_server(table, server.as_deref(), scope, ctx.load_catalog) {
+                Some(live) if !answer.is_error => ToolCall::Describe {
+                    answer,
+                    server: live.clone(),
+                    table: trim_blank(table).to_owned(),
+                },
+                _ => ToolCall::Answer(answer),
+            }
+        }
+        "browse_table" => {
+            let Some(server) = find_server(arguments.get("server"), &servers) else {
+                return ToolCall::Answer(Answer::error(unknown_server(arguments.get("server"))));
+            };
+            ToolCall::Browse {
+                server: server.clone(),
+                prefix: rules(),
+            }
         }
         "connect_server" => {
             let Some(server) = find_server(arguments.get("server"), &servers) else {
@@ -386,6 +432,75 @@ pub fn dispatch(name: &str, arguments: &Value, ctx: &CallContext<'_>) -> ToolCal
         }
         _ => ToolCall::Answer(Answer::error(format!("Unknown tool: {name}"))),
     }
+}
+
+/// The connected server whose keys `describe_table` reads live: the named one (`server` = its id), otherwise the
+/// first connected server in `scope` whose catalog has the table (`schema.table`, case-insensitive). Keys are not in
+/// the catalog (ADR 0027 addendum 2026-11-29) – a disconnected server is never connected for them.
+pub fn live_server<'a>(
+    table: &str,
+    server: Option<&str>,
+    scope: &'a [Value],
+    load_catalog: &dyn Fn(&str) -> Option<ServerSchema>,
+) -> Option<&'a Value> {
+    let wanted = trim_blank(table).to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    let connected = |s: &&Value| json_str(s, "status") == Some("connected");
+    if let Some(id) = server {
+        return scope.iter().filter(connected).find(|s| json_str(s, "id") == Some(id));
+    }
+    scope.iter().filter(connected).find(|s| {
+        json_str(s, "id")
+            .and_then(load_catalog)
+            .is_some_and(|c| c.tables.iter().any(|t| t.qualified_name().to_lowercase() == wanted))
+    })
+}
+
+/// Request for the control socket: keys and foreign keys of a table, read live (`describe_table`).
+pub fn structure_request(server: &Value, table: &str) -> Value {
+    json!({"op": "structure", "server": json_str(server, "id").unwrap_or_default(), "table": table})
+}
+
+/// The catalog answer of `describe_table` with the live keys of the app's reply appended (`reply` `None` = the app
+/// did not answer – the catalog answer stands alone; an error is noted in one line).
+pub fn with_structure(answer: Answer, server: &Value, reply: Option<&Value>) -> Answer {
+    let id = json_str(server, "id").unwrap_or_default();
+    let extra = match reply {
+        None => return answer,
+        Some(reply) => match (json_str(reply, "text"), json_str(reply, "error")) {
+            (Some(text), _) => format!("\n\nLive from {id}:\n{text}"),
+            (None, Some(error)) => format!("\n\n(Keys of {id} not read: {error})"),
+            (None, None) => return answer,
+        },
+    };
+    Answer {
+        text: answer.text + &extra,
+        is_error: answer.is_error,
+    }
+}
+
+/// Request for the app to read rows of one table (`browse_table`, `ControlHandler.browse`).
+pub fn browse_request(server: &Value, arguments: &Value) -> Result<Value, Answer> {
+    let id = json_str(server, "id").unwrap_or_default();
+    let Some(table) = json_str(arguments, "table").filter(|t| !trim_blank(t).is_empty()) else {
+        return Err(Answer::error(
+            "Parameter table is missing (schema.table as in the catalog).",
+        ));
+    };
+    let mut request = json!({"op": "browse", "server": id, "table": table});
+    for key in ["filter", "order", "database"] {
+        if let Some(value) = json_str(arguments, key) {
+            request[key] = json!(value);
+        }
+    }
+    for key in ["limit", "offset"] {
+        if let Some(value) = json_int(arguments, key) {
+            request[key] = json!(value);
+        }
+    }
+    Ok(request)
 }
 
 /// Request for the control socket: collect the catalog of a database now and wait for it.
@@ -595,6 +710,74 @@ mod tests {
         assert_eq!(query_answer(&json!({"text": "x", "failed": true})), Answer::error("x"));
         assert_eq!(negotiate_protocol("2024-11-05"), "2024-11-05");
         assert_eq!(negotiate_protocol("1999"), "2025-06-18");
+    }
+
+    #[test]
+    fn browse_and_live_keys() {
+        let info = info();
+        let glossary = GlossaryLoad::default();
+        let ctx = CallContext {
+            info: &info,
+            glossary: &glossary,
+            load_catalog: &|_| None,
+            date_text: &|_| String::new(),
+        };
+        let ToolCall::Browse { server, .. } = dispatch("browse_table", &json!({"server": "a"}), &ctx) else {
+            panic!()
+        };
+        assert!(browse_request(&server, &json!({})).is_err());
+        assert_eq!(
+            browse_request(
+                &server,
+                &json!({"table": "shop.orders", "order": "id DESC", "limit": 5, "filter": 3})
+            )
+            .unwrap(),
+            json!({"op": "browse", "server": "a", "table": "shop.orders", "order": "id DESC", "limit": 5})
+        );
+        let servers = info["servers"].as_array().unwrap().clone();
+        let catalog = |id: &str| {
+            (id == "a/mysql2").then(|| ServerSchema {
+                server: id.into(),
+                updated: Timestamp(0),
+                access: true,
+                error: None,
+                tables: vec![crate::catalog::CatalogTable {
+                    schema: "shop".into(),
+                    name: "orders".into(),
+                    comment: None,
+                    rows: None,
+                    view: None,
+                    columns: vec![],
+                }],
+                engine: None,
+            })
+        };
+        assert_eq!(
+            live_server("SHOP.Orders", None, &servers, &catalog).unwrap()["id"],
+            "a/mysql2"
+        );
+        assert!(live_server("shop.other", None, &servers, &catalog).is_none());
+        assert_eq!(live_server("x.y", Some("a"), &servers, &catalog).unwrap()["id"], "a");
+        assert!(
+            live_server("x.y", Some("b"), &servers, &catalog).is_none(),
+            "b is not connected"
+        );
+        let catalog_answer = Answer::ok("columns");
+        assert_eq!(
+            with_structure(
+                catalog_answer.clone(),
+                &server,
+                Some(&json!({"ok": true, "text": "Keys:\nnone"}))
+            )
+            .text,
+            "columns\n\nLive from a:\nKeys:\nnone"
+        );
+        assert_eq!(with_structure(catalog_answer.clone(), &server, None), catalog_answer);
+        assert!(
+            with_structure(catalog_answer, &server, Some(&json!({"ok": false, "error": "locked"})))
+                .text
+                .ends_with("(Keys of a not read: locked)")
+        );
     }
 
     #[test]
