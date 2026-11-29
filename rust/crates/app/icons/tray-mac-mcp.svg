@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 36" width="42" height="36">
+  <!-- macOS menu bar template (42×36 px = 21×18 pt @2x, the size of tray/idle.png): the app's MCP sparkle (ui
+       Icon.vue "sparkles") bottom left, where the network symbol has room. render.sh cuts the "cut" shape out of
+       tray/{idle,active}.png (a gap around the sparkle), then lays "mark" over it → tray/{idle,active}-mcp.png. -->
+  <g class="cut" display="none">
+    <path transform="translate(-0.7 21.2) scale(1.2)" d="M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2z"
+      fill="#000000" stroke="#000000" stroke-width="2.5" stroke-linejoin="round" />
+  </g>
+  <g class="mark" display="none">
+    <path transform="translate(-0.7 21.2) scale(1.2)" d="M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2z"
+      fill="#000000" />
+  </g>
+</svg>

@@ -10,6 +10,9 @@ entries are sorted by build date, newest first.
 - **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
   "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
   call. On Linux the tray's right-click menu has an "Activity" item too.
+- **The tray shows when an assistant reads**: while "Record activity" is on, the menu bar icon gets the MCP sparkle in
+  its bottom left corner as long as an assistant's call runs (and two seconds after it). On Linux it is a violet badge
+  bottom left; the connection state stays bottom right.
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).

@@ -49,7 +49,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     use tauri::Manager as _;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let icon = tauri::image::Image::from_bytes(status::icon_bytes(status::Icon::Idle))?;
+    let icon = tauri::image::Image::from_bytes(status::icon_bytes(status::Icon::Idle, false))?;
     let tray = TrayIconBuilder::with_id("main")
         .icon(icon)
         .icon_as_template(true)
@@ -105,17 +105,24 @@ mod status {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Label {
         pub icon: Icon,
+        /// An MCP call runs or just ended (MCP and "Record activity" on): the sparkle bottom left (macOS) / the MCP
+        /// badge bottom left (Linux) – the connection state keeps the rest of the icon.
+        pub mcp: bool,
         /// Text next to the icon ("1/3", "1/3 ⚠︎"); empty = none.
         pub title: String,
     }
 
-    /// Template images rendered from SF Symbols (point.3.(filled.)connected.trianglepath.dotted, hand.tap.fill).
+    /// Template images rendered from SF Symbols (point.3.(filled.)connected.trianglepath.dotted, hand.tap.fill);
+    /// the `-mcp` variants add the app's MCP sparkle bottom left (`icons/render.sh`, same width – the menu bar items
+    /// next to it never move). The hand wins: a waiting touch is the urgent one.
     /// SF Symbols may only be used on Apple platforms – the Linux tray (ksni) never uses them.
-    pub fn icon_bytes(icon: Icon) -> &'static [u8] {
-        match icon {
-            Icon::Idle => include_bytes!("../icons/tray/idle.png"),
-            Icon::Active => include_bytes!("../icons/tray/active.png"),
-            Icon::Touch => include_bytes!("../icons/tray/touch.png"),
+    pub fn icon_bytes(icon: Icon, mcp: bool) -> &'static [u8] {
+        match (icon, mcp) {
+            (Icon::Idle, false) => include_bytes!("../icons/tray/idle.png"),
+            (Icon::Idle, true) => include_bytes!("../icons/tray/idle-mcp.png"),
+            (Icon::Active, false) => include_bytes!("../icons/tray/active.png"),
+            (Icon::Active, true) => include_bytes!("../icons/tray/active-mcp.png"),
+            (Icon::Touch, _) => include_bytes!("../icons/tray/touch.png"),
         }
     }
 
@@ -163,12 +170,13 @@ mod status {
         }
         Label {
             icon,
+            mcp: o.mcp_busy,
             title: parts.join(" "),
         }
     }
 
-    /// Updates the status item on engine state changes (debounced, log/progress events skipped) – only when the
-    /// label changed, so a busy log does not redraw the menu bar.
+    /// Updates the status item on engine state changes and when the MCP badge turns on/off (`mcp-busy`; debounced,
+    /// log/progress events skipped) – only when the label changed, so a busy log does not redraw the menu bar.
     #[cfg(not(target_os = "linux"))]
     pub fn watch(app: &tauri::AppHandle, tray: &tauri::tray::TrayIcon) {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -192,8 +200,8 @@ mod status {
                 if last.as_ref() == Some(&label) {
                     return;
                 }
-                if last.as_ref().is_none_or(|l| l.icon != label.icon)
-                    && let Ok(image) = tauri::image::Image::from_bytes(icon_bytes(label.icon))
+                if last.as_ref().is_none_or(|l| (l.icon, l.mcp) != (label.icon, label.mcp))
+                    && let Ok(image) = tauri::image::Image::from_bytes(icon_bytes(label.icon, label.mcp))
                 {
                     let _ = tray.set_icon(Some(image));
                     let _ = tray.set_icon_as_template(true);
@@ -207,11 +215,8 @@ mod status {
             let update = update.clone();
             tauri::async_runtime::spawn_blocking(move || update());
         }
-        app.listen("engine", move |event| {
-            let kind = serde_json::from_str::<serde_json::Value>(event.payload())
-                .ok()
-                .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
-            if matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) || pending.swap(true, Ordering::SeqCst) {
+        let trigger = Arc::new(move || {
+            if pending.swap(true, Ordering::SeqCst) {
                 return;
             }
             let update = update.clone();
@@ -220,6 +225,18 @@ mod status {
                 update();
             });
         });
+        {
+            let trigger = trigger.clone();
+            app.listen("engine", move |event| {
+                let kind = serde_json::from_str::<serde_json::Value>(event.payload())
+                    .ok()
+                    .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
+                if !matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) {
+                    trigger();
+                }
+            });
+        }
+        app.listen("mcp-busy", move |_| trigger());
     }
 }
 
@@ -333,6 +350,8 @@ mod model {
         pub activity: bool,
         /// Same rule as the macOS menu bar icon (`status::build`).
         pub icon: super::status::Icon,
+        /// MCP badge bottom left (`status::Label::mcp`).
+        pub mcp: bool,
     }
 
     fn member(s: &ServerView) -> MemberStatus {
@@ -457,6 +476,7 @@ mod model {
             version: version.to_owned(),
             activity: o.activity_enabled,
             icon: super::status::build(o).icon,
+            mcp: o.mcp_busy,
         }
     }
 }
@@ -486,24 +506,40 @@ mod linux {
 
     /// The app icon with a state badge (`icons/tray-linux.svg` laid over `app-icon.svg` by `icons/render.sh`): the
     /// theme icon `network-server` said nothing about the app (Linux test 2026-11-24), an own drawn mole head read as a
-    /// ghost at 22 px (2026-11-28). Several sizes – the host picks the closest.
-    fn pixmaps(icon: super::status::Icon) -> Vec<ksni::Icon> {
+    /// ghost at 22 px (2026-11-28). Several sizes – the host picks the closest. `mcp`: the MCP badge bottom left
+    /// (user 2026-11-29) – the connection badge keeps the bottom right, so both show at once (also with a touch).
+    fn pixmaps(icon: super::status::Icon, mcp: bool) -> Vec<ksni::Icon> {
         use super::status::Icon;
-        let files: [&[u8]; 3] = match icon {
-            Icon::Idle => [
+        let files: [&[u8]; 3] = match (icon, mcp) {
+            (Icon::Idle, false) => [
                 include_bytes!("../icons/tray-linux/idle-22.png"),
                 include_bytes!("../icons/tray-linux/idle-32.png"),
                 include_bytes!("../icons/tray-linux/idle-64.png"),
             ],
-            Icon::Active => [
+            (Icon::Idle, true) => [
+                include_bytes!("../icons/tray-linux/idle-mcp-22.png"),
+                include_bytes!("../icons/tray-linux/idle-mcp-32.png"),
+                include_bytes!("../icons/tray-linux/idle-mcp-64.png"),
+            ],
+            (Icon::Active, false) => [
                 include_bytes!("../icons/tray-linux/active-22.png"),
                 include_bytes!("../icons/tray-linux/active-32.png"),
                 include_bytes!("../icons/tray-linux/active-64.png"),
             ],
-            Icon::Touch => [
+            (Icon::Active, true) => [
+                include_bytes!("../icons/tray-linux/active-mcp-22.png"),
+                include_bytes!("../icons/tray-linux/active-mcp-32.png"),
+                include_bytes!("../icons/tray-linux/active-mcp-64.png"),
+            ],
+            (Icon::Touch, false) => [
                 include_bytes!("../icons/tray-linux/touch-22.png"),
                 include_bytes!("../icons/tray-linux/touch-32.png"),
                 include_bytes!("../icons/tray-linux/touch-64.png"),
+            ],
+            (Icon::Touch, true) => [
+                include_bytes!("../icons/tray-linux/touch-mcp-22.png"),
+                include_bytes!("../icons/tray-linux/touch-mcp-32.png"),
+                include_bytes!("../icons/tray-linux/touch-mcp-64.png"),
             ],
         };
         files
@@ -688,10 +724,10 @@ mod linux {
         }
         // Pixmaps instead of a theme icon name (hosts prefer a name when one is set).
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            pixmaps(self.model.icon)
+            pixmaps(self.model.icon, self.model.mcp)
         }
         fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
-            pixmaps(super::status::Icon::Touch)
+            pixmaps(super::status::Icon::Touch, self.model.mcp)
         }
         fn status(&self) -> ksni::Status {
             if self.model.touch.is_some() {
@@ -878,16 +914,12 @@ mod linux {
             );
             let last_touch = Arc::new(Mutex::new(None::<String>));
             refresh(&app, &handle, notifier.clone(), last_touch.clone()).await;
-            // Rebuild on state changes, at most every 300 ms (log/progress events don't change the menu).
+            // Rebuild on state changes and when the MCP badge turns on/off (`mcp-busy`), at most every 300 ms
+            // (log/progress events don't change the menu).
             let pending = Arc::new(AtomicBool::new(false));
             let (app2, handle2) = (app.clone(), handle.clone());
-            app.listen("engine", move |event| {
-                let kind = serde_json::from_str::<serde_json::Value>(event.payload())
-                    .ok()
-                    .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
-                if matches!(kind.as_deref(), Some("log" | "progress" | "dialog"))
-                    || pending.swap(true, Ordering::SeqCst)
-                {
+            let trigger = Arc::new(move || {
+                if pending.swap(true, Ordering::SeqCst) {
                     return;
                 }
                 let (app, handle, notifier, last_touch, pending) = (
@@ -903,6 +935,18 @@ mod linux {
                     refresh(&app, &handle, notifier, last_touch).await;
                 });
             });
+            {
+                let trigger = trigger.clone();
+                app.listen("engine", move |event| {
+                    let kind = serde_json::from_str::<serde_json::Value>(event.payload())
+                        .ok()
+                        .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
+                    if !matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) {
+                        trigger();
+                    }
+                });
+            }
+            app.listen("mcp-busy", move |_| trigger());
         });
     }
 
@@ -957,6 +1001,7 @@ mod tests {
             touch: None,
             terminal_app_name: "Terminal".into(),
             conflicts: Vec::new(),
+            mcp_busy: false,
         };
         let o = overview::build(&catalog, &settings, &inputs);
         let label = super::status::build(&o);
@@ -975,13 +1020,39 @@ mod tests {
         };
         let label = super::status::build(&overview::build(&catalog, &settings, &touching));
         assert_eq!(label.icon, super::status::Icon::Touch);
+        // the MCP badge only while MCP and "Record activity" are on
+        let calling = Inputs {
+            mcp_busy: true,
+            ..touching
+        };
+        assert!(!super::status::build(&overview::build(&catalog, &settings, &calling)).mcp);
+        let recording = Settings {
+            mcp_enabled: true,
+            mcp_log_enabled: true,
+            ..settings
+        };
+        let o = overview::build(&catalog, &recording, &calling);
+        assert!(super::status::build(&o).mcp && super::model::build(&o, "Beta").mcp);
+    }
+
+    #[test]
+    fn mac_tray_templates() {
+        // same size per pair: the MCP variant must not move the menu bar items next to it
+        for state in ["idle", "active"] {
+            let dir = format!("{}/icons/tray", env!("CARGO_MANIFEST_DIR"));
+            let plain = tauri::image::Image::from_bytes(&std::fs::read(format!("{dir}/{state}.png")).unwrap()).unwrap();
+            let mcp =
+                tauri::image::Image::from_bytes(&std::fs::read(format!("{dir}/{state}-mcp.png")).unwrap()).unwrap();
+            assert_eq!((plain.width(), plain.height()), (mcp.width(), mcp.height()), "{state}");
+            assert_ne!(plain.rgba(), mcp.rgba(), "{state}");
+        }
     }
 
     #[test]
     fn linux_tray_pixmaps() {
         assert_eq!(super::argb32(&[1, 2, 3, 4, 5, 6, 7, 8]), vec![4, 1, 2, 3, 8, 5, 6, 7]);
         // every rendered file decodes, has its size and visible pixels
-        for state in ["idle", "active", "touch"] {
+        for state in ["idle", "active", "touch", "idle-mcp", "active-mcp", "touch-mcp"] {
             for size in [22u32, 32, 64] {
                 let path = format!("{}/icons/tray-linux/{state}-{size}.png", env!("CARGO_MANIFEST_DIR"));
                 let bytes = std::fs::read(&path).unwrap();
