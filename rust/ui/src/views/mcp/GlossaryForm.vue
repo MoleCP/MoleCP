@@ -161,7 +161,7 @@ function columnMenu(event: MouseEvent) {
               <span class="d-muted d-caption d-ellipsis">{{ store.indexed(name)?.servers.join(", ") }}</span>
             </button>
           </div>
-          <button v-if="typed.split('.').length === 2 && !typed.includes(' ') && !store.indexed(typed)" class="d-link" style="align-self: flex-start" @click="pick(typed)">
+          <button v-if="[2, 3].includes(typed.split('.').filter(Boolean).length) && !typed.includes(' ') && !store.indexed(typed)" class="d-link" style="align-self: flex-start" @click="pick(typed)">
             Add “{{ typed }}” (not in your data catalog)
           </button>
         </div>
