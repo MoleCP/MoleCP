@@ -231,6 +231,8 @@ pub struct AppCore {
     pub app: AppHandle,
     pub engine: Arc<Engine>,
     pub auth: Arc<Auth>,
+    /// The secrets file and its master key (ADR 0042) – the vault's store, also used by Settings → Keychain.
+    pub sealed: Arc<molecp_auth::SealedStore>,
     pub dialogs: Arc<Dialogs>,
     pub access: Arc<EngineAccess>,
     pub data: Arc<DataContext>,
@@ -266,7 +268,7 @@ impl AppCore {
         let catalog = Catalog::load(&crate::commands::servers::editor::store_path());
 
         let dialogs = Arc::new(Dialogs::new(app.clone()));
-        let (auth, askpass) = crate::auth_setup::start(app, &dialogs, &settings);
+        let (auth, sealed, askpass) = crate::auth_setup::start(app, &dialogs, &settings);
         auth.update_servers(&catalog.servers);
 
         let engine = Engine::new(
@@ -353,6 +355,7 @@ impl AppCore {
             app: app.clone(),
             engine,
             auth,
+            sealed,
             dialogs,
             access,
             data,

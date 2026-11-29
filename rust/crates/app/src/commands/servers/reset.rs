@@ -70,7 +70,7 @@ fn context() -> Context {
         paths: Paths::system(),
         cli_binary: super::mcp_binary(),
         own_pid: std::process::id(),
-        secrets_exist: molecp_platform::secrets::system_store(molecp_auth::app_store_id()).exists(),
+        secrets_exist: molecp_auth::secret_items_exist(),
         claude_desktop_running: molecp_data::registration::claude_desktop_running(),
     }
 }
@@ -145,7 +145,10 @@ fn run(core: &AppCore, level: Level) -> Vec<ResetOutcomeView> {
     let plan = reset_files::plan(level, &ctx);
     let delete_secrets = || {
         core.auth.delete_all();
-        Ok(())
+        // the secrets file's master key too (ADR 0042) – every item of the service
+        molecp_platform::secrets::system_store(molecp_auth::app_store_id())
+            .delete_all()
+            .map_err(|e| e.to_string())
     };
     let clear_catalogs = || super::file_sources::clear_rebuilt_catalogs(core);
     let clear_mcp_log = || core.mcp_log.delete_all();

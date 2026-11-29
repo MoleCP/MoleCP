@@ -121,6 +121,9 @@ impl SecretStore for FocusKeepingStore {
     fn delete_all(&self) -> Result<(), StoreError> {
         keep(&self.app, || self.inner.delete_all())
     }
+    fn delete_item(&self) -> Result<(), StoreError> {
+        keep(&self.app, || self.inner.delete_item())
+    }
     fn exists(&self) -> bool {
         self.inner.exists() // attributes only, never a prompt
     }

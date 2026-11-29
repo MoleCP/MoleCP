@@ -20,7 +20,7 @@ const ALL: ResetPreview = {
     { title: "MCP entry in Claude Desktop", detail: "~/Library/Application Support/Claude/claude_desktop_config.json", bytes: 0 },
     { title: "Open at login", detail: "~/Library/LaunchAgents/local.molecp.autostart.plist", bytes: 0 },
     { title: "SSH export", detail: "~/.ssh/conf.d/generated-servers.conf, the Include in ~/.ssh/config (if nothing else is left in conf.d)", bytes: 6_200 },
-    { title: "Saved passwords, passphrases and PINs", detail: "Keychain item “MoleCP”", bytes: 0 },
+    { title: "Saved passwords, passphrases and PINs", detail: "Keychain items “MoleCP” (master key of secrets.bin, former item)", bytes: 0 },
     { title: "Connections, glossary and data catalog", detail: "~/Library/Application Support/MoleCP", bytes: 512_000 },
     { title: "Web view data", detail: "~/Library/WebKit/local.molecp, ~/Library/Caches/local.molecp", bytes: 88_000 },
     { title: "Logs", detail: "~/Library/Logs/MoleCP", bytes: 1_840_000 },

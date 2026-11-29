@@ -141,7 +141,7 @@ fn reset(level: &str, args: &[String]) -> Result<ExitCode, String> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
         own_pid: std::process::id(),
-        secrets_exist: store.exists(),
+        secrets_exist: molecp_auth::secret_items_exist(),
         claude_desktop_running: molecp_data::registration::claude_desktop_running(),
     };
     let plan = reset_files::plan(level, &ctx);

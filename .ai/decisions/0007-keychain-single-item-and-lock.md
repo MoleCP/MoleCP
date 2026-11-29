@@ -1,5 +1,6 @@
 # 0007 One Keychain item, read once, plus timeout lock
-**Status:** accepted
+**Status:** accepted – extended by 0042: the item's JSON now lives sealed in `secrets.bin`, the OS store keeps only
+its master key (read once, never write while unread and the lock stay as decided here).
 **Context:** The app is ad-hoc signed; every Keychain access (and every new build) can trigger a macOS password
 prompt. Users got 3–4 prompts per session. The user wants secrets to expire after N minutes.
 **Decision:** All secrets in one generic password item (JSON), read once per app run, written only on change.

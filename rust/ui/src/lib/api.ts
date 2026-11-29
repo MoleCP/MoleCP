@@ -122,6 +122,11 @@
 //   secrets_show_entries                             → SecretsStatus  (may trigger the keychain prompt)
 //   secret_remove         { account }                → SecretsStatus
 //   secrets_remove_all                               → SecretsStatus
+//   secrets_master_key                               → { key }  (ADR 0042: after Touch ID / confirmation – the only
+//                                                                secret the UI ever receives; never stored or logged)
+//   secrets_recover       { key }                    → SecretsStatus  (key must open the existing secrets file)
+//   secrets_discard                                  → SecretsStatus  (only while the file cannot be read)
+//   secrets_key_source    { source }                 → SecretsStatus  (password manager must print the current key)
 //
 // File browser (window #/browser/<id>[/sftp]) – every command takes { server, sftp }
 //   browser_state                                    → BrowserState
@@ -624,6 +629,8 @@ export interface Settings {
   askpassAutoFill: boolean;
   secretLockEnabled: boolean;
   secretLockMinutes: number;
+  /** Where the master key of the secrets file lives (ADR 0042) – changed only with `secretsKeySource`. */
+  secretKeySource: SecretKeySource;
   appearance: Appearance;
   menuBarEnabled: boolean;
   showWindowAtLaunch: boolean;
@@ -721,8 +728,28 @@ export interface SecretEntry {
   /** "used by stats1, webstats-db2". */
   usage: string | null;
 }
+export type SecretKeyKind = "secretStore" | "onePassword" | "protonPass" | "bitwarden" | "custom" | "unknown";
+export interface SecretKeySource {
+  kind: SecretKeyKind;
+  /** op://… / pass://… / rbw item name */
+  reference: string;
+  /** Program + arguments of "custom". */
+  command: string[];
+}
+export type VaultState =
+  | "unknown" | "empty" | "open" | "former" | "missingKey" | "wrongKey" | "damaged" | "commandFailed" | "denied" | "unavailable";
+/** The encrypted secrets file (ADR 0042) – never the key. */
+export interface VaultInfo {
+  state: VaultState;
+  /** The file cannot be read until the key is entered or the values are discarded. */
+  needsRecovery: boolean;
+  problem: string | null;
+  source: SecretKeySource;
+  file: string;
+}
 export interface SecretsStatus {
   autoFill: boolean;
+  vault: VaultInfo;
   hasSaved: boolean;
   /** null until the item was read in this app run (Show Entries). */
   entries: SecretEntry[] | null;
@@ -951,6 +978,10 @@ export const api = {
   secretsShowEntries: () => call<SecretsStatus>("secrets_show_entries"),
   secretRemove: (account: string) => call<SecretsStatus>("secret_remove", { account }),
   secretsRemoveAll: () => call<SecretsStatus>("secrets_remove_all"),
+  secretsMasterKey: () => call<{ key: string }>("secrets_master_key"),
+  secretsRecover: (key: string) => call<SecretsStatus>("secrets_recover", { key }),
+  secretsDiscard: () => call<SecretsStatus>("secrets_discard"),
+  secretsKeySource: (source: SecretKeySource) => call<SecretsStatus>("secrets_key_source", { source }),
 
   // file browser
   browserState: (r: BrowserRef) => call<BrowserState>("browser_state", b(r)),

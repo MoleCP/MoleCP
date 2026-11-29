@@ -38,7 +38,8 @@ general rules in `15-coding.md` apply as well.
   Code must work with both – never assume a master exists.
 
 ## Platform specifics
-- **Secrets**: macOS Keychain (`security-framework`), service "MoleCP" / account "secrets". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
+- **Secrets** (ADR 0042): the values live sealed in `secrets.bin` on every OS; the OS store keeps only the master
+  key (account "master-key") unless a password manager command holds it. macOS Keychain (`security-framework`), service "MoleCP". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
   pure-Rust crypto), one item with attributes `application=molecp`, `account=secrets`. Locked
   collection → Secret Service unlock prompt (like the macOS keychain prompt): one read per app run, never write while
   unread (rules from `30-ssh-security-keys.md` → Keychain & lock apply unchanged). No Secret Service running → secrets

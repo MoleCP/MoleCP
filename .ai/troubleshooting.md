@@ -5,6 +5,22 @@ to the server) – it contains the full `ssh -v` / sshfs output. Logs on disk: m
 `session-*.log`, `mount-*.log`, `browse-*.log`). "Copy Diagnostics" (Settings → General → Support) collects versions,
 setup, states and recent logs without secrets.
 
+## Saved passwords (secrets file, ADR 0042)
+
+### Settings → Keychain: "The master key of the secrets file is missing" / "does not belong to the secrets file"
+- **Cause:** `secrets.bin` exists, but the Keychain / Secret Service has no `master-key` item (new login keychain,
+  item deleted, other computer) or a different key. The app never overwrites the file then – every login asks again.
+- **Fix:** "Unlock with Key" with the `MCPK1-…` key from the password manager (or where it was noted). Without the key:
+  "Discard Saved Values" and let the dialogs save them again.
+
+### Settings → Keychain: "op … failed" / "pass-cli … failed" / "did not print a MoleCP master key"
+- **Cause:** the password manager source cannot deliver the key – CLI not installed or not found (GUI apps get a
+  minimal PATH: the app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …), not signed in /
+  locked, wrong reference, or the field holds something else.
+- **Fix:** run the same command in a terminal (`op read --no-newline op://…`, `pass-cli item view pass://…`,
+  `rbw get <item>`); it must print the `MCPK1-…` key. The official Bitwarden CLI `bw` needs a `BW_SESSION` per shell –
+  use `rbw`. Or switch back to the Keychain in Settings → Keychain.
+
 ## Connecting / tunnels
 
 ### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)

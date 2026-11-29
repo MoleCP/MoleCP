@@ -335,7 +335,7 @@ impl Auth {
         outcome
     }
 
-    fn authenticate(&self, reason: &str) -> bool {
+    pub(crate) fn authenticate(&self, reason: &str) -> bool {
         match self.unlock_method {
             UnlockMethod::System => match self.owner_authentication(reason) {
                 Unlock::Authenticated => true,
