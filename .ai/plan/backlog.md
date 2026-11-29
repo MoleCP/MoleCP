@@ -44,7 +44,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   check).
 - Data tab export of a locally sorted query result: `ExportRequest` has no sort → "shown/selected" rows export
   unsorted / wrong indexes. Add the sort to the contract (or send row indexes in engine order).
-- "Open at login" is applied only when toggled (not at first start) – apply the default (on) at first start.
 - MCP control server cannot be started at runtime (enabling MCP needs an app restart) – add start/stop to `AppCore`.
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
   remember open Data windows across restarts.

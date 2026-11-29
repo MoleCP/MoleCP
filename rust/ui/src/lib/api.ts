@@ -632,6 +632,8 @@ export interface Settings {
   menuBarEnabled: boolean;
   showWindowAtLaunch: boolean;
   launchAtLogin: boolean;
+  /** The login item was written once (first start or toggle) – owned by the backend. */
+  launchAtLoginApplied: boolean;
   mcpEnabled: boolean;
   /** AI file access (ADR 0037): metadata age, read limit (MB, 1–100) and summaries – a module may override them;
    *  fileSummaries null = ask once */

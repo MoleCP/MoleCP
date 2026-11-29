@@ -11,6 +11,8 @@ entries are sorted by build date, newest first.
   `no-port-forwarding`, `AllowTcpForwarding no` on the server) looked connected while every connection through it
   failed. The app now ends it at the first refused connection and says why – no reconnect attempts. A jump host
   without forwarding gets the same hint.
+- **"Open at login" works from the first start**: the setting was on by default, but the login item was only written
+  when you toggled it. The first start now registers it once; if you switched it off, nothing changes.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the
