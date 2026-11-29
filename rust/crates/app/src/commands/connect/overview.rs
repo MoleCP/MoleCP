@@ -234,6 +234,8 @@ pub struct Overview {
     pub lock: LockState,
     pub touch: Option<TouchView>,
     pub mcp_enabled: bool,
+    /// MCP on and "Record activity" on (ADR 0040): the panel's Activity button and the Linux tray item.
+    pub activity_enabled: bool,
     pub terminal_app_name: String,
 }
 
@@ -556,6 +558,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         },
         touch: inputs.touch.clone().map(|text| TouchView { text }),
         mcp_enabled: settings.mcp_enabled,
+        activity_enabled: settings.mcp_enabled && settings.mcp_log_enabled,
         terminal_app_name: inputs.terminal_app_name.clone(),
     }
 }

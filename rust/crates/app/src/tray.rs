@@ -329,6 +329,8 @@ mod model {
         pub status: String,
         pub blocker: Option<String>,
         pub version: String,
+        /// "Activity" item: MCP and "Record activity" on (ADR 0040).
+        pub activity: bool,
         /// Same rule as the macOS menu bar icon (`status::build`).
         pub icon: super::status::Icon,
     }
@@ -453,6 +455,7 @@ mod model {
             status: parts.join(" · "),
             blocker: o.connection_blocker.clone(),
             version: version.to_owned(),
+            activity: o.activity_enabled,
             icon: super::status::build(o).icon,
         }
     }
@@ -787,6 +790,16 @@ mod linux {
             }
             items.push(disabled(m.status.clone()));
             items.push(item("Open Window", |t| crate::commands::show_main(&t.app)));
+            if m.activity {
+                items.push(item("Activity", |t| {
+                    let app = t.app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = crate::commands::activity_window_open(app).await {
+                            eprintln!("{e}");
+                        }
+                    });
+                }));
+            }
             items.push(item("Settings", |t| {
                 if let Err(e) = connect::windows::open_settings(&t.app, None) {
                     eprintln!("{e}");
