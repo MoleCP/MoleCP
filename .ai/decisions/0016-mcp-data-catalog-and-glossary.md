@@ -1,5 +1,6 @@
 # 0016 MCP finds servers via a per-user data catalog and a shared glossary
-**Status:** accepted
+**Status:** accepted – in part superseded by 0042 (terms can be scoped to a connection/database, tables bound to
+a database source; unbound references work as described here)
 **Context:** Claude only found the right server when the user named it ("data hub … conversion for product X").
 Descriptions per server in `servers.yaml` were rejected by the user: tables move between servers, and every change
 would mean sending a new `servers.yaml` to everyone. Colleagues also have different access (one only to

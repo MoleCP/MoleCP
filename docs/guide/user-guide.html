@@ -247,6 +247,20 @@ the catalog, the assistant can collect it again for a connected server (<i>refre
   <li>Turning MCP access on or off in Settings → MCP applies at once – no restart. Only processes of your own user
     account can talk to the app.</li>
 </ul>
+<h3>Glossary</h3>
+<p><b>MCP tab → Glossary</b> explains the words your team uses in questions: what a term means, which tables hold
+the data and instructions for the assistant (with <b>Apply to every question</b> they become team rules). The servers
+that have a table are found in your data catalog, so a moved table needs no change.</p>
+<ul>
+  <li><b>Used for</b> – a term that means something on certain databases only (e.g. a status code of one system):
+    pick the connections or databases. The assistant sees the term and its team rule only when one of them is
+    involved; without a choice the term counts everywhere.</li>
+  <li>The button next to a table binds it to one database (<b>Any server</b> = found automatically). The assistant is
+    pointed to that database first; when the table is no longer there (moved), it is still found on the others and
+    the assistant is told so.</li>
+  <li>In <code>glossary.yaml</code> this is <code>scope:</code> (a connection or <code>connection/module</code>, one
+    value or a list) and a table entry <code>table:</code> + <code>source:</code>.</li>
+</ul>
 <h3>Other assistants</h3>
 <p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and
 let it start <code>molecp-cli</code> with the argument <code>--mcp</code> – no environment variables, no API key. The
