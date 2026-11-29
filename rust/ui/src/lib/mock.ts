@@ -309,6 +309,7 @@ function overview(): Overview {
     lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null },
     touch: touch ? { text: touch } : null,
     mcpEnabled: settings.mcpEnabled,
+    activityEnabled: settings.mcpEnabled && settings.mcpLogEnabled,
     terminalAppName: settings.terminalApp.split("/").pop()?.replace(".app", "") ?? "Terminal",
   };
 }
