@@ -23,6 +23,19 @@ pub const MAX_DAYS: u32 = 365;
 pub const MAX_ERROR_CHARS: usize = 2_000;
 /// Marker appended to a cut request text.
 pub const TRUNCATED: &str = " … (truncated)";
+/// The tray shows a call this long after it ended: a short call would only flash, a burst of calls would flicker.
+pub const BUSY_LINGER_MS: i64 = 2_000;
+
+/// The tray's MCP badge (user 2026-11-29): a call runs, or one ended less than [`BUSY_LINGER_MS`] before `now`
+/// (Unix milliseconds). Unfinished calls (no end reported) count as ended at their start.
+pub fn busy<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> bool {
+    entries.into_iter().any(|e| {
+        e.is_running()
+            || e.ms.is_some_and(|ms| {
+                e.time.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)) > now.saturating_sub(BUSY_LINGER_MS)
+            })
+    })
+}
 
 /// What a call works on – the flow view groups its targets by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

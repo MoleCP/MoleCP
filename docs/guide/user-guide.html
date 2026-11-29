@@ -134,8 +134,8 @@ forwards gets one row per module – each connects on its own. The SFTP row belo
   <li>The <b>file browser</b> (arrows icon) and the <b>terminal</b> open over the same login – one touch for both.
     On a server with <b>SCP only</b> the arrows icon is grey: the file browser needs SFTP, your assistant reads the files
     over SCP.</li>
-  <li>The <b>☆</b> on a row puts exactly that into a favorites group: a module tunnel, the tunnels of a server or its
-    mount. Favorites connect with one click (Connect tab and menu bar, “2/3 connected”).</li>
+  <li>The <b>☆</b> on a row puts exactly that into a favorites group: one module tunnel or one
+    mount – each ☆ on its own. Favorites connect with one click (Connect tab and menu bar, “2/3 connected”).</li>
 </ul>
 <div class="two">
 <figure><img src="img/panel.png" alt="Menu bar panel"><figcaption>Menu bar panel: favorites, active connections,
@@ -317,7 +317,9 @@ turn on <b>AI assistants</b> in the module.</p>
 <figcaption>The Activity tab: what your assistants do through MoleCP, live – as a data flow and as a list.</figcaption></figure>
 <p>Turn on <b>Record activity</b> (Settings → MCP → Activity log) to get the <b>Activity</b> tab next to MCP. Its icon shows a
 pulsing dot while a call runs and the number of new calls since you last looked (red when one was not OK); the window
-button opens it in its own window, next to the Connect tab. It shows which tools your
+button opens it in its own window, next to the Connect tab. The <b>Activity</b> button in the menu bar panel opens that
+window directly (on Linux also the tray's right-click menu). While a call runs, the menu bar icon shows the MCP sparkle in
+its bottom left corner (Linux: a violet badge, bottom left). It shows which tools your
 assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after the read-only check), what it
 searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval
 dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. The log is off by default because requests can contain

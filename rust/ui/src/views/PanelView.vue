@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
 // Search: Return switches the first result, Escape clears. Sizes to its content (panel_set_height).
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type MainTab } from "../lib/api";
 import { groupServers, matchesSearch } from "../lib/format";
 import { appInfo, isMac } from "../lib/platform";
+import { useMcpActivity } from "../stores/mcpActivity";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import PanelGroup from "../components/panel/PanelGroup.vue";
@@ -66,7 +67,8 @@ function submit() {
   if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
 }
 function openTab(tab: MainTab) {
-  void api.openMainWindow(tab);
+  if (tab === "activity") void api.openActivityWindow();
+  else void api.openMainWindow(tab);
 }
 async function copyDiagnostics() {
   diagnostics.value = "Collecting…";
@@ -77,15 +79,36 @@ async function copyDiagnostics() {
   }
   window.setTimeout(() => (diagnostics.value = null), 4000);
 }
-// Same icons as the main window's tabs; MCP only while it is enabled (like its tab).
+// Same icons as the main window's tabs; MCP only while it is enabled, Activity only while MCP and "Record activity"
+// are on (like their tabs). Activity opens its own window (user 2026-11-29), the others the main window on that tab.
 const openButtons = computed(() => {
-  const list: { tab: MainTab; title: string; icon: IconName }[] = [
-    { tab: "connect", title: "Connect", icon: "boltHorizontal" },
-    { tab: "data", title: "Data", icon: "stack3d" },
-    { tab: "servers", title: "Connections", icon: "rack" },
+  const list: { tab: MainTab; title: string; icon: IconName; tip: string }[] = [
+    { tab: "connect", title: "Connect", icon: "boltHorizontal", tip: "Open the window – Connect" },
+    { tab: "data", title: "Data", icon: "stack3d", tip: "Open the window – Data" },
+    { tab: "servers", title: "Connections", icon: "rack", tip: "Open the window – Connections" },
   ];
-  if (d.value?.mcpEnabled) list.push({ tab: "mcp", title: "MCP", icon: "sparkles" });
+  if (d.value?.mcpEnabled) list.push({ tab: "mcp", title: "MCP", icon: "sparkles", tip: "Open the window – MCP" });
+  if (d.value?.activityEnabled) {
+    const n = act.running.length;
+    list.push({ tab: "activity", title: "Activity", icon: "pulse", tip: `Open the MCP activity window${n ? ` – ${n} running` : ""}` });
+  }
   return list;
+});
+// Running calls show as a pulsing dot on the Activity button. The "new calls" count stays in the main window's tab:
+// which calls were seen is tracked per window, the panel would count calls the user already looked at there.
+const act = useMcpActivity();
+let following = false;
+watch(
+  () => d.value?.activityEnabled ?? false,
+  (on) => {
+    if (on && !following) act.attach();
+    if (!on && following) act.detach();
+    following = on;
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (following) act.detach();
 });
 
 // The native panel window takes the size of the content (scrolling only beyond 460 px of list). Measured from the
@@ -143,8 +166,11 @@ onMounted(() => {
         <span class="muted small">{{ summary }}</span>
       </div>
       <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
-      <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="`Open the window – ${b.title}`" @click="openTab(b.tab)">
-        <Icon :name="b.icon" :size="15" />
+      <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="b.tip" @click="openTab(b.tab)">
+        <span class="openicon">
+          <Icon :name="b.icon" :size="15" />
+          <span v-if="b.tab === 'activity' && act.running.length" class="running" />
+        </span>
         <span>{{ b.title }}</span>
       </button>
     </header>
@@ -237,8 +263,16 @@ onMounted(() => {
    2026-11-25: the panel blended into the dark window behind it). Inset, so the measured height stays the same. */
 .panel.framed { box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 2px 0 0 var(--accent); }
 header { padding: 10px 12px 6px 14px; gap: 2px; }
-.open { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 46px; height: 34px; justify-content: center; border: none; background: none; color: var(--accent); font-size: 9px; border-radius: 5px; }
+/* as wide as the label (min. 34 px): with Activity five buttons share the header with the summary */
+.open { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 34px; padding: 0 4px; height: 34px; justify-content: center; border: none; background: none; color: var(--accent); font-size: 9px; border-radius: 5px; }
 .open:hover { background: var(--row-hover); }
+.openicon { position: relative; display: inline-flex; }
+/* Activity: a pulsing dot while an MCP call runs (same as the main window's tab) */
+.running { position: absolute; top: -2px; left: 11px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange, #e8890c); pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .running { animation: open-pulse 1s ease-in-out infinite; }
+}
+@keyframes open-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 .search { margin: 0 12px 8px; padding: 0 8px; height: 26px; border-radius: 6px; background: var(--row-hover); gap: 6px; }
 .search input { flex: 1; border: none; background: none; box-shadow: none; padding: 0; }
 .list { flex: 0 1 auto; max-height: 460px; padding: 6px 0; }

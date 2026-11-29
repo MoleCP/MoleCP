@@ -312,6 +312,8 @@ export interface Overview {
   lock: LockState;
   touch: TouchNotice | null;
   mcpEnabled: boolean;
+  /** MCP and "Record activity" on (ADR 0040) */
+  activityEnabled: boolean;
   terminalAppName: string;
 }
 export type LogChannel = "tunnel" | "mount" | "session" | "browse";

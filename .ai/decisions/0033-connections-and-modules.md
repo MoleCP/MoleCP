@@ -36,7 +36,10 @@ teams and share files with colleagues. The app is not published yet – a format
   `connections::servers_of`.)*
   A connection with only files/mount ("SFTP account") is still possible and is shown as one row in Connect.
 - **Favorites** point to a connection or a part of it (`<id>`, `<id>:tunnel`, `<id>:mount`, one module tunnel
-  `<id>+<module>`); the ☆ sits on the row it connects.
+  `<id>+<module>`); the ☆ sits on the row it connects. Addendum 2026-11-29 (user: every ☆ on its own, per module):
+  the UI writes one entry per ☆ – `<id>+<module>` for a forward / module row, `<id>:mount` for an SFTP row – and
+  never merges them into `<id>` / `<id>:tunnel`; such older entries still count for the ☆ they cover, and un-ticking
+  one of those ☆ splits them into the remaining ☆. "n/m connected" counts entries, i.e. ☆.
 - **One tunnel per forward module** (decided with the user 2026-11-24, variant "own tunnel" of three: own tunnel per
   module / forwards over the ControlMaster with `-O forward` / one tunnel restarted per change): every database or
   forward module has its own `ssh -N` with the host alias `<server>+<module>` in `connections.conf`, so e.g. a BI server's
