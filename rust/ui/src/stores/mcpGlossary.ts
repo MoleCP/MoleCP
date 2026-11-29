@@ -93,12 +93,12 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   });
   /** Catalog tables matching the picker's search (all words, any order), shortest first */
   const pickerResults = computed(() => {
+    // Without a filter the whole catalog is listed (a short catalog left an empty, unexplained list).
     const words = tablePickerFilter.value.toLowerCase().split(" ").filter(Boolean);
-    if (!words.length) return [];
     return catalogIndex.value
       .filter((t) => words.every((w) => t.name.toLowerCase().includes(w)))
       .map((t) => t.name)
-      .sort((a, b) => a.length - b.length || a.localeCompare(b))
+      .sort((a, b) => (words.length ? a.length - b.length : 0) || a.localeCompare(b))
       .slice(0, 80);
   });
 
