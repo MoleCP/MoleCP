@@ -7,6 +7,14 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Saved passwords are encrypted with a master key**: passphrases, PINs and passwords live in an encrypted file
+  (`secrets.bin`); the Keychain (Linux: secret store) keeps only its master key. Existing saved values move over by
+  themselves on first use. Settings → Keychain → **Show Master Key** (after Touch ID / your password) lets you keep a
+  copy in your password manager – with it, saved values can be recovered after a new Keychain or on another computer
+  (**Unlock with Key**).
+- **Master key from your password manager** (optional): 1Password (`op`), Proton Pass (`pass-cli`), Bitwarden
+  (`rbw`) or any command that prints the key – MoleCP then asks the password manager once per start instead of the
+  Keychain.
 - **Any MCP assistant**: README and user guide explain how to add MoleCP to assistants without a one-click setup –
   GitHub Copilot (VS Code, CLI), OpenAI Codex / ChatGPT desktop app, LM Studio and Goose with local models, and any
   other client that starts a local MCP server (`molecp-cli --mcp`).

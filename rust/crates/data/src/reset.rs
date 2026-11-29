@@ -205,9 +205,9 @@ pub fn plan(level: Level, ctx: &Context) -> Plan {
                 steps.push(Step {
                     title: "Saved passwords, passphrases and PINs".into(),
                     detail: if cfg!(target_os = "macos") {
-                        "Keychain item “MoleCP”".into()
+                        "Keychain items “MoleCP” (master key of secrets.bin, former item)".into()
                     } else {
-                        "Secret Service item of MoleCP".into()
+                        "Secret Service items of MoleCP (master key of secrets.bin, former item)".into()
                     },
                     bytes: 0,
                     action: Action::Secrets,

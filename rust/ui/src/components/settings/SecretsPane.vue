@@ -7,6 +7,7 @@ import { storeName, unlockWith } from "../../lib/platform";
 import { onEvent } from "../../stores/events";
 import { useSettings } from "../../stores/settings";
 import LockIndicator from "../LockIndicator.vue";
+import MasterKeyPane from "./MasterKeyPane.vue";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 
@@ -61,7 +62,7 @@ function minutes(e: Event) {
       </template>
     </SettingsRow>
     <SettingsRow label="Saved">
-      <span v-if="!status?.hasSaved" class="muted">Nothing saved in the {{ storeName() }}.</span>
+      <span v-if="!status?.hasSaved" class="muted">Nothing saved yet.</span>
       <template v-else-if="status.entries">
         <span v-if="!status.entries.length" class="muted">No saved entries.</span>
         <div v-for="e in status.entries" :key="e.account" class="entry">
@@ -75,12 +76,13 @@ function minutes(e: Event) {
         <button class="btn" @click="run(api.secretsRemoveAll)">Remove All</button>
       </template>
       <div v-else class="row">
-        <span class="muted">One {{ storeName() }} entry with all values – read once per app session.</span>
+        <span class="muted">All values in one encrypted file – read once per app session.</span>
         <button class="btn" v-tip="'Lists the saved entries (names only, no values) – the system may ask for your password first'" @click="run(api.secretsShowEntries)">Show Entries</button>
         <button class="btn" @click="run(api.secretsRemoveAll)">Remove All</button>
       </div>
       <span v-if="error" class="red selectable">{{ error }}</span>
     </SettingsRow>
+    <MasterKeyPane v-if="status" :status="status" @status="(s) => (status = s)" />
     <SettingsRow label="Host keys">
       <span v-if="!status?.hostKeys.length" class="muted">No host keys pinned – add them in the Connections tab (“Host key”, or “Pin” after “Test Login”).</span>
       <template v-else>

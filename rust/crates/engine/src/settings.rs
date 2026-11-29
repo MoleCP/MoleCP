@@ -153,6 +153,55 @@ fn default_file_age() -> u32 {
     24
 }
 
+/// Where the master key of the secrets file lives (ADR 0042), Settings → Keychain. Changed only through the
+/// command that checks the key (`secrets_key_source`), never by a plain settings patch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretKeySource {
+    #[serde(default)]
+    pub kind: SecretKeyKind,
+    /// Secret reference / item name of the password manager presets (`op://…`, `pass://…`, rbw item).
+    #[serde(default)]
+    pub reference: String,
+    /// Program and arguments of [`SecretKeyKind::Custom`].
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretKeyKind {
+    /// macOS Keychain / Linux Secret Service (default).
+    #[default]
+    SecretStore,
+    OnePassword,
+    ProtonPass,
+    Bitwarden,
+    Custom,
+    /// A source of a newer app version: stays a failing command (the file reports it) – never a silent switch to
+    /// the secret store.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SecretKeySource {
+    /// The command of a password manager source (program first); None = the OS secret store.
+    pub fn command_line(&self) -> Option<Result<Vec<String>, String>> {
+        use molecp_ssh::sealed::{KeyCommand, key_command};
+        let kind = match self.kind {
+            SecretKeyKind::SecretStore => return None,
+            SecretKeyKind::OnePassword => KeyCommand::OnePassword,
+            SecretKeyKind::ProtonPass => KeyCommand::ProtonPass,
+            SecretKeyKind::Bitwarden => KeyCommand::Bitwarden,
+            SecretKeyKind::Custom => KeyCommand::Custom,
+            SecretKeyKind::Unknown => {
+                return Some(Err("This master key source needs a newer MoleCP.".to_owned()));
+            }
+        };
+        Some(key_command(kind, &self.reference, &self.command))
+    }
+}
+
 /// Light or dark windows (Settings → General). `System` follows the OS – the default; the forced variants exist
 /// because a colleague's Linux desktop theme and the wish for the app differed (2026-11-28).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -229,6 +278,8 @@ pub struct Settings {
     #[serde(default = "five")]
     pub secret_lock_minutes: i64,
     #[serde(default)]
+    pub secret_key_source: SecretKeySource,
+    #[serde(default)]
     pub appearance: Appearance,
     #[serde(default = "yes")]
     pub menu_bar_enabled: bool,
@@ -302,6 +353,7 @@ fn unreachable_defaults() -> Settings {
         askpass_auto_fill: true,
         secret_lock_enabled: true,
         secret_lock_minutes: 5,
+        secret_key_source: SecretKeySource::default(),
         appearance: Appearance::System,
         menu_bar_enabled: true,
         show_window_at_launch: false,

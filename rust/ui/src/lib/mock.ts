@@ -22,7 +22,9 @@ import type {
   Overview,
   RemoteFile,
   Requirement,
+  SecretKeySource,
   SecretsStatus,
+  VaultInfo,
   ConnectionDraft,
   RemoteServerView,
   ModuleDraft,
@@ -122,6 +124,7 @@ const settings: Settings = {
   askpassAutoFill: true,
   secretLockEnabled: true,
   secretLockMinutes: 5,
+  secretKeySource: { kind: "secretStore", reference: "", command: [] },
   appearance: "system",
   menuBarEnabled: true,
   showWindowAtLaunch: false,
@@ -681,9 +684,19 @@ const savedSecrets = [
   { account: "database l1", label: "Database login Reporting readonly (report_ro)", kind: "database" as const, usage: "bi-dwh1" },
 ];
 let secretsLoaded = false;
+// a fixed demo key – the mock never has a real one
+const MOCK_KEY = "MCPK1-ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567-ABCD-EFGH-IJKL-MNOP-QRST-UVWX";
+let vaultState: VaultInfo["state"] = "open";
 function secrets(): SecretsStatus {
   return {
     autoFill: settings.askpassAutoFill,
+    vault: {
+      state: savedSecrets.length || vaultState !== "open" ? vaultState : "empty",
+      needsRecovery: ["missingKey", "wrongKey", "damaged"].includes(vaultState),
+      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it (Settings → Keychain) or discard the saved values." : null,
+      source: settings.secretKeySource,
+      file: "~/Library/Application Support/MoleCP/secrets.bin",
+    },
     hasSaved: savedSecrets.length > 0,
     entries: secretsLoaded ? savedSecrets : null,
     session: unlockedUntil ? [{ account: "PIN", label: "Security key PIN", kind: "pin" }] : [],
@@ -1026,6 +1039,26 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   secrets_remove_all: () => {
     savedSecrets.splice(0);
+    return secrets();
+  },
+  secrets_master_key: () => ({ key: MOCK_KEY }),
+  secrets_recover: (a) => {
+    if (String(a["key"]).replace(/[\s-]/g, "").toUpperCase() !== MOCK_KEY.replace(/-/g, "")) {
+      throw new Error("The master key does not belong to the secrets file – enter the right key or discard the saved values.");
+    }
+    vaultState = "open";
+    settings.secretKeySource = { kind: "secretStore", reference: "", command: [] };
+    return secrets();
+  },
+  secrets_discard: () => {
+    savedSecrets.splice(0);
+    vaultState = "open";
+    return secrets();
+  },
+  secrets_key_source: (a) => {
+    const source = a["source"] as SecretKeySource;
+    if (source.kind !== "secretStore" && !source.reference && !source.command.length) throw new Error("Enter the reference of the key.");
+    settings.secretKeySource = source;
     return secrets();
   },
 

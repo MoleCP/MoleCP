@@ -64,7 +64,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   troubleshooting) – detect the line in the tunnel output and show "Port forwarding not allowed for this login".
 
 ## Platforms (ADR 0028)
-- Windows build (prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
+- Master key rotation ("New master key": seal with a new key, keep the old one until the file reads back; a
+  password manager source must be updated by the user first) – ADR 0042 left it out.
+- Windows build (plan: `2026-11-windows.md`, on hold; prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
   connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
 - Control socket (`molecp-data::control`): check the peer's uid (`getpeereid` / `SO_PEERCRED`) instead of relying
