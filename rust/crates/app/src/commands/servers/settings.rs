@@ -178,19 +178,7 @@ fn alert(core: &AppCore, title: &str, message: &str) {
     );
 }
 
-/// The MCP control socket answers (started at launch only while MCP was enabled).
-fn control_socket_served() -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::net::UnixStream::connect(molecp_data::control::default_socket_path()).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-/// Applied immediately; side effects: login item, connections.yaml path, MCP note. Lock settings reach `Auth` through
+/// Applied immediately; side effects: login item, connections.yaml path, MCP control socket on/off. Lock settings reach `Auth` through
 /// `AppCore::update_settings`.
 #[tauri::command]
 pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings> {
@@ -220,12 +208,10 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
         }
-        if !before.mcp_enabled && after.mcp_enabled && !control_socket_served() {
-            alert(
-                core,
-                "AI assistant access",
-                "Quit and open MoleCP again – the MCP connection starts with the app.",
-            );
+        if before.mcp_enabled != after.mcp_enabled
+            && let Err(e) = core.set_control(after.mcp_enabled)
+        {
+            alert(core, "AI assistant access", &e);
         }
         Ok(after)
     })
