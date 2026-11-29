@@ -304,9 +304,12 @@ setup, states and recent logs without secrets.
 
 ## Claude / MCP mode
 
-### "MoleCP is not running – please start the app."
+### "MoleCP is not running (or MCP access is turned off in its Settings → MCP) – please start the app."
 - The MCP process (`molecp-cli --mcp`) could not reach the control socket `molecp-control-<uid>.sock`: app not
-  running, or MCP was enabled after the app started (enabling MCP needs an app restart).
+  running, or MCP is off (no socket while off). Builds before 2026-11-29 also needed an app restart after enabling
+  MCP; newer ones start/stop the socket when the setting changes (`AppCore::set_control`; an alert names the cause
+  when it cannot bind, e.g. another instance serves it). A connection from another user id gets no answer at all
+  (peer uid check) – also shows up as this text.
 - Linux, app runs, sockets in `/run/user/<uid>/`: builds before 2026-11-29 looked in `/tmp/molecp-<uid>/` when the
   MCP client started them without `XDG_RUNTIME_DIR` (Claude Desktop passes only ~5 variables – check
   `tr '\0' '\n' < /proc/<pid of molecp-cli>/environ`). Fixed by `peer::runtime_dir`; with an old build a symlink
