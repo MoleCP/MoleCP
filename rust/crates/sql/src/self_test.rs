@@ -22,7 +22,7 @@ use crate::read_only;
 use crate::saved::{self, SavedQuery};
 use crate::source::{DataSourceKind, ServerStatusDot, TunnelState};
 use crate::structure::{Column, ForeignKey, Key, TableStructure};
-use crate::table::{SortKey, TableQuery, TableRef};
+use crate::table::{self, SortKey, TableQuery, TableRef};
 use crate::tabular::TabularResult;
 use crate::text::utf16;
 use crate::variables;
@@ -247,8 +247,55 @@ fn data_queries(c: &mut Checks) {
             && TableStructure::columns_query(&TableRef::new(MYSQL, "o'k", "t")).is_some_and(|q| q.contains("'o''k'")),
         "data: structure query literals (quote doubled, backslash refused)",
     );
+    c.expect(
+        structure.keys_text()
+            == "Keys:\nPRIMARY KEY (id)\nUNIQUE mail (email)\nINDEX idx_shop (shop_id, id)\n\
+                Foreign keys:\nfk_shop (shop_id) → shop.shops (id)"
+            && TableStructure::default().keys_text() == "Keys:\nnone\nForeign keys:\nnone",
+        "data: keys and foreign keys as MCP describe_table text",
+    );
+    mcp_browse_table(c);
     structure_collations(c);
     data_query_tab(c);
+}
+
+/// MCP `browse_table`: table names like the catalog's, a sort order as text, the Data tab's `TableQuery` + check.
+fn mcp_browse_table(c: &mut Checks) {
+    let pg = TableRef::from_name(PG, "webstats.tracking.sessions");
+    c.expect(
+        pg.as_ref().is_some_and(|t| {
+            t.database.as_deref() == Some("webstats") && t.schema == "tracking" && t.table == "sessions"
+        }) && TableRef::from_name(MYSQL, "orders").is_none()
+            && TableRef::from_name(MYSQL, "shop.").is_none(),
+        "mcp: browse_table names (schema.table, PostgreSQL database.schema.table, no bare table)",
+    );
+    let order = table::parse_order("created_at DESC, `id`");
+    c.expect(
+        order
+            .as_ref()
+            .is_ok_and(|o| *o == vec![SortKey::desc("created_at"), SortKey::asc("id")])
+            && table::parse_order("RAND()").is_err()
+            && table::parse_order("id; DELETE FROM t").is_err()
+            && table::parse_order("id,").is_err(),
+        "mcp: browse_table order (columns + ASC/DESC only, no expressions)",
+    );
+    let Some(reference) = TableRef::from_name(MYSQL, "shop.orders") else {
+        return c.expect(false, "mcp: browse_table statement");
+    };
+    let mut query = TableQuery::new(reference);
+    query.filter = "status = 'paid'".into();
+    query.order = order.unwrap_or_default();
+    query.limit = 20;
+    c.expect(
+        query.checked(&query.select()).as_deref()
+            == Ok("SELECT * FROM `shop`.`orders` WHERE status = 'paid' ORDER BY `created_at` DESC, `id` LIMIT 20"),
+        "mcp: browse_table statement built by TableQuery and checked",
+    );
+    query.filter = "1=1; DELETE FROM shop.orders".into();
+    c.expect(
+        query.checked(&query.select()).is_err(),
+        "mcp: browse_table filter with a second statement refused",
+    );
 }
 
 /// Column collations in the Structure pane and the schema overview – mixed collations break MySQL joins.
