@@ -4,7 +4,8 @@
 # web-internal = a web app only reachable inside the network.
 #
 #   edge network (ports on ${BIND}):  ssh-jump (42122), ssh-multidb (42124, password + passphrase key, three databases),
-#   sftp-only (42125), scp-only (42126), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
+#   sftp-only (42125), scp-only (42126), ssh-noforward (42127, no port forwarding), ssh-otp (42128, key + one-time
+#   code), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
 #   MCP without any login)
 #   backend network (internal, no ports, no internet): ssh-mysql + ssh-postgres (SSH hosts behind the jump host), the
 #   databases, mcp-oauth (the "common" MCP server behind SSH), web-internal
@@ -134,6 +135,41 @@ services:
       - ./keys/hostkeys/scp-only:/hostkeys:ro
     ports:
       - "${BIND:-127.0.0.1}:42126:22"
+    networks:
+      edge: {}
+
+  # Login without port forwarding (AllowTcpForwarding no): the tunnel of dev-web-noforward logs in and listens, but
+  # every connection through it is refused ("open failed: administratively prohibited") – the app ends it with
+  # "Port forwarding not allowed for this login".
+  ssh-noforward:
+    <<: *sshd
+    hostname: ssh-noforward
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:noforward"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-noforward:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42127:22"
+    networks:
+      edge:
+      backend:
+
+  # One-time code host: test key AND a TOTP code (keyboard-interactive over PAM, "Verification code:") – the askpass
+  # kind `code` (ADR 0024: never saved, never sent automatically). `testenv/setup.sh --otp-code` prints the code.
+  ssh-otp:
+    <<: *sshd
+    hostname: ssh-otp
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:otp"
+      OTP_SECRET: ${DEV_OTP_SECRET:?run testenv/setup.sh first}
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-otp:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42128:22"
     networks:
       edge: {}
 
