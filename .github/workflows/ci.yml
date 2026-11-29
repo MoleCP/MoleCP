@@ -56,7 +56,10 @@ jobs:
         working-directory: rust
         run: cargo test --workspace --locked --no-fail-fast
       - name: Regression (golden files, round trips, self-test)
+        # `cargo test` does not build the molecp-cli binary (no integration tests in that crate), and with MOLECP_BIN
+        # set the script does not build it either – build it here into the cached rust/target.
         run: |
+          (cd rust && cargo build --locked -p molecp-cli)
           testenv/setup.sh --no-start
           MOLECP_BIN="$PWD/rust/target/debug/molecp-cli" tests/regression.sh
 
