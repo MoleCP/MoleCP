@@ -65,5 +65,12 @@ distilled from the existing code and from bugs that happened.
   `.github/workflows/ci.yml`). Commit, push or open pull requests only when the user asks. Generated and personal
   files stay out of git (`.gitignore`: `testenv/.env`, `testenv/keys/`, `testenv/dev-connections.yaml`, build output,
   team exports) – check `git status` for anything private before a commit.
+- **`main` changes only through pull requests** (user, 2026-11-29; the repository is public since then): work on a
+  branch (`fix/…`, `feat/…`, `docs/…`, `ci/…`), push it, open a PR; the CI jobs `Linux (fmt, clippy, tests,
+  regression)` and `macOS (clippy, tests)` must pass. Only the user merges – never merge a PR, never push to `main`,
+  never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
+  Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
+- Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real
+  systems (`50-user-files-and-release.md`), commits only under the user's configured private author address.
 - Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
   edit them, and exclude them from searches (`grep -r` in `..` finds old code).

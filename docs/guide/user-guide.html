@@ -59,7 +59,7 @@
 
 <h2>1. What MoleCP does</h2>
 <p>MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file
-browser, terminal sessions and read-only database access – also for AI assistants such as Claude or Cursor. It uses
+browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Cursor, GitHub Copilot, Codex, LM Studio, …). It uses
 the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own
 dialogs and can keep them in the Keychain.</p>
 <p>Everything is organized as <b>connections</b>: a connection says <i>how</i> you reach something (a host, maybe
@@ -228,11 +228,28 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself in Claude Code, Claude Desktop or Cursor (listed there as
-<b>MoleCP</b>). The assistant can then
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop or Cursor (listed there as
+<b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
 the catalog, the assistant can collect it again for a connected server (<i>refresh_catalog</i>).</p>
+<h3>Other assistants</h3>
+<p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and
+let it start <code>molecp-cli</code> with the argument <code>--mcp</code> – no environment variables, no API key. The
+command is the part after <code>--</code> of <b>Copy Command</b>: on macOS
+<code>/Applications/MoleCP.app/Contents/MacOS/molecp-cli</code>, with the Linux .deb <code>/usr/bin/molecp-cli</code>,
+with the AppImage the AppImage file itself.</p>
+<ul>
+  <li><b>GitHub Copilot</b> in VS Code: <i>MCP: Open User Configuration</i> (or <code>code --add-mcp</code>);
+    <b>Copilot CLI</b>: <code>/mcp add</code>.</li>
+  <li><b>OpenAI Codex</b> (CLI, IDE extension and ChatGPT desktop app share one config):
+    <code>codex mcp add MoleCP -- &lt;command&gt; --mcp</code>. ChatGPT in the browser cannot start local servers.</li>
+  <li><b>LM Studio</b> (local models): Program → Install → <i>Edit mcp.json</i>, entry under
+    <code>mcpServers</code>. <b>Goose</b> (local models via Ollama): <code>goose configure</code> → Add Extension →
+    Command-line Extension.</li>
+</ul>
+<p>With local models, choose one trained for tool calls – small models often call tools badly. Read-only access and
+your approval before a tunnel apply to every assistant.</p>
 <h3>Remote MCP servers</h3>
 <figure><img src="img/mcp-remote.png" alt="Remote MCP servers">
 <figcaption>MCP tab → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.</figcaption></figure>
