@@ -211,8 +211,9 @@ table, its structure or the schema overview load again by themselves.</p>
   <li><b>Temporary queries</b> (clock icon, name in italics) are not saved and are gone when MoleCP quits. Create one
     with the clock button next to <b>+</b>; <b>Keep</b> in the query bar (or <i>Keep (Save Query)</i> in the tab's
     context menu) saves it like any other tab, <i>Make Temporary</i> does the opposite.</li>
-  <li><b>Format</b> (⇧⌘F) lays out the selection or the whole tab: clauses on their own lines, one column per line,
-    <code>AND</code> / <code>OR</code> indented, subqueries indented. Only line breaks, spaces and the case of reserved
+  <li><b>Format</b> (⇧⌘F) lays out the selection or the whole tab: each clause keyword (<code>SELECT</code>,
+    <code>FROM</code>, <code>WHERE</code>, …) on its own line with its content indented below, one column per line,
+    <code>AND</code> / <code>OR</code> on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved
     words change – undo (⌘Z) brings the old layout back.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>

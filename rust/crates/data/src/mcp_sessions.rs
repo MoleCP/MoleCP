@@ -210,6 +210,12 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = Pid::try_from(child.id()).unwrap();
+        // right after spawn the child may not have exec'd yet – its argv is still this test's (no "--mcp"); seen
+        // on Linux CI 2026-11-30 ("left: 0, right: 1")
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !procs::arguments(pid).is_some_and(|argv| is_mcp_process(&argv)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let sessions = McpSessions::new("own");
         let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = changes.clone();
