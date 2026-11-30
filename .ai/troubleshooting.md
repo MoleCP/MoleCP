@@ -339,6 +339,13 @@ setup, states and recent logs without secrets.
   `molecp.AppImage --mcp` from before the update still answered `describe_table` with the old text while the app was
   new). Only the parts the app does (approval, read-only check, queries) are new at once; restart the client (or its
   MCP connection) after an update. `ps -o lstart= -p <pid>` of the `--mcp` process shows when it started.
+- Same cause: MCP → Activity stays empty although the log is on and calls work (seen 2026-11-30 on macOS). The
+  `logStart` / `logEnd` requests come from the `--mcp` process; one started before the update recorded nothing,
+  while a new process logged right away. Check: start time of the `--mcp` processes vs. the app's start time
+  (`lsof -p <pid>` shows the deleted former `molecp-cli` inode); then restart the client. Builds from 2026-11-30 on
+  name such sessions in MCP → Activity ("…uses an older MoleCP version") with **End Old Sessions**. A process
+  that made no request since the update was missing from that list (seen 2026-11-30: "End" left it running) – MCP
+  processes send a heartbeat every 30 s since then; older ones are listed only after their next call.
 
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app Settings → MCP shows

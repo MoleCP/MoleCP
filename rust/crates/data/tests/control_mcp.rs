@@ -42,6 +42,12 @@ fn control_protocol_round_trip() {
     // a second listener never takes over a served socket
     assert!(ControlServer::start(&path, handler(&app, &approver, CatalogStore::new(dir.join("c2")))).is_err());
 
+    // heartbeat of an MCP process (ADR 0040 addendum 2026-11-30)
+    assert_eq!(
+        control::send(&path, &json!({"op": "hello"})).unwrap(),
+        json!({"ok": true})
+    );
+
     // servers: Connect selection only, "all" with connect flags (ADR 0025)
     let list = control::send(&path, &json!({"op": "servers"})).unwrap();
     assert_eq!(list["ok"], true);
@@ -224,6 +230,7 @@ fn mcp_stdio_round_trip() {
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
+        heartbeat: None,
     };
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
@@ -372,6 +379,7 @@ fn activity_log_records_requests_not_answers() {
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
+        heartbeat: None,
     };
     let session = |calls: &[Value]| {
         let input: String = calls
