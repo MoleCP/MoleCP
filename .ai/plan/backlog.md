@@ -72,6 +72,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Saving in the Connections tab drops free comments in connections.yaml (only `# <group>` lines are written).
 - Terminal apps other than Terminal/iTerm may not execute the `.command` start script.
 - MCP data catalog: a server is only searchable after it was connected once (per user).
+- `--mcp` processes from before an app update keep running the former `molecp-cli` until the AI client restarts
+  them – MCP → Activity names them and ends them on request (ADR 0040 addendum 2026-11-30); the client must still
+  reconnect by itself (Claude Desktop: restart).
 - Tunnel failure message, pipe held open: when another process keeps ssh's stderr open after ssh ended (a jump
   master started by the ProxyJump child), the engine waits at most 500 ms for the remaining output
   (`OUTPUT_GRACE` in `molecp_engine::tunnels`) – in that case the failure can, in theory, still read "ssh exited
