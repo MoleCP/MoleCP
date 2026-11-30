@@ -172,7 +172,7 @@ fn setup(core: &AppCore, lines: &mut Vec<String>) {
             on_off(settings.mcp_enabled),
         ),
         format!(
-            "secret store: {}{entries}, unlocked now: {}{}",
+            "secret store: {}{entries}, unlocked now: {}{}{}",
             if saved { "entries saved" } else { "nothing saved" },
             if core.auth.is_unlocked() { "yes" } else { "no" },
             if core.auth.is_memory_only() {
@@ -180,6 +180,7 @@ fn setup(core: &AppCore, lines: &mut Vec<String>) {
             } else {
                 ""
             },
+            molecp_platform::secrets::store_provider().map_or(String::new(), |p| format!(", provider: {p}")),
         ),
         format!(
             "database logins: {}, servers with a login: {}",

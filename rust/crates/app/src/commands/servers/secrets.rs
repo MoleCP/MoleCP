@@ -5,7 +5,7 @@
 use molecp_auth::{SealedState, SealedStatus};
 use molecp_core::models::LoginAuth;
 use molecp_engine::servers::{View, local_user};
-use molecp_engine::settings::{DatabaseLogin, SecretKeySource, Settings};
+use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_ssh::secrets::{DATABASE_PREFIX, PASSWORD_PREFIX, expand_tilde, label};
 use serde::Serialize;
 
@@ -68,13 +68,14 @@ pub struct HostKeyRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
-    /// `unknown` | `empty` | `open` | `former` | `missingKey` | `wrongKey` | `damaged` | `commandFailed` | `denied`
-    /// | `unavailable`
+    /// `unknown` | `empty` | `open` | `former` | `missingKey` | `wrongKey` | `damaged` | `denied` | `unavailable`
     pub state: &'static str,
     /// The saved values cannot be read until the user enters the key or discards them.
     pub needs_recovery: bool,
     pub problem: Option<String>,
-    pub source: SecretKeySource,
+    /// Linux: the program serving the Secret Service (`KWallet`, GNOME Keyring, `KeePassXC`, …); None = macOS
+    /// (login Keychain) or nobody serves it right now.
+    pub provider: Option<String>,
     /// `~/…/secrets.bin`
     pub file: String,
 }
@@ -88,18 +89,17 @@ fn state_name(state: SealedState) -> &'static str {
         SealedState::MissingKey => "missingKey",
         SealedState::WrongKey => "wrongKey",
         SealedState::Damaged => "damaged",
-        SealedState::CommandFailed => "commandFailed",
         SealedState::Denied => "denied",
         SealedState::Unavailable => "unavailable",
     }
 }
 
-pub fn vault_info(status: &SealedStatus, settings: &Settings) -> VaultInfo {
+pub fn vault_info(status: &SealedStatus) -> VaultInfo {
     VaultInfo {
         state: state_name(status.state),
         needs_recovery: status.state.needs_recovery(),
         problem: status.problem.clone(),
-        source: settings.secret_key_source.clone(),
+        provider: molecp_platform::secrets::store_provider(),
         file: molecp_platform::paths::tilde(&status.file),
     }
 }
@@ -274,7 +274,7 @@ pub fn status(core: &AppCore, entries: Option<Vec<String>>) -> SecretsStatus {
         .collect();
     SecretsStatus {
         auto_fill: settings.askpass_auto_fill,
-        vault: vault_info(&core.sealed.status(), &settings),
+        vault: vault_info(&core.sealed.status()),
         has_saved: core.auth.has_saved_secrets(),
         entries,
         session,
@@ -370,7 +370,7 @@ fn check_text(value: &str, what: &str) -> Result<(), String> {
 }
 
 /// "Show Master Key": Touch ID / Mac password (Linux: the app's confirmation), then the key. Creates it when nothing
-/// is saved yet, so it can go into a password manager first.
+/// is saved yet, so a backup copy can go into a password manager first.
 #[tauri::command]
 pub async fn secrets_master_key(app: tauri::AppHandle) -> super::CmdResult<MasterKeyText> {
     super::blocking(app, |core, _| {
@@ -383,14 +383,12 @@ pub async fn secrets_master_key(app: tauri::AppHandle) -> super::CmdResult<Maste
     .await
 }
 
-/// "Enter Master Key": opens the existing file with the typed key; the key is saved in the secret store, which
-/// becomes the key source.
+/// "Enter Master Key": opens the existing file with the typed key; the key is saved in the secret store.
 #[tauri::command]
 pub async fn secrets_recover(app: tauri::AppHandle, key: String) -> super::CmdResult<SecretsStatus> {
     check_text(&key, "master key")?;
     super::blocking(app, move |core, _| {
         core.sealed.recover(&key)?;
-        core.update_settings(|s| s.secret_key_source = SecretKeySource::default());
         let entries = listed_with_prompt(core).ok();
         Ok(status(core, entries))
     })
@@ -405,28 +403,6 @@ pub async fn secrets_discard(app: tauri::AppHandle) -> super::CmdResult<SecretsS
             return Err("The saved values can be read – remove them one by one or with “Remove All”.".to_owned());
         }
         core.sealed.discard()?;
-        Ok(status(core, listed_without_prompt(core)))
-    })
-    .await
-}
-
-/// Changes where the master key lives: a password manager must print the current key first; back to the secret
-/// store saves it there. Only then is the setting saved.
-#[tauri::command]
-pub async fn secrets_key_source(app: tauri::AppHandle, source: SecretKeySource) -> super::CmdResult<SecretsStatus> {
-    check_text(&source.reference, "reference")?;
-    for arg in &source.command {
-        check_text(arg, "argument")?;
-    }
-    if source.command.len() > 32 {
-        return Err("Too many arguments".to_owned());
-    }
-    super::blocking(app, move |core, _| {
-        match source.command_line() {
-            None => core.sealed.use_secret_store()?,
-            Some(argv) => core.sealed.use_command(argv?)?,
-        }
-        core.update_settings(|s| s.secret_key_source = source.clone());
         Ok(status(core, listed_without_prompt(core)))
     })
     .await

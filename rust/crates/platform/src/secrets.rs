@@ -124,6 +124,35 @@ pub fn system_store(id: StoreId) -> Box<dyn SecretStore> {
     }
 }
 
+/// Which program provides the secret store right now, for Settings → Keychain and diagnostics. Linux: the owner of
+/// the Secret Service D-Bus name (GNOME Keyring, `KWallet`, `KeePassXC`, … – the desktop decides, the app only uses
+/// the default collection); a `KeePassXC` user sees its dialog on unlock and should not look for "the keyring"
+/// (user, 2026-11-30). None = nobody serves it (D-Bus may start one on first use) or not Linux. Never starts the
+/// service and never triggers an unlock prompt: it only asks the bus who owns the name.
+pub fn store_provider() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        secret_service::provider_process().map(|name| provider_label(&name))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Display name for the process serving the Secret Service (`/proc/<pid>/comm`, cut to 15 bytes by the kernel).
+/// Unknown programs are shown by their process name; control characters are dropped (another process chose it).
+pub fn provider_label(process: &str) -> String {
+    let name: String = process.trim().chars().filter(|c| !c.is_control()).take(32).collect();
+    match name.as_str() {
+        "gnome-keyring-d" | "gnome-keyring-daemon" => "GNOME Keyring".to_owned(),
+        "ksecretd" | "kwalletd" | "kwalletd5" | "kwalletd6" => "KWallet".to_owned(),
+        "keepassxc" | "KeePassXC" => "KeePassXC".to_owned(),
+        "oo7-daemon" => "oo7".to_owned(),
+        _ => name,
+    }
+}
+
 /// Stub for systems without an implementation yet (Windows): every access is `Unavailable`.
 #[derive(Debug)]
 pub struct UnsupportedStore {
@@ -359,6 +388,16 @@ mod secret_service {
         }
     }
 
+    /// Process name of the Secret Service owner on the session bus (`GetNameOwner` never activates a service).
+    pub fn provider_process() -> Option<String> {
+        let connection = zbus::blocking::Connection::session().ok()?;
+        let bus = zbus::blocking::fdo::DBusProxy::new(&connection).ok()?;
+        let name = zbus::names::BusName::try_from("org.freedesktop.secrets").ok()?;
+        let owner = bus.get_name_owner(name).ok()?;
+        let pid = bus.get_connection_unix_process_id(owner.into()).ok()?;
+        crate::procs::process_name(i32::try_from(pid).ok()?)
+    }
+
     impl SecretServiceStore {
         fn application(&self) -> String {
             // "MoleCP" → "molecp"
@@ -485,6 +524,16 @@ mod tests {
             account: "secrets".to_owned(),
             label: "molecp-cli test item".to_owned(),
         }
+    }
+
+    #[test]
+    fn provider_labels() {
+        assert_eq!(provider_label("gnome-keyring-d\n"), "GNOME Keyring");
+        assert_eq!(provider_label("ksecretd"), "KWallet");
+        assert_eq!(provider_label("kwalletd6"), "KWallet");
+        assert_eq!(provider_label("keepassxc"), "KeePassXC");
+        assert_eq!(provider_label("pass-secret-ser"), "pass-secret-ser");
+        assert_eq!(provider_label("evil\u{1b}[2J"), "evil[2J");
     }
 
     #[test]
