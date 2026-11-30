@@ -1,4 +1,4 @@
-//! MCP tab → Glossary: the glossary files (main = own copy or a chosen file, plus further files – ADR 0044;
+//! Data tab → Glossary: the glossary files (main = own copy or a chosen file, plus further files – ADR 0044;
 //! `GlossaryStore` edits one at a time). The editor's drafts live in
 //! the frontend; saving validates again here (`draft_problems`) and refuses with kind "invalid" + problems per term.
 

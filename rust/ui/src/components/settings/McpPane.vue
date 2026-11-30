@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { api, type McpRegistration } from "../../lib/api";
+import { api, type McpRegistration, type McpSettingsSection } from "../../lib/api";
 import { useSettings } from "../../stores/settings";
 import Icon from "../ui/Icon.vue";
 import CopyCommandButton from "./CopyCommandButton.vue";
 import SettingsRow from "./SettingsRow.vue";
 
+const emit = defineEmits<{ section: [section: McpSettingsSection] }>();
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
@@ -37,11 +38,11 @@ const regText = (r: McpRegistration | null, name: string) =>
         <button class="btn" :disabled="off || status.catalog.running > 0" v-tip="'Collects the catalog of all connected servers again'" @click="api.catalogUpdateAll()">
           {{ status.catalog.running ? `Updating ${status.catalog.running}…` : "Update Now" }}
         </button>
-        <button class="btn" :disabled="off" @click="api.openMainWindow('mcp', 'catalog')">Show…</button>
+        <button class="btn" :disabled="off" v-tip="'Opens the Data tab of the main window'" @click="api.openMainWindow('data', 'catalog')">Show…</button>
       </div>
       <span class="muted">Where data lives (databases, tables, columns – no contents), so Claude finds the right server without opening
         tunnels. Collected automatically when a tunnel connects (at most once a day) with your database login (Settings → Databases,
-        assigned in the Connections tab's database module; default: your SSH user), and only while access above is allowed.</span>
+        assigned in the database module under Settings → Connections; default: your SSH user), and only while access above is allowed.</span>
     </SettingsRow>
     <SettingsRow label="Files">
       <div class="row" :class="{ dim: off }">
@@ -79,31 +80,32 @@ const regText = (r: McpRegistration | null, name: string) =>
           <option value="session">Ask once per session</option>
           <option value="never">Never</option>
         </select>
-        <button class="btn" :disabled="off" @click="api.openMainWindow('mcp', 'files')">File Sources…</button>
+        <button class="btn" :disabled="off" @click="emit('section', 'files')">File Sources…</button>
       </div>
       <span class="muted">Folders AI assistants may read once you allow access: Files and Mount modules with “AI assistants”
-        turned on and Local folder modules (Connections tab). A module can override both settings – e.g. no summaries for a
+        turned on and Local folder modules (Settings → Connections). A module can override both settings – e.g. no summaries for a
         folder with customer data. Summaries stay on this computer; summaries with personal data or secrets are rejected.</span>
     </SettingsRow>
     <SettingsRow label="Activity log">
       <div class="row" :class="{ dim: off }">
         <label class="check">
           <input type="checkbox" :checked="s.mcpLogEnabled" :disabled="off" @change="st.patch({ mcpLogEnabled: !s.mcpLogEnabled })" />
-          Record what AI assistants request
+          Write log files
         </label>
-        <select :value="s.mcpLogDays" :disabled="off" @change="st.patch({ mcpLogDays: Number(($event.target as HTMLSelectElement).value) })">
+        <select :value="s.mcpLogDays" :disabled="off || !s.mcpLogEnabled" @change="st.patch({ mcpLogDays: Number(($event.target as HTMLSelectElement).value) })">
           <option v-for="d in logDays" :key="d" :value="d">{{ d === 1 ? "keep today only" : `keep ${d} days` }}</option>
         </select>
-        <button class="btn" :disabled="off" @click="api.openMainWindow('activity')">Show…</button>
+        <button class="btn" :disabled="off" v-tip="'Opens the Activity tab of the main window'" @click="api.openMainWindow('activity')"><Icon name="pulse" />Activity…</button>
       </div>
-      <span class="muted">Which tools your AI assistant calls and what it asks for – the SQL it sends, search words, file paths,
-        remote MCP tools – never the answers. Stays on this computer (in the log folder); requests may contain personal data
-        (e.g. values in SQL), so it is off by default. The Activity tab (next to MCP, or in its own window) shows it live, also as a data flow.</span>
+      <span class="muted">The Activity tab always shows live which tools your AI assistant calls and what it asks for – the SQL it
+        sends, search words, file paths, remote MCP tools – never the answers; it is kept in memory only. Log files keep it in the
+        log folder on this computer, one file per day; requests may contain personal data (e.g. values in SQL), so they are off by
+        default.</span>
     </SettingsRow>
     <SettingsRow label="Glossary">
       <div class="row" :class="{ dim: off }">
         <span class="ellipsis">{{ status.glossary.count }} term{{ status.glossary.count === 1 ? "" : "s" }} in {{ status.glossary.path }}</span>
-        <button class="btn" :disabled="off" @click="api.openMainWindow('mcp', 'glossary')">Edit…</button>
+        <button class="btn" :disabled="off" v-tip="'Opens the Data tab of the main window'" @click="api.openMainWindow('data', 'glossary')">Edit…</button>
       </div>
     </SettingsRow>
     <SettingsRow label="Claude Code">

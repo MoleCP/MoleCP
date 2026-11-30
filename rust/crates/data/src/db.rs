@@ -456,7 +456,7 @@ impl std::error::Error for DatabaseError {}
 pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &str, password: Option<bool>) -> String {
     // the login is set where the database is defined: its module (ADR 0035)
     let place = format!(
-        "Connections tab → {} → module “{}” ({}) → Your settings → Login",
+        "Settings → Connections → {} → module “{}” ({}) → Your settings → Login",
         source.server,
         source.label,
         source.engine.title()
@@ -620,7 +620,7 @@ mod tests {
         );
         assert!(hint.contains("“pwuser” without password (MySQL auth_socket)"), "{hint}");
         assert!(
-            hint.contains("Connections tab → multi → module “mysql-socket” (MySQL) → Your settings → Login"),
+            hint.contains("Settings → Connections → multi → module “mysql-socket” (MySQL) → Your settings → Login"),
             "{hint}"
         );
         let login = logins::new_login("ro", "reader", "");

@@ -200,11 +200,12 @@ impl ControlHandler {
         }
     }
 
-    /// `logStart`: a call id while the log is on, `null` otherwise (the MCP process then sends nothing more).
+    /// `logStart`: a call id while MCP access is on, `null` otherwise (the MCP process then sends nothing more). The
+    /// live view always gets the call; day files only while "Write log files" is on (ADR 0040 addendum 2026-11-30).
     fn log_start(&self, request: &Value, requester: Option<&str>) -> Value {
         let settings = self.app.settings();
         let log = locked(&self.log).clone();
-        let (Some(log), true) = (log, settings.mcp_enabled && settings.mcp_log_enabled) else {
+        let (Some(log), true) = (log, settings.mcp_enabled) else {
             return json!({"ok": true, "call": null});
         };
         let tool = request.get("tool").and_then(Value::as_str).unwrap_or_default();
@@ -212,7 +213,8 @@ impl ControlHandler {
         let session = json_int(request.get("session"))
             .and_then(|p| u32::try_from(p).ok())
             .unwrap_or_default();
-        let id = log.start(settings.mcp_log_days, requester, session, tool, &arguments);
+        let files = settings.mcp_log_enabled.then_some(settings.mcp_log_days);
+        let id = log.start(files, settings.mcp_log_days, requester, session, tool, &arguments);
         json!({"ok": true, "call": id})
     }
 
@@ -444,7 +446,7 @@ impl ControlHandler {
             .find(|o| o.gateway_name == name)
         else {
             return failed(format!(
-                "Unknown or not allowed tool: {name} – review its tools in MoleCP (MCP tab)"
+                "Unknown or not allowed tool: {name} – review its tools in MoleCP (Settings → MCP)"
             ));
         };
         let ep = &offered.endpoint;
@@ -510,8 +512,8 @@ impl ControlHandler {
         };
         if !allowed {
             return Err(format!(
-                "{}: not logged in – the user did not log in now (MoleCP: Connections tab → the connection's MCP \
-                 login, or MCP tab → Remote Servers).",
+                "{}: not logged in – the user did not log in now (MoleCP: Settings → Connections → the connection's MCP \
+                 login, or Settings → MCP → Remote Servers).",
                 ep.title()
             ));
         }

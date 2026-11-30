@@ -206,7 +206,7 @@ pub fn usage(account: &str, view: &View<'_>, home: &str) -> Option<String> {
     Some(format!("Used by: {shown}{more}"))
 }
 
-/// Pinned host keys of connections.yaml (read only here – edited in the Connections tab).
+/// Pinned host keys of connections.yaml (read only here – edited in Settings → Connections).
 pub fn host_key_rows(view: &View<'_>) -> Vec<HostKeyRow> {
     let mut rows = Vec::new();
     for s in &view.catalog.servers {

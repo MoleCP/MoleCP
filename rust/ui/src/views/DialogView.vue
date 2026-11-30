@@ -215,7 +215,7 @@ const title = computed(() => {
 
           <template v-else-if="dialog.kind === 'hostKeyMismatch'">
             <span class="msg selectable">The host key of {{ dialog.host }} does not match the one pinned in its connection, so the connection was refused.
-              Someone may be intercepting it. If the server's key really changed, update the host key in the Connections tab.</span>
+              Someone may be intercepting it. If the server's key really changed, update the host key in Settings → Connections.</span>
             <span class="mono small selectable">Server: {{ dialog.fingerprint ?? "?" }}</span>
             <span class="mono small selectable pre">Expected: {{ dialog.expected.join("\n") }}</span>
           </template>
@@ -246,14 +246,14 @@ const title = computed(() => {
 
           <template v-else-if="dialog.kind === 'fileAccess'">
             <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to list folders and read files in <b>{{ dialog.source }}</b>. Nothing is changed.</span>
-            <span class="msg">Remote folders log in like the file browser, possibly with your security key. You can end access in the MCP tab → File Sources.</span>
+            <span class="msg">Remote folders log in like the file browser, possibly with your security key. You can end access in Settings → MCP → File Sources.</span>
             <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
           </template>
 
           <template v-else-if="dialog.kind === 'fileSummaries'">
             <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to save a short summary of a file in <b>{{ dialog.source }}</b> to your file catalog (kept only on this computer and tied to this version of the file).</span>
             <span class="msg orange">Summaries must not contain personal or confidential data (GDPR). The assistant is instructed accordingly, and summaries with email addresses, IBANs, phone numbers or secrets are rejected – but this is no guarantee.</span>
-            <span v-if="dialog.first" class="msg muted">You only decide once. You can change this later in the MCP tab → File Sources, where you can also clear the summaries at any time.</span>
+            <span v-if="dialog.first" class="msg muted">You only decide once. You can change this later in Settings → MCP → File Sources, where you can also clear the summaries at any time.</span>
           </template>
 
           <template v-else-if="dialog.kind === 'overwrite'">

@@ -77,3 +77,13 @@ translated user report: "pressed End, the old version kept running"): the list o
 request since the update – an idle assistant's process was missed. The MCP process now sends `{"op":"hello"}` at
 start and every 30 s, so after the next update every older process is listed within 30 s. Processes of builds
 before the heartbeat are still found only when they make a request.
+
+**Addendum 2026-11-30 – always live, log files optional (ADR 0045; translated user wish: "always show how the data
+moves; the config decides whether log files are written and how long they are kept"):** the live view no longer
+needs the log. `logStart` answers a call id whenever MCP access is on; `McpLog::start(files, …)` keeps every call in
+memory (last 500, live event, tray badge, flow view) and appends finished calls to the day files only while "Write
+log files" (`mcpLogEnabled`, default still off) is on. Retention keeps deleting old day files while files are off.
+The Activity tab shows whenever MCP is on; its header shows "Live", whether log files are written and a link to
+Settings → MCP – the on/off switch and the retention moved there. The day picker, Open Log Folder and the size of
+Delete Log appear only when day files exist. Requests stay in the app's memory only while files are off – the same
+data the MCP process already holds; nothing reaches disk.

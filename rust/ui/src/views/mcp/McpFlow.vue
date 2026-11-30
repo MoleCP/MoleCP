@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// MCP tab → Activity: data flow view of the MCP activity log (ADR 0040, the user's "solar system feeding a house"
+// Activity tab: data flow view of the MCP activity log (ADR 0040, the user's "solar system feeding a house"
 // picture). AI clients on the left, MoleCP in the middle, targets on the right (catalog & glossary, databases, file
 // sources, remote MCP servers). A running call moves dashes along its edges, a finished call pulses back in its status
 // colour, edge width = calls of the last minute. Nodes are HTML (ellipsis, icons; hover outlines the matching rows of

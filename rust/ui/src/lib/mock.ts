@@ -131,7 +131,7 @@ const settings: Settings = {
   mcpEnabled: true,
   fileCatalogMaxAgeHours: 24,
   fileReadMaxMb: 10,
-  // on in the mock (off by default in the app) so MCP tab → Activity shows the simulated session
+  // on in the mock (off by default in the app) so the Activity tab shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,
   fileSummaries: null,
@@ -311,7 +311,7 @@ function overview(): Overview {
     lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null },
     touch: touch ? { text: touch } : null,
     mcpEnabled: settings.mcpEnabled,
-    activityEnabled: settings.mcpEnabled && settings.mcpLogEnabled,
+    activityEnabled: settings.mcpEnabled,
     terminalAppName: settings.terminalApp.split("/").pop()?.replace(".app", "") ?? "Terminal",
   };
 }
@@ -508,7 +508,7 @@ const remoteServers: RemoteServerView[] = [
     ],
   },
 ];
-/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as the MCP tab shows it – one review for both. */
+/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as Settings → MCP shows it – one review for both. */
 function dataMcpView(): RemoteServerView {
   const tools = mcpMock.tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true, state: t.state, access: t.access }));
   return {
@@ -780,7 +780,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
     else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
   },
-  open_settings: (a) => openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}`),
+  open_settings: (a) =>
+    openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   open_browser: (a) => openWindow(`#/browser/${str(a, "server")}${a["sftp"] ? "/sftp" : ""}`),
   quit_app: () => console.info("[mock] quit"),
   panel_set_height: () => undefined,

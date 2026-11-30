@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Connections tab: segmented "Connections | SSH Export" (ADR 0021, 0033).
+// Settings → Connections: segmented "Connections | SSH Export" (ADR 0021, 0033).
 import { computed } from "vue";
 import type { ServersSection } from "../lib/api";
 import { useSettings } from "../stores/settings";

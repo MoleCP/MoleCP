@@ -1,15 +1,16 @@
 <script setup lang="ts">
-// Activity tab / window (ADR 0040): what AI assistants do through MoleCP – live. Settings (record on/off, retention),
-// the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
+// Activity tab / window (ADR 0040): what AI assistants do through MoleCP – live whenever MCP access is on (memory
+// only; log files are optional – Settings → MCP, addendum 2026-11-30), the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
 // the full request, the error text of a failed call and what the app executed (database, approval, file size +
 // SHA-256); the answer's size in bytes is a column. SQL of a database call opens as a temporary tab in the Data tab's
 // Query pane ("Open in Query" – data_query_open); row buttons open / copy the request without opening the row. Requests and outcome only –
-// answers are never recorded. Older days come from the day files (paged).
+// answers are never recorded. Older days come from the day files (paged) while log files exist.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type McpLogEntry } from "../../lib/api";
 import { copyText, dataApi, errorText } from "../../lib/api-data";
 import { vDtip } from "../../components/data/tooltip";
 import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
+import { useSettings } from "../../stores/settings";
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import Icon from "../../components/ui/Icon.vue";
@@ -27,17 +28,22 @@ async function openWindow() {
   }
 }
 const confirmDelete = ref(false);
-const DAY_CHOICES = [1, 7, 30, 90];
+const st = useSettings();
 
 const state = computed(() => act.state);
-const recording = computed(() => !!state.value?.enabled && !!state.value?.mcpEnabled);
+/** Live recording: MCP access on (no log files needed). The settings store follows changes made in Settings. */
+const recording = computed(() => st.settings?.mcpEnabled ?? !!state.value?.mcpEnabled);
+/** "Write log files" (Settings → MCP) and its retention */
+const logFiles = computed(() => st.settings?.mcpLogEnabled ?? !!state.value?.enabled);
+const logDays = computed(() => st.settings?.mcpLogDays ?? state.value?.days ?? 7);
+// the day list follows the setting (files start with the next call)
+watch(() => [logFiles.value, recording.value] as const, () => void act.load());
+function openLogSettings() {
+  void api.openSettings("mcp", "general");
+}
 /** MCP processes of a former build (still running after an app update): their calls are missing below */
 const outdated = computed(() => state.value?.outdatedSessions ?? []);
 const outdatedClients = computed(() => [...new Set(outdated.value.map((s) => s.client || "AI assistant"))].join(", "));
-const dayChoices = computed(() => {
-  const days = state.value?.days ?? 7;
-  return DAY_CHOICES.includes(days) ? DAY_CHOICES : [...DAY_CHOICES, days].sort((a, b) => a - b);
-});
 const totalBytes = computed(() => (state.value?.files ?? []).reduce((sum, f) => sum + f.bytes, 0));
 
 // `now` drives pulses and the one-minute window: fast while something moves, slow otherwise, never while hidden
@@ -126,18 +132,15 @@ async function doDelete() {
 <template>
   <div class="d-col d-grow" style="min-height: 0">
     <div class="d-row head">
-      <label class="d-row" style="gap: 6px" v-dtip="'Records which tools AI assistants call and what they request (SQL, search words, paths) – never the answers'">
-        <input type="checkbox" :checked="state?.enabled" :disabled="!state" @change="act.setEnabled(!state?.enabled)" />
-        Record activity
-      </label>
-      <label class="d-row d-caption" style="gap: 6px">
-        Keep
-        <select class="d-input" :value="state?.days ?? 7" :disabled="!state" @change="act.setDays(Number(($event.target as HTMLSelectElement).value))">
-          <option v-for="d in dayChoices" :key="d" :value="d">{{ d === 1 ? "today only" : `${d} days` }}</option>
-        </select>
-      </label>
+      <span class="d-row live-dot" :class="{ on: recording }" v-dtip="recording ? 'Every tool call of your AI assistants shows up here as it happens – requests only, never the answers' : null">
+        <span class="dot" />{{ recording ? "Live" : "Off" }}
+      </span>
+      <span class="d-caption d-muted d-ellipsis">
+        {{ logFiles ? `Log files kept ${logDays === 1 ? "for today only" : `${logDays} days`}` : "In memory only – no log files" }}
+      </span>
+      <button class="d-link d-caption" v-dtip="'Log files and how long they are kept: Settings → MCP'" @click="openLogSettings">Log Settings…</button>
       <span class="d-grow" />
-      <select class="d-input" :value="act.view" v-dtip="'Live: this session as it happens · a day: the log file of that day'" @change="act.showDay(($event.target as HTMLSelectElement).value)">
+      <select v-if="state?.files.length" class="d-input" :value="act.view" v-dtip="'Live: this session as it happens · a day: the log file of that day'" @change="act.showDay(($event.target as HTMLSelectElement).value)">
         <option value="live">Live</option>
         <option v-for="f in state?.files ?? []" :key="f.day" :value="f.day">{{ dayLabel(f.day) }} · {{ sizeText(f.bytes) }}</option>
       </select>
@@ -145,8 +148,8 @@ async function doDelete() {
         {{ act.paused ? `Resume${act.newWhilePaused ? ` (${act.newWhilePaused} new)` : ""}` : "Pause" }}
       </button>
       <button v-if="!standalone" class="d-icon-btn" v-dtip="'Open in its own window – activity and connections side by side'" aria-label="Open in Window" @click="openWindow"><Icon name="window" :size="14" /></button>
-      <button class="d-icon-btn" v-dtip="`Open the log folder (${state?.folder ?? ''})`" aria-label="Open Log Folder" @click="act.openFolder()"><Icon name="folder" :size="14" /></button>
-      <button class="d-icon-btn" :disabled="!state?.files.length && !act.live.length" v-dtip="`Delete the log (${sizeText(totalBytes)})`" aria-label="Delete Log" @click="confirmDelete = true"><Icon name="trash" :size="14" /></button>
+      <button v-if="logFiles || state?.files.length" class="d-icon-btn" v-dtip="`Open the log folder (${state?.folder ?? ''})`" aria-label="Open Log Folder" @click="act.openFolder()"><Icon name="folder" :size="14" /></button>
+      <button class="d-icon-btn" :disabled="!state?.files.length && !act.live.length" v-dtip="state?.files.length ? `Delete the log (${sizeText(totalBytes)})` : 'Clear the calls shown here'" aria-label="Delete Log" @click="confirmDelete = true"><Icon name="trash" :size="14" /></button>
     </div>
 
     <div v-if="outdated.length" class="d-row outdated" role="status">
@@ -167,16 +170,13 @@ async function doDelete() {
 
     <div v-if="state && !recording && !act.live.length && act.view === 'live'" class="d-center d-col off">
       <Icon name="eye" :size="22" class="d-muted" />
-      <strong>{{ state.mcpEnabled ? "Activity is not recorded" : "AI assistant access is off" }}</strong>
+      <strong>AI assistant access is off</strong>
       <span class="d-muted">
-        <template v-if="state.mcpEnabled">
-          Turn on <b>Record activity</b> to see live which tools your AI assistant calls through MoleCP: the SQL it sends,
-          what it searches, which files it reads and which remote MCP tools it uses – never the answers. The log stays on
-          this computer ({{ state.folder }}) and is kept {{ state.days === 1 ? "for today only" : `${state.days} days` }}.
-          Requests may contain personal data (e.g. values in SQL).
-        </template>
-        <template v-else>Allow AI assistants in Settings → MCP first.</template>
+        Allow AI assistants (Claude, Cursor) in Settings → MCP – then this tab shows live which tools they call through
+        MoleCP: the SQL they send, what they search, which files they read and which remote MCP tools they use – never the
+        answers.
       </span>
+      <button class="d-btn" @click="openLogSettings">Open Settings → MCP</button>
     </div>
 
     <template v-else>
@@ -240,7 +240,7 @@ async function doDelete() {
           </div>
         </div>
         <div v-if="!act.rows.length" class="d-center d-muted d-caption" style="padding: 24px">
-          {{ act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP." : "No calls recorded in this session.") : "No calls on this day." }}
+          {{ act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP. Every call shows up here as it happens." : "No calls recorded in this session.") : "No calls on this day." }}
         </div>
         <button v-if="act.view !== 'live' && !act.dayComplete && act.rows.length" class="d-link d-caption more" @click="act.more()">Show older calls</button>
       </div>
@@ -249,7 +249,7 @@ async function doDelete() {
     <DModal v-if="confirmDelete" :width="380" @close="confirmDelete = false">
       <div class="d-col" style="gap: 10px">
         <strong>Delete the MCP activity log?</strong>
-        <span class="d-muted">Deletes every day file ({{ sizeText(totalBytes) }}) and the calls shown here. Recording goes on if it is turned on. This cannot be undone.</span>
+        <span class="d-muted">Deletes every day file ({{ sizeText(totalBytes) }}) and the calls shown here. New calls keep showing up live. This cannot be undone.</span>
         <div class="d-row" style="gap: 8px; justify-content: flex-end">
           <button class="d-btn" @click="confirmDelete = false">Cancel</button>
           <button class="d-btn d-primary" @click="doDelete"><Icon name="trash" :size="12" />Delete</button>
@@ -268,6 +268,14 @@ async function doDelete() {
 .chip:hover { background: var(--d-accent-soft); }
 /* rows of the flow node under the mouse */
 .entry.hl { outline: 1.5px solid var(--d-accent); outline-offset: -1px; border-radius: 4px; background: var(--d-accent-soft); }
+/* "Live" light: green and pulsing while recording */
+.live-dot { gap: 6px; font-weight: 600; font-size: 12px; flex: none; color: var(--d-muted); }
+.live-dot .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.live-dot.on { color: var(--d-ok, #34c759); }
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot.on .dot { animation: live-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes live-pulse { 50% { opacity: 0.35; } }
 .off { gap: 8px; padding: 30px; max-width: 560px; margin: 0 auto; text-align: center; line-height: 1.45; }
 .list { overflow-y: auto; padding: 0 14px 10px; }
 .entry { border-bottom: 1px solid var(--d-line); }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Database login of a server: the SSH user (MySQL auth_socket / PostgreSQL without password) or a saved login
-// (reusable for several servers). "New Login…" / "Edit…" open the login sheet. Reusable in the Connections tab.
+// (reusable for several servers). "New Login…" / "Edit…" open the login sheet. Reusable in Settings → Connections.
 import { computed } from "vue";
 import type { Engine } from "../../lib/api-data";
 import { useMcpCatalog } from "../../stores/mcpCatalog";

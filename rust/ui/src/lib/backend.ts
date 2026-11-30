@@ -100,3 +100,31 @@ export async function closeCurrentWindow(): Promise<void> {
   }
   window.close();
 }
+
+/** Asks before the window closes (red button, Close, ⌘W): `block()` returning true keeps it open and calls `ask()` –
+ *  e.g. unsaved connections in Settings → Connections. Returns an unsubscribe function. */
+export async function guardWindowClose(block: () => boolean, ask: () => void): Promise<() => void> {
+  if (inTauri) {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    return getCurrentWindow().onCloseRequested((e) => {
+      if (!block()) return;
+      e.preventDefault();
+      ask();
+    });
+  }
+  const unload = (e: BeforeUnloadEvent) => {
+    if (block()) e.preventDefault();
+  };
+  window.addEventListener("beforeunload", unload);
+  return () => window.removeEventListener("beforeunload", unload);
+}
+
+/** Closes the window without asking again (after the user confirmed in the guard's dialog). */
+export async function destroyCurrentWindow(): Promise<void> {
+  if (inTauri) {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().destroy();
+    return;
+  }
+  window.close();
+}

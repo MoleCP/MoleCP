@@ -432,8 +432,8 @@ pub fn quit(app: &AppHandle) {
 // MARK: App / windows
 
 #[tauri::command]
-async fn open_settings(app: AppHandle, tab: Option<String>) -> CmdResult<()> {
-    windows::open_settings(&app, tab.as_deref())
+async fn open_settings(app: AppHandle, tab: Option<String>, section: Option<String>) -> CmdResult<()> {
+    windows::open_settings(&app, tab.as_deref(), section.as_deref())
 }
 
 /// Settings → General → "GitHub": the project page in the system browser. The address is fixed here – the web view

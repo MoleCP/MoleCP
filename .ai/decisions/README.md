@@ -50,3 +50,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0042 | Glossary terms scoped to a connection or database (`scope:`), tables optionally bound to a database source |
 | 0044 | Several glossary files; a file can be dedicated to a connection or database (`scope:` + `terms:`); moved tables are looked up on the same server first |
 | 0043 | Saved secrets sealed in `secrets.bin` (XChaCha20-Poly1305), master key in the OS store (password manager source removed 2026-11-30); never overwritten without its key |
+| 0045 | Connections and MCP configuration are Settings tabs; glossary and data catalog are Data tab sections; the Activity tab is always live (log files optional) |

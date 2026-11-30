@@ -241,7 +241,7 @@ pub struct AppCore {
     pub remote: Arc<molecp_data::remote::Remote>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
-    /// MCP activity log (ADR 0040) – written by the control socket, read by the MCP tab.
+    /// MCP activity log (ADR 0040) – written by the control socket, read by Settings → MCP.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     pub secrets: Arc<dyn SecretAccess>,
     pub settings_path: PathBuf,

@@ -61,7 +61,7 @@ function openInQuery() {
       <div v-if="!browser.serverId" class="d-empty">
         <DIcon name="cylinder" :size="34" />
         <h3>No database server</h3>
-        <p>In the Connections tab, tick “Connect” for a connection with a MySQL, PostgreSQL or MCP server module.</p>
+        <p>In Settings → Connections, tick “Connect” for a connection with a MySQL, PostgreSQL or MCP server module.</p>
       </div>
       <template v-else>
         <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">

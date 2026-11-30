@@ -70,7 +70,7 @@ function remove() {
     </div>
     <div class="actions">
       <button class="link" @click="editing = 'new'"><Icon name="plus" /> Add Identity</button>
-      <span class="muted small">To assign one to a connection: Connections tab → connection → Personal settings.</span>
+      <span class="muted small">To assign one to a connection: Settings → Connections → connection → Personal settings.</span>
     </div>
   </div>
 

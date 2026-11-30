@@ -105,7 +105,7 @@ mod status {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Label {
         pub icon: Icon,
-        /// An MCP call runs or just ended (MCP and "Record activity" on): the sparkle bottom left (macOS) / the MCP
+        /// An MCP call runs or just ended (MCP access on): the sparkle bottom left (macOS) / the MCP
         /// badge bottom left (Linux) – the connection state keeps the rest of the icon.
         pub mcp: bool,
         /// Text next to the icon ("1/3", "1/3 ⚠︎"); empty = none.
@@ -346,7 +346,7 @@ mod model {
         pub status: String,
         pub blocker: Option<String>,
         pub version: String,
-        /// "Activity" item: MCP and "Record activity" on (ADR 0040).
+        /// "Activity" item: MCP access on (ADR 0040; no longer tied to the log files – addendum 2026-11-30).
         pub activity: bool,
         /// Same rule as the macOS menu bar icon (`status::build`).
         pub icon: super::status::Icon,
@@ -837,7 +837,7 @@ mod linux {
                 }));
             }
             items.push(item("Settings", |t| {
-                if let Err(e) = connect::windows::open_settings(&t.app, None) {
+                if let Err(e) = connect::windows::open_settings(&t.app, None, None) {
                     eprintln!("{e}");
                 }
             }));
@@ -1020,15 +1020,19 @@ mod tests {
         };
         let label = super::status::build(&overview::build(&catalog, &settings, &touching));
         assert_eq!(label.icon, super::status::Icon::Touch);
-        // the MCP badge only while MCP and "Record activity" are on
+        // the MCP badge only while MCP access is on – log files are not needed
         let calling = Inputs {
             mcp_busy: true,
             ..touching
         };
-        assert!(!super::status::build(&overview::build(&catalog, &settings, &calling)).mcp);
+        let mcp_off = Settings {
+            mcp_enabled: false,
+            ..settings.clone()
+        };
+        assert!(!super::status::build(&overview::build(&catalog, &mcp_off, &calling)).mcp);
         let recording = Settings {
             mcp_enabled: true,
-            mcp_log_enabled: true,
+            mcp_log_enabled: false,
             ..settings
         };
         let o = overview::build(&catalog, &recording, &calling);

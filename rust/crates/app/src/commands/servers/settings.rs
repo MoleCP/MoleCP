@@ -48,7 +48,7 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
     };
     for (key, value) in patch {
         if key == "glossaryExtraPaths" {
-            // only files the user picked in a native panel (MCP tab → Glossary) – ADR 0044
+            // only files the user picked in a native panel (Data tab → Glossary) – ADR 0044
             return Err("Glossary files are changed in MCP → Glossary".to_owned());
         }
         if key == "ui" {

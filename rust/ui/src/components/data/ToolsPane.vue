@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Tools pane of a remote MCP server (ADR 0036): tool list | form built from the tool's input schema, Run (⌘↩), the
 // answer as table (JSON lists, TSV, Markdown, CSV), JSON or text. Only tools confirmed for read run; the review and
-// the OAuth login are the MCP tab's (one decision for AI assistants and the Data tab).
+// the OAuth login are Settings → MCP's (one decision for AI assistants and the Data tab).
 import { computed, ref, watch } from "vue";
 import type { ToolAccess } from "../../lib/api";
 import { copyText, type McpField, type McpTool } from "../../lib/api-data";

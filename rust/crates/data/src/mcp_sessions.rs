@@ -2,7 +2,7 @@
 //! keeps it across an app update. Such a process still runs the former code – its calls were missing from MCP →
 //! Activity and it lacks newer tools. The MCP process sends [`BUILD`] with every control request (`"build"`,
 //! `control::send`); the app remembers each `--mcp` peer whose build differs (processes from before this field
-//! send none) and the MCP tab offers to end them, so the client starts the current one.
+//! send none) and Settings → MCP offers to end them, so the client starts the current one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};

@@ -6,14 +6,42 @@ use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder};
 
 use crate::core::AppCore;
 
-/// Settings tabs of the UI route `#/settings/<tab>` (`SettingsTab` in api.ts).
-pub const SETTINGS_TABS: &[&str] = &["general", "ssh", "secrets", "sftp", "databases", "mcp", "requirements"];
+/// Settings tabs of the UI route `#/settings/<tab>[/<section>]` (`SettingsTab` in api.ts). Connections and MCP are
+/// configuration and live here since 2026-11-30 (ADR 0045), not in the main window.
+pub const SETTINGS_TABS: &[&str] = &[
+    "general",
+    "ssh",
+    "secrets",
+    "sftp",
+    "databases",
+    "connections",
+    "mcp",
+    "requirements",
+];
+
+/// Sections of a settings tab (`ServersSection` / `McpSettingsSection` in api.ts).
+fn settings_sections(tab: &str) -> &'static [&'static str] {
+    match tab {
+        "connections" => &["servers", "export"],
+        "mcp" => &["general", "remote", "files"],
+        _ => &[],
+    }
+}
 
 pub fn check_settings_tab(tab: Option<&str>) -> Result<Option<&str>, String> {
     match tab {
         None => Ok(None),
         Some(t) if SETTINGS_TABS.contains(&t) => Ok(Some(t)),
         Some(t) => Err(format!("Unknown settings tab “{}”", t.escape_debug())),
+    }
+}
+
+/// A section only together with the tab it belongs to.
+pub fn check_settings_section<'a>(tab: Option<&str>, section: Option<&'a str>) -> Result<Option<&'a str>, String> {
+    match (tab, section) {
+        (_, None) => Ok(None),
+        (Some(t), Some(s)) if settings_sections(t).contains(&s) => Ok(Some(s)),
+        (_, Some(s)) => Err(format!("Unknown settings section “{}”", s.escape_debug())),
     }
 }
 
@@ -55,29 +83,33 @@ fn hide_panel(app: &AppHandle) {
     }
 }
 
-/// Opens (or brings back) the Settings window at `tab`.
-pub fn open_settings(app: &AppHandle, tab: Option<&str>) -> Result<(), String> {
+/// Opens (or brings back) the Settings window at `tab` (and `section` of that tab).
+pub fn open_settings(app: &AppHandle, tab: Option<&str>, section: Option<&str>) -> Result<(), String> {
     let tab = check_settings_tab(tab)?;
+    let section = check_settings_section(tab, section)?;
     hide_panel(app);
     dock_icon(app, true);
+    // `tab` / `section` are fixed names (checked above) – nothing user-controlled reaches the script or the URL.
+    let route = match (tab, section) {
+        (Some(tab), Some(section)) => format!("#/settings/{tab}/{section}"),
+        (Some(tab), None) => format!("#/settings/{tab}"),
+        _ => "#/settings".to_owned(),
+    };
     if let Some(window) = app.get_webview_window("settings") {
-        if let Some(tab) = tab {
-            // `tab` is one of SETTINGS_TABS (checked above) – nothing user-controlled reaches the script.
-            let _ = window.eval(format!("window.location.hash = '#/settings/{tab}'"));
+        if tab.is_some() {
+            let _ = window.eval(format!("window.location.hash = '{route}'"));
         }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(());
     }
-    let url = match tab {
-        Some(tab) => format!("index.html#/settings/{tab}"),
-        None => "index.html#/settings".to_owned(),
-    };
+    let url = format!("index.html{route}");
+    // Big enough for the Connections editor (list + form) and the MCP sections (ADR 0045).
     let window = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
         .title("Settings")
-        .inner_size(720.0, 560.0)
-        .min_inner_size(600.0, 420.0)
+        .inner_size(980.0, 660.0)
+        .min_inner_size(720.0, 480.0)
         .center()
         .build()
         .map_err(|e| format!("Could not open the Settings window: {e}"))?;
@@ -193,5 +225,19 @@ mod tests {
         assert_eq!(check_settings_tab(Some("ssh")), Ok(Some("ssh")));
         assert_eq!(check_settings_tab(None), Ok(None));
         assert!(check_settings_tab(Some("x'; alert(1); '")).is_err());
+        assert_eq!(check_settings_tab(Some("connections")), Ok(Some("connections")));
+    }
+
+    #[test]
+    fn settings_sections_belong_to_their_tab() {
+        assert_eq!(check_settings_section(Some("mcp"), Some("files")), Ok(Some("files")));
+        assert_eq!(
+            check_settings_section(Some("connections"), Some("export")),
+            Ok(Some("export"))
+        );
+        assert_eq!(check_settings_section(Some("ssh"), None), Ok(None));
+        assert!(check_settings_section(Some("ssh"), Some("files")).is_err());
+        assert!(check_settings_section(None, Some("files")).is_err());
+        assert!(check_settings_section(Some("mcp"), Some("x'; alert(1); '")).is_err());
     }
 }

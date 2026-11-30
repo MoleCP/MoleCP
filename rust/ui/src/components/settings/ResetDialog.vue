@@ -76,8 +76,8 @@ async function run() {
         <div class="note small">
           <Icon name="warning" class="orange" />
           <span>
-            Keep a copy of your connections first: Connections tab → <b>Export…</b> → Complete.
-            <button class="link" @click="api.openMainWindow('servers')">Open Connections tab</button>
+            Keep a copy of your connections first: Settings → Connections → <b>Export…</b> → Complete.
+            <button class="link" @click="api.openSettings('connections', 'servers')">Open Connections</button>
           </span>
         </div>
         <div class="note small muted">

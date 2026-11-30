@@ -1,10 +1,10 @@
-// MCP tab → Activity (ADR 0040): the MCP activity log – live entries fed by the "mcp-log" event, older days from the
-// day files, filters and the data flow of the last minute. On/off and retention are settings (settings_patch).
+// Activity tab (ADR 0040): the MCP activity – live entries fed by the "mcp-log" event (whenever MCP is on), older days
+// from the day files, filters and the data flow of the last minute. Log files and their retention are settings
+// (Settings → MCP).
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api, type McpLogEntry, type McpLogKind, type McpLogState } from "../lib/api";
 import { onDataEvent } from "../lib/api-data";
-import { useSettings } from "./settings";
 
 /** Entries the live list keeps (the app keeps the same number). */
 const LIVE_LIMIT = 500;
@@ -54,7 +54,6 @@ export function targetKeyTitle(key: string): string {
 }
 
 export const useMcpActivity = defineStore("mcp-activity", () => {
-  const settings = useSettings();
   const state = ref<McpLogState | null>(null);
   const live = ref<McpLogEntry[]>([]);
   /** "live" or a day `YYYY-MM-DD` */
@@ -140,14 +139,6 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     }
   }
 
-  async function setEnabled(on: boolean) {
-    await settings.patch({ mcpLogEnabled: on });
-    await load();
-  }
-  async function setDays(days: number) {
-    await settings.patch({ mcpLogDays: days });
-    await load();
-  }
   async function deleteLog() {
     try {
       state.value = await api.mcpLogDelete();
@@ -262,8 +253,6 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     load,
     showDay,
     more,
-    setEnabled,
-    setDays,
     deleteLog,
     openFolder,
     endOldSessions,

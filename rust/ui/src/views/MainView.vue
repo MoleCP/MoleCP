@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Main window: toolbar tabs like Settings – Connect ⌘1, Data ⌘2, Connections ⌘3, MCP ⌘4 (only while MCP is enabled),
-// Activity ⌘5 (only while MCP and "Record activity" are on – ADR 0040; its icon shows running calls and new ones).
-// The gear (⌘,) opens Settings from every tab.
+// Main window: toolbar tabs like Settings – Connect ⌘1, Data ⌘2, Activity ⌘3 (only while MCP is enabled – ADR 0040;
+// live without log files, its icon shows running calls and new ones). Connections and the MCP configuration are
+// Settings tabs (ADR 0045). The gear (⌘,) opens Settings from every tab.
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
-import { api, type MainTab } from "../lib/api";
+import { api, type DataSection, type MainTab } from "../lib/api";
 import { onDataEvent } from "../lib/api-data";
 import { useDataShared } from "../stores/dataShared";
 import { primaryMod, shortcut } from "../lib/platform";
@@ -11,23 +11,16 @@ import { useMcpActivity } from "../stores/mcpActivity";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import ConnectTab from "./ConnectTab.vue";
-import ServersTab from "./ServersTab.vue";
-// Data and MCP tabs carry CodeMirror – loaded on first use, not with the main window.
+// Data and Activity tabs carry CodeMirror – loaded on first use, not with the main window.
 const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
-const McpTab = defineAsyncComponent(() => import("./mcp/McpTab.vue"));
 const ActivityTab = defineAsyncComponent(() => import("./mcp/ActivityTab.vue"));
 import Toasts from "../components/Toasts.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 
-const props = defineProps<{ tab: MainTab | null; section?: string | null }>();
-/** MCP tab section from #/?tab=mcp&section=… ("File Sources…" in Settings → MCP) */
-const mcpSections = ["glossary", "catalog", "remote", "files"] as const;
+const props = defineProps<{ tab: MainTab | null; section?: DataSection | null }>();
+/** Data tab section from #/?tab=data&section=… ("Show…" / "Edit…" in Settings → MCP) */
 function applySection() {
-  const s = props.section;
-  if (props.tab !== "mcp" || !s || !(mcpSections as readonly string[]).includes(s)) return;
-  void import("../stores/mcpCatalog").then(({ useMcpCatalog }) => {
-    useMcpCatalog().section = s as (typeof mcpSections)[number];
-  });
+  if (props.tab === "data" && props.section) st.setUi("dataSection", props.section);
 }
 const o = useOverview();
 const st = useSettings();
@@ -39,19 +32,18 @@ const tabs = computed(() => {
   const list: { id: MainTab; title: string; icon: IconName; key: string }[] = [
     { id: "connect", title: "Connect", icon: "boltHorizontal", key: "1" },
     { id: "data", title: "Data", icon: "stack3d", key: "2" },
-    { id: "servers", title: "Connections", icon: "rack", key: "3" },
   ];
-  if (mcpEnabled.value) list.push({ id: "mcp", title: "MCP", icon: "sparkles", key: "4" });
-  if (activityOn.value) list.push({ id: "activity", title: "Activity", icon: "pulse", key: "5" });
+  if (activityOn.value) list.push({ id: "activity", title: "Activity", icon: "pulse", key: "3" });
   return list;
 });
-const activityOn = computed(() => mcpEnabled.value && (st.settings?.mcpLogEnabled ?? false));
+/** Live activity needs MCP access only – log files are optional (ADR 0040 addendum 2026-11-30). */
+const activityOn = mcpEnabled;
 
 const current = computed<MainTab>(() => {
-  const t = st.ui("mainTab") ?? "connect";
-  if (t === "mcp" && !mcpEnabled.value) return "connect";
-  if (t === "activity" && !activityOn.value) return mcpEnabled.value ? "mcp" : "connect";
-  return t;
+  const t = st.ui("mainTab");
+  if (t === "data") return "data";
+  if (t === "activity" && activityOn.value) return "activity";
+  return "connect"; // also the former tabs "servers" / "mcp" of builds before 2026-11-30
 });
 
 // The activity badge follows the live event while the tab exists (the store is shared with the tab's view).
@@ -99,7 +91,9 @@ function select(tab: MainTab) {
 const dataShared = useDataShared();
 const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
   dataShared.openRequest = payload;
-  if (st.settings) select("data");
+  if (!st.settings) return;
+  st.setUi("dataSection", "databases");
+  select("data");
 });
 onBeforeUnmount(stopOpenQuery);
 // Opened with #/?tab=… (panel buttons, "Show…" in Settings)
@@ -158,10 +152,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
     </header>
     <div class="divider" />
     <main class="content">
-      <ConnectTab v-if="current === 'connect'" @open-servers="select('servers')" />
+      <ConnectTab v-if="current === 'connect'" @open-servers="api.openSettings('connections', 'servers')" />
       <DataTab v-else-if="current === 'data'" />
-      <ServersTab v-else-if="current === 'servers'" />
-      <McpTab v-else-if="current === 'mcp'" />
       <ActivityTab v-else-if="current === 'activity'" />
     </main>
     <Toasts />

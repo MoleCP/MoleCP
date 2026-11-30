@@ -666,7 +666,7 @@ pub fn new_entry(selected_topic: Option<&str>) -> GlossaryEntry {
     }
 }
 
-/// MCP tab → Data Catalog → "Add to Glossary": a new term for this table.
+/// Data tab → Data Catalog → "Add to Glossary": a new term for this table.
 pub fn entry_for_table(table: &str) -> GlossaryEntry {
     let term = split_omitting_empty(table, '.')
         .last()

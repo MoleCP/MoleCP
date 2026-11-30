@@ -1,4 +1,4 @@
-//! Drafts of the Connections tab (ADR 0033): every field as text, converted to a `molecp_core::connections::Connection`
+//! Drafts of Settings → Connections (ADR 0033): every field as text, converted to a `molecp_core::connections::Connection`
 //! for validation, saving and the login test. Drafts come from the web view and are untrusted – the problems below
 //! block saving, and a save renders the file and loads it again with the same checks as a file from chat.
 
