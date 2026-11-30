@@ -44,15 +44,15 @@ fn pretty_sql(c: &mut Checks) {
     let formatted = crate::pretty::format(one_liner, MYSQL);
     c.expect(
         formatted.as_deref()
-            == Ok("SELECT plan,\n  count(*) AS n\nFROM shop.subscriptions\nWHERE cancelled_at >= '2026-01-01'\n  AND plan <> 'basic'\nGROUP BY plan\nORDER BY n DESC")
+            == Ok("SELECT\n    plan,\n    COUNT(*) AS n\nFROM\n    shop.subscriptions\nWHERE\n    cancelled_at >= '2026-01-01'\n    AND plan <> 'basic'\nGROUP BY\n    plan\nORDER BY\n    n DESC")
             && formatted
                 .as_deref()
                 .is_ok_and(|f| read_only::check_select(f, MYSQL).is_ok() && read_only::check_select(one_liner, MYSQL).is_ok()),
-        "format: one line becomes clauses on their own lines, the read-only check sees the same statement",
+        "format: clause keywords on their own lines, content indented, the read-only check still passes",
     );
     c.expect(
         crate::pretty::format("SELECT 'a ; -- b', N'x', $1::int FROM user", PG).is_ok_and(|f| {
-            f.contains("'a ; -- b'") && f.contains("N'x'") && f.contains("$1::int") && f.ends_with("FROM user")
+            f.contains("'a ; -- b'") && f.contains("N'x'") && f.contains("$1::int") && f.ends_with("FROM\n    user")
         }) && !matches!(crate::pretty::format("SELECT 1 = - -1", MYSQL), Ok(f) if f.contains("--")),
         "format: strings, prefixes, placeholders and table names stay; never creates a comment",
     );

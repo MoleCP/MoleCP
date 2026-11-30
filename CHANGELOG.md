@@ -10,8 +10,9 @@ entries are sorted by build date, newest first.
 - **Open an assistant's SQL in the Data tab**: every database call in the Activity log (query, browse table) has an
   **Open in Query** button right in its row – the SQL lands in a temporary query tab of that database, and the main
   window shows it in Data → Query. A **copy** button next to it copies the request.
-- **Format SQL** in the Query tab (button or ⇧⌘F): the selection or the whole tab gets clauses on their own lines,
-  one column per line and indented subqueries – handy for the one-line queries assistants send. Only line breaks,
+- **Format SQL** in the Query tab (button or ⇧⌘F): the selection or the whole tab gets each clause keyword (`SELECT`,
+  `FROM`, `WHERE`, …) on its own line with its content indented below, one column per line, `AND` / `OR` on their
+  own lines and indented subqueries – handy for the one-line queries assistants send. Only line breaks,
   spaces and the case of reserved words change; SQL it cannot format safely stays as it is.
 - **Temporary query tabs**: not saved, gone when MoleCP quits (clock icon, name in italics). Create one with the clock
   button next to **+**; **Keep** saves it like any other tab.

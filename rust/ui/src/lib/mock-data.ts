@@ -2107,13 +2107,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "data_completions":
       return completions(str(args, "serverId"), str(args, "text"), num(args, "cursor"), args.manual === true, optStr(args, "database"), optStr(args, "contextTable"));
     case "data_format_sql":
-      // mock only: clauses on their own lines (the engine's molecp_sql::pretty does the real layout)
+      // mock only: clause keywords on their own lines, content indented (the engine's molecp_sql::pretty does the
+      // real layout: lists one item per line, joins, subqueries)
       return str(args, "sql")
         .replace(/\s+/g, " ")
         .trim()
-        .replace(/\s+(from|where|group by|order by|having|limit|left join|inner join|join|union all|union)\s+/gi, (_m, w: string) => `\n${w.toUpperCase()} `)
-        .replace(/\s+(and|or)\s+/gi, (_m, w: string) => `\n  ${w.toUpperCase()} `)
-        .replace(/^select\s+/i, "SELECT ");
+        .replace(/^select\s+/i, "SELECT\n    ")
+        .replace(/\s+(from|where|group by|order by|having|limit)\s+/gi, (_m, w: string) => `\n${w.toUpperCase()}\n    `)
+        .replace(/\s+(and|or)\s+/gi, (_m, w: string) => `\n    ${w.toUpperCase()} `);
     case "data_function_hint":
       return functionHint((str(args, "engine") || "mysql") as Engine, str(args, "text"), num(args, "cursor"));
     case "data_format_value":
