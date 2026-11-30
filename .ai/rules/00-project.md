@@ -59,7 +59,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/login_context.rs` | Which login an askpass request is for (jump host 1/2 or server 2/2) from the asking ssh's argv |
 | `ssh/src/askpass.rs` | Askpass decision logic: prompt kinds (passphrase, PIN, password, code, host key, touch), wire format |
 | `ssh/src/secrets.rs` | Secret values (`***` in Debug), secret-store entry names, in-memory PIN/passphrase/password state |
-| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text, password manager commands |
+| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text |
 | `ssh/src/host_keys.rs` | `HostKeyPins` (`hostkey:` → fingerprints) and `known_hosts` entries that bypass a pin |
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
@@ -105,7 +105,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
-| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007) |
+| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
 | `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
 | `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
@@ -126,7 +126,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `auth/src/responder.rs` | Answers one request: saved values, PIN/passphrase/password/one-time-code rules |
 | `auth/src/presenter.rs` | What the UI must implement for askpass dialogs |
 | `auth/src/vault.rs` | The one secrets item: read once, never write while unread |
-| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store or a password manager command, migration, recovery, discard |
+| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store, migration, recovery, discard |
 | `auth/src/lock.rs` | Timeout lock for remembered secrets |
 | `auth/src/tests.rs` | Rule tests with a scripted presenter and an in-memory store |
 | `askpass/src/main.rs` | `SSH_ASKPASS` helper: forwards the prompt, prints the answer |
@@ -227,8 +227,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   when the AppImage moved (`molecp_platform::desktop`).
 - Saved secrets (ADR 0043): `secrets.bin` in the data folder (0600, JSON of passphrases/PINs/passwords sealed with
   XChaCha20-Poly1305 – never plain on disk); its master key in the secret store: macOS Keychain generic password
-  service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key` –
-  or only in the user's password manager (`secretKeySource` in settings.json). The former single item (account
+  service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key`
+  (a copy in the user's password manager is only a backup – the app never runs one, ADR 0043 addendum). The former single item (account
   "secrets") is migrated into the file and removed on the first read.
 
 ## Team data (outside the repo)

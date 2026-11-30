@@ -23,7 +23,7 @@ pub use lock::AuthSettings;
 pub use molecp_platform::peer::BindError;
 pub use molecp_ssh::secrets::{Secret, StoredSecret};
 pub use presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice};
-pub use sealed_store::{KeyRunner, KeySource, SealedState, SealedStatus, SealedStore, SystemRunner};
+pub use sealed_store::{SealedState, SealedStatus, SealedStore};
 pub use server::AskpassServer;
 pub use vault::SecretVault;
 
