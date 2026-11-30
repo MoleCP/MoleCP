@@ -204,8 +204,10 @@ mod tests {
     #[test]
     #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn an_old_mcp_process_is_listed_and_ended() {
-        // `sh -c <script> <name> --mcp`: "--mcp" is in the shell's argv; "; :" keeps sh from exec'ing sleep
-        let mut child = std::process::Command::new("/bin/sh")
+        // `bash -c <script> <name> --mcp`: "--mcp" is in the shell's argv; "; :" keeps bash from exec'ing sleep.
+        // Not `/bin/sh`: on macOS it is a trampoline that execs the selected shell – the loop below saw "--mcp" in
+        // the trampoline, and a later argv read fell into that exec (macOS CI 2026-11-30: `end_outdated` 0, not 1).
+        let mut child = std::process::Command::new("/bin/bash")
             .args(["-c", "sleep 30; :", "molecp-cli", "--mcp"])
             .spawn()
             .unwrap();
