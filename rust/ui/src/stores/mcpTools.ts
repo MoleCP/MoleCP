@@ -92,7 +92,7 @@ export function useMcpTools(windowId: string) {
       guarded("login", async () => {
         if (tools.value) await api.remoteMcpLogin(tools.value.key);
       });
-    /** The review – the same decision the MCP tab stores (it also decides what AI assistants may use). */
+    /** The review – the same decision Settings → MCP stores (it also decides what AI assistants may use). */
     const review = (decisions: { tool: string; access: ToolAccess }[]) =>
       guarded("review", async () => {
         if (tools.value && decisions.length) await api.remoteMcpReview(tools.value.key, decisions);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// One remote MCP server (ADR 0034) – the same card in MCP → Remote Servers and in the Connections tab (MCP module →
+// One remote MCP server (ADR 0034) – the same card in Settings → MCP → Remote Servers and in Settings → Connections (MCP module →
 // Your settings): login (OAuth, opens the browser on click only), fetch the tools, review them (read / write /
 // blocked; the server's readOnlyHint is only a suggestion), write access on this device with a warning. Only
 // reviewed, unchanged tools reach the AI assistant and the Data tab.
@@ -10,7 +10,8 @@ import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import Spinner from "../ui/Spinner.vue";
 
-/** link: where the card links to – the connection (MCP tab) or the list of all MCP servers (Connections tab). */
+/** link: where the card links to – the connection (from Settings → MCP) or the list of all MCP servers (from Settings →
+ *  Connections). */
 const props = defineProps<{ server: RemoteServerView; link: "connection" | "mcpTab" | null; plain?: boolean }>();
 const emit = defineEmits<{ update: [view: RemoteServerView]; open: [] }>();
 
@@ -88,7 +89,7 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
       <button v-if="link === 'connection'" class="link small row" v-tip="'Edit the connection of this MCP server'" @click="emit('open')">
         <Icon name="rack" :size="11" />Connection {{ server.connection }}
       </button>
-      <button v-else-if="link === 'mcpTab'" class="link small row" v-tip="'All remote MCP servers in the MCP tab'" @click="emit('open')">
+      <button v-else-if="link === 'mcpTab'" class="link small row" v-tip="'All remote MCP servers in Settings → MCP'" @click="emit('open')">
         <Icon name="sparkles" :size="11" />All MCP servers
       </button>
     </div>

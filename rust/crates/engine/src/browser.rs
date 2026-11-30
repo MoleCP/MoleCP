@@ -259,7 +259,7 @@ impl Browsers {
 /// Shown instead of a login when the server's files module says `protocol: scp`: without an SFTP subsystem the
 /// browser cannot work, and over a ControlMaster ssh only exits with 255 ("Connection closed", 2026-11-28).
 pub const NO_SFTP: &str = "This server has no SFTP (files module with protocol scp) – the file browser needs SFTP. \
-     AI assistants read its files over SCP: MCP tab → File Sources.";
+     AI assistants read its files over SCP: Settings → MCP → File Sources.";
 
 /// Endpoint of the server's own SSH login (same master as the terminal), home folder.
 /// The server's own SSH login as a browser endpoint (`user` = its resolved login user, may be empty).

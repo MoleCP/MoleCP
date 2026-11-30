@@ -79,15 +79,14 @@ async function copyDiagnostics() {
   }
   window.setTimeout(() => (diagnostics.value = null), 4000);
 }
-// Same icons as the main window's tabs; MCP only while it is enabled, Activity only while MCP and "Record activity"
-// are on (like their tabs). Activity opens its own window (user 2026-11-29), the others the main window on that tab.
+// Same icons as the main window's tabs; Activity only while MCP is on (like its tab). Activity opens its own window
+// (user 2026-11-29), the others the main window on that tab. Connections and MCP are Settings tabs (ADR 0045) – the
+// panel's Settings link reaches them.
 const openButtons = computed(() => {
   const list: { tab: MainTab; title: string; icon: IconName; tip: string }[] = [
     { tab: "connect", title: "Connect", icon: "boltHorizontal", tip: "Open the window – Connect" },
     { tab: "data", title: "Data", icon: "stack3d", tip: "Open the window – Data" },
-    { tab: "servers", title: "Connections", icon: "rack", tip: "Open the window – Connections" },
   ];
-  if (d.value?.mcpEnabled) list.push({ tab: "mcp", title: "MCP", icon: "sparkles", tip: "Open the window – MCP" });
   if (d.value?.activityEnabled) {
     const n = act.running.length;
     list.push({ tab: "activity", title: "Activity", icon: "pulse", tip: `Open the MCP activity window${n ? ` – ${n} running` : ""}` });

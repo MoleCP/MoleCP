@@ -7,7 +7,19 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-30 (not yet released)
 
-- **Glossaries for one database**: besides the main glossary you can keep further glossary files (MCP tab →
+- **Settings hold the configuration, the main window the daily work**: the main window has three tabs – **Connect**
+  (⌘1), **Data** (⌘2) and **Activity** (⌘3). The former **Connections** and **MCP** tabs moved into Settings:
+  **Settings → Connections** (connection list, import, export, SSH export) and **Settings → MCP** with the sections
+  **General**, **Remote Servers** and **File Sources**. The Settings window is bigger for that; closing it with unsaved
+  connections asks whether to save them. The menu bar panel opens Connect, Data and Activity; Connections and MCP are
+  behind its **Settings** link.
+- **Glossary and Data Catalog in the Data tab**: next to **Databases** at the top of the Data tab (while AI
+  assistants are allowed) – what your assistant knows about the databases sits right next to them.
+- **Activity is always live**: while AI assistants are allowed, the **Activity** tab, its badge and the menu bar
+  sparkle show every call as it happens – no switch needed, kept in memory only. **Log files** are optional: Settings
+  → MCP → Activity log → **Write log files** (off by default) and how long they are kept. The tab's header shows
+  **Live**, whether log files are written and **Log Settings…**.
+- **Glossaries for one database**: besides the main glossary you can keep further glossary files (Data tab →
   Glossary → file menu at the top: **New Glossary File…** / **Add Existing Glossary File…**). A whole glossary can be
   dedicated to a connection or one of its databases (**Used for** at the top): its terms and team rules count only
   there. Assistants read all glossaries.

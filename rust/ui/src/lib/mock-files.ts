@@ -1,4 +1,4 @@
-// Browser mock of the file sources (ADR 0037, MCP tab → File Sources) – fake folders of the demo connections and a
+// Browser mock of the file sources (ADR 0037, Settings → MCP → File Sources) – fake folders of the demo connections and a
 // local folder, neutral names only.
 import type { FileEntryView, FileSourceView, FileSourcesView } from "./api";
 import { mockEmit } from "./mock-data";

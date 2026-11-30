@@ -1,4 +1,4 @@
-// Browser mock of the MCP activity log (ADR 0040, MCP tab → Activity): a simulated AI assistant session calls tools
+// Browser mock of the MCP activity log (ADR 0040, the Activity tab): a simulated AI assistant session calls tools
 // every few seconds while recording is on, so the live list and the flow view move in `npm run dev`. Neutral names.
 import type { McpLogEntry, McpLogState, Settings } from "./api";
 import { mockEmit } from "./mock-data";
@@ -57,7 +57,8 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
 
   // one session of a former build (an AI client kept its MCP process across an app update)
   let outdated: McpLogState["outdatedSessions"] = [{ pid: 4711, client: "Claude", build: null }];
-  const recording = () => settings().mcpEnabled && settings().mcpLogEnabled;
+  // live while MCP is on; day files only with "Write log files" (ADR 0040 addendum 2026-11-30)
+  const recording = () => settings().mcpEnabled;
   const state = (): McpLogState => ({
     enabled: settings().mcpLogEnabled,
     mcpEnabled: settings().mcpEnabled,
@@ -81,7 +82,7 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
       const done: McpLogEntry = { ...entry, status: s.status ?? "ok", error: s.error, ms: s.ms, bytes: s.bytes };
       entries = entries.map((e) => (e.id === done.id ? done : e));
       const today = files.find((f) => f.day === DAY);
-      if (today) today.bytes += 320;
+      if (today && settings().mcpLogEnabled) today.bytes += 320;
       mockEmit("mcp-log", { entries: [done] });
     }, Math.min(s.ms, 3500));
   }

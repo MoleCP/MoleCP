@@ -398,7 +398,10 @@ fn activity_log_records_requests_not_answers() {
     };
     let list = json!({"name": "list_servers", "arguments": {}});
     session(std::slice::from_ref(&list));
-    assert!(log.days().is_empty(), "the log is off by default");
+    assert!(log.days().is_empty(), "log files are off by default");
+    let live: Vec<String> = log.recent().into_iter().map(|e| e.tool).collect();
+    assert_eq!(live, ["list_servers"], "the live view records without log files");
+    log.delete_all();
 
     app.settings.lock().unwrap().mcp_log_enabled = true;
     let answers = session(&[

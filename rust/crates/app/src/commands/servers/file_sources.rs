@@ -1,4 +1,4 @@
-//! MCP tab → "File Sources" (ADR 0037): the sources (files / mount modules with AI file access, folder modules) with
+//! Settings → MCP → "File Sources" (ADR 0037): the sources (files / mount modules with AI file access, folder modules) with
 //! their access state and stored metadata, access / end access / refresh on the user's click, clearing the file
 //! catalog or only its summaries, the entries with their summaries. The general settings (metadata age, summaries)
 //! are in Settings → MCP (`settings_patch`); a module may override them. File content never reaches the UI.
@@ -224,7 +224,7 @@ pub async fn file_source_entries(
     .await
 }
 
-/// "Clear all" of the MCP tab's Data Catalog: every database catalog, MCP table list and file catalog (tool caches of
+/// "Clear all" of the Data tab's Data Catalog: every database catalog, MCP table list and file catalog (tool caches of
 /// remote MCP servers stay – the tool review is based on them). A connect collects database catalogs again.
 #[tauri::command]
 pub async fn catalog_clear_all(app: AppHandle) -> CmdResult<()> {

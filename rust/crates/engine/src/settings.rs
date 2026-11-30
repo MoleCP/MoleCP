@@ -51,7 +51,7 @@ pub enum IdentityAuth {
 }
 
 /// A personal SSH login (ADR 0030): user and key or password. One is the default for servers without an own login;
-/// others are assigned per server in the Connections tab (`identityAssignments`).
+/// others are assigned per server in Settings → Connections (`identityAssignments`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshIdentity {
     pub id: String,
@@ -183,7 +183,7 @@ pub struct Settings {
     /// Id of the identity used by servers without an own login (empty = none).
     #[serde(default)]
     pub default_identity: String,
-    /// Server id → identity id, chosen in the Connections tab's personal settings.
+    /// Server id → identity id, chosen in Settings → Connections's personal settings.
     #[serde(default)]
     pub identity_assignments: BTreeMap<String, String>,
     /// Servers in the SSH export.
@@ -227,7 +227,7 @@ pub struct Settings {
     #[serde(default)]
     pub glossary_path: Option<String>,
     /// Further glossary files next to the main one (`glossaryPath` / own copy) – e.g. one dedicated to a database
-    /// (ADR 0044). Changed only by the MCP tab's glossary commands.
+    /// (ADR 0044). Changed only by the Data tab's glossary commands.
     #[serde(default)]
     pub glossary_extra_paths: Vec<String>,
     #[serde(default = "yes")]
@@ -272,7 +272,8 @@ pub struct Settings {
     /// `None` = not chosen yet: the first summary asks once.
     #[serde(default)]
     pub file_summaries: Option<SummaryConsent>,
-    /// MCP activity log (ADR 0040): off by default – requests may contain personal data (SQL literals, search words).
+    /// MCP activity log files (ADR 0040, "Write log files"): off by default – requests may contain personal data (SQL
+    /// literals, search words). The live Activity view works without them (in memory only, addendum 2026-11-30).
     #[serde(default)]
     pub mcp_log_enabled: bool,
     /// Days the MCP log keeps its day files (1–365).

@@ -1,4 +1,4 @@
-// Typed command contract of the Data tab, extra Data windows and the MCP tab (glossary + data catalog).
+// Typed command contract of the Data tab, extra Data windows and Data tab → Glossary / Data Catalog.
 //
 // Conventions (same as src/lib/api.ts):
 // - Command names are snake_case (`#[tauri::command] fn data_table_page(...)`), arguments and results camelCase
@@ -139,7 +139,7 @@ export interface DataServer {
 
 /** What the Data tab can do with a remote MCP server: the recognized tools (null = none confirmed for read). */
 export interface McpInfo {
-  /** Endpoint key "<connection id>#<module>" – login, review (MCP tab / Connections tab) */
+  /** Endpoint key "<connection id>#<module>" – login, review (MCP tab / Settings → Connections) */
   key: string;
   tables: string | null;
   structure: string | null;

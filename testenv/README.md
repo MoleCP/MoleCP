@@ -58,10 +58,10 @@ ssh-keygen -y -f ~/.ssh/id_ed25519_sk > testenv/keys/security-key.pub
 
 **Use the servers in the app**
 
-- **Dev Mac / any machine**: Connections tab → *Import…* → `testenv/dev-connections.yaml` (*My file – import*). All
+- **Dev Mac / any machine**: Settings → Connections → *Import…* → `testenv/dev-connections.yaml` (*My file – import*). All
   dev connections carry the team tag `dev` and fixed ids (a re-import updates them). Export your real team with the
   team filter, so the dev connections never reach colleagues or the team's `connections.yaml`.
-- Glossary for the MCP tests: MCP tab → Glossary → choose `testenv/dev-glossary.yaml`.
+- Glossary for the MCP tests: Data tab → Glossary → choose `testenv/dev-glossary.yaml`.
 
 Passwords are test values in `testenv/.env` (0600). `docker compose down -v` deletes the data (it is recreated on
 the next `up`); keys and `.env` stay.
@@ -89,12 +89,12 @@ The key users have sample files in `~/files` (`upload` of `sftp-only`: `/upload/
 nested folders, umlauts and spaces, two Markdown documents for AI summaries (`docs/`), hidden names (`.hidden-notes.txt`,
 `.config/`), a symlink inside and one pointing outside the home folder – for the file browser, upload, download, drag
 between browsers and AI file access. AI file access is off by default; the connections above turn it on per module
-(MCP tab → File Sources shows them, "Access" before anything is listed).
+(Settings → MCP → File Sources shows them, "Access" before anything is listed).
 
 **Databases** – the database user `dev` has no password (MySQL: empty password, PostgreSQL: `trust`), so the key
 servers work in the Data tab right after the import without a database login. `pwuser` (the databases of
 `dev-multidb-password`) needs a database login – that is where the login feature is tested (Settings → Databases → Add Login,
-user `pwuser`, password `DEV_DB_PASSWORD`; assigned in the Connections tab → module → Your settings → Login). Exception:
+user `pwuser`, password `DEV_DB_PASSWORD`; assigned in Settings → Connections → module → Your settings → Login). Exception:
 `mysql-socket` of `dev-multidb-password` needs no login (`auth_socket`; `pwuser` and `dev` exist there with the same uids as
 in the `ssh-multidb` container – a login with a password is refused).
 
@@ -116,7 +116,7 @@ PKCE; login user `dev`, password `DEV_MCP_PASSWORD`. Tools: `list_tables`, `desc
 (`structuredContent`) – all with `readOnlyHint`.
 
 **Data tab over MCP** (ADR 0036): `dev-mysql-key · common` appears in the Data tab's server list (badge MCP). Log in and
-confirm the tools for reading (MCP tab → Remote MCP servers, or the Data tab's **Tools** pane), then the sidebar shows
+confirm the tools for reading (Settings → MCP → Remote Servers, or the Data tab's **Tools** pane), then the sidebar shows
 `shop_dev` / `finance_dev` from `list_tables`, Data / Structure / Query run through `describe_table` and `query`, and
 the Tools pane calls any tool with a form. After the schema rename of 2026-11-25 run `testenv/setup.sh` once (it rebuilds the containers and volumes). Headless check of the same path without Docker:
 `data/tests/remote_e2e.rs::data_tab_through_mcp` with `MOLECP_TEST_MCP_DATA_URL` (server.py with `MCP_AUTH=none`).

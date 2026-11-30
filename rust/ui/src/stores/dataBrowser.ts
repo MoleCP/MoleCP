@@ -396,7 +396,7 @@ export function useDataBrowser(windowId: string) {
       }
     }
 
-    // MARK: MCP login (ADR 0036) – right where the error is shown, not only in the MCP tab / Connections tab
+    // MARK: MCP login (ADR 0036) – right where the error is shown, not only in Settings → MCP / Settings → Connections
 
     const mcpLoggingIn = ref(false);
 

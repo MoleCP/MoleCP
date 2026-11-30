@@ -25,7 +25,7 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
 - UI conventions: clickable text buttons in the accent color, informational text (version, counts) grey; settings
   apply immediately – the Settings "Close" button with "Changes are saved automatically." only closes the window
   (same as the red close button; no Return shortcut, it would close while typing).
-- Wording: the tab is **Connections** (id `servers` in settings/routes for compatibility), a connection has **modules**,
+- Wording: Settings → **Connections** (settings tab id `connections`; its section id `servers` stays for compatibility), a connection has **modules**,
   a group is a **group** (never "department", also not in code), scope **Team / Personal** (ADR 0033).
 - Icons wherever they help recognition (user's wish, 2026-11-24): action buttons, choice dialogs ("Skip" /
   "Take over"), export/import variants, module chips, connection types. Icon + text for actions and choices;
@@ -145,7 +145,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/browser.rs` / `engine/src/sftp_client.rs` | SFTP file browser: state, queue, transfers; client over `ssh -s … sftp` |
 | `engine/src/uploads.rs` | Uploads with `sftp -b` |
 | `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
-| `engine/src/login_test.rs` | "Test Login" in the Connections tab |
+| `engine/src/login_test.rs` | "Test Login" in Settings → Connections |
 | `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
 | `engine/src/ssh_state.rs` | SSH setup state (keys, `Include`, foreign `Host` patterns) |
 | `engine/src/logs.rs` | Caps/cleans log files |
@@ -175,10 +175,10 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (MCP tab → Remote Servers), `file_sources` (MCP tab → File Sources, Clear All), `mcp_log` (MCP tab → Activity), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries` |
-| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab, Data windows, MCP tab: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries` |
+| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
-Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Servers / MCP, PanelView, SettingsView,
+Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045,
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 
@@ -200,7 +200,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
-  chosen in the MCP tab; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
+  chosen in the Data tab → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
   SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
@@ -218,8 +218,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.
-  Two server selections: `connectServers` (Connect tab + menu bar, ticked in the Connections tab) and
-  `selectedServers` (SSH export). Device settings of a connection are edited in the Connections tab (section
+  Two server selections: `connectServers` (Connect tab + menu bar, ticked in Settings → Connections) and
+  `selectedServers` (SSH export). Device settings of a connection are edited in Settings → Connections (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
 - Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker

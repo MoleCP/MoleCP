@@ -108,12 +108,12 @@ rust/build.sh --linux                     # → rust/release/*.AppImage + *.deb 
 
 ## 6. First start
 
-1. Connections tab → *Import…* → `testenv/dev-connections.yaml` (*My file – import*).
+1. Settings → Connections → *Import…* → `testenv/dev-connections.yaml` (*My file – import*).
 2. Settings → SSH → Identities: the default identity's key → `~/.ssh/id_ed25519_sk` (used by the `*-yubikey`
    connections); the user may stay empty (the dev servers set `user: dev` themselves).
-3. Connections tab: tick the dev connections for Connect. Settings → Requirements: everything green?
+3. Settings → Connections: tick the dev connections for Connect. Settings → Requirements: everything green?
 4. Connect `dev-mysql-yubikey` (YubiKey: PIN + touch for jump host 1/2 and server 2/2) or `dev-mysql-key` (no YubiKey).
-5. Database login (Data tab, MCP): Servers tab → server → Personal settings → MySQL/PostgreSQL login → New Login…,
+5. Database login (Data tab, MCP): Settings → Connections → connection → database module → Your settings → Login → New Login…,
    user `dev`, password from `testenv/setup.sh --credentials`; assign the same login to the other dev servers.
    Without a login the Data tab shows `Access denied for user 'dev'@'localhost' (using password: NO)`.
 

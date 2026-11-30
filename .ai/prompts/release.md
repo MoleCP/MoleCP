@@ -10,7 +10,8 @@ Build a new version of MoleCP:
    `rust/cargo test --locked`, `cd rust/ui && npm run build`, `tests/regression.sh`.
 4. Docs: bring README and `docs/guide/user-guide.html` up to date; after UI changes take the screenshots in
    `docs/guide/img` again from the mock UI (`cd rust/ui && npm run dev`, test data only;
-   `node docs/guide/shots.mjs docs/guide/img` takes all of them), then
+   `node docs/guide/shots.mjs docs/guide/img` takes all of them, dark mode; the README's animated Activity tab:
+   `node docs/guide/activity-gif.mjs docs/guide/img/mcp-activity.gif`, needs ffmpeg), then
    `docs/guide/render.sh` → `docs/MoleCP-User-Guide.pdf` and a copy to `rust/release/`.
 5. Build on the Mac: `rust/build.sh` – full build: macOS universal (`rust/dist/MoleCP.app` + `rust/release/MoleCP.zip`),
    Linux `.deb` + AppImage for amd64 and arm64, the guide PDF and `SHA256SUMS` in `rust/release/`. Check the

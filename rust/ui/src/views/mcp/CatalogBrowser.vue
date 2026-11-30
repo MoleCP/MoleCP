@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// MCP tab → Data Catalog: what AI assistants know per server (exactly what find_data searches) – tables, row
+// Data tab → Data Catalog: what AI assistants know per server (exactly what find_data searches) – tables, row
 // estimates, columns; Connect, Update Now, delete, show the file, database login, "Add to Glossary". Remote MCP
 // servers too (their tables come from the reviewed tools – no database login).
 // "Connect" right here: before, Update Now was only disabled while the tunnel was down (2026-11-26).
@@ -8,6 +8,7 @@ import { openMenuBelow } from "../../components/data/menu";
 import { dateText } from "../../components/data/dataFormat";
 import { vDtip } from "../../components/data/tooltip";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
+import { useSettings } from "../../stores/settings";
 import { titleOf, useGlossary } from "../../stores/mcpGlossary";
 import type { CatalogServer } from "../../lib/api-data";
 import { isMac } from "../../lib/platform";
@@ -19,6 +20,7 @@ import { api } from "../../lib/api";
 
 const store = useMcpCatalog();
 const glossary = useGlossary();
+const settings = useSettings();
 const listWidth = ref(270);
 const columnsHeight = ref(220);
 
@@ -62,11 +64,11 @@ function more(event: MouseEvent, server: CatalogServer) {
 function showInGlossary(id: string) {
   glossary.filter = "";
   glossary.selectedId = id;
-  store.section = "glossary";
+  settings.setUi("dataSection", "glossary");
 }
 function addToGlossary(table: string) {
   glossary.addTable(table);
-  store.section = "glossary";
+  settings.setUi("dataSection", "glossary");
 }
 </script>
 
@@ -136,14 +138,14 @@ function addToGlossary(table: string) {
         </span>
         <div v-if="store.server.kind === 'mcp'" class="d-row">
           <span class="d-muted">Login and tools:</span>
-          <button class="d-link" @click="store.section = 'remote'">Remote Servers</button>
+          <button class="d-link" v-dtip="'Settings → MCP → Remote Servers'" @click="api.openSettings('mcp', 'remote')">Remote Servers…</button>
         </div>
         <div v-else class="d-row">
           <span class="d-muted">{{ store.server.engine === "postgresql" ? "PostgreSQL" : "MySQL" }} login:</span>
           <DatabaseLoginPicker :server-id="store.server.id" :engine="store.server.engine" :ssh-user="store.server.sshUser" />
         </div>
         <span v-if="store.server.aiNamed" class="d-muted d-row" style="gap: 5px">
-          <DIcon name="hand" :size="12" /> Not searched: AI assistants use this server only when you name it (Connections tab → database module → AI).
+          <DIcon name="hand" :size="12" /> Not searched: AI assistants use this server only when you name it (Settings → Connections → database module → AI).
         </span>
         <span v-if="store.server.failure" class="d-warn-text d-row" style="gap: 5px">
           <DIcon name="warning" :size="12" /> Last update failed (the previous catalog is kept): {{ store.server.failure }}

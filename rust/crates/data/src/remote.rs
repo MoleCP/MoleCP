@@ -90,7 +90,7 @@ pub fn endpoint(catalog: &Catalog, key: &str) -> Option<Endpoint> {
 /// Why a remote request failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteError {
-    /// OAuth: no (valid) login – "Log in" in the MCP tab.
+    /// OAuth: no (valid) login – "Log in" in Settings → MCP.
     NeedsLogin,
     /// OAuth: a saved login may exist, but the saved passwords stay locked (unlock prompt cancelled) or the secret
     /// store could not be read – never reported as "not logged in" (that sent the user to a needless new login after
@@ -108,7 +108,7 @@ impl RemoteError {
     pub fn text(&self, ep: &Endpoint) -> String {
         match self {
             Self::NeedsLogin => format!(
-                "{}: not logged in – click “Log in” in MoleCP (Connections tab → the connection's MCP login, or MCP \
+                "{}: not logged in – click “Log in” in MoleCP (Settings → Connections → the connection's MCP login, or MCP \
                  tab → Remote Servers)",
                 ep.title()
             ),
@@ -807,7 +807,7 @@ fn review_of(device: Option<&RemoteMcpSettings>, tool: &str) -> Option<Reviewed>
     })
 }
 
-/// State of every cached tool for the review in the MCP tab.
+/// State of every cached tool for the review in Settings → MCP.
 pub fn review_states(cache: &ToolCache, device: Option<&RemoteMcpSettings>) -> Vec<(RemoteTool, ToolState)> {
     cache
         .tools

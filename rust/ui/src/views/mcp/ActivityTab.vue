@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Main tab "Activity" (ADR 0040): the MCP activity log on its own – shown in the tab bar while MCP access and
-// "Record activity" are on – and in its own window (`#/activity`, App.vue). The data flow, list and filters are
+// Main tab "Activity" (ADR 0040): the MCP activity on its own – shown in the tab bar while MCP access is on (live
+// without log files, addendum 2026-11-30) – and in its own window (`#/activity`, App.vue). The data flow, list and filters are
 // McpActivity.
 import { onMounted } from "vue";
 import { useSettings } from "../../stores/settings";

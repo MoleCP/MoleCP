@@ -1,7 +1,8 @@
 //! MCP activity log (ADR 0040): the app is the only writer. The control socket reports the start and end of every
-//! tool call (`logStart` / `logEnd`) plus what the app executed itself; finished calls are appended to one JSON Lines
-//! file per local day in the log folder (`mcp-YYYY-MM-DD.jsonl`, 0600). Running calls and the last entries live in
-//! memory for the live view; changed entries are collected for the coalesced `mcp-log` event. The pure part (what is
+//! tool call (`logStart` / `logEnd`) plus what the app executed itself. Running calls and the last entries live in
+//! memory for the live view whenever MCP access is on; changed entries are collected for the coalesced `mcp-log`
+//! event. Only while "Write log files" is on (addendum 2026-11-30) finished calls are also appended to one JSON Lines
+//! file per local day in the log folder (`mcp-YYYY-MM-DD.jsonl`, 0600). The pure part (what is
 //! recorded, line format, retention) is `molecp_catalog::mcp_log`.
 
 use std::collections::VecDeque;
@@ -35,6 +36,9 @@ struct State {
     rotated_on: String,
     /// Day whose file reached the size limit (marker written).
     full_day: Option<String>,
+    /// Finished calls go to the day files ("Write log files", set by the latest [`McpLog::start`]). Off: the
+    /// entries exist in memory only – the live view still shows them.
+    files: bool,
 }
 
 type Hook = Box<dyn Fn() + Send + Sync>;
@@ -90,13 +94,24 @@ impl McpLog {
         self.dir.join(pure::day_file_name(day))
     }
 
-    /// A new call (the log is on). `days` = the retention, applied at the first call of a new day. Returns the id the
-    /// MCP process sends with its requests and its end.
-    pub fn start(&self, days: u32, client: Option<&str>, session: u32, tool: &str, arguments: &Value) -> String {
+    /// A new call (MCP access is on). `files` = "Write log files" with its retention in days (`None` = memory only):
+    /// the retention is applied at the first call of a new day – also while files are off, so day files of an earlier
+    /// period still expire. Returns the id the MCP process sends with its requests and its end.
+    pub fn start(
+        &self,
+        files: Option<u32>,
+        days: u32,
+        client: Option<&str>,
+        session: u32,
+        tool: &str,
+        arguments: &Value,
+    ) -> String {
         let now = molecp_platform::time::unix_millis();
         let today = Self::today();
         let id = {
             let mut state = locked(&self.state);
+            state.files = files.is_some();
+            let days = files.unwrap_or(days);
             if state.rotated_on != today {
                 state.rotated_on.clone_from(&today);
                 self.remove_expired(&today, days);
@@ -278,8 +293,12 @@ impl McpLog {
         }
     }
 
-    /// Appends one finished entry to the file of the day it started; stops at the size limit with one marker line.
+    /// Appends one finished entry to the file of the day it started (only while files are on); stops at the size
+    /// limit with one marker line.
     fn append(&self, state: &mut State, entry: &Entry) {
+        if !state.files {
+            return;
+        }
         let day = molecp_platform::time::local_date(entry.time / 1000);
         if state.full_day.as_deref() == Some(day.as_str()) {
             return;
@@ -316,6 +335,7 @@ mod tests {
         let dir = temp("calls");
         let log = McpLog::new(dir.clone());
         let id = log.start(
+            Some(7),
             7,
             Some("Claude Code"),
             42,
@@ -341,6 +361,22 @@ mod tests {
         assert_eq!(McpLog::new(dir.clone()).recent().len(), 1);
         log.delete_all();
         assert!(log.days().is_empty() && log.recent().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_log_files_calls_stay_in_memory() {
+        let dir = temp("memory");
+        let log = McpLog::new(dir.clone());
+        let id = log.start(None, 7, Some("Cursor"), 7, "find_data", &json!({"query": "orders"}));
+        log.end(&id, None, 3, Some(10));
+        assert_eq!(log.recent().len(), 1, "the live view shows the call");
+        assert_eq!(log.recent()[0].status, Status::Ok);
+        assert!(log.days().is_empty(), "no day file while log files are off");
+        // turned on: the next call is written
+        let id = log.start(Some(7), 7, Some("Cursor"), 7, "find_data", &json!({"query": "plans"}));
+        log.end(&id, None, 3, Some(10));
+        assert_eq!(log.day(&McpLog::today(), None, 10).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

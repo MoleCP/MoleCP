@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Databases tab: the personal database logins (ADR 0019 – name, user, default database; the password only in the
 // secret store) with the databases that use them, and the mysql/psql clients. Assigning a login to a database happens
-// in the Connections tab, in the database module ("Your settings", ADR 0035), one per MySQL/PostgreSQL module (ADR 0031).
+// in Settings → Connections, in the database module ("Your settings", ADR 0035), one per MySQL/PostgreSQL module (ADR 0031).
 import { computed, ref } from "vue";
 import type { DatabaseLogin } from "../../lib/api";
 import { sourceTitle } from "../../lib/format";
@@ -44,7 +44,7 @@ function close() {
             </div>
             <span
               class="muted small usage"
-              v-tip="usedBy(l).length ? usedBy(l).join(', ') : 'Not assigned – Connections tab → connection → database module → Your settings'"
+              v-tip="usedBy(l).length ? usedBy(l).join(', ') : 'Not assigned – Settings → Connections → connection → database module → Your settings'"
             >{{ usedBy(l).length }} {{ usedBy(l).length === 1 ? "database" : "databases" }}</span>
             <button class="link" @click="editing = l">Edit</button>
           </div>
@@ -54,7 +54,7 @@ function close() {
           <button class="link" @click="editing = 'new'"><Icon name="plus" /> Add Login</button>
         </div>
         <span class="muted small">
-          Used by the Data tab, AI assistants (MCP) and the data catalog. Assign a login per database: Connections tab → connection →
+          Used by the Data tab, AI assistants (MCP) and the data catalog. Assign a login per database: Settings → Connections → connection →
           database module → Your settings. Passwords are saved in the {{ storeName() }} and never shown again.
         </span>
       </div>

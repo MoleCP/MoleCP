@@ -20,8 +20,8 @@
 ## Release / distribution
 - `rust/build.sh` (full build) → `rust/release/`: `MoleCP.zip` (macOS, universal arm64 + x86_64, ad-hoc signed with
   hardened runtime, `ditto` keeps the signature), `.deb` + AppImage per Linux architecture, the guide PDF and
-  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Connections tab → Export → Team); the colleague imports it in the Connections tab (first start opens that
-  tab automatically; the first import is saved automatically).
+  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Settings → Connections → Export → Team); the colleague imports it in Settings → Connections (an empty Connect tab offers
+  "Open Connections…"; the first import is saved automatically).
 - GitHub Releases (ADR 0038): tag `v<version>` → the release workflow builds a draft release with the same files
   (macOS ZIP named `MoleCP_<version>_macos_universal.zip`). The team export is never attached to it – it stays a
   separate file sent to the team.

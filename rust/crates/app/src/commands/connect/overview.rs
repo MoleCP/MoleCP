@@ -235,9 +235,10 @@ pub struct Overview {
     pub lock: LockState,
     pub touch: Option<TouchView>,
     pub mcp_enabled: bool,
-    /// MCP on and "Record activity" on (ADR 0040): the panel's Activity button and the Linux tray item.
+    /// MCP access on (ADR 0040, live without log files since 2026-11-30): the panel's Activity button, the Activity
+    /// tab and the Linux tray item.
     pub activity_enabled: bool,
-    /// An MCP call runs or just ended while the activity is on – the tray badge only (the panel follows `mcp-log`).
+    /// An MCP call runs or just ended while MCP access is on – the tray badge only (the panel follows `mcp-log`).
     #[serde(skip)]
     pub mcp_busy: bool,
     pub terminal_app_name: String,
@@ -514,7 +515,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                     files: server.files.browser_start().is_some() || server.sftp.is_some(),
                     files_note: (server.files == Files::ScpOnly && server.sftp.is_none()).then_some(
                         "No file browser: this server has no SFTP (files module with protocol scp). AI assistants read \
-                         its files over SCP – MCP tab → File Sources.",
+                         its files over SCP – Settings → MCP → File Sources.",
                     ),
                     mount: server.sftp.is_some(),
                 },
@@ -564,8 +565,9 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         },
         touch: inputs.touch.clone().map(|text| TouchView { text }),
         mcp_enabled: settings.mcp_enabled,
-        activity_enabled: settings.mcp_enabled && settings.mcp_log_enabled,
-        mcp_busy: settings.mcp_enabled && settings.mcp_log_enabled && inputs.mcp_busy,
+        // live activity needs MCP access only – log files are optional (ADR 0040 addendum 2026-11-30)
+        activity_enabled: settings.mcp_enabled,
+        mcp_busy: settings.mcp_enabled && inputs.mcp_busy,
         terminal_app_name: inputs.terminal_app_name.clone(),
     }
 }

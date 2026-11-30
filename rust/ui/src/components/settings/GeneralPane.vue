@@ -97,7 +97,7 @@ async function copyDiagnostics() {
     <SettingsRow label="Connections">
       <div class="row">
         <span class="muted ellipsis selectable path">{{ status?.serversPath ?? "–" }}</span>
-        <span class="muted small">edit, import and export in the Connections tab</span>
+        <span class="muted small">edit, import and export in Settings → Connections</span>
       </div>
     </SettingsRow>
     <SettingsRow label="Version">

@@ -2,7 +2,7 @@
 //! ```text
 //! molecp-cli --print a,b [--servers connections.yaml] [--user name] [--add-keys yes|no]
 //!       [--identity-file ~/.ssh/id_ed25519] [--app-internal]
-//! molecp-cli --render-yaml connections.yaml    (prints the file as the Connections tab would save it; connections
+//! molecp-cli --render-yaml connections.yaml    (prints the file as Settings → Connections would save it; connections
 //!       without id get new ids)
 //! molecp-cli --render-glossary glossary.yaml   (prints the file as the Glossary tab would save it)
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)

@@ -75,7 +75,7 @@ fn install_hint() -> &'static str {
 }
 
 /// A login (or anything else that may use the key) is running: touch notice, tunnel/terminal/mount/upload in
-/// progress, or a login test of the Connections tab.
+/// progress, or a login test of Settings → Connections.
 pub fn login_in_progress(core: &AppCore, tests_running: bool) -> bool {
     if tests_running || core.auth.current_touch().is_some() {
         return true;

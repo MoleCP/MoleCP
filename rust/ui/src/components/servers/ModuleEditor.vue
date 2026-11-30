@@ -236,7 +236,7 @@ function engine(v: "mysql" | "postgresql") {
           <span class="muted small">MB</span>
         </FormRow>
       </template>
-      <span class="muted small hint">Read only after you allow access (MCP tab → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>
+      <span class="muted small hint">Read only after you allow access (Settings → MCP → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>
     </template>
 
     <template v-else-if="module.type === 'mcp'">

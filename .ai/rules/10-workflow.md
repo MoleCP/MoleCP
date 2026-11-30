@@ -50,7 +50,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Every `--option` the CLI does not know exits with code 2 – an unknown option must never start anything else.
 - Prefer headless checks via the CLI:
   - `molecp-cli --print a,b --servers connections.yaml --user t [--app-internal]` → generated config
-  - `molecp-cli --render-yaml connections.yaml` → file as the Connections tab would save it (round-trip test)
+  - `molecp-cli --render-yaml connections.yaml` → file as Settings → Connections would save it (round-trip test)
   - Validate configs with `/opt/homebrew/bin/ssh -G -F <file> <host>`.
 - Regression check for config changes: render all servers before and after and `cmp` the outputs.
 - UI work: `cd rust/ui && npm run dev` + browser runs the UI against the mocks (`lib/mock*.ts`) – keep the mocks in
@@ -93,6 +93,10 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `rust/crates/data/tests/remote_e2e.rs` against `testenv/mcp/server.py` run locally on 127.0.0.1 (pymysql stubbed,
   `MOLECP_TEST_MCP_URL` / `MOLECP_TEST_MCP_PASSWORD`). PyMySQL needs `cryptography` for caching_sha2_password over TCP – the MCP
   container uses the MySQL socket instead (shared volume `mysql-run`).
+- Guide screenshots / the Activity GIF in a Linux container running as root (cloud sessions): Chromium refuses to
+  start without `--no-sandbox` – start it yourself (`--headless=new --no-sandbox --remote-debugging-port=9333
+  --remote-allow-origins='*'`) and run `shots.mjs` / `activity-gif.mjs` with `MOLECP_DEVTOOLS=1`; for
+  `render.sh` point `MOLECP_CHROME` at a two-line wrapper script that adds `--no-sandbox`.
 - Linux: `rust/docker/linux.sh cargo test|clippy …` headless; GUI, tray, FUSE and security keys need a real desktop
   (`docs/linux-cachyos-dev.md`).
 - Check CPU after UI changes (`ps -o pcpu= -p <pid>`) – event floods and re-render loops show up there first.

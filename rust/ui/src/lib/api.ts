@@ -9,8 +9,8 @@
 // App / windows
 //   app_info                                         → AppInfo (version, os, build time, appearance)
 //   event "appearance" "system"|"light"|"dark"       → recolor the window (Settings → General → Appearance)
-//   open_main_window      { tab?: MainTab, section?: string }  → void   (hides the panel, shows + focuses main window)
-//   open_settings         { tab?: SettingsTab }      → void   (window "settings", loads #/settings/<tab>)
+//   open_main_window      { tab?: MainTab, section?: DataSection }  → void   (hides the panel, shows + focuses main window)
+//   open_settings         { tab?: SettingsTab, section? } → void (window "settings", loads #/settings/<tab>[/<section>])
 //   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp])
 //   quit_app                                         → void
 //   panel_set_height      { height }                 → void   (panel window sizes to its content, ADR 0012)
@@ -52,7 +52,7 @@
 //   favorite_delete       { group }                  → void
 //   favorite_toggle       { group, server }          → void
 //
-// Connections tab (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
+// Settings → Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
 //   connections_drafts                                       → DraftsPayload
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
 //   connections_save      { drafts: ConnectionDraft[] }      → DraftsPayload  (writes connections.yaml, applies renames)
@@ -70,7 +70,7 @@
 //   database_login_delete { id }                     → void
 //   database_login_assign { server, login: string | null } → void   (null = SSH user)
 //
-// File sources for AI assistants (ADR 0037, MCP tab → File Sources) – metadata only, file content never reaches the UI
+// File sources for AI assistants (ADR 0037, Settings → MCP → File Sources) – metadata only, file content never reaches the UI
 //   file_sources                                     → FileSourcesView
 //   file_source_access    { id }                     → string   (login + metadata refresh when older than the limit)
 //   file_source_end_access { id }                    → FileSourcesView
@@ -83,7 +83,7 @@
 //   catalog_clear_all                                → void   (database catalogs, MCP table lists, file catalogs)
 //   event "files-changed" {}                         → reload (access, walk, summaries changed)
 //
-// MCP activity log (ADR 0040, MCP tab → Activity) – requests and outcome of AI assistant tool calls, never answers
+// MCP activity log (ADR 0040, the Activity tab) – requests and outcome of AI assistant tool calls, never answers
 //   mcp_log_state                                    → McpLogState  (settings, live entries, day files)
 //   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
 //   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
@@ -165,9 +165,23 @@ import { call, listenEngine } from "./backend";
 export type Os = "macos" | "linux" | "windows";
 /** Settings → General → Appearance: light/dark windows; system = follow the OS (default). */
 export type Appearance = "system" | "light" | "dark";
-export type MainTab = "connect" | "data" | "servers" | "mcp" | "activity";
+/** Main window tabs (ADR 0045): Connections and MCP configuration are Settings tabs since 2026-11-30. */
+export type MainTab = "connect" | "data" | "activity";
+/** Data tab: the database browser, or what AI assistants know about the databases (only while MCP is on). */
+export type DataSection = "databases" | "glossary" | "catalog";
 export type ServersSection = "servers" | "export";
-export type SettingsTab = "general" | "ssh" | "secrets" | "sftp" | "databases" | "mcp" | "requirements";
+/** Settings → MCP: the settings themselves, remote MCP servers, file sources. */
+export type McpSettingsSection = "general" | "remote" | "files";
+export type SettingsTab =
+  | "general"
+  | "ssh"
+  | "secrets"
+  | "sftp"
+  | "databases"
+  | "connections"
+  | "mcp"
+  | "requirements";
+export type SettingsSection = ServersSection | McpSettingsSection;
 
 export interface AppInfo {
   version: string;
@@ -318,7 +332,7 @@ export interface Overview {
   lock: LockState;
   touch: TouchNotice | null;
   mcpEnabled: boolean;
-  /** MCP and "Record activity" on (ADR 0040) */
+  /** MCP access on – the live activity needs no log files (ADR 0040 addendum 2026-11-30) */
   activityEnabled: boolean;
   terminalAppName: string;
 }
@@ -624,7 +638,7 @@ export interface Settings {
   sshIdentities: SshIdentity[];
   /** Id of the default identity ("" = none). */
   defaultIdentity: string;
-  /** Server id → identity id (personal settings in the Connections tab). */
+  /** Server id → identity id (personal settings in Settings → Connections). */
   identityAssignments: Record<string, string>;
   selectedServers: string[];
   connectServers: string[];
@@ -673,8 +687,9 @@ export interface Settings {
 /** Keys the UI keeps in `settings.ui` (per-user conveniences, never secrets). */
 export interface UiState {
   mainTab?: MainTab;
+  dataSection?: DataSection;
   serversSection?: ServersSection;
-  mcpSection?: string;
+  mcpSection?: McpSettingsSection;
   settingsTab?: SettingsTab;
   sftpBrowserShowHidden?: boolean;
   /** Team filter of the menu bar panel ("" / absent = all teams). */
@@ -871,10 +886,10 @@ const b = (ref: BrowserRef) => ({ server: ref.server, sftp: ref.sftp });
 export const api = {
   // app / windows
   appInfo: () => call<AppInfo>("app_info"),
-  openMainWindow: (tab?: MainTab, section?: string) => call<void>("open_main_window", { tab, section }),
+  openMainWindow: (tab?: MainTab, section?: DataSection) => call<void>("open_main_window", { tab, section }),
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
-  openSettings: (tab?: SettingsTab) => call<void>("open_settings", { tab }),
+  openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
   openBrowser: (server: string, sftp: boolean) => call<void>("open_browser", { server, sftp }),
   quit: () => call<void>("quit_app"),
   panelSetHeight: (height: number) => call<void>("panel_set_height", { height }),

@@ -1,4 +1,4 @@
-//! MCP tab → "Activity" (ADR 0040): the MCP activity log – live entries (running calls and the last ones), the day
+//! Activity tab (ADR 0040): the MCP activity log – live entries (running calls and the last ones), the day
 //! files, deleting the log and opening its folder, and the MCP processes of a former build ("End Old Sessions",
 //! `molecp_data::mcp_sessions`). On/off and the retention are settings (`settings_patch`:
 //! `mcpLogEnabled`, `mcpLogDays`); the live updates come as event `mcp-log` (`core::relay_mcp_log`).
@@ -24,8 +24,9 @@ pub struct DayFileView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpLogState {
+    /// "Write log files": finished calls go to the day files (the live view works without them).
     pub enabled: bool,
-    /// MCP access itself is on (the log records nothing while it is off).
+    /// MCP access itself is on (nothing is recorded while it is off).
     pub mcp_enabled: bool,
     pub days: u32,
     /// Running calls and the last entries, oldest first.
