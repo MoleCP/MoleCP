@@ -14,6 +14,11 @@
 //! MCP activity log (ADR 0040): every `tools/call` is announced to the app (`logStart`) and finished (`logEnd`); the
 //! app answers with a call id only while the log is on, and the control requests of that call carry it. The answer
 //! itself never leaves this process for the log – only its size in bytes, and the text of a failed call.
+//!
+//! Heartbeat (ADR 0040 addendum 2026-11-30): a `hello` to the app at start and every 30 s. Every control request
+//! carries this build (`control::send`), so after an app update the app lists this process as outdated even while
+//! the assistant is idle – before, only processes that happened to make a request were found and "End Old Sessions"
+//! missed the quiet ones.
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
@@ -47,6 +52,8 @@ pub struct McpEnv {
     pub connect_timeout: Duration,
     /// How often the remote tools are compared with the listed ones (5 s); `None` = no watcher (tests).
     pub tool_watch: Option<Duration>,
+    /// How often this process says `hello` to the app (30 s); `None` = no heartbeat (tests).
+    pub heartbeat: Option<Duration>,
 }
 
 impl McpEnv {
@@ -60,6 +67,7 @@ impl McpEnv {
             poll_interval: Duration::from_millis(500),
             connect_timeout: Duration::from_secs(mcp::CONNECT_TIMEOUT_SECS),
             tool_watch: Some(Duration::from_secs(5)),
+            heartbeat: Some(Duration::from_secs(30)),
         }
     }
 }
@@ -118,10 +126,28 @@ pub fn run(input: impl BufRead, output: impl Write + Send, env: &McpEnv) -> std:
         if let Some(interval) = env.tool_watch {
             scope.spawn(move || watch_tools(interval, env, output, watch, done));
         }
+        if let Some(interval) = env.heartbeat {
+            scope.spawn(move || heartbeat(interval, env, done));
+        }
         let result = serve(input, output, env, watch);
         done.store(true, Ordering::SeqCst);
         result
     })
+}
+
+/// `hello` to the app at start and every `interval` until stdin ends – the app learns this process and its build
+/// (`mcp_sessions`). No app running: the request just fails.
+fn heartbeat(interval: Duration, env: &McpEnv, done: &AtomicBool) {
+    let step = Duration::from_millis(250);
+    let mut waited = interval;
+    while !done.load(Ordering::SeqCst) {
+        if waited >= interval {
+            waited = Duration::ZERO;
+            let _ = control::send(&env.control_socket, &json!({"op": "hello"}));
+        }
+        std::thread::sleep(step);
+        waited += step;
+    }
 }
 
 /// Tells the client when the reviewed remote tools differ from the ones it listed (until stdin ends).

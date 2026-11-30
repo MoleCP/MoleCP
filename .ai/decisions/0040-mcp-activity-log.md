@@ -61,3 +61,19 @@ with the sparkle cut into the free bottom left corner – same size, so the menu
 colored badges do not fit template images, a title text ("✦ 2") would change its width with every call. A waiting
 touch keeps the hand icon on macOS. No animation (every frame would be an icon swap over D-Bus / the status item) and
 no "failed" badge that stays (the Activity tab shows that) – the badge is a "something is reading now" light.
+
+**Addendum 2026-11-30 – MCP processes of a former build (translated user report: "the activity of what ran through
+MoleCP was not shown"):** the entries come from the `--mcp` process, and a client keeps that process across an app
+update – it still ran the former `molecp-cli` and nothing reached the log, while a fresh process logged at once.
+`control::send` adds `"build"` (`molecp_data::mcp_sessions::BUILD` = package version + `MOLECP_BUILD_TIME`, the same
+in app and CLI of one bundle) to every request; the control socket remembers each peer whose argv contains `--mcp` and
+whose build differs or is missing (`McpSessions`, dropped when the pid ends), sends `mcp-sessions` on changes, and
+MCP → Activity shows a notice with **End Old Sessions** (SIGTERM, then SIGKILL after 2 s; the argv is checked again
+right before, so a reused pid is never signalled). Rejected: re-exec'ing the new binary inside the old process (the
+MCP session state – initialize, listed tools – would be lost mid-session, and the old code does not know how);
+comparing start times with the bundle's file times (`ditto` keeps the build's mtime; a time heuristic); dev builds
+without `MOLECP_BUILD_TIME` all look the same – only `rust/build.sh` builds are told apart. Heartbeat (same day,
+translated user report: "pressed End, the old version kept running"): the list only knew processes that had made a
+request since the update – an idle assistant's process was missed. The MCP process now sends `{"op":"hello"}` at
+start and every 30 s, so after the next update every older process is listed within 30 s. Processes of builds
+before the heartbeat are still found only when they make a request.

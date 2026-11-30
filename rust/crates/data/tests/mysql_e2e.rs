@@ -236,6 +236,7 @@ fn mysql_end_to_end() {
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(1),
         tool_watch: None,
+        heartbeat: None,
     };
     let answer = mcp_stdio::call(
         "query",

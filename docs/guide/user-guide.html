@@ -338,6 +338,10 @@ assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after 
 searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval
 dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. The log is off by default because requests can contain
 personal data (for example values in SQL).</p>
+<p>After updating MoleCP, an assistant that was already running keeps using the former version of MoleCP's MCP part
+until it reconnects – its calls do not show up here. The Activity tab then says so ("…uses an older MoleCP
+version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in the assistant afterwards (Claude Code:
+<code>/mcp</code>, Claude Desktop: restart it).</p>
 <ul>
   <li>The <b>data flow</b> shows your assistants on the left, MoleCP in the middle and databases, file sources, remote
     MCP servers and the catalog on the right. A running call moves along its line; when it ends, the line flashes green
