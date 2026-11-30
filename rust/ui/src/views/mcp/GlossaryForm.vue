@@ -12,7 +12,8 @@ import DPopover from "../../components/data/DPopover.vue";
 
 const props = defineProps<{ entry: GlossaryEntry }>();
 const store = useGlossary();
-const problems = computed(() => problemsOf(props.entry, store.drafts));
+const problems = computed(() => problemsOf(props.entry, store.drafts, store.draftScopes));
+const fileScopes = computed(() => store.draftScopes.filter((s) => s.trim()));
 const typed = computed(() => store.tablePickerFilter.trim());
 let columnCounter = 0;
 
@@ -36,7 +37,7 @@ function removeTable(table: GlossaryTable) {
 const shownTables = computed(() => props.entry.tables.filter((t) => t.name.trim()));
 function scopeMenu(event: MouseEvent) {
   const chosen = scopeList(props.entry).map((s) => s.toLowerCase());
-  const items: MenuItem[] = store.scopeOptions
+  const items: MenuItem[] = store.termScopeOptions
     .filter((o) => !chosen.includes(o.value.toLowerCase()))
     .map((o) => ({ label: o.label, action: () => props.entry.scopes.push(o.value) }));
   if (!items.length) items.push({ label: store.databases.length ? "Every database is chosen" : "No databases in your connections yet", disabled: true });
@@ -102,14 +103,18 @@ function columnMenu(event: MouseEvent) {
         <span>Used for</span>
         <div class="d-col" style="gap: 4px; flex: 1">
           <div class="d-row" style="gap: 6px; flex-wrap: wrap">
-            <span v-if="!scopeList(entry).length" class="d-muted">Everywhere</span>
+            <span v-if="!scopeList(entry).length" class="d-muted">{{ fileScopes.length ? `Like the glossary (${fileScopes.map(store.scopeLabel).join(", ")})` : "Everywhere" }}</span>
             <span v-for="scope in entry.scopes.filter((s) => s.trim())" :key="scope" class="g-chip">
               <DIcon name="cylinder" :size="11" /> {{ store.scopeLabel(scope) }}
               <button v-dtip="'Remove'" :aria-label="`Remove ${scope}`" class="g-chip-x" @click="removeScope(scope)"><DIcon name="x" :size="9" /></button>
             </span>
             <button class="d-link d-row" style="gap: 4px" @click="scopeMenu"><DIcon name="plus" :size="11" /> Connection or Database…</button>
           </div>
-          <span class="d-muted d-caption">Optional – only when the term means something on these databases only. AI assistants see it (and its team rule) only when one of them is involved.</span>
+          <span class="d-muted d-caption">{{
+            fileScopes.length
+              ? "Optional – narrows the term to some of the glossary's databases."
+              : "Optional – only when the term means something on these databases only. AI assistants see it (and its team rule) only when one of them is involved."
+          }}</span>
         </div>
       </div>
     </section>
@@ -239,14 +244,6 @@ function columnMenu(event: MouseEvent) {
 .g-table-row {
   padding: 2px 0;
   gap: 6px;
-}
-.g-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--d-line);
-  border-radius: 10px;
-  padding: 1px 4px 1px 8px;
 }
 .g-chip-x {
   display: inline-flex;

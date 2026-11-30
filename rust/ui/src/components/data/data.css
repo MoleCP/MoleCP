@@ -622,6 +622,25 @@
   overflow-y: auto;
   padding: 0 6px 6px;
 }
+.g-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--d-line);
+  border-radius: 10px;
+  padding: 1px 4px 1px 8px;
+}
+/* MCP tab → Glossary: file switch and the file's "Used for" (ADR 0044) */
+.g-filebar {
+  flex: none;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--d-line);
+}
+.g-filebar .g-chip {
+  padding-right: 8px;
+}
 .g-list-section {
   font-size: 11px;
   font-weight: 600;

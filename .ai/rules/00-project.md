@@ -156,7 +156,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
-| `data/src/glossary_store.rs` | Glossary file (own copy or chosen file), file watch |
+| `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
 | `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
 | `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Cursor |
@@ -200,7 +200,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
-  chosen in the MCP tab), `catalog/<server>.json` (0600, folder 0700; further databases of a server
+  chosen in the MCP tab; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
   SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder

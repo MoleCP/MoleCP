@@ -274,13 +274,11 @@ pub fn find(query: &str, glossary: &GlossaryLoad, all: &[Source]) -> Answer {
         .iter()
         .flat_map(|e| e.table_list().into_iter().map(|t| t.to_lowercase()))
         .collect();
-    // Bound tables name their source first (ADR 0042)
+    // Bound tables name their source first (ADR 0042), tables of a scoped term its scope (ADR 0044)
     let mut bound: HashMap<String, Vec<SourceScope>> = HashMap::new();
     for entry in &terms {
-        for (table, scope) in entry.bound_tables() {
-            if let Some(scope) = scope {
-                bound.entry(table.to_lowercase()).or_default().push(scope);
-            }
+        for (table, scopes) in lookup_scopes(entry) {
+            bound.entry(table.to_lowercase()).or_default().extend(scopes);
         }
     }
     // A term found by its name or alias also searches for its codes (term and short aliases): "VIP customers"
@@ -556,6 +554,8 @@ fn glossary_lines(entry: &GlossaryEntry, sources: &[&Source]) -> Vec<String> {
         let having = ordered(&having);
         let missing = "not in your data catalog (no access, or server never connected)";
         let Some(scope) = scope else {
+            // a term of a dedicated glossary names its own databases first (ADR 0044)
+            let having = bound_first(&having, &entry.scope_list());
             let found = if having.is_empty() {
                 missing.to_owned()
             } else {
@@ -570,11 +570,27 @@ fn glossary_lines(entry: &GlossaryEntry, sources: &[&Source]) -> Vec<String> {
         } else if having.is_empty() {
             missing.to_owned()
         } else {
-            // the binding never hides a table: it was moved, renamed or the bound catalog is missing
-            format!(
-                "not in the catalog of its bound source (moved?) – found on {}",
-                labels(&having)
-            )
+            // the binding never hides a table: it was moved, renamed or the bound catalog is missing. Tables mostly
+            // move inside one server – another database of the bound connection is named first (ADR 0044).
+            let (same, elsewhere): (Vec<&Source>, Vec<&Source>) =
+                having.iter().partition(|s| scope.same_connection(&s.id));
+            if same.is_empty() {
+                format!(
+                    "not in the catalog of its bound source (moved?) – found on {}",
+                    labels(&having)
+                )
+            } else if elsewhere.is_empty() {
+                format!(
+                    "not in the catalog of its bound source (moved within the server?) – found on {}",
+                    labels(&same)
+                )
+            } else {
+                format!(
+                    "not in the catalog of its bound source (moved within the server?) – found on {}, also on {}",
+                    labels(&same),
+                    labels(&elsewhere)
+                )
+            }
         };
         lines.push(format!("  table {table} (bound to {}): {found}", scope.text()));
     }
@@ -653,11 +669,33 @@ fn matches(scope: &SourceScope, source: &Source) -> bool {
     scope.matches(id, module)
 }
 
-/// Sources a glossary binding names first, the rest in their order.
+/// Sources a glossary binding names first, then other databases of the same connection (tables mostly move inside
+/// one server – ADR 0044), the rest in their order.
 fn bound_first<'a>(sources: &[&'a Source], scopes: &[SourceScope]) -> Vec<&'a Source> {
-    let is_bound = |s: &&Source| scopes.iter().any(|scope| matches(scope, s));
-    let first = sources.iter().copied().filter(is_bound);
-    first.chain(sources.iter().copied().filter(|s| !is_bound(s))).collect()
+    let rank = |s: &&Source| {
+        if scopes.iter().any(|scope| matches(scope, s)) {
+            0
+        } else if scopes.iter().any(|scope| scope.same_connection(&s.id)) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut out = sources.to_vec();
+    // stable: the order inside a rank stays (connected first)
+    out.sort_by_key(rank);
+    out
+}
+
+/// Where each table of a term is looked up first: its bound source, else the term's scope (ADR 0042/0044).
+fn lookup_scopes(entry: &GlossaryEntry) -> Vec<(String, Vec<SourceScope>)> {
+    let own = entry.scope_list();
+    entry
+        .bound_tables()
+        .into_iter()
+        .map(|(table, bound)| (table, bound.map_or_else(|| own.clone(), |b| vec![b])))
+        .filter(|(_, scopes)| !scopes.is_empty())
+        .collect()
 }
 
 /// Connected servers first.
@@ -693,18 +731,24 @@ pub fn describe(
         .filter(|s| s.usable() && server.map_or(!s.explicit, |id| s.id == id))
         .collect();
     let having_unordered: Vec<&Source> = candidates.iter().copied().filter(|s| has(s, &wanted)).collect();
-    // Terms naming the table: global ones and those scoped to a source that has it (ADR 0042)
+    // Terms naming the table: global ones and those scoped to a source that has it (ADR 0042) – or to another
+    // database of the same server (the table moved inside it, ADR 0044)
     let having_keys = keys(&having_unordered);
     let terms: Vec<&GlossaryEntry> = glossary
         .iter()
         .filter(|e| e.table_list().iter().any(|t| case_insensitive_eq(t, &wanted)))
-        .filter(|e| e.applies_to(having_keys.iter().copied()))
+        .filter(|e| {
+            e.applies_to(having_keys.iter().copied())
+                || e.scope_list()
+                    .iter()
+                    .any(|scope| having_unordered.iter().any(|s| scope.same_connection(&s.id)))
+        })
         .collect();
     let scopes: Vec<SourceScope> = terms
         .iter()
-        .flat_map(|e| e.bound_tables())
+        .flat_map(|e| lookup_scopes(e))
         .filter(|(t, _)| case_insensitive_eq(t, &wanted))
-        .filter_map(|(_, scope)| scope)
+        .flat_map(|(_, scopes)| scopes)
         .collect();
     let having = bound_first(&ordered(&having_unordered), &scopes);
     let found = having.first().and_then(|first| {
@@ -1018,5 +1062,73 @@ mod tests {
         );
         let answer = describe("shop.orders", Some("archive"), &entries, &all, &fmt);
         assert!(!answer.text.contains("status 3"), "{}", answer.text);
+    }
+
+    #[test]
+    fn dedicated_glossary_and_tables_moved_inside_a_server() {
+        use crate::glossary::{GlossaryFile, GlossaryTable};
+        // ADR 0044: a glossary for reports1/mysql; the table moved to another database of the same server
+        let mut mysql = source("reports1", "connected", vec![]);
+        mysql.module = Some("mysql".into());
+        let mut second = source(
+            "reports1/archive",
+            "disconnected",
+            vec![table("shop", "orders", 5, &["status"])],
+        );
+        second.module = Some("archive".into());
+        let other = source("live", "connected", vec![table("shop", "orders", 9, &["status"])]);
+        let all = vec![other, mysql, second];
+        let file = GlossaryFile {
+            scopes: vec!["reports1/mysql".into()],
+            entries: vec![
+                GlossaryEntry {
+                    term: "Order status".into(),
+                    tables: vec![GlossaryTable {
+                        name: "shop.orders".into(),
+                        source: Some("reports1/mysql".into()),
+                    }],
+                    ..Default::default()
+                },
+                GlossaryEntry {
+                    term: "Order count".into(),
+                    tables: vec![GlossaryTable::unbound("shop.orders")],
+                    ..Default::default()
+                },
+            ],
+        };
+        let glossary = GlossaryLoad {
+            entries: file.effective_entries(),
+            error: None,
+        };
+        let text = find("order status", &glossary, &all).text;
+        assert!(text.contains("- Order status (only for reports1/mysql)"), "{text}");
+        assert!(
+            text.contains(
+                "(bound to reports1/mysql): not in the catalog of its bound source (moved within the server?) – found on \
+                 reports1/archive (disconnected), also on live (connected)"
+            ),
+            "{text}"
+        );
+        // the same server comes first, also before a connected other server
+        assert!(
+            text.contains("  servers: reports1/archive (disconnected), live (connected)"),
+            "{text}"
+        );
+        // a term of the dedicated glossary without binding: its own server first
+        let text = find("order count", &glossary, &all).text;
+        assert!(
+            text.contains("  table shop.orders: on reports1/archive (disconnected), live (connected)"),
+            "{text}"
+        );
+        // the glossary does not count where its database is not searched
+        let text = find("order status", &glossary, &all[..1]).text;
+        assert!(!text.contains("Order status"), "{text}");
+        let fmt = |_: Timestamp| "D".to_owned();
+        let answer = describe("shop.orders", None, &glossary.entries, &all, &fmt);
+        assert!(
+            answer.text.contains("columns from the catalog of reports1/archive"),
+            "{}",
+            answer.text
+        );
     }
 }

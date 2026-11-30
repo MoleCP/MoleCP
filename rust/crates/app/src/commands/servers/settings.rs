@@ -47,6 +47,10 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         return Err("Settings could not be read".to_owned());
     };
     for (key, value) in patch {
+        if key == "glossaryExtraPaths" {
+            // only files the user picked in a native panel (MCP tab → Glossary) – ADR 0044
+            return Err("Glossary files are changed in MCP → Glossary".to_owned());
+        }
         if key == "ui" {
             let Value::Object(changes) = value else {
                 return Err("Invalid UI state".to_owned());
@@ -412,7 +416,8 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
     let desktop = locked(&state.claude_desktop);
     let (desktop_message, desktop_pending) = (desktop.message.clone(), desktop.pending);
     drop(desktop);
-    let glossary_path = molecp_data::glossary_store::current_path(settings.glossary_path.as_deref());
+    let glossary_paths =
+        molecp_data::glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
     let ctx = requirements_context(core, state);
     let mysql_found = molecp_data::db::client_path(DatabaseEngine::Mysql, &settings.mysql_path).is_some();
     let psql_found = molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some();
@@ -463,8 +468,15 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             running: core.updater.running().len(),
         },
         glossary: GlossaryStatus {
-            count: molecp_data::glossary_store::load(&glossary_path).map_or(0, |e| e.len()),
-            path: tilde(&glossary_path),
+            count: glossary_paths
+                .iter()
+                .map(|p| molecp_data::glossary_store::load(p).map_or(0, |f| f.entries.len()))
+                .sum(),
+            path: match glossary_paths.as_slice() {
+                [] => String::new(),
+                [one] => tilde(one),
+                [first, rest @ ..] => format!("{} and {} more", tilde(first), rest.len()),
+            },
         },
         mcp: McpStatus {
             claude_code: code.into(),

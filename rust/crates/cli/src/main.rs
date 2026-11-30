@@ -281,13 +281,14 @@ fn print_config(names: &str, args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--mcp`: the stdio MCP server. The glossary for the instructions comes from the settings file (`glossaryPath`,
-/// else the own copy); tool calls use the glossary the app names.
+/// `--mcp`: the stdio MCP server. The glossaries for the instructions come from the settings file (`glossaryPath`,
+/// else the own copy, plus `glossaryExtraPaths`); tool calls use the glossaries the app names.
 fn mcp() -> ExitCode {
     let settings =
         molecp_engine::settings::Settings::load(&molecp_engine::settings::settings_path()).unwrap_or_default();
-    let glossary = molecp_data::glossary_store::current_path(settings.glossary_path.as_deref());
-    let env = molecp_data::mcp_stdio::McpEnv::new(glossary, env!("CARGO_PKG_VERSION"));
+    let glossaries =
+        molecp_data::glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
+    let env = molecp_data::mcp_stdio::McpEnv::new(glossaries, env!("CARGO_PKG_VERSION"));
     match molecp_data::mcp_stdio::run(std::io::stdin().lock(), output::protocol_writer(), &env) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

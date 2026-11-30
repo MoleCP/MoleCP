@@ -77,12 +77,14 @@
 //   mcp_catalog_delete         { serverId }                                    → void
 //   mcp_catalog_reveal         { serverId }                                    → void   (Finder / file manager)
 //   mcp_catalog_index          {}                                              → IndexedTable[]
-//   glossary_load              {}                                              → GlossaryState
-//   glossary_save              { entries }                                     → GlossaryState (rejects kind "invalid")
-//   glossary_use_file          {}                                              → GlossaryState | null (null = cancelled)
-//   glossary_save_as           { entries }                                     → GlossaryState | null
-//   glossary_use_own_copy      {}                                              → GlossaryState
-//   glossary_export            { entries }                                     → boolean (false = cancelled)
+//   glossary_load              { index? }                                      → GlossaryState (index = file to edit, 0 = main)
+//   glossary_save              { entries, scopes }                             → GlossaryState (rejects kind "invalid")
+//   glossary_use_file          {}                                              → GlossaryState | null (null = cancelled; replaces the edited file)
+//   glossary_save_as           { entries, scopes }                             → GlossaryState | null
+//   glossary_use_own_copy      {}                                              → GlossaryState (main glossary)
+//   glossary_add_file          { create }                                      → GlossaryState | null (further file, ADR 0044)
+//   glossary_remove_file       {}                                              → GlossaryState (edited further file off the list)
+//   glossary_export            { entries, scopes }                             → boolean (false = cancelled)
 //   glossary_import            {}                                              → GlossaryEntry[] | null
 //   db_logins                  {}                                              → DatabaseLogins
 //   db_login_assign            { serverId, loginId }                           → void   (loginId null = SSH user)
@@ -604,8 +606,20 @@ export interface GlossaryState {
   /** e.g. ~/Library/Application Support/MoleCP/glossary.yaml */
   displayPath: string;
   isOwnCopy: boolean;
+  /** The whole file is for these connections/databases (ADR 0044); [] = global glossary */
+  scopes: string[];
   entries: GlossaryEntry[];
   loadError: string | null;
+  /** Every glossary file, the main one first; fileIndex = the one being edited */
+  files: GlossaryFileInfo[];
+  fileIndex: number;
+}
+
+export interface GlossaryFileInfo {
+  displayPath: string;
+  name: string;
+  scopes: string[];
+  count: number;
 }
 
 export interface DatabaseLogin {
@@ -803,12 +817,14 @@ export const mcpApi = {
   deleteCatalog: (serverId: string) => call<void>("mcp_catalog_delete", { serverId }),
   revealCatalog: (serverId: string) => call<void>("mcp_catalog_reveal", { serverId }),
   catalogIndex: () => call<IndexedTable[]>("mcp_catalog_index"),
-  glossaryLoad: () => call<GlossaryState>("glossary_load"),
-  glossarySave: (entries: GlossaryEntry[]) => call<GlossaryState>("glossary_save", { entries }),
+  glossaryLoad: (index?: number) => call<GlossaryState>("glossary_load", index === undefined ? {} : { index }),
+  glossarySave: (entries: GlossaryEntry[], scopes: string[]) => call<GlossaryState>("glossary_save", { entries, scopes }),
   glossaryUseFile: () => call<GlossaryState | null>("glossary_use_file"),
-  glossarySaveAs: (entries: GlossaryEntry[]) => call<GlossaryState | null>("glossary_save_as", { entries }),
+  glossarySaveAs: (entries: GlossaryEntry[], scopes: string[]) => call<GlossaryState | null>("glossary_save_as", { entries, scopes }),
   glossaryUseOwnCopy: () => call<GlossaryState>("glossary_use_own_copy"),
-  glossaryExport: (entries: GlossaryEntry[]) => call<boolean>("glossary_export", { entries }),
+  glossaryAddFile: (create: boolean) => call<GlossaryState | null>("glossary_add_file", { create }),
+  glossaryRemoveFile: () => call<GlossaryState>("glossary_remove_file"),
+  glossaryExport: (entries: GlossaryEntry[], scopes: string[]) => call<boolean>("glossary_export", { entries, scopes }),
   glossaryImport: () => call<GlossaryEntry[] | null>("glossary_import"),
   logins: () => call<DatabaseLogins>("db_logins"),
   assignLogin: (serverId: string, loginId: string | null) => call<void>("db_login_assign", { serverId, loginId }),

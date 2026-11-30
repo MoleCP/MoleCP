@@ -76,6 +76,21 @@ impl SourceScope {
         }
     }
 
+    /// Is `other` the same or a narrower scope (`reports1` covers `reports1/mysql`)?
+    pub fn covers(&self, other: &SourceScope) -> bool {
+        case_insensitive_eq(&self.connection, &other.connection)
+            && self
+                .module
+                .as_deref()
+                .is_none_or(|wanted| other.module.as_deref().is_some_and(|m| case_insensitive_eq(m, wanted)))
+    }
+
+    /// Same connection (server) as the source `id` – a table moved inside one server is looked up there first.
+    pub fn same_connection(&self, id: &str) -> bool {
+        let server = id.split_once('/').map_or(id, |(s, _)| s);
+        case_insensitive_eq(server, &self.connection)
+    }
+
     /// Does this scope cover the database source `id` (`<server>` or `<server>/<label>`, ADR 0031) whose module
     /// label is `module`? The first database's id is the bare server id, so `reports1/mysql` also matches the source
     /// `reports1` with the module `mysql`. Case-insensitive like MCP server names.
@@ -273,7 +288,68 @@ impl GlossaryEntry {
 /// The terms of one glossary.yaml, in file order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlossaryFile {
+    /// The whole file is for these connections / database modules (ADR 0044) – a glossary dedicated to one
+    /// database. Empty = a global glossary (the file is a plain list of terms, as before).
+    pub scopes: Vec<String>,
     pub entries: Vec<GlossaryEntry>,
+}
+
+impl GlossaryFile {
+    /// The terms as the MCP tools use them: a term without an own scope gets the file's scope (ADR 0044).
+    pub fn effective_entries(&self) -> Vec<GlossaryEntry> {
+        let scopes = clean_scopes(&self.scopes);
+        self.entries
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                if entry.is_global() {
+                    entry.scopes.clone_from(&scopes);
+                }
+                entry
+            })
+            .collect()
+    }
+}
+
+fn clean_scopes(scopes: &[String]) -> Vec<String> {
+    scopes
+        .iter()
+        .map(|s| trim_blank(s).to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Problems of a file scope (invalid names) – refused on load, shown in the editor.
+pub fn file_scope_problems(scopes: &[String]) -> Vec<String> {
+    clean_scopes(scopes)
+        .iter()
+        .filter_map(|s| SourceScope::parse(s).err())
+        .collect()
+}
+
+/// A term's own scope must lie inside the file's scope (a narrower database of it): a glossary dedicated to
+/// `reports1` may hold a term only for `reports1/mysql`, never one for another connection (ADR 0044).
+pub fn outside_file_scope(entry: &GlossaryEntry, file_scopes: &[String]) -> Vec<String> {
+    let file: Vec<SourceScope> = clean_scopes(file_scopes)
+        .iter()
+        .filter_map(|s| SourceScope::parse(s).ok())
+        .collect();
+    if file.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<String> = file.iter().map(SourceScope::text).collect();
+    entry
+        .scope_list()
+        .iter()
+        .filter(|own| !file.iter().any(|f| f.covers(own)))
+        .map(|own| {
+            format!(
+                "“{}” is outside the glossary's scope ({})",
+                own.text(),
+                names.join(", ")
+            )
+        })
+        .collect()
 }
 
 /// Settings key of the chosen glossary file (e.g. in a shared git repo); without it the app's own copy
@@ -287,9 +363,29 @@ pub fn load(text: &str) -> Result<GlossaryFile, CatalogError> {
     if value == Value::Null {
         return Ok(GlossaryFile::default());
     }
-    let Some(items) = value.as_list() else {
-        return Err(CatalogError("glossary.yaml must contain a list of terms".into()));
+    // A glossary dedicated to a database: `scope:` + `terms:` (ADR 0044); otherwise a plain list of terms
+    let (file_scopes, items): (Vec<String>, &[Value]) = if let Some(items) = value.as_list() {
+        (Vec::new(), items)
+    } else if let Some(terms) = value.get("terms") {
+        let scopes = match value.get("scope") {
+            Some(Value::List(list)) => list.iter().filter_map(Value::as_string).collect(),
+            Some(Value::Scalar(s)) => vec![s.clone()],
+            _ => Vec::new(),
+        };
+        let items = match terms {
+            Value::List(list) => list.as_slice(),
+            Value::Null => &[],
+            _ => return Err(CatalogError("glossary.yaml: 'terms' must be a list of terms".into())),
+        };
+        (scopes, items)
+    } else {
+        return Err(CatalogError(
+            "glossary.yaml must contain a list of terms (or 'scope' and 'terms')".into(),
+        ));
     };
+    if let Some(problem) = file_scope_problems(&file_scopes).first() {
+        return Err(CatalogError(format!("Glossary scope: {problem}")));
+    }
     let mut entries = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         let term = item.get("term").and_then(Value::as_str).unwrap_or_default();
@@ -341,7 +437,8 @@ pub fn load(text: &str) -> Result<GlossaryFile, CatalogError> {
             always: item.get("always").and_then(Value::as_bool).unwrap_or(false),
         };
         // Scopes and bound sources are names – a shared file with anything else is refused (ADR 0042)
-        if let Some(problem) = entry.name_problems().first() {
+        let outside = outside_file_scope(&entry, &file_scopes);
+        if let Some(problem) = entry.name_problems().first().or(outside.first()) {
             return Err(CatalogError(format!(
                 "Glossary entry {} ({term}): {problem}",
                 index + 1
@@ -349,7 +446,10 @@ pub fn load(text: &str) -> Result<GlossaryFile, CatalogError> {
         }
         entries.push(entry);
     }
-    Ok(GlossaryFile { entries })
+    Ok(GlossaryFile {
+        scopes: clean_scopes(&file_scopes),
+        entries,
+    })
 }
 
 /// A `tables` item: `schema.table` or `{table: schema.table, source: connection[/module]}`.
@@ -371,9 +471,38 @@ fn text_of(value: Option<&Value>) -> String {
 
 /// The file as the Glossary tab saves it (byte-identical to `tests/golden/glossary.render.yaml`).
 pub fn render(file: &GlossaryFile) -> String {
+    let terms = render_terms(&file.entries);
+    let scopes = clean_scopes(&file.scopes);
+    if scopes.is_empty() {
+        return format!("---\n{terms}");
+    }
+    // A dedicated glossary: the file scope first, the terms indented below `terms:` (ADR 0044)
     let mut out = String::from("---\n");
+    match scopes.as_slice() {
+        [one] => out += &field("scope", one, 0),
+        several => {
+            out += "scope:\n";
+            for scope in several {
+                let _ = writeln!(out, "  - {}", quote(scope));
+            }
+        }
+    }
+    out += "terms:\n";
+    // blank lines inside literal blocks stay blank (the YAML reader keeps them in the block)
+    for line in terms.lines() {
+        if line.is_empty() {
+            out.push('\n');
+        } else {
+            let _ = writeln!(out, "  {line}");
+        }
+    }
+    out
+}
+
+fn render_terms(entries: &[GlossaryEntry]) -> String {
+    let mut out = String::new();
     let mut last_topic: Option<String> = None;
-    for entry in grouped(&file.entries) {
+    for entry in grouped(entries) {
         let topic = trim_blank(&entry.topic);
         if last_topic.as_deref() != Some(topic) {
             let _ = writeln!(out, "# {}", if topic.is_empty() { "general" } else { topic });
@@ -502,10 +631,18 @@ fn block(key: &str, value: &str, indent: usize) -> String {
 // MARK: Editing (pure parts of GlossaryStore)
 
 /// Drafts with problems that prevent saving (Save is disabled while any exist).
-pub fn draft_problems(drafts: &[GlossaryEntry]) -> Vec<(&GlossaryEntry, Vec<String>)> {
+/// `file_scopes` = the file's own scope (ADR 0044): a term's scope must lie inside it.
+pub fn draft_problems<'a>(
+    drafts: &'a [GlossaryEntry],
+    file_scopes: &[String],
+) -> Vec<(&'a GlossaryEntry, Vec<String>)> {
     drafts
         .iter()
-        .map(|d| (d, d.problems(drafts)))
+        .map(|d| {
+            let mut list = d.problems(drafts);
+            list.extend(outside_file_scope(d, file_scopes));
+            (d, list)
+        })
         .filter(|(_, p)| !p.is_empty())
         .collect()
 }
@@ -680,7 +817,7 @@ mod tests {
         assert!(load("").unwrap().entries.is_empty());
         assert_eq!(
             load("a: 1\n").unwrap_err().0,
-            "glossary.yaml must contain a list of terms"
+            "glossary.yaml must contain a list of terms (or 'scope' and 'terms')"
         );
         assert_eq!(
             load("- topic: x\n").unwrap_err().0,
@@ -753,6 +890,60 @@ mod tests {
         assert_eq!(render(&load(&rendered).unwrap()), rendered);
         assert!(!status.is_global() && GlossaryEntry::new().is_global());
         assert_eq!(file.entries[1].scope_text(), "archive, reports1/pg");
+    }
+
+    #[test]
+    fn dedicated_glossary_file() {
+        // ADR 0044: `scope` + `terms` – the file's scope goes to every term without an own one
+        let text = "scope: reports1\nterms:\n  - term: Status 3\n    example: |\n      SELECT 1\n\n      SELECT 2\n  \
+                    - term: Replica\n    scope: reports1/mysql\n";
+        let file = load(text).unwrap();
+        assert_eq!(file.scopes, vec!["reports1"]);
+        assert!(file.entries[0].is_global());
+        let effective = file.effective_entries();
+        assert_eq!(effective[0].scopes, vec!["reports1"]);
+        assert_eq!(effective[1].scopes, vec!["reports1/mysql"]);
+        let rendered = render(&file);
+        assert!(
+            rendered.starts_with("---\nscope: reports1\nterms:\n  # general\n  - term: Status 3\n"),
+            "{rendered}"
+        );
+        // blank lines inside a literal block stay blank
+        assert!(rendered.contains("      SELECT 1\n\n      SELECT 2\n"), "{rendered}");
+        assert_eq!(render(&load(&rendered).unwrap()), rendered);
+        assert_eq!(load(&rendered).unwrap().entries[0].example, "SELECT 1\n\nSELECT 2");
+        // several scopes as a list; no scope renders the plain list as before
+        let several = GlossaryFile {
+            scopes: vec!["a".into(), "b/pg".into()],
+            entries: Vec::new(),
+        };
+        assert_eq!(render(&several), "---\nscope:\n  - a\n  - b/pg\nterms:\n");
+        assert!(load(&render(&several)).unwrap().entries.is_empty());
+        assert!(render(&GlossaryFile::default()) == "---\n");
+        // a term outside the file's scope, an invalid file scope, terms that are no list: refused
+        assert!(load("scope: reports1\nterms:\n  - term: X\n    scope: archive\n").is_err());
+        assert!(load("scope: \"-x\"\nterms:\n  - term: X\n").is_err());
+        assert!(load("scope: a\nterms: x\n").is_err());
+        assert!(load("scope: a\n").is_err());
+        // covers / outside_file_scope
+        let wide = SourceScope::parse("reports1").unwrap();
+        let narrow = SourceScope::parse("Reports1/mysql").unwrap();
+        assert!(wide.covers(&narrow) && !narrow.covers(&wide) && narrow.covers(&narrow));
+        let entry = GlossaryEntry {
+            term: "X".into(),
+            scopes: vec!["archive".into()],
+            ..GlossaryEntry::new()
+        };
+        assert_eq!(outside_file_scope(&entry, &[]).len(), 0);
+        assert_eq!(
+            outside_file_scope(&entry, &["reports1".into()]),
+            vec!["“archive” is outside the glossary's scope (reports1)"]
+        );
+        assert_eq!(
+            draft_problems(std::slice::from_ref(&entry), &["reports1".into()]).len(),
+            1
+        );
+        assert!(wide.same_connection("reports1/archive") && !wide.same_connection("reports10"));
     }
 
     #[test]

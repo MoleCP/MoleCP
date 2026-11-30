@@ -41,9 +41,9 @@ use crate::updater::date_text;
 pub struct McpEnv {
     pub control_socket: PathBuf,
     pub catalog: CatalogStore,
-    /// Glossary of the settings (`glossaryPath` or the own copy) – used for the `initialize` instructions and when the
-    /// app does not name its glossary.
-    pub default_glossary: PathBuf,
+    /// Glossary files of the settings (`glossaryPath` or the own copy, then `glossaryExtraPaths`) – used for the
+    /// `initialize` instructions and when the app does not name its glossaries.
+    pub default_glossaries: Vec<PathBuf>,
     /// `serverInfo.version`.
     pub version: String,
     /// Poll interval while waiting for an approved tunnel (0.5 s).
@@ -57,12 +57,12 @@ pub struct McpEnv {
 }
 
 impl McpEnv {
-    /// Defaults of the real app: control socket, catalog folder, `glossary` = the settings' glossary path.
-    pub fn new(default_glossary: PathBuf, version: &str) -> Self {
+    /// Defaults of the real app: control socket, catalog folder, `glossaries` = the settings' glossary files.
+    pub fn new(default_glossaries: Vec<PathBuf>, version: &str) -> Self {
         Self {
             control_socket: control::default_socket_path(),
             catalog: CatalogStore::default(),
-            default_glossary,
+            default_glossaries,
             version: version.to_owned(),
             poll_interval: Duration::from_millis(500),
             connect_timeout: Duration::from_secs(mcp::CONNECT_TIMEOUT_SECS),
@@ -217,7 +217,7 @@ fn serve<W: Write>(
                     .get("protocolVersion")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let glossary = glossary_store::load_for_mcp(&env.default_glossary);
+                let glossary = glossary_store::load_for_mcp(&env.default_glossaries);
                 json!({"jsonrpc": "2.0", "id": id, "result": {
                     "protocolVersion": mcp::negotiate_protocol(requested),
                     "capabilities": {"tools": {"listChanged": true}},
@@ -434,11 +434,11 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
     let Some(info) = control::send(socket, &json!({"op": "servers", "all": true})) else {
         return Answer::error(mcp::NOT_RUNNING);
     };
-    let glossary_path = info
-        .get("glossary")
-        .and_then(Value::as_str)
-        .map_or_else(|| env.default_glossary.clone(), PathBuf::from);
-    let glossary = glossary_store::load_for_mcp(&glossary_path);
+    let glossary_paths: Vec<PathBuf> = match info.get("glossaries").and_then(Value::as_array) {
+        Some(list) => list.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
+        None => env.default_glossaries.clone(),
+    };
+    let glossary = glossary_store::load_for_mcp(&glossary_paths);
     let load = |id: &str| env.catalog.load(id);
     let ctx = CallContext {
         info: &info,

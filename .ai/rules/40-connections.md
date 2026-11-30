@@ -96,8 +96,9 @@ connections:
 - glossary.yaml (same parser): `term` (required), `topic`, `aliases`, `description`, `instructions`, `always: yes`
   (team rule), `scope` (connection or `connection/module`, one value or a list – ADR 0042), `tables` (`schema.table`
   or `{table, source}` bound to a database), `columns`, `example` (literal blocks, read verbatim). Scope and source
-  values are names (`glossary::SourceScope::parse`) – a file with anything else is refused. Round trip:
-  `--render-glossary` twice.
+  values are names (`glossary::SourceScope::parse`) – a file with anything else is refused. A file dedicated to a
+  connection/database starts with `scope:` and holds its terms under `terms:` (ADR 0044; a term's own scope must lie
+  inside it); without `scope` it stays a plain list. Round trip: `--render-glossary` twice.
 - Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid
   well-known local ports (5432, 3306).
 - Everyone should use the same local ports: per-user port changes exist but are **not documented** for users. For

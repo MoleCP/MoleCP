@@ -225,7 +225,7 @@ fn mcp_stdio_round_trip() {
     let env = McpEnv {
         control_socket: path.clone(),
         catalog: store,
-        default_glossary: glossary.clone(),
+        default_glossaries: vec![glossary.clone()],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
@@ -374,7 +374,7 @@ fn activity_log_records_requests_not_answers() {
     let env = McpEnv {
         control_socket: path.clone(),
         catalog: store,
-        default_glossary: dir.join("glossary.yaml"),
+        default_glossaries: vec![dir.join("glossary.yaml")],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
