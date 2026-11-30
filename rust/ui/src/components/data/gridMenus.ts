@@ -1,5 +1,6 @@
 // Context menus of the result grid (ResultGrid.Coordinator.menuNeedsUpdate / headerItems port).
 import type { SortKey } from "../../lib/api-data";
+import { keys } from "../../lib/platform";
 import { commaList, short } from "./dataFormat";
 import type { MenuItem } from "./menu";
 
@@ -31,7 +32,7 @@ export function headerMenu(ctx: GridMenuContext, column: number | null): MenuIte
       items.push({ label: `Sort by “${name}” Ascending`, action: () => ctx.onSetOrder([{ column: name, descending: false }]) });
       items.push({ label: `Sort by “${name}” Descending`, action: () => ctx.onSetOrder([{ column: name, descending: true }]) });
       if (current.length && !current.some((k) => k.column === name)) {
-        items.push({ label: `Then by “${name}” Ascending`, hint: "⇧-Click", action: () => ctx.onSetOrder([...current, { column: name, descending: false }]) });
+        items.push({ label: `Then by “${name}” Ascending`, hint: `${keys("⇧")}-Click`, action: () => ctx.onSetOrder([...current, { column: name, descending: false }]) });
         items.push({ label: `Then by “${name}” Descending`, action: () => ctx.onSetOrder([...current, { column: name, descending: true }]) });
       }
       if (current.some((k) => k.column === name) && current.length > 1)

@@ -4,6 +4,7 @@
 import { createApp, defineComponent, h, reactive, shallowRef, type Directive, type VNodeChild } from "vue";
 import { dataApi, type ColumnKind, type ColumnMarks, type FormattedValue, type StructureColumn } from "../../lib/api-data";
 import { enumValues, isEnumLike, keyColor, kindClass, kindOfType, jsonSegments, noteKind } from "./dataFormat";
+import { shiftClick } from "../../lib/platform";
 import "./data.css";
 
 const DELAY = 350;
@@ -90,7 +91,7 @@ export function hideTip(): void {
 
 // MARK: Content
 
-/** Help text: `code` set off, shortcuts (⌘…, ⇧…, F9, Esc, Return) grey. */
+/** Help text: `code` set off, shortcuts (⌘…, ⇧…, Ctrl+…, Shift-click, F9, Esc, Return) grey. */
 export function tipPlain(text: string): VNodeChild {
   const parts: VNodeChild[] = [];
   text.split("`").forEach((part, index) => {
@@ -98,7 +99,7 @@ export function tipPlain(text: string): VNodeChild {
       parts.push(h("code", part));
       return;
     }
-    const re = /[⌘⇧⌥⌃]+[^\s)·,]*|\bF9\b|\bEsc\b|↑↓/g;
+    const re = /[⌘⇧⌥⌃]+[^\s)·,]*|\b(?:Ctrl|Alt|Shift)\+[^\s)·,]+|\bShift-click\b|\bF9\b|\bEsc\b|↑↓/g;
     let last = 0;
     for (const m of part.matchAll(re)) {
       if (m.index > last) parts.push(part.slice(last, m.index));
@@ -190,7 +191,7 @@ export function tipColumn(name: string, type: string | null | undefined, mark: C
     if (out.length) out.push("\n");
     out.push(h("span", { style: { color: kind ? keyColor(kind) : "var(--d-fk)" } }, kind ? "● " : "⛓ "), note);
   }
-  if (sortable) out.push("\n", h("span", { class: "t-hint" }, "Click: sort (again: descending, third: off) · ⇧-click: add to the sort"));
+  if (sortable) out.push("\n", h("span", { class: "t-hint" }, `Click: sort (again: descending, third: off) · ${shiftClick()}: add to the sort`));
   return h("div", out);
 }
 

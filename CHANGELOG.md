@@ -18,6 +18,8 @@ entries are sorted by build date, newest first.
   button next to **+**; **Keep** saves it like any other tab.
 - **Run shows what ran**: after Run, the Query editor frames the query that was sent and the `SET @…` lines it used
   (red when it failed or was refused).
+- **Shortcuts for your system**: on Linux, tooltips and hints show `Ctrl+Enter`, `Ctrl+Shift+F`, `Ctrl+R`,
+  `Ctrl+S`, `Shift-click` instead of the macOS symbols (⌘↩, ⇧⌘F, …) – the keys themselves already worked.
 
 ### Build 2026-11-29 (not yet released)
 
