@@ -160,6 +160,13 @@ export function useDataBrowser(windowId: string) {
     // MARK: Derived
 
     const server = computed(() => shared.server(serverId.value));
+    /** Remote MCP server whose tools are known but none is confirmed as query tool: data pages and the Query tab can
+     *  only fail (each with its own error) – the panes show one message pointing to the Tools pane instead ("fetched"
+     *  empty = tools not read yet, the query tool may still come). Structure uses the describe tool and stays. */
+    const noQueryTool = computed(() => {
+      const mcp = server.value?.mcp;
+      return !!mcp && mcp.fetched !== "" && mcp.query === null;
+    });
     const engine = computed(() => server.value?.engine ?? null);
     const tunnelConnected = computed(() => server.value?.tunnel.state === "connected");
     const table = computed(() => (tableId.value ? (catalog.value?.tables.find((t) => t.qualifiedName === tableId.value) ?? null) : null));
@@ -276,6 +283,8 @@ export function useDataBrowser(windowId: string) {
       if (next === "tools" && server.value?.kind !== "mcp") return;
       pane.value = next;
       if (next === "structure" && !structure.value && !structureError.value) void loadStructure(true);
+      // rows skipped while the MCP server had no query tool (confirmed in the Tools pane meanwhile)
+      if (next === "data" && tableId.value && !result.value && !error.value && !loading.value) void loadData(true);
       rememberWindow();
     }
 
@@ -462,7 +471,7 @@ export function useDataBrowser(windowId: string) {
     async function loadData(userAction = true) {
       const id = serverId.value;
       const t = tableId.value;
-      if (!id || !t) return;
+      if (!id || !t || noQueryTool.value) return;
       const mine = ++request;
       appliedFilter.value = filter.value;
       loading.value = true;
@@ -995,6 +1004,7 @@ export function useDataBrowser(windowId: string) {
       valueView,
       message,
       server,
+      noQueryTool,
       engine,
       tunnelConnected,
       mcpLoggingIn,

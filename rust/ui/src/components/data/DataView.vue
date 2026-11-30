@@ -12,6 +12,7 @@ import DIcon from "./DIcon.vue";
 import DModal from "./DModal.vue";
 import DSplitter from "./DSplitter.vue";
 import ExportSheet from "./ExportSheet.vue";
+import McpNoQueryTool from "./McpNoQueryTool.vue";
 import QueryPane from "./QueryPane.vue";
 import SchemaPane from "./SchemaPane.vue";
 import StructurePane from "./StructurePane.vue";
@@ -67,7 +68,7 @@ function openInQuery() {
           <template v-if="browser.pane === 'query'">
             <DIcon name="cursor" class="d-muted" />
             <b class="d-ellipsis">SELECT queries on {{ browser.server?.title ?? browser.serverId }}</b>
-            <span v-if="browser.server?.mcp" class="d-muted d-caption d-ellipsis">{{ browser.server.mcp.query ? `through the tool “${browser.server.mcp.query}”` : "– no query tool confirmed for reading" }}</span>
+            <span v-if="browser.server?.mcp?.query" class="d-muted d-caption d-ellipsis">through the tool “{{ browser.server.mcp.query }}”</span>
           </template>
           <template v-else-if="browser.pane === 'tools'">
             <DIcon name="wrench" class="d-muted" />
@@ -85,7 +86,7 @@ function openInQuery() {
           </template>
           <span class="d-spacer" />
           <button
-            v-if="browser.pane !== 'query' && browser.pane !== 'tools' && browser.table"
+            v-if="browser.pane !== 'query' && browser.pane !== 'tools' && browser.table && !browser.noQueryTool"
             v-dtip="'Open the table (with filter, sort and visible columns) in a new query tab'"
             class="d-link"
             @click="openInQuery"
@@ -96,7 +97,8 @@ function openInQuery() {
             <button v-for="p in panes" :key="p.id" :class="{ 'd-active': browser.pane === p.id }" style="min-width: 76px" @click="browser.setPane(p.id)">{{ p.title }}</button>
           </span>
         </div>
-        <QueryPane v-if="browser.pane === 'query'" />
+        <McpNoQueryTool v-if="browser.noQueryTool && (browser.pane === 'query' || (browser.pane === 'data' && browser.table))" :pane="browser.pane === 'query' ? 'query' : 'data'" />
+        <QueryPane v-else-if="browser.pane === 'query'" />
         <ToolsPane v-else-if="browser.pane === 'tools'" />
         <SchemaPane v-else-if="!browser.table && browser.schemaId" />
         <div v-else-if="!browser.table" class="d-empty">
