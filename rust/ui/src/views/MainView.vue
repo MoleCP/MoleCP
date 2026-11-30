@@ -4,6 +4,8 @@
 // The gear (⌘,) opens Settings from every tab.
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
 import { api, type MainTab } from "../lib/api";
+import { onDataEvent } from "../lib/api-data";
+import { useDataShared } from "../stores/dataShared";
 import { primaryMod, shortcut } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { useOverview } from "../stores/overview";
@@ -92,6 +94,14 @@ function tabTip(t: { id: MainTab; title: string; key: string }): string {
 function select(tab: MainTab) {
   st.setUi("mainTab", tab);
 }
+// MCP activity → "Open in Query" (also from the activity window): the Data tab shows the new temporary tab – its
+// browser takes the request once it runs (the tab may not be loaded yet)
+const dataShared = useDataShared();
+const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
+  dataShared.openRequest = payload;
+  if (st.settings) select("data");
+});
+onBeforeUnmount(stopOpenQuery);
 // Opened with #/?tab=… (panel buttons, "Show…" in Settings)
 // The route's tab applies once, when the settings are loaded (later reloads must not reset the user's choice).
 let routeTabApplied = false;

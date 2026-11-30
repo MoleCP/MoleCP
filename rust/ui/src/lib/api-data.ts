@@ -31,8 +31,12 @@
 //   data_open_in_query         { windowId, serverId, table, filter?, order?, limit, offset?, resultId?, rowIndexes? }
 //                                                                              → SavedQuery (new tab, selected)
 //   data_queries               { windowId, serverId }                          → QueryTabs
-//   data_query_create          { windowId, serverId, sql?, database?, after? } → SavedQuery
-//   data_query_update          { serverId, id, sql?, name?, database? }        → void   (database: null = login default)
+//   data_query_create          { windowId, serverId, sql?, database?, after?, temporary? } → SavedQuery
+//   data_query_update          { serverId, id, sql?, name?, database?, temporary? } → void (database: null = login
+//                                                                                default; temporary: false = "Keep")
+//   data_query_open            { serverId, sql, database?, name? }             → SavedQuery (temporary tab, main window
+//                                                                                to the front on Data → Query; event
+//                                                                                data-open-query)
 //   data_query_duplicate       { windowId, serverId, id }                      → SavedQuery
 //   data_query_close           { serverId, id }                                → SavedQuery[] (never empty)
 //   data_query_select          { windowId, serverId, id }                      → void   (main window remembers it)
@@ -40,6 +44,8 @@
 //                                                                              → QueryRun
 //   data_completions           { serverId, text, cursor, manual, database, contextTable } → Suggestions | null
 //   data_function_hint         { engine, text, cursor }                        → FunctionHint | null
+//   data_format_sql            { engine, sql }                                 → string (readable layout; refused when
+//                                                                                it would change the SQL)
 //   data_format_value          { value, format? }                              → FormattedValue
 //   data_settings              {}                                              → DataSettings
 //   data_set_row_limit         { limit }                                       → number (clamped 1…maxLimit)
@@ -89,6 +95,7 @@
 //                                                                   imported, Connect ticks, MCP modules) – reload it
 //   data-catalog-changed       { serverId }                         catalog collected / failed / deleted
 //   data-store-changed         { what: "queries"|"hidden"|"filters", serverId }  shared state changed in another window
+//   data-open-query            { serverId, query }                  main window's Data tab shows this tab (data_query_open)
 //   catalog-overview-changed   {}                                   MCP catalog list (updated, running, failures)
 //   glossary-file-changed      {}                                   glossary.yaml changed on disk (git pull, sync)
 //   db-logins-changed          {}
@@ -405,6 +412,8 @@ export interface SavedQuery {
   sql: string;
   /** MySQL schema / PostgreSQL database; null = default of the login */
   database: string | null;
+  /** Not saved – gone when the app quits; "Keep" saves it */
+  temporary: boolean;
 }
 
 export interface QueryTabs {
@@ -424,6 +433,15 @@ export interface QueryRun {
   error: DataError | null;
   elapsedMs: number | null;
   resultId: string | null;
+  /** Statements taken from the editor (UTF-16 positions): SETs used, then the query – outlined in the editor */
+  ranges: { from: number; to: number }[];
+}
+
+/** What a run took from the editor (QueryRun.ranges) in the text it ran on – the Query editor frames it */
+export interface RanStatements {
+  ranges: { from: number; to: number }[];
+  failed: boolean;
+  text: string;
 }
 
 export type CompletionKind = "column" | "table" | "schema" | "function" | "keyword";
@@ -647,6 +665,7 @@ export type DataEvent =
   | { name: "data-servers-changed"; payload: Record<string, never> }
   | { name: "data-catalog-changed"; payload: { serverId: string } }
   | { name: "data-store-changed"; payload: { what: "queries" | "hidden" | "filters"; serverId: string } }
+  | { name: "data-open-query"; payload: { serverId: string; query: SavedQuery } }
   | { name: "catalog-overview-changed"; payload: Record<string, never> }
   | { name: "glossary-file-changed"; payload: Record<string, never> }
   | { name: "db-logins-changed"; payload: Record<string, never> }
@@ -726,10 +745,11 @@ export const dataApi = {
     rowIndexes?: number[];
   }) => call<SavedQuery>("data_open_in_query", args),
   queries: (windowId: string, serverId: string) => call<QueryTabs>("data_queries", { windowId, serverId }),
-  createQuery: (args: { windowId: string; serverId: string; sql?: string; database?: string | null; after?: string }) =>
+  createQuery: (args: { windowId: string; serverId: string; sql?: string; database?: string | null; after?: string; temporary?: boolean }) =>
     call<SavedQuery>("data_query_create", args),
-  updateQuery: (args: { serverId: string; id: string; sql?: string; name?: string; database?: string | null }) =>
+  updateQuery: (args: { serverId: string; id: string; sql?: string; name?: string; database?: string | null; temporary?: boolean }) =>
     call<void>("data_query_update", args),
+  openQuery: (args: { serverId: string; sql: string; database?: string | null; name?: string }) => call<SavedQuery>("data_query_open", args),
   duplicateQuery: (windowId: string, serverId: string, id: string) => call<SavedQuery>("data_query_duplicate", { windowId, serverId, id }),
   closeQuery: (serverId: string, id: string) => call<SavedQuery[]>("data_query_close", { serverId, id }),
   selectQuery: (windowId: string, serverId: string, id: string) => call<void>("data_query_select", { windowId, serverId, id }),
@@ -752,6 +772,7 @@ export const dataApi = {
     contextTable: string | null;
   }) => call<Suggestions | null>("data_completions", args),
   functionHint: (engine: Engine, text: string, cursor: number) => call<FunctionHint | null>("data_function_hint", { engine, text, cursor }),
+  formatSql: (engine: Engine, sql: string) => call<string>("data_format_sql", { engine, sql }),
   formatValue: (value: string, format?: ValueFormat) => call<FormattedValue>("data_format_value", { value, format }),
   settings: () => call<DataSettings>("data_settings"),
   setRowLimit: (limit: number) => call<number>("data_set_row_limit", { limit }),

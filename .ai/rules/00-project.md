@@ -81,6 +81,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/kind.rs` | Column kind for type colors |
 | `sql/src/binary.rs` | Binary columns as readable text (UUIDs, hex) |
 | `sql/src/format.rs` / `sql/src/xml.rs` | Value viewer formats (JSON/XML pretty, hex); minimal XML parser + printer |
+| `sql/src/pretty.rs` | "Format" in the Query tab: readable SQL layout – whitespace and reserved words only, result re-checked against the input's tokens |
 | `sql/src/export.rs` | Export rendering (CSV, TSV, JSON, SQL, Markdown, …) and options |
 | `sql/src/functions.rs` | Short help for ≈100 MySQL/PostgreSQL functions, call/argument under the cursor |
 | `sql/src/grid.rs` | Text helpers of the Data grid (copy formats, menus) |

@@ -1,4 +1,5 @@
-//! Query tab: tabs per server (shared by all Data windows, `DataStore`), "Open in Query", running a query
+//! Query tab: tabs per server (shared by all Data windows, `DataStore`), "Open in Query", temporary tabs (not saved,
+//! e.g. a statement copied from the MCP activity log – `data_query_open`), running a query
 //! (`QueryVariables.prepare` → `ReadOnlySQL.checkSelect` as the last step → client, in `DataContext::run_query`),
 //! completion and function help (pure `molecp-sql` logic, positions in UTF-16).
 
@@ -17,8 +18,8 @@ use tauri::ipc::{InvokeBody, Request};
 
 use super::cache::KeptResult;
 use super::dto::{
-    self, CompletionItemDto, DataErrorDto, FunctionHintDto, QueryRunDto, QueryTabsDto, SavedQueryDto, SortKeyDto,
-    StoreEvent, SuggestionsDto, TabularDto,
+    self, CompletionItemDto, DataErrorDto, FunctionHintDto, OpenQueryEvent, QueryRunDto, QueryTabsDto, SavedQueryDto,
+    SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
 };
 use super::tables::{sort_keys, table_key};
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
@@ -51,6 +52,20 @@ fn database_arg(database: Option<String>) -> CmdResult<Option<String>> {
         Some(db) => {
             validate::text("Database", &db, validate::MAX_NAME, false)?;
             Ok(Some(db).filter(|d| !d.is_empty()))
+        }
+        None => Ok(None),
+    }
+}
+
+fn name_arg(name: Option<String>) -> CmdResult<Option<String>> {
+    match name {
+        Some(name) => {
+            validate::text("Name", &name, validate::MAX_NAME, false)?;
+            let trimmed: String = molecp_core::text::trim_blank(&name)
+                .chars()
+                .take(MAX_TAB_NAME)
+                .collect();
+            Ok(Some(trimmed).filter(|n| !n.is_empty()))
         }
         None => Ok(None),
     }
@@ -171,13 +186,15 @@ pub fn data_query_create(
     sql: Option<String>,
     database: Option<String>,
     after: Option<String>,
+    temporary: Option<bool>,
 ) -> CmdResult<SavedQueryDto> {
     validate::window_id(&window_id)?;
     validate::data_source(&data.0.data, &server_id)?;
     let sql = sql.unwrap_or_default();
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
     let database = database_arg(database)?;
-    let tab = new_tab(&data.0.store.queries(&server_id), &sql, database.as_deref());
+    let mut tab = new_tab(&data.0.store.queries(&server_id), &sql, database.as_deref());
+    tab.temporary = temporary.unwrap_or(false);
     data.0.store.insert(&server_id, tab.clone(), after.as_deref());
     remember_tab(&data.0, &window_id, &server_id, &tab.id);
     queries_changed(&data.0, &server_id);
@@ -194,6 +211,7 @@ pub fn data_query_update(
     id: String,
     sql: Option<String>,
     name: Option<String>,
+    temporary: Option<bool>,
 ) -> CmdResult<()> {
     validate::data_source(&data.0.data, &server_id)?;
     validate::text("Query id", &id, validate::MAX_NAME, false)?;
@@ -209,17 +227,7 @@ pub fn data_query_update(
     if let Some(sql) = &sql {
         validate::text("SQL", sql, validate::MAX_SQL, true)?;
     }
-    let name = match name {
-        Some(name) => {
-            validate::text("Name", &name, validate::MAX_NAME, false)?;
-            let trimmed: String = molecp_core::text::trim_blank(&name)
-                .chars()
-                .take(MAX_TAB_NAME)
-                .collect();
-            Some(trimmed).filter(|n| !n.is_empty())
-        }
-        None => None,
-    };
+    let name = name_arg(name)?;
     if !data.0.store.queries(&server_id).iter().any(|q| q.id == id) {
         return Ok(()); // closed in another window meanwhile
     }
@@ -233,6 +241,10 @@ pub fn data_query_update(
         }
         if let Some(database) = database {
             query.database = database;
+        }
+        // "Keep" (temporary → saved) or "Make Temporary"; saved right away either way (DataStore)
+        if let Some(temporary) = temporary {
+            query.temporary = temporary;
         }
     });
     queries_changed(&data.0, &server_id);
@@ -255,10 +267,52 @@ pub fn data_query_duplicate(
         .ok_or_else(|| CommandError::input("Unknown query tab"))?;
     let mut copy = new_tab(&list, &source.sql, source.database.as_deref());
     copy.name = format!("{} copy", source.name).chars().take(MAX_TAB_NAME).collect();
+    copy.temporary = source.temporary;
     data.0.store.insert(&server_id, copy.clone(), Some(&id));
     remember_tab(&data.0, &window_id, &server_id, &copy.id);
     queries_changed(&data.0, &server_id);
     Ok(SavedQueryDto::from(&copy))
+}
+
+/// A statement from elsewhere (MCP activity log → "Open in Query") as a temporary tab of the main window's Data tab:
+/// the tab is created, the main window remembers server and tab, the main window comes to the front on the Data tab
+/// and its browser shows the tab (`data-open-query`). Only the editor gets the text – running it passes the Query
+/// tab's checks like anything typed.
+#[tauri::command]
+pub fn data_query_open(
+    app: tauri::AppHandle,
+    data: State<'_, Data>,
+    server_id: String,
+    sql: String,
+    database: Option<String>,
+    name: Option<String>,
+) -> CmdResult<SavedQueryDto> {
+    validate::data_source(&data.0.data, &server_id)?;
+    validate::text("SQL", &sql, validate::MAX_SQL, true)?;
+    let database = database_arg(database)?;
+    let name = name_arg(name)?;
+    let mut tab = new_tab(&data.0.store.queries(&server_id), &sql, database.as_deref());
+    if let Some(name) = name {
+        tab.name = name;
+    }
+    tab.temporary = true;
+    data.0.store.insert(&server_id, tab.clone(), None);
+    remember_tab(&data.0, "main", &server_id, &tab.id);
+    let info = data.0.tunnel_info();
+    if store::data_server(&info.settings().ui).as_deref() != Some(server_id.as_str()) {
+        info.update_settings(&mut |s| store::set_data_server(&mut s.ui, Some(&server_id)));
+    }
+    queries_changed(&data.0, &server_id);
+    let query = SavedQueryDto::from(&tab);
+    data.0.emit(
+        "data-open-query",
+        OpenQueryEvent {
+            server_id,
+            query: query.clone(),
+        },
+    );
+    crate::commands::open_main_window(app, Some("data".to_owned()), None);
+    Ok(query)
 }
 
 #[tauri::command]
@@ -320,6 +374,7 @@ pub async fn data_query_run(
         let outcome = state.data.run_query(&request);
         let mut run = QueryRunDto {
             sql: outcome.sql.clone(),
+            ranges: outcome.ranges.iter().copied().map(TextRangeDto::from).collect(),
             variables: outcome.variables,
             result: None,
             more: outcome.more,
@@ -434,6 +489,19 @@ pub async fn data_completions(
         })
     })
     .await
+}
+
+/// "Format" in the Query tab: the text (selection or whole editor) laid out readably – whitespace and reserved words
+/// only (`molecp_sql::pretty`); a text it cannot format without changing it is refused and stays.
+#[tauri::command]
+pub fn data_format_sql(engine: String, sql: String) -> CmdResult<String> {
+    let engine = match engine.as_str() {
+        "mysql" => DatabaseEngine::Mysql,
+        "postgresql" => DatabaseEngine::Postgresql,
+        other => return Err(CommandError::input(format!("Unknown engine: {other}"))),
+    };
+    validate::text("SQL", &sql, validate::MAX_SQL, true)?;
+    molecp_sql::pretty::format(&sql, engine).map_err(CommandError::input)
 }
 
 #[tauri::command]

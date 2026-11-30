@@ -44,6 +44,11 @@ const paths: Record<string, string> = {
   wrench: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5a2.1 2.1 0 0 0 3 3l5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.3-.5-.5-2.3z",
   lines: "M4 6h16M4 12h10M4 18h13",
   dot: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  // temporary query tab (not saved) and "Keep" (save it)
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  save: "M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7",
+  // "Format" in the Query tab: lines with indented ones
+  format: "M4 5h16M8 10h12M8 15h12M4 20h16",
 };
 
 const d = computed(() => paths[props.name] ?? "");

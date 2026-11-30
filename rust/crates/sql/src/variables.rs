@@ -22,6 +22,9 @@ pub struct Prepared {
     pub statement: String,
     /// Variables in the order they were set
     pub variables: Vec<Variable>,
+    /// What was taken from the editor (UTF-16, trimmed): the SET statements used, then the query – the Query tab
+    /// outlines them after a run
+    pub ranges: Vec<Utf16Range>,
 }
 
 /// `selection` non-empty: the statements in it (SETs + one query); else the statement under `cursor` plus every
@@ -80,6 +83,8 @@ pub fn prepare(
         target = current;
     }
     let mut variables: Vec<Variable> = Vec::new();
+    let mut ranges = sets.clone();
+    ranges.push(target);
     for range in sets {
         for pair in assignments(&text_of(range), engine, &variables)? {
             variables.retain(|v| v.name != pair.name);
@@ -87,7 +92,11 @@ pub fn prepare(
         }
     }
     let statement = substitute(&text_of(target), engine, &variables)?;
-    Ok(Prepared { statement, variables })
+    Ok(Prepared {
+        statement,
+        variables,
+        ranges,
+    })
 }
 
 /// MCP `query` (backlog 2026-11-29): a script of `SET @var = …;` statements and one query becomes that query with the

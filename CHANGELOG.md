@@ -5,6 +5,19 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-11-30 (not yet released)
+
+- **Open an assistant's SQL in the Data tab**: every database call in the Activity log (query, browse table) has an
+  **Open in Query** button right in its row – the SQL lands in a temporary query tab of that database, and the main
+  window shows it in Data → Query. A **copy** button next to it copies the request.
+- **Format SQL** in the Query tab (button or ⇧⌘F): the selection or the whole tab gets clauses on their own lines,
+  one column per line and indented subqueries – handy for the one-line queries assistants send. Only line breaks,
+  spaces and the case of reserved words change; SQL it cannot format safely stays as it is.
+- **Temporary query tabs**: not saved, gone when MoleCP quits (clock icon, name in italics). Create one with the clock
+  button next to **+**; **Keep** saves it like any other tab.
+- **Run shows what ran**: after Run, the Query editor frames the query that was sent and the `SET @…` lines it used
+  (red when it failed or was refused).
+
 ### Build 2026-11-29 (not yet released)
 
 - **Version 0.10.0** (was 0.9.0). Saved passwords move to a new format on first use – an older MoleCP no longer
