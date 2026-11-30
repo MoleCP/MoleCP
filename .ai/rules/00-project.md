@@ -164,6 +164,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
+| `data/src/mcp_sessions.rs` | MCP processes of a former build (ADR 0040 addendum 2026-11-30): build id sent with every control request, outdated `--mcp` peers, "End Old Sessions" |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |

@@ -30,6 +30,9 @@
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
 //! "call":"<id>" on connect / query / browse / structure / files / remoteCall attaches what the app executed to that log entry
+//! {"op":"hello"}                  → {"ok":true} – heartbeat of an MCP process (at start and every 30 s)
+//! "build":"<version> <build time>" on every request (`control::send`) – the app lists `--mcp` processes of another
+//!                                   build in MCP → Activity (`mcp_sessions`, older ones send none)
 //! errors                          → {"ok":false,"error":"…"}
 //! ```
 //! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder; connections of
@@ -57,6 +60,7 @@ use crate::db;
 use crate::glossary_store;
 use crate::logins;
 use crate::mcp_log::McpLog;
+use crate::mcp_sessions::McpSessions;
 use crate::remote::{Endpoint, RemoteError};
 use crate::updater::CatalogUpdater;
 
@@ -98,6 +102,11 @@ pub fn read_line_limited(reader: &mut impl std::io::BufRead, max: usize) -> Opti
 /// Sends one request to the running app. `None` = app not running (or too old to know the socket).
 pub fn send(path: &Path, request: &Value) -> Option<Value> {
     let mut stream = LocalStream::connect(path).ok()?;
+    // every request carries this build: the app lists MCP processes of a former build (`mcp_sessions`)
+    let mut request = request.clone();
+    if let Some(object) = request.as_object_mut() {
+        object.insert("build".to_owned(), json!(crate::mcp_sessions::BUILD));
+    }
     let line = format!("{request}\n");
     stream.write_all(line.as_bytes()).ok()?;
     let mut reader = BufReader::new(stream);
@@ -138,6 +147,8 @@ pub struct ControlHandler {
     files: Mutex<Option<Arc<crate::files::FileAccess>>>,
     /// MCP activity log (ADR 0040) – set by the app after start (`None`: calls are not recorded).
     log: Mutex<Option<Arc<McpLog>>>,
+    /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
+    pub sessions: Arc<McpSessions>,
     denied_at: Mutex<HashMap<String, Instant>>,
     /// One approval dialog at a time.
     dialog: Mutex<()>,
@@ -165,6 +176,7 @@ impl ControlHandler {
             remote,
             files: Mutex::new(None),
             log: Mutex::new(None),
+            sessions: Arc::new(McpSessions::default()),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
         }
@@ -305,6 +317,8 @@ impl ControlHandler {
             Some("servers") => self.server_list(request.get("all").and_then(Value::as_bool) == Some(true)),
             Some("logStart") => self.log_start(request, requester),
             Some("logEnd") => self.log_end(request),
+            // heartbeat of an MCP process: `serve` already noted its build (`mcp_sessions`)
+            Some("hello") => json!({"ok": true}),
             Some("refreshCatalog") if request.get("wait").and_then(Value::as_bool) == Some(true) => {
                 if !self.app.settings().mcp_enabled {
                     return error(DISABLED);
@@ -1008,6 +1022,7 @@ fn serve(stream: LocalStream, handler: &ControlHandler) {
         return;
     }
     let requester = requester_name(&stream);
+    let pid = peer::peer_pid(&stream);
     let Ok(reader_stream) = stream.try_clone() else { return };
     let mut reader = BufReader::new(reader_stream);
     let Some(line) = read_line_limited(&mut reader, MAX_REQUEST_LINE) else {
@@ -1018,6 +1033,10 @@ fn serve(stream: LocalStream, handler: &ControlHandler) {
     };
     if !request.is_object() {
         return;
+    }
+    if let Some(pid) = pid {
+        let build = request.get("build").and_then(Value::as_str);
+        handler.sessions.seen(pid, requester.as_deref(), build);
     }
     let response = handler.handle(&request, requester.as_deref());
     let mut stream = stream;

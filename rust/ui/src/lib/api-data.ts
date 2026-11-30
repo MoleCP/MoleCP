@@ -672,7 +672,9 @@ export type DataEvent =
   /** File sources (ADR 0037): access, metadata walk, summaries changed */
   | { name: "files-changed"; payload: Record<string, never> }
   /** MCP activity log (ADR 0040): entries started, changed or finished */
-  | { name: "mcp-log"; payload: { entries: McpLogEntry[] } };
+  | { name: "mcp-log"; payload: { entries: McpLogEntry[] } }
+  /** MCP processes of a former build appeared or ended (reload mcp_log_state) */
+  | { name: "mcp-sessions"; payload: Record<string, never> };
 
 type EventPayload<N extends DataEvent["name"]> = Extract<DataEvent, { name: N }>["payload"];
 

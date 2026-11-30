@@ -20,6 +20,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Old assistant sessions after an update**: an AI assistant keeps MoleCP's MCP process for its whole session, also
+  after MoleCP was updated – that process still runs the former version, its calls were missing from the Activity
+  tab and it lacked newer tools. The Activity tab now names such sessions ("…uses an older MoleCP version (Claude
+  Code)") and **End Old Sessions** ends them; then reconnect MoleCP in the assistant (Claude Code: `/mcp`, Claude
+  Desktop: restart it). From this build on, MoleCP's MCP process reports itself every 30 seconds, so after the next
+  update also idle sessions are listed.
 - **Version 0.10.0** (was 0.9.0). Saved passwords move to a new format on first use – an older MoleCP no longer
   finds them and asks again.
 - **Saved passwords are encrypted with a master key**: passphrases, PINs and passwords live in an encrypted file
