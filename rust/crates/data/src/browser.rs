@@ -216,6 +216,9 @@ pub struct QueryOutcome {
     /// More rows than the limit – only the first ones are returned.
     pub more: bool,
     pub elapsed: Duration,
+    /// What was taken from the editor (UTF-16): the SET statements used and the query – the Query tab outlines them,
+    /// also when the server or the check refused it. Empty when nothing could be taken (e.g. two queries selected).
+    pub ranges: Vec<Utf16Range>,
 }
 
 /// What "export all rows" runs again.
@@ -504,6 +507,7 @@ impl DataContext {
             result: Err(DataError::Unavailable(String::new())),
             more: false,
             elapsed: Duration::ZERO,
+            ranges: Vec::new(),
         };
         let finish = |mut outcome: QueryOutcome, result: Result<TabularResult, DataError>| {
             outcome.result = result;
@@ -526,6 +530,7 @@ impl DataContext {
             Err(r) => return finish(outcome, Err(DataError::Refused(format!("Query refused: {r}")))),
         };
         outcome.sql.clone_from(&prepared.statement);
+        outcome.ranges.clone_from(&prepared.ranges);
         outcome.variables = prepared
             .variables
             .iter()

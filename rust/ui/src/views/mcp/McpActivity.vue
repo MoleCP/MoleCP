@@ -2,12 +2,15 @@
 // Activity tab / window (ADR 0040): what AI assistants do through MoleCP – live. Settings (record on/off, retention),
 // the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
 // the full request, the error text of a failed call and what the app executed (database, approval, file size +
-// SHA-256); the answer's size in bytes is a column. Requests and outcome only –
+// SHA-256); the answer's size in bytes is a column. SQL of a database call opens as a temporary tab in the Data tab's
+// Query pane ("Open in Query" – data_query_open); row buttons open / copy the request without opening the row. Requests and outcome only –
 // answers are never recorded. Older days come from the day files (paged).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type McpLogEntry } from "../../lib/api";
+import { copyText, dataApi, errorText } from "../../lib/api-data";
 import { vDtip } from "../../components/data/tooltip";
 import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
+import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import Icon from "../../components/ui/Icon.vue";
 import type { IconName } from "../../components/ui/Icon.vue";
@@ -73,6 +76,37 @@ const DETAIL_LABEL: Record<string, string> = {
   tool: "Remote tool",
   write: "Write access",
 };
+
+/** Tools whose request is the SQL that ran (`browse_table`: the statement the app built) */
+const SQL_TOOLS = ["query", "browse_table"];
+const TRUNCATED = " … (truncated)";
+const hasSql = (e: McpLogEntry) => e.kind === "database" && SQL_TOOLS.includes(e.tool) && !!e.request && !!e.target;
+const isCut = (e: McpLogEntry) => !!e.request?.endsWith(TRUNCATED);
+/** The request as a temporary query tab of its database in the Data tab (main window comes to the front). */
+async function openInQuery(e: McpLogEntry) {
+  if (!hasSql(e) || isCut(e) || !e.target || !e.request) return;
+  const time = new Date(e.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  try {
+    await dataApi.openQuery({ serverId: e.target, sql: e.request, database: e.details?.database ?? null, name: `${clientTitle(e)} ${time}` });
+  } catch (error) {
+    act.error = errorText(error);
+  }
+}
+
+/** The row whose request was just copied (check mark for a moment) */
+const copied = ref<string | null>(null);
+let copiedTimer: number | undefined;
+async function copyRequest(e: McpLogEntry) {
+  if (!e.request) return;
+  await copyText(e.request);
+  copied.value = e.id;
+  window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => (copied.value = null), 1200);
+}
+const copyTip = (e: McpLogEntry) =>
+  copied.value === e.id ? "Copied" : isCut(e) ? "Copy the request (the log kept only its start)" : hasSql(e) ? "Copy the SQL" : "Copy the request";
+const openTip = (e: McpLogEntry) =>
+  isCut(e) ? "The log keeps only the start of this statement – it cannot be opened" : "Open in Query – a temporary query tab of this database in the Data tab";
 
 function toggle(e: McpLogEntry) {
   act.expanded = act.expanded === e.id ? null : e.id;
@@ -147,6 +181,14 @@ async function doDelete() {
             <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
             <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
             <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' }">{{ e.request ?? "" }}</span>
+            <span class="acts d-row">
+              <button v-if="hasSql(e)" class="d-icon-btn" :disabled="isCut(e)" v-dtip="openTip(e)" aria-label="Open in Query" @click.stop="openInQuery(e)">
+                <DIcon name="open-query" :size="12" />
+              </button>
+              <button v-if="e.request" class="d-icon-btn" v-dtip="copyTip(e)" :aria-label="hasSql(e) ? 'Copy SQL' : 'Copy Request'" @click.stop="copyRequest(e)">
+                <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
+              </button>
+            </span>
             <span v-if="isRunning(e)" class="status d-row"><span class="d-spinner" />running</span>
             <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
@@ -155,6 +197,19 @@ async function doDelete() {
           <div v-if="act.expanded === e.id" class="detail">
             <pre v-if="e.error" class="selectable error">{{ e.error }}</pre>
             <pre v-if="e.request" class="selectable">{{ e.request }}</pre>
+            <div v-if="hasSql(e)" class="d-row" style="gap: 8px">
+              <button
+                class="d-btn"
+                :disabled="isCut(e)"
+                v-dtip="isCut(e) ? openTip(e) : 'Copy the SQL into a temporary query tab of this database in the Data tab (not saved unless you keep it)'"
+                @click="openInQuery(e)"
+              >
+                <DIcon name="open-query" :size="12" />Open in Query
+              </button>
+              <button class="d-btn" v-dtip="copyTip(e)" @click="copyRequest(e)">
+                <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />{{ copied === e.id ? "Copied" : "Copy SQL" }}
+              </button>
+            </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">
                 <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" ? sizeText(Number(value)) : value }}</span>
@@ -202,6 +257,9 @@ async function doDelete() {
 .tool { flex: none; width: 140px; gap: 5px; font-size: 12px; min-width: 0; white-space: nowrap; }
 .target { flex: none; width: 130px; color: var(--d-muted); }
 .request { flex: 1; min-width: 0; font-size: 12px; }
+/* open / copy without opening the row – fixed width keeps the columns aligned */
+.acts { flex: none; width: 48px; gap: 0; justify-content: flex-end; }
+.acts .d-icon-btn { height: 18px; padding: 1px 3px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .status { flex: none; width: 76px; gap: 5px; font-size: 11px; }
 .status.ok { color: var(--d-ok); }

@@ -1049,8 +1049,8 @@ const defaultExport: ExportOptions = { format: "csv", delimiter: ",", header: tr
 let store: Persisted = {
   queries: {
     "shop-db1": [
-      { id: "q-1", name: "Revenue by product", sql: "-- conversions per product\nSELECT product_code, COUNT(*) AS orders, SUM(amount) AS revenue\nFROM shop.orders o\nWHERE o.is_test = 0 AND o.status <> 'cancelled'\nGROUP BY product_code;\n\nSET @PRODUCT = 'PRO';\nSELECT id, order_no, amount, created_at FROM shop.orders WHERE product_code = @PRODUCT ORDER BY created_at DESC LIMIT 50;", database: "shop" },
-      { id: "q-2", name: "Open invoices", sql: "SELECT * FROM finance.invoices WHERE status = 'open' ORDER BY due_date", database: "finance" },
+      { id: "q-1", temporary: false, name: "Revenue by product", sql: "-- conversions per product\nSELECT product_code, COUNT(*) AS orders, SUM(amount) AS revenue\nFROM shop.orders o\nWHERE o.is_test = 0 AND o.status <> 'cancelled'\nGROUP BY product_code;\n\nSET @PRODUCT = 'PRO';\nSELECT id, order_no, amount, created_at FROM shop.orders WHERE product_code = @PRODUCT ORDER BY created_at DESC LIMIT 50;", database: "shop" },
+      { id: "q-2", temporary: false, name: "Open invoices", sql: "SELECT * FROM finance.invoices WHERE status = 'open' ORDER BY due_date", database: "finance" },
     ],
   },
   selected: {},
@@ -1072,7 +1072,9 @@ function loadPersisted(): void {
 }
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE, JSON.stringify(store));
+    // temporary tabs live only until the app quits – never stored (like the engine's saved::save)
+    const queries = Object.fromEntries(Object.entries(store.queries).map(([id, list]) => [id, list.filter((q) => !q.temporary)]));
+    localStorage.setItem(STORAGE, JSON.stringify({ ...store, queries }));
   } catch {
     /* storage blocked */
   }
@@ -1085,7 +1087,7 @@ const newId = () => `q-${(++queryCounter).toString(36)}`;
 function queriesOf(serverId: string): SavedQuery[] {
   let list = store.queries[serverId];
   if (!list || !list.length) {
-    list = [{ id: newId(), name: "Query 1", sql: "", database: null }];
+    list = [{ id: newId(), name: "Query 1", sql: "", database: null, temporary: false }];
     store.queries[serverId] = list;
     persist();
   }
@@ -1654,10 +1656,12 @@ function structureOf(def: TableDef, engine: Engine = "mysql"): TableStructure {
 function runQuery(serverId: string, sql: string, from: number, to: number, limit: number): QueryRun {
   const entry = server(serverId);
   const engine = entry?.engine ?? "mysql";
-  const empty: QueryRun = { sql: "", variables: [], result: null, more: false, error: null, elapsedMs: null, resultId: null };
+  const empty: QueryRun = { sql: "", variables: [], result: null, more: false, error: null, elapsedMs: null, resultId: null, ranges: [] };
   const refuse = (message: string, statement = ""): QueryRun => ({ ...empty, sql: statement, error: { kind: "refused", message: `Query refused: ${message}` } });
   const range = from !== to ? ([Math.min(from, to), Math.max(from, to)] as [number, number]) : statementAt(sql, from, engine);
   if (!range) return refuse("nothing to run – write a SELECT query");
+  // the mock outlines the statement / selection only (the engine adds the SET statements it used)
+  empty.ranges = [{ from: range[0], to: range[1] }];
   const isSet = (s: string) => /^\s*set\b/i.test(oneLine(s, engine));
   let target = sql.slice(range[0], range[1]);
   // SET @var = value; before the statement (or inside the selection)
@@ -2022,7 +2026,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       }
       const order = (args.order as SortKey[] | undefined) ?? [];
       const sql = selectSql(ref, def, filter, order, num(args, "limit", 100), offset, hidden.size ? visible : undefined, true);
-      const query: SavedQuery = { id: newId(), name: def.name, sql, database: ref.database };
+      const query: SavedQuery = { id: newId(), name: def.name, sql, database: ref.database, temporary: false };
       queriesOf(serverId).push(query);
       if (str(args, "windowId") === "main") store.selected[serverId] = query.id;
       changed("queries", serverId);
@@ -2037,7 +2041,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "data_query_create": {
       const serverId = str(args, "serverId");
       const list = queriesOf(serverId);
-      const query: SavedQuery = { id: newId(), name: newName(list), sql: str(args, "sql"), database: optStr(args, "database") };
+      const query: SavedQuery = { id: newId(), name: newName(list), sql: str(args, "sql"), database: optStr(args, "database"), temporary: args.temporary === true };
       const after = list.findIndex((q) => q.id === str(args, "after"));
       list.splice(after >= 0 ? after + 1 : list.length, 0, query);
       if (str(args, "windowId") === "main") store.selected[serverId] = query.id;
@@ -2051,8 +2055,23 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if ("sql" in args) query.sql = str(args, "sql");
       if ("name" in args) query.name = str(args, "name").trim().slice(0, 60) || query.name;
       if ("database" in args) query.database = optStr(args, "database");
+      if (typeof args.temporary === "boolean") query.temporary = args.temporary;
       changed("queries", serverId);
       return null;
+    }
+    case "data_query_open": {
+      const serverId = str(args, "serverId");
+      if (!server(serverId)) throw { kind: "input", message: `Unknown server: ${serverId}` };
+      const list = queriesOf(serverId);
+      const name = (optStr(args, "name") ?? "").trim().slice(0, 60);
+      const query: SavedQuery = { id: newId(), name: name || newName(list), sql: str(args, "sql"), database: optStr(args, "database"), temporary: true };
+      list.push(query);
+      store.selected[serverId] = query.id;
+      store.windows["main"] = { serverId, table: null, pane: "data" };
+      changed("queries", serverId);
+      emit("data-open-query", { serverId, query: clone(query) }, true);
+      if (!location.hash.startsWith("#/data/")) location.hash = "#/?tab=data";
+      return query;
     }
     case "data_query_duplicate": {
       const serverId = str(args, "serverId");
@@ -2060,7 +2079,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const index = list.findIndex((q) => q.id === str(args, "id"));
       const source = list[index];
       if (!source) throw { kind: "input", message: "Unknown query tab" };
-      const copy: SavedQuery = { id: newId(), name: source.name + " copy", sql: source.sql, database: source.database };
+      const copy: SavedQuery = { id: newId(), name: source.name + " copy", sql: source.sql, database: source.database, temporary: source.temporary };
       list.splice(index + 1, 0, copy);
       if (str(args, "windowId") === "main") store.selected[serverId] = copy.id;
       changed("queries", serverId);
@@ -2087,6 +2106,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "data_completions":
       return completions(str(args, "serverId"), str(args, "text"), num(args, "cursor"), args.manual === true, optStr(args, "database"), optStr(args, "contextTable"));
+    case "data_format_sql":
+      // mock only: clauses on their own lines (the engine's molecp_sql::pretty does the real layout)
+      return str(args, "sql")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/\s+(from|where|group by|order by|having|limit|left join|inner join|join|union all|union)\s+/gi, (_m, w: string) => `\n${w.toUpperCase()} `)
+        .replace(/\s+(and|or)\s+/gi, (_m, w: string) => `\n  ${w.toUpperCase()} `)
+        .replace(/^select\s+/i, "SELECT ");
     case "data_function_hint":
       return functionHint((str(args, "engine") || "mysql") as Engine, str(args, "text"), num(args, "cursor"));
     case "data_format_value":

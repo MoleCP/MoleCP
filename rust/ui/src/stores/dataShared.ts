@@ -13,6 +13,9 @@ export const useDataShared = defineStore("data-shared", () => {
   const queries = reactive<Record<string, SavedQuery[]>>({});
   const hidden = reactive<Record<string, string[]>>({});
   const filters = reactive<Record<string, string[]>>({});
+  /** A tab the main window's Data tab is asked to show (MCP activity → "Open in Query", event data-open-query) –
+   *  set by MainView, taken by the main browser once it runs */
+  const openRequest = ref<{ serverId: string; query: SavedQuery } | null>(null);
   /** Query tabs whose SQL is typed right now (not yet saved) – a reload keeps the local text */
   const editing = new Set<string>();
   const saveTimers = new Map<string, number>();
@@ -143,6 +146,14 @@ export const useDataShared = defineStore("data-shared", () => {
     await dataApi.updateQuery({ serverId, id, database });
   }
 
+  /** "Keep" (false): a temporary tab becomes a saved one; true: not saved any more (gone at quit). */
+  async function setTemporary(serverId: string, id: string, temporary: boolean) {
+    const query = queries[serverId]?.find((q) => q.id === id);
+    if (!query || query.temporary === temporary) return;
+    query.temporary = temporary;
+    await dataApi.updateQuery({ serverId, id, temporary });
+  }
+
   function insert(serverId: string, query: SavedQuery, after?: string) {
     const tabs = queries[serverId] ?? (queries[serverId] = []);
     if (tabs.some((q) => q.id === query.id)) return;
@@ -213,6 +224,7 @@ export const useDataShared = defineStore("data-shared", () => {
     serversError,
     settings,
     queries,
+    openRequest,
     start,
     loadServers,
     server,
@@ -224,6 +236,7 @@ export const useDataShared = defineStore("data-shared", () => {
     flush,
     rename,
     setDatabase,
+    setTemporary,
     insert,
     close,
     hiddenOf,

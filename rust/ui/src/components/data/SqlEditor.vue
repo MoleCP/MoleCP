@@ -2,9 +2,11 @@
 // SQL editor (CodeMirror 6): token colors, completion of tables/columns (the engine's SQLCompletion – ranking kept,
 // `filter: false`), ⌘↩ / F9 run, Esc shows all suggestions when no list is open (Esc closes an open list), ↑/↓ choose,
 // Return/Tab insert. `singleLine`: the WHERE filter – Return submits, pasted line breaks become spaces.
+// `ran`: the statements the last run took from the editor are framed (accent; error color when it failed) – the frame
+// follows edits and is shown again when the tab comes back with the same text.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Compartment, EditorSelection, EditorState, Prec, type Extension } from "@codemirror/state";
-import { EditorView, keymap, placeholder as placeholderExt, drawSelection, tooltips } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, keymap, placeholder as placeholderExt, drawSelection, tooltips, type DecorationSet } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxHighlighting, bracketMatching } from "@codemirror/language";
 import { sql, MySQL, PostgreSQL } from "@codemirror/lang-sql";
@@ -19,7 +21,7 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { classHighlighter } from "@lezer/highlight";
-import { dataApi, type Engine, type FunctionHint, type Suggestions } from "../../lib/api-data";
+import { dataApi, type Engine, type FunctionHint, type RanStatements, type Suggestions } from "../../lib/api-data";
 
 const props = withDefaults(
   defineProps<{
@@ -31,13 +33,15 @@ const props = withDefaults(
     placeholder?: string;
     focusOnSwitch?: boolean;
     complete?: ((text: string, cursor: number, manual: boolean) => Promise<Suggestions | null>) | null;
+    ran?: RanStatements | null;
   }>(),
-  { docId: "", singleLine: false, placeholder: "", focusOnSwitch: true, complete: null },
+  { docId: "", singleLine: false, placeholder: "", focusOnSwitch: true, complete: null, ran: null },
 );
 const emit = defineEmits<{
   "update:modelValue": [string];
   run: [];
   submit: [];
+  format: [];
   selection: [{ from: number; to: number }];
   hint: [FunctionHint | null];
 }>();
@@ -47,6 +51,58 @@ let view: EditorView | null = null;
 const language = new Compartment();
 let hintTimer: number | undefined;
 let hintRequest = 0;
+
+// MARK: Frame of the statements that ran
+
+type Ran = { ranges: { from: number; to: number }[]; failed: boolean } | null;
+const setRan = StateEffect.define<Ran>();
+/** The ranges, mapped through every edit; a range edited away disappears */
+const ranField = StateField.define<Ran>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setRan)) return effect.value;
+    if (!value || !tr.docChanged) return value;
+    const ranges = value.ranges
+      .map((r) => ({ from: tr.changes.mapPos(r.from, 1), to: tr.changes.mapPos(r.to, -1) }))
+      .filter((r) => r.to > r.from);
+    return ranges.length ? { ...value, ranges } : null;
+  },
+});
+/** Line decorations: one frame per range over its lines (marks would break the frame at every token) */
+const ranFrames = EditorView.decorations.compute([ranField], (state): DecorationSet => {
+  const ran = state.field(ranField);
+  if (!ran) return Decoration.none;
+  const base = ran.failed ? "d-ran d-ran-failed" : "d-ran";
+  const lines = new Map<number, string[]>();
+  for (const range of ran.ranges) {
+    const first = state.doc.lineAt(Math.min(range.from, state.doc.length)).number;
+    const last = state.doc.lineAt(Math.min(range.to, state.doc.length)).number;
+    for (let n = first; n <= last; n++) {
+      const classes = lines.get(n) ?? [];
+      if (n === first) classes.push("d-ran-first");
+      if (n === last) classes.push("d-ran-last");
+      lines.set(n, classes);
+    }
+  }
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const n of [...lines.keys()].sort((a, b) => a - b)) {
+    const classes = [base, ...new Set(lines.get(n))].join(" ");
+    builder.add(state.doc.line(n).from, state.doc.line(n).from, Decoration.line({ class: classes }));
+  }
+  return builder.finish();
+});
+
+/** Shows `props.ran` when it belongs to the text in the editor (else no frame). */
+function applyRan() {
+  if (!view) return;
+  const ran = props.ran;
+  const doc = view.state.doc;
+  const value: Ran =
+    ran && ran.text === doc.toString()
+      ? { ranges: ran.ranges.filter((r) => r.from >= 0 && r.to > r.from && r.to <= doc.length), failed: ran.failed }
+      : null;
+  view.dispatch({ effects: setRan.of(value && value.ranges.length ? value : null) });
+}
 
 function dialect(engine: Engine): Extension {
   return sql({ dialect: engine === "postgresql" ? PostgreSQL : MySQL, upperCaseKeywords: true });
@@ -94,6 +150,14 @@ const keys = Prec.highest(
   keymap.of([
     { key: "Mod-Enter", run: () => runOrSubmit() },
     { key: "F9", run: () => runOrSubmit() },
+    {
+      key: "Shift-Mod-f",
+      run: () => {
+        if (props.singleLine) return false;
+        emit("format");
+        return true;
+      },
+    },
     {
       key: "Escape",
       run: (v) => {
@@ -151,7 +215,7 @@ function extensions(): Extension[] {
   ];
   if (props.placeholder) list.push(placeholderExt(props.placeholder));
   if (props.singleLine) list.push(oneLine);
-  else list.push(EditorView.lineWrapping);
+  else list.push(EditorView.lineWrapping, ranField, ranFrames);
   return list;
 }
 
@@ -162,6 +226,7 @@ function newState(text: string): EditorState {
 onMounted(() => {
   if (!host.value) return;
   view = new EditorView({ state: newState(props.modelValue), parent: host.value });
+  applyRan();
 });
 
 onBeforeUnmount(() => {
@@ -175,10 +240,13 @@ watch(
   () => {
     if (!view) return;
     view.setState(newState(props.modelValue));
+    applyRan();
     emit("selection", { from: props.modelValue.length, to: props.modelValue.length });
     if (props.focusOnSwitch) requestAnimationFrame(() => view?.focus());
   },
 );
+
+watch(() => props.ran, applyRan);
 
 watch(
   () => props.engine,
@@ -242,6 +310,35 @@ defineExpose({ focus });
 }
 .d-sql-editor .cm-placeholder {
   color: var(--d-faint);
+}
+.d-sql-editor .cm-line.d-ran {
+  background: var(--d-accent-soft);
+  box-shadow:
+    inset 2px 0 0 var(--d-accent),
+    inset -2px 0 0 var(--d-accent);
+}
+.d-sql-editor .cm-line.d-ran.d-ran-first {
+  box-shadow:
+    inset 2px 0 0 var(--d-accent),
+    inset -2px 0 0 var(--d-accent),
+    inset 0 2px 0 var(--d-accent);
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+.d-sql-editor .cm-line.d-ran.d-ran-last {
+  box-shadow:
+    inset 2px 0 0 var(--d-accent),
+    inset -2px 0 0 var(--d-accent),
+    inset 0 -2px 0 var(--d-accent);
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+.d-sql-editor .cm-line.d-ran.d-ran-first.d-ran-last {
+  box-shadow: inset 0 0 0 2px var(--d-accent);
+}
+.d-sql-editor .cm-line.d-ran-failed {
+  --d-accent: var(--d-error);
+  --d-accent-soft: var(--d-error-soft);
 }
 .d-sql-editor .cm-matchingBracket {
   background: var(--d-accent-soft);

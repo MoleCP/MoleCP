@@ -543,6 +543,8 @@ pub struct SavedQueryDto {
     pub name: String,
     pub sql: String,
     pub database: Option<String>,
+    /// Not saved – gone when the app quits; "Keep" saves it
+    pub temporary: bool,
 }
 
 impl From<&SavedQuery> for SavedQueryDto {
@@ -552,12 +554,21 @@ impl From<&SavedQuery> for SavedQueryDto {
             name: q.name.clone(),
             sql: q.sql.clone(),
             database: q.database.clone(),
+            temporary: q.temporary,
         }
     }
 }
 
 pub fn saved_queries(list: &[SavedQuery]) -> Vec<SavedQueryDto> {
     list.iter().map(SavedQueryDto::from).collect()
+}
+
+/// Event `data-open-query`: the main window's Data tab shows this new tab (MCP activity → "Open in Query").
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenQueryEvent {
+    pub server_id: String,
+    pub query: SavedQueryDto,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -571,12 +582,29 @@ pub struct QueryTabsDto {
 #[serde(rename_all = "camelCase")]
 pub struct QueryRunDto {
     pub sql: String,
+    /// Statements taken from the editor (UTF-16 `from`/`to`), outlined in the Query tab
+    pub ranges: Vec<TextRangeDto>,
     pub variables: Vec<String>,
     pub result: Option<TabularDto>,
     pub more: bool,
     pub error: Option<DataErrorDto>,
     pub elapsed_ms: Option<u64>,
     pub result_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TextRangeDto {
+    pub from: usize,
+    pub to: usize,
+}
+
+impl From<molecp_sql::lexer::Utf16Range> for TextRangeDto {
+    fn from(r: molecp_sql::lexer::Utf16Range) -> Self {
+        Self {
+            from: r.location,
+            to: r.end(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

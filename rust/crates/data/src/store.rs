@@ -165,7 +165,8 @@ pub fn set_export_options(ui: &mut Ui, options: &ExportOptions) {
 }
 
 /// Query tabs with delayed saving while typing (0.6 s after the last change; the app calls [`DataStore::flush`]
-/// from a timer and at quit). Name/database changes, inserts and removals are saved right away.
+/// from a timer and at quit). Name/database changes, inserts and removals are saved right away. Temporary tabs stay
+/// in memory only (`saved::save` leaves them out) – they last until the app quits.
 pub struct DataStore<'a> {
     app: &'a dyn TunnelInfo,
     tabs: Mutex<BTreeMap<String, Vec<SavedQuery>>>,
@@ -217,7 +218,10 @@ impl<'a> DataStore<'a> {
         if *query == before {
             return;
         }
-        let immediate = now || query.name != before.name || query.database != before.database;
+        let immediate = now
+            || query.name != before.name
+            || query.database != before.database
+            || query.temporary != before.temporary;
         self.store(server, list, immediate);
     }
 
