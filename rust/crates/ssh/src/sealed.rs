@@ -1,12 +1,11 @@
-//! The encrypted secrets file (ADR 0043), pure: file format, the master key and its text form, the password
-//! manager commands that may hold the key. No I/O – the caller passes the random nonce, reads and writes files and
-//! runs commands (`molecp-auth` `sealed_store`).
+//! The encrypted secrets file (ADR 0043), pure: file format, the master key and its text form. No I/O – the caller
+//! passes the random nonce and reads and writes files (`molecp-auth` `sealed_store`).
 //!
 //! - The saved values (JSON `{account: value}`, ADR 0007) live in `secrets.bin`, sealed with XChaCha20-Poly1305
 //!   under a random 256-bit master key. Decrypted values exist only in memory – never on disk.
-//! - The master key lives in the OS secret store (account [`KEY_ACCOUNT`]) or in the user's password manager
-//!   ([`KeyCommand`]). Its text form ([`MasterKey::to_text`]) has a checksum, so a typo is caught before the key is
-//!   used for a recovery.
+//! - The master key lives in the OS secret store (account [`KEY_ACCOUNT`]); a copy in the user's password manager is
+//!   the backup (ADR 0043 addendum 2026-11-30). Its text form ([`MasterKey::to_text`]) has a checksum, so a typo is
+//!   caught before the key is used for a recovery.
 //! - The header carries a key id (8 bytes of a hash of the key): a different key is reported as "wrong key", a
 //!   failing tag with the right key id as "damaged" – the app never overwrites the file in either case.
 
@@ -241,89 +240,6 @@ pub fn open(key: &MasterKey, data: &[u8]) -> Result<Vec<u8>, OpenError> {
         .map_err(|_| OpenError::Damaged)
 }
 
-// MARK: password manager commands
-
-/// Where the master key comes from (Settings → Keychain). Only the user's own settings file names a command –
-/// never a shared connections file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyCommand {
-    /// 1Password CLI: `op read --no-newline op://<vault>/<item>/<field>`
-    OnePassword,
-    /// Proton Pass CLI: `pass-cli item view pass://<vault>/<item>/<field>`
-    ProtonPass,
-    /// Bitwarden through rbw (keeps its own unlocked agent; the official `bw` needs a `BW_SESSION` per shell):
-    /// `rbw get <item>`
-    Bitwarden,
-    /// Program + arguments the user typed (one per line).
-    Custom,
-}
-
-impl KeyCommand {
-    /// What the reference field expects (UI hint and error messages).
-    pub fn reference_hint(self) -> &'static str {
-        match self {
-            Self::OnePassword => "op://Private/MoleCP/password",
-            Self::ProtonPass => "pass://Personal/MoleCP/password",
-            Self::Bitwarden => "MoleCP",
-            Self::Custom => "/path/to/program",
-        }
-    }
-}
-
-/// The argument list (program first) for `kind`. `reference`: the secret reference / item name; `custom`: program
-/// and arguments of [`KeyCommand::Custom`]. Refuses control characters and values that would be read as options.
-pub fn key_command(kind: KeyCommand, reference: &str, custom: &[String]) -> Result<Vec<String>, String> {
-    let reference = reference.trim();
-    let one_line = |value: &str| !value.chars().any(char::is_control);
-    let check = |prefix: &str| -> Result<String, String> {
-        if reference.is_empty() {
-            return Err(format!(
-                "Enter the reference of the key, e.g. {}.",
-                kind.reference_hint()
-            ));
-        }
-        if !one_line(reference) || reference.starts_with('-') || !reference.starts_with(prefix) {
-            return Err(format!("The reference must look like {}.", kind.reference_hint()));
-        }
-        Ok(reference.to_owned())
-    };
-    match kind {
-        KeyCommand::OnePassword => Ok(vec!["op".into(), "read".into(), "--no-newline".into(), check("op://")?]),
-        KeyCommand::ProtonPass => Ok(vec!["pass-cli".into(), "item".into(), "view".into(), check("pass://")?]),
-        KeyCommand::Bitwarden => Ok(vec!["rbw".into(), "get".into(), check("")?]),
-        KeyCommand::Custom => {
-            let args: Vec<String> = custom
-                .iter()
-                .map(|a| a.trim().to_owned())
-                .filter(|a| !a.is_empty())
-                .collect();
-            match args.first() {
-                None => Err("Enter the program that prints the master key.".to_owned()),
-                Some(program) if program.starts_with('-') => Err("The first line must be the program.".to_owned()),
-                Some(_) if args.iter().any(|a| !one_line(a)) => {
-                    Err("Arguments must not contain control characters.".to_owned())
-                }
-                Some(_) => Ok(args),
-            }
-        }
-    }
-}
-
-/// The key in a command's output: the first line that parses (password managers may print a label line first).
-pub fn key_in_output(stdout: &str) -> Result<MasterKey, KeyTextError> {
-    let mut first_error = KeyTextError::Length;
-    for (i, line) in stdout.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        // "password: MCPK1-…" (field listings) → the part after the label
-        let value = line.rsplit_once(": ").map_or(line, |(_, v)| v);
-        match MasterKey::parse(value) {
-            Ok(key) => return Ok(key),
-            Err(e) if i == 0 => first_error = e,
-            Err(_) => {}
-        }
-    }
-    Err(first_error)
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -368,34 +284,5 @@ mod tests {
         assert_eq!(MasterKey::parse(&typo), Err(KeyTextError::Checksum));
         assert_eq!(MasterKey::parse(&text[..20]), Err(KeyTextError::Length));
         assert_eq!(MasterKey::parse(&with_first("1")), Err(KeyTextError::Character));
-    }
-
-    #[test]
-    fn commands() {
-        assert_eq!(
-            key_command(KeyCommand::OnePassword, " op://Private/MoleCP/password ", &[]).unwrap(),
-            ["op", "read", "--no-newline", "op://Private/MoleCP/password"]
-        );
-        assert!(key_command(KeyCommand::OnePassword, "--account x", &[]).is_err());
-        assert!(key_command(KeyCommand::OnePassword, "op://a\nb", &[]).is_err());
-        assert!(key_command(KeyCommand::ProtonPass, "op://x", &[]).is_err());
-        assert_eq!(
-            key_command(KeyCommand::Bitwarden, "MoleCP", &[]).unwrap(),
-            ["rbw", "get", "MoleCP"]
-        );
-        assert!(key_command(KeyCommand::Bitwarden, "-x", &[]).is_err());
-        let custom = ["/usr/bin/secret-tool".to_owned(), String::new(), "lookup".to_owned()];
-        assert_eq!(
-            key_command(KeyCommand::Custom, "", &custom).unwrap(),
-            ["/usr/bin/secret-tool", "lookup"]
-        );
-        assert!(key_command(KeyCommand::Custom, "", &["-c".to_owned()]).is_err());
-        let k = key(9);
-        assert_eq!(key_in_output(&format!("{}\n", k.to_text())).unwrap(), k);
-        assert_eq!(
-            key_in_output(&format!("Title: MoleCP\npassword: {}", k.to_text())).unwrap(),
-            k
-        );
-        assert!(key_in_output("nothing").is_err());
     }
 }

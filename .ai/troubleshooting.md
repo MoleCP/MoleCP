@@ -13,13 +13,9 @@ setup, states and recent logs without secrets.
 - **Fix:** "Unlock with Key" with the `MCPK1-…` key from the password manager (or where it was noted). Without the key:
   "Discard Saved Values" and let the dialogs save them again.
 
-### Settings → Keychain: "op … failed" / "pass-cli … failed" / "did not print a MoleCP master key"
-- **Cause:** the password manager source cannot deliver the key – CLI not installed or not found (GUI apps get a
-  minimal PATH: the app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …), not signed in /
-  locked, wrong reference, or the field holds something else.
-- **Fix:** run the same command in a terminal (`op read --no-newline op://…`, `pass-cli item view pass://…`,
-  `rbw get <item>`); it must print the `MCPK1-…` key. The official Bitwarden CLI `bw` needs a `BW_SESSION` per shell –
-  use `rbw`. Or switch back to the Keychain in Settings → Keychain.
+- Also seen after the password manager key source was removed (ADR 0043 addendum 2026-11-30): a build of
+  2026-11-29 had moved the key out of the Keychain into the password manager – same fix, the key is in the password
+  manager.
 
 ## Connecting / tunnels
 

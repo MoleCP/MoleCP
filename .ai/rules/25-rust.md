@@ -39,11 +39,13 @@ general rules in `15-coding.md` apply as well.
 
 ## Platform specifics
 - **Secrets** (ADR 0043): the values live sealed in `secrets.bin` on every OS; the OS store keeps only the master
-  key (account "master-key") unless a password manager command holds it. macOS Keychain (`security-framework`), service "MoleCP". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
+  key (account "master-key"; no password manager source – ADR 0043 addendum 2026-11-30). macOS Keychain (`security-framework`), service "MoleCP". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
   pure-Rust crypto), one item with attributes `application=molecp`, `account=secrets`. Locked
   collection → Secret Service unlock prompt (like the macOS keychain prompt): one read per app run, never write while
   unread (rules from `30-ssh-security-keys.md` → Keychain & lock apply unchanged). No Secret Service running → secrets
-  only in memory for the session; **never** a plaintext/fallback file. Remember: on Linux every process of the
+  only in memory for the session; **never** a plaintext/fallback file. Settings → Keychain and diagnostics name the
+  provider (`secrets::store_provider`: owner of `org.freedesktop.secrets` → `/proc/<pid>/comm` → KWallet for
+  `ksecretd`/`kwalletd*`, GNOME Keyring, KeePassXC) – asking the bus never activates the service or prompts. Remember: on Linux every process of the
   session can read the item (no per-app ACL).
 - **Tray**: macOS: Tauri tray + panel window under the icon; the status item shows the state (template
   icons `crates/app/icons/tray/*.png` rendered from SF Symbols – Apple platforms only, never in the Linux

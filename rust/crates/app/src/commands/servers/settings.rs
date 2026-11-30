@@ -47,10 +47,6 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         return Err("Settings could not be read".to_owned());
     };
     for (key, value) in patch {
-        if key == "secretKeySource" {
-            // the key must be checked first (`secrets_key_source`) – a plain patch could lose the key (ADR 0043)
-            return Err("The master key source is changed in Settings → Keychain".to_owned());
-        }
         if key == "ui" {
             let Value::Object(changes) = value else {
                 return Err("Invalid UI state".to_owned());

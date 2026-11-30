@@ -22,7 +22,6 @@ import type {
   Overview,
   RemoteFile,
   Requirement,
-  SecretKeySource,
   SecretsStatus,
   VaultInfo,
   ConnectionDraft,
@@ -124,7 +123,6 @@ const settings: Settings = {
   askpassAutoFill: true,
   secretLockEnabled: true,
   secretLockMinutes: 5,
-  secretKeySource: { kind: "secretStore", reference: "", command: [] },
   appearance: "system",
   menuBarEnabled: true,
   showWindowAtLaunch: false,
@@ -701,8 +699,8 @@ function secrets(): SecretsStatus {
     vault: {
       state: savedSecrets.length || vaultState !== "open" ? vaultState : "empty",
       needsRecovery: ["missingKey", "wrongKey", "damaged"].includes(vaultState),
-      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it (Settings → Keychain) or discard the saved values." : null,
-      source: settings.secretKeySource,
+      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
+      provider: null,
       file: "~/Library/Application Support/MoleCP/secrets.bin",
     },
     hasSaved: savedSecrets.length > 0,
@@ -1069,18 +1067,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
       throw new Error("The master key does not belong to the secrets file – enter the right key or discard the saved values.");
     }
     vaultState = "open";
-    settings.secretKeySource = { kind: "secretStore", reference: "", command: [] };
     return secrets();
   },
   secrets_discard: () => {
     savedSecrets.splice(0);
     vaultState = "open";
-    return secrets();
-  },
-  secrets_key_source: (a) => {
-    const source = a["source"] as SecretKeySource;
-    if (source.kind !== "secretStore" && !source.reference && !source.command.length) throw new Error("Enter the reference of the key.");
-    settings.secretKeySource = source;
     return secrets();
   },
 

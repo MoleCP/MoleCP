@@ -26,6 +26,6 @@ Files:
 - `2026-11-connections.md` – Servers tab → Connections with modules, team/personal sharing, remote MCP gateway (planned).
 - `2026-11-reset.md` – Reset: Clear Cache / Clear Cache & Config (all app files, secrets and foreign entries; done, ADR 0039).
 - `2026-11-windows.md` – Windows support with tray (left click panel, right click menu), Direct logins, no mounts (on hold).
-- `2026-11-secret-vault.md` – encrypted secrets file with a master key in the OS store or a password manager (ADR 0043).
+- `2026-11-secret-vault.md` – encrypted secrets file with a master key in the OS store (ADR 0043; the password manager source was removed again 2026-11-30).
 - `2026-11-mcp-log.md` – MCP activity log with live list and data flow view (opt-in, retention; done, ADR 0040).
 - `backlog.md` – ideas and known gaps not implemented yet.
