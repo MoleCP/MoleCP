@@ -28,6 +28,8 @@ entries are sorted by build date, newest first.
   button next to **+**; **Keep** saves it like any other tab.
 - **Run shows what ran**: after Run, the Query editor frames the query that was sent and the `SET @…` lines it used
   (red when it failed or was refused).
+- **Shortcuts for your system**: on Linux, tooltips and hints show `Ctrl+Enter`, `Ctrl+Shift+F`, `Ctrl+R`,
+  `Ctrl+S`, `Shift-click` instead of the macOS symbols (⌘↩, ⇧⌘F, …) – the keys themselves already worked.
 - **Master key: Keychain only**: the option to fetch the master key from a password manager command (1Password,
   Proton Pass, Bitwarden, own command) is gone again – it needed an extra command line tool and manual setup and
   protected no better than the Keychain. The key stays in the Keychain (Linux: the secret store your desktop runs);

@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { MenuItem } from "../../components/data/menu";
 import { openMenuBelow } from "../../components/data/menu";
 import { vDtip } from "../../components/data/tooltip";
+import { shortcut } from "../../lib/platform";
 import { aliasList, problemsOf, scopeList, titleOf, useGlossary } from "../../stores/mcpGlossary";
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
@@ -155,7 +156,7 @@ function fileScopeMenu(event: MouseEvent) {
         </span>
       </div>
       <button class="d-btn" :disabled="!store.dirty" @click="store.resetDrafts()">Revert</button>
-      <button v-dtip="'Save (⌘S)'" class="d-btn d-primary" :disabled="!store.dirty || store.blocked" @click="store.save()">Save</button>
+      <button v-dtip="`Save (${shortcut('s')})`" class="d-btn d-primary" :disabled="!store.dirty || store.blocked" @click="store.save()">Save</button>
     </div>
     <DModal v-if="store.alert" :width="420" @close="store.alert = null">
       <h2>{{ store.alert.title }}</h2>

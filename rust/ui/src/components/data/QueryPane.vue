@@ -7,6 +7,7 @@
 // whole tab readably – MCP queries arrive as one line.
 import { computed, nextTick, ref } from "vue";
 import { copyText } from "../../lib/api-data";
+import { keys } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
 import { openMenu } from "./menu";
@@ -107,7 +108,7 @@ function setDatabase(value: string) {
     </div>
     <div class="d-bar">
       <button
-        v-dtip="'Run the selection, or the statement under the cursor (⌘↩ or F9) – SELECT only'"
+        v-dtip="`Run the selection, or the statement under the cursor (${keys('⌘↩')} or F9) – SELECT only`"
         class="d-btn"
         :disabled="outcome?.loading || !query"
         @click="browser.runQuery()"
@@ -129,7 +130,7 @@ function setDatabase(value: string) {
         <option v-if="query.database && !browser.databases.includes(query.database)" :value="query.database">{{ query.database }}</option>
       </select>
       <button
-        v-dtip="'Format the selection, or the whole tab (⇧⌘F) – line breaks and indentation only, the SQL stays the same'"
+        v-dtip="`Format the selection, or the whole tab (${keys('⇧⌘F')}) – line breaks and indentation only, the SQL stays the same`"
         class="d-btn"
         :disabled="!query?.sql.trim()"
         @click="browser.formatQuery()"
@@ -163,7 +164,7 @@ function setDatabase(value: string) {
         :engine="browser.engine ?? 'mysql'"
         :complete="complete"
         :ran="outcome?.ran ?? null"
-        placeholder="SELECT … FROM … – ⌘↩ runs the statement under the cursor"
+        :placeholder="`SELECT … FROM … – ${keys('⌘↩')} runs the statement under the cursor`"
         @update:model-value="browser.updateSql(query.id, $event)"
         @selection="browser.editorSelection = $event"
         @run="browser.runQuery()"
@@ -196,9 +197,9 @@ function setDatabase(value: string) {
         <span v-else-if="outcome?.loading && !outcome.result" class="d-spinner d-big" />
         <span v-else-if="outcome?.result && !outcome.result.rows.length" class="d-muted">No rows</span>
         <div v-else-if="!outcome?.result" class="d-center" style="max-width: 560px">
-          <span class="d-muted">Write a SELECT query and press ⌘↩.</span>
+          <span class="d-muted">Write a SELECT query and press {{ keys("⌘↩") }}.</span>
           <span class="d-faint d-caption">
-            Several queries in one tab: separate them with ; – ⌘↩ runs the one under the cursor (or the selection). SET @name = value; above a query: the value
+            Several queries in one tab: separate them with ; – {{ keys("⌘↩") }} runs the one under the cursor (or the selection). SET @name = value; above a query: the value
             is put into the query (MySQL).
           </span>
         </div>
