@@ -201,6 +201,9 @@ general rules in `15-coding.md` apply as well.
   `molecp-askpass` `tests/end_to_end.rs`, other tests each run). Copy with `cp` in a child process
   (`copy_executable` there); the engine tests write their fake scripts the same way (`common::script`).
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
+- Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
+  trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
+  macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.
 - An "is the socket served?" probe leaves a connection in the listen backlog – the next `accept` returns that closed
   connection (peer pid unknown). Servers must tolerate it (skip, don't treat it as an attack or crash).
 - The Docker volumes (`molecp-linux-target`, cargo registry) are shared by **every worktree** – each mounts itself
