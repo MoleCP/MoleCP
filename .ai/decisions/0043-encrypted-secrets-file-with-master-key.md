@@ -1,5 +1,5 @@
 # 0043 Saved secrets in an encrypted file, its master key in the OS store or a password manager
-**Status:** accepted (2026-11-29, with the user) – extends 0007 (one item, read once, timeout lock stay the rules).
+**Status:** accepted (2026-11-29, with the user), password manager source removed by the addendum 2026-11-30 – extends 0007 (one item, read once, timeout lock stay the rules).
 Plan: `.ai/plan/2026-11-secret-vault.md`.
 
 **Context:** Since 0007 all saved passphrases, PINs and passwords were one JSON item in the macOS Keychain / Linux
@@ -53,3 +53,27 @@ directly instead of the Keychain storage?"
 a password manager source gives the same protection for those who want it); password managers as the store of every
 value (one CLI write per change, each manager with own sessions and prompts – too much surface in security-critical
 code); AES-GCM (random 12-byte nonces need care; XChaCha's 24 bytes do not); the official Bitwarden CLI `bw`.
+
+## Addendum 2026-11-30: no password manager source
+**Context:** The user tried the Proton Pass source (translated): first install `pass-cli` separately, then put the
+key into the right place by hand, then enter the reference correctly in the field – "that's a bit complicated, then
+we could just as well leave the password manager out". The source added an external CLI per manager, a reference
+syntax per manager, a check-then-switch flow and a command runner (PATH guessing, timeouts, agents keeping pipes
+open) to security-critical code – for no protection against software running as the same user (see Consequences).
+The real benefit, recovering the values after a new Keychain or on another computer, needs only a copy of the key.
+
+**Decision:** the master key lives only in the OS secret store (macOS login Keychain; Linux whatever provides the
+Freedesktop Secret Service – GNOME Keyring, KWallet, KeePassXC – the app uses the default collection, like every other
+app on that desktop). The app never runs a password manager. "Show Master Key" stays (copy into any password manager
+as a backup), "Unlock with Key" stays (the recovery path). Removed: `KeySource`, `KeyRunner`/`SystemRunner`,
+`SealedState::CommandFailed`, `molecp_ssh::sealed::{KeyCommand, key_command, key_in_output}`, the
+`secrets_key_source` command and the `secretKeySource` setting (an old value in settings.json is ignored and dropped
+on the next save).
+
+**Migration:** none automatic. A user who had switched (builds of 2026-11-29 only, never released) has the key only
+in the password manager; the file then reports "master key missing" and Settings → Keychain asks for it once
+("Unlock with Key" saves it in the OS store). Running the old command once to migrate would have kept the command
+runner alive for a handful of testers.
+
+Settings → Keychain names the Linux provider (`molecp_platform::secrets::store_provider`) – which program serves
+the Secret Service is the desktop's choice, and a KeePassXC user should not look for "the keyring" on unlock.

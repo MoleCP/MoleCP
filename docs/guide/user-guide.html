@@ -269,6 +269,12 @@ that have a table are found in your data catalog, so a moved table needs no chan
     the assistant is told so.</li>
   <li>In <code>glossary.yaml</code> this is <code>scope:</code> (a connection or <code>connection/module</code>, one
     value or a list) and a table entry <code>table:</code> + <code>source:</code>.</li>
+  <li><b>Several glossaries</b> – the file button at the top lists your glossary files: <b>New Glossary File…</b> or
+    <b>Add Existing Glossary File…</b> (e.g. one kept by the team that owns a database). <b>Used for</b> next to it
+    dedicates the whole file to connections or databases – its terms count only there; a term can still narrow it to
+    one database of them. The assistant reads all glossaries.</li>
+  <li>Tables mostly move inside one server: when a table is no longer on its database, another database of the same
+    server is named first.</li>
 </ul>
 <h3>Other assistants</h3>
 <p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and
@@ -373,10 +379,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
     <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
   <li>Saved passphrases, PINs and passwords live in an encrypted file (<code>secrets.bin</code>); only its master key is
-    in the Keychain (Linux: secret store) – or in your password manager (1Password, Proton Pass, Bitwarden via
-    <code>rbw</code>, or any command that prints it; Settings → Keychain → Master key). A timeout lock forgets the values
+    in the Keychain (Linux: the secret store of your desktop – GNOME Keyring, KWallet or KeePassXC; Settings → Keychain shows which one). A timeout lock forgets the values
     after inactivity (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>
-  <li><b>Show Master Key</b> (after Touch ID / your password) shows the key to copy into your password manager. With it,
+  <li><b>Show Master Key</b> (after Touch ID / your password) shows the key to copy into your password manager as a backup. With it,
     <b>Unlock with Key</b> recovers the saved values after a new Keychain or on another computer (copy
     <code>secrets.bin</code> along). Without the key they cannot be read – <b>Discard Saved Values</b> starts over.</li>
   <li>Pinned host keys: a matching key is trusted without asking, a different one is refused.</li>

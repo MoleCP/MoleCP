@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // MCP tab → Glossary: business terms → tables for AI assistants (glossary.yaml). Only what the data catalog cannot
 // know belongs here (meaning, the right table, how to count); which server has a table is found automatically.
-import { onBeforeUnmount, onMounted, ref } from "vue";
+// Several glossary files: the main one plus further ones, each optionally dedicated to a connection/database (ADR 0044).
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type { MenuItem } from "../../components/data/menu";
 import { openMenuBelow } from "../../components/data/menu";
 import { vDtip } from "../../components/data/tooltip";
 import { shortcut } from "../../lib/platform";
@@ -13,6 +15,9 @@ import GlossaryForm from "./GlossaryForm.vue";
 
 const store = useGlossary();
 const listWidth = ref(290);
+const fileScopes = computed(() => store.draftScopes.filter((s) => s.trim()));
+const isMain = computed(() => (store.state?.fileIndex ?? 0) === 0);
+const scopeText = (scopes: string[]) => (scopes.length ? scopes.map(store.scopeLabel).join(", ") : "everywhere");
 
 onMounted(() => {
   void store.start();
@@ -23,7 +28,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
 function key(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
-    if (store.dirty && !store.problems.length) void store.save();
+    if (store.dirty && !store.blocked) void store.save();
   }
 }
 function moreMenu(event: MouseEvent) {
@@ -38,13 +43,56 @@ function fileMenu(event: MouseEvent) {
   openMenuBelow(event.currentTarget as HTMLElement, [
     { label: "Use Existing File…", action: () => void store.useExistingFile() },
     { label: "Save to New File…", action: () => void store.saveToNewFile() },
-    ...(store.state && !store.state.isOwnCopy ? [{ label: "Use the App's Own Copy", action: () => void store.useOwnCopy() }] : []),
+    ...(isMain.value && store.state && !store.state.isOwnCopy ? [{ label: "Use the App's Own Copy", action: () => void store.useOwnCopy() }] : []),
   ]);
+}
+/** Glossary files: switch (not while there are unsaved changes), add, remove the edited further file */
+function glossariesMenu(event: MouseEvent) {
+  const files = store.state?.files ?? [];
+  const items: MenuItem[] = files.map((file, index) => ({
+    label: `${file.name} – ${scopeText(file.scopes)}`,
+    checked: index === store.state?.fileIndex,
+    action: store.dirty ? undefined : () => void store.openFile(index),
+  }));
+  if (store.dirty) items.push({ label: "Save or revert to switch", disabled: true });
+  items.push(
+    { separator: true },
+    { label: "New Glossary File…", action: store.dirty ? undefined : () => void store.addFile(true) },
+    { label: "Add Existing Glossary File…", action: store.dirty ? undefined : () => void store.addFile(false) },
+  );
+  if (!isMain.value) items.push({ separator: true }, { label: "Remove This Glossary from the List", action: () => void store.removeFile() });
+  openMenuBelow(event.currentTarget as HTMLElement, items);
+}
+/** "Used for" of the whole file: everywhere or the chosen connections/databases */
+function fileScopeMenu(event: MouseEvent) {
+  const chosen = fileScopes.value.map((s) => s.toLowerCase());
+  const items: MenuItem[] = [{ label: "Everywhere", checked: !chosen.length, action: () => (store.draftScopes = []) }, { separator: true }];
+  for (const option of store.scopeOptions) {
+    const on = chosen.includes(option.value.toLowerCase());
+    items.push({
+      label: option.label,
+      checked: on,
+      action: () => (store.draftScopes = on ? store.draftScopes.filter((s) => s.trim().toLowerCase() !== option.value.toLowerCase()) : [...fileScopes.value, option.value]),
+    });
+  }
+  for (const value of fileScopes.value) if (!store.scopeOptions.some((o) => o.value.toLowerCase() === value.toLowerCase())) items.push({ label: value, checked: true, action: () => (store.draftScopes = store.draftScopes.filter((s) => s !== value)) });
+  if (!store.scopeOptions.length) items.push({ label: "No databases in your connections yet", disabled: true });
+  openMenuBelow(event.currentTarget as HTMLElement, items);
 }
 </script>
 
 <template>
   <div class="d-col d-grow">
+    <div class="d-row g-filebar">
+      <button v-dtip="'Glossary files – one can be dedicated to a connection or database'" class="d-btn d-row" style="gap: 5px" @click="glossariesMenu">
+        <DIcon name="book" :size="12" /> {{ store.state?.files[store.state.fileIndex]?.name ?? "glossary.yaml" }} <DIcon name="chevron-down" :size="10" />
+      </button>
+      <span class="d-muted">Used for</span>
+      <span v-if="!fileScopes.length" class="d-muted">everywhere</span>
+      <span v-for="scope in fileScopes" :key="scope" class="g-chip"><DIcon name="cylinder" :size="11" /> {{ store.scopeLabel(scope) }}</span>
+      <button v-dtip="'Dedicate the whole glossary to connections or databases: its terms and team rules count only there.'" class="d-link" @click="fileScopeMenu">Change…</button>
+      <span v-if="(store.state?.files.length ?? 0) > 1" class="d-muted d-caption" style="margin-left: auto">{{ store.state?.files.length }} glossaries – AI assistants read all of them</span>
+    </div>
     <div class="d-row d-grow" style="align-items: stretch">
       <div class="d-col" :style="{ width: `${listWidth}px`, flex: 'none', background: 'var(--d-side)' }">
         <div style="padding: 8px"><input v-model="store.filter" class="d-input" style="width: 100%" placeholder="Search terms" /></div>
@@ -62,7 +110,7 @@ function fileMenu(event: MouseEvent) {
                 :style="{ color: entry.always ? 'var(--d-accent)' : 'var(--d-muted)' }"
               ><DIcon name="sparkles" :size="13" /></span>
               <span v-if="scopeList(entry).length" v-dtip="`Used only for ${scopeList(entry).map(store.scopeLabel).join(', ')}`" style="color: var(--d-muted)"><DIcon name="cylinder" :size="13" /></span>
-              <span v-if="problemsOf(entry, store.drafts).length" style="color: var(--d-orange)"><DIcon name="warning" :size="13" /></span>
+              <span v-if="problemsOf(entry, store.drafts, store.draftScopes).length" style="color: var(--d-orange)"><DIcon name="warning" :size="13" /></span>
             </div>
           </template>
         </div>
@@ -98,6 +146,7 @@ function fileMenu(event: MouseEvent) {
           <span class="d-warn-text d-row" style="gap: 5px"><DIcon name="warning" :size="12" /> The file was changed by someone else.</span>
           <button class="d-link" @click="store.reload()">Reload (discard my changes)</button>
         </span>
+        <span v-else-if="store.fileProblems[0]" class="d-warn-text d-row d-ellipsis" style="gap: 5px"><DIcon name="warning" :size="12" /> Used for: {{ store.fileProblems[0] }}</span>
         <span v-else-if="store.problems[0]" class="d-warn-text d-row d-ellipsis" style="gap: 5px">
           <DIcon name="warning" :size="12" /> {{ titleOf(store.problems[0].entry) }}: {{ store.problems[0].problems.join(", ") }}{{ store.problems.length > 1 ? ` (+${store.problems.length - 1} more)` : "" }}
         </span>
@@ -107,7 +156,7 @@ function fileMenu(event: MouseEvent) {
         </span>
       </div>
       <button class="d-btn" :disabled="!store.dirty" @click="store.resetDrafts()">Revert</button>
-      <button v-dtip="`Save (${shortcut('s')})`" class="d-btn d-primary" :disabled="!store.dirty || store.problems.length > 0" @click="store.save()">Save</button>
+      <button v-dtip="`Save (${shortcut('s')})`" class="d-btn d-primary" :disabled="!store.dirty || store.blocked" @click="store.save()">Save</button>
     </div>
     <DModal v-if="store.alert" :width="420" @close="store.alert = null">
       <h2>{{ store.alert.title }}</h2>

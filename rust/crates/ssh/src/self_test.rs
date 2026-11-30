@@ -24,7 +24,7 @@ pub fn run(c: &mut Checks) {
 
 /// Secrets file (ADR 0043): a wrong key or a changed byte never opens, a typo in the key text is caught.
 fn sealed_file(c: &mut Checks) {
-    use crate::sealed::{KeyCommand, KeyTextError, MasterKey, OpenError, key_command, open, seal};
+    use crate::sealed::{KeyTextError, MasterKey, OpenError, open, seal};
     let (Some(key), Some(other)) = (MasterKey::from_bytes(&[1; 32]), MasterKey::from_bytes(&[2; 32])) else {
         c.expect(false, "sealed: keys");
         return;
@@ -51,11 +51,6 @@ fn sealed_file(c: &mut Checks) {
     c.expect(
         MasterKey::parse(&text).is_ok_and(|k| k == key) && MasterKey::parse(&typo) == Err(KeyTextError::Checksum),
         "sealed: key text round trip, typos are refused",
-    );
-    c.expect(
-        key_command(KeyCommand::OnePassword, "--session x", &[]).is_err()
-            && key_command(KeyCommand::Custom, "", &["-c".to_owned()]).is_err(),
-        "sealed: password manager commands refuse option-like values",
     );
 }
 

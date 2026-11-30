@@ -867,12 +867,15 @@ impl ControlHandler {
                 servers.push(Value::Object(item));
             }
         }
-        let glossary = glossary_store::current_path(settings.glossary_path.as_deref());
+        // every glossary file (ADR 0044); `glossary` = the main one, for `--mcp` processes of a former build
+        let glossaries = glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
+        let paths: Vec<String> = glossaries.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         json!({
             "ok": true,
             "enabled": settings.mcp_enabled,
             "user": view.user(),
-            "glossary": glossary.to_string_lossy(),
+            "glossary": paths.first(),
+            "glossaries": paths,
             "servers": servers,
         })
     }

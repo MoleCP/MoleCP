@@ -231,7 +231,7 @@ fn mysql_end_to_end() {
     let env = McpEnv {
         control_socket: path,
         catalog: updater.store.clone(),
-        default_glossary: dir.join("glossary.yaml"),
+        default_glossaries: vec![dir.join("glossary.yaml")],
         version: "test".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(1),

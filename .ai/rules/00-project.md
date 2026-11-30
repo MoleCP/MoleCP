@@ -59,7 +59,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/login_context.rs` | Which login an askpass request is for (jump host 1/2 or server 2/2) from the asking ssh's argv |
 | `ssh/src/askpass.rs` | Askpass decision logic: prompt kinds (passphrase, PIN, password, code, host key, touch), wire format |
 | `ssh/src/secrets.rs` | Secret values (`***` in Debug), secret-store entry names, in-memory PIN/passphrase/password state |
-| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text, password manager commands |
+| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text |
 | `ssh/src/host_keys.rs` | `HostKeyPins` (`hostkey:` → fingerprints) and `known_hosts` entries that bypass a pin |
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
@@ -105,7 +105,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
-| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007) |
+| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
 | `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
 | `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
@@ -126,7 +126,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `auth/src/responder.rs` | Answers one request: saved values, PIN/passphrase/password/one-time-code rules |
 | `auth/src/presenter.rs` | What the UI must implement for askpass dialogs |
 | `auth/src/vault.rs` | The one secrets item: read once, never write while unread |
-| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store or a password manager command, migration, recovery, discard |
+| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store, migration, recovery, discard |
 | `auth/src/lock.rs` | Timeout lock for remembered secrets |
 | `auth/src/tests.rs` | Rule tests with a scripted presenter and an in-memory store |
 | `askpass/src/main.rs` | `SSH_ASKPASS` helper: forwards the prompt, prints the answer |
@@ -156,7 +156,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
-| `data/src/glossary_store.rs` | Glossary file (own copy or chosen file), file watch |
+| `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
 | `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
 | `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Cursor |
@@ -200,7 +200,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
-  chosen in the MCP tab), `catalog/<server>.json` (0600, folder 0700; further databases of a server
+  chosen in the MCP tab; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
   SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
@@ -227,8 +227,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   when the AppImage moved (`molecp_platform::desktop`).
 - Saved secrets (ADR 0043): `secrets.bin` in the data folder (0600, JSON of passphrases/PINs/passwords sealed with
   XChaCha20-Poly1305 – never plain on disk); its master key in the secret store: macOS Keychain generic password
-  service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key` –
-  or only in the user's password manager (`secretKeySource` in settings.json). The former single item (account
+  service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key`
+  (a copy in the user's password manager is only a backup – the app never runs one, ADR 0043 addendum). The former single item (account
   "secrets") is migrated into the file and removed on the first read.
 
 ## Team data (outside the repo)

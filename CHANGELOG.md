@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-30 (not yet released)
 
+- **Glossaries for one database**: besides the main glossary you can keep further glossary files (MCP tab →
+  Glossary → file menu at the top: **New Glossary File…** / **Add Existing Glossary File…**). A whole glossary can be
+  dedicated to a connection or one of its databases (**Used for** at the top): its terms and team rules count only
+  there. Assistants read all glossaries.
+- **Moved tables**: when a table bound to a database is no longer there but on another database of the same server,
+  the assistant is pointed there first ("moved within the server?").
 - **Open an assistant's SQL in the Data tab**: every database call in the Activity log (query, browse table) has an
   **Open in Query** button right in its row – the SQL lands in a temporary query tab of that database, and the main
   window shows it in Data → Query. A **copy** button next to it copies the request.
@@ -20,6 +26,13 @@ entries are sorted by build date, newest first.
   (red when it failed or was refused).
 - **Shortcuts for your system**: on Linux, tooltips and hints show `Ctrl+Enter`, `Ctrl+Shift+F`, `Ctrl+R`,
   `Ctrl+S`, `Shift-click` instead of the macOS symbols (⌘↩, ⇧⌘F, …) – the keys themselves already worked.
+- **Master key: Keychain only**: the option to fetch the master key from a password manager command (1Password,
+  Proton Pass, Bitwarden, own command) is gone again – it needed an extra command line tool and manual setup and
+  protected no better than the Keychain. The key stays in the Keychain (Linux: the secret store your desktop runs);
+  a copy in your password manager (**Show Master Key**) remains the backup. If you had switched to a password
+  manager: Settings → Keychain asks for the key once – paste it from your password manager (**Unlock with Key**).
+- **Linux: which secret store** – Settings → Keychain names the program that keeps the master key (KWallet, GNOME
+  Keyring, KeePassXC, …), so you know whose unlock dialog to expect. "Copy Diagnostics" lists it too.
 
 ### Build 2026-11-29 (not yet released)
 
@@ -36,9 +49,6 @@ entries are sorted by build date, newest first.
   themselves on first use. Settings → Keychain → **Show Master Key** (after Touch ID / your password) lets you keep a
   copy in your password manager – with it, saved values can be recovered after a new Keychain or on another computer
   (**Unlock with Key**).
-- **Master key from your password manager** (optional): 1Password (`op`), Proton Pass (`pass-cli`), Bitwarden
-  (`rbw`) or any command that prints the key – MoleCP then asks the password manager once per start instead of the
-  Keychain.
 - **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
   "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
   call. On Linux the tray's right-click menu has an "Activity" item too.
