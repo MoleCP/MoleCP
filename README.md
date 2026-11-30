@@ -12,7 +12,8 @@ Cursor, GitHub Copilot, Codex, LM Studio with local models and more. It finds th
 opens a tunnel and runs read-only queries – and it is also the place where you manage the SSH side of your daily work:
 port forwards, SFTP mounts, a file browser, terminals and a read-only SQL browser. Built with Rust and Tauri 2. OpenSSH does the logins (security keys such as YubiKey included).
 
-<p align="center"><img src="docs/guide/img/mcp-catalog.png" width="860" alt="MCP tab: the data catalog your assistant searches"></p>
+<p align="center"><img src="docs/guide/img/mcp-activity.gif" width="860" alt="Activity tab: live data flow from AI assistants through MoleCP to databases, files and remote MCP servers"></p>
+<p align="center"><sub>The <b>Activity</b> tab: every tool call of your AI assistants, live – from the assistant through MoleCP to your servers.</sub></p>
 
 ## MCP: your AI assistant meets your servers
 
@@ -72,14 +73,17 @@ flowchart LR
 The **glossary** (`glossary.yaml`, shareable via a team folder or git) explains your business terms: what “active
 customer” means, which table holds it, which columns matter, example SQL – and **team rules** that come with every
 answer (“always exclude test customers”). The **data catalog** is collected automatically from every server you can
-log in to, so the assistant knows where data lives without opening tunnels.
+log in to, so the assistant knows where data lives without opening tunnels. Both live in the **Data tab** (sections
+*Glossary* and *Data Catalog*), right next to the databases they describe.
 
-<p align="center"><img src="docs/guide/img/mcp-glossary.png" width="860" alt="Glossary: business terms, instructions for AI assistants and team rules"></p>
+<p align="center"><img src="docs/guide/img/mcp-glossary.png" width="860" alt="Data tab → Glossary: business terms, instructions for AI assistants and team rules"></p>
+<p align="center"><img src="docs/guide/img/mcp-catalog.png" width="860" alt="Data tab → Data Catalog: what your assistant searches"></p>
 
 ### Remote MCP servers
 
 Your team runs its own MCP server behind a jump host? Add it as an `mcp` module of a connection: MoleCP opens the
-tunnel, does the OAuth login in your browser and passes the tools on to your assistant – after you reviewed them.
+tunnel, does the OAuth login in your browser and passes the tools on to your assistant – after you reviewed them
+(Settings → MCP → *Remote Servers*).
 
 <p align="center"><img src="docs/guide/img/mcp-remote.png" width="860" alt="Remote MCP servers with tool review"></p>
 
@@ -87,17 +91,19 @@ tunnel, does the OAuth login in your browser and passes the tools on to your ass
 
 Folders of your servers (SFTP, or SCP-only servers) and local folders such as a Dropbox folder become **file
 sources**. The assistant searches the stored metadata, asks for access, reads text files and can keep short
-summaries – everything visible in the MCP tab.
+summaries – everything visible in Settings → MCP → *File Sources*.
 
 <p align="center"><img src="docs/guide/img/mcp-files.png" width="860" alt="File sources with metadata and AI summaries"></p>
 
 ### See what your assistant does
 
-Turn on the **activity log** and watch it live: which tools your assistant calls, the SQL it sends, what it searches
-and reads – drawn as a data flow from your assistants through MoleCP to your servers. Requests only, never the
-answers; off by default, kept as long as you choose.
+The **Activity** tab is always live while AI assistants are allowed: which tools your assistant calls, the SQL it
+sends, what it searches and reads – drawn as a data flow from your assistants through MoleCP to your servers, with a
+pulsing badge on the tab and in the menu bar while a call runs. Requests only, never the answers, kept in memory.
+**Log files** are optional (Settings → MCP → *Write log files*, off by default): one file per day, kept as long as
+you choose, so you can look back at older days.
 
-<p align="center"><img src="docs/guide/img/mcp-activity.png" width="860" alt="MCP activity: live data flow and the calls of an AI assistant"></p>
+<p align="center"><img src="docs/guide/img/mcp-activity.png" width="860" alt="Activity tab: live data flow and the calls of an AI assistant"></p>
 
 ### MCP servers in the Data tab
 
@@ -141,7 +147,7 @@ local models, pick one that is trained for tool calls (e.g. Qwen, Llama 3.1+, Mi
 tools badly; MoleCP's limits (read-only, your approval) apply to every assistant alike.
 
 Queries need the `mysql` or `psql` client (Settings → Requirements shows what is missing and copies the install
-command). Database logins are set per database module (Connections tab → module → *Your settings*).
+command). Database logins are set per database module (Settings → Connections → module → *Your settings*).
 
 <p align="center"><img src="docs/guide/img/settings-mcp.png" width="720" alt="Settings → MCP"></p>
 
@@ -154,6 +160,8 @@ command). Database logins are set per database module (Connections tab → modul
   </tr>
 </table>
 
+- **Three tabs for daily work** – *Connect*, *Data* and *Activity*. Everything you set up once (connections, MCP,
+  SSH identities, secrets) is in **Settings** (⌘,).
 - **Connect tab and menu bar** – one row per connection, one button per module: port forwards (one `ssh -N` tunnel
   per module), SFTP mounts, file browser, terminal. Favorites connect with one click (“2/3 connected”); the menu bar /
   tray panel has search, favorites, active connections and a team filter.
@@ -162,10 +170,12 @@ command). Database logins are set per database module (Connections tab → modul
 - **Mounts and files** – sshfs mounts over the shared login, an own SFTP file browser (upload, download, copy between
   servers) – no FUSE needed for browsing.
 - **Data tab** – a read-only SQL browser for MySQL and PostgreSQL: data with filter and sort, structure, query tabs
-  with completion, export (CSV, JSON, SQL, Markdown) – every statement read-only.
+  with completion, export (CSV, JSON, SQL, Markdown) – every statement read-only. Next to it the glossary and the data
+  catalog your AI assistant uses.
 - **Connections with modules** – a connection says how to reach a host (optionally via a jump host); its modules say
   what to do there: terminal, files, mount, database, port forward, remote MCP server. Team and personal parts,
-  import with review (shared files are treated as untrusted), export per team, optional SSH config export.
+  import with review (shared files are treated as untrusted), export per team, optional SSH config export – all in
+  Settings → Connections.
 - **Robust in daily use** – reconnect after LAN ↔ Wi-Fi switches, notifications for dropped tunnels, pinned host keys,
   diagnostics without secrets, light and dark appearance.
 
@@ -194,7 +204,7 @@ extension for the tray icon. `testenv/setup-linux.sh` checks and – after askin
 
 ## Your connections
 
-The app ships without a connection list. Create connections in the **Connections** tab (*New…* opens a wizard) or
+The app ships without a connection list. Create connections in Settings → **Connections** (*New…* opens a wizard) or
 import a file your team shares (*Import…* → *My file – import* or *Foreign file – review*). The format
 ([full reference](.ai/rules/40-connections.md)):
 

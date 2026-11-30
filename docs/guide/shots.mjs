@@ -28,22 +28,24 @@ const click = (text, selector = "button, a, [role=button], .row, .d-tree-row, li
 
 const SHOTS = {
   connect: { url: "#/?tab=connect", w: 1100, h: 760, steps: [] },
-  connections: { url: "#/?tab=servers", w: 1100, h: 760, steps: [] },
-  export: { url: "#/?tab=servers", w: 1100, h: 640, steps: [click("Export…", "button")] },
-  "import-review": { url: "#/?tab=servers", w: 1100, h: 640, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
-  "wizard-type": { url: "#/?tab=servers", w: 1100, h: 560, steps: [click("New…", "button")] },
-  "mcp-remote": { url: "#/?tab=mcp", w: 1100, h: 420, steps: [click("Remote Servers", "button")] },
-  "mcp-files": { url: "#/?tab=mcp", w: 1100, h: 560, steps: [click("File Sources", "button"), `new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
+  // Connections and the MCP configuration are Settings tabs (ADR 0045)
+  connections: { url: "#/settings/connections/servers", w: 1100, h: 760, steps: [] },
+  export: { url: "#/settings/connections/servers", w: 1100, h: 680, steps: [click("Export…", "button")] },
+  "import-review": { url: "#/settings/connections/servers", w: 1100, h: 680, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
+  "wizard-type": { url: "#/settings/connections/servers", w: 1100, h: 620, steps: [click("New…", "button")] },
+  "mcp-remote": { url: "#/settings/mcp/remote", w: 1100, h: 520, steps: [] },
+  "mcp-files": { url: "#/settings/mcp/files", w: 1100, h: 620, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
   // the mock simulates an assistant session – wait until a few calls ran
   "mcp-activity": { url: "#/?tab=activity", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 15000)).then(() => true)`] },
   panel: { url: "#/panel", w: 420, h: 640, steps: [] },
   // README: the MCP part (AI assistants)
-  "mcp-glossary": { url: "#/?tab=mcp", w: 1100, h: 600, steps: [click("Glossary", "button"), `new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
-  "mcp-catalog": { url: "#/?tab=mcp", w: 1100, h: 600, steps: [click("Data Catalog", "button"), `new Promise((r) => setTimeout(r, 600)).then(() => true)`, click("shop.orders", "*")] },
+  // Glossary and Data Catalog are sections of the Data tab (ADR 0045)
+  "mcp-glossary": { url: "#/?tab=data&section=glossary", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
+  "mcp-catalog": { url: "#/?tab=data&section=catalog", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`, click("shop.orders", "*")] },
   "mcp-approval": { url: "#/dialog/4", w: 460, h: 176, steps: [] },
-  "settings-mcp": { url: "#/settings/mcp", w: 820, h: 560, steps: [] },
+  "settings-mcp": { url: "#/settings/mcp/general", w: 980, h: 660, steps: [] },
   "data-mcp-tools": {
-    url: "#/?tab=data",
+    url: "#/?tab=data&section=databases",
     w: 1100,
     h: 640,
     steps: [

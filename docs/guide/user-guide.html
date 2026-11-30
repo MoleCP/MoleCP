@@ -65,6 +65,10 @@ dialogs and can keep them in the Keychain.</p>
 <p>Everything is organized as <b>connections</b>: a connection says <i>how</i> you reach something (a host, maybe
 through a jump host), its <b>modules</b> say <i>what</i> you do there – terminal, files, mount, database, port forward
 or a remote MCP server.</p>
+<p>The main window has three tabs for daily work: <b>Connect</b> (⌘1), <b>Data</b> (⌘2) and – while AI assistants are
+allowed – <b>Activity</b> (⌘3). Everything you set up once is in <b>Settings</b> (⌘, or the gear): among others
+<b>Connections</b> (your connection list, import and export) and <b>MCP</b> (AI assistant access, remote MCP servers,
+file sources).</p>
 
 <h2>2. Install</h2>
 <h3>macOS (14 or newer)</h3>
@@ -97,7 +101,7 @@ AppIndicator extension for the tray icon; without a tray everything works from t
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
     passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop and Cursor. Every
-    connection ends, then MoleCP quits. Export your connections first if you want to keep them (Connections tab →
+    connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
 <p>Afterwards delete the app itself: move <code>MoleCP.app</code> to the Trash, delete the AppImage, or
@@ -106,7 +110,7 @@ you chose elsewhere and exported files. If the app does not start any more: <cod
 (add <code>--dry-run</code> to only see the list).</p>
 
 <h2>3. First start: import your team's connections</h2>
-<p>The first start opens the <b>Connections</b> tab. Click <b>Import…</b> and choose the file you got from your team
+<p>Without connections the Connect tab offers <b>Open Connections…</b> – it opens <b>Settings → Connections</b>. Click <b>Import…</b> and choose the file you got from your team
 (for example <code>connections_team_sales.yaml</code>). MoleCP asks how to treat it:</p>
 <ul>
   <li><b>My file – import</b>: your own export (e.g. from your other Mac) – imported right away.</li>
@@ -151,8 +155,10 @@ and MoleCP ends its connections (Settings → SSH). Network changes (LAN ↔ Wi-
 </div>
 
 <h2 class="page-break">5. Connections and modules</h2>
-<figure><img src="img/connections.png" alt="Connections tab">
-<figcaption>Connections tab: the list shows each connection with its module icons (hover for details), team tags and a
+<p>Connections are configuration: they live in <b>Settings → Connections</b>. The editor saves with <b>Save</b>
+(⌘S); closing the Settings window with unsaved changes asks whether to save them.</p>
+<figure><img src="img/connections.png" alt="Settings → Connections">
+<figcaption>Settings → Connections: the list shows each connection with its module icons (hover for details), team tags and a
 person icon for personal parts. On the right the overview – fields only appear when you click Edit or the pencil of a
 module.</figcaption></figure>
 <table>
@@ -227,8 +233,8 @@ only. What works depends on the server; the <b>Tools</b> pane always lets you ca
 chosen in the Query tab goes to the query tool – as its database argument, or as the prefix of the table names after
 FROM/JOIN (visible in the sent statement).</p>
 <ul>
-  <li>Only tools you confirmed for <b>reading</b> run – review new tools right in the Tools pane, in the Connections tab
-    (connection → <b>MCP login and tools</b>) or under MCP → Remote Servers (the same decision applies to AI
+  <li>Only tools you confirmed for <b>reading</b> run – review new tools right in the Tools pane, in Settings → Connections
+    (connection → <b>MCP login and tools</b>) or under Settings → MCP → Remote Servers (the same decision applies to AI
     assistants). Tools that write never run from the Data tab.</li>
   <li>An MCP server starts <b>not connected</b> (grey dot), also when it is reachable by its URL. <b>Connect</b> in the
     sidebar starts its tunnel (if it has one), opens the login in your browser when the server needs one and none is
@@ -257,7 +263,7 @@ the catalog, the assistant can collect it again for a connected server (<i>refre
     account can talk to the app.</li>
 </ul>
 <h3>Glossary</h3>
-<p><b>MCP tab → Glossary</b> explains the words your team uses in questions: what a term means, which tables hold
+<p><b>Data tab → Glossary</b> (shown while AI assistants are allowed) explains the words your team uses in questions: what a term means, which tables hold
 the data and instructions for the assistant (with <b>Apply to every question</b> they become team rules). The servers
 that have a table are found in your data catalog, so a moved table needs no change.</p>
 <ul>
@@ -295,8 +301,8 @@ with the AppImage the AppImage file itself.</p>
 your approval before a tunnel apply to every assistant.</p>
 <h3>Remote MCP servers</h3>
 <figure><img src="img/mcp-remote.png" alt="Remote MCP servers">
-<figcaption>MCP tab → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.</figcaption></figure>
-<p>The same card is in the Connections tab under each connection with an MCP module (<b>MCP login and tools</b>);
+<figcaption>Settings → MCP → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.</figcaption></figure>
+<p>The same card is in Settings → Connections under each connection with an MCP module (<b>MCP login and tools</b>);
 each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).</p>
 <ul>
   <li><b>Log in…</b> opens the server's login page in your browser (OAuth) – only when you click it – and fetches the
@@ -308,14 +314,14 @@ each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).<
   <li><b>Allow writing tools on this Mac</b> (Linux: <i>this computer</i>) offers Write tools – and MoleCP still asks before every single call.</li>
   <li>After a login or review MoleCP tells your assistant that its tool list changed – a running session picks up the
     tools by itself (if an older assistant does not, restart its MCP connection).</li>
-  <li><b>MCP → Data Catalog</b> lists the remote servers too, with the tables read through their confirmed tools
+  <li><b>Data tab → Data Catalog</b> lists the remote servers too, with the tables read through their confirmed tools
     (<i>find_data</i> does not search them – the assistant uses the server's own tools). <b>Update Now</b> reads them
     again; servers behind a tunnel have a <b>Connect</b> button right there.</li>
 </ul>
 
 <h3>Files for your assistant</h3>
 <figure><img src="img/mcp-files.png" alt="File sources">
-<figcaption>MCP tab → File Sources: what your assistant may read – with the stored metadata and AI summaries.</figcaption></figure>
+<figcaption>Settings → MCP → File Sources: what your assistant may read – with the stored metadata and AI summaries.</figcaption></figure>
 <p>Your assistant can find and read files of the <b>Files</b> and <b>Mount</b> modules of your connections (SFTP, or
 <b>SCP only</b> for servers without SFTP) and of <b>Local folder</b> modules – a connection without SSH, like an MCP
 server by URL (<b>New… → Local folder</b>, e.g. a Dropbox folder). A Files or Mount module is no file source until you
@@ -325,7 +331,7 @@ turn on <b>AI assistants</b> in the module.</p>
     starting with a dot such as <code>.env</code> are left out by default), <b>AI summaries</b>, <b>Metadata age</b>
     and <b>Max file size</b> – they override the general settings in <b>Settings → MCP → Files</b>.</li>
   <li>Nothing is read before you allow it: the assistant asks with <b>Allow file access?</b>, or you click
-    <b>Access</b> in <b>MCP → File Sources</b>. <b>End Access</b> stops it. Remote folders log in like the file browser
+    <b>Access</b> in <b>Settings → MCP → File Sources</b>. <b>End Access</b> stops it. Remote folders log in like the file browser
     and are read over SFTP – never through a mount.</li>
   <li>On access MoleCP reads the folder list again when it is older than the limit (default 24 hours); <b>Refresh</b>
     forces it. Reading a file stores its SHA-256; <b>Index with Checksums</b> does it for all files.</li>
@@ -341,17 +347,20 @@ turn on <b>AI assistants</b> in the module.</p>
     catalog.</li>
 </ul>
 
-<h3>Activity log</h3>
+<h3>Activity</h3>
 <figure><img src="img/mcp-activity.png" alt="MCP activity">
 <figcaption>The Activity tab: what your assistants do through MoleCP, live – as a data flow and as a list.</figcaption></figure>
-<p>Turn on <b>Record activity</b> (Settings → MCP → Activity log) to get the <b>Activity</b> tab next to MCP. Its icon shows a
+<p>While AI assistants are allowed (Settings → MCP → Access), the <b>Activity</b> tab shows live what they do – no
+setting needed; the calls are kept in memory only. Its header says <b>Live</b> and whether log files are written;
+<b>Log Settings…</b> opens Settings → MCP. Its icon shows a
 pulsing dot while a call runs and the number of new calls since you last looked (red when one was not OK); the window
 button opens it in its own window, next to the Connect tab. The <b>Activity</b> button in the menu bar panel opens that
 window directly (on Linux also the tray's right-click menu). While a call runs, the menu bar icon shows the MCP sparkle in
 its bottom left corner (Linux: a violet badge, bottom left). It shows which tools your
 assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after the read-only check), what it
 searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval
-dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. The log is off by default because requests can contain
+dialogs. <b>Answers are never recorded</b> – only their size, and the error message of a failed call. <b>Log
+files</b> (Settings → MCP → Activity log → <b>Write log files</b>) are off by default because requests can contain
 personal data (for example values in SQL).</p>
 <p>After updating MoleCP, an assistant that was already running keeps using the former version of MoleCP's MCP part
 until it reconnects – its calls do not show up here. The Activity tab then says so ("…uses an older MoleCP
@@ -369,9 +378,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li><b>Open in Query</b> (the arrow button in a database call's row, or in the opened row) copies the SQL the
     assistant sent into a temporary query tab of that database in the Data tab – to run, change or keep it yourself.
     Very long statements the log kept only in part cannot be opened. The copy button next to it copies the request.</li>
-  <li>The log stays on your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and is kept for the
-    days you choose (<b>Keep</b>: today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b> menu.
-    The trash button deletes it.</li>
+  <li>With <b>Write log files</b> on, the calls also go to your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and are kept for the
+    days you choose in Settings → MCP (today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b>
+    menu. The trash button deletes the files and the calls shown.</li>
 </ul>
 
 <h2 class="page-break">10. Security</h2>
@@ -408,8 +417,8 @@ Support → Copy Diagnostics</b> collects versions, setup and recent logs withou
     server's admin; a jump host needs forwarding as well.</td></tr>
   <tr><td>Terminal: PTY allocation request failed</td><td>the login allows no terminal (sftp-only, <code>no-pty</code>);
     use files and mount instead.</td></tr>
-  <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in the Connections
-    tab (MCP login and tools) or in MCP → Remote Servers (connect the tunnel first if the server is reached through
+  <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in Settings →
+    Connections (MCP login and tools) or in Settings → MCP → Remote Servers (connect the tunnel first if the server is reached through
     one).</td></tr>
   <tr><td>Remote MCP: the saved login could not be read</td><td>the saved passwords are locked and the unlock prompt
     was cancelled (or the keychain access denied): click <b>Try again</b> and confirm the prompt – no new login
