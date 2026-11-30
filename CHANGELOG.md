@@ -11,6 +11,10 @@ entries are sorted by build date, newest first.
   Glossary → file menu at the top: **New Glossary File…** / **Add Existing Glossary File…**). A whole glossary can be
   dedicated to a connection or one of its databases (**Used for** at the top): its terms and team rules count only
   there. Assistants read all glossaries.
+- **MCP servers without a query tool**: table rows (Data) and the Query tab both need a tool like “query”. Without
+  one confirmed for read, both now show the same message – why (tools waiting for the review, or no SQL tool at all)
+  and **Open Tools** straight to the Tools pane – instead of an error card, an editor that can only fail and a
+  connect prompt. Structure keeps working through the describe tool.
 - **Moved tables**: when a table bound to a database is no longer there but on another database of the same server,
   the assistant is pointed there first ("moved within the server?").
 - **Open an assistant's SQL in the Data tab**: every database call in the Activity log (query, browse table) has an
