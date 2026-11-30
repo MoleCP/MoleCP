@@ -1,4 +1,5 @@
-// Glossary editor state (GlossaryStore port): entries of the current file, editable drafts, problems, file switch,
+// Glossary editor state (GlossaryStore port): entries of the edited file, editable drafts, problems, the list of
+// glossary files (main + further ones, each optionally dedicated to a connection/database – ADR 0044), file switch,
 // catalog index for the table picker. The engine reads/writes glossary.yaml and validates again on save; it
 // announces changes on disk (`glossary-file-changed`) – with unsaved drafts the user decides.
 import { defineStore } from "pinia";
@@ -30,6 +31,14 @@ export function isScopeName(value: string): boolean {
 }
 const scopeProblem = (value: string) => `“${value.trim()}” is not a connection or connection/module name (letters, digits, . _ -)`;
 
+/** `outer` is the same or a wider scope than `inner` (`reports1` covers `reports1/mysql`) – SourceScope::covers */
+export function covers(outer: string, inner: string): boolean {
+  const [oc, om] = outer.trim().toLowerCase().split("/");
+  const [ic, im] = inner.trim().toLowerCase().split("/");
+  return oc === ic && (om === undefined || om === im);
+}
+const outsideProblem = (value: string, file: string[]) => `“${value.trim()}” is outside the glossary's scope (${file.join(", ")})`;
+
 /** A scope / binding value as shown: the database's title when the catalog knows it. */
 export interface ScopeOption {
   value: string;
@@ -37,7 +46,7 @@ export interface ScopeOption {
 }
 
 /** Problems that prevent saving (GlossaryEntry.problems – the engine checks again on save). */
-export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[]): string[] {
+export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[], fileScopes: string[] = []): string[] {
   const list: string[] = [];
   const name = entry.term.trim();
   if (!name) list.push("Term is required");
@@ -46,12 +55,16 @@ export function problemsOf(entry: GlossaryEntry, all: GlossaryEntry[]): string[]
   for (const table of tableList(entry)) if (![2, 3].includes(table.split(".").filter(Boolean).length)) list.push(`Table “${table}” must be written as schema.table (PostgreSQL: database.schema.table)`);
   if (entry.always && !entry.instructions.trim()) list.push("“Apply to every question” needs instructions");
   for (const value of [...scopeList(entry), ...entry.tables.map((t) => t.source).filter((s) => s.trim())]) if (!isScopeName(value)) list.push(scopeProblem(value));
+  const file = fileScopes.map((s) => s.trim()).filter(Boolean);
+  if (file.length) for (const value of scopeList(entry)) if (isScopeName(value) && !file.some((f) => covers(f, value))) list.push(outsideProblem(value, file));
   return list;
 }
 
 export const useGlossary = defineStore("mcp-glossary", () => {
   const state = ref<GlossaryState | null>(null);
   const drafts = ref<GlossaryEntry[]>([]);
+  /** Scope of the whole edited file (ADR 0044); [] = global */
+  const draftScopes = ref<string[]>([]);
   const selectedId = ref<string | null>(null);
   const dirty = ref(false);
   const filter = ref("");
@@ -67,14 +80,16 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   let started = false;
 
   watch(
-    drafts,
+    [drafts, draftScopes],
     () => {
       if (!resetting) dirty.value = true;
     },
     { deep: true, flush: "sync" },
   );
 
-  const problems = computed(() => drafts.value.map((entry) => ({ entry, problems: problemsOf(entry, drafts.value) })).filter((p) => p.problems.length));
+  const problems = computed(() => drafts.value.map((entry) => ({ entry, problems: problemsOf(entry, drafts.value, draftScopes.value) })).filter((p) => p.problems.length));
+  const fileProblems = computed(() => draftScopes.value.filter((s) => s.trim() && !isScopeName(s)).map(scopeProblem));
+  const blocked = computed(() => problems.value.length > 0 || fileProblems.value.length > 0);
   const topics = computed(() => [...new Set(drafts.value.map((d) => d.topic.trim()).filter(Boolean))]);
   const selected = computed(() => drafts.value.find((d) => d.id === selectedId.value) ?? null);
   const indexMap = computed(() => new Map(catalogIndex.value.map((t) => [t.name.toLowerCase(), t])));
@@ -114,6 +129,11 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     }
     return out;
   });
+  /** Choices for a term's own "Used for": inside a dedicated glossary only its connections/databases */
+  const termScopeOptions = computed(() => {
+    const file = draftScopes.value.map((s) => s.trim()).filter(Boolean);
+    return file.length ? scopeOptions.value.filter((o) => file.some((f) => covers(f, o.value))) : scopeOptions.value;
+  });
   const scopeLabel = (value: string) => scopeOptions.value.find((o) => o.value.toLowerCase() === value.trim().toLowerCase())?.label ?? value.trim();
   /** Database sources that have the table (catalog) – the choices for binding it; remote MCP servers are no find_data sources */
   const sourcesOf = (table: string) => (indexed(table)?.servers ?? []).filter((s) => !s.startsWith("mcp:"));
@@ -127,6 +147,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   function resetDrafts() {
     resetting = true;
     drafts.value = clone(state.value?.entries ?? []);
+    draftScopes.value = [...(state.value?.scopes ?? [])];
     resetting = false;
     dirty.value = false;
     if (!selectedId.value || !drafts.value.some((d) => d.id === selectedId.value)) selectedId.value = drafts.value[0]?.id ?? null;
@@ -145,9 +166,9 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     await refreshCatalogIndex();
   }
 
-  async function reload() {
+  async function reload(index?: number) {
     try {
-      apply(await mcpApi.glossaryLoad());
+      apply(await mcpApi.glossaryLoad(index));
     } catch (e) {
       alert.value = { title: "Could not read the glossary", message: errorText(e) };
     }
@@ -209,10 +230,33 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     selectedId.value = drafts.value[index]?.id ?? drafts.value[drafts.value.length - 1]?.id ?? null;
   }
 
-  async function save() {
-    if (problems.value.length) return;
+  /** Another glossary file (only without unsaved changes – the view disables the switch then) */
+  async function openFile(index: number) {
+    if (dirty.value || index === state.value?.fileIndex) return;
+    await reload(index);
+  }
+
+  async function addFile(create: boolean) {
     try {
-      apply(await mcpApi.glossarySave(drafts.value));
+      const next = await mcpApi.glossaryAddFile(create);
+      if (next) apply(next);
+    } catch (e) {
+      alert.value = { title: create ? "Could not create the glossary" : "Not a valid glossary", message: errorText(e) };
+    }
+  }
+
+  async function removeFile() {
+    try {
+      apply(await mcpApi.glossaryRemoveFile());
+    } catch (e) {
+      alert.value = { title: "Could not remove the glossary", message: errorText(e) };
+    }
+  }
+
+  async function save() {
+    if (blocked.value) return;
+    try {
+      apply(await mcpApi.glossarySave(drafts.value, draftScopes.value));
     } catch (e) {
       alert.value = { title: "Could not save the glossary", message: errorText(e) };
     }
@@ -229,7 +273,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
 
   async function saveToNewFile() {
     try {
-      const next = await mcpApi.glossarySaveAs(drafts.value);
+      const next = await mcpApi.glossarySaveAs(drafts.value, draftScopes.value);
       if (next) apply(next);
     } catch (e) {
       alert.value = { title: "Could not save the glossary", message: errorText(e) };
@@ -246,7 +290,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
 
   async function exportFile() {
     try {
-      await mcpApi.glossaryExport(drafts.value);
+      await mcpApi.glossaryExport(drafts.value, draftScopes.value);
     } catch (e) {
       alert.value = { title: "Export failed", message: errorText(e) };
     }
@@ -269,12 +313,16 @@ export const useGlossary = defineStore("mcp-glossary", () => {
       if (existing) drafts.value[index] = { ...entry, id: existing.id };
       else drafts.value.push({ ...entry, id: newId() });
     }
-    if (wasEmpty && !problems.value.length) await save();
+    if (wasEmpty && !blocked.value) await save();
   }
 
   return {
     state,
     drafts,
+    draftScopes,
+    fileProblems,
+    blocked,
+    termScopeOptions,
     selectedId,
     dirty,
     filter,
@@ -306,6 +354,9 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     duplicate,
     remove,
     save,
+    openFile,
+    addFile,
+    removeFile,
     useExistingFile,
     saveToNewFile,
     useOwnCopy,

@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-30 (not yet released)
 
+- **Glossaries for one database**: besides the main glossary you can keep further glossary files (MCP tab →
+  Glossary → file menu at the top: **New Glossary File…** / **Add Existing Glossary File…**). A whole glossary can be
+  dedicated to a connection or one of its databases (**Used for** at the top): its terms and team rules count only
+  there. Assistants read all glossaries.
+- **Moved tables**: when a table bound to a database is no longer there but on another database of the same server,
+  the assistant is pointed there first ("moved within the server?").
 - **Open an assistant's SQL in the Data tab**: every database call in the Activity log (query, browse table) has an
   **Open in Query** button right in its row – the SQL lands in a temporary query tab of that database, and the main
   window shows it in Data → Query. A **copy** button next to it copies the request.

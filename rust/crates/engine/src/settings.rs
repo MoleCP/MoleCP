@@ -275,6 +275,10 @@ pub struct Settings {
     pub database_login_assignments: BTreeMap<String, String>,
     #[serde(default)]
     pub glossary_path: Option<String>,
+    /// Further glossary files next to the main one (`glossaryPath` / own copy) – e.g. one dedicated to a database
+    /// (ADR 0044). Changed only by the MCP tab's glossary commands.
+    #[serde(default)]
+    pub glossary_extra_paths: Vec<String>,
     #[serde(default = "yes")]
     pub askpass_auto_fill: bool,
     #[serde(default = "yes")]
@@ -362,6 +366,7 @@ fn unreachable_defaults() -> Settings {
         database_logins: Vec::new(),
         database_login_assignments: BTreeMap::new(),
         glossary_path: None,
+        glossary_extra_paths: Vec::new(),
         askpass_auto_fill: true,
         secret_lock_enabled: true,
         secret_lock_minutes: 5,

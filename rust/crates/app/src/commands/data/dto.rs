@@ -847,8 +847,23 @@ pub struct GlossaryEntryDto {
 pub struct GlossaryStateDto {
     pub display_path: String,
     pub is_own_copy: bool,
+    /// Scope of the whole file (ADR 0044); empty = global glossary.
+    pub scopes: Vec<String>,
     pub entries: Vec<GlossaryEntryDto>,
     pub load_error: Option<String>,
+    /// Every glossary file (main first); `file_index` = the one being edited.
+    pub files: Vec<GlossaryFileDto>,
+    pub file_index: usize,
+}
+
+/// One glossary file of the list (MCP tab → Glossary file menu).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossaryFileDto {
+    pub display_path: String,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

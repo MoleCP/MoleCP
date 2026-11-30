@@ -1835,11 +1835,33 @@ let glossaryEntries: GlossaryEntry[] = [
     always: true,
   },
 ];
-let glossaryPath = "~/Library/Application Support/MoleCP/glossary.yaml";
-let glossaryOwn = true;
+const OWN_GLOSSARY = "~/Library/Application Support/MoleCP/glossary.yaml";
+/** Glossary files (ADR 0044): the main one first; a further one dedicated to a database */
+const glossaryFiles: { path: string; scopes: string[]; entries: GlossaryEntry[] }[] = [
+  { path: OWN_GLOSSARY, scopes: [], entries: [] },
+  {
+    path: "~/Sync/team/glossary-reports.yaml",
+    scopes: ["reports1"],
+    entries: [{ id: "g-r1", topic: "reports", term: "Status 3", aliases: "", description: "On the reports server: the report was sent to the customer.", scopes: [], tables: [{ name: "reports.jobs", source: "" }], columns: [], example: "", instructions: "", always: false }],
+  },
+];
+let glossaryIndex = 0;
 
 function glossaryState(): GlossaryState {
-  return { displayPath: glossaryPath, isOwnCopy: glossaryOwn, entries: clone(glossaryEntries), loadError: null };
+  const file = glossaryFiles[glossaryIndex] ?? glossaryFiles[0]!;
+  const entries = glossaryIndex === 0 ? glossaryEntries : file.entries;
+  return {
+    displayPath: file.path,
+    isOwnCopy: file.path === OWN_GLOSSARY,
+    scopes: [...file.scopes],
+    entries: clone(entries),
+    loadError: null,
+    files: glossaryFiles.map((f, i) => ({ displayPath: f.path, name: f.path.split("/").pop() ?? f.path, scopes: [...f.scopes], count: (i === 0 ? glossaryEntries : f.entries).length })),
+    fileIndex: glossaryIndex,
+  };
+}
+function setGlossaryPath(path: string) {
+  glossaryFiles[glossaryIndex]!.path = path;
 }
 
 const running = new Set<string>();
@@ -2250,26 +2272,36 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return [...index.values()];
     }
     case "glossary_load":
+      if (typeof args.index === "number" && glossaryFiles[args.index]) glossaryIndex = args.index;
       return glossaryState();
     case "glossary_save": {
       const entries = args.entries as GlossaryEntry[];
       const problems = entries.filter((e) => !e.term.trim()).map((e) => ({ term: e.term || "(unnamed)", problems: ["Term is required"] }));
       if (problems.length) throw { kind: "invalid", message: "The glossary has problems", problems };
-      glossaryEntries = clone(entries);
+      if (glossaryIndex === 0) glossaryEntries = clone(entries);
+      else glossaryFiles[glossaryIndex]!.entries = clone(entries);
+      glossaryFiles[glossaryIndex]!.scopes = [...((args.scopes as string[]) ?? [])];
       return glossaryState();
     }
     case "glossary_use_file":
-      glossaryPath = "~/Sync/team/glossary.yaml";
-      glossaryOwn = false;
+      setGlossaryPath("~/Sync/team/glossary.yaml");
       return glossaryState();
     case "glossary_save_as":
-      glossaryEntries = clone(args.entries as GlossaryEntry[]);
-      glossaryPath = "~/Documents/glossary.yaml";
-      glossaryOwn = false;
+      if (glossaryIndex === 0) glossaryEntries = clone(args.entries as GlossaryEntry[]);
+      else glossaryFiles[glossaryIndex]!.entries = clone(args.entries as GlossaryEntry[]);
+      setGlossaryPath("~/Documents/glossary.yaml");
       return glossaryState();
     case "glossary_use_own_copy":
-      glossaryPath = "~/Library/Application Support/MoleCP/glossary.yaml";
-      glossaryOwn = true;
+      glossaryIndex = 0;
+      setGlossaryPath(OWN_GLOSSARY);
+      return glossaryState();
+    case "glossary_add_file":
+      glossaryFiles.push({ path: args.create ? `~/Documents/glossary-database-${glossaryFiles.length}.yaml` : "~/Sync/team/glossary-shop.yaml", scopes: [], entries: [] });
+      glossaryIndex = glossaryFiles.length - 1;
+      return glossaryState();
+    case "glossary_remove_file":
+      if (glossaryIndex > 0) glossaryFiles.splice(glossaryIndex, 1);
+      glossaryIndex = 0;
       return glossaryState();
     case "glossary_export":
       return true;

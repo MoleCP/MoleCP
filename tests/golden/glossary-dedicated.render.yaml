@@ -1,0 +1,20 @@
+---
+scope: reports1
+terms:
+  # reports
+  - term: Report status
+    topic: reports
+    aliases: status 3, sent
+    description: |
+      On the reports server status 3 means the report was sent to the customer.
+
+      Status 4 = archived.
+    tables:
+      - reports.jobs
+      - table: reports.deliveries
+        source: reports1/mysql
+  - term: Replica only
+    topic: reports
+    instructions: Read reports from the replica database.
+    always: yes
+    scope: reports1/mysql

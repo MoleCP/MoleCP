@@ -269,6 +269,12 @@ that have a table are found in your data catalog, so a moved table needs no chan
     the assistant is told so.</li>
   <li>In <code>glossary.yaml</code> this is <code>scope:</code> (a connection or <code>connection/module</code>, one
     value or a list) and a table entry <code>table:</code> + <code>source:</code>.</li>
+  <li><b>Several glossaries</b> – the file button at the top lists your glossary files: <b>New Glossary File…</b> or
+    <b>Add Existing Glossary File…</b> (e.g. one kept by the team that owns a database). <b>Used for</b> next to it
+    dedicates the whole file to connections or databases – its terms count only there; a term can still narrow it to
+    one database of them. The assistant reads all glossaries.</li>
+  <li>Tables mostly move inside one server: when a table is no longer on its database, another database of the same
+    server is named first.</li>
 </ul>
 <h3>Other assistants</h3>
 <p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and

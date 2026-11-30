@@ -51,6 +51,16 @@ fn glossary_scopes(c: &mut Checks) {
             && !rules_text_for_server(&rules, &json!({"id": "live/pg", "module": "pg"})).is_empty(),
         "glossary: scoped team rules come only with answers about their sources",
     );
+    // ADR 0044: a glossary dedicated to a database
+    let dedicated = load("scope: reports1\nterms:\n  - term: A\n  - term: B\n    scope: reports1/pg\n");
+    c.expect(
+        dedicated.as_ref().is_ok_and(|f| {
+            let e = f.effective_entries();
+            e[0].scopes == ["reports1"] && e[1].scopes == ["reports1/pg"]
+        }) && load("scope: reports1\nterms:\n  - term: A\n    scope: archive\n").is_err()
+            && load("scope: \"a b\"\nterms:\n").is_err(),
+        "glossary: a dedicated file's scope applies to its terms, a term outside it is refused",
+    );
 }
 
 /// MCP activity log (ADR 0040): requests only, the user's no is kept, retention by the file's date.
@@ -289,7 +299,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 25);
+        assert_eq!(c.results.len(), 26);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }
