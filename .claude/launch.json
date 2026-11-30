@@ -6,6 +6,13 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "rust/ui", "run", "dev"],
       "port": 5199
+    },
+    {
+      "name": "rust-ui-mock-docker",
+      "runtimeExecutable": "docker",
+      "runtimeArgs": ["run", "--rm", "-p", "5199:5199", "-v", "./rust/ui:/ui:ro", "molecp-linux-dev", "bash", "-c",
+        "cp -r /ui /tmp/ui && cd /tmp/ui && npm ci --silent && npx vite --host 0.0.0.0"],
+      "port": 5199
     }
   ]
 }

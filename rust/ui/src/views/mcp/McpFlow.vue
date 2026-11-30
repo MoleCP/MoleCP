@@ -9,7 +9,7 @@
 import { computed } from "vue";
 import type { McpLogEntry } from "../../lib/api";
 import { FLOW_WINDOW_MS, PULSE_MS, bytesText, clientTitle, endTime, isRunning, targetKey, targetTitle, useMcpActivity, type Side } from "../../stores/mcpActivity";
-import { isMac as isMacOs, primaryMod } from "../../lib/platform";
+import { keys, primaryMod } from "../../lib/platform";
 import Icon from "../../components/ui/Icon.vue";
 import type { IconName } from "../../components/ui/Icon.vue";
 
@@ -135,10 +135,9 @@ function path(x1: number, y1: number, x2: number, y2: number): string {
 }
 const edgeClass = (e: Edge) => ({ running: e.running, [`pulse-${e.pulse}`]: !!e.pulse });
 
-const modKey = () => (isMacOs() ? "⌘" : "Ctrl");
 function tip(n: Node): string {
   const head = n.hidden.length ? `${n.hidden.join(", ")}` : n.title;
-  return `${head}: ${n.count} call(s), ${bytesText(n.bytes)} answered – click to filter, ${modKey()}-click to add or remove`;
+  return `${head}: ${n.count} call(s), ${bytesText(n.bytes)} answered – click to filter, ${keys("⌘")}-click to add or remove`;
 }
 const isOn = (side: Side, n: Node) => {
   const list = side === "client" ? act.filter.clients : act.filter.targets;

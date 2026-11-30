@@ -3,6 +3,7 @@
 // field with completion, Apply), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
 import { computed, onBeforeUnmount, onMounted } from "vue";
 import { copyText } from "../../lib/api-data";
+import { keys, shiftClick } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
 import { openMenuBelow, type MenuItem } from "./menu";
@@ -56,7 +57,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
     <div class="d-bar">
       <DPopover :open="browser.sortingOpen" :width="380" @close="browser.sortingOpen = false">
         <template #trigger>
-          <button v-dtip="'Sort by one or more columns – or click a column header (⇧-click adds more)'" class="d-btn" @click="browser.sortingOpen = !browser.sortingOpen">
+          <button v-dtip="`Sort by one or more columns – or click a column header (${shiftClick()} adds more)`" class="d-btn" @click="browser.sortingOpen = !browser.sortingOpen">
             <DIcon name="sort" :size="12" /> {{ browser.order.length ? `Sorting (${browser.order.length})` : "Sorting" }}
           </button>
         </template>
@@ -84,7 +85,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         <DIcon name="chevron-left" />
       </button>
       <button v-dtip="`Next ${browser.limit} rows`" class="d-icon-btn" :disabled="!browser.hasNextPage || browser.loading" @click="browser.nextPage()"><DIcon name="chevron-right" /></button>
-      <button v-dtip="'Reload (⌘R)'" class="d-icon-btn" @click="browser.loadData()">
+      <button v-dtip="`Reload (${keys('⌘R')})`" class="d-icon-btn" @click="browser.loadData()">
         <span v-if="browser.loading" class="d-spinner" />
         <DIcon v-else name="reload" />
       </button>

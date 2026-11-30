@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // "Sorting (n)": ORDER BY columns – column, ascending/descending, remove, add, reset (like HeidiSQL).
 import { computed } from "vue";
+import { shiftClick } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { openMenuBelow } from "./menu";
 import DIcon from "./DIcon.vue";
@@ -28,7 +29,7 @@ function add(event: MouseEvent) {
 <template>
   <div class="d-col" style="gap: 10px">
     <h4>Sorting</h4>
-    <div v-if="!browser.order.length" class="d-muted d-caption">Not sorted. Add a column – or click a column header (⇧-click adds more).</div>
+    <div v-if="!browser.order.length" class="d-muted d-caption">Not sorted. Add a column – or click a column header ({{ shiftClick() }} adds more).</div>
     <div v-for="(key, index) in browser.order" :key="index" class="d-row" style="gap: 8px">
       <span class="d-muted d-num" style="width: 18px; text-align: right">{{ index + 1 }}.</span>
       <select class="d-select" style="width: 190px" :value="key.column" @change="setColumn(index, ($event.target as HTMLSelectElement).value)">

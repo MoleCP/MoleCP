@@ -5,6 +5,7 @@
 import { computed, ref, watch } from "vue";
 import type { ToolAccess } from "../../lib/api";
 import { copyText, type McpField, type McpTool } from "../../lib/api-data";
+import { keys } from "../../lib/platform";
 import { useMcpTools } from "../../stores/mcpTools";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
@@ -162,7 +163,7 @@ function exportRows(selected: number[] | null = null) {
             <span v-if="tools.tool.role" class="d-chip">{{ ROLE[tools.tool.role] }}</span>
             <span class="d-spacer" />
             <button
-              v-dtip="tools.tool.runnable ? 'Run the tool (⌘↩)' : stateTip(tools.tool)"
+              v-dtip="tools.tool.runnable ? `Run the tool (${keys('⌘↩')})` : stateTip(tools.tool)"
               class="d-btn d-primary d-row"
               style="gap: 4px"
               :disabled="!tools.tool.runnable || state?.loading"
@@ -226,7 +227,7 @@ function exportRows(selected: number[] | null = null) {
             <span v-else-if="state?.loading && !run" class="d-spinner d-big" />
             <span v-else-if="run?.result && state?.view === 'table' && !run.result.rows.length" class="d-muted">No rows</span>
             <div v-else-if="!run" class="d-center" style="max-width: 520px">
-              <span class="d-muted">{{ tools.tool.runnable ? "Fill in the arguments and press Run (⌘↩)." : stateTip(tools.tool) }}</span>
+              <span class="d-muted">{{ tools.tool.runnable ? `Fill in the arguments and press Run (${keys("⌘↩")}).` : stateTip(tools.tool) }}</span>
               <span class="d-faint d-caption">Answers that are lists of objects or tab-separated, Markdown or CSV tables are shown as a grid; anything else as JSON or text.</span>
             </div>
           </div>
