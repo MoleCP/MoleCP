@@ -463,6 +463,8 @@ export interface RemoteServerView {
   fetched: string;
   tools: RemoteToolView[];
   pending: number;
+  /** Not encrypted: http:// to another machine without a tunnel (ADR 0046); null = fine. */
+  warning: string | null;
 }
 export type SummaryConsent = "ask" | "always" | "session" | "never";
 export interface FileSourceView {

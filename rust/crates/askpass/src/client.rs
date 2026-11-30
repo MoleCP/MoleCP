@@ -28,11 +28,32 @@ pub fn ssh_pid() -> i32 {
     }
 }
 
+/// The socket file and its folder belong to this user (the folder may also be root's sticky `/tmp`): another local
+/// user could otherwise serve the socket in a `/tmp/molecp-<uid>/` they created first and answer host key questions
+/// (audit 2026-11-30, ADR 0046). This helper is std only, so "this user" is the owner of `/proc/self` – where there
+/// is no `/proc` (macOS) the socket lies in the per-user temp folder (0700) and the check is not needed.
+#[cfg(unix)]
+fn own_socket(socket: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
+        return true;
+    };
+    let file_ok = std::fs::symlink_metadata(socket).is_ok_and(|m| m.uid() == me);
+    let dir_ok = socket
+        .parent()
+        .and_then(|d| std::fs::symlink_metadata(d).ok())
+        .is_some_and(|m| m.is_dir() && (m.uid() == me || m.uid() == 0));
+    file_ok && dir_ok
+}
+
 #[cfg(unix)]
 pub fn ask(socket: &Path, kind: Kind, prompt: &str) -> Asked {
     use std::io::{ErrorKind, Read, Write};
     use std::os::unix::net::UnixStream;
 
+    if !own_socket(socket) {
+        return Asked::Unreachable; // own dialog instead – never send a prompt to another user's socket
+    }
     let Ok(mut stream) = UnixStream::connect(socket) else {
         return Asked::Unreachable;
     };

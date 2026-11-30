@@ -41,7 +41,8 @@ pub fn socket_path(name: &str) -> PathBuf {
             owned_private_dir(dir, uid)
         });
         if dir.starts_with("/tmp") {
-            let _ = crate::fs::create_private_dir(&dir); // bind fails visibly if this did not work
+            // bind fails visibly if this did not work – or when another user created the folder (`trusted_dir`)
+            let _ = crate::fs::create_private_dir(&dir);
         }
         dir.join(format!("molecp-{name}.sock"))
     }
@@ -137,6 +138,35 @@ pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
     })
 }
 
+/// A folder that may hold the app's sockets: owned by this user, or by root (the sticky `/tmp`, where nobody else can
+/// remove or replace our file). Another user's folder – e.g. a `/tmp/molecp-<uid>` created before the app by someone
+/// else, or a link to one – could swap the socket under helpers and the MCP process (audit 2026-11-30, ADR 0046).
+#[cfg(unix)]
+pub fn trusted_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && (m.uid() == crate::ffi::uid() || m.uid() == 0))
+}
+
+/// Connects to one of the app's sockets and checks that the **server** runs as this user (`getpeereid` /
+/// `SO_PEERCRED`) – a socket another user serves is never talked to (ADR 0046).
+#[cfg(unix)]
+pub fn connect_own(path: &Path) -> io::Result<LocalStream> {
+    let stream = LocalStream::connect(path)?;
+    if is_same_user(&stream) {
+        Ok(stream)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is served by another user", path.display()),
+        ))
+    }
+}
+
 /// Another process answers on this socket (a stale file of a crashed app refuses the connection).
 #[cfg(unix)]
 pub fn is_served(path: &Path) -> bool {
@@ -151,6 +181,17 @@ pub fn bind_private(path: &Path) -> Result<(LocalListener, SocketIdentity), Bind
     use std::os::unix::fs::PermissionsExt;
     if path.as_os_str().as_bytes().len() > MAX_SOCKET_PATH {
         return Err(BindError::PathTooLong(path.to_owned()));
+    }
+    if let Some(dir) = path.parent()
+        && !trusted_dir(dir)
+    {
+        return Err(BindError::Io(
+            path.to_owned(),
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} belongs to another user – not used for the socket", dir.display()),
+            ),
+        ));
     }
     if is_served(path) {
         return Err(BindError::AlreadyServed(path.to_owned()));

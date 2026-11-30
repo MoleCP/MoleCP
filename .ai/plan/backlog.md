@@ -93,3 +93,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   stay in settings.json when the app quits with the tab open – clean up keys of tabs that no longer exist on load.
   "Open in Query" from the Activity log covers database calls only; remote MCP query tools (`kind: remote`, arguments
   as JSON) are not offered yet.
+- Security audit follow-ups (2026-11-30, ADR 0046): full Tauri ACL per window for app commands (`AppManifest` +
+  capabilities per window family – today only `dialog-*` windows are limited); release integrity (signatures or
+  GitHub artifact attestations next to `SHA256SUMS`, actions pinned by commit SHA in `release.yml`, Node/rustup in
+  `rust/docker/linux-dev.Dockerfile` with checksums, base image by digest); `cargo audit` / `cargo deny` as a scheduled
+  CI job; raise `rust-version` to 1.92+ so Tauri 2.13 (+ plugins) is no longer held back by the MSRV-aware resolver.

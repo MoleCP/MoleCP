@@ -23,6 +23,16 @@ fn handlers() -> Vec<(&'static [&'static str], Handler)> {
     ]
 }
 
+/// The only commands an askpass / approval dialog window (`dialog-<id>`) may call. Those windows pop up unasked and
+/// show text ssh or an MCP client chose; every other command (secrets, settings, connections, queries) is refused
+/// there – least privilege per window instead of one capability for all windows (audit 2026-11-30, ADR 0046).
+const DIALOG_COMMANDS: &[&str] = &["dialog_get", "dialog_answer", "app_info"];
+
+/// May the window with this label call this app command?
+fn window_may_call(label: &str, command: &str) -> bool {
+    !label.starts_with("dialog-") || DIALOG_COMMANDS.contains(&command)
+}
+
 /// Menu bar mode: the Dock icon only while a titled window (main, settings, browser, Data window) is visible
 /// Panel and dialogs don't count.
 fn hide_dock_icon_if_no_window(app: &tauri::AppHandle) {
@@ -59,6 +69,12 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(move |invoke| {
             let command = invoke.message.command().to_owned();
+            if !window_may_call(invoke.message.webview_ref().label(), &command) {
+                invoke
+                    .resolver
+                    .reject(format!("“{command}” is not available in this window"));
+                return true;
+            }
             match handlers.iter().find(|(names, _)| names.contains(&command.as_str())) {
                 Some((_, handler)) => handler(invoke),
                 None => false,
@@ -155,4 +171,22 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_windows_only_reach_dialog_commands() {
+        assert!(window_may_call("dialog-7", "dialog_answer"));
+        assert!(!window_may_call("dialog-7", "secrets_show_master_key"));
+        assert!(!window_may_call("dialog-7", "settings_set"));
+        assert!(window_may_call("main", "settings_set"));
+        assert!(window_may_call("settings", "dialog_get"));
+        // every allowed name exists (a rename must not silently lock the dialogs out)
+        for name in DIALOG_COMMANDS {
+            assert!(handlers().iter().any(|(names, _)| names.contains(name)), "{name}");
+        }
+    }
 }

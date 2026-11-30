@@ -42,6 +42,8 @@ pub struct RemoteServerView {
     pub tools: Vec<RemoteToolView>,
     /// Tools that wait for the user's review (new or changed).
     pub pending: usize,
+    /// The connection is not encrypted (http:// to another machine without a tunnel – ADR 0046); `None` = fine.
+    pub warning: Option<String>,
 }
 
 fn find(core: &AppCore, key: &str) -> CmdResult<Endpoint> {
@@ -85,6 +87,8 @@ fn view(core: &AppCore, ep: &Endpoint) -> RemoteServerView {
         fetched: cache.fetched,
         pending: tools.iter().filter(|t| t.state != "confirmed").count(),
         tools,
+        warning: molecp_core::connections::is_unencrypted_mcp_url(&ep.url, ep.tunnel.is_some())
+            .then(|| format!("{} is {}", ep.url, molecp_core::connections::UNENCRYPTED_MCP_WARNING)),
     }
 }
 

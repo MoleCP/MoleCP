@@ -12,6 +12,32 @@ pub fn run(c: &mut Checks) {
     logins(c);
     database_sources(c);
     reset(c);
+    transport(c);
+}
+
+/// Unencrypted remote MCP servers and shared control sockets are pointed out (ADR 0046).
+fn transport(c: &mut Checks) {
+    use connections::{control_path_is_shared, is_unencrypted_mcp_url};
+    c.expect(
+        is_unencrypted_mcp_url("http://mcp.example.test:8080/mcp", false)
+            && is_unencrypted_mcp_url("HTTP://192.0.2.5/mcp", false),
+        "mcp: http:// to another machine is unencrypted",
+    );
+    c.expect(
+        !is_unencrypted_mcp_url("http://mcp.example.test:8080/mcp", true)
+            && !is_unencrypted_mcp_url("https://mcp.example.test/mcp", false)
+            && !is_unencrypted_mcp_url("http://127.0.0.1:48980/mcp", false)
+            && !is_unencrypted_mcp_url("http://localhost:3000/mcp", false)
+            && !is_unencrypted_mcp_url("http://[::1]:3000/mcp", false),
+        "mcp: tunnel, https and loopback are no warning",
+    );
+    c.expect(
+        control_path_is_shared("/tmp/jp1-socket-%h:%p")
+            && !control_path_is_shared("~/.ssh/cm-%C")
+            && !control_path_is_shared("%d/.ssh/cm-%C")
+            && !control_path_is_shared("none"),
+        "connections: a control socket outside the home folder is a risk",
+    );
 }
 
 /// Personal identity > connection login > default identity (ADR 0030); an empty user writes no `User` line.
