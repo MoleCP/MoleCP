@@ -223,6 +223,9 @@ mod tests {
         fn delete_all(&self) -> Result<(), StoreError> {
             self.0.delete_all()
         }
+        fn delete_item(&self) -> Result<(), StoreError> {
+            self.0.delete_item()
+        }
         fn exists(&self) -> bool {
             self.0.exists()
         }

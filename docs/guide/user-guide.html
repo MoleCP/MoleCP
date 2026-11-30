@@ -356,8 +356,13 @@ personal data (for example values in SQL).</p>
 <ul>
   <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
     <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
-  <li>Saved passphrases, PINs and passwords live in one Keychain item. A timeout lock forgets them after inactivity
-    (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>
+  <li>Saved passphrases, PINs and passwords live in an encrypted file (<code>secrets.bin</code>); only its master key is
+    in the Keychain (Linux: secret store) – or in your password manager (1Password, Proton Pass, Bitwarden via
+    <code>rbw</code>, or any command that prints it; Settings → Keychain → Master key). A timeout lock forgets the values
+    after inactivity (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>
+  <li><b>Show Master Key</b> (after Touch ID / your password) shows the key to copy into your password manager. With it,
+    <b>Unlock with Key</b> recovers the saved values after a new Keychain or on another computer (copy
+    <code>secrets.bin</code> along). Without the key they cannot be read – <b>Discard Saved Values</b> starts over.</li>
   <li>Pinned host keys: a matching key is trusted without asking, a different one is refused.</li>
   <li>Files from colleagues are checked on import: no shell commands, only http/https addresses, names without
     special characters. Review foreign files before importing them.</li>

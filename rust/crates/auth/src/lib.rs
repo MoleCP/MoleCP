@@ -13,6 +13,7 @@ mod coordinator;
 mod lock;
 mod presenter;
 mod responder;
+mod sealed_store;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ pub use lock::AuthSettings;
 pub use molecp_platform::peer::BindError;
 pub use molecp_ssh::secrets::{Secret, StoredSecret};
 pub use presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice};
+pub use sealed_store::{KeyRunner, KeySource, SealedState, SealedStatus, SealedStore, SystemRunner};
 pub use server::AskpassServer;
 pub use vault::SecretVault;
 
@@ -46,6 +48,21 @@ pub fn app_store_id() -> StoreId {
         account: KEYCHAIN_ACCOUNT.to_owned(),
         label: KEYCHAIN_ITEM_LABEL.to_owned(),
     }
+}
+
+/// The OS store item holding the master key of the secrets file (ADR 0043) – same service as the former item.
+pub fn key_store_id() -> StoreId {
+    StoreId {
+        service: KEYCHAIN_SERVICE.to_owned(),
+        account: molecp_ssh::sealed::KEY_ACCOUNT.to_owned(),
+        label: molecp_ssh::sealed::KEY_ITEM_LABEL.to_owned(),
+    }
+}
+
+/// Reset (ADR 0039): the OS store holds the master key or the former item (attributes only – never a prompt).
+pub fn secret_items_exist() -> bool {
+    molecp_platform::secrets::system_store(app_store_id()).exists()
+        || molecp_platform::secrets::system_store(key_store_id()).exists()
 }
 
 /// How saved values are unlocked after the timeout lock.
@@ -269,6 +286,12 @@ impl Auth {
     pub fn delete_all(&self) {
         locked(&self.cache).forget_all();
         self.vault.delete_all();
+    }
+
+    /// Owner authentication before the master key is shown (ADR 0043): Touch ID / Mac password, where the OS has
+    /// none (Linux) the app's own unlock dialog.
+    pub fn confirm_owner(&self, reason: &str) -> bool {
+        self.authenticate(reason)
     }
 
     // MARK: timeout lock

@@ -7,6 +7,22 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-29 (not yet released)
 
+- **Version 0.10.0** (was 0.9.0). Saved passwords move to a new format on first use – an older MoleCP no longer
+  finds them and asks again.
+- **Saved passwords are encrypted with a master key**: passphrases, PINs and passwords live in an encrypted file
+  (`secrets.bin`); the Keychain (Linux: secret store) keeps only its master key. Existing saved values move over by
+  themselves on first use. Settings → Keychain → **Show Master Key** (after Touch ID / your password) lets you keep a
+  copy in your password manager – with it, saved values can be recovered after a new Keychain or on another computer
+  (**Unlock with Key**).
+- **Master key from your password manager** (optional): 1Password (`op`), Proton Pass (`pass-cli`), Bitwarden
+  (`rbw`) or any command that prints the key – MoleCP then asks the password manager once per start instead of the
+  Keychain.
+- **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
+  "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
+  call. On Linux the tray's right-click menu has an "Activity" item too.
+- **The tray shows when an assistant reads**: while "Record activity" is on, the menu bar icon gets the MCP sparkle in
+  its bottom left corner as long as an assistant's call runs (and two seconds after it). On Linux it is a violet badge
+  bottom left; the connection state stays bottom right.
 - **Glossary terms for one connection or database**: MCP tab → Glossary → **Used for** limits a term (and its team
   rule) to connections or databases – the assistant sees it only when one of them is involved; terms without a choice
   count everywhere as before. A table of a term can be **bound to one database**: the assistant is pointed there
@@ -32,12 +48,6 @@ entries are sorted by build date, newest first.
   when you toggled it. The first start now registers it once; if you switched it off, nothing changes.
 - **Mounts end their login when unmounted**: unmounting (or ejecting) a mount now also ends the SSH login it opened,
   unless a terminal, the file browser or AI file access still uses it – no idle connection stays behind.
-- **Activity from the menu bar**: the menu bar panel has an **Activity** button next to MCP (while MCP access and
-  "Record activity" are on). It opens the activity in its own window; a pulsing dot on the button shows a running
-  call. On Linux the tray's right-click menu has an "Activity" item too.
-- **The tray shows when an assistant reads**: while "Record activity" is on, the menu bar icon gets the MCP sparkle in
-  its bottom left corner as long as an assistant's call runs (and two seconds after it). On Linux it is a violet badge
-  bottom left; the connection state stays bottom right.
 - **AI assistants can read images, PDFs and Office files**: `read_file` no longer stops at text. Images reach the
   assistant as an image; PDF, Word, Excel and other files as an attached file it opens itself (Claude Desktop with
   its work environment). Files above a size limit return only their metadata – **Settings → MCP → Files** sets the

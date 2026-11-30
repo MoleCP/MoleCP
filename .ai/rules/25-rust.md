@@ -38,7 +38,8 @@ general rules in `15-coding.md` apply as well.
   Code must work with both – never assume a master exists.
 
 ## Platform specifics
-- **Secrets**: macOS Keychain (`security-framework`), service "MoleCP" / account "secrets". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
+- **Secrets** (ADR 0043): the values live sealed in `secrets.bin` on every OS; the OS store keeps only the master
+  key (account "master-key") unless a password manager command holds it. macOS Keychain (`security-framework`), service "MoleCP". Linux: **Freedesktop Secret Service API** over D-Bus (`secret-service` or `oo7`, encrypted session,
   pure-Rust crypto), one item with attributes `application=molecp`, `account=secrets`. Locked
   collection → Secret Service unlock prompt (like the macOS keychain prompt): one read per app run, never write while
   unread (rules from `30-ssh-security-keys.md` → Keychain & lock apply unchanged). No Secret Service running → secrets
@@ -127,7 +128,7 @@ general rules in `15-coding.md` apply as well.
 - Release profile: `lto = true`, `codegen-units = 1`, `strip = "symbols"`.
 - Version: the UI shows the release stage **Beta** (`RELEASE_STAGE` / `display_version()` in
   `crates/app/src/commands/mod.rs`) plus the build time `MOLECP_BUILD_TIME` set by `rust/build.sh` (UTC, the value ends in " UTC"). The package
-  version stays semver (`0.9.0`) in three places – `rust/Cargo.toml` (`workspace.package.version`),
+  version stays semver (`0.10.0`) in three places – `rust/Cargo.toml` (`workspace.package.version`),
   `rust/crates/app/tauri.conf.json`, `rust/ui/package.json` (+ the `molecp-*` entries in `Cargo.lock` and the root of
   `package-lock.json`). Change stage or version only when the user asks.
 
@@ -200,6 +201,10 @@ general rules in `15-coding.md` apply as well.
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
 - An "is the socket served?" probe leaves a connection in the listen backlog – the next `accept` returns that closed
   connection (peer pid unknown). Servers must tolerate it (skip, don't treat it as an attack or crash).
+- The Docker volumes (`molecp-linux-target`, cargo registry) are shared by **every worktree** – each mounts itself
+  at `/src`, so cargo sees the same paths. After a build in another checkout, files with older mtimes look fresh and
+  cargo links stale crates (seen 2026-11-29: `delete_item` "not a member of trait" right after a merge). Before
+  checking or building a worktree another checkout built in between: `find rust/crates -name '*.rs' -exec touch {} +`.
 - Docker helper `rust/docker/linux.sh <cmd>` runs Linux builds/tests headless (Ubuntu 24.04);
   `rust/docker/secret-service-test.sh` runs the Secret Service round trip against a throwaway gnome-keyring. GUI,
   tray, FUSE, uevents and security keys still need a real Linux desktop.

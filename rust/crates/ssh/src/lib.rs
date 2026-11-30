@@ -7,6 +7,7 @@ pub mod askpass;
 pub mod host_keys;
 pub mod login_context;
 pub mod remote_cmd;
+pub mod sealed;
 pub mod secrets;
 pub mod self_test;
 pub mod sftp;
