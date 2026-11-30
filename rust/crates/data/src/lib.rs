@@ -20,6 +20,7 @@ pub mod glossary_store;
 pub mod logins;
 pub mod mcp_data;
 pub mod mcp_log;
+pub mod mcp_sessions;
 pub mod mcp_stdio;
 pub mod registration;
 pub mod remote;
