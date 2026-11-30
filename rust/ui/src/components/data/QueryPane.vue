@@ -1,7 +1,10 @@
 <script setup lang="ts">
 // Query pane: named tabs (saved per server; double-click renames, context menu rename / duplicate / close), SQL
 // editor, database, limit, result grid. ⌘↩ / F9 runs the selection or the statement under the cursor – the engine
-// puts SET @variables in and checks SELECT-only before anything reaches the server.
+// puts SET @variables in and checks SELECT-only before anything reaches the server. Temporary tabs (clock icon, italic
+// name – e.g. from MCP activity → "Open in Query") are not saved and gone when the app quits; "Keep" saves one. After a
+// run the editor frames what was sent (SET statements used + the query). "Format" (⇧⌘F) lays out the selection or the
+// whole tab readably – MCP queries arrive as one line.
 import { computed, nextTick, ref } from "vue";
 import { copyText } from "../../lib/api-data";
 import { useBrowser } from "./browserKey";
@@ -46,11 +49,14 @@ function finishRename(save: boolean) {
   renaming.value = null;
   if (save && id && renameText.value.trim()) void browser.renameQuery(id, renameText.value);
 }
-function tabMenu(event: MouseEvent, id: string, name: string) {
+function tabMenu(event: MouseEvent, id: string, name: string, temporary: boolean) {
   event.preventDefault();
   openMenu(event.clientX, event.clientY, [
     { label: "Rename…", action: () => startRename(id, name) },
     { label: "Duplicate", action: () => void browser.duplicateQuery(id) },
+    temporary
+      ? { label: "Keep (Save Query)", action: () => void browser.setQueryTemporary(id, false) }
+      : { label: "Make Temporary", action: () => void browser.setQueryTemporary(id, true) },
     { separator: true },
     { label: "Close", action: browser.queries.length > 1 ? () => void browser.closeQuery(id) : undefined },
   ]);
@@ -67,14 +73,14 @@ function setDatabase(value: string) {
         <div
           v-for="tab in browser.queries"
           :key="tab.id"
-          v-dtip="tab.sql ? tab.sql.slice(0, 300) : tab.name"
+          v-dtip="(tab.temporary ? 'Temporary – not saved, gone when MoleCP quits\n\n' : '') + (tab.sql ? tab.sql.slice(0, 300) : tab.name)"
           class="d-qtab"
-          :class="{ 'd-qtab-on': query?.id === tab.id }"
+          :class="{ 'd-qtab-on': query?.id === tab.id, 'd-qtab-temp': tab.temporary }"
           @click="browser.selectQuery(tab.id)"
           @dblclick="startRename(tab.id, tab.name)"
-          @contextmenu="tabMenu($event, tab.id, tab.name)"
+          @contextmenu="tabMenu($event, tab.id, tab.name, tab.temporary)"
         >
-          <DIcon name="lines" :size="11" class="d-muted" />
+          <DIcon :name="tab.temporary ? 'clock' : 'lines'" :size="11" class="d-muted" />
           <input
             v-if="renaming === tab.id"
             ref="renameInput"
@@ -89,12 +95,15 @@ function setDatabase(value: string) {
           />
           <span v-else class="d-ellipsis" style="max-width: 180px">{{ tab.name }}</span>
           <span v-if="browser.outcomes[tab.id]?.loading" class="d-spinner" style="width: 9px; height: 9px" />
-          <button v-if="browser.queries.length > 1" v-dtip="'Close the tab (deletes the query)'" class="d-icon-btn d-qclose" @click.stop="browser.closeQuery(tab.id)">
+          <button v-if="browser.queries.length > 1" v-dtip="tab.temporary ? 'Close the tab' : 'Close the tab (deletes the query)'" class="d-icon-btn d-qclose" @click.stop="browser.closeQuery(tab.id)">
             <DIcon name="x" :size="9" />
           </button>
         </div>
       </div>
-      <button v-dtip="'New query tab'" class="d-icon-btn" @click="browser.newQuery()"><DIcon name="plus" /></button>
+      <button v-dtip="'New query tab'" aria-label="New Query" class="d-icon-btn" @click="browser.newQuery()"><DIcon name="plus" /></button>
+      <button v-dtip="'New temporary query tab – not saved, gone when MoleCP quits'" aria-label="New Temporary Query" class="d-icon-btn" @click="browser.newQuery('', undefined, true)">
+        <DIcon name="clock" />
+      </button>
     </div>
     <div class="d-bar">
       <button
@@ -119,7 +128,22 @@ function setDatabase(value: string) {
         <option v-for="db in browser.databases" :key="db" :value="db">{{ db }}</option>
         <option v-if="query.database && !browser.databases.includes(query.database)" :value="query.database">{{ query.database }}</option>
       </select>
+      <button
+        v-dtip="'Format the selection, or the whole tab (⇧⌘F) – line breaks and indentation only, the SQL stays the same'"
+        class="d-btn"
+        :disabled="!query?.sql.trim()"
+        @click="browser.formatQuery()"
+      >
+        <DIcon name="format" :size="11" />
+        Format
+      </button>
       <span class="d-spacer" />
+      <template v-if="query?.temporary">
+        <span v-dtip="'This tab is not saved – it is gone when MoleCP quits'" class="d-muted d-caption d-row" style="gap: 4px"><DIcon name="clock" :size="11" />Temporary</span>
+        <button v-dtip="'Save this query tab like the others'" class="d-link d-row" style="gap: 3px" @click="browser.setQueryTemporary(query.id, false)">
+          <DIcon name="save" :size="11" /> Keep
+        </button>
+      </template>
       <span class="d-muted d-caption">Limit</span>
       <input
         v-model="browser.limitText"
@@ -138,10 +162,12 @@ function setDatabase(value: string) {
         :doc-id="`${browser.serverId}|${query.id}`"
         :engine="browser.engine ?? 'mysql'"
         :complete="complete"
+        :ran="outcome?.ran ?? null"
         placeholder="SELECT … FROM … – ⌘↩ runs the statement under the cursor"
         @update:model-value="browser.updateSql(query.id, $event)"
         @selection="browser.editorSelection = $event"
         @run="browser.runQuery()"
+        @format="browser.formatQuery()"
         @hint="browser.functionHint = $event"
       />
       <FunctionHintBar v-if="browser.functionHint" :hint="browser.functionHint" />
@@ -223,6 +249,9 @@ function setDatabase(value: string) {
 }
 .d-qtab.d-qtab-on {
   background: var(--d-accent-soft);
+}
+.d-qtab.d-qtab-temp .d-ellipsis {
+  font-style: italic;
 }
 .d-qclose {
   height: 16px;

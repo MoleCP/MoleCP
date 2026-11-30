@@ -34,6 +34,28 @@ pub fn run(c: &mut Checks) {
     data_queries(c);
     client_noise(c);
     qualify_tables(c);
+    pretty_sql(c);
+}
+
+/// "Format" in the Query tab: whitespace and reserved words only – the result passes the same checks, a change that
+/// would alter the SQL is refused.
+fn pretty_sql(c: &mut Checks) {
+    let one_liner = "select plan, count(*) as n from shop.subscriptions where cancelled_at >= '2026-01-01' and plan <> 'basic' group by plan order by n desc";
+    let formatted = crate::pretty::format(one_liner, MYSQL);
+    c.expect(
+        formatted.as_deref()
+            == Ok("SELECT\n    plan,\n    COUNT(*) AS n\nFROM\n    shop.subscriptions\nWHERE\n    cancelled_at >= '2026-01-01'\n    AND plan <> 'basic'\nGROUP BY\n    plan\nORDER BY\n    n DESC")
+            && formatted
+                .as_deref()
+                .is_ok_and(|f| read_only::check_select(f, MYSQL).is_ok() && read_only::check_select(one_liner, MYSQL).is_ok()),
+        "format: clause keywords on their own lines, content indented, the read-only check still passes",
+    );
+    c.expect(
+        crate::pretty::format("SELECT 'a ; -- b', N'x', $1::int FROM user", PG).is_ok_and(|f| {
+            f.contains("'a ; -- b'") && f.contains("N'x'") && f.contains("$1::int") && f.ends_with("FROM\n    user")
+        }) && !matches!(crate::pretty::format("SELECT 1 = - -1", MYSQL), Ok(f) if f.contains("--")),
+        "format: strings, prefixes, placeholders and table names stay; never creates a comment",
+    );
 }
 
 /// The Query tab's database for a remote MCP query tool with only an SQL argument (ADR 0036): table names after FROM /
@@ -460,6 +482,21 @@ fn variables_cases(c: &mut Checks) {
         read_only::check("SELECT '\u{301}' ; DELETE FROM t; '", MYSQL).is_err()
             && read_only::check("SELECT 1 ;\u{301} DELETE FROM t", MYSQL).is_err(),
         "read-only: combining mark after a quote or semicolon does not hide a second statement",
+    );
+    // the Query tab outlines what ran: the SET statements used and the query (UTF-16, trimmed), nothing else
+    let ran = "SELECT 0;\nSET @a = 1;\n  SELECT @a ;\nSELECT 2";
+    let ranges = variables::prepare(ran, none, utf16_find(ran, "@a ;"), MYSQL).map(|p| p.ranges);
+    c.expect(
+        ranges.as_deref()
+            == Ok(&[
+                Utf16Range::new(utf16_find(ran, "SET"), 10),
+                Utf16Range::new(utf16_find(ran, "SELECT @a"), 9),
+            ][..])
+            && variables::prepare("SELECT 1;\nSELECT 2", Utf16Range::new(10, 8), 10, MYSQL)
+                .map(|p| p.ranges)
+                .as_deref()
+                == Ok(&[Utf16Range::new(10, 8)][..]),
+        "variables: ranges of what ran (SETs used + query; a selection gives the statement inside it)",
     );
     let _ = variables::prepare("SET\u{00A0}@a = 1;\nSELECT @a", none, 20, MYSQL);
     c.expect(true, "variables: other whitespace before the name does not crash"); // reaching this line is the check

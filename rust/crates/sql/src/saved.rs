@@ -1,5 +1,7 @@
 //! Named query tabs of the Data tab (`SavedQuery`): model and JSON coding only – the storage (setting
 //! `dataQueries`, JSON data) belongs to the engine. The JSON keys are a stored format and must stay stable.
+//! Temporary tabs (a query copied from the MCP activity log, "New Temporary Query") live only for the app run: [`save`]
+//! never writes them; "Keep" turns one into a saved tab.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -18,6 +20,9 @@ pub struct SavedQuery {
     /// Database (MySQL schema / PostgreSQL database) the query runs in; `None` = the login's default
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
+    /// Not saved – gone when the app quits (never in the stored map, see [`save`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary: bool,
 }
 
 impl SavedQuery {
@@ -27,6 +32,7 @@ impl SavedQuery {
             name: name.to_owned(),
             sql: sql.to_owned(),
             database: database.map(str::to_owned),
+            temporary: false,
         }
     }
 }
@@ -48,8 +54,9 @@ pub fn load(map: &QueryMap, server: &str) -> Vec<SavedQuery> {
     map.get(server).cloned().unwrap_or_default()
 }
 
-/// Stores the tabs of one server (an empty list removes the server).
+/// Stores the tabs of one server (an empty list removes the server). Temporary tabs are left out.
 pub fn save(map: &mut QueryMap, queries: Vec<SavedQuery>, server: &str) {
+    let queries: Vec<SavedQuery> = queries.into_iter().filter(|q| !q.temporary).collect();
     if queries.is_empty() {
         map.remove(server);
     } else {
@@ -68,6 +75,7 @@ pub fn new_name(existing: &[SavedQuery]) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -78,5 +86,22 @@ mod tests {
         assert_eq!(map["srv"][0].database.as_deref(), Some("shop"));
         assert_eq!(map["srv"][1].database, None);
         assert!(decode(b"not json").is_empty());
+    }
+
+    #[test]
+    fn temporary_tabs_are_never_stored() {
+        let mut map = QueryMap::new();
+        let mut temporary = SavedQuery::new("T", "From MCP", "SELECT 2", None);
+        temporary.temporary = true;
+        save(
+            &mut map,
+            vec![SavedQuery::new("A", "Kept", "SELECT 1", None), temporary.clone()],
+            "srv",
+        );
+        assert_eq!(load(&map, "srv").len(), 1);
+        assert!(!String::from_utf8(encode(&map).unwrap()).unwrap().contains("temporary"));
+        // only temporary tabs: the server is removed (it opens with an empty tab next time)
+        save(&mut map, vec![temporary], "srv");
+        assert!(map.is_empty());
     }
 }

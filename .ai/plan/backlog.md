@@ -89,3 +89,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Auto-selecting all servers on the first import (2026-11-17).
 - Upload progress / cancel button – files are usually small (2026-11-17) – applies to the row upload only; the SFTP browser
   gets progress + cancel (user, 2026-11-20).
+- Temporary query tabs (2026-11-30): hidden columns of a temporary tab (`<server>|query:<id>` in `dataHiddenColumns`)
+  stay in settings.json when the app quits with the tab open – clean up keys of tabs that no longer exist on load.
+  "Open in Query" from the Activity log covers database calls only; remote MCP query tools (`kind: remote`, arguments
+  as JSON) are not offered yet.

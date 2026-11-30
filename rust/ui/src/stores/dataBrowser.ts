@@ -15,6 +15,7 @@ import {
   type DataError,
   type DataPaneKind,
   type FunctionHint,
+  type RanStatements,
   type SchemaOverview,
   type ServerSchema,
   type SortKey,
@@ -42,6 +43,8 @@ export interface QueryOutcome {
   descending: boolean;
   /** Local sort: the shown rows as indexes into `original` (the engine's order) – sent with an export */
   rowOrder: number[] | null;
+  /** What the last run took from the editor – framed there (SqlEditor `ran`) */
+  ran: RanStatements | null;
 }
 
 export interface ExportSheetRequest {
@@ -237,6 +240,7 @@ export function useDataBrowser(windowId: string) {
       await setServer(wanted);
       if (state?.table && catalog.value?.tables.some((t) => t.qualifiedName === state.table)) selectTable(state.table);
       if (state?.pane) setPane(state.pane);
+      if (windowId === "main") stops.push(watch(() => shared.openRequest, () => void showRequestedQuery(), { immediate: true }));
     }
 
     function stop() {
@@ -657,7 +661,8 @@ export function useDataBrowser(windowId: string) {
       if (serverId.value) shared.setSql(serverId.value, id, text);
     }
 
-    async function newQuery(sqlText = "", database?: string | null) {
+    /** `temporary`: not saved – gone when the app quits ("Keep" saves it). */
+    async function newQuery(sqlText = "", database?: string | null, temporary = false) {
       const id = serverId.value;
       if (!id) return;
       const query = await dataApi.createQuery({
@@ -665,6 +670,7 @@ export function useDataBrowser(windowId: string) {
         serverId: id,
         sql: sqlText,
         database: database !== undefined ? database : (currentQuery.value?.database ?? tableDatabase.value),
+        temporary,
       });
       shared.insert(id, query);
       queryId.value = query.id;
@@ -697,6 +703,47 @@ export function useDataBrowser(windowId: string) {
 
     async function setQueryDatabase(id: string, database: string | null) {
       if (serverId.value) await shared.setDatabase(serverId.value, id, database);
+    }
+
+    /** "Format": the selection (or the whole tab) laid out readably by the engine; refused text stays as it is. */
+    async function formatQuery() {
+      const query = currentQuery.value;
+      if (!serverId.value || !query) return;
+      const text = query.sql;
+      const from = Math.min(editorSelection.value.from, editorSelection.value.to);
+      const to = Math.max(editorSelection.value.from, editorSelection.value.to);
+      const selected = from < to && to <= text.length;
+      try {
+        const formatted = await dataApi.formatSql(engine.value ?? "mysql", selected ? text.slice(from, to) : text);
+        // typed meanwhile: keep the user's text
+        if (query.sql !== text) return;
+        updateSql(query.id, selected ? text.slice(0, from) + formatted + text.slice(to) : formatted);
+      } catch (e) {
+        message.value = errorText(e);
+      }
+    }
+
+    /** "Keep": a temporary tab is saved from now on (false: "Make Temporary"). */
+    async function setQueryTemporary(id: string, temporary: boolean) {
+      if (!serverId.value) return;
+      try {
+        await shared.setTemporary(serverId.value, id, temporary);
+      } catch (e) {
+        message.value = errorText(e);
+      }
+    }
+
+    /** MCP activity → "Open in Query" (main window only): the new temporary tab on its server, Query pane. */
+    async function showRequestedQuery() {
+      const request = shared.openRequest;
+      if (windowId !== "main" || !request || !shared.server(request.serverId)) return;
+      shared.openRequest = null;
+      shared.insert(request.serverId, request.query);
+      if (serverId.value !== request.serverId) await setServer(request.serverId);
+      if (serverId.value !== request.serverId) return;
+      shared.insert(request.serverId, request.query);
+      queryId.value = request.query.id;
+      setPane("query");
     }
 
     /** "Open in Query": shown data (visible columns, filter, sort, limit, page) – or selected rows by primary key. */
@@ -737,6 +784,7 @@ export function useDataBrowser(windowId: string) {
         sortColumn: null,
         descending: false,
         rowOrder: null,
+        ran: null,
       };
       return outcomes[id] as QueryOutcome;
     }
@@ -750,6 +798,7 @@ export function useDataBrowser(windowId: string) {
       const mine = ++state.request;
       state.loading = true;
       const selection = editorSelection.value;
+      const text = query.sql;
       try {
         const run = await dataApi.runQuery({
           windowId,
@@ -762,6 +811,7 @@ export function useDataBrowser(windowId: string) {
           limit: limit.value,
         });
         if (mine !== state.request) return;
+        state.ran = run.ranges.length ? { ranges: run.ranges, failed: run.error !== null, text } : null;
         state.sql = run.sql;
         state.variables = run.variables;
         state.elapsedMs = run.elapsedMs;
@@ -783,7 +833,10 @@ export function useDataBrowser(windowId: string) {
         state.rowOrder = null;
         state.version = nextVersion();
       } catch (e) {
-        if (mine === state.request) state.error = { kind: "input", message: errorText(e) };
+        if (mine === state.request) {
+          state.error = { kind: "input", message: errorText(e) };
+          state.ran = null;
+        }
       } finally {
         if (mine === state.request) state.loading = false;
       }
@@ -995,6 +1048,8 @@ export function useDataBrowser(windowId: string) {
       closeQuery,
       renameQuery,
       setQueryDatabase,
+      setQueryTemporary,
+      formatQuery,
       openDataInQuery,
       runQuery,
       sortQueryResult,

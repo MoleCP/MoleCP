@@ -206,6 +206,15 @@ table, its structure or the schema overview load again by themselves.</p>
     collation, rows, sizes and times.</li>
   <li><b>Export</b> of a query result you sorted by clicking a column header keeps that order – for the shown rows,
     the selected ones and “All rows”.</li>
+  <li><b>Query</b>: <b>Run</b> (⌘↩ / F9) frames what was sent in the editor – the query and the
+    <code>SET @…</code> lines it used; the frame is red when the query failed or was refused.</li>
+  <li><b>Temporary queries</b> (clock icon, name in italics) are not saved and are gone when MoleCP quits. Create one
+    with the clock button next to <b>+</b>; <b>Keep</b> in the query bar (or <i>Keep (Save Query)</i> in the tab's
+    context menu) saves it like any other tab, <i>Make Temporary</i> does the opposite.</li>
+  <li><b>Format</b> (⇧⌘F) lays out the selection or the whole tab: each clause keyword (<code>SELECT</code>,
+    <code>FROM</code>, <code>WHERE</code>, …) on its own line with its content indented below, one column per line,
+    <code>AND</code> / <code>OR</code> on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved
+    words change – undo (⌘Z) brings the old layout back.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>
 <figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">
@@ -351,6 +360,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li>Click a row for the whole request and the details; a failed call shows its error message there and as a
     tooltip over <b>Error</b>. The size column says how big the answer was (its content is not recorded).
     <b>Pause</b> freezes the list while recording goes on.</li>
+  <li><b>Open in Query</b> (the arrow button in a database call's row, or in the opened row) copies the SQL the
+    assistant sent into a temporary query tab of that database in the Data tab – to run, change or keep it yourself.
+    Very long statements the log kept only in part cannot be opened. The copy button next to it copies the request.</li>
   <li>The log stays on your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and is kept for the
     days you choose (<b>Keep</b>: today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b> menu.
     The trash button deletes it.</li>

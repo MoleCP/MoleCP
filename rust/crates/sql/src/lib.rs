@@ -19,6 +19,7 @@ pub mod grid;
 pub mod kind;
 pub mod lexer;
 pub mod overview;
+pub mod pretty;
 pub mod qualify;
 pub mod quote;
 pub mod read_only;

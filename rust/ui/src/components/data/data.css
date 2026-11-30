@@ -19,6 +19,7 @@
   --d-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.18);
   --d-warn: #c45f00;
   --d-error: #c4231d;
+  --d-error-soft: rgba(196, 35, 29, 0.08);
   --d-ok: #1f9d3a;
   --d-orange: #e8890c;
   --d-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -65,6 +66,7 @@
   --d-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
   --d-warn: #ff9f40;
   --d-error: #ff6b61;
+  --d-error-soft: rgba(255, 107, 97, 0.12);
   --d-ok: #4cd964;
   --d-orange: #ffa630;
 

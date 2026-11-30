@@ -415,6 +415,7 @@ impl DataContext {
             result: Err(DataError::Unavailable(String::new())),
             more: false,
             elapsed: Duration::ZERO,
+            ranges: Vec::new(),
         };
         let prepared = match variables::prepare(&request.script, request.selection, request.cursor, source.engine) {
             Ok(p) => p,
@@ -425,6 +426,7 @@ impl DataContext {
             }
         };
         outcome.sql.clone_from(&prepared.statement);
+        outcome.ranges.clone_from(&prepared.ranges);
         outcome.variables = prepared
             .variables
             .iter()
