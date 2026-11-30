@@ -2,9 +2,10 @@
 //! Opening the tab must not trigger the keychain prompt – entries are listed only when the item was read in this app
 //! run already, otherwise after "Show Entries" (30-ssh-security-keys.md → Keychain & lock).
 
+use molecp_auth::{SealedState, SealedStatus};
 use molecp_core::models::LoginAuth;
 use molecp_engine::servers::{View, local_user};
-use molecp_engine::settings::{DatabaseLogin, Settings};
+use molecp_engine::settings::{DatabaseLogin, SecretKeySource, Settings};
 use molecp_ssh::secrets::{DATABASE_PREFIX, PASSWORD_PREFIX, expand_tilde, label};
 use serde::Serialize;
 
@@ -63,10 +64,51 @@ pub struct HostKeyRow {
     pub fingerprint: String,
 }
 
+/// The secrets file (ADR 0043) as Settings → Keychain shows it – never the key itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultInfo {
+    /// `unknown` | `empty` | `open` | `former` | `missingKey` | `wrongKey` | `damaged` | `commandFailed` | `denied`
+    /// | `unavailable`
+    pub state: &'static str,
+    /// The saved values cannot be read until the user enters the key or discards them.
+    pub needs_recovery: bool,
+    pub problem: Option<String>,
+    pub source: SecretKeySource,
+    /// `~/…/secrets.bin`
+    pub file: String,
+}
+
+fn state_name(state: SealedState) -> &'static str {
+    match state {
+        SealedState::Unknown => "unknown",
+        SealedState::Empty => "empty",
+        SealedState::Open => "open",
+        SealedState::Former => "former",
+        SealedState::MissingKey => "missingKey",
+        SealedState::WrongKey => "wrongKey",
+        SealedState::Damaged => "damaged",
+        SealedState::CommandFailed => "commandFailed",
+        SealedState::Denied => "denied",
+        SealedState::Unavailable => "unavailable",
+    }
+}
+
+pub fn vault_info(status: &SealedStatus, settings: &Settings) -> VaultInfo {
+    VaultInfo {
+        state: state_name(status.state),
+        needs_recovery: status.state.needs_recovery(),
+        problem: status.problem.clone(),
+        source: settings.secret_key_source.clone(),
+        file: molecp_platform::paths::tilde(&status.file),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretsStatus {
     pub auto_fill: bool,
+    pub vault: VaultInfo,
     pub has_saved: bool,
     pub entries: Option<Vec<SecretEntry>>,
     pub session: Vec<SessionEntry>,
@@ -232,6 +274,7 @@ pub fn status(core: &AppCore, entries: Option<Vec<String>>) -> SecretsStatus {
         .collect();
     SecretsStatus {
         auto_fill: settings.askpass_auto_fill,
+        vault: vault_info(&core.sealed.status(), &settings),
         has_saved: core.auth.has_saved_secrets(),
         entries,
         session,
@@ -298,6 +341,92 @@ pub async fn secret_remove(app: tauri::AppHandle, account: String) -> super::Cmd
 pub async fn secrets_remove_all(app: tauri::AppHandle) -> super::CmdResult<SecretsStatus> {
     super::blocking(app, |core, _| {
         core.auth.delete_all();
+        Ok(status(core, listed_without_prompt(core)))
+    })
+    .await
+}
+
+// MARK: master key (ADR 0043)
+
+/// The master key's text – shown only after the owner authentication, never logged or sent in an event.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MasterKeyText {
+    pub key: String,
+}
+
+impl std::fmt::Debug for MasterKeyText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MasterKeyText(***)")
+    }
+}
+
+/// Text from the web view that should hold a key or a reference: one line of reasonable length.
+fn check_text(value: &str, what: &str) -> Result<(), String> {
+    if value.len() > 1024 || molecp_core::text::has_control_characters(value.trim()) {
+        return Err(format!("Invalid {what}"));
+    }
+    Ok(())
+}
+
+/// "Show Master Key": Touch ID / Mac password (Linux: the app's confirmation), then the key. Creates it when nothing
+/// is saved yet, so it can go into a password manager first.
+#[tauri::command]
+pub async fn secrets_master_key(app: tauri::AppHandle) -> super::CmdResult<MasterKeyText> {
+    super::blocking(app, |core, _| {
+        if !core.auth.confirm_owner("show the master key of your saved passwords") {
+            return Err("Not confirmed – the master key is shown only after you confirmed it's you.".to_owned());
+        }
+        let key = core.sealed.master_key()?;
+        Ok(MasterKeyText { key: key.to_text() })
+    })
+    .await
+}
+
+/// "Enter Master Key": opens the existing file with the typed key; the key is saved in the secret store, which
+/// becomes the key source.
+#[tauri::command]
+pub async fn secrets_recover(app: tauri::AppHandle, key: String) -> super::CmdResult<SecretsStatus> {
+    check_text(&key, "master key")?;
+    super::blocking(app, move |core, _| {
+        core.sealed.recover(&key)?;
+        core.update_settings(|s| s.secret_key_source = SecretKeySource::default());
+        let entries = listed_with_prompt(core).ok();
+        Ok(status(core, entries))
+    })
+    .await
+}
+
+/// "Discard Saved Values": the file without a usable key is removed (the next save starts with a new key).
+#[tauri::command]
+pub async fn secrets_discard(app: tauri::AppHandle) -> super::CmdResult<SecretsStatus> {
+    super::blocking(app, |core, _| {
+        if !core.sealed.status().state.needs_recovery() {
+            return Err("The saved values can be read – remove them one by one or with “Remove All”.".to_owned());
+        }
+        core.sealed.discard()?;
+        Ok(status(core, listed_without_prompt(core)))
+    })
+    .await
+}
+
+/// Changes where the master key lives: a password manager must print the current key first; back to the secret
+/// store saves it there. Only then is the setting saved.
+#[tauri::command]
+pub async fn secrets_key_source(app: tauri::AppHandle, source: SecretKeySource) -> super::CmdResult<SecretsStatus> {
+    check_text(&source.reference, "reference")?;
+    for arg in &source.command {
+        check_text(arg, "argument")?;
+    }
+    if source.command.len() > 32 {
+        return Err("Too many arguments".to_owned());
+    }
+    super::blocking(app, move |core, _| {
+        match source.command_line() {
+            None => core.sealed.use_secret_store()?,
+            Some(argv) => core.sealed.use_command(argv?)?,
+        }
+        core.update_settings(|s| s.secret_key_source = source.clone());
         Ok(status(core, listed_without_prompt(core)))
     })
     .await

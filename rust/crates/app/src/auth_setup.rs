@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use molecp_auth::{AskpassServer, Auth, AuthOptions, AuthSettings, BindError, UnlockMethod};
+use molecp_auth::{
+    AskpassServer, Auth, AuthOptions, AuthSettings, BindError, KeySource, SealedStore, SystemRunner, UnlockMethod,
+};
 use molecp_engine::settings::Settings;
 
 use crate::dialogs::Dialogs;
@@ -39,12 +41,22 @@ pub fn auth_settings(settings: &Settings) -> AuthSettings {
     }
 }
 
+/// Where the master key comes from (ADR 0043). An invalid command in a hand-edited settings file stays a command
+/// that fails visibly ("No command configured") – never a silent switch to the secret store.
+pub fn key_source(settings: &Settings) -> KeySource {
+    match settings.secret_key_source.command_line() {
+        None => KeySource::SecretStore,
+        Some(Ok(argv)) => KeySource::Command(argv),
+        Some(Err(_)) => KeySource::Command(Vec::new()),
+    }
+}
+
 /// Creates `Auth` and tries to serve the askpass socket.
 pub fn start(
     app: &tauri::AppHandle,
     dialogs: &Arc<Dialogs>,
     settings: &Settings,
-) -> (Arc<Auth>, Option<AskpassServer>) {
+) -> (Arc<Auth>, Arc<SealedStore>, Option<AskpassServer>) {
     let options = AuthOptions {
         helper: helper_path(),
         socket_path: molecp_platform::peer::askpass_socket_path(),
@@ -53,12 +65,23 @@ pub fn start(
         unlock: UnlockMethod::System,
     };
     // Keychain / Secret Service prompts must not leave the app's window behind another app (focus.rs).
-    let store = Box::new(crate::focus::FocusKeepingStore::new(
-        app.clone(),
-        molecp_platform::secrets::system_store(molecp_auth::app_store_id()),
+    let os_store = |id| -> Box<dyn molecp_platform::secrets::SecretStore> {
+        Box::new(crate::focus::FocusKeepingStore::new(
+            app.clone(),
+            molecp_platform::secrets::system_store(id),
+        ))
+    };
+    // ADR 0043: the values in the sealed file, its key in the OS store (or a password manager); the former single
+    // item is migrated on the first read
+    let sealed = Arc::new(SealedStore::new(
+        molecp_platform::paths::data_dir().join(molecp_ssh::sealed::FILE_NAME),
+        os_store(molecp_auth::key_store_id()),
+        os_store(molecp_auth::app_store_id()),
+        Box::new(SystemRunner::default()),
+        key_source(settings),
     ));
     let presenter: Arc<dyn molecp_auth::Presenter> = dialogs.clone();
-    let auth = Auth::new(options, store, presenter);
+    let auth = Auth::new(options, Box::new(sealed.clone()), presenter);
     dialogs.set_auth(Arc::downgrade(&auth));
     let server = match auth.start_server() {
         Ok(server) => Some(server),
@@ -80,5 +103,5 @@ pub fn start(
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     });
-    (auth, server)
+    (auth, sealed, server)
 }

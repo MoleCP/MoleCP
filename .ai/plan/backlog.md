@@ -53,7 +53,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   as the tunnel owner). Only relevant on shared Macs.
 
 ## Platforms (ADR 0028)
-- Windows build (prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
+- Master key rotation ("New master key": seal with a new key, keep the old one until the file reads back; a
+  password manager source must be updated by the user first) – ADR 0043 left it out.
+- Windows build (plan: `2026-11-windows.md`, on hold; prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
   connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on

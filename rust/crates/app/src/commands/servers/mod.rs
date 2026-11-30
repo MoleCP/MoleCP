@@ -82,6 +82,10 @@ pub const COMMANDS: &[&str] = &[
     "secrets_show_entries",
     "secret_remove",
     "secrets_remove_all",
+    "secrets_master_key",
+    "secrets_recover",
+    "secrets_discard",
+    "secrets_key_source",
 ];
 
 pub fn handler() -> Handler {
@@ -140,6 +144,10 @@ pub fn handler() -> Handler {
         secrets::secrets_show_entries,
         secrets::secret_remove,
         secrets::secrets_remove_all,
+        secrets::secrets_master_key,
+        secrets::secrets_recover,
+        secrets::secrets_discard,
+        secrets::secrets_key_source,
     ])
 }
 

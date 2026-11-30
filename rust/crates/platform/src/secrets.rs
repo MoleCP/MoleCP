@@ -81,10 +81,31 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
     fn read(&self) -> Result<StoreRead, StoreError>;
     /// Creates or replaces the item.
     fn write(&self, data: &[u8]) -> Result<(), StoreError>;
-    /// Removes every item of the service.
+    /// Removes every item of the service (Reset: the secrets file's key and the former item alike).
     fn delete_all(&self) -> Result<(), StoreError>;
-    /// Whether an item exists – attributes only, never a prompt.
+    /// Removes only this item (service + account) – the master key or the former secrets item (ADR 0043).
+    fn delete_item(&self) -> Result<(), StoreError>;
+    /// Whether this item (service + account) exists – attributes only, never a prompt.
     fn exists(&self) -> bool;
+}
+
+/// A shared store (the secrets file of `molecp-auth` is used by the vault and by Settings → Keychain).
+impl<T: SecretStore + ?Sized> SecretStore for std::sync::Arc<T> {
+    fn read(&self) -> Result<StoreRead, StoreError> {
+        (**self).read()
+    }
+    fn write(&self, data: &[u8]) -> Result<(), StoreError> {
+        (**self).write(data)
+    }
+    fn delete_all(&self) -> Result<(), StoreError> {
+        (**self).delete_all()
+    }
+    fn delete_item(&self) -> Result<(), StoreError> {
+        (**self).delete_item()
+    }
+    fn exists(&self) -> bool {
+        (**self).exists()
+    }
 }
 
 /// The system's secret store for `id`.
@@ -117,6 +138,9 @@ impl SecretStore for UnsupportedStore {
         Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
     }
     fn delete_all(&self) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
+    }
+    fn delete_item(&self) -> Result<(), StoreError> {
         Err(StoreError::Unavailable("not implemented on this OS".to_owned()))
     }
     fn exists(&self) -> bool {
@@ -209,6 +233,10 @@ impl SecretStore for MemoryStore {
         Ok(())
     }
 
+    fn delete_item(&self) -> Result<(), StoreError> {
+        self.delete_all()
+    }
+
     fn exists(&self) -> bool {
         self.lock().data.is_some()
     }
@@ -276,10 +304,24 @@ mod keychain {
             }
         }
 
+        fn delete_item(&self) -> Result<(), StoreError> {
+            match ItemSearchOptions::new()
+                .class(ItemClass::generic_password())
+                .service(&self.id.service)
+                .account(&self.id.account)
+                .delete()
+            {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
+                Err(e) => Err(map(e)),
+            }
+        }
+
         fn exists(&self) -> bool {
             ItemSearchOptions::new()
                 .class(ItemClass::generic_password())
                 .service(&self.id.service)
+                .account(&self.id.account)
                 .load_attributes(true)
                 .limit(Limit::Max(1))
                 .search()
@@ -403,13 +445,30 @@ mod secret_service {
             Ok(())
         }
 
+        fn delete_item(&self) -> Result<(), StoreError> {
+            let service = Self::connect()?;
+            let application = self.application();
+            let attributes = HashMap::from([(APPLICATION, application.as_str()), (ACCOUNT, self.id.account.as_str())]);
+            let found = service.search_items(attributes).map_err(map)?;
+            for item in &found.locked {
+                item.unlock().map_err(map)?;
+            }
+            for item in found.unlocked.iter().chain(found.locked.iter()) {
+                item.delete().map_err(map)?;
+            }
+            Ok(())
+        }
+
         fn exists(&self) -> bool {
             let Ok(service) = Self::connect() else {
                 return false;
             };
             let application = self.application();
             service
-                .search_items(HashMap::from([(APPLICATION, application.as_str())]))
+                .search_items(HashMap::from([
+                    (APPLICATION, application.as_str()),
+                    (ACCOUNT, self.id.account.as_str()),
+                ]))
                 .is_ok_and(|found| !found.unlocked.is_empty() || !found.locked.is_empty())
         }
     }
@@ -456,6 +515,16 @@ mod tests {
         assert_eq!(store.read().unwrap().data.unwrap().expose(), br#"{"a":"1"}"#);
         store.write(br#"{"a":"2"}"#).unwrap();
         assert_eq!(store.read().unwrap().data.unwrap().expose(), br#"{"a":"2"}"#);
+        let other = system_store(StoreId {
+            account: "other".to_owned(),
+            ..throwaway()
+        });
+        other.write(b"x").unwrap();
+        other.delete_item().unwrap();
+        assert!(
+            !other.exists() && store.exists(),
+            "delete_item removes only its own item"
+        );
         store.delete_all().unwrap();
         assert!(!store.exists());
     }

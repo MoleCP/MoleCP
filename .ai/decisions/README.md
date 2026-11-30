@@ -48,3 +48,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0041 | The app's ssh files (config, control sockets, scripts) go to the runtime folder, logs to the OS log folder – `~/.ssh` only for the SSH export |
 | 0040 | MCP activity log: requests and outcome only (no responses), opt-in, day files with retention, live list and flow view |
 | 0042 | Glossary terms scoped to a connection or database (`scope:`), tables optionally bound to a database source |
+| 0043 | Saved secrets sealed in `secrets.bin` (XChaCha20-Poly1305), master key in the OS store or printed by a password manager; never overwritten without its key |

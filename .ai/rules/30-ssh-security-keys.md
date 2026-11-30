@@ -167,9 +167,16 @@
   read-only database user anyway (`SELECT dblink_exec(…)` or side-effect functions are not caught).
 
 ## Secret store & lock
-- macOS: one generic password Keychain item (service "MoleCP", account "secrets", JSON); Linux: the Secret Service
-  item (`25-rust.md`). Read once per app run, written only when a value changed – every access of the ad-hoc signed
-  app can trigger a macOS password prompt.
+- ADR 0043: the values (JSON) are sealed in `secrets.bin` (`molecp_ssh::sealed`, `molecp_auth` `SealedStore` as the
+  vault's store); the OS store (macOS Keychain service "MoleCP", Linux Secret Service, `25-rust.md`) keeps only the
+  master key (account "master-key"), or a password manager command prints it (once per app run, argv, no shell). Read
+  once per app run, written only when a value changed – every access of the ad-hoc signed app can trigger a macOS
+  password prompt.
+- A file whose key is missing, different or that does not authenticate is **never** overwritten and no new key is
+  made while it exists – only "Unlock with Key" (must open the file) or an explicit "Discard Saved Values". The
+  master key reaches the UI only via "Show Master Key" after `Auth::confirm_owner`; the key source changes only
+  through `secrets_key_source` (checks the password manager prints the current key) – never by `settings_patch`.
+- `SecretStore::exists` / `delete_item` are per account; `delete_all` removes every item of the service (Reset).
 - A failed read (macOS prompt denied/cancelled, any status other than success / not found) is **not** cached
   and the item is never written while unread – saving on top of an empty cache would drop every other saved value.
 - `Auth::stored_secret` returns `StoredSecret::Found` / `NotSaved` / `Locked` / `Unreadable`

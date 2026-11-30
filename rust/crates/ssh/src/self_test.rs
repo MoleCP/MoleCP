@@ -19,6 +19,44 @@ pub fn run(c: &mut Checks) {
     host_keys(c);
     sftp(c);
     remote_commands(c);
+    sealed_file(c);
+}
+
+/// Secrets file (ADR 0043): a wrong key or a changed byte never opens, a typo in the key text is caught.
+fn sealed_file(c: &mut Checks) {
+    use crate::sealed::{KeyCommand, KeyTextError, MasterKey, OpenError, key_command, open, seal};
+    let (Some(key), Some(other)) = (MasterKey::from_bytes(&[1; 32]), MasterKey::from_bytes(&[2; 32])) else {
+        c.expect(false, "sealed: keys");
+        return;
+    };
+    let sealed = seal(&key, &[5; 24], b"{}").unwrap_or_default();
+    let mut changed = sealed.clone();
+    if let Some(last) = changed.last_mut() {
+        *last ^= 1;
+    }
+    c.expect(
+        open(&key, &sealed).as_deref() == Ok(b"{}".as_slice())
+            && open(&other, &sealed) == Err(OpenError::WrongKey)
+            && open(&key, &changed) == Err(OpenError::Damaged)
+            && open(&key, b"{}") == Err(OpenError::NotSealed),
+        "sealed: only the right key opens an unchanged file",
+    );
+    let text = key.to_text();
+    let typo = format!(
+        "{}{}{}",
+        &text[..6],
+        if &text[6..7] == "A" { "B" } else { "A" },
+        &text[7..]
+    );
+    c.expect(
+        MasterKey::parse(&text).is_ok_and(|k| k == key) && MasterKey::parse(&typo) == Err(KeyTextError::Checksum),
+        "sealed: key text round trip, typos are refused",
+    );
+    c.expect(
+        key_command(KeyCommand::OnePassword, "--session x", &[]).is_err()
+            && key_command(KeyCommand::Custom, "", &["-c".to_owned()]).is_err(),
+        "sealed: password manager commands refuse option-like values",
+    );
 }
 
 /// SCP file sources (ADR 0037): a path reaches the remote shell only single-quoted, never with a line break.
