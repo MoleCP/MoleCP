@@ -341,6 +341,10 @@ impl AppCore {
         ));
         control_handler.set_files(files.clone());
         control_handler.set_log(mcp_log.clone());
+        let session_events = app.clone();
+        control_handler.sessions.set_on_change(Box::new(move || {
+            let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
+        }));
 
         let core = Self {
             app: app.clone(),
@@ -366,6 +370,11 @@ impl AppCore {
             eprintln!("{e}");
         }
         core
+    }
+
+    /// MCP processes of a former build that talked to the control socket (MCP → Activity).
+    pub fn mcp_sessions(&self) -> &Arc<molecp_data::mcp_sessions::McpSessions> {
+        &self.control_handler.sessions
     }
 
     /// Starts or stops the MCP control socket (Settings → MCP applies at once – before 2026-11-29 it needed a
