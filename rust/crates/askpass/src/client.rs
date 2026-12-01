@@ -39,10 +39,12 @@ fn own_socket(socket: &Path) -> bool {
         return true;
     };
     let file_ok = std::fs::symlink_metadata(socket).is_ok_and(|m| m.uid() == me);
-    let dir_ok = socket
-        .parent()
-        .and_then(|d| std::fs::symlink_metadata(d).ok())
-        .is_some_and(|m| m.is_dir() && (m.uid() == me || m.uid() == 0));
+    let trusted = |m: &std::fs::Metadata| m.uid() == me || m.uid() == 0;
+    // a linked folder (macOS `/tmp` → `/private/tmp`) counts when the link and its target are trusted
+    let dir_ok = socket.parent().is_some_and(|d| {
+        std::fs::symlink_metadata(d).is_ok_and(|l| !l.file_type().is_symlink() || trusted(&l))
+            && std::fs::metadata(d).is_ok_and(|m| m.is_dir() && trusted(&m))
+    });
     file_ok && dir_ok
 }
 

@@ -149,7 +149,16 @@ pub fn trusted_dir(dir: &Path) -> bool {
     } else {
         dir
     };
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && (m.uid() == crate::ffi::uid() || m.uid() == 0))
+    let trusted_owner = |m: &std::fs::Metadata| m.uid() == crate::ffi::uid() || m.uid() == 0;
+    // A link is followed (macOS `/tmp` → `/private/tmp`, seen on CI 2026-12-01) only when the link itself belongs to
+    // this user or root – another user's link could be pointed elsewhere later. Then the target must be trusted too.
+    let Ok(link) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if link.file_type().is_symlink() && !trusted_owner(&link) {
+        return false;
+    }
+    std::fs::metadata(dir).is_ok_and(|m| m.is_dir() && trusted_owner(&m))
 }
 
 /// Connects to one of the app's sockets and checks that the **server** runs as this user (`getpeereid` /
@@ -189,7 +198,10 @@ pub fn bind_private(path: &Path) -> Result<(LocalListener, SocketIdentity), Bind
             path.to_owned(),
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{} belongs to another user – not used for the socket", dir.display()),
+                format!(
+                    "{} is not a folder of this user (or root) – not used for the socket",
+                    dir.display()
+                ),
             ),
         ));
     }
@@ -323,6 +335,22 @@ mod tests {
         assert_eq!(i32::try_from(std::os::unix::process::parent_id()).unwrap(), parent);
         let args = process_args(me).unwrap();
         assert!(!args.is_empty());
+    }
+
+    /// macOS `/tmp` is a link to `/private/tmp`: a socket folder behind a trusted link must be accepted (CI
+    /// 2026-12-01 – every askpass end-to-end test failed to bind).
+    #[test]
+    fn trusted_dir_follows_own_links() {
+        let base = std::env::temp_dir().join(format!("molecp-td-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        std::fs::write(base.join("file"), "x").unwrap();
+        assert!(trusted_dir(&base.join("real")));
+        assert!(trusted_dir(&base.join("link")));
+        assert!(!trusted_dir(&base.join("file")), "not a folder");
+        assert!(!trusted_dir(&base.join("missing")));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
