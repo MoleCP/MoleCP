@@ -708,12 +708,12 @@ fn setup_client(core: &AppCore, state: &ServersState, client: McpClient) -> CmdR
         McpClient::Cursor => {
             use tauri_plugin_opener::OpenerExt as _;
             if !registration::cursor_installed() {
-                return Err("Cursor is not installed".to_owned());
+                return Err("Grok Build (Cursor) is not installed".to_owned());
             }
             core.app
                 .opener()
                 .open_url(registration::cursor_install_url(&mcp_binary()), None::<&str>)
-                .map_err(|e| format!("Could not open Cursor: {e}"))
+                .map_err(|e| format!("Could not open Grok Build (Cursor): {e}"))
         }
         McpClient::OpenCode => {
             if !registration::opencode_installed() {

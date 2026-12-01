@@ -452,14 +452,14 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
         let status = registration::status_in(&registration::cursor_config(), &ctx.mcp_binary);
         let mut item = Requirement::new(
             "cursor",
-            "MCP in Cursor",
-            "Cursor: access to this app",
+            "MCP in Grok Build (Cursor)",
+            "Grok Build (Cursor): access to this app",
             status == Status::Registered,
             !settings.mcp_enabled,
             None,
         );
         item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
-        item.action_title = Some("Add to Cursor".into());
+        item.action_title = Some("Add to Grok Build".into());
         list.push(item);
     }
     if registration::opencode_installed() {

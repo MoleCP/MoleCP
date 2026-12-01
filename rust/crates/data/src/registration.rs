@@ -125,7 +125,7 @@ pub fn claude_code_config() -> PathBuf {
     molecp_platform::paths::home().join(".claude.json")
 }
 
-/// Global Cursor MCP servers.
+/// Global MCP servers of Grok Build (Cursor). The rename (2026-11-30) kept Cursor's folder `~/.cursor`.
 pub fn cursor_config() -> PathBuf {
     molecp_platform::paths::home().join(".cursor/mcp.json")
 }
@@ -153,11 +153,12 @@ fn app_installed(name: &str, linux_binaries: &[&str]) -> bool {
     candidates.iter().any(|p| p.exists())
 }
 
+/// Cursor was renamed Grok Build on 2026-11-30; installs may still carry the former bundle name, so both count.
 pub fn cursor_installed() -> bool {
     app_installed(
         "Cursor",
         &["/usr/bin/cursor", "/opt/Cursor/cursor", "/usr/share/cursor/cursor"],
-    )
+    ) || app_installed("Grok Build", &[])
 }
 
 pub fn claude_desktop_installed() -> bool {
@@ -285,7 +286,7 @@ pub fn jsonc_to_json(text: &str) -> String {
     out
 }
 
-/// Cursor's install link: `config` = base64 of `{"command": binary, "args": ["--mcp"]}`. `+` is percent-encoded
+/// Grok Build's (former Cursor's) install link – the rename kept the `cursor://` scheme: `config` = base64 of `{"command": binary, "args": ["--mcp"]}`. `+` is percent-encoded
 /// (`URLComponents` leaves it, but it would be read as a space); `/` and `=` are allowed in a query.
 pub fn cursor_install_url(binary: &str) -> String {
     let config = json!({"command": binary, "args": ["--mcp"]}).to_string();

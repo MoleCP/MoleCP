@@ -930,6 +930,9 @@ fn interpreter_label(name: &str, argv: &[String]) -> Option<String> {
     None
 }
 
+/// Grok Build (renamed from Cursor 2026-11-30) – "(Cursor)" keeps it recognizable for users of the former name.
+pub const GROK_BUILD: &str = "Grok Build (Cursor)";
+
 /// The Claude Code CLI is called "claude"; app helpers (e.g. "Cursor Helper (Plugin)") get the name of their app.
 pub fn display_name(path: &str, executable: &str) -> String {
     if executable == "claude" {
@@ -939,15 +942,22 @@ pub fn display_name(path: &str, executable: &str) -> String {
     if executable == "claude-desktop" {
         return "Claude Desktop".to_owned();
     }
+    if executable == "cursor" {
+        return GROK_BUILD.to_owned();
+    }
     if let Some(index) = path.find(".app/") {
         let app = &path[..index];
-        return app.rsplit('/').next().unwrap_or(app).to_owned();
+        let name = app.rsplit('/').next().unwrap_or(app);
+        if name == "Cursor" || name == "Grok Build" {
+            return GROK_BUILD.to_owned();
+        }
+        return name.to_owned();
     }
     executable.to_owned()
 }
 
 /// Name of the program that started the MCP process – shown in the approval dialog: "Claude Code", "Claude",
-/// "Cursor", …
+/// "Grok Build (Cursor)", …
 pub fn requester_name(stream: &LocalStream) -> Option<String> {
     let mut current = peer::peer_pid(stream).filter(|p| *p > 0)?;
     for _ in 0..5 {
@@ -1062,7 +1072,18 @@ mod tests {
                 "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin)",
                 "Cursor Helper (Plugin)"
             ),
-            "Cursor"
+            "Grok Build (Cursor)"
+        );
+        assert_eq!(
+            display_name(
+                "/Applications/Grok Build.app/Contents/Frameworks/Grok Build Helper (Plugin)",
+                "Grok Build Helper (Plugin)"
+            ),
+            "Grok Build (Cursor)"
+        );
+        assert_eq!(
+            display_name("/usr/share/cursor/cursor", "cursor"),
+            "Grok Build (Cursor)"
         );
         assert_eq!(display_name("/usr/bin/python3", "python3"), "python3");
         assert_eq!(

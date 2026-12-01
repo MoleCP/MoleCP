@@ -27,9 +27,9 @@ const regText = (r: McpRegistration | null, name: string) =>
     <SettingsRow label="Access">
       <label class="check">
         <input type="checkbox" :checked="s.mcpEnabled" @change="st.patch({ mcpEnabled: !s.mcpEnabled })" />
-        Allow AI assistants (Claude, Cursor, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
+        Allow AI assistants (Claude, Grok Build, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
       </label>
-      <span class="muted">Claude Code, Claude Desktop, Cursor or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
+      <span class="muted">Claude Code, Claude Desktop, Grok Build (Cursor) or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
     </SettingsRow>
     <SettingsRow label="Data catalog">
@@ -131,11 +131,11 @@ const regText = (r: McpRegistration | null, name: string) =>
       </div>
       <span v-if="status.mcp.claudeDesktopMessage" class="muted">{{ status.mcp.claudeDesktopMessage }}</span>
     </SettingsRow>
-    <SettingsRow v-if="status.mcp.cursor" label="Cursor">
+    <SettingsRow v-if="status.mcp.cursor" label="Grok Build (Cursor)">
       <div class="row" :class="{ dim: off }">
         <span :class="status.mcp.cursor === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.cursor, status.mcp.name) }}</span>
-        <button v-if="status.mcp.cursor !== 'registered'" class="btn" :disabled="off" v-tip="'Opens Cursor, which asks you to confirm the MCP server'" @click="api.mcpSetup('cursor')">
-          Add to Cursor
+        <button v-if="status.mcp.cursor !== 'registered'" class="btn" :disabled="off" v-tip="'Opens Grok Build (formerly Cursor), which asks you to confirm the MCP server'" @click="api.mcpSetup('cursor')">
+          Add to Grok Build
         </button>
       </div>
     </SettingsRow>

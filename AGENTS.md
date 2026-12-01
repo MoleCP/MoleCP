@@ -1,6 +1,6 @@
 # MoleCP – instructions for AI coding agents
 
-This file is for AI tools that read `AGENTS.md` (Codex, Cursor, Copilot, …). Claude Code reads `CLAUDE.md`,
+This file is for AI tools that read `AGENTS.md` (Codex, Grok Build (Cursor), Copilot, …). Claude Code reads `CLAUDE.md`,
 which imports the same files.
 
 Before working on this repository, read these files – they are the project rules:

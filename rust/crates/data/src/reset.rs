@@ -321,7 +321,7 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
             &p.claude_desktop,
             ConfigFormat::McpServers,
         ),
-        ("MCP entry in Cursor", &p.cursor, ConfigFormat::McpServers),
+        ("MCP entry in Grok Build (Cursor)", &p.cursor, ConfigFormat::McpServers),
         ("MCP entry in OpenCode", &p.opencode, ConfigFormat::OpenCode),
     ] {
         let entries = crate::registration::Entries::read_as(path, format);
@@ -640,7 +640,7 @@ mod tests {
         let all = plan(Level::All, &ctx);
         assert_eq!(all.manual.len(), 1, "Claude Code: the user removes it");
         assert!(
-            all.steps.iter().all(|s| s.title != "MCP entry in Cursor"),
+            all.steps.iter().all(|s| s.title != "MCP entry in Grok Build (Cursor)"),
             "Cursor's MoleCP entry starts python"
         );
         let deleted = std::cell::Cell::new(false);

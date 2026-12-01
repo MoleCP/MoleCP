@@ -51,7 +51,7 @@ const sections: { id: DataSection; title: string; icon: "cylinder" | "book" | "t
       <span v-if="section !== 'databases'" class="d-muted d-caption d-ellipsis">
         {{
           section === "glossary"
-            ? "Business terms for AI assistants (Claude, Cursor via MCP): what each term means and where its data lives."
+            ? "Business terms for AI assistants (Claude, Grok Build via MCP): what each term means and where its data lives."
             : "Collected automatically with your database login: names, types, comments and row estimates – never table contents."
         }}
       </span>

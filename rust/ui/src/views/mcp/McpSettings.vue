@@ -37,7 +37,7 @@ const off = computed(() => !st.settings?.mcpEnabled);
       <Segmented v-model="section" :options="options" />
       <span class="muted">{{
         section === "general"
-          ? "What AI assistants (Claude, Cursor) may do through MoleCP."
+          ? "What AI assistants (Claude, Grok Build) may do through MoleCP."
           : section === "remote"
             ? "Remote MCP servers of your connections: MoleCP passes their tools on to your AI assistant – only reviewed tools, and read-only by default."
             : "Folders AI assistants may read once you allow access. Stored here: paths, sizes, times, checksums and AI summaries – never file contents."

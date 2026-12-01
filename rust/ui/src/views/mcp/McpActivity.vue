@@ -172,7 +172,7 @@ async function doDelete() {
       <Icon name="eye" :size="22" class="d-muted" />
       <strong>AI assistant access is off</strong>
       <span class="d-muted">
-        Allow AI assistants (Claude, Cursor) in Settings → MCP – then this tab shows live which tools they call through
+        Allow AI assistants (Claude, Grok Build) in Settings → MCP – then this tab shows live which tools they call through
         MoleCP: the SQL they send, what they search, which files they read and which remote MCP tools they use – never the
         answers.
       </span>

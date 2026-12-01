@@ -59,7 +59,7 @@
 
 <h2>1. What MoleCP does</h2>
 <p>MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file
-browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Cursor, GitHub Copilot, Codex, LM Studio, …). It uses
+browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Grok Build (formerly Cursor), GitHub Copilot, Codex, LM Studio, …). It uses
 the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own
 dialogs and can keep them in the Keychain.</p>
 <p>Everything is organized as <b>connections</b>: a connection says <i>how</i> you reach something (a host, maybe
@@ -100,7 +100,7 @@ AppIndicator extension for the tray icon; without a tray everything works from t
   <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
-    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Cursor and OpenCode. Every
+    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Grok Build (Cursor) and OpenCode. Every
     connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
@@ -277,7 +277,7 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Cursor or OpenCode (listed there as
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Grok Build (formerly Cursor) or OpenCode (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from

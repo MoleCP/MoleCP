@@ -15,6 +15,9 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **Grok Build (formerly Cursor)**: Cursor is now called Grok Build. Settings → MCP, Requirements, Reset and the
+  Activity tab show it as **Grok Build (Cursor)**; **Add to Grok Build** works as before – also when the app is still
+  installed under its old name.
 - **OpenCode**: when OpenCode is installed, **Settings → MCP** and **Settings → Requirements** offer **Add to
   OpenCode** – MoleCP adds itself to OpenCode's global config (other settings stay, the previous file is kept as a
   backup). A config file with comments is not rewritten; MoleCP shows the entry to paste instead. A note reminds you
