@@ -178,7 +178,13 @@ pub struct Context {
     pub mcp_binary: String,
     pub secret_store: bool,
     pub claude_desktop_message: Option<String>,
+    pub opencode_message: Option<String>,
 }
+
+/// Shown when setting up OpenCode (any model provider can be chosen there): what MoleCP answers goes to that
+/// provider. General wording – MoleCP is not only used at work (user, 2026-12-01, translated).
+pub const OPENCODE_HINT: &str = "OpenCode works with the model provider you choose there: whatever MoleCP answers \
+     (query results, file contents) is sent to that provider – choose one you are fine sharing this data with.";
 
 /// Outdated: the entry points to another app location (the app was moved or replaced).
 fn status_text(status: Status) -> Option<String> {
@@ -456,6 +462,24 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
         item.action_title = Some("Add to Cursor".into());
         list.push(item);
     }
+    if registration::opencode_installed() {
+        let status = registration::opencode_status(&ctx.mcp_binary);
+        let mut item = Requirement::new(
+            "opencode",
+            "MCP in OpenCode",
+            "OpenCode: access to this app",
+            status == Status::Registered,
+            !settings.mcp_enabled,
+            None,
+        );
+        item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
+        item.action_title = Some("Add to OpenCode".into());
+        item.note = ctx
+            .opencode_message
+            .clone()
+            .or_else(|| (status != Status::Registered).then(|| OPENCODE_HINT.to_owned()));
+        list.push(item);
+    }
     list
 }
 
@@ -486,6 +510,7 @@ mod tests {
             mcp_binary: "/x/molecp-cli".into(),
             secret_store: true,
             claude_desktop_message: None,
+            opencode_message: None,
         };
         for item in all(&Catalog::default(), &Settings::default(), &ctx) {
             assert!(item.command.is_some() || item.action_title.is_some(), "{}", item.id);

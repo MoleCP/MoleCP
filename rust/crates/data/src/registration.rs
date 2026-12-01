@@ -5,6 +5,9 @@
 //! - Claude Desktop: no CLI and no install link – the app edits its config file itself, only on the user's click and
 //!   only while Claude Desktop is not running (it rewrites the file from memory while it runs, Addendum 3). Every
 //!   other key is kept, an unparsable file is never overwritten, the previous content is kept as a backup.
+//! - OpenCode: its `opencode mcp add` is interactive – the app edits the global config file the same way (own
+//!   format: `mcp` → `{"type": "local", "command": [binary, "--mcp"]}`). OpenCode accepts comments and trailing
+//!   commas (JSONC): such a file is read for the status but never rewritten (the comments would be lost).
 //!
 //! "Registered" means the entry's `command` is the current binary; another path is "outdated" (app moved) – setting
 //! up replaces it.
@@ -31,6 +34,42 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
+/// How a client's config file lists MCP servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigFormat {
+    /// `{"mcpServers": {"MoleCP": {"command": "<binary>", "args": ["--mcp"]}}}` – Claude Code, Claude Desktop, Cursor.
+    McpServers,
+    /// `{"mcp": {"MoleCP": {"type": "local", "command": ["<binary>", "--mcp"], "enabled": true}}}` – OpenCode.
+    OpenCode,
+}
+
+impl ConfigFormat {
+    fn key(self) -> &'static str {
+        match self {
+            Self::McpServers => "mcpServers",
+            Self::OpenCode => "mcp",
+        }
+    }
+
+    fn entry(self, binary: &str) -> Value {
+        match self {
+            Self::McpServers => json!({"command": binary, "args": ["--mcp"]}),
+            Self::OpenCode => json!({"type": "local", "command": [binary, "--mcp"], "enabled": true}),
+        }
+    }
+
+    /// The program an entry starts (empty when the entry has none).
+    fn program(self, entry: &Value) -> String {
+        let command = entry.get("command");
+        match self {
+            Self::McpServers => command.and_then(Value::as_str),
+            Self::OpenCode => command.and_then(|c| c.get(0)).and_then(Value::as_str),
+        }
+        .unwrap_or_default()
+        .to_owned()
+    }
+}
+
 /// What a client's config file holds for this app.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Entries {
@@ -41,13 +80,25 @@ pub struct Entries {
 impl Entries {
     /// Reads a config file with `mcpServers` at the top level (a missing or unreadable file has no entries).
     pub fn read(path: &Path) -> Self {
-        let servers = std::fs::read(path)
-            .ok()
-            .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-            .and_then(|json| json.get("mcpServers").cloned());
-        let entry = servers.as_ref().and_then(|s| s.get(NAME)).filter(|e| e.is_object());
+        Self::read_as(path, ConfigFormat::McpServers)
+    }
+
+    /// Reads a config file of the given format. OpenCode's JSONC (comments, trailing commas) is read leniently – only
+    /// for the status, never to write it back.
+    pub fn read_as(path: &Path, format: ConfigFormat) -> Self {
+        let json = std::fs::read(path).ok().and_then(|data| match format {
+            ConfigFormat::McpServers => serde_json::from_slice::<Value>(&data).ok(),
+            ConfigFormat::OpenCode => {
+                serde_json::from_str::<Value>(&jsonc_to_json(&String::from_utf8_lossy(&data))).ok()
+            }
+        });
+        let entry = json
+            .as_ref()
+            .and_then(|j| j.get(format.key()))
+            .and_then(|s| s.get(NAME))
+            .filter(|e| e.is_object());
         Self {
-            current: entry.map(|e| e.get("command").and_then(Value::as_str).unwrap_or_default().to_owned()),
+            current: entry.map(|e| format.program(e)),
         }
     }
 
@@ -130,6 +181,110 @@ pub fn status_in(path: &Path, binary: &str) -> Status {
     Entries::read(path).status(binary)
 }
 
+/// Status of our entry in OpenCode's global config.
+pub fn opencode_status(binary: &str) -> Status {
+    Entries::read_as(&opencode_config(), ConfigFormat::OpenCode).status(binary)
+}
+
+/// OpenCode's global config folder: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` – on macOS too (OpenCode
+/// uses XDG paths everywhere). `OPENCODE_CONFIG` of the user's shell is not visible to the app and not followed.
+pub fn opencode_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| molecp_platform::paths::home().join(".config"), PathBuf::from)
+        .join("opencode")
+}
+
+/// OpenCode's global config file: the first that exists of the names OpenCode reads (`opencode.jsonc`,
+/// `opencode.json`, the former `config.json`), else a new `opencode.json`.
+pub fn opencode_config() -> PathBuf {
+    let dir = opencode_dir();
+    ["opencode.jsonc", "opencode.json", "config.json"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| dir.join("opencode.json"))
+}
+
+/// OpenCode is installed (install script `~/.opencode/bin`, Homebrew, npm/bun, distro packages) or was used (its
+/// config folder exists).
+pub fn opencode_installed() -> bool {
+    let home = molecp_platform::paths::home();
+    let binaries = [
+        home.join(".opencode/bin/opencode"),
+        home.join(".local/bin/opencode"),
+        home.join(".bun/bin/opencode"),
+        PathBuf::from("/opt/homebrew/bin/opencode"),
+        PathBuf::from("/usr/local/bin/opencode"),
+        PathBuf::from("/usr/bin/opencode"),
+    ];
+    binaries.iter().any(|p| p.exists()) || opencode_dir().is_dir() || app_installed("OpenCode", &[])
+}
+
+/// Our entry as OpenCode's docs show it – for users who add it by hand (a JSONC file the app does not rewrite).
+pub fn opencode_entry_text(binary: &str) -> String {
+    let entry = json!({"mcp": {NAME: ConfigFormat::OpenCode.entry(binary)}});
+    serde_json::to_string_pretty(&entry).unwrap_or_default()
+}
+
+/// JSONC → JSON: drops `//` and `/* */` comments outside strings and commas right before `}` / `]`. Only used to read
+/// a status; the result is never written anywhere.
+pub fn jsonc_to_json(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                if let Some(next) = chars.get(i + 1) {
+                    out.push(*next);
+                    i += 1;
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match (c, chars.get(i + 1)) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+                i += 1;
+            }
+            ('/', Some('/')) => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            ('/', Some('*')) => {
+                i += 2;
+                while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                    i += 1;
+                }
+                i += 2;
+            }
+            (',', _) => {
+                let rest = chars[i + 1..].iter().collect::<String>();
+                let next = jsonc_to_json(&rest);
+                if !next.trim_start().starts_with(['}', ']']) {
+                    out.push(',');
+                }
+                out.push_str(&next);
+                return out;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Cursor's install link: `config` = base64 of `{"command": binary, "args": ["--mcp"]}`. `+` is percent-encoded
 /// (`URLComponents` leaves it, but it would be read as a space); `/` and `=` are allowed in a query.
 pub fn cursor_install_url(binary: &str) -> String {
@@ -142,14 +297,18 @@ pub fn cursor_install_url(binary: &str) -> String {
 /// `molecp-cli` – the current binary or one of a former location (app moved). A `MoleCP` entry that starts something
 /// else is the user's. Returns whether something was removed.
 pub fn remove_entry(json: &mut Map<String, Value>, binary: &str) -> bool {
-    let Some(Value::Object(servers)) = json.get_mut("mcpServers") else {
+    remove_entry_as(json, binary, ConfigFormat::McpServers)
+}
+
+/// [`remove_entry`] for a config file of the given format.
+pub fn remove_entry_as(json: &mut Map<String, Value>, binary: &str, format: ConfigFormat) -> bool {
+    let Some(Value::Object(servers)) = json.get_mut(format.key()) else {
         return false;
     };
     let ours = servers
         .get(NAME)
-        .and_then(|e| e.get("command"))
-        .and_then(Value::as_str)
-        .is_some_and(|command| is_our_command(command, binary));
+        .map(|e| format.program(e))
+        .is_some_and(|command| is_our_command(&command, binary));
     ours && servers.remove(NAME).is_some()
 }
 
@@ -166,7 +325,7 @@ pub fn is_our_command(command: &str, binary: &str) -> bool {
 /// Reset (ADR 0039): removes our entry from a client's config file (Claude Desktop, Cursor), keeping every other key;
 /// the previous content is kept as a backup. `Ok(false)` = no entry of ours (or no file). An unparsable file is never
 /// written.
-pub fn remove_from_config(path: &Path, binary: &str) -> Result<bool, String> {
+pub fn remove_from_config(path: &Path, binary: &str, format: ConfigFormat) -> Result<bool, String> {
     let file_name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -178,7 +337,7 @@ pub fn remove_from_config(path: &Path, binary: &str) -> Result<bool, String> {
     let Ok(Value::Object(mut json)) = serde_json::from_slice::<Value>(&data) else {
         return Err(format!("{file_name} is not valid JSON – left unchanged"));
     };
-    if !remove_entry(&mut json, binary) {
+    if !remove_entry_as(&mut json, binary, format) {
         return Ok(false);
     }
     let backup = PathBuf::from(format!("{}.{BACKUP_EXTENSION}", path.display()));
@@ -191,6 +350,18 @@ pub fn remove_from_config(path: &Path, binary: &str) -> Result<bool, String> {
 /// Adds (or replaces) our entry in Claude Desktop's config, keeping everything else. The caller makes sure Claude Desktop is not running (and remembers the click until it quits
 /// otherwise).
 pub fn add_to_claude_desktop(path: &Path, binary: &str) -> Result<(), String> {
+    add_to_config(path, binary, ConfigFormat::McpServers)
+}
+
+/// Adds (or replaces) our entry in OpenCode's global config, keeping everything else. A file with comments or
+/// trailing commas is refused (rewriting it would drop the comments) – the user adds [`opencode_entry_text`] by hand.
+pub fn add_to_opencode(binary: &str) -> Result<(), String> {
+    add_to_config(&opencode_config(), binary, ConfigFormat::OpenCode)
+}
+
+/// Adds (or replaces) our entry, keeping every other key; the previous content is kept as a backup. An unparsable
+/// file is never written.
+pub fn add_to_config(path: &Path, binary: &str, format: ConfigFormat) -> Result<(), String> {
     let file_name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -198,6 +369,11 @@ pub fn add_to_claude_desktop(path: &Path, binary: &str) -> Result<(), String> {
     match std::fs::read(path) {
         Ok(data) if !data.is_empty() => {
             let Ok(Value::Object(parsed)) = serde_json::from_slice::<Value>(&data) else {
+                if format == ConfigFormat::OpenCode {
+                    return Err(format!(
+                        "{file_name} has comments or is not plain JSON – add the entry by hand (shown below)"
+                    ));
+                }
                 return Err(format!("{file_name} is not valid JSON – fix or remove it first"));
             };
             json = parsed;
@@ -208,12 +384,15 @@ pub fn add_to_claude_desktop(path: &Path, binary: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{file_name}: {e}")),
     }
-    let mut servers = match json.remove("mcpServers") {
+    if format == ConfigFormat::OpenCode && json.is_empty() {
+        json.insert("$schema".to_owned(), json!("https://opencode.ai/config.json"));
+    }
+    let mut servers = match json.remove(format.key()) {
         Some(Value::Object(servers)) => servers,
         _ => Map::new(),
     };
-    servers.insert(NAME.to_owned(), json!({"command": binary, "args": ["--mcp"]}));
-    json.insert("mcpServers".to_owned(), Value::Object(servers));
+    servers.insert(NAME.to_owned(), format.entry(binary));
+    json.insert(format.key().to_owned(), Value::Object(servers));
     let text = serde_json::to_string_pretty(&Value::Object(json)).map_err(|e| e.to_string())?;
     molecp_platform::fs::write_private(path, text.as_bytes()).map_err(|e| format!("{file_name}: {e}"))
 }
@@ -286,6 +465,75 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opencode_file_edits() {
+        let dir = std::env::temp_dir().join(format!("molecp-reg-oc-{}", std::process::id()));
+        let path = dir.join("opencode/opencode.json");
+        assert_eq!(
+            Entries::read_as(&path, ConfigFormat::OpenCode).status("/bin/x"),
+            Status::Missing
+        );
+        add_to_config(&path, "/bin/x", ConfigFormat::OpenCode).unwrap();
+        let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["$schema"], "https://opencode.ai/config.json");
+        assert_eq!(
+            json["mcp"]["MoleCP"],
+            json!({"type": "local", "command": ["/bin/x", "--mcp"], "enabled": true})
+        );
+        assert_eq!(
+            Entries::read_as(&path, ConfigFormat::OpenCode).status("/bin/x"),
+            Status::Registered
+        );
+        assert_eq!(
+            Entries::read_as(&path, ConfigFormat::OpenCode).status("/bin/y"),
+            Status::Outdated
+        );
+        // keeps other keys and servers
+        std::fs::write(
+            &path,
+            r#"{"model":"a/b","mcp":{"other":{"type":"remote","url":"https://x"}}}"#,
+        )
+        .unwrap();
+        add_to_config(&path, "/bin/y", ConfigFormat::OpenCode).unwrap();
+        let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["model"], "a/b");
+        assert_eq!(json["mcp"]["other"]["type"], "remote");
+        assert!(json.get("$schema").is_none(), "an existing file gets no $schema");
+        // removal (Reset) only touches our entry
+        assert!(remove_from_config(&path, "/bin/y", ConfigFormat::OpenCode).unwrap());
+        let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(json["mcp"].get("MoleCP").is_none() && json["mcp"].get("other").is_some());
+        // JSONC: status readable, never rewritten
+        let jsonc = "{\n  // mine\n  \"mcp\": {\"MoleCP\": {\"type\": \"local\", \"command\": [\"/bin/z\", \"--mcp\"],},},\n}\n";
+        std::fs::write(&path, jsonc).unwrap();
+        assert_eq!(
+            Entries::read_as(&path, ConfigFormat::OpenCode).status("/bin/z"),
+            Status::Registered
+        );
+        assert!(
+            add_to_config(&path, "/bin/w", ConfigFormat::OpenCode)
+                .unwrap_err()
+                .contains("by hand")
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), jsonc);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn jsonc() {
+        assert_eq!(
+            jsonc_to_json(r#"{"a": "//not", /* c */ "b": [1, 2,], } // end"#),
+            r#"{"a": "//not",  "b": [1, 2] } "#
+        );
+        assert_eq!(
+            jsonc_to_json(r#"{"q": "x\"//y", "c": 1}"#),
+            r#"{"q": "x\"//y", "c": 1}"#
+        );
+        let text = opencode_entry_text("/a/molecp-cli");
+        let json: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["mcp"]["MoleCP"]["command"][1], "--mcp");
     }
 
     #[test]

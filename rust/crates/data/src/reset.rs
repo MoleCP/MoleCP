@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::registration::ConfigFormat;
 use molecp_core::reset::{self as pure, Level};
 
 /// Every path the reset looks at – from the platform for the real run, below a temp home in tests.
@@ -32,6 +33,7 @@ pub struct Paths {
     pub desktop_icon: PathBuf,
     pub claude_desktop: PathBuf,
     pub cursor: PathBuf,
+    pub opencode: PathBuf,
     pub claude_code: PathBuf,
 }
 
@@ -60,6 +62,7 @@ impl Paths {
             desktop_icon: molecp_platform::desktop::icon_path(256),
             claude_desktop: crate::registration::claude_desktop_config(),
             cursor: crate::registration::cursor_config(),
+            opencode: crate::registration::opencode_config(),
             claude_code: crate::registration::claude_code_config(),
         }
         .only_linux_desktop(linux)
@@ -106,7 +109,7 @@ enum Action {
         config: PathBuf,
         conf_d: PathBuf,
     },
-    McpEntry(PathBuf),
+    McpEntry(PathBuf, ConfigFormat),
 }
 
 /// One line of the confirmation dialog.
@@ -312,11 +315,16 @@ fn is_log(name: &str) -> bool {
 
 fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
     let p = &ctx.paths;
-    for (title, path) in [
-        ("MCP entry in Claude Desktop", &p.claude_desktop),
-        ("MCP entry in Cursor", &p.cursor),
+    for (title, path, format) in [
+        (
+            "MCP entry in Claude Desktop",
+            &p.claude_desktop,
+            ConfigFormat::McpServers,
+        ),
+        ("MCP entry in Cursor", &p.cursor, ConfigFormat::McpServers),
+        ("MCP entry in OpenCode", &p.opencode, ConfigFormat::OpenCode),
     ] {
-        let entries = crate::registration::Entries::read(path);
+        let entries = crate::registration::Entries::read_as(path, format);
         let ours = entries
             .current
             .as_deref()
@@ -331,7 +339,7 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
                     tilde(path)
                 },
                 bytes: 0,
-                action: Action::McpEntry(path.clone()),
+                action: Action::McpEntry(path.clone(), format),
             });
         }
     }
@@ -457,11 +465,11 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
             Ok(())
         }
         Action::SshExport { output, config, conf_d } => ssh_export(output, config, conf_d, &ctx.paths.ssh_dir),
-        Action::McpEntry(path) => {
+        Action::McpEntry(path, format) => {
             if ctx.claude_desktop_running && path == &ctx.paths.claude_desktop {
                 return Err("Claude Desktop is running – quit it and remove the MoleCP entry in its settings".into());
             }
-            crate::registration::remove_from_config(path, &ctx.cli_binary).map(|_| ())
+            crate::registration::remove_from_config(path, &ctx.cli_binary, *format).map(|_| ())
         }
     }
 }
@@ -520,6 +528,7 @@ mod tests {
                 desktop_icon: h.join("data/icons/molecp.png"),
                 claude_desktop: h.join("config/Claude/claude_desktop_config.json"),
                 cursor: h.join(".cursor/mcp.json"),
+                opencode: h.join("config/opencode/opencode.json"),
                 claude_code: h.join(".claude.json"),
             },
             cli_binary: "/opt/MoleCP/molecp-cli".into(),
@@ -567,6 +576,10 @@ mod tests {
         write(
             &h.join(".cursor/mcp.json"),
             r#"{"mcpServers":{"MoleCP":{"command":"/usr/bin/python3"}}}"#,
+        );
+        write(
+            &h.join("config/opencode/opencode.json"),
+            r#"{"model":"a/b","mcp":{"MoleCP":{"type":"local","command":["/opt/MoleCP/molecp-cli","--mcp"]}}}"#,
         );
         write(
             &h.join(".claude.json"),
@@ -667,6 +680,8 @@ mod tests {
         assert!(h.join(".ssh/known_hosts").exists() && h.join("tmp/other-app/keep").exists());
         let claude = std::fs::read_to_string(h.join("config/Claude/claude_desktop_config.json")).unwrap();
         assert!(!claude.contains("MoleCP") && claude.contains("other"));
+        let opencode = std::fs::read_to_string(h.join("config/opencode/opencode.json")).unwrap();
+        assert!(!opencode.contains("MoleCP") && opencode.contains("a/b"), "{opencode}");
         assert!(
             std::fs::read_to_string(h.join(".cursor/mcp.json"))
                 .unwrap()

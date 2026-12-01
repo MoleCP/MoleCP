@@ -53,3 +53,15 @@ saved database password like a query). Before, only the automatic update on conn
 empty while the password was locked) and the update after "table doesn't exist" existed. It needs a connected tunnel
 and reads metadata only.
 
+**Addendum (2026-12-01), OpenCode:** OpenCode is offered like Claude Desktop (Settings → MCP, Requirements, Reset)
+when it is found (`~/.opencode/bin`, Homebrew, npm/bun paths, the `OpenCode.app`, or its config folder). Its
+`opencode mcp add` is interactive, so the app writes the global config itself on the user's click:
+`$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` (also on macOS), the first existing of `opencode.jsonc`,
+`opencode.json`, `config.json` (OpenCode's own order), else a new `opencode.json` with `$schema`; entry
+`mcp.MoleCP = {"type": "local", "command": [binary, "--mcp"], "enabled": true}` (`registration::ConfigFormat`, format
+read from OpenCode 1.19's config schema). OpenCode allows comments and trailing commas: such a file is read leniently
+for the status (`jsonc_to_json`) but never rewritten – the comments would be lost; the UI shows the entry to paste.
+OpenCode can use any model provider, so setting it up shows a general note that MoleCP's answers go to the provider
+chosen there (the user, 2026-12-01, translated: "MoleCP is a general tool, not only for business – a general note
+while setting up is fine"). Rejected: running `opencode mcp add` (interactive), following `OPENCODE_CONFIG` (only
+the user's shell has it).

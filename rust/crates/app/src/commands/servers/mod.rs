@@ -167,6 +167,8 @@ pub struct ServersState {
     /// Login tests started per draft id → fingerprints pinned in the draft at start (server, own SFTP host).
     tests: Mutex<HashMap<String, TestPins>>,
     claude_desktop: Mutex<ClaudeDesktopSetup>,
+    /// Outcome of the last "Add to OpenCode" (shown until the next status read finds the entry).
+    opencode_message: Mutex<Option<String>>,
     pins: Mutex<pin_retries::PinState>,
 }
 

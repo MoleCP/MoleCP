@@ -752,7 +752,12 @@ function settingsStatus(): SettingsStatus {
     mcp: {
       claudeCode: "registered",
       command: "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp",
-      claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null, name: "MoleCP",
+      claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null,
+      opencode: "missing", opencodeMessage: null,
+      opencodeEntry: '{\n  "mcp": {\n    "MoleCP": {\n      "command": [\n        "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",\n        "--mcp"\n      ],\n      "enabled": true,\n      "type": "local"\n    }\n  }\n}',
+      opencodeConfig: "~/.config/opencode/opencode.json",
+      opencodeHint: "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with.",
+      name: "MoleCP",
     },
     requirementsMissing: !settings.psqlPath,
   };
@@ -767,6 +772,7 @@ function requirements(): Requirement[] {
     { id: "claude", name: "Claude Code", feature: "MCP: setting up Claude Code", installed: true, optional: !settings.mcpEnabled, command: "brew install --cask claude-code", detail: null, actionTitle: null, note: null },
     { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, optional: !settings.mcpEnabled, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
     { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, optional: !settings.mcpEnabled, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
+    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, optional: !settings.mcpEnabled, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.opencodeHint },
   ];
 }
 
