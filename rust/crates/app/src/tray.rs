@@ -325,6 +325,8 @@ mod model {
         pub has_sftp: bool,
         pub mounted: bool,
         pub terminal_ready: bool,
+        /// Named files modules with a browser (ADR 0048): (name, `<id>+<name>`).
+        pub file_modules: Vec<(String, String)>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,6 +437,12 @@ mod model {
                 has_sftp: s.sftp.is_some(),
                 mounted: s.mounted(),
                 terminal_ready: s.session.terminal_ready,
+                file_modules: s
+                    .file_modules
+                    .iter()
+                    .filter(|m| m.named && !m.scp)
+                    .map(|m| (m.key.clone(), m.server_ref.clone()))
+                    .collect(),
             })
             .collect();
         let mut groups: Vec<(String, Vec<Entry>)> = Vec::new();
@@ -651,6 +659,15 @@ mod linux {
             let (app, id) = (t.app.clone(), id.clone());
             act(&t.app, move |c| connect::windows::open_browser(&app, c, &id, sftp));
         }));
+        for (name, server_ref) in &a.file_modules {
+            let server_ref = server_ref.clone();
+            items.push(item(format!("Browse Files: {name}"), move |t| {
+                let (app, server_ref) = (t.app.clone(), server_ref.clone());
+                act(&t.app, move |c| {
+                    connect::windows::open_browser(&app, c, &server_ref, false)
+                });
+            }));
+        }
         SubMenu {
             label: a.label.clone(),
             submenu: items,

@@ -292,8 +292,14 @@ impl ModuleDraft {
         };
         match &m.kind {
             ModuleKind::Terminal => d.kind = ModuleType::Terminal,
-            ModuleKind::Files { path, protocol, ai } => {
+            ModuleKind::Files {
+                name,
+                path,
+                protocol,
+                ai,
+            } => {
                 d.kind = ModuleType::Files;
+                d.name = name.clone().unwrap_or_default();
                 d.path = path.clone().unwrap_or_default();
                 d.protocol = match protocol {
                     FileProtocol::Sftp => ProtocolDraft::Sftp,
@@ -439,6 +445,7 @@ impl ModuleDraft {
         let kind = match self.kind {
             ModuleType::Terminal => ModuleKind::Terminal,
             ModuleType::Files => ModuleKind::Files {
+                name: (!name.is_empty()).then(|| name.clone()),
                 path: text(&self.path),
                 protocol: match self.protocol {
                     ProtocolDraft::Sftp => FileProtocol::Sftp,

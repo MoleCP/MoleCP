@@ -310,7 +310,13 @@ impl Engine {
             .unwrap_or_else(|| st.view().mount_master(&server));
         let args = sshfs_args(
             &self.cfg.paths.config_file(),
-            &format!("{}:{}", server.sftp_alias(), sftp.path),
+            &format!(
+                "{}:{}",
+                server.sftp_alias(),
+                st.view()
+                    .mount_remote_path(&server)
+                    .unwrap_or_else(|| sftp.path.clone())
+            ),
             &path,
             &self.tools().ssh,
             &self.mux_options(&master),

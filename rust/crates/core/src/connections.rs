@@ -13,8 +13,8 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::models::{
-    AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, Files, ForwardEntry, ForwardKind, LoginAuth,
-    ServerEntry, SftpEntry, is_host_name, is_valid_alias, target_host,
+    AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files, ForwardEntry, ForwardKind,
+    LoginAuth, ServerEntry, SftpEntry, is_host_name, is_valid_alias, target_host,
 };
 use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
 use crate::yaml::{self, Value, quote};
@@ -128,6 +128,8 @@ pub enum ModuleKind {
     /// SFTP subsystem (AI file access lists with a shell command and reads with `scp -O`, ADR 0037); `ai` = use by AI
     /// assistants (file tools).
     Files {
+        /// `None` = the connection's unnamed files module; further files modules need a name (ADR 0048).
+        name: Option<String>,
         path: Option<String>,
         protocol: FileProtocol,
         ai: FileAi,
@@ -295,6 +297,7 @@ impl ModuleKind {
             Self::Forward(f) => Some(&f.name),
             Self::Mcp(m) => Some(&m.name),
             Self::Folder(f) => Some(&f.name),
+            Self::Files { name, .. } => name.as_deref(),
             _ => None,
         }
     }
@@ -482,13 +485,29 @@ impl Connection {
                 ));
             }
             match &module.kind {
-                ModuleKind::Terminal | ModuleKind::Files { .. } | ModuleKind::Mount { .. } => {
+                ModuleKind::Terminal | ModuleKind::Files { name: None, .. } | ModuleKind::Mount { .. } => {
                     if !seen_single.insert(type_name) {
-                        return Some(format!("{label}: module “{type_name}” is listed twice"));
+                        return Some(if type_name == "files" {
+                            format!("{label}: more than one files module – give each further one a “name”")
+                        } else {
+                            format!("{label}: module “{type_name}” is listed twice")
+                        });
                     }
                 }
-                ModuleKind::Database(_) | ModuleKind::Forward(_) | ModuleKind::Mcp(_) | ModuleKind::Folder(_) => {
+                ModuleKind::Database(_)
+                | ModuleKind::Forward(_)
+                | ModuleKind::Mcp(_)
+                | ModuleKind::Folder(_)
+                | ModuleKind::Files { name: Some(_), .. } => {
                     let name = module.kind.name().unwrap_or_default();
+                    // `files:<connection>/mount` is the mount's file source and `files` the unnamed module's key
+                    if matches!(module.kind, ModuleKind::Files { .. })
+                        && ["files", "mount"].contains(&lower(name).as_str())
+                    {
+                        return Some(format!(
+                            "{label}: “{name}” is reserved – choose another files module name"
+                        ));
+                    }
                     if !is_valid_alias(name) {
                         return Some(format!(
                             "{label}: {type_name} name “{name}” may only contain letters, digits, “.”, “_” and “-”"
@@ -613,16 +632,26 @@ impl Connection {
         }
         let mut forwards = Vec::new();
         let mut files = Files::None;
+        let mut file_modules = Vec::new();
         let mut mount = None;
         let mut terminal = false;
         for module in &self.modules {
             match &module.kind {
                 ModuleKind::Terminal => terminal = true,
-                ModuleKind::Files { path, protocol, .. } => {
-                    files = match protocol {
-                        FileProtocol::Sftp => Files::Browser(path.clone().unwrap_or_default()),
-                        FileProtocol::Scp => Files::ScpOnly,
-                    };
+                ModuleKind::Files {
+                    name, path, protocol, ..
+                } => {
+                    if name.is_none() {
+                        files = match protocol {
+                            FileProtocol::Sftp => Files::Browser(path.clone().unwrap_or_default()),
+                            FileProtocol::Scp => Files::ScpOnly,
+                        };
+                    }
+                    file_modules.push(FileModuleEntry {
+                        name: name.clone(),
+                        path: path.clone().unwrap_or_default(),
+                        scp: *protocol == FileProtocol::Scp,
+                    });
                 }
                 ModuleKind::Mount {
                     path,
@@ -702,6 +731,7 @@ impl Connection {
             control_persist: self.control_persist.clone(),
             sftp,
             files,
+            file_modules,
             teams: self.teams.clone(),
             jump_host: self.jump_host,
             terminal,
@@ -1107,6 +1137,7 @@ fn module(item: &Value) -> Result<Module, String> {
     let kind = match lower(&type_name).as_str() {
         "terminal" => ModuleKind::Terminal,
         "files" => ModuleKind::Files {
+            name: name(),
             path: str_of(item, "path").filter(|p| !p.is_empty()),
             protocol: match str_of(item, "protocol") {
                 None => FileProtocol::Sftp,
@@ -1293,7 +1324,15 @@ fn render_connection(out: &mut String, c: &Connection) {
         }
         match &m.kind {
             ModuleKind::Terminal => {}
-            ModuleKind::Files { path, protocol, ai } => {
+            ModuleKind::Files {
+                name,
+                path,
+                protocol,
+                ai,
+            } => {
+                if let Some(name) = name {
+                    let _ = writeln!(out, "        name: {}", quote(name));
+                }
                 if let Some(path) = path {
                     let _ = writeln!(out, "        path: {}", quote(path));
                 }

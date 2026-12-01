@@ -11,7 +11,9 @@
 //   event "appearance" "system"|"light"|"dark"       → recolor the window (Settings → General → Appearance)
 //   open_main_window      { tab?: MainTab, section?: DataSection }  → void   (hides the panel, shows + focuses main window)
 //   open_settings         { tab?: SettingsTab, section? } → void (window "settings", loads #/settings/<tab>[/<section>])
-//   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp])
+//   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp];
+//                                                              server "<id>+<name>" = a named files module, ADR 0048)
+//   set_file_module_settings { server, module, identity, path, ai } → void (your settings of a files / mount module)
 //   quit_app                                         → void
 //   panel_set_height      { height }                 → void   (panel window sizes to its content, ADR 0012)
 //   copy_text             { text }                   → void   (system clipboard)
@@ -265,6 +267,27 @@ export interface SftpView {
   /** Resolved mount point, null if invalid. */
   mountPath: string | null;
 }
+/** A files or mount module with your settings for it (ADR 0048). */
+export interface FileModuleView {
+  /** "files" (the unnamed files module), a files module's name, or "mount". */
+  key: string;
+  /** Named files module – its own browser button. */
+  named: boolean;
+  mount: boolean;
+  /** What open_browser / the browser commands take as `server` ("<id>+<name>" for a named module). */
+  serverRef: string;
+  scp: boolean;
+  browser: BrowserConnState | null;
+  defaultPath: string;
+  /** Your settings: identity id ("" = the connection's login), path, AI access. */
+  identity: string;
+  path: string | null;
+  ai: "auto" | "named" | "off" | null;
+  defaultAi: "auto" | "named" | "off";
+  /** Logs in through its own alias (your login differs from the connection's). */
+  ownLogin: boolean;
+  user: string;
+}
 export interface ServerView {
   id: string;
   displayName: string;
@@ -272,6 +295,8 @@ export interface ServerView {
   host: string;
   proxy: string | null;
   forwards: ForwardView[];
+  /** Files and mount modules with your settings (ADR 0048). */
+  fileModules: FileModuleView[];
   /** Has forwards at all. */
   canForward: boolean;
   /** At least one forward with a valid local port. */
@@ -653,6 +678,8 @@ export interface Settings {
   portOverrides: Record<string, number>;
   mountOverrides: Record<string, string>;
   sftpUserOverrides: Record<string, string>;
+  /** Your settings of files / mount modules (ADR 0048), key "<server>/<module>". */
+  fileModuleSettings: Record<string, { identity?: string; path?: string; ai?: "auto" | "named" | "off" }>;
   mountBase: string;
   sshfsPath: string;
   sshfsOptions: string;
@@ -937,6 +964,9 @@ export const api = {
   resetPort: (server: string, index: number) => call<void>("reset_port", { server, index }),
   setSftpUser: (server: string, text: string) => call<void>("set_sftp_user", { server, text }),
   setIdentity: (server: string, identity: string | null) => call<void>("set_identity", { server, identity }),
+  /** Your settings of a files / mount module (ADR 0048); empty strings = the connection's. */
+  setFileModuleSettings: (server: string, module: string, identity: string, path: string, ai: string) =>
+    call<void>("set_file_module_settings", { server, module, identity, path, ai }),
   setMountText: (server: string, text: string) => call<void>("set_mount_text", { server, text }),
   resetSftp: (server: string) => call<void>("reset_sftp", { server }),
   setConnect: (servers: string[], on: boolean) => call<void>("set_connect", { servers, on }),

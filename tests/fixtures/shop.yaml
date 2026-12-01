@@ -94,6 +94,10 @@ connections:
         summaries: session
         max-age: 48
         max-file-size: 25
+      - type: files
+        name: logs
+        path: /var/log/reports
+        ai: named
       - type: mount
         path: /srv/reports
         mount: reports

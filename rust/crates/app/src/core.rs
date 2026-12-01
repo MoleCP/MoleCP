@@ -201,10 +201,11 @@ impl Approver for DialogApprover {
 struct EngineFiles(Arc<Engine>);
 
 impl RemoteFiles for EngineFiles {
-    fn open(&self, key: &str, server: &str, mount: bool, scp: bool) -> Result<String, String> {
+    fn open(&self, key: &str, server: &str, module: &str, mount: bool, scp: bool) -> Result<String, String> {
         self.0.files_open(&molecp_engine::files::FileTarget {
             key: key.to_owned(),
             server: server.to_owned(),
+            module: module.to_owned(),
             mount,
             scp,
         })

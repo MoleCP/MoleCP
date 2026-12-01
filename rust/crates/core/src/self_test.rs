@@ -14,6 +14,42 @@ pub fn run(c: &mut Checks) {
     reset(c);
     transport(c);
     cloud_access(c);
+    file_modules(c);
+}
+
+/// Several files modules per connection (ADR 0048): one may stay unnamed (the former single module), every further
+/// one needs a name; `files` and `mount` are reserved (keys of the unnamed module and of the mount's file source).
+fn file_modules(c: &mut Checks) {
+    let file = |modules: &str| {
+        format!("format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  host: h\n  modules:\n{modules}")
+    };
+    let rejected = |modules: &str| connections::load(&file(modules)).is_err();
+    let two = "    - type: files\n    - type: files\n      name: logs\n      path: /var/log/app\n      ai: named\n";
+    c.expect(
+        connections::load(&file(two)).is_ok_and(|f| {
+            let servers = f.servers();
+            servers.first().is_some_and(|s| {
+                s.file_modules.len() == 2
+                    && s.file_module("logs").is_some_and(|m| m.path == "/var/log/app")
+                    && s.file_module("files").is_some_and(|m| m.name.is_none())
+                    && s.file_module_alias("logs") == "a-files-logs"
+                    && s.files.browser_start() == Some("")
+            }) && connections::render(&f).contains("      name: logs\n")
+        }),
+        "files modules: an unnamed and a named one, rendered back with the name",
+    );
+    c.expect(
+        rejected("    - type: files\n    - type: files\n")
+            && rejected("    - type: files\n      name: x\n    - type: files\n      name: x\n")
+            && rejected(
+                "    - type: files\n      name: logs\n    - type: forward\n      name: logs\n      target: a:1\n",
+            )
+            && rejected("    - type: files\n      name: mount\n")
+            && rejected("    - type: files\n      name: Files\n")
+            && rejected("    - type: files\n      name: \"a b\"\n")
+            && rejected("    - type: files\n      name: \"-x\"\n"),
+        "files modules: one unnamed at most, unique names, reserved and unsafe names refused",
+    );
 }
 
 /// Cloud access (ADR 0047): `cloud: aws-ssm` becomes a fixed `ProxyCommand` from validated names only; `tls:` of a

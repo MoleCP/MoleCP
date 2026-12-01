@@ -39,7 +39,7 @@ struct FakeRemote {
 }
 
 impl RemoteFiles for FakeRemote {
-    fn open(&self, key: &str, _server: &str, _mount: bool, _scp: bool) -> Result<String, String> {
+    fn open(&self, key: &str, _server: &str, _module: &str, _mount: bool, _scp: bool) -> Result<String, String> {
         self.open.lock().unwrap().push(key.into());
         Ok("/home/u".into())
     }
@@ -388,4 +388,53 @@ fn denied_access_reads_nothing() {
         .is_err()
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// ADR 0048: a named files module is a source of its own (`files:<connection>/<name>`); your settings switch a
+/// module's AI access on or off and replace its path – on this device only.
+#[test]
+fn named_modules_and_your_settings() {
+    use molecp_engine::settings::FileModuleSettings;
+    let text = "format: molecp-connections\nversion: 1\nconnections:\n  - id: C1\n    name: app1\n    group: t\n    \
+                host: app1.example.test\n    modules:\n      - type: files\n        path: /srv/data\n        ai: auto\n      \
+                - type: files\n        name: logs\n        path: /var/log/app\n        ai: named\n      - type: files\n        \
+                name: other\n        path: /opt\n";
+    let app = FakeApp::with_connections(text);
+    let ids = |app: &FakeApp| {
+        molecp_data::files::sources(app)
+            .into_iter()
+            .map(|s| (s.id, s.module, s.start, s.ai.as_str()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&app),
+        vec![
+            ("files:app1".into(), "files".into(), "/srv/data".into(), "auto"),
+            ("files:app1/logs".into(), "logs".into(), "/var/log/app".into(), "named"),
+        ]
+    );
+    app.update_settings(&mut |s| {
+        s.file_module_settings.insert(
+            "app1/files".into(),
+            FileModuleSettings {
+                ai: Some("off".into()),
+                ..FileModuleSettings::default()
+            },
+        );
+        s.file_module_settings.insert(
+            "app1/other".into(),
+            FileModuleSettings {
+                ai: Some("auto".into()),
+                path: Some("/opt/app/log".into()),
+                ..FileModuleSettings::default()
+            },
+        );
+    });
+    assert_eq!(
+        ids(&app),
+        vec![
+            ("files:app1/logs".into(), "logs".into(), "/var/log/app".into(), "named"),
+            ("files:app1/other".into(), "other".into(), "/opt/app/log".into(), "auto"),
+        ]
+    );
 }

@@ -19,9 +19,9 @@ use molecp_catalog::files::{
     self as pure, ContentHash, EntryKind, FileCatalog, FileEntry, below_mount, join, relative_path,
 };
 use molecp_core::connections::{FileProtocol, ModuleKind, SummaryPolicy};
-use molecp_core::models::AiAccess;
+use molecp_core::models::{AiAccess, FileModuleEntry};
 use molecp_engine::servers::View;
-use molecp_engine::settings::SummaryConsent;
+use molecp_engine::settings::{FileModuleSettings, SummaryConsent};
 use serde_json::Value;
 
 use crate::access::{Approver, Listed, ListedKind, RemoteFiles, SummaryAnswer, TunnelInfo};
@@ -76,6 +76,8 @@ pub struct FileSource {
     pub kind: SourceKind,
     /// Connection (server id) of a remote source.
     pub server: Option<String>,
+    /// Key of the files module (`files` = the unnamed one, else its name – ADR 0048); `mount` for the mount.
+    pub module: String,
     /// The mount module's endpoint (else the connection's own login).
     pub mount: bool,
     /// Remote start folder ("" = login folder) or the local folder.
@@ -120,12 +122,28 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
         let connect = server.is_some_and(|s| settings.connect_servers.contains(&s.id));
         for m in &c.modules {
             let Some(ai) = m.kind.file_ai() else { continue };
-            let Some(access) = ai.access else { continue };
+            // your settings of the module (ADR 0048): AI access and path on this device
+            let module_key = match &m.kind {
+                ModuleKind::Files { name, .. } => name.clone().unwrap_or_else(|| FileModuleEntry::UNNAMED.to_owned()),
+                ModuleKind::Mount { .. } => FileModuleSettings::MOUNT.to_owned(),
+                _ => String::new(),
+            };
+            let mine = server
+                .filter(|_| !module_key.is_empty())
+                .map(|s| settings.file_module(&s.id, &module_key))
+                .unwrap_or_default();
+            let access = match mine.ai.as_deref().and_then(AiAccess::parse) {
+                Some(AiAccess::Off) => None,
+                Some(own) => Some(own),
+                None => ai.access,
+            };
+            let Some(access) = access else { continue };
             let base = |id: String, title: String, kind: SourceKind, start: String| FileSource {
                 id,
                 title,
                 kind,
                 server: server.map(|s| s.id.clone()),
+                module: module_key.clone(),
                 mount: false,
                 start,
                 mount_point: None,
@@ -137,15 +155,24 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
                 max_file_size_mb: ai.max_file_size_mb,
             };
             match &m.kind {
-                ModuleKind::Files { path, protocol, .. } if server.is_some() => list.push(base(
-                    format!("files:{}", c.name()),
-                    format!("{} · files", c.name()),
+                ModuleKind::Files {
+                    name, path, protocol, ..
+                } if server.is_some() => list.push(base(
+                    match name {
+                        Some(n) => format!("files:{}/{n}", c.name()),
+                        None => format!("files:{}", c.name()),
+                    },
+                    format!("{} · {module_key}", c.name()),
                     if *protocol == FileProtocol::Scp {
                         SourceKind::Scp
                     } else {
                         SourceKind::Sftp
                     },
-                    path.clone().unwrap_or_default(),
+                    mine.path
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map_or_else(|| path.clone().unwrap_or_default(), str::to_owned),
                 )),
                 ModuleKind::Mount { path, .. } if server.is_some() => list.push(FileSource {
                     mount: true,
@@ -156,7 +183,9 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
                         format!("files:{}/mount", c.name()),
                         format!("{} · mount", c.name()),
                         SourceKind::Sftp,
-                        path.clone(),
+                        server
+                            .and_then(|s| view.mount_remote_path(s))
+                            .unwrap_or_else(|| path.clone()),
                     )
                 }),
                 ModuleKind::Folder(folder) => list.push(FileSource {
@@ -474,9 +503,13 @@ impl FileAccess {
             }
             SourceKind::Sftp | SourceKind::Scp => {
                 let server = source.server.clone().unwrap_or_default();
-                let home = self
-                    .remote
-                    .open(&source.id, &server, source.mount, source.kind == SourceKind::Scp)?;
+                let home = self.remote.open(
+                    &source.id,
+                    &server,
+                    &source.module,
+                    source.mount,
+                    source.kind == SourceKind::Scp,
+                )?;
                 let start = source.start.trim();
                 if start.is_empty() || start == "~" {
                     home

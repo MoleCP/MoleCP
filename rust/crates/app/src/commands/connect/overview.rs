@@ -4,12 +4,15 @@
 
 use std::time::Duration;
 
-use molecp_core::models::{DatabaseEngine, Files, ForwardKind, LoginAuth, ServerEntry};
+use molecp_core::connections::ModuleKind;
+use molecp_core::models::{
+    AiAccess, DatabaseEngine, FileModuleEntry, Files, ForwardKind, LoginAuth, ServerEntry, TUNNEL_SEPARATOR,
+};
 use molecp_engine::Snapshot;
 use molecp_engine::mounts::MountStatus;
 use molecp_engine::servers::{Catalog, View};
 use molecp_engine::sessions::SessionStatus;
-use molecp_engine::settings::{FavoriteGroup, Settings};
+use molecp_engine::settings::{FavoriteGroup, FileModuleSettings, Settings};
 use molecp_engine::tunnels::TunnelStatus;
 use molecp_engine::uploads::UploadStatus;
 use molecp_ssh::host_keys::Conflict;
@@ -114,6 +117,35 @@ pub struct SftpView {
     pub mount_path: Option<String>,
 }
 
+/// A files or mount module with your settings for it (ADR 0048).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // flags of the JSON contract (api.ts `FileModuleView`)
+pub struct FileModuleView {
+    /// `files` (the unnamed files module), a files module's name, or `mount`.
+    pub key: String,
+    /// Named files module (its own browser button in Connect).
+    pub named: bool,
+    pub mount: bool,
+    /// What the UI passes as `server` to open its browser (`<id>+<name>` for a named module).
+    pub server_ref: String,
+    pub scp: bool,
+    /// Browser state of a named module (`connecting` / `ready`).
+    pub browser: Option<&'static str>,
+    /// The module's path from the connection (placeholder of "your path").
+    pub default_path: String,
+    /// Your settings: identity id (empty = the connection's login), path, AI access (`auto` / `named` / `off`).
+    pub identity: String,
+    pub path: Option<String>,
+    pub ai: Option<String>,
+    /// The module's own AI access from the connection (`off` when not a source).
+    pub default_ai: &'static str,
+    /// Logs in through its own alias (a personal login that differs from the connection's).
+    pub own_login: bool,
+    /// User of its login (empty = ssh's default).
+    pub user: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LogFlags {
@@ -131,6 +163,8 @@ pub struct ServerView {
     pub host: String,
     pub proxy: Option<String>,
     pub forwards: Vec<ForwardView>,
+    /// Files and mount modules with your settings (ADR 0048).
+    pub file_modules: Vec<FileModuleView>,
     pub can_forward: bool,
     pub has_tunnel: bool,
     pub in_connect: bool,
@@ -410,6 +444,81 @@ fn forward_views(
         .collect()
 }
 
+/// Files and mount modules of a server with your settings (ADR 0048).
+fn file_module_views(
+    catalog: &Catalog,
+    view: &View<'_>,
+    server: &ServerEntry,
+    status: Option<&molecp_engine::ServerStatus>,
+) -> Vec<FileModuleView> {
+    let ai_of = |key: &str| -> &'static str {
+        let connection = catalog.file.connections.iter().find(|c| c.name() == server.id);
+        connection
+            .and_then(|c| {
+                c.modules.iter().find_map(|m| match &m.kind {
+                    ModuleKind::Files { name, ai, .. }
+                        if name.as_deref().unwrap_or(FileModuleEntry::UNNAMED) == key =>
+                    {
+                        Some(ai.access)
+                    }
+                    ModuleKind::Mount { ai, .. } if key == FileModuleSettings::MOUNT => Some(ai.access),
+                    _ => None,
+                })
+            })
+            .flatten()
+            .map_or("off", AiAccess::as_str)
+    };
+    let mut list: Vec<FileModuleView> = server
+        .file_modules
+        .iter()
+        .map(|m| {
+            let mine = view.settings.file_module(&server.id, m.key());
+            let endpoint = view.file_endpoint(server, m.key());
+            FileModuleView {
+                key: m.key().to_owned(),
+                named: m.name.is_some(),
+                mount: false,
+                server_ref: match &m.name {
+                    Some(name) => format!("{}{TUNNEL_SEPARATOR}{name}", server.id),
+                    None => server.id.clone(),
+                },
+                scp: m.scp,
+                browser: m
+                    .name
+                    .as_ref()
+                    .and_then(|n| status.and_then(|s| s.module_browsers.get(n)))
+                    .map(browser_state_name),
+                default_path: m.path.clone(),
+                identity: mine.identity,
+                path: mine.path,
+                ai: mine.ai,
+                default_ai: ai_of(m.key()),
+                own_login: endpoint.as_ref().is_some_and(|e| e.alias != server.id),
+                user: endpoint.map(|e| e.user).unwrap_or_default(),
+            }
+        })
+        .collect();
+    if let Some(sftp) = &server.sftp {
+        let mine = view.settings.file_module(&server.id, FileModuleSettings::MOUNT);
+        list.push(FileModuleView {
+            key: FileModuleSettings::MOUNT.to_owned(),
+            named: false,
+            mount: true,
+            server_ref: server.id.clone(),
+            scp: false,
+            browser: None,
+            default_path: sftp.path.clone(),
+            identity: mine.identity,
+            path: mine.path,
+            ai: mine.ai,
+            default_ai: ai_of(FileModuleSettings::MOUNT),
+            own_login: view.mount_master(server) != server.id,
+            user: view.sftp_user(server),
+        });
+    }
+    list
+}
+
 fn sftp_view(view: &View<'_>, server: &ServerEntry, mount_path: Option<&String>) -> Option<SftpView> {
     let sftp = server.sftp.as_ref()?;
     Some(SftpView {
@@ -488,6 +597,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 host: server.host.clone(),
                 proxy: server.proxy.clone(),
                 forwards: forward_views(&view, server, inputs.has_saved_secrets, status),
+                file_modules: file_module_views(catalog, &view, server, status),
                 can_forward: server.can_forward(),
                 has_tunnel: view.has_tunnel(server),
                 in_connect: settings.connect_servers.contains(&server.id),

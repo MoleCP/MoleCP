@@ -28,6 +28,7 @@ import type {
   RemoteServerView,
   ModuleDraft,
   ServerView,
+  FileModuleView,
   SessionStatus,
   Settings,
   SettingsStatus,
@@ -53,6 +54,8 @@ interface MockServer {
   sftp?: { host?: string; port?: number; user?: string; path: string; mount: string; auth?: "key" | "password" };
   hostKeys?: string[];
   aiNamed?: boolean;
+  /** Further named files modules (ADR 0048). */
+  fileModules?: { name: string; path: string; ai?: "auto" | "named" | "off" }[];
 }
 
 const jumpHosts = [
@@ -68,7 +71,8 @@ const servers: MockServer[] = [
   { id: "reports-sftp1", group: "finance", host: "reports-sftp1.example.com", port: 2222,
     proxy: "FinanceJump", forwards: [],
     sftp: { host: "reports-sftp.example.com", port: 2221, user: "docs_reader", path: "/mnt/reports", mount: "reports" },
-    hostKeys: ["SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A"] },
+    hostKeys: ["SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A"],
+    fileModules: [{ name: "logs", path: "/var/log/reports", ai: "named" }] },
   { id: "partner-sftp1", group: "finance", host: "partner-sftp1.example.com", port: 2222,
     proxy: "FinanceJump", forwards: [],
     sftp: { host: "partner-sftp.example.com", port: 2222, user: "partner_upload", path: "/mnt", mount: "sftp", auth: "password" } },
@@ -106,6 +110,7 @@ const settings: Settings = {
   portOverrides: {},
   mountOverrides: {},
   sftpUserOverrides: {},
+  fileModuleSettings: {},
   mountBase: "/Users/demo/mnt",
   sshfsPath: "/usr/local/bin/sshfs",
   sshfsOptions: "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000",
@@ -238,6 +243,24 @@ function blocker(): string | null {
 const browsers = new Map<string, MockBrowser>();
 const alias = (r: BrowserRef) => (r.sftp ? `${r.server}-sftp` : r.server);
 
+function fileModuleViews(s: MockServer): FileModuleView[] {
+  const view = (key: string, named: boolean, mount: boolean, defaultPath: string, defaultAi: "auto" | "named" | "off"): FileModuleView => {
+    const mine = settings.fileModuleSettings[`${s.id}/${key}`] ?? {};
+    const identity = settings.sshIdentities.find((i) => i.id === mine.identity);
+    return {
+      key, named, mount, serverRef: named ? `${s.id}+${key}` : s.id, scp: false,
+      browser: named ? (browsers.get(`${s.id}-files-${key}`)?.state.state ?? null) : null,
+      defaultPath, identity: mine.identity ?? "", path: mine.path ?? null, ai: mine.ai ?? null, defaultAi,
+      ownLogin: !!identity, user: identity?.user ?? userOf(s),
+    };
+  };
+  return [
+    view("files", false, false, "", "off"),
+    ...(s.fileModules ?? []).map((m) => view(m.name, true, false, m.path, m.ai ?? "off")),
+    ...(s.sftp ? [view("mount", false, true, s.sftp.path, "off")] : []),
+  ];
+}
+
 function serverView(s: MockServer): ServerView {
   const fw = forwardViews(s);
   const sftpUser = s.sftp ? settings.sftpUserOverrides[s.id] ?? "" : "";
@@ -248,6 +271,7 @@ function serverView(s: MockServer): ServerView {
     host: s.host,
     proxy: s.proxy,
     forwards: fw,
+    fileModules: fileModuleViews(s),
     canForward: s.forwards.length > 0,
     hasTunnel: fw.some((f) => f.portText !== ""),
     inConnect: settings.connectServers.includes(s.id),
@@ -432,6 +456,7 @@ function drafts(): ConnectionDraft[] {
     }
     // AI file access only where turned on (ADR 0037): the demo shares reports-sftp1's files
     modules.push(mod("files", { path: s.sftp && !s.sftp.host ? s.sftp.path : "", ...(s.id === "reports-sftp1" ? { ai: "auto" as const } : {}) }));
+    for (const f of s.fileModules ?? []) modules.push(mod("files", { name: f.name, path: f.path, ai: f.ai ?? "off" }));
     if (s.sftp) {
       modules.push(mod("mount", {
         path: s.sftp.path, mount: s.sftp.mount, endpoint: !!s.sftp.host, endpointHost: s.sftp.host ?? "",
@@ -873,6 +898,18 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const identity = a["identity"];
     if (typeof identity === "string") settings.identityAssignments[str(a, "server")] = identity;
     else delete settings.identityAssignments[str(a, "server")];
+    changed();
+  },
+  set_file_module_settings: (a) => {
+    const key = `${str(a, "server")}/${str(a, "module")}`;
+    const [identity, path, ai] = [str(a, "identity").trim(), str(a, "path").trim(), str(a, "ai").trim()];
+    if (!identity && !path && !ai) delete settings.fileModuleSettings[key];
+    else
+      settings.fileModuleSettings[key] = {
+        ...(identity ? { identity } : {}),
+        ...(path ? { path } : {}),
+        ...(ai ? { ai: ai as "auto" | "named" | "off" } : {}),
+      };
     changed();
   },
   set_mount_text: (a) => {

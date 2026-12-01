@@ -330,6 +330,7 @@ fn file_sessions_sftp_and_scp() {
     let target = |key: &str, mount: bool, scp: bool| FileTarget {
         key: key.into(),
         server: "f1".into(),
+        module: "files".into(),
         mount,
         scp,
     };

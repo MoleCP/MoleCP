@@ -124,14 +124,15 @@ pub fn open_settings(app: &AppHandle, tab: Option<&str>, section: Option<&str>) 
 }
 
 /// Opens the file browser window of a server (the engine connects it – the user clicked).
+/// `server` may name a files module (`<server>+<name>`, ADR 0048).
 pub fn open_browser(app: &AppHandle, core: &AppCore, server: &str, sftp: bool) -> Result<(), String> {
-    super::browser::key_for(&core.catalog(), server, sftp)?; // unknown server → clear message
+    let (entry, target) = super::browser::target_of(&core.catalog(), server, sftp)?; // unknown → clear message
     if let Some(blocker) = core.engine.connection_blocker() {
         return Err(format!("{blocker} – fix it in Settings first"));
     }
     let key = core
         .engine
-        .open_browser(server, sftp)
+        .open_browser_target(&entry.id, &target)
         .ok_or_else(|| format!("The file browser for {server} could not be opened"))?;
     hide_panel(app);
     dock_icon(app, true);
@@ -142,15 +143,17 @@ pub fn open_browser(app: &AppHandle, core: &AppCore, server: &str, sftp: bool) -
         let _ = window.set_focus();
         return Ok(());
     }
-    let sftp_endpoint = key != server;
+    let sftp_endpoint = key == entry.sftp_alias();
     let url = format!(
         "index.html#/browser/{server}{}",
         if sftp_endpoint { "/sftp" } else { "" }
     );
-    let title = if sftp_endpoint {
-        format!("{server} – SFTP")
-    } else {
-        format!("{server} – Files")
+    let title = match &target {
+        _ if sftp_endpoint => format!("{} – SFTP", entry.id),
+        molecp_engine::browser::BrowserTarget::Files(name) if name != molecp_core::models::FileModuleEntry::UNNAMED => {
+            format!("{} – {name}", entry.id)
+        }
+        _ => format!("{} – Files", entry.id),
     };
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
         .title(title)

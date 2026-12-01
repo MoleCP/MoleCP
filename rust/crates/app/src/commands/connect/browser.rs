@@ -2,8 +2,9 @@
 //! state (`BrowserState` in ui/src/lib/api.ts) and input checks. Remote names are untrusted in both directions:
 //! every name the UI sends must pass `SFTPPath.isSafeName` before the engine sees it.
 
+use molecp_core::models::{FileModuleEntry, ServerEntry, TUNNEL_SEPARATOR};
 use molecp_engine::Snapshot;
-use molecp_engine::browser::{BrowserInfo, BrowserState as EngineState, BrowserView};
+use molecp_engine::browser::{BrowserInfo, BrowserState as EngineState, BrowserTarget, BrowserView};
 use molecp_engine::servers::Catalog;
 use molecp_engine::sessions::SessionStatus;
 use molecp_ssh::sftp::path as rpath;
@@ -22,15 +23,47 @@ pub struct BrowserRef {
 /// The engine's browser key: the `-sftp` endpoint alias when asked for and the server has a mount module,
 /// otherwise the server id (same rule as `Engine::open_browser`).
 pub fn key_for(catalog: &Catalog, server: &str, sftp: bool) -> Result<String, String> {
+    let (entry, target) = target_of(catalog, server, sftp)?;
+    Ok(target.key(&entry))
+}
+
+/// The server and endpoint a UI reference means: `<server>+<name>` = that named files module (ADR 0048; the
+/// separator of module keys – server ids never contain it), `sftp` = the mount endpoint, else the server's own login
+/// (its unnamed files module).
+pub fn target_of(catalog: &Catalog, server: &str, sftp: bool) -> Result<(ServerEntry, BrowserTarget), String> {
+    let (id, module) = match server.split_once(TUNNEL_SEPARATOR) {
+        Some((id, module)) => (id, Some(module)),
+        None => (server, None),
+    };
     let entry = catalog
         .selectable()
-        .find(|s| s.id == server)
-        .ok_or_else(|| format!("Unknown server “{server}” – reload the connections"))?;
-    Ok(if sftp && entry.sftp.is_some() {
-        entry.sftp_alias()
-    } else {
-        entry.id.clone()
-    })
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("Unknown server “{id}” – reload the connections"))?;
+    let target = match module {
+        Some(name) if entry.file_module(name).is_some() && name != FileModuleEntry::UNNAMED => {
+            BrowserTarget::Files(name.to_owned())
+        }
+        Some(name) => return Err(format!("{id} has no files module “{name}” – reload the connections")),
+        None if sftp => BrowserTarget::Mount,
+        None => BrowserTarget::Files(FileModuleEntry::UNNAMED.to_owned()),
+    };
+    Ok((entry.clone(), target))
+}
+
+/// The UI reference (`server`, `sftp`) and a label of an open browser – the reverse of [`target_of`].
+pub fn ref_of(info: &BrowserInfo) -> (String, bool, String) {
+    let server = &info.server;
+    if info.key == format!("{server}-sftp") {
+        return (server.clone(), true, format!("{server} (SFTP)"));
+    }
+    if let Some(name) = info.key.strip_prefix(&format!("{server}-files-")) {
+        return (
+            format!("{server}{TUNNEL_SEPARATOR}{name}"),
+            false,
+            format!("{server} · {name}"),
+        );
+    }
+    (server.clone(), false, server.clone())
 }
 
 /// Window label of a browser (Tauri labels allow only `a-zA-Z0-9-/:_`; server ids may contain dots).
@@ -155,10 +188,6 @@ pub struct BrowserStateView {
     pub copy_targets: Vec<CopyTarget>,
 }
 
-fn is_sftp_browser(info: &BrowserInfo) -> bool {
-    info.key != info.server
-}
-
 /// Window state from the engine's view; `snapshot` adds the master state ("opens right away") and the other
 /// connected browsers ("Copy to").
 pub fn state_view(view: &BrowserView, snapshot: &Snapshot) -> BrowserStateView {
@@ -177,14 +206,9 @@ pub fn state_view(view: &BrowserView, snapshot: &Snapshot) -> BrowserStateView {
         .iter()
         .filter(|b| b.key != info.key && b.state == EngineState::Ready)
         .map(|b| {
-            let sftp = is_sftp_browser(b);
-            let name = if sftp {
-                format!("{} (SFTP)", b.server)
-            } else {
-                b.server.clone()
-            };
+            let (server, sftp, name) = ref_of(b);
             CopyTarget {
-                server: b.server.clone(),
+                server,
                 sftp,
                 label: format!("{name} – {}", b.path),
             }

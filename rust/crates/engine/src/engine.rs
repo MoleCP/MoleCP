@@ -702,6 +702,15 @@ impl Engine {
                     upload: st.uploads.status(&s.id),
                     browser: st.browsers.state_for_alias(&s.id),
                     sftp_browser: sftp_alias.as_deref().and_then(|a| st.browsers.state_for_alias(a)),
+                    module_browsers: s
+                        .file_modules
+                        .iter()
+                        .filter_map(|m| {
+                            let name = m.name.as_ref()?;
+                            let state = st.browsers.state_for_alias(&s.file_module_alias(name))?;
+                            Some((name.clone(), state))
+                        })
+                        .collect(),
                     logs: LogAvailability {
                         tunnel: st.tunnels.has_log(&s.id)
                             || s.tunnel_keys().iter().any(|k| self.cfg.paths.tunnel_log(k).exists()),
@@ -767,6 +776,13 @@ fn all_aliases(st: &State) -> Vec<String> {
             .filter(|s| s.sftp.is_some())
             .map(ServerEntry::sftp_alias),
     );
+    // files modules with a personal login (ADR 0048)
+    list.extend(
+        st.catalog
+            .servers
+            .iter()
+            .flat_map(|s| s.file_modules.iter().map(|m| s.file_module_alias(m.key()))),
+    );
     list
 }
 
@@ -807,6 +823,8 @@ pub struct ServerStatus {
     pub browser: Option<crate::browser::BrowserState>,
     /// Browser over the SFTP endpoint.
     pub sftp_browser: Option<crate::browser::BrowserState>,
+    /// Browsers of named files modules (ADR 0048): module name → state (only while connecting or ready).
+    pub module_browsers: BTreeMap<String, crate::browser::BrowserState>,
     pub logs: LogAvailability,
 }
 

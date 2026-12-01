@@ -40,6 +40,7 @@ pub const COMMANDS: &[&str] = &[
     // app / windows
     "open_settings",
     "open_browser",
+    "set_file_module_settings",
     "quit_app",
     "panel_set_height",
     "copy_text",
@@ -108,6 +109,7 @@ pub fn handler() -> Handler {
     Box::new(tauri::generate_handler![
         open_settings,
         open_browser,
+        set_file_module_settings,
         quit_app,
         panel_set_height,
         copy_text,
@@ -231,12 +233,21 @@ pub fn init(app: &AppHandle) {
     });
 }
 
-/// Server ids a browser status event must also be announced under (`browser:x-sftp` → `x-sftp`, `x`).
+/// Server ids a browser status event must also be announced under (`browser:x-sftp` → `x-sftp`, `x`). A named files
+/// module's browser (`browser:x-files-logs`, ADR 0048) is also announced as `x+logs` – the `server` its window
+/// was opened with. Ids may contain `-files-` themselves; an extra name nobody listens to is harmless.
 fn browser_event_aliases(server: &str) -> Vec<String> {
+    const MARK: &str = "-files-";
     let mut out = Vec::new();
     let key = server.strip_prefix("browser:");
     if let Some(key) = key {
         out.push(key.to_owned());
+        for (at, _) in key.match_indices(MARK) {
+            let (id, name) = (&key[..at], &key[at + MARK.len()..]);
+            if !id.is_empty() && !name.is_empty() {
+                out.push(format!("{id}{}{name}", molecp_core::models::TUNNEL_SEPARATOR));
+            }
+        }
     }
     if let Some(id) = key.unwrap_or(server).strip_suffix("-sftp")
         && !id.is_empty()
@@ -779,6 +790,45 @@ async fn set_identity(app: AppHandle, server: String, identity: Option<String>) 
     .await
 }
 
+/// Your settings of a files module (`files` or its name) or the mount module (`mount`) – ADR 0048. Sets all three at
+/// once: empty identity / path / AI = the connection's.
+#[tauri::command]
+async fn set_file_module_settings(
+    app: AppHandle,
+    server: String,
+    module: String,
+    identity: String,
+    path: String,
+    ai: String,
+) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = server_by_name(core, &server)?;
+        let is_mount = module == molecp_engine::settings::FileModuleSettings::MOUNT;
+        if (is_mount && entry.sftp.is_none()) || (!is_mount && entry.file_module(&module).is_none()) {
+            return Err(format!("{server} has no module “{}”", module.escape_debug()));
+        }
+        let identity = molecp_core::text::trim_blank(&identity).to_owned();
+        if !identity.is_empty() && !core.settings().ssh_identities.iter().any(|i| i.id == identity) {
+            return Err("Unknown identity".to_owned());
+        }
+        let wanted = molecp_engine::settings::FileModuleSettings {
+            identity,
+            path: personal::parse_module_path(&path)?,
+            ai: personal::parse_module_ai(&ai)?,
+        };
+        let key = molecp_engine::settings::FileModuleSettings::key(&entry.id, &module);
+        core.update_settings(|s| {
+            if wanted.is_empty() {
+                s.file_module_settings.remove(&key);
+            } else {
+                s.file_module_settings.insert(key.clone(), wanted.clone());
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn set_mount_text(app: AppHandle, server: String, text: String) -> CmdResult<()> {
     blocking(app, move |core| {
@@ -1291,6 +1341,10 @@ mod tests {
         assert_eq!(browser_event_aliases("srv-x-sftp"), ["srv-x"]);
         assert!(browser_event_aliases("srv-x").is_empty());
         assert!(browser_event_aliases("-sftp").is_empty());
-        assert_eq!(COMMANDS.len(), 61);
+        assert_eq!(
+            browser_event_aliases("browser:srv-x-files-logs"),
+            ["srv-x-files-logs", "srv-x+logs"]
+        );
+        assert_eq!(COMMANDS.len(), 62);
     }
 }

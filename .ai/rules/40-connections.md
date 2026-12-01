@@ -38,6 +38,10 @@ connections:
         summaries: never          # optional: never | session | always – overrides Settings → MCP
         max-age: 48               # optional: hours – metadata age, overrides Settings → MCP
         max-file-size: 25         # optional: MB 1–100 – largest file read_file hands over, overrides Settings → MCP
+      - type: files               # a further files module (ADR 0048) needs a name; `files` / `mount` are reserved
+        name: logs                # own AI source files:reports1/logs, own browser button (`reports1+logs` in the UI)
+        path: /var/log/reports
+        ai: named
       - type: mount               # sshfs endpoint (`<name>-sftp` alias): remote path + mount point
         path: /mnt/reports
         mount: reports            # name below the mount folder or absolute/~ path
@@ -81,6 +85,9 @@ connections:
 - An SFTP endpoint on another host is the mount module's `endpoint` (one connection with terminal + mount). A login
   that is only for files is a connection with a files module (+ optional mount) and no terminal (preset "SFTP
   account" = files only – browser and AI file access need no mount; one row in Connect).
+- Your settings of a files / mount module (ADR 0048, `fileModuleSettings`, key `<server>/<files|name|mount>`): SSH
+  identity, path, AI access – device only. A files module whose login differs logs in over `<id>-files[-<name>]`
+  (app-internal config only, own master); the mount's identity wins over its endpoint login (`config::sftp_login`).
 - `scope: personal` connections cannot contain team modules. Device settings (identity, ports, Connect selection,
   database logins, MCP review / write access) never go into the file; secrets never.
 - The runtime works on `ServerEntry`, a projection (`Connection::server`); forwards = database + forward + tunnelled

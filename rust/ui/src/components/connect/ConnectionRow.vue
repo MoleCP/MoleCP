@@ -81,6 +81,8 @@ const modular = computed(() => props.server.forwards.length > 1);
       :aria-label="server.modules.filesNote"
     ><button class="icon-btn grey" disabled><Icon name="transfer" /></button></span>
     <span v-else-if="modular || !opens.length" class="icon-btn invisible" />
+    <!-- further, named files modules (ADR 0048): one browser button each, the name in the tooltip -->
+    <BrowserButton v-for="m in server.fileModules.filter((x) => x.named && !x.scp)" :key="`files-${m.key}`" :server="server" :module="m" />
     <TerminalButton v-if="server.modules.terminal" :server="server" />
     <span v-else class="icon-btn invisible" />
     <div class="action">

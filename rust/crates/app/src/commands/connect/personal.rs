@@ -85,6 +85,30 @@ pub fn parse_mount_text(text: &str) -> Result<Option<String>, String> {
     Ok(Some(text.to_owned()))
 }
 
+/// Your path of a files / mount module (ADR 0048): one line, no leading “-” (the mount passes it to sshfs as
+/// `<alias>:<path>`, SCP sources quote it with `remote_cmd::quote`). Empty = the module's path.
+pub fn parse_module_path(text: &str) -> Result<Option<String>, String> {
+    let text = trim_blank(text);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.starts_with('-') || has_control_characters(text) || text.len() > 1024 {
+        return Err("Invalid path – one line, no leading “-”".to_owned());
+    }
+    Ok(Some(text.to_owned()))
+}
+
+/// Your AI access of a files / mount module: `auto`, `named` or `off`; empty = the module's.
+pub fn parse_module_ai(text: &str) -> Result<Option<String>, String> {
+    let text = trim_blank(text);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    molecp_core::models::AiAccess::parse(text)
+        .map(|a| Some(a.as_str().to_owned()))
+        .ok_or_else(|| format!("Unknown AI access “{text}” – auto, named or off"))
+}
+
 /// A favorite group name: trimmed, not empty, one line.
 pub fn parse_group_name(text: &str) -> Result<String, String> {
     let name = trim_blank(text);
