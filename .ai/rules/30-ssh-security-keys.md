@@ -23,8 +23,9 @@
   (`Enter passphrase for …`, `Enter PIN for …`) is a key prompt, anything unknown is asked like a one-time code. A
   server once got a saved passphrase by imitating ssh's prompt. Keep the cases in `prompt_kinds` and the responder's
   re-check; OpenSSH < 8.4 lacks the prefix (Requirements flags it).
-- **Socket owners (ADR 0046):** sockets are bound only in a folder of this user or root's sticky `/tmp`
-  (`peer::bind_private`), clients use `peer::connect_own` (server runs as this user); the askpass helper checks the
+- **Socket owners (ADR 0046):** sockets are bound only in a folder of this user or root that nobody else can replace
+  entries in (no group/other write bit, or sticky like `/tmp` – `peer::trusted_dir`; links followed only when the link
+  passes too, macOS `/tmp`) (`peer::bind_private`), clients use `peer::connect_own` (server runs as this user); the askpass helper checks the
   file and folder owner itself. New socket clients must do the same.
 - **Peer check (ADR 0022):** every askpass connection is checked (`molecp_ssh::askpass::check_peer` →
   `AskpassPeer`): peer = the bundled `molecp-askpass` helper (`molecp_platform::peer`: macOS `LOCAL_PEERPID` +

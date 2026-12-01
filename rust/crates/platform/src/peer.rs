@@ -138,9 +138,11 @@ pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
     })
 }
 
-/// A folder that may hold the app's sockets: owned by this user, or by root (the sticky `/tmp`, where nobody else can
-/// remove or replace our file). Another user's folder – e.g. a `/tmp/molecp-<uid>` created before the app by someone
-/// else, or a link to one – could swap the socket under helpers and the MCP process (audit 2026-11-30, ADR 0046).
+/// A folder that may hold the app's sockets: owned by this user or by root, **and** nobody else can remove or replace
+/// our file there – not writable by group/others, or sticky like `/tmp` (`1777`). Another user's folder (e.g. a
+/// `/tmp/molecp-<uid>` created before the app by someone else, or a link to one) or a world-writable folder without
+/// the sticky bit could swap the socket under helpers and the MCP process (audit 2026-11-30, ADR 0046). Root counts
+/// as trusted owner: root can do anything anyway – what makes its folders safe is the sticky bit, checked here.
 #[cfg(unix)]
 pub fn trusted_dir(dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -158,7 +160,13 @@ pub fn trusted_dir(dir: &Path) -> bool {
     if link.file_type().is_symlink() && !trusted_owner(&link) {
         return false;
     }
-    std::fs::metadata(dir).is_ok_and(|m| m.is_dir() && trusted_owner(&m))
+    std::fs::metadata(dir).is_ok_and(|m| m.is_dir() && trusted_owner(&m) && only_owner_replaces(m.mode()))
+}
+
+/// Folder mode: only the owner can remove or rename entries – no group/other write bit, or the sticky bit set.
+#[cfg(unix)]
+pub fn only_owner_replaces(mode: u32) -> bool {
+    mode & 0o022 == 0 || mode & 0o1000 != 0
 }
 
 /// Connects to one of the app's sockets and checks that the **server** runs as this user (`getpeereid` /
@@ -341,6 +349,7 @@ mod tests {
     /// 2026-12-01 – every askpass end-to-end test failed to bind).
     #[test]
     fn trusted_dir_follows_own_links() {
+        use std::os::unix::fs::PermissionsExt as _;
         let base = std::env::temp_dir().join(format!("molecp-td-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("real")).unwrap();
@@ -350,6 +359,18 @@ mod tests {
         assert!(trusted_dir(&base.join("link")));
         assert!(!trusted_dir(&base.join("file")), "not a folder");
         assert!(!trusted_dir(&base.join("missing")));
+        // writable by others: only with the sticky bit (like /tmp)
+        let set = |mode| std::fs::set_permissions(base.join("real"), std::fs::Permissions::from_mode(mode)).unwrap();
+        set(0o777);
+        assert!(!trusted_dir(&base.join("real")), "0777 without sticky bit");
+        assert!(!trusted_dir(&base.join("link")), "link to 0777 without sticky bit");
+        set(0o775);
+        assert!(!trusted_dir(&base.join("real")), "group-writable");
+        set(0o1777);
+        assert!(trusted_dir(&base.join("real")), "sticky like /tmp");
+        set(0o755);
+        assert!(trusted_dir(&base.join("real")));
+        assert!(only_owner_replaces(0o40700) && only_owner_replaces(0o41777) && !only_owner_replaces(0o40757));
         let _ = std::fs::remove_dir_all(&base);
     }
 

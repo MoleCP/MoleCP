@@ -27,8 +27,11 @@ command; control sockets in `/tmp` from shared files; the `WWW-Authenticate` met
   database name, wherever it comes from (MCP, Data tab, catalog).
 - **Files:** `read_file` / `file_info` / `list_files` of a local folder refuse a path that passes a symbolic link
   below the root (`no_symlink_below`, `symlink_metadata` per component); the root itself may be a link.
-- **Sockets:** `peer::bind_private` refuses a folder owned by another user (allowed: own folder, root's sticky
-  `/tmp`); clients connect with `peer::connect_own` (server must run as this user). The std-only askpass helper
+- **Sockets:** `peer::bind_private` uses a folder only when it belongs to this user or root **and** nobody else can
+  replace entries there – no group/other write bit, or the sticky bit like `/tmp` (`trusted_dir`,
+  `only_owner_replaces`; addendum 2026-12-01: owner alone was not enough – a root-owned world-writable folder without
+  sticky bit passed). A link to the folder counts when the link and its target pass (macOS `/tmp` → `/private/tmp`).
+  Root as owner is no escalation: the app never runs as root and only *uses* the folder; clients connect with `peer::connect_own` (server must run as this user). The std-only askpass helper
   checks socket file + folder owner against `/proc/self` (no `/proc` = macOS per-user temp folder, not needed).
 - **Remote MCP transport:** `http://` to another machine without a tunnel is a **warning**
   (`connections::is_unencrypted_mcp_url`): import review risk, Settings → MCP card, connection editor hint. Where no

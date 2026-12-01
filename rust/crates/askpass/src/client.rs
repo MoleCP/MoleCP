@@ -28,9 +28,10 @@ pub fn ssh_pid() -> i32 {
     }
 }
 
-/// The socket file and its folder belong to this user (the folder may also be root's sticky `/tmp`): another local
-/// user could otherwise serve the socket in a `/tmp/molecp-<uid>/` they created first and answer host key questions
-/// (audit 2026-11-30, ADR 0046). This helper is std only, so "this user" is the owner of `/proc/self` – where there
+/// The socket file and its folder belong to this user (the folder may also be root's), and nobody else can replace
+/// the file there – the folder is not writable by group/others or is sticky like `/tmp`: another local user could
+/// otherwise serve the socket in a `/tmp/molecp-<uid>/` they created first and answer host key questions
+/// (audit 2026-11-30, ADR 0046; same rule as `molecp_platform::peer::trusted_dir`). This helper is std only, so "this user" is the owner of `/proc/self` – where there
 /// is no `/proc` (macOS) the socket lies in the per-user temp folder (0700) and the check is not needed.
 #[cfg(unix)]
 fn own_socket(socket: &Path) -> bool {
@@ -43,7 +44,8 @@ fn own_socket(socket: &Path) -> bool {
     // a linked folder (macOS `/tmp` → `/private/tmp`) counts when the link and its target are trusted
     let dir_ok = socket.parent().is_some_and(|d| {
         std::fs::symlink_metadata(d).is_ok_and(|l| !l.file_type().is_symlink() || trusted(&l))
-            && std::fs::metadata(d).is_ok_and(|m| m.is_dir() && trusted(&m))
+            && std::fs::metadata(d)
+                .is_ok_and(|m| m.is_dir() && trusted(&m) && (m.mode() & 0o022 == 0 || m.mode() & 0o1000 != 0))
     });
     file_ok && dir_ok
 }
