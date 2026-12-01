@@ -745,8 +745,16 @@ export function useDataBrowser(windowId: string) {
     /** MCP activity → "Open in Query" (main window only): the new temporary tab on its server, Query pane. */
     async function showRequestedQuery() {
       const request = shared.openRequest;
-      if (windowId !== "main" || !request || !shared.server(request.serverId)) return;
+      if (windowId !== "main" || !request) return;
+      // the list may lag behind (server just connected) – read it again before giving up
+      if (!shared.server(request.serverId)) await shared.loadServers();
+      if (shared.openRequest !== request) return; // a newer request took over
       shared.openRequest = null;
+      if (!shared.server(request.serverId)) {
+        // never leave the user on the previous server without a word (data_tab off, not selected for Connect)
+        message.value = `“${request.serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open the query.`;
+        return;
+      }
       shared.insert(request.serverId, request.query);
       if (serverId.value !== request.serverId) await setServer(request.serverId);
       if (serverId.value !== request.serverId) return;

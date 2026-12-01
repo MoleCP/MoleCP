@@ -35,7 +35,10 @@ entries are sorted by build date, newest first.
   - Importing a connection whose control socket lies outside your home folder (e.g. `/tmp`) shows it as a risk.
   - Smaller hardening: sockets in a folder of another user are refused (Linux), login dialogs can only call their own
     functions, no proxy from the environment for MCP requests, a crash in the OAuth login page fixed.
-
+- **Activity → Open in Query opens the right database**: when the AI assistant named a database by an alias or in
+  other letter case, the Data tab stayed on the database shown before. The name is now resolved like the MCP tools
+  do it; a database that is not in the Data tab says so instead of doing nothing. When the main window shows
+  another database, the query opens in an extra Data window – your work in the main window stays as it is.
 - **Settings hold the configuration, the main window the daily work**: the main window has three tabs – **Connect**
   (⌘1), **Data** (⌘2) and **Activity** (⌘3). The former **Connections** and **MCP** tabs moved into Settings:
   **Settings → Connections** (connection list, import, export, SSH export) and **Settings → MCP** with the sections

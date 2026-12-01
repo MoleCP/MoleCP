@@ -2,6 +2,7 @@
 //! `#/data/<windowId>`), title "Data – <server>" plus table / "Query". The main window remembers its server
 //! (`dataServer`); extra windows live in memory only.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use molecp_data::store;
@@ -45,14 +46,22 @@ pub async fn data_open_window(
         server_id,
         table,
         pane: pane.unwrap_or_default(),
+        query: None,
     };
     check_state(&data.0, &initial)?;
+    let window_id = open_window(&data.0, initial)?;
+    Ok(OpenWindowDto { window_id })
+}
+
+/// Builds an extra Data window that starts with `initial` (also `query`: the tab it shows) and returns its id.
+/// Call it from an async command – never inside the main thread's command dispatch.
+pub fn open_window(data: &Arc<DataState>, initial: DataWindowState) -> CmdResult<String> {
     let count = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let window_id = format!("w{count}x{:x}", molecp_platform::time::unix_now());
     validate::window_id(&window_id)?;
     let title = window_title(&initial);
-    locked(&data.0.windows).insert(window_id.clone(), initial);
-    let app = data.0.app.clone();
+    locked(&data.windows).insert(window_id.clone(), initial);
+    let app = data.app.clone();
     let url = WebviewUrl::App(format!("index.html#/data/{window_id}").into());
     let built = WebviewWindowBuilder::new(&app, format!("data-{window_id}"), url)
         .title(title)
@@ -62,14 +71,14 @@ pub async fn data_open_window(
     let window = match built {
         Ok(window) => window,
         Err(e) => {
-            locked(&data.0.windows).remove(&window_id);
+            locked(&data.windows).remove(&window_id);
             return Err(CommandError::failed(format!("Could not open the window: {e}")));
         }
     };
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let _ = window.set_focus();
-    let state = std::sync::Arc::downgrade(&data.0);
+    let state = Arc::downgrade(data);
     let id = window_id.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event
@@ -80,7 +89,7 @@ pub async fn data_open_window(
             hide_dock_icon_if_no_window(&state);
         }
     });
-    Ok(OpenWindowDto { window_id })
+    Ok(window_id)
 }
 
 /// The Dock icon stays only while a titled window is open.
@@ -108,14 +117,16 @@ pub fn data_window_state(data: State<'_, Data>, window_id: String) -> CmdResult<
             server_id,
             table: None,
             pane: Pane::Data,
+            query: None,
         });
     }
     Ok(locked(&data.0.windows).get(&window_id).cloned().unwrap_or_default())
 }
 
 #[tauri::command]
-pub fn data_set_window_state(data: State<'_, Data>, window_id: String, state: DataWindowState) -> CmdResult<()> {
+pub fn data_set_window_state(data: State<'_, Data>, window_id: String, mut state: DataWindowState) -> CmdResult<()> {
     validate::window_id(&window_id)?;
+    state.query = None; // engine-side only
     check_state(&data.0, &state)?;
     if window_id == "main" {
         let info = data.0.tunnel_info();
@@ -129,6 +140,12 @@ pub fn data_set_window_state(data: State<'_, Data>, window_id: String, state: Da
         let mut windows = locked(&data.0.windows);
         if !windows.contains_key(&window_id) && data.0.app.get_webview_window(&format!("data-{window_id}")).is_none() {
             return Err(CommandError::input(format!("Unknown window: {window_id}")));
+        }
+        // the window's query tab stays while it shows the same server
+        if let Some(previous) = windows.get(&window_id)
+            && previous.server_id == state.server_id
+        {
+            state.query.clone_from(&previous.query);
         }
         windows.insert(window_id.clone(), state);
     }
@@ -148,6 +165,7 @@ mod tests {
             server_id: Some("srv-x".into()),
             table: None,
             pane: Pane::Data,
+            query: None,
         };
         assert_eq!(window_title(&state), "Data – srv-x");
         state.table = Some("shop.orders".into());

@@ -13,13 +13,13 @@ use molecp_sql::functions;
 use molecp_sql::kind::ColumnKind;
 use molecp_sql::saved::{self, SavedQuery};
 use molecp_sql::table::{TableQuery, TableRef};
-use tauri::State;
 use tauri::ipc::{InvokeBody, Request};
+use tauri::{Manager as _, State};
 
 use super::cache::KeptResult;
 use super::dto::{
-    self, CompletionItemDto, DataErrorDto, FunctionHintDto, OpenQueryEvent, QueryRunDto, QueryTabsDto, SavedQueryDto,
-    SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
+    self, CompletionItemDto, DataErrorDto, DataWindowState, FunctionHintDto, OpenQueryEvent, Pane, QueryRunDto,
+    QueryTabsDto, SavedQueryDto, SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
 };
 use super::tables::{sort_keys, table_key};
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
@@ -37,13 +37,18 @@ fn queries_changed(state: &DataState, server: &str) {
     );
 }
 
-/// The main window remembers the chosen tab per server; extra windows start with the first tab.
+/// The main window remembers the chosen tab per server (settings); an extra window only for the server it shows, in
+/// memory (`DataWindowState::query`) – it starts with the first tab unless opened on one.
 fn remember_tab(state: &DataState, window_id: &str, server: &str, id: &str) {
     if window_id == "main" {
         let info = state.tunnel_info();
         if store::query_tab(&info.settings().ui, server).as_deref() != Some(id) {
             info.update_settings(&mut |s| store::set_query_tab(&mut s.ui, server, Some(id)));
         }
+    } else if let Some(window) = locked(&state.windows).get_mut(window_id)
+        && window.server_id.as_deref() == Some(server)
+    {
+        window.query = Some(id.to_owned());
     }
 }
 
@@ -167,7 +172,10 @@ pub fn data_queries(data: State<'_, Data>, window_id: String, server_id: String)
     let remembered = if window_id == "main" {
         store::query_tab(&data.0.tunnel_info().settings().ui, &server_id)
     } else {
-        None
+        locked(&data.0.windows)
+            .get(&window_id)
+            .filter(|w| w.server_id.as_deref() == Some(server_id.as_str()))
+            .and_then(|w| w.query.clone())
     };
     let selected_id = remembered
         .filter(|id| list.iter().any(|q| &q.id == id))
@@ -274,12 +282,14 @@ pub fn data_query_duplicate(
     Ok(SavedQueryDto::from(&copy))
 }
 
-/// A statement from elsewhere (MCP activity log → "Open in Query") as a temporary tab of the main window's Data tab:
-/// the tab is created, the main window remembers server and tab, the main window comes to the front on the Data tab
-/// and its browser shows the tab (`data-open-query`). Only the editor gets the text – running it passes the Query
-/// tab's checks like anything typed.
+/// A statement from elsewhere (MCP activity log → "Open in Query") as a temporary query tab of its database. Only the
+/// editor gets the text – running it passes the Query tab's checks like anything typed.
+/// Where it opens (user 2026-12-01, translated: "otherwise we shift the scope of connection a in the main window"):
+/// - the main window's Data tab when it shows that database already or is not open: it remembers server and tab,
+///   comes to the front on the Data tab and its browser shows the tab (`data-open-query`);
+/// - otherwise an extra Data window on that database and tab – the main window keeps its server, table and results.
 #[tauri::command]
-pub fn data_query_open(
+pub async fn data_query_open(
     app: tauri::AppHandle,
     data: State<'_, Data>,
     server_id: String,
@@ -287,7 +297,21 @@ pub fn data_query_open(
     database: Option<String>,
     name: Option<String>,
 ) -> CmdResult<SavedQueryDto> {
-    validate::data_source(&data.0.data, &server_id)?;
+    // the log keeps the name the AI assistant passed (any alias, any case) – tab, event and the main window's server
+    // need the source id, or the Data tab cannot find the server and stays on the one shown before
+    let server_id = match validate::data_source(&data.0.data, &server_id) {
+        Ok(validate::AnySource::Database(source)) => source.db.id,
+        Ok(validate::AnySource::Mcp(_)) => server_id,
+        Err(error) => molecp_data::db::find_source_by_name(data.0.data.app.as_ref(), &server_id)
+            .map(|(_, source)| source.id)
+            .ok_or(error)?,
+    };
+    // a database the Data tab does not list would open on another one (main window) or not at all – say why instead
+    if !molecp_data::mcp_data::is_mcp(&server_id) && !data.0.data.sources().iter().any(|s| s.db.id == server_id) {
+        return Err(CommandError::input(format!(
+            "“{server_id}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open the query."
+        )));
+    }
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
     let database = database_arg(database)?;
     let name = name_arg(name)?;
@@ -297,8 +321,23 @@ pub fn data_query_open(
     }
     tab.temporary = true;
     data.0.store.insert(&server_id, tab.clone(), None);
-    remember_tab(&data.0, "main", &server_id, &tab.id);
     let info = data.0.tunnel_info();
+    let main_open = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    let main_server = store::data_server(&info.settings().ui);
+    if main_open && main_server.is_some_and(|s| s != server_id) {
+        queries_changed(&data.0, &server_id);
+        let initial = DataWindowState {
+            server_id: Some(server_id),
+            table: None,
+            pane: Pane::Query,
+            query: Some(tab.id.clone()),
+        };
+        super::windows::open_window(&data.0, initial)?;
+        return Ok(SavedQueryDto::from(&tab));
+    }
+    remember_tab(&data.0, "main", &server_id, &tab.id);
     if store::data_server(&info.settings().ui).as_deref() != Some(server_id.as_str()) {
         info.update_settings(&mut |s| store::set_data_server(&mut s.ui, Some(&server_id)));
     }
