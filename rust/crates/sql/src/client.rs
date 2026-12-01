@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use molecp_core::models::DatabaseEngine;
+use molecp_core::models::{DatabaseEngine, DatabaseTls};
 
 /// Output is capped so a big result does not flood the AI assistant's context.
 pub const MAX_OUTPUT: usize = 80_000;
@@ -16,6 +16,65 @@ pub const PG_OPTIONS: &str = "-c default_transaction_read_only=on -c statement_t
 /// `max_rows` of an MCP query: default 1000, 1…10 000.
 pub fn clamp_max_rows(requested: Option<i64>) -> i64 {
     requested.unwrap_or(1000).clamp(1, 10_000)
+}
+
+/// TLS of a client run (ADR 0047): the module's `tls:` and the target's host name (`tls: verify` checks the
+/// certificate against it; the client itself only ever connects to the tunnel on `127.0.0.1`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientTls {
+    pub mode: DatabaseTls,
+    pub name: String,
+}
+
+/// Which MySQL client is installed – their TLS options differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MysqlFlavor {
+    #[default]
+    Mysql,
+    /// The `mariadb` client (Linux distributions, also installed as `mysql`).
+    Mariadb,
+}
+
+impl MysqlFlavor {
+    /// From the client's resolved file name (`/usr/bin/mysql` is often a link to `mariadb`).
+    pub fn from_file_name(name: &str) -> Self {
+        if name.to_lowercase().contains("mariadb") {
+            Self::Mariadb
+        } else {
+            Self::Mysql
+        }
+    }
+}
+
+/// TLS options of the MySQL client. `prefer` adds nothing (the clients' default). The MySQL client has no way to
+/// check a certificate against another name than the one it connects to (`127.0.0.1`): `verify` is refused when the
+/// connections file is loaded, and here it maps to the strict mode, which then fails visibly instead of quietly
+/// connecting without the check.
+pub fn mysql_tls_arguments(tls: DatabaseTls, flavor: MysqlFlavor) -> Vec<String> {
+    let options: &[&str] = match (tls, flavor) {
+        (DatabaseTls::Prefer, _) => &[],
+        (DatabaseTls::Require, MysqlFlavor::Mysql) => &["--ssl-mode=REQUIRED"],
+        // MariaDB 11.4+ checks the certificate by default – against 127.0.0.1 that always fails
+        (DatabaseTls::Require, MysqlFlavor::Mariadb) => &["--ssl", "--disable-ssl-verify-server-cert"],
+        (DatabaseTls::Verify, MysqlFlavor::Mysql) => &["--ssl-mode=VERIFY_IDENTITY"],
+        (DatabaseTls::Verify, MysqlFlavor::Mariadb) => &["--ssl", "--ssl-verify-server-cert"],
+    };
+    options.iter().map(|o| (*o).to_owned()).collect()
+}
+
+/// Next step for a TLS error of a client (ADR 0047) – appended to its message, "" for any other error.
+pub fn tls_hint(stderr: &str) -> &'static str {
+    let lowered = stderr.to_lowercase();
+    if lowered.contains("root certificate file \"system\"") {
+        "\n(tls: verify uses the system's certificate store – that needs psql / libpq 16 or newer)"
+    } else if lowered.contains("server does not support ssl") || lowered.contains("ssl is required but the server") {
+        "\n(the connection module says tls: require, but the server offers no TLS)"
+    } else if lowered.contains("certificate verify failed") || lowered.contains("does not match host name") {
+        "\n(tls: verify – the certificate is not signed by a trusted CA or does not name the target host; \
+         add the provider's CA to the system store or use tls: require)"
+    } else {
+        ""
+    }
 }
 
 /// Arguments of the Homebrew `mysql` client (connects to the tunnel's local port; the password goes via `MYSQL_PWD`).
@@ -83,7 +142,29 @@ pub fn postgres_uses_cursor(statement: &str) -> bool {
 /// from an MCP request (`"host=attacker.example dbname=x"`) sent `PGPASSWORD` to another server (audit 2026-11-30,
 /// ADR 0046). Quoted, the name is only ever a database name.
 pub fn dbname_conninfo(database: &str) -> String {
-    format!("dbname='{}'", database.replace('\\', "\\\\").replace('\'', "\\'"))
+    format!("dbname={}", conninfo_value(database))
+}
+
+/// A quoted connection string value – nothing in it can start another key.
+fn conninfo_value(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+/// The `-d` connection string with the TLS keys of the module (ADR 0047). `verify`: libpq connects to `hostaddr`
+/// (the tunnel, never anything else – a `host` from a shared file only names the certificate) and checks the
+/// certificate against `host` and the system's CAs (`sslrootcert=system`, libpq 16+).
+pub fn psql_conninfo(database: &str, tls: &ClientTls) -> String {
+    let mut conninfo = dbname_conninfo(database);
+    match tls.mode {
+        DatabaseTls::Prefer => {}
+        DatabaseTls::Require => conninfo.push_str(" sslmode='require'"),
+        DatabaseTls::Verify => {
+            conninfo.push_str(" sslmode='verify-full' sslrootcert='system' host=");
+            conninfo.push_str(&conninfo_value(&tls.name));
+            conninfo.push_str(" hostaddr='127.0.0.1'");
+        }
+    }
+    conninfo
 }
 
 /// Arguments of `psql`. `structured`: output for the Data tab (`TabularResult::parse_postgres`) – rows end with NUL,
@@ -96,6 +177,7 @@ pub fn psql_arguments(
     statement: &str,
     max_rows: i64,
     structured: bool,
+    tls: &ClientTls,
 ) -> Vec<String> {
     let mut arguments: Vec<String> = vec!["-X".into(), "-q".into(), "-A".into()]; // -X: no ~/.psqlrc
     if structured {
@@ -122,7 +204,7 @@ pub fn psql_arguments(
         .map(String::from),
     );
     arguments.push(port.to_string());
-    arguments.extend(["-U".into(), user.to_owned(), "-d".into(), dbname_conninfo(database)]);
+    arguments.extend(["-U".into(), user.to_owned(), "-d".into(), psql_conninfo(database, tls)]);
     arguments.extend(["-c".into(), "BEGIN TRANSACTION READ ONLY".into()]);
     if postgres_uses_cursor(statement) {
         arguments.extend([
@@ -207,18 +289,64 @@ pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// ADR 0047: `prefer` adds nothing; `verify` always connects to the tunnel (`hostaddr`), the target only names
+    /// the certificate – even a hostile value stays one quoted value.
+    #[test]
+    fn tls_options() {
+        let tls = |mode, name: &str| ClientTls {
+            mode,
+            name: name.to_owned(),
+        };
+        assert_eq!(psql_conninfo("db", &tls(DatabaseTls::Prefer, "x")), "dbname='db'");
+        assert_eq!(
+            psql_conninfo("db", &tls(DatabaseTls::Require, "x")),
+            "dbname='db' sslmode='require'"
+        );
+        assert_eq!(
+            psql_conninfo(
+                "db",
+                &tls(DatabaseTls::Verify, "db1.abc.eu-central-1.rds.amazonaws.com")
+            ),
+            "dbname='db' sslmode='verify-full' sslrootcert='system' host='db1.abc.eu-central-1.rds.amazonaws.com' \
+             hostaddr='127.0.0.1'"
+        );
+        assert!(
+            psql_conninfo("db", &tls(DatabaseTls::Verify, "x' hostaddr='192.0.2.1"))
+                .ends_with("host='x\\' hostaddr=\\'192.0.2.1' hostaddr='127.0.0.1'")
+        );
+        assert!(mysql_tls_arguments(DatabaseTls::Prefer, MysqlFlavor::Mysql).is_empty());
+        assert_eq!(
+            mysql_tls_arguments(DatabaseTls::Require, MysqlFlavor::Mysql),
+            ["--ssl-mode=REQUIRED"]
+        );
+        assert_eq!(
+            mysql_tls_arguments(DatabaseTls::Require, MysqlFlavor::Mariadb),
+            ["--ssl", "--disable-ssl-verify-server-cert"]
+        );
+        assert_eq!(MysqlFlavor::from_file_name("mariadb"), MysqlFlavor::Mariadb);
+        assert_eq!(MysqlFlavor::from_file_name("mysql"), MysqlFlavor::Mysql);
+    }
+
     #[test]
     fn clients() {
         assert_eq!(
             mysql_script("SELECT 1", 1000),
             "SET SESSION TRANSACTION READ ONLY;\nSTART TRANSACTION READ ONLY;\nSET SESSION sql_select_limit = 1000;\nSELECT 1;\nROLLBACK;\n"
         );
-        let args = psql_arguments(48202, "u", "db", "WITH x AS (SELECT 1) SELECT * FROM x", 5, true);
+        let args = psql_arguments(
+            48202,
+            "u",
+            "db",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            5,
+            true,
+            &ClientTls::default(),
+        );
         assert!(
             args.contains(&"DECLARE molecp_query NO SCROLL CURSOR FOR WITH x AS (SELECT 1) SELECT * FROM x".to_owned())
         );
         assert!(args.contains(&"null=\u{1E}".to_owned()));
-        assert!(psql_arguments(1, "u", "db", "SHOW x", 5, false).contains(&"SHOW x".to_owned()));
+        assert!(psql_arguments(1, "u", "db", "SHOW x", 5, false, &ClientTls::default()).contains(&"SHOW x".to_owned()));
         assert!(args.contains(&"dbname='db'".to_owned()));
         assert_eq!(
             dbname_conninfo("host=attacker.example dbname=x"),

@@ -13,6 +13,79 @@ pub fn run(c: &mut Checks) {
     database_sources(c);
     reset(c);
     transport(c);
+    cloud_access(c);
+}
+
+/// Cloud access (ADR 0047): `cloud: aws-ssm` becomes a fixed `ProxyCommand` from validated names only; `tls:` of a
+/// database module – `verify` only where the client can check the name (PostgreSQL, host:port target).
+fn cloud_access(c: &mut Checks) {
+    let file = |body: &str| format!("format: molecp-connections\nversion: 1\nconnections:\n{body}");
+    let rejected = |body: &str| connections::load(&file(body)).is_err();
+    let ssm = |host: &str, extra: &str| {
+        format!("- name: a\n  host: {host}\n  cloud:\n    type: aws-ssm\n    region: eu-central-1\n{extra}")
+    };
+    c.expect(
+        !rejected(&ssm("i-0123456789abcdef0", ""))
+            && !rejected(&ssm("i-0123abcd", "    profile: shop-prod\n"))
+            && !rejected(&ssm("mi-0123456789abcdef0", "")),
+        "cloud: aws-ssm with an instance id, region and profile",
+    );
+    c.expect(
+        rejected(&ssm("bastion.example.com", ""))
+            && rejected(&ssm("\"i-0123abcd;id\"", ""))
+            && rejected(&ssm("i-0123abcd", "    profile: \"x;rm\"\n"))
+            && rejected(&ssm("i-0123abcd", "    profile: \"-x\"\n"))
+            && rejected(
+                "- name: a\n  host: i-0123abcd\n  cloud:\n    type: aws-ssm\n    region: \"eu-central-1 --x\"\n",
+            )
+            && rejected("- name: a\n  host: i-0123abcd\n  cloud:\n    type: aws-ssm\n")
+            && rejected("- name: a\n  host: i-0123abcd\n  cloud:\n    type: shell\n    region: eu-central-1\n"),
+        "cloud: only instance ids, region and profile names reach the ProxyCommand",
+    );
+    c.expect(
+        rejected(&format!(
+            "- name: j\n  host: j.example\n  jump-host: yes\n{}",
+            ssm("i-0123abcd", "  via: j\n")
+        )),
+        "cloud: no jump host together with a cloud session",
+    );
+    let servers = connections::servers_of(
+        "- name: ssm\n  group: g\n  host: i-0123abcd\n  cloud:\n    type: aws-ssm\n    region: eu-central-1\n    \
+         profile: shop\n  modules:\n    - type: terminal\n    - type: mount\n      path: /srv\n      mount: srv\n",
+    )
+    .unwrap_or_default();
+    let rendered = servers.first().map_or_else(String::new, |s| {
+        let global = GlobalOptions {
+            app_internal: true,
+            aws_command: Some("/opt/aws/bin/aws".into()),
+            ..GlobalOptions::default()
+        };
+        let selected = [config::SelectedServer {
+            server: s,
+            forward_ports: Vec::new(),
+        }];
+        config::render(&[], &selected, &global, "~/x", "t")
+    });
+    let command = "    ProxyCommand /opt/aws/bin/aws ssm start-session --target %h --document-name \
+                   AWS-StartSSHSession --parameters portNumber=%p --region eu-central-1 --profile shop\n";
+    c.expect(
+        rendered.matches(command).count() == 2 && !rendered.contains("ConnectTimeout"),
+        "cloud: ProxyCommand on the host and its SFTP alias, no ConnectTimeout",
+    );
+    let tls = |engine: &str, target: &str, tls: &str| {
+        rejected(&format!(
+            "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: {engine}\n      target: \
+             {target}\n      tls: {tls}\n"
+        ))
+    };
+    c.expect(
+        !tls("postgresql", "db.example.com:5432", "verify")
+            && !tls("mysql", "db.example.com:3306", "require")
+            && tls("mysql", "db.example.com:3306", "verify")
+            && tls("postgresql", "/var/run/postgresql/.s.PGSQL.5432", "verify")
+            && tls("postgresql", "db.example.com:5432", "maybe"),
+        "database: tls verify only for PostgreSQL with a host:port target",
+    );
 }
 
 /// Unencrypted remote MCP servers and shared control sockets are pointed out (ADR 0046).

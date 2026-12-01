@@ -177,6 +177,30 @@ SSH identity. Settings of a single module are in the module itself, under <b>You
 your own local port, the SFTP user and mount point. Both apply immediately, without Save, and never go into exports.</p>
 <p><b>Test Login</b> logs in once with the current values (also unsaved) and offers to <b>pin</b> the host key it saw.</p>
 
+<h3>Cloud: AWS and Azure</h3>
+<p>Cloud servers, databases and file storage are connections like any other. What fits which case:</p>
+<table>
+  <tr><th>You want</th><th>How</th></tr>
+  <tr><td>An EC2 instance without open SSH port</td><td>Edit the connection → <b>Reached: through AWS Session
+    Manager</b>. Host = the instance id (<code>i-0123456789abcdef0</code>), plus the AWS region and – if not the
+    default – the profile from <code>~/.aws/config</code>. Needs the AWS CLI and the Session Manager plugin
+    (Settings → Requirements) and your AWS login: run <code>aws sso login</code> in a terminal when it expired.</td></tr>
+  <tr><td>Amazon RDS / Aurora, Azure Database for MySQL / PostgreSQL</td><td>A <b>Database</b> module on a
+    connection inside the network (an SSH VM, or an instance reached through AWS Session Manager – mark it “Offer as
+    jump host” to share it). Target = the database endpoint, e.g. <code>billing.c1a2b3.eu-central-1.rds.amazonaws.com:5432</code>.
+    Set <b>TLS: required</b> – cloud databases usually demand it. For PostgreSQL, <b>required + check certificate</b>
+    also checks that the certificate is the endpoint's (needs psql 16 or newer and the provider's CA in your system's
+    certificate store).</td></tr>
+  <tr><td>Azure Blob Storage</td><td>Turn on the storage account's <b>SFTP</b> endpoint and create a local user. Then
+    a connection with host <code>&lt;account&gt;.blob.core.windows.net</code>, user
+    <code>&lt;account&gt;.&lt;container&gt;.&lt;user&gt;</code> and a <b>Files</b> module (and a Mount if you want the
+    folder in the Finder).</td></tr>
+  <tr><td>Amazon S3</td><td>Through an <b>AWS Transfer Family</b> SFTP server: a connection with its host name and a
+    <b>Files</b> module.</td></tr>
+</table>
+<p>Not possible yet: Azure Bastion (use an Azure VM with SSH as jump host), databases reached without any SSH
+connection, and database logins with IAM / Entra ID tokens.</p>
+
 <h2>6. Creating a connection (wizard)</h2>
 <figure><img src="img/wizard-type.png" alt="New connection wizard">
 <figcaption>New… opens the wizard: choose what you connect, then name and login (with Test Login), the modules and
@@ -409,6 +433,10 @@ Support → Copy Diagnostics</b> collects versions, setup and recent logs withou
   <tr><td>Local port … is already in use</td><td>another program holds the port:
     <code>lsof -nP -iTCP:&lt;port&gt; -sTCP:LISTEN</code> shows which one.</td></tr>
   <tr><td>the server is not reachable</td><td>the host can't be reached: connect the VPN, check the network.</td></tr>
+  <tr><td>your AWS login has expired</td><td>a connection through AWS Session Manager: run <code>aws sso login</code>
+    (with <code>--profile</code> of the connection) in a terminal, then connect again.</td></tr>
+  <tr><td>certificate verify failed / does not match host name</td><td>a database with <b>TLS: required + check
+    certificate</b>: add the provider's CA to your system's certificate store, or use <b>TLS: required</b>.</td></tr>
   <tr><td>Permission denied (publickey)</td><td>on macOS with a security key: install OpenSSH from Homebrew (Settings
     → Requirements); otherwise the key is not authorized on the server.</td></tr>
   <tr><td>Port forwarding not allowed for this login</td><td>the server refused the first connection through the tunnel

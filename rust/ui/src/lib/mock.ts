@@ -406,7 +406,7 @@ const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
     id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
@@ -414,7 +414,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
 function emptyDraft(): ConnectionDraft {
   return {
     id: newId(), uid: "", originalName: null, aliasList: [], group: "", teams: [], scope: "team", host: "", port: "2222",
-    via: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
+    via: "", cloud: "none", cloudRegion: "", cloudProfile: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
     controlPath: "", controlPersist: "", modules: [],
   };
 }
@@ -449,6 +449,12 @@ function drafts(): ConnectionDraft[] {
   rest.push({
     ...emptyDraft(), uid: "M1", originalName: "team-mcp", group: "sales", aliasList: ["team-mcp"], host: "", port: "", teams: ["sales"],
     modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", auth: "oauth" })],
+  });
+  // AWS Session Manager + RDS PostgreSQL with a checked certificate (ADR 0047)
+  rest.push({
+    ...emptyDraft(), uid: "A1", originalName: "billing-aws", group: "finance", aliasList: ["billing-aws"], host: "i-0123456789abcdef0", port: "22",
+    cloud: "awsSsm", cloudRegion: "eu-central-1", cloudProfile: "shop-finance", user: "ec2-user", teams: ["finance"],
+    modules: [mod("terminal"), mod("database", { name: "billing", engine: "postgresql", localPort: "48543", target: "billing.c1a2b3.eu-central-1.rds.amazonaws.com:5432", tls: "verify" })],
   });
   rest.push({
     ...emptyDraft(), uid: "F1", originalName: "team-drive", group: "Local folders", aliasList: ["team-drive"], host: "", port: "", teams: ["sales"],

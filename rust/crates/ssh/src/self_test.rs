@@ -20,6 +20,34 @@ pub fn run(c: &mut Checks) {
     sftp(c);
     remote_commands(c);
     sealed_file(c);
+    cloud_sessions(c);
+}
+
+/// AWS Session Manager (ADR 0047): the CLI's own errors become a next step; a PIN error stays a PIN error.
+fn cloud_sessions(c: &mut Checks) {
+    let explain = |line: &str| ssh_output::explain("Connection closed by UNKNOWN port 65535", line).message;
+    c.expect(
+        explain("SessionManagerPlugin is not found. Please refer to SessionManager Documentation here")
+            .contains("plugin is not installed"),
+        "cloud: missing Session Manager plugin",
+    );
+    c.expect(
+        explain("Error when retrieving token from sso: Token has expired and refresh failed").contains("aws sso login"),
+        "cloud: expired SSO login",
+    );
+    c.expect(
+        explain(
+            "An error occurred (TargetNotConnected) when calling the StartSession operation: i-0123abcd is not \
+                 connected.",
+        )
+        .contains("not connected to AWS Systems Manager"),
+        "cloud: instance not connected",
+    );
+    c.expect(
+        ssh_output::cloud_session_problem("debug1: Token has expired").is_none()
+            && ssh_output::cloud_session_problem("Permission denied (publickey).").is_none(),
+        "cloud: debug lines and ssh errors are no cloud problem",
+    );
 }
 
 /// Secrets file (ADR 0043): a wrong key or a changed byte never opens, a typo in the key text is caught.

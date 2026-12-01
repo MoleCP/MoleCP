@@ -5,6 +5,21 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-01 (not yet released)
+
+- **Cloud servers and databases (AWS, Azure)**:
+  - **AWS Session Manager**: a connection can be reached through AWS Systems Manager instead of the network – no open
+    SSH port or bastion needed. In the connection editor choose **Reached → through AWS Session Manager**, enter the
+    instance id as host plus the AWS region (and profile, if not the default). Terminal, file browser, mounts and
+    database tunnels work as usual; such a connection can also be the jump host for databases in the VPC (Amazon RDS,
+    Aurora). Needs the AWS CLI and the Session Manager plugin (**Settings → Requirements**) and your AWS login
+    (`aws sso login`); expired logins and a missing plugin are explained in the connection's error.
+  - **TLS for databases**: a database module can now **require** TLS (cloud databases such as Amazon RDS and Azure
+    Database usually do) or – for PostgreSQL – **require it and check the certificate** against the database's host
+    name. Default stays "when offered".
+  - The user guide has a new section **Cloud: AWS and Azure** – including the ways that work without anything new
+    (Azure Blob Storage's SFTP endpoint, AWS Transfer Family, a database behind an SSH VM).
+
 ### Build 2026-11-30 (not yet released)
 
 - **Security fixes** (audit of 2026-11-30):

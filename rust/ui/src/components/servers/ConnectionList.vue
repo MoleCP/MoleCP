@@ -78,7 +78,7 @@ const chips = (d: ConnectionDraft) => d.modules;
             <span class="ellipsis">{{ titleOf(d) }}</span>
             <Icon v-if="hasPersonal(d)" name="person" :size="12" class="muted" v-tip="d.scope === 'personal' ? 'Personal connection – only in personal exports' : 'Has personal modules'" />
           </span>
-          <span class="muted small ellipsis">{{ d.host || d.modules.find((m) => m.type === "mcp")?.url || d.modules.find((m) => m.type === "folder")?.path || "–" }}{{ d.via ? ` · via ${d.via}` : "" }}</span>
+          <span class="muted small ellipsis">{{ d.host || d.modules.find((m) => m.type === "mcp")?.url || d.modules.find((m) => m.type === "folder")?.path || "–" }}{{ d.cloud === "awsSsm" ? " · AWS Session Manager" : d.via ? ` · via ${d.via}` : "" }}</span>
           <span class="chips row">
             <span
               v-for="m in chips(d)"

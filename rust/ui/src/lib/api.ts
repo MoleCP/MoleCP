@@ -358,6 +358,8 @@ export interface ModuleDraft {
   localPort: string;
   target: string;
   dataTab: boolean;
+  /** database: TLS of the client connection through the tunnel (ADR 0047) – verify: PostgreSQL, host:port target. */
+  tls: "prefer" | "require" | "verify";
   /** database: use by AI assistants (MCP); files, mount, folder: AI file access (off = not a file source). */
   ai: "auto" | "named" | "off";
   /** files: scp = server without SFTP subsystem – AI file access uses scp (ADR 0037). */
@@ -403,6 +405,10 @@ export interface ConnectionDraft {
   host: string;
   port: string;
   via: string;
+  /** Reached through a cloud session service instead of a network route (ADR 0047); host = the instance id. */
+  cloud: "none" | "awsSsm";
+  cloudRegion: string;
+  cloudProfile: string;
   user: string;
   key: string;
   auth: "key" | "password";
