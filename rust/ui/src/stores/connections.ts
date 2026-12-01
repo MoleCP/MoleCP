@@ -42,7 +42,7 @@ export function fileAiText(m: ModuleDraft): string {
 export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   const lines: string[] = [];
   if (m.type === "database") {
-    lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : m.engine === "mariadb" ? "MariaDB" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
+    lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : m.engine === "mariadb" ? "MariaDB" : m.engine === "clickhouse" ? "ClickHouse" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
     lines.push(`Data tab: ${m.dataTab ? "yes" : "no"} · AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}`);
     if (m.tls !== "prefer") lines.push(m.tls === "verify" ? "TLS required, certificate checked" : "TLS required");
   }

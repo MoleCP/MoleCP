@@ -36,6 +36,27 @@ pub fn run(c: &mut Checks) {
     qualify_tables(c);
     pretty_sql(c);
     mariadb_dialect(c);
+    clickhouse_sqlite_dialects(c);
+}
+
+/// `ClickHouse` and `SQLite` (ADR 0052): text the scanner could misread as code is refused, not parsed.
+fn clickhouse_sqlite_dialects(c: &mut Checks) {
+    let (ch, lite) = (DatabaseEngine::Clickhouse, DatabaseEngine::Sqlite);
+    c.expect(
+        read_only::check_select("SELECT `plan`, count() FROM analytics.page_views GROUP BY plan", ch).is_ok()
+            && read_only::check("SELECT $$'$$; INSERT INTO t VALUES (1); SELECT '", ch).is_err()
+            && read_only::check("SELECT 1 INTO OUTFILE 'x.csv'", ch).is_err()
+            && read_only::check("INSERT INTO t VALUES (1)", ch).is_err(),
+        "clickhouse: heredocs, INTO OUTFILE and writes refused",
+    );
+    c.expect(
+        read_only::check_select("SELECT \"name\", `type` FROM main.items", lite).is_ok()
+            && read_only::check("SELECT [x'] ; DELETE FROM t; --']", lite).is_err()
+            && read_only::check("SELECT 'a\n.shell rm -rf ~'", lite).is_err()
+            && read_only::check("PRAGMA journal_mode = DELETE", lite).is_err()
+            && read_only::check("ATTACH DATABASE 'x.db' AS x", lite).is_err(),
+        "sqlite: [identifiers], dot-command lines, PRAGMA and ATTACH refused",
+    );
 }
 
 /// `MariaDB` is checked, quoted and completed like `MySQL` (ADR 0051) – the read-only rules may not loosen for it.

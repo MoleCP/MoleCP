@@ -622,6 +622,22 @@ impl<'a> View<'a> {
                     format!("postgresql://{encoded}@127.0.0.1:{port}/{database}"),
                 ),
             ],
+            // the tunnel ends at the native protocol port (9000) – JDBC speaks HTTP, so only the client and its URL
+            DatabaseEngine::Clickhouse => {
+                let mut command = format!("{exe} --host 127.0.0.1 --port {port} --user {user}");
+                if !database.is_empty() {
+                    let _ = write!(command, " --database {database}");
+                }
+                vec![
+                    ("clickhouse-client Command".into(), command),
+                    (
+                        "Connection URL".into(),
+                        format!("clickhouse://{encoded}@127.0.0.1:{port}/{database}"),
+                    ),
+                ]
+            }
+            // no forward, no port – never reached (`forward_port` is None)
+            DatabaseEngine::Sqlite => Vec::new(),
         })
     }
 }

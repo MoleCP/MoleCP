@@ -375,10 +375,7 @@ fn auth_name(auth: LoginAuth) -> &'static str {
 
 /// Client program for the copy menu: the configured path, else the name (found via `PATH` in the user's shell).
 fn client_name(settings: &Settings, engine: DatabaseEngine) -> String {
-    let (path, name) = match engine {
-        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => (&settings.mysql_path, "mysql"),
-        DatabaseEngine::Postgresql => (&settings.psql_path, "psql"),
-    };
+    let (path, name) = (settings.client_setting(engine), engine.client_name());
     let path = path.trim();
     if path.is_empty() {
         name.to_owned()

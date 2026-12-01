@@ -160,6 +160,7 @@ impl TableStructure {
         self.default_collation = match engine {
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => table.as_ref().and_then(|t| t.collation.clone()),
             DatabaseEngine::Postgresql => Some(POSTGRES_DEFAULT_COLLATION.to_owned()),
+            DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => None,
         };
         self.table = table.map(Box::new);
         self
@@ -282,6 +283,16 @@ impl TableStructure {
                  LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> 0 \
                  WHERE n.nspname = {schema} AND c.relname = {name} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
             ),
+            DatabaseEngine::Clickhouse => format!(
+                "SELECT name, type, if(type LIKE 'Nullable(%', 'YES', 'NO'), default_expression, default_kind, \
+                 replaceRegexpAll(comment, '[\\t\\r\\n]+', ' '), NULL FROM system.columns \
+                 WHERE database = {schema} AND table = {name} ORDER BY position"
+            ),
+            // ADR 0052: one file = schema `main`; the table-valued pragmas only read
+            DatabaseEngine::Sqlite => format!(
+                "SELECT name, type, CASE WHEN \"notnull\" THEN 'NO' ELSE 'YES' END, dflt_value, \
+                 CASE WHEN pk > 0 THEN 'primary key' ELSE '' END, '', NULL FROM pragma_table_info({name}) ORDER BY cid"
+            ),
         })
     }
 
@@ -302,6 +313,16 @@ impl TableStructure {
                  JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true \
                  LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum \
                  WHERE n.nspname = {schema} AND t.relname = {name} ORDER BY ix.indisprimary DESC, i.relname, k.ord"
+            ),
+            // the primary key is the sorting key's prefix – the only "index" a MergeTree table has
+            DatabaseEngine::Clickhouse => format!(
+                "SELECT 'PRIMARY', 'PRIMARY', name, 'sorting key' FROM system.columns \
+                 WHERE database = {schema} AND table = {name} AND is_in_primary_key ORDER BY position"
+            ),
+            DatabaseEngine::Sqlite => format!(
+                "SELECT 'PRIMARY', 'PRIMARY', name, '' FROM pragma_table_info({name}) WHERE pk > 0 \
+                 UNION ALL SELECT il.name, CASE WHEN il.\"unique\" THEN 'UNIQUE' ELSE 'INDEX' END, ii.name, '' \
+                 FROM pragma_index_list({name}) il JOIN pragma_index_info(il.name) ii WHERE il.origin <> 'pk'"
             ),
         })
     }
@@ -324,6 +345,11 @@ impl TableStructure {
                  JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col \
                  JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refcol \
                  WHERE con.contype = 'f' AND n.nspname = {schema} AND c.relname = {name} ORDER BY con.conname, k.ord"
+            ),
+            // ClickHouse has no foreign keys
+            DatabaseEngine::Clickhouse => "SELECT '', '', '', '', '' WHERE 1 = 0".to_owned(),
+            DatabaseEngine::Sqlite => format!(
+                "SELECT 'fk_' || id, \"from\", 'main', \"table\", \"to\" FROM pragma_foreign_key_list({name}) ORDER BY id, seq"
             ),
         })
     }

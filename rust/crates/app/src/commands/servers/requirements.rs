@@ -101,6 +101,9 @@ pub fn client_install(engine: DatabaseEngine) -> String {
             DatabaseEngine::Mysql => d.install("default-mysql-client", "mariadb", "mariadb-clients"),
             DatabaseEngine::Mariadb => d.install("mariadb-client", "mariadb", "mariadb-clients"),
             DatabaseEngine::Postgresql => d.install("postgresql-client", "postgresql", "postgresql"),
+            // no distribution package everywhere – ClickHouse's own installer
+            DatabaseEngine::Clickhouse => molecp_data::db::install_hint(engine).to_owned(),
+            DatabaseEngine::Sqlite => d.install("sqlite3", "sqlite", "sqlite"),
         }
     }
 }
@@ -187,9 +190,10 @@ struct Usage {
     security_key: bool,
     mount: bool,
     mysql: bool,
-    /// MariaDB modules: the same client row as MySQL, named and installed as MariaDB's when no MySQL needs it.
+    /// `MariaDB` modules: the same client row as MySQL, named and installed as `MariaDB`'s when no MySQL needs it.
     mariadb: bool,
     postgresql: bool,
+    clickhouse: bool,
     remote_mcp: bool,
     aws_ssm: bool,
 }
@@ -237,6 +241,7 @@ impl Usage {
             mysql: database(DatabaseEngine::Mysql),
             mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
+            clickhouse: database(DatabaseEngine::Clickhouse),
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
             remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
                 e.tunnel
@@ -394,6 +399,15 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             "Data tab and MCP: PostgreSQL queries",
             molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some(),
             Some(client_install(DatabaseEngine::Postgresql)),
+        ));
+    }
+    if usage.clickhouse {
+        list.push(Requirement::new(
+            "clickhouse",
+            "ClickHouse client",
+            "Data tab and MCP: ClickHouse queries",
+            molecp_data::db::client_path(DatabaseEngine::Clickhouse, &settings.clickhouse_path).is_some(),
+            Some(client_install(DatabaseEngine::Clickhouse)),
         ));
     }
     // remote MCP servers (ADR 0034): curl is the HTTP transport – macOS ships it, Linux has it in most installs
@@ -630,6 +644,7 @@ mod tests {
             mysql: true,
             mariadb: true,
             postgresql: true,
+            clickhouse: true,
             remote_mcp: true,
             aws_ssm: true,
         };

@@ -69,6 +69,15 @@ function close() {
         :install="status.tools.mysql.install"
       />
     </SettingsRow>
+    <SettingsRow v-if="status.hasClickhouseServers" label="ClickHouse client">
+      <ToolPathField
+        field="clickhousePath"
+        placeholder="/opt/homebrew/bin/clickhouse"
+        :found="status.tools.clickhouse.found"
+        missing="not found – your ClickHouse databases need clickhouse-client"
+        :install="status.tools.clickhouse.install"
+      />
+    </SettingsRow>
     <SettingsRow v-if="status.hasPostgresServers" label="psql client">
       <ToolPathField
         field="psqlPath"

@@ -161,11 +161,14 @@ pub struct ServerSchema {
 
 impl ServerSchema {
     pub fn database_engine(&self) -> DatabaseEngine {
-        if self.engine.as_deref() == Some(DatabaseEngine::Postgresql.title()) {
-            DatabaseEngine::Postgresql
-        } else {
-            DatabaseEngine::Mysql
-        }
+        [
+            DatabaseEngine::Postgresql,
+            DatabaseEngine::Clickhouse,
+            DatabaseEngine::Sqlite,
+        ]
+        .into_iter()
+        .find(|e| self.engine.as_deref() == Some(e.title()))
+        .unwrap_or(DatabaseEngine::Mysql)
     }
 }
 
@@ -253,6 +256,19 @@ pub const QUERY: &str = "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, t.TA
     WHERE c.TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') \
     ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION";
 
+/// Tables, views and columns of every `ClickHouse` database the user sees (system databases left out).
+pub const CLICKHOUSE_QUERY: &str = "SELECT c.database, c.table, if(t.engine LIKE '%View', 'VIEW', 'BASE TABLE'), \
+    t.total_rows, replaceRegexpAll(t.comment, '[\\t\\r\\n]+', ' '), c.name, c.type, \
+    replaceRegexpAll(c.comment, '[\\t\\r\\n]+', ' ') \
+    FROM system.columns c JOIN system.tables t ON t.database = c.database AND t.name = c.table \
+    WHERE c.database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') AND NOT t.is_temporary \
+    ORDER BY c.database, c.table, c.position";
+
+/// Tables, views and columns of a `SQLite` file – one schema, `main` (ADR 0052).
+pub const SQLITE_QUERY: &str = "SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, \
+    NULL, '', p.name, p.type, '' FROM sqlite_master m JOIN pragma_table_info(m.name) p \
+    WHERE m.type IN ('table', 'view') AND substr(m.name, 1, 7) <> 'sqlite_' ORDER BY m.name, p.cid";
+
 /// Tables, views and columns of the connected `PostgreSQL` database (tabs/newlines in comments replaced –
 /// psql does not escape them).
 pub const POSTGRES_QUERY: &str = "SELECT n.nspname, c.relname, CASE WHEN c.relkind IN ('v', 'm') THEN 'VIEW' ELSE \
@@ -298,7 +314,8 @@ pub fn collect(
     is_access_denied: &dyn Fn(&str) -> bool,
 ) -> Result<ServerSchema, String> {
     let postgres = engine == DatabaseEngine::Postgresql;
-    let engine_title = || postgres.then(|| DatabaseEngine::Postgresql.title().to_owned());
+    // MySQL / MariaDB catalogs carry no engine (files from before 4.2 neither) – every other engine its title
+    let engine_title = || (!engine.is_mysql()).then(|| engine.title().to_owned());
     let denied = |text: String| {
         if !is_access_denied(&text) {
             return Err(trim_ws_nl(&text).to_owned());
@@ -313,7 +330,13 @@ pub fn collect(
         })
     };
     if !postgres {
-        let output = run(QUERY, None, MAX_ROWS);
+        // ClickHouse and SQLite answer in the MySQL batch format (escaped TSV, NULL as "NULL") – ADR 0052
+        let query = match engine {
+            DatabaseEngine::Clickhouse => CLICKHOUSE_QUERY,
+            DatabaseEngine::Sqlite => SQLITE_QUERY,
+            _ => QUERY,
+        };
+        let output = run(query, None, MAX_ROWS);
         if output.failed {
             return denied(output.text);
         }
@@ -323,7 +346,7 @@ pub fn collect(
             access: true,
             error: None,
             tables: parse(&output.text, true),
-            engine: None,
+            engine: engine_title(),
         });
     }
     // PostgreSQL: one connection per database

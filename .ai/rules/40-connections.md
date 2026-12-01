@@ -53,7 +53,7 @@ connections:
           hostkey: SHA256:…
       - type: database
         name: mysql               # unique per connection; further databases are `<connection>/<name>` (ADR 0031)
-        engine: mysql             # explicit: mysql | mariadb | postgresql – never guessed (mariadb = MySQL dialect, ADR 0051)
+        engine: mysql             # explicit: mysql | mariadb | postgresql | clickhouse – never guessed (ADR 0051, 0052)
         local-port: 33238
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
         data-tab: yes             # default yes

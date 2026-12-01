@@ -503,7 +503,8 @@ pub async fn data_completions(
                     .map_or_else(|| "public".to_owned(), |t| completion::sql_schema(t, engine).to_owned());
                 (scoped, Some(schema))
             }
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
+            // a schema is a database (ClickHouse) or the file's `main` (SQLite) – like MySQL
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
                 (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
             }
         };
@@ -536,22 +537,16 @@ pub async fn data_completions(
 /// only (`molecp_sql::pretty`); a text it cannot format without changing it is refused and stays.
 #[tauri::command]
 pub fn data_format_sql(engine: String, sql: String) -> CmdResult<String> {
-    let engine = match engine.as_str() {
-        "mysql" => DatabaseEngine::Mysql,
-        "postgresql" => DatabaseEngine::Postgresql,
-        other => return Err(CommandError::input(format!("Unknown engine: {other}"))),
-    };
+    let engine = DatabaseEngine::from_dialect(&engine)
+        .ok_or_else(|| CommandError::input(format!("Unknown engine: {engine}")))?;
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
     molecp_sql::pretty::format(&sql, engine).map_err(CommandError::input)
 }
 
 #[tauri::command]
 pub fn data_function_hint(engine: String, text: String, cursor: usize) -> CmdResult<Option<FunctionHintDto>> {
-    let engine = match engine.as_str() {
-        "mysql" => DatabaseEngine::Mysql,
-        "postgresql" => DatabaseEngine::Postgresql,
-        other => return Err(CommandError::input(format!("Unknown engine: {other}"))),
-    };
+    let engine = DatabaseEngine::from_dialect(&engine)
+        .ok_or_else(|| CommandError::input(format!("Unknown engine: {engine}")))?;
     validate::text("SQL", &text, validate::MAX_SQL, true)?;
     let cursor = validate::cursor(&text, cursor)?;
     Ok(functions::hint(&text, cursor, engine).map(|hint| FunctionHintDto {

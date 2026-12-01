@@ -27,12 +27,14 @@ pub async fn settings_get(app: AppHandle) -> CmdResult<Settings> {
 }
 
 /// Fields that are file paths or single-line values (no control characters – they end up in argv / configs).
-const SINGLE_LINE_FIELDS: [&str; 7] = [
+const SINGLE_LINE_FIELDS: [&str; 9] = [
     "mountBase",
     "sshfsPath",
     "sshfsOptions",
     "mysqlPath",
     "psqlPath",
+    "clickhousePath",
+    "sqlitePath",
     "terminalApp",
     "glossaryPath",
 ];
@@ -262,6 +264,7 @@ pub struct Tools {
     pub sshfs: ToolStatus,
     pub mysql: ToolStatus,
     pub psql: ToolStatus,
+    pub clickhouse: ToolStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -323,6 +326,8 @@ pub struct SettingsStatus {
     pub has_postgres_servers: bool,
     /// A connection has a MySQL database module – Settings → Databases shows the mysql client then.
     pub has_mysql_servers: bool,
+    /// A connection has a `ClickHouse` module (ADR 0052).
+    pub has_clickhouse_servers: bool,
     /// A connection has a mount module – Settings → Mounts is shown only then.
     pub has_mounts: bool,
     pub catalog: CatalogStatus,
@@ -476,9 +481,11 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
                 found: psql_found,
                 install: requirements::client_install(DatabaseEngine::Postgresql),
             },
+            clickhouse: tool_status(&settings, DatabaseEngine::Clickhouse),
         },
         has_postgres_servers: has_engine(&catalog, DatabaseEngine::Postgresql),
         has_mysql_servers: has_engine(&catalog, DatabaseEngine::Mysql),
+        has_clickhouse_servers: has_engine(&catalog, DatabaseEngine::Clickhouse),
         has_mounts: catalog.selectable().any(|s| s.sftp.is_some()),
         catalog: CatalogStatus {
             summary: core.updater.summary().text,
@@ -519,6 +526,13 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
     }
 }
 
+fn tool_status(settings: &Settings, engine: DatabaseEngine) -> ToolStatus {
+    ToolStatus {
+        found: molecp_data::db::client_path(engine, settings.client_setting(engine)).is_some(),
+        install: requirements::client_install(engine),
+    }
+}
+
 /// Some connection has a database module of this engine (switched on or not – the settings tab is about setting up).
 fn has_engine(catalog: &molecp_engine::servers::Catalog, engine: DatabaseEngine) -> bool {
     catalog
@@ -544,6 +558,8 @@ pub enum PathField {
     SshfsPath,
     MysqlPath,
     PsqlPath,
+    ClickhousePath,
+    SqlitePath,
     TerminalApp,
     MountBase,
 }
@@ -559,7 +575,7 @@ pub async fn settings_choose_path(app: AppHandle, field: PathField) -> CmdResult
         let chosen = match field {
             PathField::SshfsPath => panels::pick_file(core, "Choose sshfs", Some(&bin_dir("/usr/local/bin")), None)
                 .map(|p| p.to_string_lossy().into_owned()),
-            PathField::MysqlPath | PathField::PsqlPath => {
+            PathField::MysqlPath | PathField::PsqlPath | PathField::ClickhousePath | PathField::SqlitePath => {
                 panels::pick_file(core, "Choose the client", Some(&bin_dir("/opt/homebrew/bin")), None)
                     .map(|p| p.to_string_lossy().into_owned())
             }
@@ -580,6 +596,8 @@ pub async fn settings_choose_path(app: AppHandle, field: PathField) -> CmdResult
                 PathField::SshfsPath => &mut s.sshfs_path,
                 PathField::MysqlPath => &mut s.mysql_path,
                 PathField::PsqlPath => &mut s.psql_path,
+                PathField::ClickhousePath => &mut s.clickhouse_path,
+                PathField::SqlitePath => &mut s.sqlite_path,
                 PathField::TerminalApp => &mut s.terminal_app,
                 PathField::MountBase => &mut s.mount_base,
             };

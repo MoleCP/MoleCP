@@ -96,6 +96,40 @@ pub fn mysql_arguments(port: u16, user: &str, database: Option<&str>) -> Vec<Str
     arguments
 }
 
+/// Arguments of `clickhouse-client` (ADR 0052) – the statement goes through stdin. `readonly=2`: the server refuses
+/// every write, settings stay changeable (with `1` it would refuse `max_result_rows` set here). Over the tunnel the
+/// client sees `127.0.0.1`, so a TLS certificate cannot be checked against its name: `require`/`verify` = `--secure`
+/// without the check (like the MySQL clients).
+pub fn clickhouse_arguments(
+    port: u16,
+    user: &str,
+    database: Option<&str>,
+    max_rows: i64,
+    tls: &ClientTls,
+) -> Vec<String> {
+    let mut arguments: Vec<String> = vec![
+        "--host=127.0.0.1".into(),
+        format!("--port={port}"),
+        format!("--user={user}"),
+        "--readonly=2".into(),
+        format!("--max_result_rows={max_rows}"),
+        "--result_overflow_mode=break".into(),
+        "--max_execution_time=110".into(),
+        "--connect_timeout=10".into(),
+        "--format=TabSeparatedWithNames".into(),
+        "--format_tsv_null_representation=NULL".into(),
+        "--output_format_tsv_crlf_end_of_line=0".into(),
+    ];
+    if let Some(database) = database.filter(|d| !d.is_empty()) {
+        arguments.push(format!("--database={database}"));
+    }
+    if tls.mode != DatabaseTls::Prefer {
+        arguments.push("--secure".into());
+        arguments.push("--accept-invalid-certificate".into());
+    }
+    arguments
+}
+
 /// The statement goes through stdin, wrapped in a read-only transaction.
 pub fn mysql_script(statement: &str, max_rows: i64) -> String {
     format!(
@@ -274,6 +308,12 @@ pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
             .any(|m| error.contains(m))
                 || quoted_does_not_exist(error, &["role"])
         }
+        // AUTHENTICATION_FAILED, UNKNOWN_USER, ACCESS_DENIED, REQUIRED_PASSWORD
+        DatabaseEngine::Clickhouse => ["Code: 516.", "Code: 192.", "Code: 497.", "Code: 194."]
+            .iter()
+            .any(|code| error.contains(code)),
+        // a file has no login – an unreadable file is "unable to open", not a denied login
+        DatabaseEngine::Sqlite => false,
     }
 }
 
@@ -282,6 +322,9 @@ pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
     match engine {
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb => error.contains("ERROR 1146") || error.contains("ERROR 1049"),
         DatabaseEngine::Postgresql => quoted_does_not_exist(error, &["relation", "database", "schema"]),
+        // UNKNOWN_TABLE, UNKNOWN_DATABASE
+        DatabaseEngine::Clickhouse => error.contains("Code: 60.") || error.contains("Code: 81."),
+        DatabaseEngine::Sqlite => error.contains("no such table"),
     }
 }
 

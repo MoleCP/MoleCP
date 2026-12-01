@@ -80,6 +80,11 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   MariaDB (ADR 0051): the same test with `MOLECP_TEST_MYSQL_ENGINE=mariadb` against `mariadbd` (Linux cloud session:
   `apt-get install mariadb-server`, `mariadb-install-db --user=root --datadir=<dir>`, run `mariadbd --user=root` – the
   `mysql` user cannot enter the scratchpad; data: the tables named in the test's header).
+- ClickHouse (ADR 0052): `crates/data/tests/clickhouse_e2e.rs` with `MOLECP_TEST_CLICKHOUSE_PORT` / `_PASSWORD` / `_CLIENT`
+  against `testenv`'s `db-clickhouse`. Cloud session: start `dockerd` yourself, `docker compose up -d db-clickhouse`
+  (dummy values for the other `.env` variables), copy the client out (`docker cp <container>:/usr/bin/clickhouse`) and
+  forward the port with `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork TCP:<container ip>:9000` (no `ulimits` in compose
+  – the sandbox refuses `nofile`).
 - **Docker test environment `testenv/`** (README there; names say what a thing is – containers `ssh-*`, `sftp-only`,
   `scp-only`, `db-*`, `mcp-*`, `web-internal`, connections `dev-<target>-<login>`): jump host, MySQL host (socket
   forward), PostgreSQL host, multi-database host with password + passphrase logins (MySQL, PostgreSQL, a second MySQL
