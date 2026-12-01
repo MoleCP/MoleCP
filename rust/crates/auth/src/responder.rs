@@ -31,6 +31,13 @@ fn ok(value: &str) -> Answer {
 impl Auth {
     /// One request from the socket (not `Notice` – touch notices are handled by the server).
     pub(crate) fn respond(&self, kind: Kind, prompt: &str, pid: i32, trusted: bool) -> Answer {
+        // Second line of defense (ADR 0046): the helper classified the prompt, but saved passphrases and PINs are only
+        // ever handed out for ssh's own wording – never for a server-chosen keyboard-interactive text.
+        let kind = if kind == Kind::Passphrase && askpass::kind(prompt, None) != Kind::Passphrase {
+            Kind::Code
+        } else {
+            kind
+        };
         if !trusted && kind.is_secret() {
             return self.ask_without_saved_values(prompt, NOTE_FOREIGN_PEER);
         }
@@ -77,22 +84,19 @@ impl Auth {
 
     /// Dialog without saved values (foreign peer): nothing cached, nothing read from or written to the store.
     fn ask_without_saved_values(&self, prompt: &str, note: &'static str) -> Answer {
-        let is_code = askpass::is_one_time_code_prompt(prompt);
         let key_file = if askpass::fallback_verifies_key_file(prompt) {
             existing_key_file(&askpass::passphrase_account(prompt))
         } else {
             None
         };
-        let kind = if is_code {
-            Kind::Code
-        } else if askpass::is_password_prompt(prompt) {
-            Kind::Password
-        } else {
-            Kind::Passphrase
+        let kind = match askpass::kind(prompt, None) {
+            Kind::Password => Kind::Password,
+            Kind::Passphrase => Kind::Passphrase,
+            _ => Kind::Code,
         };
         let mut dialog = SecretPrompt {
             kind,
-            is_pin: !is_code && askpass::is_pin_prompt(prompt),
+            is_pin: kind == Kind::Passphrase && askpass::is_pin_prompt(prompt),
             title: askpass::fallback_dialog_title(prompt),
             headline: None,
             note: Some(note),

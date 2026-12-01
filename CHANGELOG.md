@@ -7,6 +7,20 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-11-30 (not yet released)
 
+- **Security fixes** (audit of 2026-11-30):
+  - A server could ask for a key passphrase with its own login prompt and receive the saved passphrase. Prompts a
+    server writes are now never answered with saved passphrases or PINs – they are asked like one-time codes. On
+    Linux, **Settings → Requirements** flags an OpenSSH older than 8.4 (it cannot tell server prompts apart).
+  - A crafted database name in an AI assistant's request could send a PostgreSQL password to another server. Database
+    names are now always passed as names only.
+  - AI assistants could follow symbolic links out of a shared local folder. Links inside a local file source are no
+    longer followed.
+  - Remote MCP servers reached over plain **http://** (no tunnel) show a warning in Settings → MCP, in the connection
+    editor and when importing. Login servers that would receive tokens unencrypted are refused.
+  - Importing a connection whose control socket lies outside your home folder (e.g. `/tmp`) shows it as a risk.
+  - Smaller hardening: sockets in a folder of another user are refused (Linux), login dialogs can only call their own
+    functions, no proxy from the environment for MCP requests, a crash in the OAuth login page fixed.
+
 - **Settings hold the configuration, the main window the daily work**: the main window has three tabs – **Connect**
   (⌘1), **Data** (⌘2) and **Activity** (⌘3). The former **Connections** and **MCP** tabs moved into Settings:
   **Settings → Connections** (connection list, import, export, SSH export) and **Settings → MCP** with the sections

@@ -99,6 +99,10 @@ connections:
   values are names (`glossary::SourceScope::parse`) – a file with anything else is refused. A file dedicated to a
   connection/database starts with `scope:` and holds its terms under `terms:` (ADR 0044; a term's own scope must lie
   inside it); without `scope` it stays a plain list. Round trip: `--render-glossary` twice.
+- Remote MCP over `http://` to another machine without a tunnel is a warning (`connections::is_unencrypted_mcp_url`
+  – import review, Settings → MCP, editor); OAuth endpoints from the server's metadata must be https / loopback /
+  the MCP host when it is http already (`remote::login_endpoint_allowed`). `control.path` outside `~/`/`%d/` is an
+  import risk (ADR 0046).
 - Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid
   well-known local ports (5432, 3306).
 - Everyone should use the same local ports: per-user port changes exist but are **not documented** for users. For

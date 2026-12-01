@@ -193,6 +193,16 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
     if c.forward_agent == Some(true) {
         list.push("Forwards your ssh-agent to the server".to_owned());
     }
+    if let Some(path) = c
+        .control_path
+        .as_deref()
+        .filter(|p| crate::connections::control_path_is_shared(p))
+    {
+        list.push(format!(
+            "Control socket {path} lies outside your home folder – another user of this computer could take over \
+             the connection"
+        ));
+    }
     for m in &c.modules {
         match &m.kind {
             ModuleKind::Mount { endpoint: Some(e), .. } => {
@@ -212,6 +222,14 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
             }
             ModuleKind::Mcp(mcp) => {
                 list.push(format!("“{}” sends AI assistant requests to {}", mcp.name, mcp.url));
+                let tunnelled = mcp.local_port.is_some() && c.has_ssh();
+                if crate::connections::is_unencrypted_mcp_url(&mcp.url, tunnelled) {
+                    list.push(format!(
+                        "“{}” is {}",
+                        mcp.name,
+                        crate::connections::UNENCRYPTED_MCP_WARNING
+                    ));
+                }
             }
             _ => {}
         }

@@ -160,8 +160,10 @@ pub fn curl_config(request: &Request) -> String {
     let mut lines = vec![
         format!("url = {}", config_value(&request.url)),
         format!("request = {}", config_value(request.method)),
-        // only http(s), no redirects to anything else, no proxy from the environment surprises the token
+        // only http(s), no redirects to anything else
         "proto = \"=http,https\"".to_owned(),
+        // no proxy from the environment (`http(s)_proxy`, `ALL_PROXY`) sees the token or the tunnel's 127.0.0.1
+        "noproxy = \"*\"".to_owned(),
         format!("max-time = {REQUEST_SECONDS}"),
         "connect-timeout = 15".to_owned(),
     ];
@@ -665,7 +667,11 @@ impl Remote {
             return Err(format!("{} needs no login", ep.title()));
         }
         let mut candidates = Vec::new();
-        if let Some(u) = probe.header("www-authenticate").and_then(pure::resource_metadata_url) {
+        if let Some(u) = probe
+            .header("www-authenticate")
+            .and_then(pure::resource_metadata_url)
+            .filter(|u| pure::same_origin(u, &url))
+        {
             candidates.push(u);
         }
         candidates.extend(pure::resource_metadata_candidates(&url));
@@ -686,6 +692,22 @@ impl Remote {
             .find_map(|u| get(u))
             .ok_or("The login server could not be read")?;
         let server: AuthServer = pure::parse_auth_server(&metadata)?;
+        // no unencrypted login endpoints behind an encrypted MCP server (ADR 0046)
+        for endpoint in [
+            Some(&server.authorization_endpoint),
+            Some(&server.token_endpoint),
+            server.registration_endpoint.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !pure::login_endpoint_allowed(endpoint, &ep.url) && !pure::login_endpoint_allowed(endpoint, &url) {
+                return Err(format!(
+                    "The login server of {} uses unencrypted http ({endpoint}) – refused; it must use https://",
+                    ep.title()
+                ));
+            }
+        }
         // 2. loopback listener, then the client registration with its redirect URI
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("No local port for the login: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -908,10 +930,11 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("proto = \"=http,https\""));
+        assert!(text.contains("noproxy = \"*\""));
         assert!(text.contains("connect-to = \"x:443:127.0.0.1:4000\""));
         assert_eq!(
             text.lines().count(),
-            8,
+            9,
             "one option per line – a value can't start a new option"
         );
     }

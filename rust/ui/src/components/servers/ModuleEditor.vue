@@ -257,6 +257,10 @@ function engine(v: "mysql" | "postgresql") {
           @update:model-value="cs.touch()"
         />
       </FormRow>
+      <!-- display hint only – the rule itself is molecp_core::connections::is_unencrypted_mcp_url (ADR 0046) -->
+      <span v-if="/^http:\/\/(?!127\.|localhost[:/]|\[::1\])/i.test(module.url.trim()) && !module.tunnel" class="orange small hint row">
+        <Icon name="warning" :size="12" />http:// is not encrypted – requests and login tokens can be read on the network. Use https:// or reach it through this server.
+      </span>
     </template>
 
     <ModulePersonal :draft="draft" :module="module" />

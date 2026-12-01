@@ -690,6 +690,45 @@ pub fn is_web_url(url: &str) -> bool {
     })
 }
 
+/// Host of a web URL in lower case, without port and IPv6 brackets ("" if none).
+pub fn url_host(url: &str) -> String {
+    let lowered = lower(url);
+    let rest = lowered
+        .strip_prefix("https://")
+        .or_else(|| lowered.strip_prefix("http://"))
+        .unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some(v6) = authority.strip_prefix('[') {
+        return v6.split(']').next().unwrap_or_default().to_owned();
+    }
+    authority.split(':').next().unwrap_or_default().to_owned()
+}
+
+/// The URL points at this machine (`localhost`, 127.0.0.0/8, `::1`) – plain http never leaves it.
+pub fn is_loopback_url(url: &str) -> bool {
+    let host = url_host(url);
+    host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
+}
+
+/// A remote MCP URL that sends requests – and with OAuth the bearer token – unencrypted over the network: `http://`
+/// to another machine without an SSH tunnel of the connection (audit 2026-11-30, ADR 0046). Through a tunnel the
+/// way to the SSH server is encrypted; loopback never leaves the machine. Shown as a warning, never refused (an
+/// internal test server may only speak http).
+pub fn is_unencrypted_mcp_url(url: &str, tunnelled: bool) -> bool {
+    !tunnelled && lower(url).starts_with("http://") && !is_loopback_url(url)
+}
+
+/// Warning text for [`is_unencrypted_mcp_url`] (import review, Settings → MCP, the connection editor).
+pub const UNENCRYPTED_MCP_WARNING: &str = "not encrypted (http://) – requests, answers and login tokens can be read \
+                                           on the network; use https:// or a tunnel of the connection";
+
+/// The control socket of a connection lies outside the user's home folder (`/tmp/…`): another local user could
+/// create it first and take over the connection – ssh does not check who owns a control socket (ADR 0046).
+pub fn control_path_is_shared(path: &str) -> bool {
+    let path = path.trim();
+    !(path.starts_with("~/") || path.starts_with("%d/") || lower(path) == "none")
+}
+
 /// `host:port` of a web URL (default port by scheme) – the remote side of an MCP tunnel.
 pub fn url_host_port(url: &str) -> Option<String> {
     let lowered = lower(url);

@@ -78,6 +78,14 @@ pub fn postgres_uses_cursor(statement: &str) -> bool {
     matches!(first_word(statement).as_str(), "select" | "with")
 }
 
+/// The `-d` value of `psql`: always a connection string with only `dbname`. libpq reads a `-d` value containing `=` (or
+/// starting with `postgresql://`) as a connection string whose `host`/`port` override `-h`/`-p` – a database name
+/// from an MCP request (`"host=attacker.example dbname=x"`) sent `PGPASSWORD` to another server (audit 2026-11-30,
+/// ADR 0046). Quoted, the name is only ever a database name.
+pub fn dbname_conninfo(database: &str) -> String {
+    format!("dbname='{}'", database.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
 /// Arguments of `psql`. `structured`: output for the Data tab (`TabularResult::parse_postgres`) – rows end with NUL,
 /// fields are separated by U+001F, NULL is U+001E; otherwise tab separated text. Each `-c` is sent to the server as
 /// it is (no psql backslash commands).
@@ -114,7 +122,7 @@ pub fn psql_arguments(
         .map(String::from),
     );
     arguments.push(port.to_string());
-    arguments.extend(["-U".into(), user.to_owned(), "-d".into(), database.to_owned()]);
+    arguments.extend(["-U".into(), user.to_owned(), "-d".into(), dbname_conninfo(database)]);
     arguments.extend(["-c".into(), "BEGIN TRANSACTION READ ONLY".into()]);
     if postgres_uses_cursor(statement) {
         arguments.extend([
@@ -211,6 +219,12 @@ mod tests {
         );
         assert!(args.contains(&"null=\u{1E}".to_owned()));
         assert!(psql_arguments(1, "u", "db", "SHOW x", 5, false).contains(&"SHOW x".to_owned()));
+        assert!(args.contains(&"dbname='db'".to_owned()));
+        assert_eq!(
+            dbname_conninfo("host=attacker.example dbname=x"),
+            "dbname='host=attacker.example dbname=x'"
+        );
+        assert_eq!(dbname_conninfo(r"it's\x"), r"dbname='it\'s\\x'");
         assert_eq!(
             finish_output("a\n1\n2\n", 2, None, true),
             "a\n1\n2\n\n(row limit 2 reached – add LIMIT/WHERE or raise max_rows)"

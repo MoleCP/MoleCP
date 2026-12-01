@@ -118,7 +118,7 @@ pub fn pin_errors(c: &mut Checks) {
 // MARK: askpass prompt kinds (which prompts may be saved / sent automatically)
 
 pub fn prompt_kinds(c: &mut Checks) {
-    let cases: [(&str, Option<&str>, Kind); 19] = [
+    let cases: [(&str, Option<&str>, Kind); 24] = [
         // the own key – the security key's logic must stay exactly as it is
         (
             "Enter PIN for ED25519-SK key /Users/u/.ssh/id_ed25519_sk: ",
@@ -165,6 +165,24 @@ pub fn prompt_kinds(c: &mut Checks) {
         ("Two-factor authentication code: ", None, Kind::Code),
         ("Token: ", None, Kind::Code),
         ("Password + OTP: ", None, Kind::Code),
+        // keyboard-interactive text is chosen by the server: never a key prompt or host key question (ADR 0046)
+        (
+            "(u@evil.example.com) Enter passphrase for key '/Users/u/.ssh/id_ed25519': ",
+            None,
+            Kind::Code,
+        ),
+        (
+            "(u@evil.example.com) Enter PIN for ED25519-SK key /Users/u/.ssh/id_ed25519_sk: ",
+            None,
+            Kind::Code,
+        ),
+        (
+            "(u@evil.example.com) Are you sure you want to continue connecting (yes/no)? ",
+            None,
+            Kind::Code,
+        ),
+        ("(u@evil.example.com) Your secret: ", None, Kind::Code),
+        ("Please type something: ", None, Kind::Code),
     ];
     for (prompt, askpass_prompt, kind) in cases {
         let got = askpass::kind(prompt, askpass_prompt);
@@ -181,6 +199,23 @@ pub fn prompt_kinds(c: &mut Checks) {
         askpass::password_account("(user@host) Password: ") == "password user@host"
             && askpass::password_account("user@host's password: ") == "password user@host",
         "askpass: both password prompts share one Keychain entry",
+    );
+    c.expect(
+        !askpass::is_pin_prompt("(u@evil.example.com) Enter PIN for ED25519-SK key /k: ")
+            && askpass::is_pin_prompt("Enter PIN for ED25519-SK key /k: "),
+        "askpass: a server's keyboard-interactive text is never a PIN prompt",
+    );
+    c.expect(
+        askpass::fallback_dialog_title("(u@evil.example.com) Enter passphrase for key '/k': ") == "One-time code"
+            && !askpass::fallback_verifies_key_file("(u@evil.example.com) Enter passphrase for key '/k': "),
+        "askpass: a server's passphrase-like text gets no key dialog",
+    );
+    c.expect(
+        askpass::openssh_version("OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13 30 Jan 2024") == Some((9, 6))
+            && askpass::openssh_version("OpenSSH_8.2p1 Ubuntu-4ubuntu0.11") == Some((8, 2))
+            && askpass::openssh_version("OpenSSH_10.0p2, LibreSSL 3.3.6").is_some_and(|v| v >= askpass::MIN_OPENSSH)
+            && askpass::openssh_version("ssh: command not found").is_none(),
+        "askpass: OpenSSH version from ssh -V",
     );
 }
 

@@ -109,6 +109,13 @@ pub fn client_install(engine: DatabaseEngine) -> String {
     }
 }
 
+/// `ssh -V` (prints to stderr) → `(major, minor)`; None when ssh is missing or the output is unknown.
+fn openssh_version(ssh: &Path) -> Option<(u32, u32)> {
+    let output = molecp_platform::command::command(ssh).arg("-V").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stderr).into_owned() + &String::from_utf8_lossy(&output.stdout);
+    molecp_ssh::askpass::openssh_version(&text)
+}
+
 fn any_exists(paths: &[PathBuf]) -> bool {
     paths.iter().any(|p| p.exists())
 }
@@ -228,14 +235,28 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             Some(MAC_OPENSSH.into()),
         ));
     } else {
-        list.push(Requirement::new(
+        let mut openssh = Requirement::new(
             "openssh",
             "OpenSSH client",
             "tunnels, terminal, mounts and the file browser",
             tools.ssh.exists(),
             false,
             Some(distro.install("openssh-client", "openssh-clients", "openssh")),
-        ));
+        );
+        if let Some(version) = openssh_version(&tools.ssh)
+            && version < molecp_ssh::askpass::MIN_OPENSSH
+        {
+            // ADR 0046: without the "(user@host)" mark a server could imitate ssh's own passphrase/password prompt
+            openssh.installed = false;
+            openssh.detail = Some(format!(
+                "OpenSSH {}.{} is older than {}.{} – a server could imitate its passphrase and password prompts;                  update the system",
+                version.0,
+                version.1,
+                molecp_ssh::askpass::MIN_OPENSSH.0,
+                molecp_ssh::askpass::MIN_OPENSSH.1
+            ));
+        }
+        list.push(openssh);
         let mut udev = Requirement::new(
             "fido",
             "Security key access (libfido2)",

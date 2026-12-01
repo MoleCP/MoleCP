@@ -93,6 +93,7 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
         <Icon name="sparkles" :size="11" />All MCP servers
       </button>
     </div>
+    <p v-if="server.warning" class="orange selectable row small"><Icon name="warning" />{{ server.warning }}</p>
     <p v-if="error" class="red selectable row small"><Icon name="xOctagon" />{{ error }}</p>
     <div class="row write">
       <label class="check" v-tip="'Writing tools are offered to the AI assistant, but each call still needs your approval'">

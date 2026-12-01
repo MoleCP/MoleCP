@@ -500,7 +500,7 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
 const remoteServers: RemoteServerView[] = [
   {
     key: "M1/common", title: "team-mcp · common", connection: "team-mcp", url: "https://mcp.example.com/mcp", oauth: true,
-    loggedIn: false, tunnelServer: "", tunnelState: "", writeAccess: false, fetched: "2026-11-24 09:12:00", pending: 2,
+    loggedIn: false, tunnelServer: "", tunnelState: "", writeAccess: false, fetched: "2026-11-24 09:12:00", pending: 2, warning: null,
     tools: [
       { name: "list_tables", description: "Lists the tables of the warehouse", readOnlyHint: true, state: "confirmed", access: "read" },
       { name: "query", description: "Runs a read-only SQL query", readOnlyHint: true, state: "changed", access: "read" },
@@ -514,7 +514,7 @@ function dataMcpView(): RemoteServerView {
   return {
     key: MCP_KEY, title: "shop-db1 · common", connection: "shop-db1", url: "http://mcp.example.test:8080/mcp", oauth: true,
     loggedIn: mcpMock.loggedIn, tunnelServer: "shop-db1", tunnelState: "connected", writeAccess: false, fetched: mcpMock.fetched,
-    tools, pending: tools.filter((t) => t.state !== "confirmed").length,
+    tools, pending: tools.filter((t) => t.state !== "confirmed").length, warning: null,
   };
 }
 function remoteUpdate(key: string, change: (s: RemoteServerView) => void): RemoteServerView {
