@@ -38,6 +38,9 @@ pub const MYSQL_CANDIDATES: &[&str] = &[
     "/usr/local/mysql/bin/mysql",
     "/home/linuxbrew/.linuxbrew/bin/mysql",
     "/home/linuxbrew/.linuxbrew/opt/mysql-client/bin/mysql",
+    // `brew install mariadb` (MariaDB modules, ADR 0051)
+    "/opt/homebrew/bin/mariadb",
+    "/usr/local/bin/mariadb",
     // MariaDB's own name first: invoked as `mysql`, MariaDB 11+ prints "Deprecated program name …" to stderr, which
     // would precede every real error message (Arch / CachyOS only ship MariaDB's client; it reads MySQL 8 fine)
     "/usr/bin/mariadb",
@@ -64,8 +67,11 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
     let mac = std::env::consts::OS == "macos";
     match (engine, mac) {
         (DatabaseEngine::Mysql, true) => "brew install mysql-client",
+        // MariaDB's own client (MySQL's lacks MariaDB's ed25519 / PAM logins); Homebrew has it only with the server
+        (DatabaseEngine::Mariadb, true) => "brew install mariadb",
         (DatabaseEngine::Postgresql, true) => "brew install libpq",
         (DatabaseEngine::Mysql, false) => "sudo apt install default-mysql-client (or your distribution's mysql client)",
+        (DatabaseEngine::Mariadb, false) => "sudo apt install mariadb-client (or your distribution's mariadb client)",
         (DatabaseEngine::Postgresql, false) => "sudo apt install postgresql-client (or your distribution's psql)",
     }
 }
@@ -88,7 +94,7 @@ pub fn is_executable(path: &Path) -> bool {
 /// First installed client of the engine.
 pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
     let candidates = match engine {
-        DatabaseEngine::Mysql => MYSQL_CANDIDATES,
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => MYSQL_CANDIDATES,
         DatabaseEngine::Postgresql => PSQL_CANDIDATES,
     };
     candidates.iter().map(PathBuf::from).find(|p| is_executable(p))
@@ -361,7 +367,7 @@ impl DatabaseConnection {
     fn execute(&self, spec: &CommandSpec) -> Result<String, String> {
         let output = run_client(spec);
         let program = match self.engine {
-            DatabaseEngine::Mysql => "mysql",
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => "mysql",
             DatabaseEngine::Postgresql => "psql",
         };
         match output.status {
@@ -391,7 +397,7 @@ impl DatabaseConnection {
     pub fn run(&self, statement: &str, database: Option<&str>, max_rows: i64, max_output: Option<usize>) -> RunOutput {
         let target = non_empty(database).or(self.database.as_deref());
         let result = match self.engine {
-            DatabaseEngine::Mysql => self
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => self
                 .execute(&self.mysql_command(statement, target, max_rows))
                 .map(|out| client::finish_output(&out, max_rows, max_output, true)),
             DatabaseEngine::Postgresql => self
@@ -408,7 +414,7 @@ impl DatabaseConnection {
     /// values stay inside the value, NULL distinct from 'NULL'). `Err` = error text. Blocking.
     pub fn run_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
         match self.engine {
-            DatabaseEngine::Mysql => {
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
                 let output = self.run(statement, database, max_rows, None);
                 if output.failed {
                     return Err(trim_ws_nl(&output.text).to_owned());
@@ -476,7 +482,7 @@ pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &s
              login in MoleCP: {place}.",
             source.title(),
             user,
-            if source.engine == DatabaseEngine::Mysql {
+            if source.engine.is_mysql() {
                 " (MySQL auth_socket)"
             } else {
                 ""
@@ -579,15 +585,11 @@ pub fn database_connection(
     };
     let settings = app.settings();
     let configured = match engine {
-        DatabaseEngine::Mysql => &settings.mysql_path,
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => &settings.mysql_path,
         DatabaseEngine::Postgresql => &settings.psql_path,
     };
     let Some(client) = client_path(engine, configured) else {
-        let name = if engine == DatabaseEngine::Mysql {
-            "mysql"
-        } else {
-            "psql"
-        };
+        let name = if engine.is_mysql() { "mysql" } else { "psql" };
         return Err(DatabaseError::new(format!(
             "No {name} client found – install it with `{}` or set the path in Settings → Databases.",
             install_hint(engine)

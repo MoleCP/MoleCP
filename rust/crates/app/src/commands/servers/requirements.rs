@@ -99,6 +99,7 @@ pub fn client_install(engine: DatabaseEngine) -> String {
         let d = Distro::detect();
         match engine {
             DatabaseEngine::Mysql => d.install("default-mysql-client", "mariadb", "mariadb-clients"),
+            DatabaseEngine::Mariadb => d.install("mariadb-client", "mariadb", "mariadb-clients"),
             DatabaseEngine::Postgresql => d.install("postgresql-client", "postgresql", "postgresql"),
         }
     }
@@ -186,6 +187,8 @@ struct Usage {
     security_key: bool,
     mount: bool,
     mysql: bool,
+    /// MariaDB modules: the same client row as MySQL, named and installed as MariaDB's when no MySQL needs it.
+    mariadb: bool,
     postgresql: bool,
     remote_mcp: bool,
     aws_ssm: bool,
@@ -232,6 +235,7 @@ impl Usage {
             }),
             mount: active.iter().any(|s| s.sftp.is_some()),
             mysql: database(DatabaseEngine::Mysql),
+            mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
             remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
@@ -360,13 +364,27 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
         }
         list.push(sshfs_item);
     }
-    if usage.mysql {
+    if usage.mysql || usage.mariadb {
+        // one client for both (ADR 0051) – MariaDB's install command only when no MySQL database needs one
+        let (name, feature, engine) = match (usage.mysql, usage.mariadb) {
+            (true, true) => (
+                "MySQL / MariaDB client",
+                "Data tab and MCP: MySQL and MariaDB queries",
+                DatabaseEngine::Mysql,
+            ),
+            (false, _) => (
+                "MariaDB client",
+                "Data tab and MCP: MariaDB queries",
+                DatabaseEngine::Mariadb,
+            ),
+            (true, false) => ("MySQL client", "Data tab and MCP: MySQL queries", DatabaseEngine::Mysql),
+        };
         list.push(Requirement::new(
             "mysql",
-            "MySQL client",
-            "Data tab and MCP: MySQL queries",
-            molecp_data::db::client_path(DatabaseEngine::Mysql, &settings.mysql_path).is_some(),
-            Some(client_install(DatabaseEngine::Mysql)),
+            name,
+            feature,
+            molecp_data::db::client_path(engine, &settings.mysql_path).is_some(),
+            Some(client_install(engine)),
         ));
     }
     if usage.postgresql {
@@ -610,6 +628,7 @@ mod tests {
             security_key: true,
             mount: true,
             mysql: true,
+            mariadb: true,
             postgresql: true,
             remote_mcp: true,
             aws_ssm: true,

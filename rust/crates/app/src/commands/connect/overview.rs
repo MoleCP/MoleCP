@@ -376,7 +376,7 @@ fn auth_name(auth: LoginAuth) -> &'static str {
 /// Client program for the copy menu: the configured path, else the name (found via `PATH` in the user's shell).
 fn client_name(settings: &Settings, engine: DatabaseEngine) -> String {
     let (path, name) = match engine {
-        DatabaseEngine::Mysql => (&settings.mysql_path, "mysql"),
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => (&settings.mysql_path, "mysql"),
         DatabaseEngine::Postgresql => (&settings.psql_path, "psql"),
     };
     let path = path.trim();
@@ -423,7 +423,7 @@ fn forward_views(
                     .forward_port(server, index)
                     .map(|p| p.to_string())
                     .unwrap_or_default(),
-                engine: f.engine().map(DatabaseEngine::as_str),
+                engine: f.engine().map(DatabaseEngine::dialect_name),
                 source: source_of(index).map(|s| s.id.clone()),
                 copy_items,
                 kind: match f.kind {

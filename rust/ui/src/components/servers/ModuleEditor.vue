@@ -4,7 +4,7 @@
 // this machine, ADR 0035).
 import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
-import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
+import { api, type ConnectionDraft, type DraftEngine, type ModuleDraft } from "../../lib/api";
 import { MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
 import ModulePersonal from "./ModulePersonal.vue";
@@ -37,7 +37,7 @@ const scope = computed({
   },
 });
 const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== props.draft.id).flatMap((x) => x.aliasList.filter(Boolean)));
-const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432" } as const;
+const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", mariadb: "/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432" } as const;
 const aiTip =
   "AI assistants (MoleCP's MCP file tools): not shared = no file source; offered = listed in list_file_sources; only when named = only when you name it. You are asked before any access; remote files are read over SFTP, never through a mount.";
 async function chooseFolder() {
@@ -47,13 +47,13 @@ async function chooseFolder() {
     cs.touch();
   }
 }
-function engine(v: "mysql" | "postgresql") {
+function engine(v: DraftEngine) {
   const old = m.value.engine;
   m.value.engine = v;
   if (!m.value.target || m.value.target === databaseTargets[old]) m.value.target = databaseTargets[v];
-  if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : "mysql";
-  // the MySQL clients cannot check the certificate through the tunnel (ADR 0047)
-  if (v === "mysql" && m.value.tls === "verify") m.value.tls = "require";
+  if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : v;
+  // the MySQL / MariaDB clients cannot check the certificate through the tunnel (ADR 0047)
+  if (v !== "postgresql" && m.value.tls === "verify") m.value.tls = "require";
   cs.touch();
 }
 const tlsTip =
@@ -201,8 +201,8 @@ const tlsTip =
       <FormRow label="Engine">
         <Segmented
           :model-value="module.engine"
-          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'postgresql', label: 'PostgreSQL' }]"
-          @update:model-value="engine($event as 'mysql' | 'postgresql')"
+          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }]"
+          @update:model-value="engine($event as DraftEngine)"
         />
       </FormRow>
       <FormRow label="Name"><input v-model="module.name" placeholder="e.g. mysql" class="short" /></FormRow>

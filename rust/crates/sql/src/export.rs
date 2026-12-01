@@ -227,7 +227,7 @@ pub fn render(
                 {
                     return hex;
                 }
-                let escaped = if engine == DatabaseEngine::Mysql {
+                let escaped = if engine.is_mysql() {
                     text.replace('\\', "\\\\").replace('\'', "''")
                 } else {
                     text.replace('\'', "''")

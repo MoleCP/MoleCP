@@ -17,7 +17,7 @@ pub enum DataSourceKind {
 impl DataSourceKind {
     pub fn from_engine(engine: Option<DatabaseEngine>) -> Self {
         match engine {
-            Some(DatabaseEngine::Mysql) => Self::Mysql,
+            Some(DatabaseEngine::Mysql | DatabaseEngine::Mariadb) => Self::Mysql,
             Some(DatabaseEngine::Postgresql) => Self::Postgresql,
             None => Self::Sql,
         }

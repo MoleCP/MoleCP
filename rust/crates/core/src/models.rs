@@ -37,6 +37,8 @@ impl LoginAuth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DatabaseEngine {
     Mysql,
+    /// MariaDB (ADR 0051): the MySQL dialect, client and read-only rules – its own name in the file and the UI.
+    Mariadb,
     Postgresql,
 }
 
@@ -44,6 +46,7 @@ impl DatabaseEngine {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Mysql => "mysql",
+            Self::Mariadb => "mariadb",
             Self::Postgresql => "postgresql",
         }
     }
@@ -51,6 +54,7 @@ impl DatabaseEngine {
     pub fn title(self) -> &'static str {
         match self {
             Self::Mysql => "MySQL",
+            Self::Mariadb => "MariaDB",
             Self::Postgresql => "PostgreSQL",
         }
     }
@@ -58,9 +62,21 @@ impl DatabaseEngine {
     pub fn from_raw(value: &str) -> Option<Self> {
         match value {
             "mysql" => Some(Self::Mysql),
+            "mariadb" => Some(Self::Mariadb),
             "postgresql" => Some(Self::Postgresql),
             _ => None,
         }
+    }
+
+    /// The SQL dialect the UI works with (`mysql` / `postgresql`): the Data tab, editor, completion and logins know
+    /// these two – MariaDB is MySQL there (ADR 0051). `as_str` stays the file / MCP name.
+    pub fn dialect_name(self) -> &'static str {
+        if self.is_mysql() { "mysql" } else { "postgresql" }
+    }
+
+    /// MySQL or MariaDB: the same SQL dialect, client (`mysql` / `mariadb`) and read-only rules (ADR 0051).
+    pub fn is_mysql(self) -> bool {
+        matches!(self, Self::Mysql | Self::Mariadb)
     }
 }
 

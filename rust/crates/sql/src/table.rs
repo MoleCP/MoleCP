@@ -141,11 +141,7 @@ impl TableQuery {
 
     fn column_list(&self) -> String {
         let empty = BTreeSet::new();
-        let hex = if self.engine() == DatabaseEngine::Mysql {
-            &self.binary
-        } else {
-            &empty
-        };
+        let hex = if self.engine().is_mysql() { &self.binary } else { &empty };
         let list = match &self.columns {
             Some(columns) => Some(columns),
             None if !hex.is_empty() => Some(&self.all_columns),

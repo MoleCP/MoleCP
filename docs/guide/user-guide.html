@@ -93,7 +93,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <tr><td>OpenSSH client (Linux) / OpenSSH from Homebrew (macOS)</td><td>any SSH connection / logins with a security key – Apple's ssh can't use them</td></tr>
   <tr><td>libfido2 (Linux)</td><td>logins with a security key</td></tr>
   <tr><td>sshfs + macFUSE or FUSE-T (Linux: FUSE 3)</td><td>a mount module</td></tr>
-  <tr><td><code>mysql</code> / <code>psql</code> client</td><td>a MySQL / PostgreSQL database module (Data tab and AI assistants)</td></tr>
+  <tr><td><code>mysql</code> (or <code>mariadb</code>) / <code>psql</code> client</td><td>a MySQL / MariaDB / PostgreSQL database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
   <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
   <tr><td>MCP in Claude Code / Claude Desktop / Grok Build / OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
@@ -172,7 +172,7 @@ module.</figcaption></figure>
   <tr><td>Files</td><td>file browser over the SSH login (start folder optional)</td></tr>
   <tr><td>Mount</td><td>SFTP folder in the Finder – on the connection's host or on <b>another host</b> (own port,
     jump host, user, host key)</td></tr>
-  <tr><td>Database</td><td>MySQL / PostgreSQL through its own tunnel; choose whether it appears in the Data tab and
+  <tr><td>Database</td><td>MySQL, MariaDB or PostgreSQL through its own tunnel; choose whether it appears in the Data tab and
     whether AI assistants may use it automatically, only when named, or not at all</td></tr>
   <tr><td>Port forward</td><td>any port, optionally with a web address for “Open” (http/https only)</td></tr>
   <tr><td>MCP server</td><td>a remote MCP server for AI assistants – directly by URL or through the connection</td></tr>

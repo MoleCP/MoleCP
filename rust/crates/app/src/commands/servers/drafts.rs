@@ -78,6 +78,7 @@ pub enum SummariesDraft {
 pub enum EngineDraft {
     #[default]
     Mysql,
+    Mariadb,
     Postgresql,
 }
 
@@ -337,6 +338,7 @@ impl ModuleDraft {
                 d.name.clone_from(&db.name);
                 d.engine = match db.engine {
                     DatabaseEngine::Mysql => EngineDraft::Mysql,
+                    DatabaseEngine::Mariadb => EngineDraft::Mariadb,
                     DatabaseEngine::Postgresql => EngineDraft::Postgresql,
                 };
                 d.local_port = port_text(db.local_port);
@@ -487,6 +489,7 @@ impl ModuleDraft {
             ModuleType::Database => {
                 let engine = match self.engine {
                     EngineDraft::Mysql => DatabaseEngine::Mysql,
+                    EngineDraft::Mariadb => DatabaseEngine::Mariadb,
                     EngineDraft::Postgresql => DatabaseEngine::Postgresql,
                 };
                 ModuleKind::Database(DatabaseModule {

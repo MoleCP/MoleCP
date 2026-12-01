@@ -269,7 +269,7 @@ pub fn tokens(text: &str, engine: DatabaseEngine) -> Vec<SqlToken> {
 
 /// `tokens` on UTF-16 code units.
 pub fn tokens_utf16(u: &[u16], engine: DatabaseEngine) -> Vec<SqlToken> {
-    let mysql = engine == DatabaseEngine::Mysql;
+    let mysql = engine.is_mysql();
     let n = u.len();
     let mut tokens: Vec<SqlToken> = Vec::new();
     let mut i = 0;

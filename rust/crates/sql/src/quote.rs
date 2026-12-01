@@ -8,7 +8,7 @@ use crate::text::is_plain_number;
 
 /// `` `name` `` (MySQL) / `"name"` (PostgreSQL), the quote character doubled inside.
 pub fn identifier(name: &str, engine: DatabaseEngine) -> String {
-    let quote = if engine == DatabaseEngine::Mysql { '`' } else { '"' };
+    let quote = if engine.is_mysql() { '`' } else { '"' };
     let doubled: String = [quote, quote].iter().collect();
     format!("{quote}{}{quote}", name.replace(quote, &doubled))
 }

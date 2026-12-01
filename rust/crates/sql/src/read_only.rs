@@ -49,7 +49,7 @@ impl std::error::Error for Rejection {}
 /// First keywords a read-only statement may start with.
 pub fn allowed_starts(engine: DatabaseEngine) -> &'static [&'static str] {
     match engine {
-        DatabaseEngine::Mysql => &["select", "show", "describe", "desc", "explain", "with"],
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => &["select", "show", "describe", "desc", "explain", "with"],
         DatabaseEngine::Postgresql => &["select", "show", "explain", "with"],
     }
 }
@@ -59,7 +59,7 @@ const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not
 
 /// Returns the statement as one line without comments (newlines inside strings stay).
 pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
-    let mysql = engine == DatabaseEngine::Mysql;
+    let mysql = engine.is_mysql();
     let chars: Vec<char> = sql.chars().collect();
     let n = chars.len();
     let mut normalized = String::new();

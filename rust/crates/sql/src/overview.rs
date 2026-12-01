@@ -94,7 +94,7 @@ impl TableInfo {
             None => None,
         };
         Some(match engine {
-            DatabaseEngine::Mysql => {
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
                 let filter = only.map(|n| format!(" AND TABLE_NAME = {n}")).unwrap_or_default();
                 format!(
                     "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, DATA_FREE, AUTO_INCREMENT, \
@@ -159,7 +159,7 @@ impl SchemaOverview {
     pub fn schema_query(engine: DatabaseEngine, schema: &str) -> Option<String> {
         let schema = quote::literal(schema)?;
         Some(match engine {
-            DatabaseEngine::Mysql => format!(
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA \
                  WHERE SCHEMA_NAME = {schema}"
             ),
@@ -175,7 +175,7 @@ impl SchemaOverview {
     pub fn collations_query(engine: DatabaseEngine, schema: &str) -> Option<String> {
         let schema = quote::literal(schema)?;
         Some(match engine {
-            DatabaseEngine::Mysql => format!(
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLLATION_NAME FROM information_schema.COLUMNS c \
                  JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
                  WHERE c.TABLE_SCHEMA = {schema} AND c.COLLATION_NAME IS NOT NULL AND t.TABLE_COLLATION IS NOT NULL \

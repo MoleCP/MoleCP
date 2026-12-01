@@ -123,7 +123,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                     title: source.title(),
                     server: server.id.clone(),
                     module: source.label.clone(),
-                    engine: source.engine.as_str(),
+                    engine: source.engine.dialect_name(),
                     tunnel: TunnelDto::new(
                         info.tunnel_state(if source.tunnel.is_empty() {
                             &server.id
@@ -163,7 +163,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                 title: source.title(),
                 server: source.endpoint.connection.clone(),
                 module: String::new(),
-                engine: source.engine.as_str(),
+                engine: source.engine.dialect_name(),
                 tunnel: TunnelDto::new(mcp_data::connection_state(info, &state.data.remote, &source), || {
                     blocker.clone()
                 }),

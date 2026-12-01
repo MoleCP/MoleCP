@@ -35,7 +35,7 @@ fn login_dto(
     let engine = used_by
         .iter()
         .find_map(|id| molecp_data::db::find_source(state.tunnel_info(), id))
-        .map(|(_, db)| db.engine.as_str());
+        .map(|(_, db)| db.engine.dialect_name());
     DatabaseLoginDto {
         id: login.id.clone(),
         name: login.name.clone(),

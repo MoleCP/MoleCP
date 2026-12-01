@@ -20,8 +20,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Empty {}
 
+/// The dialect name the Data tab works with (MariaDB = `mysql`, ADR 0051).
 pub fn engine_name(engine: DatabaseEngine) -> &'static str {
-    engine.as_str()
+    engine.dialect_name()
 }
 
 // MARK: Tunnel / servers

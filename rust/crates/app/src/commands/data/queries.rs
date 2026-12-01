@@ -503,7 +503,9 @@ pub async fn data_completions(
                     .map_or_else(|| "public".to_owned(), |t| completion::sql_schema(t, engine).to_owned());
                 (scoped, Some(schema))
             }
-            DatabaseEngine::Mysql => (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database)),
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
+                (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
+            }
         };
         let context_tables: Vec<molecp_sql::catalog::CatalogTable> = context.into_iter().collect();
         let ctx = Context {

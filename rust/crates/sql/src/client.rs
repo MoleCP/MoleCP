@@ -260,7 +260,7 @@ fn quoted_does_not_exist(error: &str, words: &[&str]) -> bool {
 /// Login refused (wrong user/password, no grants) – the server is remembered as "no access".
 pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
     match engine {
-        DatabaseEngine::Mysql => error.contains("ERROR 1045") || error.contains("ERROR 1044"),
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => error.contains("ERROR 1045") || error.contains("ERROR 1044"),
         DatabaseEngine::Postgresql => {
             [
                 "password authentication failed",
@@ -280,7 +280,7 @@ pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
 /// Unknown table or database: the catalog of the server is probably outdated.
 pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
     match engine {
-        DatabaseEngine::Mysql => error.contains("ERROR 1146") || error.contains("ERROR 1049"),
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => error.contains("ERROR 1146") || error.contains("ERROR 1049"),
         DatabaseEngine::Postgresql => quoted_does_not_exist(error, &["relation", "database", "schema"]),
     }
 }

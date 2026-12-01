@@ -523,7 +523,12 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
 fn has_engine(catalog: &molecp_engine::servers::Catalog, engine: DatabaseEngine) -> bool {
     catalog
         .selectable()
-        .any(|s| s.forwards.iter().any(|f| f.engine() == Some(engine)))
+        // MariaDB counts as MySQL: same client (ADR 0051)
+        .any(|s| {
+            s.forwards
+                .iter()
+                .any(|f| f.engine().is_some_and(|e| e.is_mysql() == engine.is_mysql()))
+        })
 }
 
 #[tauri::command]

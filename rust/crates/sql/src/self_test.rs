@@ -35,6 +35,19 @@ pub fn run(c: &mut Checks) {
     client_noise(c);
     qualify_tables(c);
     pretty_sql(c);
+    mariadb_dialect(c);
+}
+
+/// `MariaDB` is checked, quoted and completed like `MySQL` (ADR 0051) – the read-only rules may not loosen for it.
+fn mariadb_dialect(c: &mut Checks) {
+    let maria = DatabaseEngine::Mariadb;
+    c.expect(
+        read_only::check_select("SELECT `plan` FROM shop.subscriptions", maria).is_ok()
+            && read_only::check("DELETE FROM shop.subscriptions", maria).is_err()
+            && read_only::check("SELECT 'a\\' ; DELETE FROM t; '", maria).is_err()
+            && crate::quote::identifier("a`b", maria) == crate::quote::identifier("a`b", MYSQL),
+        "mariadb: MySQL read-only rules and quoting",
+    );
 }
 
 /// "Format" in the Query tab: whitespace and reserved words only – the result passes the same checks, a change that

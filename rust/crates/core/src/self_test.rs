@@ -3,7 +3,7 @@
 use crate::check::Checks;
 use crate::config::{self, GlobalOptions, PersonalLogin};
 use crate::connections;
-use crate::models::{DatabaseEngine, LoginAuth, ServerEntry, source_server_id};
+use crate::models::{LoginAuth, ServerEntry, source_server_id};
 use crate::yaml;
 
 pub fn run(c: &mut Checks) {
@@ -15,6 +15,25 @@ pub fn run(c: &mut Checks) {
     transport(c);
     cloud_access(c);
     file_modules(c);
+    mariadb(c);
+}
+
+/// MariaDB (ADR 0051): its own name in the file, the MySQL dialect and client everywhere else.
+fn mariadb(c: &mut Checks) {
+    let text = "format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  host: h\n  modules:\n\
+                \x20   - type: database\n      name: maria\n      engine: mariadb\n      local-port: 33301\n\
+                \x20     target: /run/mysqld/mysqld.sock\n";
+    let loaded = connections::load(text);
+    c.expect(
+        loaded.as_ref().is_ok_and(|f| {
+            f.servers().first().is_some_and(|s| {
+                s.database_sources()
+                    .first()
+                    .is_some_and(|d| d.engine == crate::models::DatabaseEngine::Mariadb && d.engine.is_mysql())
+            }) && connections::render(f).contains("engine: mariadb")
+        }),
+        "connections: engine mariadb is kept and speaks the MySQL dialect",
+    );
 }
 
 /// Several files modules per connection (ADR 0048): one may stay unnamed (the former single module), every further
@@ -464,7 +483,7 @@ fn database_sources(c: &mut Checks) {
     c.expect(
         sources
             .first()
-            .is_some_and(|s| s.forward == 1 && s.engine == DatabaseEngine::Mysql && s.primary),
+            .is_some_and(|s| s.forward == 1 && s.engine.is_mysql() && s.primary),
         "sources: forwards without a database are skipped",
     );
     c.expect(
