@@ -178,6 +178,28 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
     list
 }
 
+/// Refuses a local path that passes a symbolic link below the source's root. `relative_path` only checks the text
+/// (`..`); `File::open` follows links – a link inside a shared folder (e.g. from a cloned repository: `docs ->
+/// /Users/u`) let an assistant read files outside the folder (audit 2026-11-30, ADR 0046). The walk never lists or
+/// follows links either. The root itself is the user's choice and may be a link.
+fn no_symlink_below(root: &str, relative: &str) -> Result<(), String> {
+    let mut current = std::path::PathBuf::from(root);
+    for part in relative.split('/').filter(|p| !p.is_empty()) {
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{relative}: symbolic links are not followed (“{}” is a link)",
+                    current.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => return Ok(()), // missing: the read reports it
+        }
+    }
+    Ok(())
+}
+
 /// A path component an assistant may not see: hidden names (“.env”, “.ssh”) unless the module shares them.
 fn hidden_component(relative: &str) -> bool {
     relative.split('/').any(|c| c.starts_with('.'))
@@ -750,6 +772,9 @@ impl FileAccess {
             path
         };
         let rel = relative_path(root, path)?;
+        if source.kind == SourceKind::Local {
+            no_symlink_below(root, &rel)?;
+        }
         Self::visible(source, rel)
     }
 
@@ -1191,5 +1216,26 @@ mod tests {
         let base = base.to_string_lossy();
         assert!(on_remote_mount(&format!("{base}/x"), &base).is_some());
         assert!(on_remote_mount(&format!("{base}x/y"), &base).is_none());
+    }
+
+    #[test]
+    fn links_below_the_root_are_refused() {
+        let dir = std::env::temp_dir().join(format!("molecp-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("shared/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("outside/secret.txt"), "x").unwrap();
+        std::fs::write(dir.join("shared/sub/ok.txt"), "x").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("outside"), dir.join("shared/docs")).unwrap();
+            std::os::unix::fs::symlink(dir.join("outside/secret.txt"), dir.join("shared/s.txt")).unwrap();
+            let root = dir.join("shared").to_string_lossy().into_owned();
+            assert!(no_symlink_below(&root, "docs/secret.txt").is_err());
+            assert!(no_symlink_below(&root, "s.txt").is_err());
+            assert!(no_symlink_below(&root, "sub/ok.txt").is_ok());
+            assert!(no_symlink_below(&root, "missing/x").is_ok());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

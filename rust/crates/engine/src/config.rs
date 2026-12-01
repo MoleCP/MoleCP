@@ -170,6 +170,62 @@ impl Tools {
     }
 }
 
+/// AWS CLI v2 install locations (official pkg / installer, Homebrew, distribution package).
+pub const AWS_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/aws",
+    "/usr/local/bin/aws",
+    "/usr/bin/aws",
+    "/home/linuxbrew/.linuxbrew/bin/aws",
+];
+
+/// Session Manager plugin – the AWS CLI looks it up in `PATH` (pkg / deb: `/usr/local/…`, Homebrew cask).
+pub const SSM_PLUGIN_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/session-manager-plugin",
+    "/usr/local/bin/session-manager-plugin",
+    "/usr/local/sessionmanagerplugin/bin/session-manager-plugin",
+    "/usr/bin/session-manager-plugin",
+    "/home/linuxbrew/.linuxbrew/bin/session-manager-plugin",
+];
+
+/// The installed AWS CLI and Session Manager plugin (ADR 0047; Settings → Requirements shows both).
+pub fn aws_cli() -> Option<PathBuf> {
+    AWS_CANDIDATES.iter().map(PathBuf::from).find(|p| is_executable(p))
+}
+
+pub fn ssm_plugin() -> Option<PathBuf> {
+    SSM_PLUGIN_CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| is_executable(p))
+}
+
+/// AWS CLI command of a `cloud: aws-ssm` `ProxyCommand` in the app-internal config (`None` = not installed – the
+/// config then says plain `aws` and ssh's log shows "command not found").
+///
+/// A GUI app starts with a minimal `PATH` (macOS: `/usr/bin:/bin:/usr/sbin:/sbin`), and the AWS CLI finds the
+/// Session Manager plugin only through `PATH`: the command sets an explicit one – the plugin's and the CLI's folder
+/// first. Never `$PATH`: ssh runs the command with the user's shell, and fish expands a list variable inside a word
+/// into several words. The candidate paths contain no spaces, so nothing needs quoting.
+pub fn aws_command() -> Option<String> {
+    Some(aws_command_for(&aws_cli()?, ssm_plugin().as_deref()))
+}
+
+/// [`aws_command`] for the given binaries (tests).
+pub fn aws_command_for(aws: &Path, plugin: Option<&Path>) -> String {
+    let mut dirs: Vec<String> = Vec::new();
+    for dir in [plugin.and_then(Path::parent), aws.parent()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.to_string_lossy().into_owned())
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(String::from))
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    format!("/usr/bin/env PATH={} {}", dirs.join(":"), aws.to_string_lossy())
+}
+
 pub(crate) fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -254,5 +310,27 @@ impl EngineConfig {
                 mount_poll: Duration::from_millis(300),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR 0047: the plugin's folder comes first, no folder twice, never `$PATH` (fish would split it).
+    #[test]
+    fn aws_command_sets_its_own_path() {
+        assert_eq!(
+            aws_command_for(
+                Path::new("/usr/local/bin/aws"),
+                Some(Path::new("/usr/local/sessionmanagerplugin/bin/session-manager-plugin"))
+            ),
+            "/usr/bin/env PATH=/usr/local/sessionmanagerplugin/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin \
+             /usr/local/bin/aws"
+        );
+        assert_eq!(
+            aws_command_for(Path::new("/opt/homebrew/bin/aws"), None),
+            "/usr/bin/env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin /opt/homebrew/bin/aws"
+        );
     }
 }

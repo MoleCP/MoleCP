@@ -5,8 +5,36 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-01 (not yet released)
+
+- **Cloud servers and databases (AWS, Azure)**:
+  - **AWS Session Manager**: a connection can be reached through AWS Systems Manager instead of the network – no open
+    SSH port or bastion needed. In the connection editor choose **Reached → through AWS Session Manager**, enter the
+    instance id as host plus the AWS region (and profile, if not the default). Terminal, file browser, mounts and
+    database tunnels work as usual; such a connection can also be the jump host for databases in the VPC (Amazon RDS,
+    Aurora). Needs the AWS CLI and the Session Manager plugin (**Settings → Requirements**) and your AWS login
+    (`aws sso login`); expired logins and a missing plugin are explained in the connection's error.
+  - **TLS for databases**: a database module can now **require** TLS (cloud databases such as Amazon RDS and Azure
+    Database usually do) or – for PostgreSQL – **require it and check the certificate** against the database's host
+    name. Default stays "when offered".
+  - The user guide has a new section **Cloud: AWS and Azure** – including the ways that work without anything new
+    (Azure Blob Storage's SFTP endpoint, AWS Transfer Family, a database behind an SSH VM).
+
 ### Build 2026-11-30 (not yet released)
 
+- **Security fixes** (audit of 2026-11-30):
+  - A server could ask for a key passphrase with its own login prompt and receive the saved passphrase. Prompts a
+    server writes are now never answered with saved passphrases or PINs – they are asked like one-time codes. On
+    Linux, **Settings → Requirements** flags an OpenSSH older than 8.4 (it cannot tell server prompts apart).
+  - A crafted database name in an AI assistant's request could send a PostgreSQL password to another server. Database
+    names are now always passed as names only.
+  - AI assistants could follow symbolic links out of a shared local folder. Links inside a local file source are no
+    longer followed.
+  - Remote MCP servers reached over plain **http://** (no tunnel) show a warning in Settings → MCP, in the connection
+    editor and when importing. Login servers that would receive tokens unencrypted are refused.
+  - Importing a connection whose control socket lies outside your home folder (e.g. `/tmp`) shows it as a risk.
+  - Smaller hardening: sockets in a folder of another user are refused (Linux), login dialogs can only call their own
+    functions, no proxy from the environment for MCP requests, a crash in the OAuth login page fixed.
 - **Activity → Open in Query opens the right database**: when the AI assistant named a database by an alias or in
   other letter case, the Data tab stayed on the database shown before. The name is now resolved like the MCP tools
   do it; a database that is not in the Data tab says so instead of doing nothing. When the main window shows
@@ -53,6 +81,11 @@ entries are sorted by build date, newest first.
   manager: Settings → Keychain asks for the key once – paste it from your password manager (**Unlock with Key**).
 - **Linux: which secret store** – Settings → Keychain names the program that keeps the master key (KWallet, GNOME
   Keyring, KeePassXC, …), so you know whose unlock dialog to expect. "Copy Diagnostics" lists it too.
+- **No more surprise table list reloads**: connecting a tunnel reads the table list only for the databases behind
+  that tunnel, and only when it is missing or older than a day. Before, every connect – also automatic reconnects
+  after a network change and connecting another module of the same connection – read the table lists of all its
+  databases again, and the Data tab's tree reloaded while you worked. The **Reload** button next to the table filter
+  (and an assistant's *refresh_catalog*) still reads the current table list right away.
 
 ### Build 2026-11-29 (not yet released)
 

@@ -54,6 +54,7 @@ connections:
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
         data-tab: yes             # default yes
         ai: auto                  # auto | named (former `mcp: explicit`) | off
+        tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port)
       - type: forward
         name: grafana
         scope: personal           # module scope: inherited from the connection; only team → personal
@@ -67,6 +68,10 @@ connections:
         auth: oauth               # none | oauth
 ```
 
+- `cloud:` (ADR 0047) instead of a network route: `type: aws-ssm`, `region`, optional `profile`; `host` is the
+  instance id (`i-…` / `mi-…`), no `via` with it. Rendered as a fixed `ProxyCommand` (`aws ssm start-session …`,
+  `CloudProxy::proxy_command`) – a file never contributes a command; region/profile pass only as plain names. Such a
+  connection may be a jump host for others (databases behind an SSM instance).
 - `type: folder` (`name`, `path` absolute or `~/…`, the AI keys above, `ai` default auto) only in a connection without
   `host` – like an MCP server reached by URL (ADR 0037). A connection without host may hold only those two.
 - Login per connection (optional, also on jump hosts): `user`, `key` (IdentityFile + `IdentitiesOnly yes`),
@@ -99,6 +104,10 @@ connections:
   values are names (`glossary::SourceScope::parse`) – a file with anything else is refused. A file dedicated to a
   connection/database starts with `scope:` and holds its terms under `terms:` (ADR 0044; a term's own scope must lie
   inside it); without `scope` it stays a plain list. Round trip: `--render-glossary` twice.
+- Remote MCP over `http://` to another machine without a tunnel is a warning (`connections::is_unencrypted_mcp_url`
+  – import review, Settings → MCP, editor); OAuth endpoints from the server's metadata must be https / loopback /
+  the MCP host when it is http already (`remote::login_endpoint_allowed`). `control.path` outside `~/`/`%d/` is an
+  import risk (ADR 0046).
 - Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid
   well-known local ports (5432, 3306).
 - Everyone should use the same local ports: per-user port changes exist but are **not documented** for users. For

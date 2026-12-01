@@ -190,8 +190,28 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
     {
         list.push(format!("Logs in through the jump host “{via}”"));
     }
+    if let Some(cloud) = &c.cloud
+        && existing.is_none_or(|l| l.cloud.as_ref() != Some(cloud))
+    {
+        list.push(match cloud {
+            crate::models::CloudProxy::AwsSsm { region, profile } => format!(
+                "Logs in through AWS Session Manager – runs your AWS CLI (region {region}, profile {})",
+                profile.as_deref().unwrap_or("default")
+            ),
+        });
+    }
     if c.forward_agent == Some(true) {
         list.push("Forwards your ssh-agent to the server".to_owned());
+    }
+    if let Some(path) = c
+        .control_path
+        .as_deref()
+        .filter(|p| crate::connections::control_path_is_shared(p))
+    {
+        list.push(format!(
+            "Control socket {path} lies outside your home folder – another user of this computer could take over \
+             the connection"
+        ));
     }
     for m in &c.modules {
         match &m.kind {
@@ -212,6 +232,14 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
             }
             ModuleKind::Mcp(mcp) => {
                 list.push(format!("“{}” sends AI assistant requests to {}", mcp.name, mcp.url));
+                let tunnelled = mcp.local_port.is_some() && c.has_ssh();
+                if crate::connections::is_unencrypted_mcp_url(&mcp.url, tunnelled) {
+                    list.push(format!(
+                        "“{}” is {}",
+                        mcp.name,
+                        crate::connections::UNENCRYPTED_MCP_WARNING
+                    ));
+                }
             }
             _ => {}
         }
@@ -234,6 +262,7 @@ pub fn changes(old: &Connection, new: &Connection) -> Vec<String> {
     field("host", old.host != new.host);
     field("port", old.port != new.port);
     field("jump host", old.via != new.via);
+    field("cloud access", old.cloud != new.cloud);
     field("user", old.user != new.user);
     field("key", old.key != new.key);
     field("login", old.auth != new.auth);

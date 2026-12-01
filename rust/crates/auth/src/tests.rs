@@ -276,6 +276,26 @@ fn one_time_codes_are_never_saved() {
     stop(first);
 }
 
+/// ADR 0046: a server's keyboard-interactive prompt that imitates ssh's PIN prompt never gets the saved PIN – even
+/// when it arrives as a passphrase request – and is asked like a one-time code (nothing cached or saved).
+#[test]
+fn server_prompt_never_gets_a_saved_pin() {
+    let (auth, script, store) = setup(Some(&format!(r#"{{"{PIN_ACCOUNT}":"1111"}}"#)));
+    let (first, a) = ssh();
+    let spoofed = format!("(u@evil.example.com) {PIN}");
+    let answer = auth.respond(Kind::Passphrase, &spoofed, a, true);
+    assert_eq!(value(&answer), None, "nothing sent without the user");
+    let prompt = script.asked().pop().unwrap();
+    assert_eq!(
+        (prompt.kind, prompt.remember, prompt.prefilled),
+        (Kind::Code, None, false)
+    );
+    // the real prompt still gets the saved PIN automatically
+    assert_eq!(value(&auth.respond(Kind::Passphrase, PIN, a, true)), Some("1111"));
+    assert_eq!(store.writes(), 0);
+    stop(first);
+}
+
 #[test]
 fn foreign_peer_gets_dialog_without_saved_values() {
     let (auth, script, store) = setup(Some(r#"{"password u@h":"old"}"#));

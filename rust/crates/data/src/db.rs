@@ -278,6 +278,8 @@ pub struct DatabaseConnection {
     pub password: Option<Secret>,
     /// Default database (PostgreSQL: always set)
     pub database: Option<String>,
+    /// TLS of the module (ADR 0047).
+    pub tls: client::ClientTls,
 }
 
 impl fmt::Debug for DatabaseConnection {
@@ -289,6 +291,7 @@ impl fmt::Debug for DatabaseConnection {
             .field("user", &self.user)
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("database", &self.database)
+            .field("tls", &self.tls)
             .finish()
     }
 }
@@ -318,7 +321,11 @@ impl DatabaseConnection {
     pub fn mysql_command(&self, statement: &str, database: Option<&str>, max_rows: i64) -> CommandSpec {
         CommandSpec {
             program: self.client.clone(),
-            args: client::mysql_arguments(self.port, &self.user, database),
+            args: {
+                let mut args = client::mysql_arguments(self.port, &self.user, database);
+                args.extend(client::mysql_tls_arguments(self.tls.mode, mysql_flavor(&self.client)));
+                args
+            },
             env_remove_prefix: "MYSQL",
             env: Vec::new(),
             secret_env: self.secret_env("MYSQL_PWD"),
@@ -333,7 +340,9 @@ impl DatabaseConnection {
         let none = no_pgpass_path();
         CommandSpec {
             program: self.client.clone(),
-            args: client::psql_arguments(self.port, &self.user, database, statement, max_rows, structured),
+            args: client::psql_arguments(
+                self.port, &self.user, database, statement, max_rows, structured, &self.tls,
+            ),
             env_remove_prefix: "PG",
             env: vec![
                 ("PGPASSFILE".into(), none.clone()),
@@ -362,7 +371,7 @@ impl DatabaseConnection {
                 Err(if error.is_empty() {
                     format!("{program} exited with code {code}")
                 } else {
-                    error
+                    error + client::tls_hint(&output.stderr)
                 })
             }
             ClientStatus::TimedOut => Err(format!(
@@ -486,6 +495,24 @@ pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &s
     }
 }
 
+/// TLS of a database source (ADR 0047).
+fn source_tls(source: &DatabaseSource) -> client::ClientTls {
+    client::ClientTls {
+        mode: source.tls,
+        name: source.tls_name.clone(),
+    }
+}
+
+/// MySQL or MariaDB client – by the resolved file name (`/usr/bin/mysql` links to `mariadb` on many distributions).
+fn mysql_flavor(client: &Path) -> client::MysqlFlavor {
+    let resolved = std::fs::canonicalize(client).unwrap_or_else(|_| client.to_path_buf());
+    let name = resolved
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    client::MysqlFlavor::from_file_name(&name)
+}
+
 /// A server's database by source id (ADR 0031) among the selectable servers.
 pub fn find_source(app: &dyn TunnelInfo, id: &str) -> Option<(ServerEntry, DatabaseSource)> {
     let catalog = app.servers();
@@ -577,6 +604,7 @@ pub fn database_connection(
             user: view.ssh_user(server),
             password: None,
             database: postgres_default,
+            tls: source_tls(source),
         });
     };
     let password = match secrets.stored_secret(&login.secret_account(), interactive) {
@@ -609,6 +637,7 @@ pub fn database_connection(
         } else {
             Some(database.to_owned())
         },
+        tls: source_tls(source),
     })
 }
 
@@ -625,6 +654,7 @@ mod tests {
             user: "dm".into(),
             password: Some(Secret::new("s3cret-pw".into())),
             database: None,
+            tls: client::ClientTls::default(),
         }
     }
 
