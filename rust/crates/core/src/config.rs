@@ -58,7 +58,13 @@ pub struct GlobalOptions {
     /// - keepalives on every host incl. jump hosts, so a connection that died with a network change is detected
     ///   within ~45 s instead of being reused while dead.
     pub app_internal: bool,
+    /// AWS CLI command of a `cloud: aws-ssm` `ProxyCommand` (ADR 0047) – `None` = plain `aws` (the user's own
+    /// config, their shell's PATH); the app-internal config names the detected binary.
+    pub aws_command: Option<String>,
 }
+
+/// AWS CLI command when none was detected.
+pub const AWS_COMMAND: &str = "aws";
 
 /// Renders the config. `output_path` is shown in the first line (`~` form), `timestamp` in the marker line
 /// (`YYYY-MM-DD HH:MM:SS`, local time – formatted by the caller, core does no I/O).
@@ -113,6 +119,9 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
     if let Some(proxy) = &s.proxy {
         options.push(("ProxyJump", proxy.clone()));
     }
+    if let Some(cloud) = &s.cloud {
+        options.push(("ProxyCommand", cloud.proxy_command(aws_command(global))));
+    }
     if let Some(agent) = s.forward_agent {
         options.push(("ForwardAgent", yes_no(agent)));
     }
@@ -133,7 +142,8 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
     if global.app_internal {
         // Not via a jump host: ConnectTimeout also limits the wait for the target's banner, which only arrives after
         // the jump host login (PIN, touch). The jump host's own timeout covers that hop.
-        if s.proxy.is_none() {
+        // Same for a cloud session: the CLI may first refresh a login token (ADR 0047).
+        if s.proxy.is_none() && s.cloud.is_none() {
             options.push(("ConnectTimeout", CONNECT_TIMEOUT.into()));
         }
         options.push(("ServerAliveInterval", "15".into()));
@@ -249,8 +259,13 @@ fn sftp_block(s: &ServerEntry, global: &GlobalOptions) -> String {
     if let Some(proxy) = &proxy {
         options.push(("ProxyJump", proxy.clone()));
     }
+    // the endpoint is the server itself: the same way in
+    let cloud = s.cloud.as_ref().filter(|_| !s.sftp_has_own_host());
+    if let Some(cloud) = cloud {
+        options.push(("ProxyCommand", cloud.proxy_command(aws_command(global))));
+    }
     // see block(): not via a jump host
-    if global.app_internal && proxy.is_none() {
+    if global.app_internal && proxy.is_none() && cloud.is_none() {
         options.push(("ConnectTimeout", CONNECT_TIMEOUT.into()));
     }
     options.push(("ServerAliveInterval", "15".into()));
@@ -267,6 +282,10 @@ pub fn single_line(value: &str) -> String {
     } else {
         value.to_owned()
     }
+}
+
+fn aws_command(global: &GlobalOptions) -> &str {
+    global.aws_command.as_deref().unwrap_or(AWS_COMMAND)
 }
 
 fn quoted(value: &str) -> String {

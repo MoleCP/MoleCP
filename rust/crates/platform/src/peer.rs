@@ -41,7 +41,8 @@ pub fn socket_path(name: &str) -> PathBuf {
             owned_private_dir(dir, uid)
         });
         if dir.starts_with("/tmp") {
-            let _ = crate::fs::create_private_dir(&dir); // bind fails visibly if this did not work
+            // bind fails visibly if this did not work – or when another user created the folder (`trusted_dir`)
+            let _ = crate::fs::create_private_dir(&dir);
         }
         dir.join(format!("molecp-{name}.sock"))
     }
@@ -137,6 +138,52 @@ pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
     })
 }
 
+/// A folder that may hold the app's sockets: owned by this user or by root, **and** nobody else can remove or replace
+/// our file there – not writable by group/others, or sticky like `/tmp` (`1777`). Another user's folder (e.g. a
+/// `/tmp/molecp-<uid>` created before the app by someone else, or a link to one) or a world-writable folder without
+/// the sticky bit could swap the socket under helpers and the MCP process (audit 2026-11-30, ADR 0046). Root counts
+/// as trusted owner: root can do anything anyway – what makes its folders safe is the sticky bit, checked here.
+#[cfg(unix)]
+pub fn trusted_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let trusted_owner = |m: &std::fs::Metadata| m.uid() == crate::ffi::uid() || m.uid() == 0;
+    // A link is followed (macOS `/tmp` → `/private/tmp`, seen on CI 2026-12-01) only when the link itself belongs to
+    // this user or root – another user's link could be pointed elsewhere later. Then the target must be trusted too.
+    let Ok(link) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if link.file_type().is_symlink() && !trusted_owner(&link) {
+        return false;
+    }
+    std::fs::metadata(dir).is_ok_and(|m| m.is_dir() && trusted_owner(&m) && only_owner_replaces(m.mode()))
+}
+
+/// Folder mode: only the owner can remove or rename entries – no group/other write bit, or the sticky bit set.
+#[cfg(unix)]
+pub fn only_owner_replaces(mode: u32) -> bool {
+    mode & 0o022 == 0 || mode & 0o1000 != 0
+}
+
+/// Connects to one of the app's sockets and checks that the **server** runs as this user (`getpeereid` /
+/// `SO_PEERCRED`) – a socket another user serves is never talked to (ADR 0046).
+#[cfg(unix)]
+pub fn connect_own(path: &Path) -> io::Result<LocalStream> {
+    let stream = LocalStream::connect(path)?;
+    if is_same_user(&stream) {
+        Ok(stream)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is served by another user", path.display()),
+        ))
+    }
+}
+
 /// Another process answers on this socket (a stale file of a crashed app refuses the connection).
 #[cfg(unix)]
 pub fn is_served(path: &Path) -> bool {
@@ -151,6 +198,20 @@ pub fn bind_private(path: &Path) -> Result<(LocalListener, SocketIdentity), Bind
     use std::os::unix::fs::PermissionsExt;
     if path.as_os_str().as_bytes().len() > MAX_SOCKET_PATH {
         return Err(BindError::PathTooLong(path.to_owned()));
+    }
+    if let Some(dir) = path.parent()
+        && !trusted_dir(dir)
+    {
+        return Err(BindError::Io(
+            path.to_owned(),
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is not a folder of this user (or root) – not used for the socket",
+                    dir.display()
+                ),
+            ),
+        ));
     }
     if is_served(path) {
         return Err(BindError::AlreadyServed(path.to_owned()));
@@ -282,6 +343,35 @@ mod tests {
         assert_eq!(i32::try_from(std::os::unix::process::parent_id()).unwrap(), parent);
         let args = process_args(me).unwrap();
         assert!(!args.is_empty());
+    }
+
+    /// macOS `/tmp` is a link to `/private/tmp`: a socket folder behind a trusted link must be accepted (CI
+    /// 2026-12-01 – every askpass end-to-end test failed to bind).
+    #[test]
+    fn trusted_dir_follows_own_links() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let base = std::env::temp_dir().join(format!("molecp-td-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        std::fs::write(base.join("file"), "x").unwrap();
+        assert!(trusted_dir(&base.join("real")));
+        assert!(trusted_dir(&base.join("link")));
+        assert!(!trusted_dir(&base.join("file")), "not a folder");
+        assert!(!trusted_dir(&base.join("missing")));
+        // writable by others: only with the sticky bit (like /tmp)
+        let set = |mode| std::fs::set_permissions(base.join("real"), std::fs::Permissions::from_mode(mode)).unwrap();
+        set(0o777);
+        assert!(!trusted_dir(&base.join("real")), "0777 without sticky bit");
+        assert!(!trusted_dir(&base.join("link")), "link to 0777 without sticky bit");
+        set(0o775);
+        assert!(!trusted_dir(&base.join("real")), "group-writable");
+        set(0o1777);
+        assert!(trusted_dir(&base.join("real")), "sticky like /tmp");
+        set(0o755);
+        assert!(trusted_dir(&base.join("real")));
+        assert!(only_owner_replaces(0o40700) && only_owner_replaces(0o41777) && !only_owner_replaces(0o40757));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -9,6 +9,21 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   builds as GitHub release assets (ZIP, deb, AppImage, user guide PDF) instead of files in the repo, a release
   workflow.
 
+## Cloud access (ADR 0047 – AWS Session Manager and database TLS done 2026-12-01)
+- **Azure Bastion**: `az network bastion tunnel` opens a local port (no stdio for a `ProxyCommand`) – would need a
+  managed background process per connection (start, wait for the port, stop with the last user) plus `cloud:
+  azure-bastion` (`name`, `resource-group`, `target-resource-id`). Until then: an Azure VM with SSH as jump host.
+- **Database without SSH** (public RDS / Azure endpoint with an IP allow list): `database` in a connection without
+  host, the client connects to the target directly – then with `tls: verify` as the only allowed mode.
+- **Token logins** (RDS IAM auth, Entra ID for Azure Database): password = a short-lived token from
+  `aws rds generate-db-auth-token` / `az account get-access-token --resource-type oss-rdbms`, fetched before each run
+  as a fixed command per provider (never a free command), kept in memory only.
+- **S3 / Blob through their APIs** (no SFTP gateway): a third file protocol beside SFTP/SCP, listing + reading with
+  the providers' CLIs into the private temp folder like SCP – today Azure Blob's SFTP endpoint and AWS Transfer
+  Family cover it as a plain `files` module.
+- `tls: verify` for MySQL: the clients check only the name they connect to (127.0.0.1); possible only with a
+  pinned CA file (`--ssl-ca` + `VERIFY_CA`, no name check).
+
 ## Connections redesign
 - Done (phases 1–5, 2026-11-24): `2026-11-connections.md` – open from it: remote tools in the find_data ranking,
   direct database connections without SSH (decided: later). Data tab tool browser + MCP servers as Data tab sources:
@@ -93,3 +108,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   stay in settings.json when the app quits with the tab open – clean up keys of tabs that no longer exist on load.
   "Open in Query" from the Activity log covers database calls only; remote MCP query tools (`kind: remote`, arguments
   as JSON) are not offered yet.
+- Security audit follow-ups (2026-11-30, ADR 0046): full Tauri ACL per window for app commands (`AppManifest` +
+  capabilities per window family – today only `dialog-*` windows are limited); release integrity (signatures or
+  GitHub artifact attestations next to `SHA256SUMS`, actions pinned by commit SHA in `release.yml`, Node/rustup in
+  `rust/docker/linux-dev.Dockerfile` with checksums, base image by digest); `cargo audit` / `cargo deny` as a scheduled
+  CI job; raise `rust-version` to 1.92+ so Tauri 2.13 (+ plugins) is no longer held back by the MSRV-aware resolver.

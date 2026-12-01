@@ -328,6 +328,7 @@ fn collect_catalog(server: &str, args: &[String]) -> Result<ExitCode, String> {
         user: user.to_owned(),
         password,
         database,
+        tls: molecp_sql::client::ClientTls::default(),
     };
     let schema = molecp_data::updater::collect(server, &connection)
         .map_err(|e| format!("{server}: could not read information_schema – {e}"))?;

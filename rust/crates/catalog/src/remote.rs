@@ -228,6 +228,27 @@ pub fn parse_auth_server(metadata: &Value) -> Result<AuthServer, String> {
     })
 }
 
+/// A login endpoint from the server's metadata (authorization, token, registration) may be used: https, loopback, or
+/// plain http on the MCP server's own host when the MCP URL itself is http (the user saw that warning already –
+/// ADR 0046). An https MCP server pointing its token endpoint to http on another host would send the code and the
+/// tokens unencrypted, and the metadata gives no moment for a warning – so that is refused.
+pub fn login_endpoint_allowed(endpoint: &str, mcp_url: &str) -> bool {
+    let lowered = endpoint.to_ascii_lowercase();
+    if lowered.starts_with("https://") || molecp_core::connections::is_loopback_url(endpoint) {
+        return true;
+    }
+    let host = molecp_core::connections::url_host(endpoint);
+    mcp_url.to_ascii_lowercase().starts_with("http://")
+        && !host.is_empty()
+        && host == molecp_core::connections::url_host(mcp_url)
+}
+
+/// The protected resource metadata named in `WWW-Authenticate` must come from the MCP server itself (same origin):
+/// otherwise a server could make MoleCP fetch any URL, also inside the local network (audit 2026-11-30, ADR 0046).
+pub fn same_origin(a: &str, b: &str) -> bool {
+    origin(a).is_some_and(|o| Some(o.to_ascii_lowercase()) == origin(b).map(|x| x.to_ascii_lowercase()))
+}
+
 /// URL-safe base64 without padding (PKCE, state).
 pub fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -277,22 +298,28 @@ pub fn authorize_url(endpoint: &str, params: &[(&str, &str)]) -> String {
     format!("{endpoint}{sep}{}", form(params))
 }
 
-/// Decodes `%XX` and `+` of a query value.
+/// Decodes `%XX` and `+` of a query value. Works on bytes: slicing the `str` after a `%` panicked when a multi-byte
+/// character followed ("%aé" from any local process on the login port, audit 2026-11-30).
 pub fn percent_decode(value: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        char::from(b).to_digit(16).and_then(|d| u8::try_from(d).ok())
+    }
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => {
-                if let Ok(b) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                    out.push(b);
+            b'%' => match (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            ) {
+                (Some(high), Some(low)) => {
+                    out.push(high << 4 | low);
                     i += 2;
-                } else {
-                    out.push(b'%');
                 }
-            }
+                _ => out.push(b'%'),
+            },
             b => out.push(b),
         }
         i += 1;
@@ -538,6 +565,40 @@ mod tests {
         assert_eq!(base64url(b"ab"), "YWI");
         assert_eq!(percent_encode("a b/c"), "a%20b%2Fc");
         assert_eq!(percent_decode("a%20b+c"), "a b c");
+        // login endpoints: no downgrade to http (ADR 0046)
+        assert!(login_endpoint_allowed(
+            "https://auth.example.test/token",
+            "https://mcp.example.test/mcp"
+        ));
+        assert!(login_endpoint_allowed(
+            "http://127.0.0.1:48980/token",
+            "http://127.0.0.1:48980/mcp"
+        ));
+        assert!(!login_endpoint_allowed(
+            "http://auth.example.test/token",
+            "https://mcp.example.test/mcp"
+        ));
+        assert!(login_endpoint_allowed(
+            "http://mcp.example.test:9000/token",
+            "http://mcp.example.test:8080/mcp"
+        ));
+        assert!(!login_endpoint_allowed(
+            "http://other.example.test/token",
+            "http://mcp.example.test/mcp"
+        ));
+        assert!(same_origin(
+            "https://MCP.example.test/.well-known/x",
+            "https://mcp.example.test/mcp"
+        ));
+        assert!(!same_origin(
+            "http://192.0.2.1/.well-known/x",
+            "https://mcp.example.test/mcp"
+        ));
+        // multi-byte characters after "%" must not panic (audit 2026-11-30)
+        assert_eq!(percent_decode("%a\u{e9}"), "%a\u{e9}");
+        assert_eq!(percent_decode("x%"), "x%");
+        assert_eq!(percent_decode("%C3%A4%+1"), "\u{e4}% 1");
+        assert!(callback_params("GET /callback?state=%a\u{e9} HTTP/1.1").is_some());
         assert_eq!(
             resource_metadata_url(
                 r#"Bearer error="invalid_token", resource_metadata="https://x/.well-known/oauth-protected-resource""#

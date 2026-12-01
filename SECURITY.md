@@ -24,4 +24,7 @@ and the decision records in [`.ai/decisions/`](.ai/decisions/) – e.g. the askp
 
 Known limits (not vulnerabilities): the builds are ad-hoc signed and not notarized; on Linux every process of the
 desktop session can read the Secret Service item; side-effect functions inside a `SELECT` are not caught by the SQL
-check – use a read-only database user.
+check – use a read-only database user; with OpenSSH older than 8.4 a server can imitate ssh's own passphrase and
+password prompts (newer versions mark server prompts – ADR 0046; Settings → Requirements flags an old ssh); the OAuth
+login of a remote MCP server follows the login server its metadata names – MoleCP fetches that server's metadata and
+endpoints (https, or the MCP server's own host) after your click on **Log in…**.

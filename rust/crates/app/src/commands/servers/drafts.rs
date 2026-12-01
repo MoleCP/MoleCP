@@ -9,7 +9,7 @@ use molecp_core::connections::{
     self, Connection, ConnectionsFile, DatabaseModule, FileAi, FileProtocol, FileScope, FolderModule, ForwardModule,
     McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
 };
-use molecp_core::models::{AiAccess, DatabaseEngine, LoginAuth, ServerEntry, is_valid_alias};
+use molecp_core::models::{AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, is_valid_alias};
 use molecp_core::text::{last_path_component, trim_blank};
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,25 @@ pub enum EngineDraft {
     Postgresql,
 }
 
+/// `tls:` of a database module (ADR 0047).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TlsDraft {
+    #[default]
+    Prefer,
+    Require,
+    Verify,
+}
+
+/// `cloud:` of a connection (ADR 0047): `none` = ssh reaches the host itself (directly or via a jump host).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CloudDraft {
+    #[default]
+    None,
+    AwsSsm,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum AiDraft {
@@ -142,6 +161,8 @@ pub struct ModuleDraft {
     pub local_port: String,
     pub target: String,
     pub data_tab: bool,
+    /// Database: TLS of the client connection (ADR 0047).
+    pub tls: TlsDraft,
     /// Database, files and mount modules: use by AI assistants (ADR 0033, 0037).
     pub ai: AiDraft,
     /// Files module: `scp` = the server has no SFTP subsystem – AI file access uses `scp -O` (ADR 0037).
@@ -199,6 +220,11 @@ pub struct ConnectionDraft {
     pub host: String,
     pub port: String,
     pub via: String,
+    /// Reached through a cloud session service instead of a network route (ADR 0047).
+    pub cloud: CloudDraft,
+    /// `cloud: aws-ssm`: AWS region and (optional) profile.
+    pub cloud_region: String,
+    pub cloud_profile: String,
     pub user: String,
     pub key: String,
     pub auth: Auth,
@@ -311,6 +337,11 @@ impl ModuleDraft {
                 d.target.clone_from(&db.target);
                 d.data_tab = db.data_tab;
                 d.ai = AiDraft::from(db.ai);
+                d.tls = match db.tls {
+                    DatabaseTls::Prefer => TlsDraft::Prefer,
+                    DatabaseTls::Require => TlsDraft::Require,
+                    DatabaseTls::Verify => TlsDraft::Verify,
+                };
             }
             ModuleKind::Forward(f) => {
                 d.kind = ModuleType::Forward;
@@ -462,6 +493,11 @@ impl ModuleDraft {
                     target: trim_blank(&self.target).to_owned(),
                     data_tab: self.data_tab,
                     ai: self.ai.into(),
+                    tls: match self.tls {
+                        TlsDraft::Prefer => DatabaseTls::Prefer,
+                        TlsDraft::Require => DatabaseTls::Require,
+                        TlsDraft::Verify => DatabaseTls::Verify,
+                    },
                 })
             }
             ModuleType::Forward => ModuleKind::Forward(ForwardModule {
@@ -528,6 +564,18 @@ impl ConnectionDraft {
             host: c.host.clone(),
             port: port_text(c.port),
             via: c.via.clone().unwrap_or_default(),
+            cloud: match &c.cloud {
+                None => CloudDraft::None,
+                Some(CloudProxy::AwsSsm { .. }) => CloudDraft::AwsSsm,
+            },
+            cloud_region: match &c.cloud {
+                Some(CloudProxy::AwsSsm { region, .. }) => region.clone(),
+                None => String::new(),
+            },
+            cloud_profile: match &c.cloud {
+                Some(CloudProxy::AwsSsm { profile, .. }) => profile.clone().unwrap_or_default(),
+                None => String::new(),
+            },
             user: c.user.clone().unwrap_or_default(),
             key: c.key.clone().unwrap_or_default(),
             auth: if c.auth == Some(LoginAuth::Password) {
@@ -579,6 +627,19 @@ impl ConnectionDraft {
             host: trim_blank(&self.host).to_owned(),
             port: port(&self.port, "Port", &mut problems),
             via: text(&self.via),
+            cloud: match self.cloud {
+                CloudDraft::None => None,
+                CloudDraft::AwsSsm => {
+                    let region = trim_blank(&self.cloud_region).to_owned();
+                    if region.is_empty() {
+                        problems.push("AWS Session Manager needs a region".to_owned());
+                    }
+                    Some(CloudProxy::AwsSsm {
+                        region,
+                        profile: text(&self.cloud_profile),
+                    })
+                }
+            },
             user: text(&self.user),
             key: if password { None } else { text(&self.key) },
             auth: password.then_some(LoginAuth::Password),

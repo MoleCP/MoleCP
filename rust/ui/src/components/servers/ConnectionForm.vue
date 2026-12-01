@@ -44,6 +44,12 @@ const loginText = computed(() => {
   if (d.value.auth === "password") return `${user} · password`;
   return d.value.key.trim() ? `${user} · key ${d.value.key.trim()}` : `${user} · key from Settings`;
 });
+const routeText = computed(() => {
+  if (d.value.cloud === "awsSsm") return `AWS Session Manager${d.value.cloudRegion ? ` (${d.value.cloudRegion})` : ""}`;
+  return d.value.via ? `via ${d.value.via}` : "direct";
+});
+const cloudTip =
+  "AWS Session Manager: no open SSH port or bastion needed – your AWS CLI starts the session (aws ssm start-session). Needs the AWS CLI, the Session Manager plugin and a login (aws sso login). Host = the instance id.";
 const hostKeyCount = computed(() => d.value.hostKey.split(",").map((s) => s.trim()).filter(Boolean).length);
 const conflicts = computed(() => {
   const id = cs.savedId(d.value);
@@ -124,7 +130,7 @@ function scope(v: "team" | "personal") {
       <div class="facts">
         <template v-if="ssh">
           <span class="fact"><Icon name="network" :size="12" />{{ d.host }}{{ d.port ? `:${d.port}` : "" }}</span>
-          <span class="fact"><Icon name="branch" :size="12" />{{ d.via ? `via ${d.via}` : "direct" }}</span>
+          <span class="fact"><Icon name="branch" :size="12" />{{ routeText }}</span>
           <span class="fact"><Icon name="key" :size="12" />{{ loginText }}</span>
           <span class="fact" :class="{ orange: !hostKeyCount }"><Icon name="shield" :size="12" />{{ hostKeyCount ? `host key pinned${hostKeyCount > 1 ? ` (${hostKeyCount})` : ""}` : "no host key pinned" }}</span>
         </template>
@@ -187,10 +193,27 @@ function scope(v: "team" | "personal") {
     </FormSection>
 
     <FormSection title="Connection" :footer="ssh ? undefined : 'Without a host the connection can only hold MCP servers reached by URL.'">
-      <FormRow label="Host"><input v-model="d.host" placeholder="e.g. db1.example.com – empty for a direct MCP URL" /></FormRow>
+      <FormRow label="Host">
+        <input
+          v-model="d.host"
+          :placeholder="d.cloud === 'awsSsm' ? 'instance id, e.g. i-0123456789abcdef0' : 'e.g. db1.example.com – empty for a direct MCP URL'"
+        />
+      </FormRow>
       <template v-if="ssh">
         <FormRow label="Port"><input v-model="d.port" placeholder="22" class="short" /></FormRow>
-        <FormRow label="Jump host">
+        <FormRow label="Reached">
+          <select v-model="d.cloud" v-tip="cloudTip" @change="d.cloud === 'awsSsm' && (d.via = ''), cs.touch()">
+            <option value="none">over the network</option>
+            <option value="awsSsm">through AWS Session Manager</option>
+          </select>
+        </FormRow>
+        <template v-if="d.cloud === 'awsSsm'">
+          <FormRow label="AWS region"><input v-model="d.cloudRegion" placeholder="e.g. eu-central-1" class="short" /></FormRow>
+          <FormRow label="AWS profile" hint="empty = default">
+            <input v-model="d.cloudProfile" placeholder="profile in ~/.aws/config" class="short" />
+          </FormRow>
+        </template>
+        <FormRow v-else label="Jump host">
           <select v-model="d.via">
             <option value="">none (direct)</option>
             <option v-for="a in jumpChoices" :key="a" :value="a">{{ a }}</option>
