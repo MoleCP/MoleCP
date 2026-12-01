@@ -208,7 +208,7 @@ pub fn seal(key: &MasterKey, nonce: &[u8; NONCE_LEN], plain: &[u8]) -> Option<Ve
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0).ok()?;
     let mut out = header(key, nonce);
     let sealed = cipher
-        .encrypt(XNonce::from_slice(nonce), Payload { msg: plain, aad: &out })
+        .encrypt(&XNonce::from(*nonce), Payload { msg: plain, aad: &out })
         .ok()?;
     out.extend_from_slice(&sealed);
     Some(out)
@@ -227,11 +227,11 @@ pub fn open(key: &MasterKey, data: &[u8]) -> Result<Vec<u8>, OpenError> {
     if data[id_start..id_start + KEY_ID_LEN] != key.key_id() {
         return Err(OpenError::WrongKey);
     }
-    let nonce = &data[id_start + KEY_ID_LEN..HEADER_LEN];
+    let nonce = XNonce::try_from(&data[id_start + KEY_ID_LEN..HEADER_LEN]).map_err(|_| OpenError::Damaged)?;
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0).map_err(|_| OpenError::Damaged)?;
     cipher
         .decrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: &data[HEADER_LEN..],
                 aad: &data[..HEADER_LEN],
@@ -267,6 +267,25 @@ mod tests {
         newer[MAGIC.len()] = 2;
         assert_eq!(open(&k, &newer), Err(OpenError::Version(2)));
         assert_eq!(format!("{k:?}"), "MasterKey(***)");
+    }
+
+    /// Fixed vector written by chacha20poly1305 0.10 (before the 0.11 upgrade, 2026-12-01): existing
+    /// `secrets.bin` files must still open, and the format must not change with a crate upgrade.
+    #[test]
+    fn known_vector_from_former_crate_version() {
+        let sealed = "4d4f4c45435001cf3dd4be19baa2da090909090909090909090909090909090909090909090909\
+                      c55083a846881b4089b3918c7f2bbf8c9b0a1f64f5cfdb9d53";
+        let bytes: Vec<u8> = (0..sealed.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&sealed[i..i + 2], 16).unwrap())
+            .collect();
+        let k = key(7);
+        assert_eq!(open(&k, &bytes).unwrap(), b"{\"a\":\"b\"}");
+        assert_eq!(seal(&k, &[9; NONCE_LEN], b"{\"a\":\"b\"}").unwrap(), bytes);
+        assert_eq!(
+            k.to_text(),
+            "MCPK1-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4D3-XPJA"
+        );
     }
 
     #[test]
