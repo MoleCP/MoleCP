@@ -113,7 +113,7 @@
 //   settings_choose_path  { field: PathField }       → Settings  (native panel, sets the field)
 //   open_login_items                                 → void   (macOS System Settings → Login Items)
 //   catalog_update_all                               → void
-//   mcp_setup             { client: "claudeDesktop" | "cursor" } → void
+//   mcp_setup             { client: "claudeDesktop" | "cursor" | "opencode" } → void
 //   requirements                                     → Requirement[]
 //   requirement_action    { id }                     → void
 //   pin_retries                                      → PinRetries
@@ -738,6 +738,13 @@ export interface SettingsStatus {
     claudeDesktopMessage: string | null;
     claudeDesktopPending: boolean;
     cursor: McpRegistration | null;
+    /** null = OpenCode not found. */
+    opencode: McpRegistration | null;
+    opencodeMessage: string | null;
+    /** Our entry for adding it by hand (a config file with comments is not rewritten). */
+    opencodeEntry: string;
+    opencodeConfig: string;
+    opencodeHint: string;
     name: string;
   };
   requirementsMissing: boolean;
@@ -1002,7 +1009,7 @@ export const api = {
   settingsChoosePath: (field: PathField) => call<Settings>("settings_choose_path", { field }),
   openLoginItems: () => call<void>("open_login_items"),
   catalogUpdateAll: () => call<void>("catalog_update_all"),
-  mcpSetup: (client: "claudeDesktop" | "cursor") => call<void>("mcp_setup", { client }),
+  mcpSetup: (client: "claudeDesktop" | "cursor" | "opencode") => call<void>("mcp_setup", { client }),
   requirements: () => call<Requirement[]>("requirements"),
   requirementAction: (id: string) => call<void>("requirement_action", { id }),
   pinRetries: () => call<PinRetries>("pin_retries"),

@@ -100,7 +100,7 @@ AppIndicator extension for the tray icon; without a tray everything works from t
   <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
-    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop and Cursor. Every
+    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Cursor and OpenCode. Every
     connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
@@ -271,7 +271,7 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop or Cursor (listed there as
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Cursor or OpenCode (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
@@ -323,6 +323,10 @@ with the AppImage the AppImage file itself.</p>
 </ul>
 <p>With local models, choose one trained for tool calls – small models often call tools badly. Read-only access and
 your approval before a tunnel apply to every assistant.</p>
+<p><b>OpenCode</b> (shown in Settings → MCP when it is installed) works with any model provider – cloud or local.
+<b>Add to OpenCode</b> writes the entry into its global config (<code>~/.config/opencode/opencode.json</code>); start
+OpenCode again afterwards. A config file with comments is left as it is – MoleCP then shows the entry to paste. Keep in
+mind that what MoleCP answers (query results, file contents) goes to the provider you chose in OpenCode.</p>
 <h3>Remote MCP servers</h3>
 <figure><img src="img/mcp-remote.png" alt="Remote MCP servers">
 <figcaption>Settings → MCP → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.</figcaption></figure>

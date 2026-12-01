@@ -115,7 +115,7 @@ server, plus a **Tools** pane that calls any tool with a form built from its inp
 ### Set up in one minute
 
 Settings → **MCP** registers MoleCP with your assistant: *Copy Command* for Claude Code, *Add to Claude Desktop*,
-*Add to Cursor* (shown when Cursor is installed). For Claude Code the command looks like this:
+*Add to Cursor* and *Add to OpenCode* (shown when they are installed). For Claude Code the command looks like this:
 
 ```bash
 claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp
