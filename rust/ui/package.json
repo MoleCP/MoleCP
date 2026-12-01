@@ -16,15 +16,15 @@
     "@codemirror/lang-sql": "^6.8.0",
     "@codemirror/language": "^6.11.0",
     "@codemirror/state": "^6.5.0",
-    "@codemirror/view": "^6.44.1",
+    "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "1.2.5",
     "@tanstack/vue-virtual": "^3.13.54",
-    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/api": "2.13.0",
     "pinia": "4.1.0",
     "vue": "3.5.46"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/cli": "2.13.0",
     "@vitejs/plugin-vue": "6.0.11",
     "typescript": "5.9.3",
     "vite": "8.4.0",
