@@ -84,6 +84,17 @@ pub fn apply_renames(settings: &mut Settings, renames: &BTreeMap<String, String>
         }
     }
     settings.database_login_assignments = molecp_data::logins::renamed(&settings.database_login_assignments, renames);
+    // your settings of files / mount modules (ADR 0048): `<server>/<module>`
+    settings.file_module_settings = std::mem::take(&mut settings.file_module_settings)
+        .into_iter()
+        .map(|(key, value)| match key.split_once('/') {
+            Some((server, module)) => match renames.get(server) {
+                Some(new) => (format!("{new}/{module}"), value),
+                None => (key, value),
+            },
+            None => (key, value),
+        })
+        .collect();
 }
 
 fn file_name(path: &Path) -> String {

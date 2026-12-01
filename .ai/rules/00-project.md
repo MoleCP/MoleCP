@@ -212,7 +212,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), your settings of files / mount modules
+  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;

@@ -29,12 +29,15 @@ const COMMAND_WAIT: Duration = Duration::from_secs(120);
 /// Largest listing output read from a remote command.
 const MAX_LISTING: usize = 16 * 1024 * 1024;
 
-/// What to log in to: a connection's own login (`files` module) or its mount endpoint (`mount` module).
+/// What to log in to: a `files` module (the connection's login, or the module's personal login – ADR 0048) or the
+/// mount endpoint (`mount` module).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileTarget {
-    /// Source id (`files:<connection>`, `files:<connection>/mount`).
+    /// Source id (`files:<connection>`, `files:<connection>/<name>`, `files:<connection>/mount`).
     pub key: String,
     pub server: String,
+    /// The files module's key (`files` = the unnamed one) – unused for the mount.
+    pub module: String,
     pub mount: bool,
     pub scp: bool,
 }
@@ -91,7 +94,10 @@ impl Engine {
             Ok(if target.mount {
                 (server.sftp_alias(), view.mount_master(&server))
             } else {
-                (server.id.clone(), server.id.clone())
+                match view.file_endpoint(&server, &target.module) {
+                    Some(e) => (e.alias, e.master),
+                    None => (server.id.clone(), server.id.clone()),
+                }
             })
         })?;
         let (tx, rx) = mpsc::channel();

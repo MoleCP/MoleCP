@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // "Your settings" of one module (ADR 0035): database login, own local port, SFTP user and mount point – where the
-// module is defined, so nobody has to look for them under the connection. Only for this machine: never written to
+// module is defined, so nobody has to look for them under the connection. Files and mount modules also take your own
+// login (an SSH identity), path and AI access (ADR 0048). Only for this machine: never written to
 // connections.yaml or exports, applied immediately (no Save). Shown for the saved module only – the settings are
 // keyed by the saved connection and module name.
 import { computed, ref, watch } from "vue";
-import { api, type ConnectionDraft, type ForwardView, type ModuleDraft } from "../../lib/api";
+import { api, type ConnectionDraft, type FileModuleView, type ForwardView, type ModuleDraft } from "../../lib/api";
 import { useConnections } from "../../stores/connections";
 import { useOverview } from "../../stores/overview";
 import { useSettings } from "../../stores/settings";
@@ -26,8 +27,34 @@ const server = computed(() => {
 /** Module types with settings of their own on this machine. */
 const relevant = computed(() => {
   const m = props.module;
-  return m.type === "database" || m.type === "forward" || m.type === "mount" || (m.type === "mcp" && m.tunnel);
+  return m.type === "database" || m.type === "forward" || m.type === "mount" || m.type === "files" || (m.type === "mcp" && m.tunnel);
 });
+
+/** The saved files / mount module with your settings (ADR 0048). */
+const fileModule = computed<FileModuleView | null>(() => {
+  const m = props.module;
+  if (m.type !== "files" && m.type !== "mount") return null;
+  const key = m.type === "mount" ? "mount" : m.name.trim() || "files";
+  return server.value?.fileModules.find((f) => f.key === key && f.mount === (m.type === "mount")) ?? null;
+});
+const identities = computed(() => st.settings?.sshIdentities ?? []);
+const myPath = ref("");
+watch(
+  fileModule,
+  (f) => {
+    if (f && !document.activeElement?.classList.contains("p-path")) myPath.value = f.path ?? "";
+  },
+  { immediate: true },
+);
+function saveFileModule(change: { identity?: string; path?: string; ai?: string }) {
+  const f = fileModule.value;
+  if (!f || !server.value) return;
+  const id = server.value.id;
+  void o.run(() =>
+    api.setFileModuleSettings(id, f.key, change.identity ?? f.identity, change.path ?? (f.path ?? ""), change.ai ?? (f.ai ?? "")),
+  );
+}
+const aiNames: Record<string, string> = { auto: "offered", named: "only when named", off: "not shared" };
 
 /** Name the engine gives an unnamed forward (`ForwardEntry::label`). */
 function label(m: ModuleDraft): string {
@@ -45,7 +72,9 @@ const forward = computed<ForwardView | null>(() => {
   return server.value?.forwards.find((f) => f.kind === m.type && f.label === name) ?? null;
 });
 const sftp = computed(() => (props.module.type === "mount" ? (server.value?.sftp ?? null) : null));
-const available = computed(() => (props.module.type === "mount" ? !!sftp.value : !!forward.value));
+const available = computed(() =>
+  props.module.type === "mount" ? !!sftp.value : props.module.type === "files" ? !!fileModule.value : !!forward.value,
+);
 const portBusy = computed(() => {
   const state = forward.value?.tunnel.state;
   return state === "connecting" || state === "connected";
@@ -65,6 +94,10 @@ const summary = computed(() => {
   const s = sftp.value;
   if (s && s.user !== s.defaultUser) parts.push(`SFTP user ${s.user}`);
   if (s && s.mountText && s.mountText !== s.defaultMount) parts.push(`mount ${s.mountText}`);
+  const fm = fileModule.value;
+  if (fm?.identity) parts.push(`login ${identities.value.find((i) => i.id === fm.identity)?.name ?? fm.user}`);
+  if (fm?.path) parts.push(`path ${fm.path}`);
+  if (fm?.ai) parts.push(`AI ${aiNames[fm.ai]}`);
   return parts.join(" · ");
 });
 
@@ -109,10 +142,36 @@ watch(
           <input v-model="mountText" class="p-mount" :placeholder="sftp.defaultMount" :disabled="mountBusy" @input="o.run(() => api.setMountText(server!.id, mountText))" />
         </FormRow>
       </template>
+      <template v-if="fileModule">
+        <FormRow label="Login" hint="user + key or password – identities in Settings → SSH; applies at the next connect">
+          <select :value="fileModule.identity" @change="saveFileModule({ identity: ($event.target as HTMLSelectElement).value })">
+            <option value="">Like the connection{{ fileModule.mount ? " / its SFTP endpoint" : "" }}</option>
+            <option v-for="i in identities" :key="i.id" :value="i.id">{{ i.name || i.user }} ({{ i.user || "local user" }}, {{ i.auth === "password" ? "password" : "key" }})</option>
+          </select>
+          <span v-if="fileModule.ownLogin" class="muted small">own login as {{ fileModule.user || "local user" }}</span>
+        </FormRow>
+        <FormRow :label="fileModule.mount ? 'Remote path' : 'Start folder'" hint="also the root for AI assistants">
+          <input
+            v-model="myPath"
+            class="p-path"
+            :placeholder="fileModule.defaultPath || 'the login folder'"
+            :disabled="fileModule.mount && mountBusy"
+            @change="saveFileModule({ path: myPath })"
+          />
+        </FormRow>
+        <FormRow label="AI assistants" hint="every access still asks you first">
+          <select :value="fileModule.ai ?? ''" class="short" @change="saveFileModule({ ai: ($event.target as HTMLSelectElement).value })">
+            <option value="">Like the connection ({{ aiNames[fileModule.defaultAi] }})</option>
+            <option value="off">Files: not shared</option>
+            <option value="auto">Files: offered</option>
+            <option value="named">Files: only when named</option>
+          </select>
+        </FormRow>
+      </template>
     </template>
     <FormRow v-else>
       <span class="muted small">
-        Save the connection first – then you set {{ module.type === "database" ? "your login and local port" : module.type === "mount" ? "your SFTP user and mount point" : "your local port" }} here.
+        Save the connection first – then you set {{ module.type === "database" ? "your login and local port" : module.type === "mount" ? "your login, SFTP user, path and mount point" : module.type === "files" ? "your login, start folder and AI access" : "your local port" }} here.
       </span>
     </FormRow>
   </div>

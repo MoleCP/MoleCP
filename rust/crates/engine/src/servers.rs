@@ -10,7 +10,7 @@ use molecp_core::connections::{self, ConnectionsFile};
 use molecp_core::models::{self, DatabaseEngine, LoginAuth, ServerEntry};
 use molecp_core::text::trim_blank;
 
-use crate::settings::{DatabaseLogin, IdentityAuth, Settings, SshIdentity};
+use crate::settings::{DatabaseLogin, FileModuleSettings, IdentityAuth, Settings, SshIdentity};
 
 /// The loaded connections file (`connections.yaml`, ADR 0033) and its runtime view.
 #[derive(Debug, Clone, Default)]
@@ -134,6 +134,20 @@ fn personal_login(identity: &SshIdentity) -> PersonalLogin {
     }
 }
 
+/// Where a files module logs in and starts (ADR 0048).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEndpoint {
+    /// Host alias ssh / sftp / scp use: the server's own, or `<id>-files[-<name>]` with a personal login.
+    pub alias: String,
+    /// The master the module runs over (= `alias`).
+    pub master: String,
+    /// Login user (may be empty: ssh's default).
+    pub user: String,
+    /// Start folder ("" = the login folder) – your path, else the module's.
+    pub start: String,
+    pub scp: bool,
+}
+
 /// The local user name (what ssh sends without a `User` line; MySQL `auth_socket` then expects it too).
 pub fn local_user() -> String {
     std::env::var("USER")
@@ -184,6 +198,40 @@ impl<'a> View<'a> {
     /// The login of a server's SFTP endpoint (incl. the per-user SFTP user override).
     pub fn sftp_login_of(&self, server: &ServerEntry) -> ResolvedLogin {
         config::sftp_login(server, &self.global_options(&self.user()))
+    }
+
+    /// Where a files module (key `files` or its name) logs in: over the server's own login and master, or – with a
+    /// personal login that differs from it – over its own alias (ADR 0048). `None` = no such module.
+    pub fn file_endpoint(&self, server: &ServerEntry, key: &str) -> Option<FileEndpoint> {
+        let module = server.file_module(key)?;
+        let options = self.global_options(&self.user());
+        let own = config::file_module_login(server, key, &options);
+        let alias = if own == config::server_login(server, &options) {
+            server.id.clone()
+        } else {
+            server.file_module_alias(key)
+        };
+        let path = self.settings.file_module(&server.id, key).path;
+        Some(FileEndpoint {
+            master: alias.clone(),
+            alias,
+            user: own.user,
+            start: path.map_or_else(|| module.path.clone(), |p| trim_blank(&p).to_owned()),
+            scp: module.scp,
+        })
+    }
+
+    /// Remote path of the mount: your path (ADR 0048), else the module's.
+    pub fn mount_remote_path(&self, server: &ServerEntry) -> Option<String> {
+        let sftp = server.sftp.as_ref()?;
+        Some(
+            self.settings
+                .file_module(&server.id, FileModuleSettings::MOUNT)
+                .path
+                .map(|p| trim_blank(&p).to_owned())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| sftp.path.clone()),
+        )
     }
 
     /// User name a server's login sends – the local user name when no user is configured (what ssh does too).
@@ -250,6 +298,24 @@ impl<'a> View<'a> {
                 Some((s.id.clone(), personal_login(&identity)))
             })
             .collect();
+        let mut file_logins: std::collections::HashMap<String, Vec<(String, PersonalLogin)>> =
+            std::collections::HashMap::new();
+        let mut sftp_personal = std::collections::HashMap::new();
+        for s in &self.catalog.servers {
+            for m in &s.file_modules {
+                if let Some(identity) = self.settings.module_identity(&s.id, m.key()) {
+                    file_logins
+                        .entry(s.id.clone())
+                        .or_default()
+                        .push((m.key().to_owned(), personal_login(&identity)));
+                }
+            }
+            if s.sftp.is_some()
+                && let Some(identity) = self.settings.module_identity(&s.id, FileModuleSettings::MOUNT)
+            {
+                sftp_personal.insert(s.id.clone(), personal_login(&identity));
+            }
+        }
         let default = self.default_identity();
         GlobalOptions {
             user: user.to_owned(),
@@ -260,6 +326,8 @@ impl<'a> View<'a> {
                 .filter(|d| d.auth == IdentityAuth::Password)
                 .map(|_| LoginAuth::Password),
             personal,
+            file_logins,
+            sftp_personal,
             app_internal: false,
             aws_command: None,
         }
@@ -438,8 +506,7 @@ impl<'a> View<'a> {
     /// the server with the same login – then terminal and mount log in once – otherwise the `-sftp` endpoint's.
     pub fn mount_master(&self, server: &ServerEntry) -> String {
         let sftp = server.sftp.as_ref();
-        let same_login = sftp.is_some_and(|s| s.host.is_none() && s.key.is_none() && s.auth.is_none())
-            && self.sftp_user(server) == self.login_of(server).user;
+        let same_login = sftp.is_some_and(|s| s.host.is_none()) && self.sftp_login_of(server) == self.login_of(server);
         if same_login {
             server.id.clone()
         } else {
@@ -482,6 +549,12 @@ impl<'a> View<'a> {
             .find(|s| s.sftp.is_some() && s.sftp_alias() == alias)
         {
             return login(config::sftp_login(s, options), s.sftp_proxy());
+        }
+        // a files module with a personal login (`<id>-files[-<name>]`, ADR 0048)
+        for s in &self.catalog.servers {
+            if let Some(m) = s.file_modules.iter().find(|m| s.file_module_alias(m.key()) == alias) {
+                return login(config::file_module_login(s, m.key(), options), s.proxy.clone());
+            }
         }
         // unknown alias (e.g. a test-login draft): the default key decides
         options.identity_file.as_deref().is_some_and(is_sk)
@@ -617,6 +690,71 @@ mod tests {
         assert!(v.uses_security_key("s1", &|k| k.ends_with("_sk")));
         assert!(v.uses_security_key("s1-sftp", &|k| k.ends_with("_sk")));
         assert!(!v.uses_security_key("s1", &|_| false));
+    }
+
+    /// ADR 0048: a files module with a personal identity logs in over its own alias (security key from that
+    /// identity), its path override wins; without an identity it shares the server's login and master.
+    #[test]
+    fn file_module_personal_login() {
+        let text = "- name: s1\n  group: a\n  host: h1\n  modules:\n    - type: files\n      path: /d\n\
+                    \x20   - type: files\n      name: logs\n      path: /var/log\n\
+                    \x20   - type: mount\n      path: /d\n      mount: d\n";
+        let c = Catalog {
+            servers: molecp_core::connections::servers_of(text).unwrap(),
+            ..Catalog::default()
+        };
+        let mut s = Settings::with_default_login("me", "");
+        s.ssh_identities.push(SshIdentity {
+            id: "ops".into(),
+            name: "Ops".into(),
+            user: "ops".into(),
+            auth: IdentityAuth::Key,
+            key: "~/.ssh/ops_sk".into(),
+        });
+        let server = c.server("s1").unwrap();
+        let shared = View::new(&c, &s).file_endpoint(server, "logs").unwrap();
+        assert_eq!((shared.alias.as_str(), shared.start.as_str()), ("s1", "/var/log"));
+        s.file_module_settings.insert(
+            "s1/logs".into(),
+            FileModuleSettings {
+                identity: "ops".into(),
+                path: Some("/srv/app/log".into()),
+                ai: None,
+            },
+        );
+        let v = View::new(&c, &s);
+        let own = v.file_endpoint(server, "logs").unwrap();
+        assert_eq!(
+            (own.alias.as_str(), own.user.as_str(), own.start.as_str()),
+            ("s1-files-logs", "ops", "/srv/app/log")
+        );
+        assert_eq!(v.file_endpoint(server, "files").unwrap().alias, "s1");
+        assert!(v.uses_security_key("s1-files-logs", &|k| k.ends_with("_sk")));
+        assert!(!v.uses_security_key("s1", &|k| k.ends_with("_sk")));
+        let conf = v.connection_config("~/x", "t");
+        assert!(
+            conf.contains("Host s1-files-logs\n    HostName h1\n    User ops\n    IdentityFile ~/.ssh/ops_sk\n"),
+            "{conf}"
+        );
+        assert!(
+            !v.export_config("~/x", "t").contains("s1-files-logs"),
+            "app-internal only"
+        );
+        // the mount module: own identity → own master, its user unless the SFTP user override is set
+        assert_eq!(v.mount_master(server), "s1");
+        s.file_module_settings.insert(
+            "s1/mount".into(),
+            FileModuleSettings {
+                identity: "ops".into(),
+                path: Some("/other".into()),
+                ai: None,
+            },
+        );
+        let v = View::new(&c, &s);
+        assert_eq!(v.mount_master(server), "s1-sftp");
+        assert_eq!(v.sftp_login_of(server).user, "ops");
+        assert_eq!(v.mount_remote_path(server).as_deref(), Some("/other"));
+        assert!(v.uses_security_key("s1-sftp", &|k| k.ends_with("_sk")));
     }
 
     #[test]

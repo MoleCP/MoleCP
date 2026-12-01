@@ -39,6 +39,35 @@ impl DatabaseLogin {
     }
 }
 
+/// Your settings of one files or mount module (ADR 0048) – on this device only, never in connections.yaml or exports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileModuleSettings {
+    /// SSH identity this module logs in with (ADR 0030); empty = the connection's login.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identity: String,
+    /// Start folder (files) / remote path (mount); `None` = the module's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// AI file access `auto | named | off`; `None` = the module's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<String>,
+}
+
+impl FileModuleSettings {
+    pub fn is_empty(&self) -> bool {
+        self.identity.is_empty() && self.path.is_none() && self.ai.is_none()
+    }
+
+    /// Settings key of a module: `<server id>/<module key>` (`files`, a files module's name, or `mount`).
+    pub fn key(server: &str, module: &str) -> String {
+        format!("{server}/{module}")
+    }
+
+    /// The module key of a mount module.
+    pub const MOUNT: &'static str = "mount";
+}
+
 /// How an SSH identity logs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -203,6 +232,9 @@ pub struct Settings {
     pub mcp_remote: BTreeMap<String, RemoteMcpSettings>,
     #[serde(default)]
     pub sftp_user_overrides: BTreeMap<String, String>,
+    /// Your settings of files and mount modules (ADR 0048), key `<server id>/<module key>`.
+    #[serde(default)]
+    pub file_module_settings: BTreeMap<String, FileModuleSettings>,
     #[serde(default = "default_mount_base")]
     pub mount_base: String,
     #[serde(default)]
@@ -305,6 +337,7 @@ fn unreachable_defaults() -> Settings {
         mount_overrides: BTreeMap::new(),
         mcp_remote: BTreeMap::new(),
         sftp_user_overrides: BTreeMap::new(),
+        file_module_settings: BTreeMap::new(),
         mount_base: default_mount_base(),
         sshfs_path: String::new(),
         sshfs_options: default_sshfs_options(),
@@ -463,6 +496,20 @@ impl Settings {
     pub fn assigned_identity(&self, server_id: &str) -> Option<SshIdentity> {
         let id = self.identity_assignments.get(server_id)?;
         self.ssh_identities.iter().find(|i| &i.id == id).cloned()
+    }
+
+    /// Your settings of a files / mount module (ADR 0048) – default when none are set.
+    pub fn file_module(&self, server_id: &str, module: &str) -> FileModuleSettings {
+        self.file_module_settings
+            .get(&FileModuleSettings::key(server_id, module))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The identity a files / mount module logs in with (a removed identity is ignored).
+    pub fn module_identity(&self, server_id: &str, module: &str) -> Option<SshIdentity> {
+        let id = self.file_module(server_id, module).identity;
+        self.ssh_identities.iter().find(|i| i.id == id).cloned()
     }
 
     /// Local port of a forward key: override (0 = off) or the yaml default.

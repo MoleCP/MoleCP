@@ -358,6 +358,32 @@ impl Files {
     }
 }
 
+/// One `files` module of a connection (ADR 0048): several per connection, each but one named.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct FileModuleEntry {
+    /// `None` = the connection's unnamed files module (the only one before ADR 0048).
+    pub name: Option<String>,
+    /// Start folder (`""` = the login folder).
+    pub path: String,
+    /// `protocol: scp` – no SFTP subsystem.
+    pub scp: bool,
+}
+
+impl FileModuleEntry {
+    /// Key of the unnamed files module (settings, aliases); reserved as a module name.
+    pub const UNNAMED: &'static str = "files";
+
+    /// Key in settings and aliases: the name, or `files`.
+    pub fn key(&self) -> &str {
+        self.name.as_deref().unwrap_or(Self::UNNAMED)
+    }
+
+    /// Name shown in menus and titles.
+    pub fn label(&self) -> &str {
+        self.key()
+    }
+}
+
 /// Optional SFTP endpoint of a server (mount, file browser, upload).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct SftpEntry {
@@ -415,8 +441,10 @@ pub struct ServerEntry {
     pub jump_host: bool,
     /// Has a terminal module (logins without a terminal: `no-pty`, sftp-only accounts).
     pub terminal: bool,
-    /// Files module: file browser over the SSH login, or SCP only.
+    /// The unnamed files module: file browser over the SSH login, or SCP only.
     pub files: Files,
+    /// Every files module in module order – the unnamed one included (ADR 0048).
+    pub file_modules: Vec<FileModuleEntry>,
     /// Team tags of the connection (ADR 0033) – the panel filters by them when more than one team is loaded.
     pub teams: Vec<String>,
     /// Personal connection (not part of team exports).
@@ -517,6 +545,21 @@ impl ServerEntry {
     /// Host alias of the SFTP endpoint in the generated configs.
     pub fn sftp_alias(&self) -> String {
         format!("{}-sftp", self.id)
+    }
+
+    /// A files module by key (`files` = the unnamed one, else its name).
+    pub fn file_module(&self, key: &str) -> Option<&FileModuleEntry> {
+        self.file_modules.iter().find(|m| m.key() == key)
+    }
+
+    /// Host alias of a files module that logs in with an own (personal) login (ADR 0048): `<id>-files` for the unnamed
+    /// module, `<id>-files-<name>` – like the mount's `<id>-sftp`. Only rendered into the app-internal config.
+    pub fn file_module_alias(&self, key: &str) -> String {
+        if key == FileModuleEntry::UNNAMED {
+            format!("{}-files", self.id)
+        } else {
+            format!("{}-files-{key}", self.id)
+        }
     }
 
     pub fn sftp_has_own_host(&self) -> bool {

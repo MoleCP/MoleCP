@@ -131,7 +131,11 @@ impl Engine {
             return self.upload_next(st, fx, id);
         }
         let batch = self.cfg.paths.file(&format!("upload-{id}.batch"));
-        let mut text = format!("cd {}\n", sftp_quoted(&sftp.path));
+        let remote_path = st
+            .view()
+            .mount_remote_path(&server)
+            .unwrap_or_else(|| sftp.path.clone());
+        let mut text = format!("cd {}\n", sftp_quoted(&remote_path));
         for p in paths {
             let _ = writeln!(text, "put -r {}", sftp_quoted(&p.to_string_lossy()));
         }
@@ -159,7 +163,7 @@ impl Engine {
         let (log, host, remote, id) = (
             self.cfg.paths.upload_log(id),
             server.sftp_host_name(),
-            sftp.path,
+            remote_path,
             id.to_owned(),
         );
         fx.later(move |e| {

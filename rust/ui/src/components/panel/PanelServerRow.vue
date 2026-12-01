@@ -63,6 +63,9 @@ function context(e: MouseEvent) {
   if (v.modules.files) {
     items.push({ label: v.sftp ? "Browse Files (SSH Login)…" : "Browse Files…", icon: "folder", disabled: !!o.blocker, action: () => void api.openBrowser(v.id, false) });
   }
+  for (const m of v.fileModules.filter((x) => x.named && !x.scp)) {
+    items.push({ label: `Browse Files: ${m.key}…`, icon: "folder", disabled: !!o.blocker, action: () => void api.openBrowser(m.serverRef, false) });
+  }
   if (v.sftp) {
     items.push({ label: "Browse Files (SFTP)…", disabled: !!o.blocker, action: () => void api.openBrowser(v.id, true) });
     items.push({ label: "Upload Files…", disabled: !!o.blocker, action: () => void o.run(() => api.uploadChoose(v.id)) });

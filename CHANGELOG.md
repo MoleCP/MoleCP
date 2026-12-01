@@ -7,6 +7,14 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-01 (not yet released)
 
+- **Several file modules per connection**: a connection can now have more than one **files** module – give each
+  further one a name (e.g. `logs` with the path `/var/log/app`). Each gets its own file browser button in Connect and
+  is its own source for AI assistants. That way an assistant can read a server's log folder without access to the
+  rest of the server's files.
+- **Your own login per file module**: under **Your settings** of a files or mount module you can now choose an SSH
+  identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
+  assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
+  key or password instead of the team's.
 - **Cloud servers and databases (AWS, Azure)**:
   - **AWS Session Manager**: a connection can be reached through AWS Systems Manager instead of the network – no open
     SSH port or bastion needed. In the connection editor choose **Reached → through AWS Session Manager**, enter the

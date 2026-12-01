@@ -64,6 +64,9 @@ const tlsTip =
     </div>
 
     <template v-if="module.type === 'files'">
+      <FormRow label="Name" hint="optional – a further files module of the connection needs one (e.g. logs)">
+        <input v-model="module.name" placeholder="none" class="short" />
+      </FormRow>
       <FormRow label="Start folder"><input v-model="module.path" placeholder="empty = the login folder" /></FormRow>
       <FormRow label="Protocol">
         <Segmented

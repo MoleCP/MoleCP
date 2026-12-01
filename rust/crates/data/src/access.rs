@@ -73,8 +73,9 @@ pub trait SecretAccess: Send + Sync {
 /// Login, listing and reading of remote file sources (ADR 0037) – implemented by the app on top of the engine
 /// (shared session master; SFTP client or SCP). `key` is the source id. Every call blocks.
 pub trait RemoteFiles: Send + Sync {
-    /// Logs in (only after the user's approval or click) and returns the login folder.
-    fn open(&self, key: &str, server: &str, mount: bool, scp: bool) -> Result<String, String>;
+    /// Logs in (only after the user's approval or click) and returns the login folder. `module` = the files module's
+    /// key (`files` = the unnamed one, ADR 0048) – unused for the mount.
+    fn open(&self, key: &str, server: &str, module: &str, mount: bool, scp: bool) -> Result<String, String>;
     fn is_open(&self, key: &str) -> bool;
     fn close(&self, key: &str);
     fn list(&self, key: &str, path: &str) -> Result<Vec<Listed>, String>;

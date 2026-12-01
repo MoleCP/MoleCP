@@ -174,7 +174,13 @@ module.</figcaption></figure>
 </table>
 <p><b>Personal settings on this Mac</b> (below the overview) are yours only and never exported: Connect selection and
 SSH identity. Settings of a single module are in the module itself, under <b>Your settings</b>: the database login,
-your own local port, the SFTP user and mount point. Both apply immediately, without Save, and never go into exports.</p>
+your own local port, the SFTP user and mount point. Files and Mount modules also take your own <b>Login</b> (an SSH
+identity – user plus key or password – for just this module), your own <b>Start folder</b> / <b>Remote path</b> and
+whether <b>AI assistants</b> may use the module on this computer. Both apply immediately, without Save, and never go
+into exports.</p>
+<p>A connection can have <b>several Files modules</b>: the first may stay unnamed, every further one needs a
+<b>Name</b> (e.g. <code>logs</code> with the start folder <code>/var/log/app</code>). Each gets its own file browser
+button in Connect (the name is in its tooltip) and is a file source of its own for AI assistants.</p>
 <p><b>Test Login</b> logs in once with the current values (also unsaved) and offers to <b>pin</b> the host key it saw.</p>
 
 <h3>Cloud: AWS and Azure</h3>
@@ -350,6 +356,9 @@ each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).<
 <b>SCP only</b> for servers without SFTP) and of <b>Local folder</b> modules – a connection without SSH, like an MCP
 server by URL (<b>New… → Local folder</b>, e.g. a Dropbox folder). A Files or Mount module is no file source until you
 turn on <b>AI assistants</b> in the module.</p>
+<p>To let an assistant read a server's <b>log files</b> without opening up the rest of it, add a further Files module
+with the log folder as start folder (e.g. <code>logs</code>, <code>/var/log/app</code>) and share only that one. Symbolic
+links are never followed – a link into a shared folder does not make its target readable.</p>
 <ul>
   <li>Per module: <b>Files: offered / only when named / not shared</b>, <b>Include hidden files and folders</b> (names
     starting with a dot such as <code>.env</code> are left out by default), <b>AI summaries</b>, <b>Metadata age</b>

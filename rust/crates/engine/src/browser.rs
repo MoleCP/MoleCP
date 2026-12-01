@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use molecp_core::models::{Files, ServerEntry};
+use molecp_core::models::{FileModuleEntry, Files, ServerEntry};
 use molecp_ssh::sftp::{FileKind, RemoteFile, SftpError, path as rpath};
 use molecp_ssh::ssh_output;
 use serde::Serialize;
@@ -67,6 +67,32 @@ pub struct Endpoint {
     pub host_name: String,
     /// empty = home folder
     pub start_path: String,
+    /// The files module says `protocol: scp` – no SFTP subsystem, so no browser (`NO_SFTP`).
+    #[serde(skip)]
+    pub scp: bool,
+}
+
+/// Which endpoint a file browser uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserTarget {
+    /// A files module by key (`files` = the unnamed one, else its name – ADR 0048); `files` without such a module =
+    /// the server's own SSH login.
+    Files(String),
+    /// The mount module's SFTP endpoint (falls back to the server's own login).
+    Mount,
+}
+
+impl BrowserTarget {
+    /// The browser's key: the server id (unnamed files module / own login), `<id>-files-<name>` or `<id>-sftp`.
+    pub fn key(&self, server: &ServerEntry) -> String {
+        match self {
+            Self::Mount if server.sftp.is_some() => server.sftp_alias(),
+            Self::Files(key) if key != FileModuleEntry::UNNAMED && server.file_module(key).is_some() => {
+                server.file_module_alias(key)
+            }
+            _ => server.id.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -270,6 +296,7 @@ pub fn server_endpoint(user: &str, server: &ServerEntry) -> Endpoint {
         user: user.to_owned(),
         host_name: server.host.clone(),
         start_path: server.files.browser_start().unwrap_or_default().to_owned(),
+        scp: server.files == Files::ScpOnly,
     }
 }
 
@@ -453,23 +480,45 @@ impl Engine {
     /// Opens (or reuses) the browser of a server: `sftp` = over its SFTP endpoint (falls back to the server's
     /// own login), else over the server's SSH login. Connects unless connected or connecting. Returns the key.
     pub fn open_browser(&self, id: &str, sftp: bool) -> Option<String> {
+        let target = if sftp {
+            BrowserTarget::Mount
+        } else {
+            BrowserTarget::Files(FileModuleEntry::UNNAMED.to_owned())
+        };
+        self.open_browser_target(id, &target)
+    }
+
+    /// Opens (or reuses) the browser of a server's files module, mount endpoint or own login. Returns the key.
+    pub fn open_browser_target(&self, id: &str, target: &BrowserTarget) -> Option<String> {
         let key = self.update(|st, fx| {
             if self.blocker(st).is_some() {
                 return None;
             }
             let server = st.server(id)?;
             let view = st.view();
-            let endpoint = match (&server.sftp, sftp) {
-                (Some(s), true) => Endpoint {
+            let endpoint = match target {
+                BrowserTarget::Mount if server.sftp.is_some() => Endpoint {
                     alias: server.sftp_alias(),
                     master: view.mount_master(&server),
                     user: view.sftp_user(&server),
                     host_name: server.sftp_host_name(),
-                    start_path: s.path.clone(),
+                    start_path: view.mount_remote_path(&server).unwrap_or_default(),
+                    scp: false,
                 },
-                _ => server_endpoint(&view.login_of(&server).user, &server),
+                BrowserTarget::Files(module) => match view.file_endpoint(&server, module) {
+                    Some(e) => Endpoint {
+                        alias: e.alias,
+                        master: e.master,
+                        user: e.user,
+                        host_name: server.host.clone(),
+                        start_path: e.start,
+                        scp: e.scp,
+                    },
+                    None => server_endpoint(&view.login_of(&server).user, &server),
+                },
+                BrowserTarget::Mount => server_endpoint(&view.login_of(&server).user, &server),
             };
-            let key = endpoint.alias.clone();
+            let key = target.key(&server);
             let reuse = st.browsers.map.get(&key).is_some_and(|b| b.endpoint == endpoint);
             if !reuse {
                 if let Some(old) = st.browsers.map.get_mut(&key) {
@@ -522,15 +571,7 @@ impl Engine {
             if self.blocker(st).is_some() {
                 return None;
             }
-            let (server_id, alias) = st
-                .browsers
-                .map
-                .get(key)
-                .map(|b| (b.server.clone(), b.endpoint.alias.clone()))?;
-            if st
-                .server(&server_id)
-                .is_some_and(|s| s.files == Files::ScpOnly && alias == s.id)
-            {
+            if st.browsers.map.get(key)?.endpoint.scp {
                 let message = NO_SFTP.to_owned();
                 Self::browser_set(st, fx, key, BrowserState::Disconnected { message });
                 Self::browser_changed(fx, key);

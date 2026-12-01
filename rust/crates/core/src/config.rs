@@ -53,6 +53,12 @@ pub struct GlobalOptions {
     pub default_auth: Option<LoginAuth>,
     /// Personal logins per server id (ADR 0030) – win over connections.yaml and the defaults.
     pub personal: HashMap<String, PersonalLogin>,
+    /// Personal logins of files modules (ADR 0048), server id → module key → login. Such a module logs in through its
+    /// own host alias (`ServerEntry::file_module_alias`) – rendered only into the app-internal config.
+    pub file_logins: HashMap<String, Vec<(String, PersonalLogin)>>,
+    /// Personal login of a server's mount endpoint (ADR 0048) – wins over the endpoint's `user`/`key`/`auth`; the
+    /// SFTP user override still wins for the user.
+    pub sftp_personal: HashMap<String, PersonalLogin>,
     /// Config for the app's own connections:
     /// - ignore any ssh-agent: a foreign agent (1Password, Secretive, …) waiting for approval blocks ssh silently,
     /// - keepalives on every host incl. jump hosts, so a connection that died with a network change is detected
@@ -170,11 +176,63 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
             out += &host_block(&alias, &module);
         }
     }
+    if global.app_internal
+        && let Some(logins) = global.file_logins.get(&s.id)
+    {
+        // a files module with a personal login: the server's block with that login, no forwards (ADR 0048)
+        let without_login: Vec<(&str, String)> = options
+            .iter()
+            .filter(|(k, _)| !LOGIN_OPTIONS.contains(k) && *k != "LocalForward")
+            .cloned()
+            .collect();
+        for (key, login_of_module) in logins {
+            if s.file_module(key).is_none() {
+                continue;
+            }
+            let mut module = without_login.clone();
+            let at = module
+                .iter()
+                .position(|(k, _)| *k != "HostName" && *k != "Port")
+                .unwrap_or(module.len());
+            for (i, option) in login(&resolved(login_of_module), global).into_iter().enumerate() {
+                module.insert(at + i, option);
+            }
+            out += "\n";
+            out += &host_block(&s.file_module_alias(key), &module);
+        }
+    }
     if s.sftp.is_some() {
         out += "\n";
         out += &sftp_block(s, global);
     }
     out
+}
+
+/// Options `login()` writes – replaced as a whole when a files module logs in with a personal login.
+const LOGIN_OPTIONS: &[&str] = &[
+    "User",
+    "PubkeyAuthentication",
+    "PreferredAuthentications",
+    "IdentityAgent",
+    "IdentityFile",
+    "IdentitiesOnly",
+];
+
+fn resolved(p: &PersonalLogin) -> ResolvedLogin {
+    ResolvedLogin {
+        user: p.user.clone(),
+        key: p.key.clone(),
+        auth: p.auth,
+    }
+}
+
+/// Login of a files module (ADR 0048): its personal login, else the server's own.
+pub fn file_module_login(s: &ServerEntry, key: &str, global: &GlobalOptions) -> ResolvedLogin {
+    global
+        .file_logins
+        .get(&s.id)
+        .and_then(|list| list.iter().find(|(k, _)| k == key))
+        .map_or_else(|| server_login(s, global), |(_, p)| resolved(p))
 }
 
 fn host_block(alias: &str, options: &[(&str, String)]) -> String {
@@ -202,10 +260,18 @@ pub fn server_login(s: &ServerEntry, global: &GlobalOptions) -> ResolvedLogin {
     }
 }
 
-/// Login of a server's SFTP endpoint: the mount endpoint's own values, else what the server itself uses (personal
-/// login or connections.yaml, then the defaults); a per-user SFTP user override wins for the user.
+/// Login of a server's SFTP endpoint: a personal login of the mount module (ADR 0048), else the mount endpoint's own
+/// values, else what the server itself uses (personal login or connections.yaml, then the defaults); a per-user SFTP
+/// user override wins for the user.
 pub fn sftp_login(s: &ServerEntry, global: &GlobalOptions) -> ResolvedLogin {
     let sftp = s.sftp.as_ref();
+    if let Some(p) = global.sftp_personal.get(&s.id) {
+        let own = resolved(p);
+        return ResolvedLogin {
+            user: global.sftp_users.get(&s.id).cloned().unwrap_or(own.user),
+            ..own
+        };
+    }
     let base = server_login(s, global);
     ResolvedLogin {
         user: global
