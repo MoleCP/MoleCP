@@ -35,6 +35,8 @@
 - Defaults for new users: tray (menu bar) icon on, open at login on (login item / autostart), Keychain auto-fill on.
 - Settings → Requirements shows each external tool's status and copies its install command; keep it in sync when a
   feature needs a new tool (the app never runs `brew` or another package manager itself).
+  A tool is listed only while an **active** module needs it (connection ticked for Connect, module not switched off –
+  `requirements::Usage`, user 2026-12-01); a new tool gets its own `Usage` flag, never an always-shown row.
 - Requirements for colleagues: macOS 14+ or a Linux desktop (see `25-rust.md`); on macOS Homebrew `openssh`
   (security keys), sshfs via macFUSE or FUSE-T for mounts (Homebrew sshfs needs `glib` – was missing once). Parallel
   ssh sessions outside the app (old Terminal setup) can collide with the app on the security key → ask colleagues to

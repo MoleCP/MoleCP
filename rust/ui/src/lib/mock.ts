@@ -775,6 +775,7 @@ function settingsStatus(): SettingsStatus {
     glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
     mcp: {
       claudeCode: "registered",
+      claudeCodeInstalled: true,
       command: "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp",
       claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null,
       opencode: "missing", opencodeMessage: null,
@@ -782,21 +783,22 @@ function settingsStatus(): SettingsStatus {
       opencodeConfig: "~/.config/opencode/opencode.json",
       opencodeHint: "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with.",
       name: "MoleCP",
+      binary: "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",
+      manualEntry: '{\n  "mcpServers": {\n    "MoleCP": {\n      "args": [\n        "--mcp"\n      ],\n      "command": "/Applications/MoleCP.app/Contents/MacOS/molecp-cli"\n    }\n  }\n}',
     },
     requirementsMissing: !settings.psqlPath,
   };
 }
 function requirements(): Requirement[] {
   return [
-    { id: "brew", name: "Homebrew", feature: "installs everything below", installed: true, optional: false, command: null, detail: null, actionTitle: null, note: null },
-    { id: "openssh", name: "OpenSSH (Homebrew)", feature: "tunnels, terminal and mounts with a security key", installed: true, optional: false, command: "brew install openssh", detail: null, actionTitle: null, note: null },
-    { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, optional: false, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
-    { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, optional: false, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
-    { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, optional: false, command: "brew install libpq", detail: null, actionTitle: null, note: null },
-    { id: "claude", name: "Claude Code", feature: "MCP: setting up Claude Code", installed: true, optional: !settings.mcpEnabled, command: "brew install --cask claude-code", detail: null, actionTitle: null, note: null },
-    { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, optional: !settings.mcpEnabled, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
-    { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, optional: !settings.mcpEnabled, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
-    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, optional: !settings.mcpEnabled, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.opencodeHint },
+    { id: "brew", name: "Homebrew", feature: "installs the tools below", installed: true, command: null, detail: null, actionTitle: null, note: null },
+    { id: "openssh", name: "OpenSSH (Homebrew)", feature: "tunnels, terminal and mounts with a security key", installed: true, command: "brew install openssh", detail: null, actionTitle: null, note: null },
+    { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
+    { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
+    { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, command: "brew install libpq", detail: null, actionTitle: null, note: null },
+    { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
+    { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
+    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.opencodeHint },
   ];
 }
 

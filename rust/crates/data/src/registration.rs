@@ -223,6 +223,27 @@ pub fn opencode_installed() -> bool {
 }
 
 /// Our entry as OpenCode's docs show it – for users who add it by hand (a JSONC file the app does not rewrite).
+/// Our entry in the `mcpServers` format most assistants read (GitHub Copilot, LM Studio, Codex …) – shown in
+/// Settings → MCP to add MoleCP by hand where it has no one-click setup.
+pub fn manual_entry_text(binary: &str) -> String {
+    let entry = json!({"mcpServers": {NAME: ConfigFormat::McpServers.entry(binary)}});
+    serde_json::to_string_pretty(&entry).unwrap_or_default()
+}
+
+/// The Claude Code CLI is installed (Homebrew, the native installer or the former npm-local install).
+pub fn claude_code_installed() -> bool {
+    let home = molecp_platform::paths::home();
+    [
+        PathBuf::from("/opt/homebrew/bin/claude"),
+        PathBuf::from("/usr/local/bin/claude"),
+        PathBuf::from("/usr/bin/claude"),
+        home.join(".local/bin/claude"),
+        home.join(".claude/local/claude"),
+    ]
+    .iter()
+    .any(|p| p.exists())
+}
+
 pub fn opencode_entry_text(binary: &str) -> String {
     let entry = json!({"mcp": {NAME: ConfigFormat::OpenCode.entry(binary)}});
     serde_json::to_string_pretty(&entry).unwrap_or_default()

@@ -282,6 +282,8 @@ pub struct GlossaryStatus {
 #[serde(rename_all = "camelCase")]
 pub struct McpStatus {
     pub claude_code: McpRegistration,
+    /// The Claude Code CLI was found – its row is shown only then.
+    pub claude_code_installed: bool,
     pub command: String,
     pub claude_desktop: Option<McpRegistration>,
     pub claude_desktop_message: Option<String>,
@@ -296,6 +298,10 @@ pub struct McpStatus {
     pub opencode_config: String,
     pub opencode_hint: &'static str,
     pub name: &'static str,
+    /// The command an assistant starts (`molecp-cli --mcp`) and our `mcpServers` entry – for assistants without a
+    /// one-click setup.
+    pub binary: String,
+    pub manual_entry: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -489,6 +495,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         },
         mcp: McpStatus {
             claude_code: code.into(),
+            claude_code_installed: registration::claude_code_installed(),
             command: registration::command(&binary, &code_entries),
             claude_desktop: registration::claude_desktop_installed()
                 .then(|| registration::status_in(&registration::claude_desktop_config(), &binary).into()),
@@ -501,10 +508,12 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             opencode_config: molecp_platform::paths::tilde(&registration::opencode_config()),
             opencode_hint: requirements::OPENCODE_HINT,
             name: registration::NAME,
+            manual_entry: registration::manual_entry_text(&binary),
+            binary: binary.clone(),
         },
         requirements_missing: requirements::all(&catalog, &settings, &ctx)
             .iter()
-            .any(|r| !r.installed && !r.optional),
+            .any(|r| !r.installed),
     }
 }
 

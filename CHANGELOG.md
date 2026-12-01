@@ -15,6 +15,13 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **Requirements list only what you use**: Settings → Requirements now shows a tool only when a connection you use
+  needs it – ticked for Connect, with the module switched on: OpenSSH for SSH connections, libfido2 / Homebrew's
+  OpenSSH for security keys, sshfs for a mount module, the MySQL / PostgreSQL client for a database module, curl for
+  remote MCP servers, the AWS tools for Session Manager connections. The "MCP in …" rows appear only while AI access
+  is on and that assistant is installed. Without SSH connections MoleCP needs nothing else.
+- **Any other MCP assistant**: Settings → MCP → **Other assistants** copies the `molecp-cli` path or a ready
+  `mcpServers` entry to paste into assistants without one-click setup.
 - **AddKeysToAgent per identity**: the global switch under **Settings → SSH** is gone. Instead an SSH identity with a
   key file can **add the key to the ssh-agent in your terminal** – written only into the exported SSH config, never for
   a security key. Without it MoleCP writes no `AddKeysToAgent` line, so your own `~/.ssh/config` decides (before,

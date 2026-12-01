@@ -108,7 +108,7 @@ const regText = (r: McpRegistration | null, name: string) =>
         <button class="btn" :disabled="off" v-tip="'Opens the Data tab of the main window'" @click="api.openMainWindow('data', 'glossary')">Edit…</button>
       </div>
     </SettingsRow>
-    <SettingsRow label="Claude Code">
+    <SettingsRow v-if="status.mcp.claudeCodeInstalled" label="Claude Code">
       <div class="row" :class="{ dim: off }">
         <span :class="status.mcp.claudeCode === 'outdated' ? 'orange row' : 'muted'">
           <Icon v-if="status.mcp.claudeCode === 'outdated'" name="warning" />
@@ -153,6 +153,17 @@ const regText = (r: McpRegistration | null, name: string) =>
       <span v-if="status.mcp.opencodeMessage" class="muted">{{ status.mcp.opencodeMessage }}</span>
       <code v-if="status.mcp.opencodeMessage?.includes('by hand')" class="mono small selectable cmd">{{ status.mcp.opencodeEntry }}</code>
       <span v-if="status.mcp.opencode !== 'registered'" class="muted">{{ status.mcp.opencodeHint }}</span>
+    </SettingsRow>
+    <SettingsRow label="Other assistants">
+      <div class="row" :class="{ dim: off }">
+        <span class="muted">Any assistant that speaks MCP over stdio (GitHub Copilot, Codex, LM Studio, …): add this command with
+          the argument <code class="mono">--mcp</code>, or paste the entry into its MCP config.</span>
+      </div>
+      <code class="mono small selectable cmd">{{ status.mcp.binary }} --mcp</code>
+      <div class="row" :class="{ dim: off }">
+        <CopyCommandButton :command="status.mcp.binary" title="Copy Path" />
+        <CopyCommandButton :command="status.mcp.manualEntry" title="Copy Config Entry" />
+      </div>
     </SettingsRow>
   </template>
 </template>

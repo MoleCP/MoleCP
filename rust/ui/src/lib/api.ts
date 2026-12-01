@@ -761,6 +761,8 @@ export interface SettingsStatus {
   glossary: { count: number; path: string };
   mcp: {
     claudeCode: McpRegistration;
+    /** The Claude Code CLI was found – its row is shown only then. */
+    claudeCodeInstalled: boolean;
     command: string;
     claudeDesktop: McpRegistration | null;
     claudeDesktopMessage: string | null;
@@ -774,6 +776,9 @@ export interface SettingsStatus {
     opencodeConfig: string;
     opencodeHint: string;
     name: string;
+    /** `molecp-cli` an assistant starts with `--mcp`, and our `mcpServers` entry to add by hand. */
+    binary: string;
+    manualEntry: string;
   };
   requirementsMissing: boolean;
 }
@@ -782,7 +787,6 @@ export interface Requirement {
   name: string;
   feature: string;
   installed: boolean;
-  optional: boolean;
   command: string | null;
   detail: string | null;
   actionTitle: string | null;
