@@ -102,6 +102,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Distributing the team's connections file centrally (URL / repo) with an "update available" hint – the file stays sent around
   (2026-11-17).
 - Auto-selecting all servers on the first import (2026-11-17).
+- Confirming the MCP "connect" approval by touching the security key, or with Return / Escape (2026-12-01). A FIDO key
+  reports a touch only while an operation runs: the app would have to open the device and start a dummy request
+  (CTAP), which the rules forbid (`30-ssh-security-keys.md`: never open the device) – and an aborted request leaves the
+  key busy until it is re-plugged, so the ssh login right after the dialog would fail. Return / Escape stay off: the
+  dialog takes the focus while the user types elsewhere (`DialogView.vue`). The user: "if it is too much effort or
+  costs too many resources, we rather skip it" (translated).
 - Upload progress / cancel button – files are usually small (2026-11-17) – applies to the row upload only; the SFTP browser
   gets progress + cancel (user, 2026-11-20).
 - Temporary query tabs (2026-11-30): hidden columns of a temporary tab (`<server>|query:<id>` in `dataHiddenColumns`)

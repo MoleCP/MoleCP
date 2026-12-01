@@ -2,5 +2,5 @@
 doc-valid-idents = [
     "..", "MySQL", "PostgreSQL", "MariaDB", "MoleCP", "YubiKey", "OpenSSH", "StatusNotifierItem",
     "DBusMenu", "AppImage", "WebKitGTK", "LocalAuthentication", "IOKit", "SecretService", "ControlMaster",
-    "ProxyJump", "IdentityFile", "IdentityAgent", "macOS", "AppKit",
+    "ProxyJump", "IdentityFile", "IdentityAgent", "macOS", "AppKit", "OpenCode",
 ]

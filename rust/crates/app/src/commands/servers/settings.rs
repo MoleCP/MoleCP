@@ -287,6 +287,14 @@ pub struct McpStatus {
     pub claude_desktop_message: Option<String>,
     pub claude_desktop_pending: bool,
     pub cursor: Option<McpRegistration>,
+    /// `None` = OpenCode not found.
+    pub opencode: Option<McpRegistration>,
+    pub opencode_message: Option<String>,
+    /// Our entry for adding it by hand (a config file with comments is not rewritten).
+    pub opencode_entry: String,
+    /// Path of OpenCode's global config file (`~` form).
+    pub opencode_config: String,
+    pub opencode_hint: &'static str,
     pub name: &'static str,
 }
 
@@ -396,6 +404,7 @@ fn requirements_context(core: &AppCore, state: &ServersState) -> requirements::C
         mcp_binary: mcp_binary(),
         secret_store: !core.auth.is_memory_only(),
         claude_desktop_message: locked(&state.claude_desktop).message.clone(),
+        opencode_message: locked(&state.opencode_message).clone(),
     }
 }
 
@@ -486,6 +495,11 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             claude_desktop_message: desktop_message,
             claude_desktop_pending: desktop_pending,
             cursor,
+            opencode: registration::opencode_installed().then(|| registration::opencode_status(&binary).into()),
+            opencode_message: locked(&state.opencode_message).clone(),
+            opencode_entry: registration::opencode_entry_text(&binary),
+            opencode_config: molecp_platform::paths::tilde(&registration::opencode_config()),
+            opencode_hint: requirements::OPENCODE_HINT,
             name: registration::NAME,
         },
         requirements_missing: requirements::all(&catalog, &settings, &ctx)
@@ -630,6 +644,8 @@ pub enum McpClient {
     ClaudeCode,
     ClaudeDesktop,
     Cursor,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 fn write_claude_desktop(state: &ServersState, reopen: &str) {
@@ -699,6 +715,17 @@ fn setup_client(core: &AppCore, state: &ServersState, client: McpClient) -> CmdR
                 .open_url(registration::cursor_install_url(&mcp_binary()), None::<&str>)
                 .map_err(|e| format!("Could not open Cursor: {e}"))
         }
+        McpClient::OpenCode => {
+            if !registration::opencode_installed() {
+                return Err("OpenCode is not installed".to_owned());
+            }
+            let message = match registration::add_to_opencode(&mcp_binary()) {
+                Ok(()) => "Added – start OpenCode again, and the tools will appear.".to_owned(),
+                Err(e) => format!("Could not add: {e}"),
+            };
+            *locked(&state.opencode_message) = Some(message);
+            Ok(())
+        }
     }
 }
 
@@ -733,6 +760,7 @@ pub async fn requirement_action(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(app, move |core, state| match id.as_str() {
         "claudeDesktop" => setup_client(core, state, McpClient::ClaudeDesktop),
         "cursor" => setup_client(core, state, McpClient::Cursor),
+        "opencode" => setup_client(core, state, McpClient::OpenCode),
         _ => {
             let list = requirements::all(&core.catalog(), &core.settings(), &requirements_context(core, state));
             let command = list
@@ -822,5 +850,7 @@ mod tests {
         assert_eq!(f, PathField::MountBase);
         let c: McpClient = serde_json::from_value(json!("claudeDesktop")).unwrap();
         assert_eq!(c, McpClient::ClaudeDesktop);
+        let c: McpClient = serde_json::from_value(json!("opencode")).unwrap();
+        assert_eq!(c, McpClient::OpenCode);
     }
 }

@@ -159,7 +159,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
 | `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
-| `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Cursor |
+| `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Cursor / OpenCode |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |

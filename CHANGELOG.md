@@ -15,6 +15,10 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **OpenCode**: when OpenCode is installed, **Settings → MCP** and **Settings → Requirements** offer **Add to
+  OpenCode** – MoleCP adds itself to OpenCode's global config (other settings stay, the previous file is kept as a
+  backup). A config file with comments is not rewritten; MoleCP shows the entry to paste instead. A note reminds you
+  that OpenCode sends what MoleCP answers to the model provider you chose there. **Reset** removes the entry again.
 - **Cloud servers and databases (AWS, Azure)**:
   - **AWS Session Manager**: a connection can be reached through AWS Systems Manager instead of the network – no open
     SSH port or bastion needed. In the connection editor choose **Reached → through AWS Session Manager**, enter the

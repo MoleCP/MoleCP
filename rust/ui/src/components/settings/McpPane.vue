@@ -27,9 +27,9 @@ const regText = (r: McpRegistration | null, name: string) =>
     <SettingsRow label="Access">
       <label class="check">
         <input type="checkbox" :checked="s.mcpEnabled" @change="st.patch({ mcpEnabled: !s.mcpEnabled })" />
-        Allow AI assistants (Claude, Cursor) to list servers and run read-only MySQL and PostgreSQL queries
+        Allow AI assistants (Claude, Cursor, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
       </label>
-      <span class="muted">Claude Code, Claude Desktop or Cursor start the app in MCP mode. A tunnel opens only after you allow it in a
+      <span class="muted">Claude Code, Claude Desktop, Cursor or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
     </SettingsRow>
     <SettingsRow label="Data catalog">
@@ -138,6 +138,21 @@ const regText = (r: McpRegistration | null, name: string) =>
           Add to Cursor
         </button>
       </div>
+    </SettingsRow>
+    <SettingsRow v-if="status.mcp.opencode" label="OpenCode">
+      <div class="row" :class="{ dim: off }">
+        <span :class="status.mcp.opencode === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.opencode, status.mcp.name) }}</span>
+        <button
+          v-if="status.mcp.opencode !== 'registered'"
+          class="btn"
+          :disabled="off"
+          v-tip="`Adds the MCP server to ${status.mcp.opencodeConfig} (OpenCode reads it at start)`"
+          @click="api.mcpSetup('opencode').then(st.load)"
+        >Add to OpenCode</button>
+      </div>
+      <span v-if="status.mcp.opencodeMessage" class="muted">{{ status.mcp.opencodeMessage }}</span>
+      <code v-if="status.mcp.opencodeMessage?.includes('by hand')" class="mono small selectable cmd">{{ status.mcp.opencodeEntry }}</code>
+      <span v-if="status.mcp.opencode !== 'registered'" class="muted">{{ status.mcp.opencodeHint }}</span>
     </SettingsRow>
   </template>
 </template>
