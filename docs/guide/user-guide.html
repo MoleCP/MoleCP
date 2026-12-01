@@ -437,7 +437,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li><b>Show Master Key</b> (after Touch ID / your password) shows the key to copy into your password manager as a backup. With it,
     <b>Unlock with Key</b> recovers the saved values after a new Keychain or on another computer (copy
     <code>secrets.bin</code> along). Without the key they cannot be read – <b>Discard Saved Values</b> starts over.</li>
-  <li>Pinned host keys: a matching key is trusted without asking, a different one is refused.</li>
+  <li>Pinned host keys: a matching key is trusted without asking, a different one is refused. <b>Show Pinned Key…</b> in
+    that warning (and next to a <code>known_hosts</code> conflict in Connect) opens the connection in Settings with the
+    pinned key marked – change it only if you know the server's key really changed.</li>
   <li>Files from colleagues are checked on import: no shell commands, only http/https addresses, names without
     special characters. Review foreign files before importing them.</li>
   <li>Databases are read-only for the Data tab and AI assistants. Still use a read-only database user where you can.</li>

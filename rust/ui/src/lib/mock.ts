@@ -737,10 +737,6 @@ function secrets(): SecretsStatus {
     entries: secretsLoaded ? savedSecrets : null,
     session: unlockedUntil ? [{ account: "PIN", label: "Security key PIN", kind: "pin" }] : [],
     lock: overview().lock,
-    hostKeys: [
-      { owner: "reports-sftp1 (SFTP)", fingerprint: "SHA256:4bT0q7mS7cE1nXyQhHq3f1r3cWb2nV9z8eTq0ZcYb1A" },
-      { owner: "FinanceJump (jump host)", fingerprint: "SHA256:8uJm2Q0sLx5yVt7Rk1Pz3Nw9Cb4Gf6Hd2Ea0Is8Ko1" },
-    ],
   };
 }
 function settingsStatus(): SettingsStatus {
@@ -771,6 +767,8 @@ function settingsStatus(): SettingsStatus {
       psql: { found: !!settings.psqlPath, install: "brew install libpq" },
     },
     hasPostgresServers: true,
+    hasMysqlServers: true,
+    hasMounts: servers.some((s) => !!s.sftp),
     catalog: { summary: "6 servers, 412 tables – updated today 09:41", running: 0 },
     glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
     mcp: {
@@ -820,6 +818,18 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   open_settings: (a) =>
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
+  mount_folder_open: () => console.info("[mock] open mount folder"),
+  open_host_key_pin: (a) => {
+    const host = str(a, "host");
+    const owner = a["server"]
+      ? { id: str(a, "server"), sftp: !!a["sftp"] }
+      : servers.flatMap((s) => [
+          ...(s.host === host ? [{ id: s.id, sftp: false }] : []),
+          ...(s.sftp?.host === host ? [{ id: s.id, sftp: true }] : []),
+        ])[0];
+    if (!owner) throw new Error(`No connection pins the host key of ${host}`);
+    openWindow(`#/settings/connections/servers?connection=${encodeURIComponent(owner.id)}&focus=${owner.sftp ? "endpointHostKey" : "hostKey"}&n=${Date.now()}`);
+  },
   open_browser: (a) => openWindow(`#/browser/${str(a, "server")}${a["sftp"] ? "/sftp" : ""}`),
   quit_app: () => console.info("[mock] quit"),
   panel_set_height: () => undefined,

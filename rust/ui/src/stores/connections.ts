@@ -151,6 +151,12 @@ export const useConnections = defineStore("connections", () => {
     loaded.value = true;
   }
 
+  /** Host key field to mark (a refused host key or a known_hosts conflict led here – ADR 0050); cleared on edit. */
+  const hostKeyMark = ref<{ connection: string; field: "hostKey" | "endpointHostKey" } | null>(null);
+  function markHostKey(connection: string, field: "hostKey" | "endpointHostKey") {
+    hostKeyMark.value = { connection, field };
+  }
+
   /** Connection to select once the drafts are loaded (opened from another tab before Settings → Connections). */
   let wantedName: string | null = null;
   /** Selects a saved connection by name – right away, or when the drafts load. */
@@ -317,6 +323,7 @@ export const useConnections = defineStore("connections", () => {
 
   return {
     drafts, savedNames, storePath, availableKeys, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
+    hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
     reset, show, validate, touch, savedId, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, pin,

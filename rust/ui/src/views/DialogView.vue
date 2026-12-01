@@ -131,6 +131,12 @@ async function answer(a: DialogAnswer) {
   await closeCurrentWindow();
 }
 
+/** Refuse (the connection is refused either way) and lead to the pin in Settings → Connections (ADR 0050). */
+async function showPin(host: string) {
+  await api.openHostKeyPin({ host }).catch(() => undefined);
+  await answer({ kind: "reject" });
+}
+
 const icon = computed<IconName>(() => {
   const d = dialog.value;
   if (!d) return "lock";
@@ -284,6 +290,11 @@ const title = computed(() => {
           <button class="btn" @click="answer({ kind: 'accept' })">Accept</button>
         </template>
         <template v-else-if="dialog.kind === 'hostKeyMismatch'">
+          <button
+            class="btn"
+            v-tip="'Refuses the connection and opens the connection with its pinned host key in Settings'"
+            @click="showPin(dialog.host)"
+          >Show Pinned Key…</button>
           <button class="btn" @click="answer({ kind: 'reject' })">Reject</button>
         </template>
         <template v-else-if="dialog.kind === 'touch'">

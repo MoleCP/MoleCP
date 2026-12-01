@@ -17,7 +17,7 @@ const r = computed(() => route.value);
 
 <template>
   <PanelView v-if="r.name === 'panel'" />
-  <SettingsView v-else-if="r.name === 'settings'" :tab="r.tab" :section="r.section" />
+  <SettingsView v-else-if="r.name === 'settings'" :tab="r.tab" :section="r.section" :pin="r.pin" />
   <BrowserView v-else-if="r.name === 'browser'" :key="`${r.server}/${r.sftp}`" :server="r.server" :sftp="r.sftp" />
   <DialogView v-else-if="r.name === 'dialog'" :key="r.id" :id="r.id" />
   <div v-else-if="r.name === 'data'" class="data-window-root"><DataWindow :key="r.windowId" /></div>

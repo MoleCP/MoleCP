@@ -57,13 +57,6 @@ pub struct LockState {
     pub remaining_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HostKeyRow {
-    pub owner: String,
-    pub fingerprint: String,
-}
-
 /// The secrets file (ADR 0043) as Settings → Keychain shows it – never the key itself.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,7 +106,6 @@ pub struct SecretsStatus {
     pub entries: Option<Vec<SecretEntry>>,
     pub session: Vec<SessionEntry>,
     pub lock: LockState,
-    pub host_keys: Vec<HostKeyRow>,
 }
 
 fn database_title(logins: &[DatabaseLogin], id: &str) -> Option<String> {
@@ -206,33 +198,6 @@ pub fn usage(account: &str, view: &View<'_>, home: &str) -> Option<String> {
     Some(format!("Used by: {shown}{more}"))
 }
 
-/// Pinned host keys of connections.yaml (read only here – edited in Settings → Connections).
-pub fn host_key_rows(view: &View<'_>) -> Vec<HostKeyRow> {
-    let mut rows = Vec::new();
-    for s in &view.catalog.servers {
-        let owner = if s.is_jump_proxy() {
-            format!("{} (jump host)", s.id)
-        } else {
-            s.id.clone()
-        };
-        for key in &s.host_keys {
-            rows.push(HostKeyRow {
-                owner: owner.clone(),
-                fingerprint: molecp_ssh::host_keys::fingerprint(key).unwrap_or_else(|| key.clone()),
-            });
-        }
-        if s.sftp.as_ref().is_some_and(|sftp| sftp.host.is_some()) {
-            for key in s.sftp_host_keys() {
-                rows.push(HostKeyRow {
-                    owner: format!("{} (SFTP)", s.id),
-                    fingerprint: molecp_ssh::host_keys::fingerprint(&key).unwrap_or(key),
-                });
-            }
-        }
-    }
-    rows
-}
-
 pub fn lock_state(core: &AppCore, settings: &Settings) -> LockState {
     LockState {
         enabled: settings.secret_lock_enabled,
@@ -279,7 +244,6 @@ pub fn status(core: &AppCore, entries: Option<Vec<String>>) -> SecretsStatus {
         entries,
         session,
         lock: lock_state(core, &settings),
-        host_keys: host_key_rows(&view),
     }
 }
 
@@ -498,8 +462,8 @@ mod tests {
     }
 
     #[test]
-    fn kinds_labels_and_host_keys() {
-        let (catalog, settings) = fixture();
+    fn kinds_labels() {
+        let (_, settings) = fixture();
         assert_eq!(kind("database 1"), SecretKind::Database);
         assert_eq!(kind("password a@b"), SecretKind::Password);
         assert_eq!(kind("Enter PIN for key"), SecretKind::Pin);
@@ -508,7 +472,6 @@ mod tests {
             entry_label("database abc", &settings, "/h"),
             "Database login – ro (reader)"
         );
-        assert!(host_key_rows(&View::new(&catalog, &settings)).is_empty());
         assert!(check_account("a\nb").is_err());
         assert!(check_account("password a@b").is_ok());
     }

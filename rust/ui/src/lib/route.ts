@@ -8,10 +8,18 @@
 import { ref } from "vue";
 import type { DataSection, MainTab, SettingsSection, SettingsTab } from "./api";
 
+/** Settings → Connections opened at a host key pin (refused host key, known_hosts conflict – ADR 0050). */
+export interface HostKeyPinTarget {
+  connection: string;
+  field: "hostKey" | "endpointHostKey";
+  /** Changes with every request, so the same target twice still navigates. */
+  nonce: string;
+}
+
 export type Route =
   | { name: "main"; tab: MainTab | null; section: DataSection | null }
   | { name: "panel" }
-  | { name: "settings"; tab: SettingsTab | null; section: SettingsSection | null }
+  | { name: "settings"; tab: SettingsTab | null; section: SettingsSection | null; pin: HostKeyPinTarget | null }
   | { name: "browser"; server: string; sftp: boolean }
   | { name: "dialog"; id: number }
   | { name: "data"; windowId: string }
@@ -37,7 +45,13 @@ export function parse(hash: string): Route {
       const tab = t && settingsTabs.includes(t) ? t : null;
       const s = parts[2] as SettingsSection | undefined;
       const section = tab && s && settingsSections[tab]?.includes(s) ? s : null;
-      return { name: "settings", tab, section };
+      const params = new URLSearchParams(query);
+      const connection = params.get("connection");
+      const focus = params.get("focus");
+      const field: HostKeyPinTarget["field"] | null = focus === "hostKey" || focus === "endpointHostKey" ? focus : null;
+      const pin: HostKeyPinTarget | null =
+        tab === "connections" && connection && field ? { connection, field, nonce: params.get("n") ?? "" } : null;
+      return { name: "settings", tab, section, pin };
     }
     case "browser":
       return { name: "browser", server: parts[1] ?? "", sftp: parts[2] === "sftp" };

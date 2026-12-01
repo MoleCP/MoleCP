@@ -21,11 +21,18 @@ const o = useOverview();
       v-tip="`Removes ${c.name} from ~/.ssh/known_hosts (backup: known_hosts.old). The next connection asks again and the pinned key decides – a different key is refused.`"
       @click="o.run(() => api.removeKnownHost(c))"
     >Remove from known_hosts</button>
+    <button
+      v-if="compact"
+      class="link small"
+      v-tip="'Opens the connection in Settings with its pinned host key marked'"
+      @click="o.run(() => api.openHostKeyPin({ server: c.server, sftp: c.sftp }))"
+    >Show Pinned Key…</button>
   </div>
 </template>
 
 <style scoped>
 .conflict { display: flex; flex-direction: column; gap: 1px; align-items: flex-start; }
+.conflict.compact { flex-direction: row; flex-wrap: wrap; column-gap: 10px; }
 .conflict.compact { font-size: 11px; width: 100%; min-width: 0; overflow: hidden; }
 .conflict.compact > .row { max-width: 100%; flex-wrap: nowrap; }
 </style>

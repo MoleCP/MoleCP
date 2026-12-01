@@ -26,7 +26,7 @@ fn handlers() -> Vec<(&'static [&'static str], Handler)> {
 /// The only commands an askpass / approval dialog window (`dialog-<id>`) may call. Those windows pop up unasked and
 /// show text ssh or an MCP client chose; every other command (secrets, settings, connections, queries) is refused
 /// there – least privilege per window instead of one capability for all windows (audit 2026-11-30, ADR 0046).
-const DIALOG_COMMANDS: &[&str] = &["dialog_get", "dialog_answer", "app_info"];
+const DIALOG_COMMANDS: &[&str] = &["dialog_get", "dialog_answer", "app_info", "open_host_key_pin"];
 
 /// May the window with this label call this app command?
 fn window_may_call(label: &str, command: &str) -> bool {

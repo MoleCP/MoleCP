@@ -59,16 +59,22 @@ function close() {
         </span>
       </div>
     </SettingsRow>
-    <SettingsRow label="mysql client">
-      <ToolPathField field="mysqlPath" placeholder="/opt/homebrew/bin/mysql" :found="status.tools.mysql.found" missing="not found" :install="status.tools.mysql.install" />
+    <!-- only the clients your connections need (user, 2026-12-01) -->
+    <SettingsRow v-if="status.hasMysqlServers" label="mysql client">
+      <ToolPathField
+        field="mysqlPath"
+        placeholder="/opt/homebrew/bin/mysql"
+        :found="status.tools.mysql.found"
+        missing="not found – your MySQL databases need the mysql client"
+        :install="status.tools.mysql.install"
+      />
     </SettingsRow>
-    <SettingsRow label="psql client">
+    <SettingsRow v-if="status.hasPostgresServers" label="psql client">
       <ToolPathField
         field="psqlPath"
         placeholder="/opt/homebrew/opt/libpq/bin/psql"
         :found="status.tools.psql.found"
-        :missing="status.hasPostgresServers ? 'not found' : 'not found – only needed for PostgreSQL servers'"
-        :important="status.hasPostgresServers"
+        missing="not found – your PostgreSQL databases need the psql client"
         :install="status.tools.psql.install"
       />
     </SettingsRow>

@@ -120,6 +120,7 @@ html[data-os="linux"] select {
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
 input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
 input::placeholder, textarea::placeholder { color: var(--faint); }
 input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
 label.check { display: inline-flex; align-items: center; gap: 6px; }

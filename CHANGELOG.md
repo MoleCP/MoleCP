@@ -15,6 +15,14 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **From a host key warning to the pin**: "Host key does not match" and a `known_hosts` conflict in Connect now have
+  **Show Pinned Key…** – it opens the connection in Settings → Connections with the pinned key (also a mount
+  endpoint's) scrolled into view and marked. The read-only host key list under Settings → Keychain is gone.
+- **Settings → Mounts** (formerly SFTP) shows up only once a connection has a mount module. A tool that was found
+  takes one line ("found" – **Use Another…** for an own path), the mount folder opens in the Finder / file manager,
+  and the sshfs options moved under **Advanced**.
+- **Settings → Databases** shows up only once a connection has a database module (or you have database logins), and
+  lists only the clients your databases need – with the install command when one is missing.
 - **Requirements list only what you use**: Settings → Requirements now shows a tool only when a connection you use
   needs it – ticked for Connect, with the module switched on: OpenSSH for SSH connections, libfido2 / Homebrew's
   OpenSSH for security keys, sshfs for a mount module, the MySQL / PostgreSQL client for a database module, curl for

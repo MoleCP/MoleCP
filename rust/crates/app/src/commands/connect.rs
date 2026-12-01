@@ -39,6 +39,8 @@ type CmdResult<T> = Result<T, String>;
 pub const COMMANDS: &[&str] = &[
     // app / windows
     "open_settings",
+    "open_host_key_pin",
+    "mount_folder_open",
     "open_browser",
     "set_file_module_settings",
     "quit_app",
@@ -108,6 +110,8 @@ pub const COMMANDS: &[&str] = &[
 pub fn handler() -> Handler {
     Box::new(tauri::generate_handler![
         open_settings,
+        open_host_key_pin,
+        mount_folder_open,
         open_browser,
         set_file_module_settings,
         quit_app,
@@ -445,6 +449,41 @@ pub fn quit(app: &AppHandle) {
 #[tauri::command]
 async fn open_settings(app: AppHandle, tab: Option<String>, section: Option<String>) -> CmdResult<()> {
     windows::open_settings(&app, tab.as_deref(), section.as_deref())
+}
+
+/// A refused host key / `known_hosts` conflict → the connection's host key field (the dialog window may call it).
+#[tauri::command]
+async fn open_host_key_pin(
+    app: AppHandle,
+    host: Option<String>,
+    server: Option<String>,
+    sftp: Option<bool>,
+) -> CmdResult<()> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        windows::open_host_key_pin(&handle, host.as_deref(), server.as_deref(), sftp.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Settings → Mounts → "Show in Finder": the mount folder itself (never a mount point below it – the Finder lists
+/// them, the app does not touch them).
+#[tauri::command]
+async fn mount_folder_open(app: AppHandle) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt as _;
+    let core = app.try_state::<AppCore>().ok_or("The app is still starting")?;
+    let base = core.settings().mount_base;
+    let path = molecp_platform::paths::expand_tilde(molecp_core::text::trim_blank(&base));
+    if !path.is_dir() {
+        return Err(format!(
+            "{} does not exist yet – it is created with the first mount",
+            path.display()
+        ));
+    }
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Could not open {}: {e}", path.display()))
 }
 
 /// Settings → General → "GitHub": the project page in the system browser. The address is fixed here – the web view
@@ -1345,6 +1384,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 62);
+        assert_eq!(COMMANDS.len(), 64);
     }
 }

@@ -7,6 +7,8 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { SettingsSection, SettingsTab } from "../lib/api";
 import { closeCurrentWindow, destroyCurrentWindow, guardWindowClose } from "../lib/backend";
+import type { HostKeyPinTarget } from "../lib/route";
+import { showConnection } from "../stores/navigation";
 import { storeTab } from "../lib/platform";
 import { useConnections } from "../stores/connections";
 import { useOverview } from "../stores/overview";
@@ -23,19 +25,22 @@ import ServersTab from "./ServersTab.vue";
 // MCP carries the data views (CodeMirror in the tool forms) – loaded on first use
 const McpSettings = defineAsyncComponent(() => import("./mcp/McpSettings.vue"));
 
-const props = defineProps<{ tab: SettingsTab | null; section?: SettingsSection | null }>();
+const props = defineProps<{ tab: SettingsTab | null; section?: SettingsSection | null; pin?: HostKeyPinTarget | null }>();
 const st = useSettings();
 st.start();
 useOverview().start(); // lock countdown in the Keychain tab
 const cs = useConnections();
 
 const TABS: SettingsTab[] = ["general", "ssh", "secrets", "sftp", "databases", "connections", "mcp", "requirements"];
+/** Mounts and Databases only once a connection has such a module (user, 2026-12-01) – or while that tab is open. */
 const tabs = computed<{ id: SettingsTab; title: string; icon: IconName }[]>(() => [
   { id: "general", title: "General", icon: "gear" },
   { id: "ssh", title: "SSH", icon: "key" },
   { id: "secrets", title: storeTab(), icon: "lock" },
-  { id: "sftp", title: "SFTP", icon: "drive" },
-  { id: "databases", title: "Databases", icon: "database" },
+  ...(st.status?.hasMounts || current.value === "sftp" ? [{ id: "sftp" as const, title: "Mounts", icon: "drive" as const }] : []),
+  ...(st.status?.hasMysqlServers || st.status?.hasPostgresServers || st.settings?.databaseLogins.length || current.value === "databases"
+    ? [{ id: "databases" as const, title: "Databases", icon: "database" as const }]
+    : []),
   { id: "connections", title: "Connections", icon: "rack" },
   { id: "mcp", title: "MCP", icon: "sparkles" },
   { id: "requirements", title: "Requirements", icon: st.status?.requirementsMissing ? "warning" : "checklist" },
@@ -63,6 +68,16 @@ watch(
     routeTabApplied = true;
     if (props.tab) select(props.tab);
     applySection(props.tab, props.section);
+  },
+  { immediate: true },
+);
+// A refused host key / known_hosts conflict: the connection with its host key field marked (ADR 0050)
+watch(
+  () => props.pin,
+  (pin) => {
+    if (!pin) return;
+    cs.markHostKey(pin.connection, pin.field);
+    showConnection(pin.connection);
   },
   { immediate: true },
 );
