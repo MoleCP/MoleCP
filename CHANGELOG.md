@@ -49,6 +49,11 @@ entries are sorted by build date, newest first.
   manager: Settings → Keychain asks for the key once – paste it from your password manager (**Unlock with Key**).
 - **Linux: which secret store** – Settings → Keychain names the program that keeps the master key (KWallet, GNOME
   Keyring, KeePassXC, …), so you know whose unlock dialog to expect. "Copy Diagnostics" lists it too.
+- **No more surprise table list reloads**: connecting a tunnel reads the table list only for the databases behind
+  that tunnel, and only when it is missing or older than a day. Before, every connect – also automatic reconnects
+  after a network change and connecting another module of the same connection – read the table lists of all its
+  databases again, and the Data tab's tree reloaded while you worked. The **Reload** button next to the table filter
+  (and an assistant's *refresh_catalog*) still reads the current table list right away.
 
 ### Build 2026-11-29 (not yet released)
 
