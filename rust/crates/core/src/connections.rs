@@ -13,8 +13,8 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::models::{
-    AiAccess, CatalogError, DatabaseEngine, Files, ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry,
-    is_valid_alias,
+    AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, Files, ForwardEntry, ForwardKind, LoginAuth,
+    ServerEntry, SftpEntry, is_host_name, is_valid_alias, target_host,
 };
 use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
 use crate::yaml::{self, Value, quote};
@@ -252,6 +252,8 @@ pub struct DatabaseModule {
     pub data_tab: bool,
     /// Use by AI assistants (MCP).
     pub ai: AiAccess,
+    /// `tls:` – encryption of the client connection through the tunnel (ADR 0047).
+    pub tls: DatabaseTls,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -323,6 +325,8 @@ pub struct Connection {
     pub port: Option<i64>,
     /// Jump host: name of a connection with `jump_host`.
     pub via: Option<String>,
+    /// `cloud:` – reached through a cloud session service (ADR 0047); excludes `via`.
+    pub cloud: Option<CloudProxy>,
     pub user: Option<String>,
     pub key: Option<String>,
     pub auth: Option<LoginAuth>,
@@ -438,6 +442,19 @@ impl Connection {
                 ));
             }
         }
+        if let Some(cloud) = &self.cloud {
+            if !self.has_ssh() {
+                return Some(format!("{label}: “cloud” needs a host (the instance id)"));
+            }
+            if self.via.is_some() {
+                return Some(format!(
+                    "{label}: a connection reached through “cloud” cannot also use a jump host (via)"
+                ));
+            }
+            if let Some(problem) = cloud.problem(&self.host) {
+                return Some(format!("{label}: {problem}"));
+            }
+        }
         self.module_problem(label)
     }
 
@@ -498,6 +515,22 @@ impl Connection {
                 }
                 ModuleKind::Database(d) if d.target.is_empty() => {
                     return Some(format!("{label}: database “{}” needs a target", d.name));
+                }
+                ModuleKind::Database(d) if d.tls == DatabaseTls::Verify => {
+                    if d.engine != DatabaseEngine::Postgresql {
+                        return Some(format!(
+                            "{label}: database “{}”: tls: verify works only for PostgreSQL – the MySQL clients \
+                             cannot check the server name through a tunnel; use tls: require",
+                            d.name
+                        ));
+                    }
+                    if !target_host(&d.target).is_some_and(is_host_name) {
+                        return Some(format!(
+                            "{label}: database “{}”: tls: verify needs a target host:port (the name on the \
+                             certificate), not a socket",
+                            d.name
+                        ));
+                    }
                 }
                 ModuleKind::Forward(f) => {
                     if f.target.is_empty() {
@@ -605,6 +638,7 @@ impl Connection {
                     open: None,
                     data_tab: d.data_tab,
                     ai: d.ai,
+                    tls: d.tls,
                 }),
                 ModuleKind::Forward(f) => forwards.push(ForwardEntry {
                     name: Some(f.name.clone()),
@@ -614,6 +648,7 @@ impl Connection {
                     open: f.open.clone(),
                     data_tab: false,
                     ai: AiAccess::Off,
+                    tls: DatabaseTls::Prefer,
                 }),
                 ModuleKind::Folder(_) => {}
                 ModuleKind::Mcp(m) => {
@@ -626,6 +661,7 @@ impl Connection {
                             open: None,
                             data_tab: false,
                             ai: AiAccess::Off,
+                            tls: DatabaseTls::Prefer,
                         });
                     }
                 }
@@ -654,6 +690,7 @@ impl Connection {
             host: self.host.clone(),
             port: self.port,
             proxy: self.via.clone(),
+            cloud: self.cloud.clone(),
             user: self.user.clone(),
             key: self.key.clone(),
             auth: self.auth,
@@ -952,6 +989,11 @@ fn connection(item: &Value) -> Result<Connection, String> {
         Some(a) => Some(LoginAuth::from_yaml(&a).ok_or("auth must be “key” or “password”")?),
     };
     let control = item.get("control");
+    let cloud = match item.get("cloud") {
+        None | Some(Value::Null) => None,
+        Some(c) if c.is_map() => Some(cloud_of(c)?),
+        Some(_) => return Err("“cloud” must be a map".into()),
+    };
     let mut modules = Vec::new();
     match item.get("modules") {
         None | Some(Value::Null) => {}
@@ -971,6 +1013,7 @@ fn connection(item: &Value) -> Result<Connection, String> {
         host: str_of(item, "host").unwrap_or_default(),
         port: port_of(item, "port")?,
         via: str_of(item, "via").filter(|v| !v.is_empty()),
+        cloud,
         user: str_of(item, "user"),
         key: str_of(item, "key"),
         auth,
@@ -982,6 +1025,18 @@ fn connection(item: &Value) -> Result<Connection, String> {
         control_persist: control.and_then(|c| str_of(c, "persist")),
         modules,
     })
+}
+
+/// `cloud:` block of a connection (ADR 0047): `type` names the service, the other keys are its values.
+fn cloud_of(item: &Value) -> Result<CloudProxy, String> {
+    let kind = str_of(item, "type").ok_or("“cloud” needs a “type” (aws-ssm)")?;
+    match lower(&kind).as_str() {
+        "aws-ssm" => Ok(CloudProxy::AwsSsm {
+            region: str_of(item, "region").ok_or("“cloud: aws-ssm” needs a “region”")?,
+            profile: str_of(item, "profile").filter(|p| !p.is_empty()),
+        }),
+        other => Err(format!("unknown cloud type “{other}” (aws-ssm)")),
+    }
 }
 
 /// Longest `max-age` of a file module (one year).
@@ -1108,6 +1163,11 @@ fn module(item: &Value) -> Result<Module, String> {
                         AiAccess::parse(&a).ok_or_else(|| format!("unknown ai access “{a}” (auto, named, off)"))?
                     }
                 },
+                tls: match str_of(item, "tls") {
+                    None => DatabaseTls::Prefer,
+                    Some(t) => DatabaseTls::parse(&t)
+                        .ok_or_else(|| format!("unknown database tls “{t}” (prefer, require, verify)"))?,
+                },
             })
         }
         "forward" => ModuleKind::Forward(ForwardModule {
@@ -1170,6 +1230,18 @@ fn render_connection(out: &mut String, c: &Connection) {
     }
     if let Some(via) = &c.via {
         let _ = writeln!(out, "    via: {}", quote(via));
+    }
+    if let Some(cloud) = &c.cloud {
+        out.push_str("    cloud:\n");
+        let _ = writeln!(out, "      type: {}", cloud.type_name());
+        match cloud {
+            CloudProxy::AwsSsm { region, profile } => {
+                let _ = writeln!(out, "      region: {}", quote(region));
+                if let Some(profile) = profile {
+                    let _ = writeln!(out, "      profile: {}", quote(profile));
+                }
+            }
+        }
     }
     if let Some(user) = &c.user {
         let _ = writeln!(out, "    user: {}", quote(user));
@@ -1283,6 +1355,9 @@ fn render_connection(out: &mut String, c: &Connection) {
                 }
                 if d.ai != AiAccess::Auto {
                     let _ = writeln!(out, "        ai: {}", d.ai.as_str());
+                }
+                if d.tls != DatabaseTls::Prefer {
+                    let _ = writeln!(out, "        tls: {}", d.tls.as_str());
                 }
             }
             ModuleKind::Forward(f) => {

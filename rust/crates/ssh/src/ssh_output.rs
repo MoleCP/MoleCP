@@ -115,6 +115,37 @@ pub fn is_unreachable(line: &str) -> bool {
         || line.contains("Could not resolve hostname")
 }
 
+/// A failure of the AWS CLI that starts a `cloud: aws-ssm` session (ADR 0047) – its stderr reaches ssh's log,
+/// followed only by ssh's generic "Connection closed by UNKNOWN port 65535". Returns the next step for the user.
+pub fn cloud_session_problem(line: &str) -> Option<&'static str> {
+    if line.starts_with("debug") {
+        return None;
+    }
+    let lowered = line.to_lowercase();
+    let has = |needle: &str| lowered.contains(needle);
+    let hint = if has("sessionmanagerplugin is not found") {
+        "the AWS Session Manager plugin is not installed – see Settings → Requirements"
+    } else if (has("aws:") || has("/aws")) && (has("not found") || has("no such file")) {
+        "the AWS CLI is not installed – see Settings → Requirements"
+    } else if has("token has expired")
+        || has("error when retrieving token from sso")
+        || has("sso session associated with this profile has expired")
+        || has("expiredtoken")
+    {
+        "your AWS login has expired – run “aws sso login” (with --profile of the connection) in a terminal, then \
+         connect again"
+    } else if has("unable to locate credentials") || (has("config profile") && has("could not be found")) {
+        "the AWS CLI has no login for this profile – run “aws configure sso” or “aws configure” in a terminal"
+    } else if has("targetnotconnected") {
+        "the instance is not connected to AWS Systems Manager (instance stopped, SSM agent offline or no SSM role)"
+    } else if has("accessdeniedexception") || has("not authorized to perform: ssm:startsession") {
+        "your AWS role may not start Session Manager sessions on this instance (ssm:StartSession)"
+    } else {
+        return None;
+    };
+    Some(hint)
+}
+
 /// The shared `ControlMaster` of the jump host failed (e.g. jump host restarted while the master still existed).
 pub fn is_jump_master_error(line: &str) -> bool {
     !line.starts_with("debug")
@@ -160,6 +191,8 @@ pub fn explain(message: &str, output: &str) -> Explanation {
             ),
             true,
         )
+    } else if let Some(hint) = all.iter().find_map(|l| cloud_session_problem(l)) {
+        (format!("{message} – {hint}."), false)
     } else if all.iter().any(|l| is_unreachable(l)) {
         (
             format!("{message} – the server is not reachable. Check your network connection (VPN?)."),

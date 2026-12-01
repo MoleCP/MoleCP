@@ -97,6 +97,7 @@ impl Engine {
             return;
         }
         options.app_internal = true;
+        options.aws_command = crate::config::aws_command();
         let conf = self.cfg.paths.file("test-login.conf");
         let jump_refs: Vec<SelectedServer<'_>> = jumps
             .iter()

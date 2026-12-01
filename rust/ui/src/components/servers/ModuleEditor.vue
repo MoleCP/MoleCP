@@ -39,8 +39,12 @@ function engine(v: "mysql" | "postgresql") {
   m.value.engine = v;
   if (!m.value.target || m.value.target === databaseTargets[old]) m.value.target = databaseTargets[v];
   if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : "mysql";
+  // the MySQL clients cannot check the certificate through the tunnel (ADR 0047)
+  if (v === "mysql" && m.value.tls === "verify") m.value.tls = "require";
   cs.touch();
 }
+const tlsTip =
+  "Encryption between the server side of the tunnel and the database. Cloud databases (Amazon RDS, Azure Database) usually demand it: required = no connection without TLS. Check certificate (PostgreSQL, host:port target): the certificate must name the target host and be signed by a CA your system trusts.";
 </script>
 
 <template>
@@ -186,6 +190,13 @@ function engine(v: "mysql" | "postgresql") {
           <option value="auto">AI: automatic</option>
           <option value="named">AI: only when named</option>
           <option value="off">AI: off</option>
+        </select>
+      </FormRow>
+      <FormRow label="TLS">
+        <select v-model="module.tls" class="short" v-tip="tlsTip">
+          <option value="prefer">when offered</option>
+          <option value="require">required</option>
+          <option value="verify" :disabled="module.engine !== 'postgresql'">required + check certificate</option>
         </select>
       </FormRow>
     </template>

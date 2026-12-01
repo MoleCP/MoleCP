@@ -190,6 +190,16 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
     {
         list.push(format!("Logs in through the jump host “{via}”"));
     }
+    if let Some(cloud) = &c.cloud
+        && existing.is_none_or(|l| l.cloud.as_ref() != Some(cloud))
+    {
+        list.push(match cloud {
+            crate::models::CloudProxy::AwsSsm { region, profile } => format!(
+                "Logs in through AWS Session Manager – runs your AWS CLI (region {region}, profile {})",
+                profile.as_deref().unwrap_or("default")
+            ),
+        });
+    }
     if c.forward_agent == Some(true) {
         list.push("Forwards your ssh-agent to the server".to_owned());
     }
@@ -252,6 +262,7 @@ pub fn changes(old: &Connection, new: &Connection) -> Vec<String> {
     field("host", old.host != new.host);
     field("port", old.port != new.port);
     field("jump host", old.via != new.via);
+    field("cloud access", old.cloud != new.cloud);
     field("user", old.user != new.user);
     field("key", old.key != new.key);
     field("login", old.auth != new.auth);
