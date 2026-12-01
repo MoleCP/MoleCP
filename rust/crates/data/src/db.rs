@@ -494,6 +494,31 @@ pub fn find_source(app: &dyn TunnelInfo, id: &str) -> Option<(ServerEntry, Datab
     Some((server.clone(), source))
 }
 
+/// A database by the name an AI assistant used for it: the source id or any alias the MCP tools accept
+/// (`<name>` / `<name>/<forward>` for every name of the server – `server_list`, `mcp::find_server`), trimmed and
+/// case-insensitive. The MCP activity log keeps that name, the Data tab knows only the source id.
+pub fn find_source_by_name(app: &dyn TunnelInfo, name: &str) -> Option<(ServerEntry, DatabaseSource)> {
+    let name = name.trim();
+    if let Some(found) = find_source(app, name) {
+        return Some(found);
+    }
+    let wanted = name.to_lowercase();
+    let catalog = app.servers();
+    catalog.selectable().find_map(|server| {
+        server
+            .database_sources()
+            .into_iter()
+            .find(|source| {
+                let suffix = &source.id[server.id.len()..];
+                server
+                    .names
+                    .iter()
+                    .any(|n| format!("{n}{suffix}").to_lowercase() == wanted)
+            })
+            .map(|source| (server.clone(), source))
+    })
+}
+
 /// All databases of the selectable servers (servers in file order, then forward order).
 pub fn all_sources(app: &dyn TunnelInfo) -> Vec<(ServerEntry, DatabaseSource)> {
     let catalog = app.servers();

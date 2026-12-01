@@ -2057,7 +2057,9 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     case "data_queries": {
       const serverId = str(args, "serverId");
       const list = queriesOf(serverId);
-      const selected = str(args, "windowId") === "main" ? store.selected[serverId] : undefined;
+      const windowId = str(args, "windowId");
+      // extra windows: the tab they were opened on (engine: DataWindowState.query), only for their server
+      const selected = windowId === "main" ? store.selected[serverId] : store.selected[`${windowId}|${serverId}`];
       return { queries: clone(list), selectedId: list.find((q) => q.id === selected)?.id ?? list[0]?.id ?? null } satisfies QueryTabs;
     }
     case "data_query_create": {
@@ -2088,6 +2090,18 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const name = (optStr(args, "name") ?? "").trim().slice(0, 60);
       const query: SavedQuery = { id: newId(), name: name || newName(list), sql: str(args, "sql"), database: optStr(args, "database"), temporary: true };
       list.push(query);
+      // main window on another database (and shown) → extra Data window, the main window keeps its scope
+      const mainServer = store.windows["main"]?.serverId;
+      if (mainServer && mainServer !== serverId && !location.hash.startsWith("#/data/")) {
+        const windowId = `w${Date.now().toString(36)}`;
+        store.windows[windowId] = { serverId, table: null, pane: "query" };
+        store.selected[`${windowId}|${serverId}`] = query.id;
+        changed("queries", serverId);
+        persist();
+        // mock only: the new window is another page – temporary tabs are not stored, it shows the first tab
+        window.open(`${location.pathname}#/data/${windowId}`, "_blank", "width=1100,height=680");
+        return query;
+      }
       store.selected[serverId] = query.id;
       store.windows["main"] = { serverId, table: null, pane: "data" };
       changed("queries", serverId);

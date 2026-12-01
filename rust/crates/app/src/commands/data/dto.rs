@@ -751,6 +751,10 @@ pub struct DataWindowState {
     pub table: Option<String>,
     #[serde(default)]
     pub pane: Pane,
+    /// Query tab an extra window shows for `server_id` (MCP activity → "Open in Query" opens one on its new tab).
+    /// Engine-side only: never sent to the frontend, and what the frontend sends is ignored.
+    #[serde(default, skip_serializing)]
+    pub query: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

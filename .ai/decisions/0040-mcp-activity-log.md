@@ -87,3 +87,12 @@ The Activity tab shows whenever MCP is on; its header shows "Live", whether log 
 Settings → MCP – the on/off switch and the retention moved there. The day picker, Open Log Folder and the size of
 Delete Log appear only when day files exist. Requests stay in the app's memory only while files are off – the same
 data the MCP process already holds; nothing reaches disk.
+
+**Addendum 2026-12-01 – "Open in Query" target (translated user report: "it opens in the wrong server – connection a
+stays open, I expected b"; wish: "otherwise we shift the scope of connection a in the main window"):** the log keeps
+the `server` argument as the assistant passed it – any alias, any letter case (`mcp::find_server`). `data_query_open`
+resolves it to the source id first (`db::find_source_by_name`, same rule as the MCP tools); before, the main window's
+browser did not know the name and silently stayed on its server. A database the Data tab does not list is refused
+with a message. Where it opens: the main window's Data tab when it shows that database or is not open; otherwise an
+extra Data window on that database and the new tab (`DataWindowState::query`, engine-side only) – switching the main
+window would drop its table, results and selection of the other database.
