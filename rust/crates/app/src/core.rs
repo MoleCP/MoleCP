@@ -303,13 +303,12 @@ impl AppCore {
             remote: remote.clone(),
         });
 
-        // Every tunnel connect refreshes the table list (Data tab, MCP) – never with a prompt.
+        // A tunnel connect collects the table list (Data tab, MCP) of the databases behind it when it is missing or
+        // older than a day – never with a prompt. Not forced: automatic reconnects (network change, drops) would
+        // reload it again and again; the Reload button and `refresh_catalog` force a run.
         let (on_access, on_secrets, on_updater) = (access.clone(), secrets.clone(), updater.clone());
-        // `id` is a module tunnel `<server>+<module>` (ADR 0033): refresh the server's databases (only the connected
-        // one passes the tunnel check)
         engine.on_tunnel_connected(Arc::new(move |id: &str| {
-            let server = molecp_core::models::server_of(id);
-            on_updater.update_server(on_access.as_ref(), on_secrets.as_ref(), server, true, false);
+            on_updater.update_tunnel(on_access.as_ref(), on_secrets.as_ref(), id, false, false);
         }));
         engine.start_watchers();
         // builds before 2026-11-29 kept their files in ~/.ssh/molecp (ADR 0041) – off the main thread (ssh -O exit)
