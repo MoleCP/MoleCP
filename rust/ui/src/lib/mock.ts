@@ -97,7 +97,6 @@ const servers: MockServer[] = [
 ];
 
 const settings: Settings = {
-  addKeysToAgent: false,
   sshIdentities: [
     { id: "default", name: "Default", user: "firstname.lastname", auth: "key", key: "~/.ssh/id_ed25519_sk" },
     { id: "partner", name: "Partner SFTP", user: "docs_reader", auth: "password", key: "" },
@@ -709,7 +708,7 @@ function exportState(filter = ""): ExportState {
     warnings: sel.length > 1 ? [] : [],
     target: "~/.ssh/conf.d/generated-servers.conf", includePresent: true, includeLine: "Include ~/.ssh/conf.d/*.conf",
     selectedCount: sel.length, connectSelectionDiffers: !same, canSave: true,
-    summary: { user: defaultUser(), identityFile: defaultIdentity()?.key || "none", addKeysToAgent: settings.addKeysToAgent },
+    summary: { user: defaultUser(), identityFile: defaultIdentity()?.key || "none", addKeysToAgent: !!defaultIdentity()?.addToAgent },
     loadError: null,
   };
 }

@@ -93,6 +93,10 @@ pub struct SshIdentity {
     /// Key file for `auth: key` (`~` allowed); empty = ssh's default keys.
     #[serde(default)]
     pub key: String,
+    /// `AddKeysToAgent yes` for this identity's servers in the exported SSH config (ADR 0049; default off = no line,
+    /// the user's own `~/.ssh/config` decides).
+    #[serde(default, rename = "addToAgent", skip_serializing_if = "std::ops::Not::not")]
+    pub add_to_agent: bool,
 }
 
 impl SshIdentity {
@@ -100,6 +104,16 @@ impl SshIdentity {
     pub fn key_file(&self) -> Option<String> {
         let key = molecp_core::text::trim_blank(&self.key);
         (self.auth == IdentityAuth::Key && !key.is_empty()).then(|| key.to_owned())
+    }
+
+    /// Whether the exported config adds this identity's key to the agent: never for a password login or a security
+    /// key (ssh-agent and FIDO keys don't mix – "agent refused operation"; the check reads the key's `.pub`).
+    pub fn adds_to_agent(&self) -> bool {
+        self.add_to_agent
+            && self.auth == IdentityAuth::Key
+            && !self
+                .key_file()
+                .is_some_and(|k| molecp_platform::fido::is_security_key_identity(&k))
     }
 
     pub fn user_trimmed(&self) -> String {
@@ -202,8 +216,6 @@ pub enum Appearance {
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)] // one bool per settings switch – the keys are the file format
 pub struct Settings {
-    #[serde(default)]
-    pub add_keys_to_agent: bool,
     /// Personal SSH logins (ADR 0030). Empty = no identity: ssh uses the local user name and its default keys
     /// (`id_ed25519`, `id_ed25519_sk`, …). Users with a security key add an identity with it in Settings → SSH, so
     /// the app knows to wait for the key (`uses_security_key`).
@@ -327,7 +339,6 @@ impl Default for Settings {
 /// Never reached (all fields have defaults); keeps `Default` free of `unwrap`.
 fn unreachable_defaults() -> Settings {
     Settings {
-        add_keys_to_agent: false,
         ssh_identities: Vec::new(),
         default_identity: String::new(),
         identity_assignments: BTreeMap::new(),
@@ -386,6 +397,22 @@ struct FormerLogin {
     identity_file: String,
     #[serde(default = "yes")]
     use_identity_file: bool,
+    /// The former global `AddKeysToAgent` switch (until 2026-12-01, ADR 0049).
+    #[serde(default)]
+    add_keys_to_agent: bool,
+}
+
+/// The former global `AddKeysToAgent yes` becomes the setting of every key identity (ADR 0049); the key vanishes
+/// with the next save. Without an identity there is nothing to carry it – ssh's own config decides then.
+fn take_former_agent_switch(settings: &mut Settings, text: &str) {
+    let Ok(former) = serde_json::from_str::<FormerLogin>(text) else {
+        return;
+    };
+    if former.add_keys_to_agent {
+        for identity in &mut settings.ssh_identities {
+            identity.add_to_agent |= identity.auth == IdentityAuth::Key;
+        }
+    }
 }
 
 /// Id of the converted identity – the id those builds already used, so assignments to it stay valid.
@@ -415,6 +442,7 @@ fn take_former_login(settings: &mut Settings, text: &str) {
         user,
         auth: IdentityAuth::Key,
         key,
+        add_to_agent: false,
     });
     FORMER_LOGIN_ID.clone_into(&mut settings.default_identity);
 }
@@ -456,6 +484,7 @@ impl Settings {
                 let mut settings: Self =
                     serde_json::from_str(&text).map_err(|e| SettingsError::Format(path.to_owned(), e))?;
                 take_former_login(&mut settings, &text);
+                take_former_agent_switch(&mut settings, &text);
                 Ok(settings)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -479,6 +508,7 @@ impl Settings {
             user: user.to_owned(),
             auth: IdentityAuth::Key,
             key: key.to_owned(),
+            add_to_agent: false,
         });
         "default".clone_into(&mut settings.default_identity);
         settings
@@ -607,6 +637,25 @@ mod tests {
         assert!(edited.assigned_identity("s2").is_none(), "removed identity");
         let none: Settings = serde_json::from_str(r#"{"sshIdentities":[{"id":"a","name":"A"}]}"#).unwrap();
         assert!(none.default_identity().is_none(), "no default chosen");
+    }
+
+    #[test]
+    fn former_agent_switch_moves_to_key_identities() {
+        let dir = std::env::temp_dir().join(format!("molecp-agent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"addKeysToAgent":true,"sshIdentities":[{"id":"a","name":"A","key":"~/.ssh/a"},
+                {"id":"p","name":"P","auth":"password"}],"defaultIdentity":"a"}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert!(s.ssh_identities[0].add_to_agent && s.ssh_identities[0].adds_to_agent());
+        assert!(!s.ssh_identities[1].add_to_agent, "a password identity has no key");
+        let saved = serde_json::to_string(&s).unwrap();
+        assert!(!saved.contains("addKeysToAgent") && saved.contains(r#""addToAgent":true"#));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

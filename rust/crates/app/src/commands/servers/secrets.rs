@@ -472,6 +472,7 @@ mod tests {
                 user: "me".into(),
                 auth: molecp_engine::settings::IdentityAuth::Key,
                 key: "~/.ssh/id_ed25519_sk".into(),
+                add_to_agent: false,
             },
             molecp_engine::settings::SshIdentity {
                 id: "p".into(),
@@ -479,6 +480,7 @@ mod tests {
                 user: "partner".into(),
                 auth: molecp_engine::settings::IdentityAuth::Password,
                 key: String::new(),
+                add_to_agent: false,
             },
         ];
         settings.default_identity = "d".into();

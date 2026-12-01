@@ -18,12 +18,12 @@ const editing = ref<string | null>(null);
 const usageOf = ref<IdentityStatus | null>(null);
 const edited = computed(() => identities.value.find((i) => i.id === editing.value) ?? null);
 
-const plain = (i: SshIdentity): SshIdentity => ({ id: i.id, name: i.name, user: i.user, auth: i.auth, key: i.key });
+const plain = (i: SshIdentity): SshIdentity => ({ id: i.id, name: i.name, user: i.user, auth: i.auth, key: i.key, addToAgent: i.addToAgent });
 
 function summary(i: IdentityStatus): string {
   const user = i.user.trim() || "local user";
   if (i.auth === "password") return `${user} · password`;
-  return `${user} · ${i.key.trim() || "ssh's default keys"}`;
+  return `${user} · ${i.key.trim() || "ssh's default keys"}${i.addToAgent && !i.securityKey ? " · ssh-agent" : ""}`;
 }
 
 function persist(list: SshIdentity[], defaultIdentity: string) {
@@ -80,6 +80,7 @@ function remove() {
     :is-default="!!edited?.isDefault"
     :only="!!edited && identities.length === 1"
     :used-count="edited?.usedBy.length ?? 0"
+    :security-key="!!edited?.securityKey"
     :keys="st.status?.availableKeys ?? []"
     :taken-names="identities.filter((i) => i.id !== editing).map((i) => i.name)"
     @close="editing = null"

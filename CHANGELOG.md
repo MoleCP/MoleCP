@@ -15,6 +15,10 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **AddKeysToAgent per identity**: the global switch under **Settings → SSH** is gone. Instead an SSH identity with a
+  key file can **add the key to the ssh-agent in your terminal** – written only into the exported SSH config, never for
+  a security key. Without it MoleCP writes no `AddKeysToAgent` line, so your own `~/.ssh/config` decides (before,
+  MoleCP's "no" silently won over it). A former "yes" is carried over to your key identities.
 - **Grok Build (formerly Cursor)**: Cursor is now called Grok Build. Settings → MCP, Requirements, Reset and the
   Activity tab show it as **Grok Build (Cursor)**; **Add to Grok Build** works as before – also when the app is still
   installed under its old name.

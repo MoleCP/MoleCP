@@ -28,6 +28,9 @@ pub struct PersonalLogin {
     /// `None` = no `IdentityFile` line (ssh's default keys) – never falls back to the default identity's key.
     pub key: Option<String>,
     pub auth: LoginAuth,
+    /// `AddKeysToAgent yes` in the user's exported config (ADR 0049) – a setting of the identity, never for a
+    /// security key (the engine clears it for those).
+    pub add_to_agent: bool,
 }
 
 /// The login ssh uses for one host block, after applying personal login, connections.yaml and the defaults.
@@ -37,6 +40,8 @@ pub struct ResolvedLogin {
     pub user: String,
     pub key: Option<String>,
     pub auth: LoginAuth,
+    /// Write `AddKeysToAgent yes` (exported config only, ADR 0049).
+    pub add_to_agent: bool,
 }
 
 /// Options written into every Host block.
@@ -44,7 +49,8 @@ pub struct ResolvedLogin {
 pub struct GlobalOptions {
     /// Default user (the default identity's) for servers without an own user – empty = no `User` line.
     pub user: String,
-    pub add_keys_to_agent: bool,
+    /// The default identity adds its key to the ssh-agent (ADR 0049) – only for servers that use that key.
+    pub default_add_to_agent: bool,
     /// Per-server SFTP user overrides (server id → user).
     pub sftp_users: HashMap<String, String>,
     /// `None` = no `IdentityFile` line; when set, `IdentitiesOnly yes` is written as well.
@@ -155,7 +161,6 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
         options.push(("ServerAliveInterval", "15".into()));
         options.push(("ServerAliveCountMax", "3".into()));
     }
-    options.push(("AddKeysToAgent", yes_no(global.add_keys_to_agent)));
 
     let mut out = host_block(&s.display_name(), &options);
     if global.app_internal {
@@ -216,6 +221,7 @@ const LOGIN_OPTIONS: &[&str] = &[
     "IdentityAgent",
     "IdentityFile",
     "IdentitiesOnly",
+    "AddKeysToAgent",
 ];
 
 fn resolved(p: &PersonalLogin) -> ResolvedLogin {
@@ -223,6 +229,7 @@ fn resolved(p: &PersonalLogin) -> ResolvedLogin {
         user: p.user.clone(),
         key: p.key.clone(),
         auth: p.auth,
+        add_to_agent: p.add_to_agent,
     }
 }
 
@@ -247,16 +254,14 @@ fn host_block(alias: &str, options: &[(&str, String)]) -> String {
 /// connections.yaml, each falling back to the defaults (default identity).
 pub fn server_login(s: &ServerEntry, global: &GlobalOptions) -> ResolvedLogin {
     if let Some(p) = global.personal.get(&s.id) {
-        return ResolvedLogin {
-            user: p.user.clone(),
-            key: p.key.clone(),
-            auth: p.auth,
-        };
+        return resolved(p);
     }
     ResolvedLogin {
         user: s.user.clone().unwrap_or_else(|| global.user.clone()),
         key: s.key.clone().or_else(|| global.identity_file.clone()),
         auth: s.auth.or(global.default_auth).unwrap_or(LoginAuth::Key),
+        // the default identity's choice is about its own key – a connection's own key stays out of the agent
+        add_to_agent: s.key.is_none() && global.default_add_to_agent,
     }
 }
 
@@ -280,6 +285,7 @@ pub fn sftp_login(s: &ServerEntry, global: &GlobalOptions) -> ResolvedLogin {
             .cloned()
             .or_else(|| sftp.and_then(|x| x.user.clone()))
             .unwrap_or(base.user),
+        add_to_agent: sftp.is_none_or(|x| x.key.is_none()) && base.add_to_agent,
         key: sftp.and_then(|x| x.key.clone()).or(base.key),
         auth: sftp.and_then(|x| x.auth).unwrap_or(base.auth),
     }
@@ -309,6 +315,11 @@ fn login(resolved: &ResolvedLogin, global: &GlobalOptions) -> Vec<(&'static str,
                     options.push(("IdentityAgent", "none".into()));
                 }
             }
+            // Only for the user's own terminal (ADR 0049): the app's ssh never uses an agent, and a line written
+            // only when asked leaves the user's own `Host *` setting in charge otherwise.
+            if resolved.add_to_agent && !global.app_internal {
+                options.push(("AddKeysToAgent", "yes".into()));
+            }
         }
     }
     options
@@ -336,7 +347,6 @@ fn sftp_block(s: &ServerEntry, global: &GlobalOptions) -> String {
     }
     options.push(("ServerAliveInterval", "15".into()));
     options.push(("ServerAliveCountMax", "3".into()));
-    options.push(("AddKeysToAgent", yes_no(global.add_keys_to_agent)));
     host_block(&s.sftp_alias(), &options)
 }
 

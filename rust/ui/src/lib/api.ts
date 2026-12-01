@@ -665,9 +665,10 @@ export interface SshIdentity {
   auth: "key" | "password";
   /** Key file for auth "key"; "" = ssh's default keys. */
   key: string;
+  /** AddKeysToAgent yes in the exported SSH config (ADR 0049); absent = off. */
+  addToAgent?: boolean;
 }
 export interface Settings {
-  addKeysToAgent: boolean;
   sshIdentities: SshIdentity[];
   /** Id of the default identity ("" = none). */
   defaultIdentity: string;

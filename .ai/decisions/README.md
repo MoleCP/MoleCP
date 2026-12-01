@@ -54,3 +54,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0046 | Security audit 2026-11-30: server keyboard-interactive prompts never get saved secrets, `psql -d` only as `dbname=`, no links out of local file sources, socket owners checked, http MCP warned / OAuth endpoints https, dialog windows limited |
 | 0047 | Cloud access: `cloud: aws-ssm` renders a fixed `ProxyCommand` (AWS Session Manager, validated names only); `tls:` per database module (`require`, `verify` = PostgreSQL certificate check through the tunnel) |
 | 0048 | Several files modules per connection; your own login, path and AI access per files / mount module |
+| 0049 | AddKeysToAgent per SSH identity, written only when asked |
