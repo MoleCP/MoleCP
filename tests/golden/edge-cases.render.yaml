@@ -89,6 +89,33 @@ connections:
         local-port: 33998
         target: /var/run/mysqld/mysqld.sock
       - type: files
+  # cloud
+  - id: 0E7C9B21-6A3F-4D58-8B12-7F4A2C9E5D30
+    name: edge-ssm1
+    group: cloud
+    host: i-0123456789abcdef0
+    cloud:
+      type: aws-ssm
+      region: eu-central-1
+      profile: edge-profile
+    user: ec2-user
+    modules:
+      - type: terminal
+      - type: database
+        name: billing
+        engine: postgresql
+        local-port: 48543
+        target: billing.example.invalid:5432
+        tls: verify
+      - type: database
+        name: orders
+        engine: mysql
+        local-port: 33997
+        target: orders.example.invalid:3306
+        tls: require
+      - type: mount
+        path: /srv/export
+        mount: edge-ssm-export
   # Local folders
   - id: 5B1E0C2A-7D44-4F0B-9A61-2C8E3F9D1A07
     name: edge-folders

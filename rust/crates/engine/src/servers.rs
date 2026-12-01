@@ -261,6 +261,7 @@ impl<'a> View<'a> {
                 .map(|_| LoginAuth::Password),
             personal,
             app_internal: false,
+            aws_command: None,
         }
     }
 
@@ -299,6 +300,7 @@ impl<'a> View<'a> {
     pub fn connection_config(&self, output_path: &str, timestamp: &str) -> String {
         let mut options = self.global_options(&self.user());
         options.app_internal = true;
+        options.aws_command = crate::config::aws_command();
         let selected: Vec<SelectedServer<'_>> = self
             .catalog
             .selectable()

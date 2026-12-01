@@ -26,6 +26,18 @@ setup, states and recent logs without secrets.
   Linux: the distribution's `openssh-client` needs FIDO support (`libfido2`).
 - If Homebrew ssh is used: the key may not be authorized on that host – check whether `Server accepts key` appears.
 
+### `Connection closed by UNKNOWN port 65535` on a `cloud: aws-ssm` connection (ADR 0047)
+- ssh's own line after the AWS CLI (the `ProxyCommand`) failed – the CLI's message is the line before it in the log;
+  the app adds the next step (`ssh_output::cloud_session_problem`).
+- `SessionManagerPlugin is not found` → the plugin is missing or not in the folders of the command's own `PATH`
+  (`engine::config::aws_command`: plugin folder, aws folder, Homebrew, `/usr/local/bin`, `/usr/bin`, `/bin`).
+- `Token has expired` / `Error when retrieving token from sso` → `aws sso login --profile <profile>` in a terminal.
+- `TargetNotConnected` → the instance is stopped or its SSM agent is offline / has no SSM instance role.
+- `AccessDeniedException` → the user's AWS role lacks `ssm:StartSession` on the instance (or the
+  `AWS-StartSSHSession` document).
+- Check by hand: copy the `ProxyCommand` line from `connections.conf` and run it with `%h`/`%p` filled in – it must
+  print `SSH-2.0-…`.
+
 ### Stuck after `debug1: Next authentication method: publickey`, no dialog appears
 - **Cause:** a foreign ssh-agent (1Password, Secretive, gpg-agent) in `SSH_AUTH_SOCK` waits for approval.
   Check: `launchctl getenv SSH_AUTH_SOCK`.
@@ -296,6 +308,12 @@ setup, states and recent logs without secrets.
   MCP access was off, and only the first database of a server had one.
 - The line `WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.` before it
   comes from the MariaDB client (Linux) – the app drops it since 2026-11-23 (`molecp_sql::client::client_error`).
+
+### `certificate verify failed` / `does not match host name` / `root certificate file "system"` (database `tls: verify`)
+- `tls: verify` (PostgreSQL, ADR 0047) checks the certificate against the target's host name and the **system's** CA
+  store (`sslrootcert=system`). RDS / Azure CAs are not in every system store – import the provider's CA bundle or
+  use `tls: require`. `root certificate file "system"` = psql / libpq older than 16.
+- `server does not support SSL, but SSL was required` → the module says `tls: require`, the server has no TLS.
 
 ### Data tab "Reading tables…" forever / data catalog not updated after connect although a database login is set
 - Builds before 2026-11-24: a password typed into a database login was saved but not kept for the session; the

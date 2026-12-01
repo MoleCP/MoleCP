@@ -1,7 +1,8 @@
 //! Collects data catalogs in the app – one catalog per database source (ADR 0031: a server id names its first
-//! database, `<server>/<forward>` further ones), one run per source at a time, on its own thread. Every tunnel connect forces an update (non-interactive – a locked
-//! password is never asked for, ADR 0027), otherwise at most once a day. A failed update keeps the previous catalog
-//! and is remembered as the server's last failure.
+//! database, `<server>/<forward>` further ones), one run per source at a time, on its own thread. A tunnel connect
+//! collects the databases behind that tunnel when their catalog is missing or older than a day (non-interactive – a
+//! locked password is never asked for, ADR 0027); Reload, `refresh_catalog` and an unknown table force an update.
+//! A failed update keeps the previous catalog and is remembered as the server's last failure.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -218,21 +219,28 @@ impl CatalogUpdater {
         self.update_found(app, secrets, &server, &source, force, interactive);
     }
 
-    /// Updates every database of a connected server (tunnel connect).
-    pub fn update_server(
+    /// Updates the databases behind a tunnel that just connected: a module key `<server>+<module>` (ADR 0033) names
+    /// only its own databases, a plain server id all of the server's. Before 2026-12-01 every module tunnel of a
+    /// server (and every automatic reconnect) forced a run for all its connected databases – the table list
+    /// reloaded "out of nowhere" while the user worked.
+    pub fn update_tunnel(
         self: &Arc<Self>,
         app: &dyn TunnelInfo,
         secrets: &dyn SecretAccess,
-        server_id: &str,
+        tunnel: &str,
         force: bool,
         interactive: bool,
     ) {
+        let server_id = molecp_core::models::server_of(tunnel);
+        let whole_server = server_id == tunnel;
         let catalog = app.servers();
         let Some(server) = catalog.selectable().find(|s| s.id == server_id) else {
             return;
         };
         for source in server.database_sources() {
-            self.update_found(app, secrets, server, &source, force, interactive);
+            if whole_server || source.tunnel == tunnel {
+                self.update_found(app, secrets, server, &source, force, interactive);
+            }
         }
     }
 

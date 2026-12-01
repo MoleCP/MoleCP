@@ -71,9 +71,10 @@ distilled from the existing code and from bugs that happened.
   never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
   Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
 - Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real
-  systems (`50-user-files-and-release.md`). Commits (author and committer) only as
-  `Danny Meyer <58829901+DannyMeyer@users.noreply.github.com>` – the GitHub noreply address (user, 2026-11-30),
-  also from AI sessions whose own git identity differs (cloud containers: `git config user.name/user.email` first,
-  or `--author`); never a personal mail address.
+  systems (`50-user-files-and-release.md`). Commit identity (author and committer) is the maintainer's GitHub noreply
+  address, never a personal mail address. It is not written into the repo: locally it comes from the user's git
+  config, in cloud sessions from the environment variables `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+  `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` (user, 2026-12-01) – they win over the container's own git config. If
+  they are missing in a cloud session, ask before committing instead of guessing an identity.
 - Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
   edit them, and exclude them from searches (`grep -r` in `..` finds old code).

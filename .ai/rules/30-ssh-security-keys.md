@@ -18,6 +18,15 @@
 - Do **not** use ssh-agent for FIDO keys from the GUI app ("agent refused operation").
 
 ## Askpass / dialogs
+- **Server prompts (ADR 0046):** keyboard-interactive prompts reach askpass as `(user@host) <server text>` – the text
+  is the server's. They are never `passphrase`/PIN or `hostKey` and never get a saved value; only ssh's own wording
+  (`Enter passphrase for …`, `Enter PIN for …`) is a key prompt, anything unknown is asked like a one-time code. A
+  server once got a saved passphrase by imitating ssh's prompt. Keep the cases in `prompt_kinds` and the responder's
+  re-check; OpenSSH < 8.4 lacks the prefix (Requirements flags it).
+- **Socket owners (ADR 0046):** sockets are bound only in a folder of this user or root that nobody else can replace
+  entries in (no group/other write bit, or sticky like `/tmp` – `peer::trusted_dir`; links followed only when the link
+  passes too, macOS `/tmp`) (`peer::bind_private`), clients use `peer::connect_own` (server runs as this user); the askpass helper checks the
+  file and folder owner itself. New socket clients must do the same.
 - **Peer check (ADR 0022):** every askpass connection is checked (`molecp_ssh::askpass::check_peer` →
   `AskpassPeer`): peer = the bundled `molecp-askpass` helper (`molecp_platform::peer`: macOS `LOCAL_PEERPID` +
   `proc_pidpath`, Linux `SO_PEERCRED` + `/proc/<pid>/exe`), its parent = the claimed pid and named `ssh`. ssh started
@@ -130,6 +139,8 @@
   unless `hidden-files: yes` – also `read_file` refuses them (`.env`, `.ssh`).
 - `read_file` hands images over as MCP `image` content and other binary files as an embedded `resource` blob, up to
   the read limit (`fileReadMaxMb` / module `max-file-size`, addendum 2026-11-29); above it metadata only.
+- Local folders: no symbolic links below the root (`no_symlink_below` in `molecp_data::files`, ADR 0046) – a link
+  from a cloned repository led out of the shared folder.
 - Nothing is listed or read before access (user click or `fileAccess` approval). Summaries need the consent setting
   and pass `molecp_catalog::files::check_summary` (personal data / secrets refused) – keep its self-test cases.
 
@@ -245,5 +256,7 @@
   `TableQuery` (`TableRef::from_name`, `table::parse_order`), `describe_table`'s keys come from `TableStructure`
   (`browser::read_structure`), MCP `query` runs `variables::prepare_script` before `read_only::check` (ADR 0027
   addendum 2026-11-29).
+- `psql -d` is always `dbname='…'` (`molecp_sql::client::dbname_conninfo`): a name with `=` is otherwise a libpq
+  connection string whose `host` overrides `-h` – the password went to another host (ADR 0046).
 - The control socket answers only peers with the app's uid (`peer::is_same_user`) – the 0600 socket file is the
   first line, not the only one. `AppCore::set_control` binds/releases it when Settings → MCP changes.

@@ -64,6 +64,143 @@ impl DatabaseEngine {
     }
 }
 
+/// `tls:` of a database module (ADR 0047) – how the client encrypts the connection it opens through the tunnel.
+/// Cloud databases (Amazon RDS / Aurora, Azure Database) often demand TLS; the tunnel only encrypts the way to the
+/// SSH server, the last hop from there to the database is the client's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DatabaseTls {
+    /// The client's default: TLS when the server offers it, certificate not checked (every build before 0047).
+    #[default]
+    Prefer,
+    /// TLS or no connection – the certificate is not checked (the client only sees `127.0.0.1`).
+    Require,
+    /// TLS with the certificate checked against the system CAs and the target's host name (PostgreSQL only: libpq
+    /// connects to the tunnel with `hostaddr` and checks the name given as `host`; the MySQL clients cannot).
+    Verify,
+}
+
+impl DatabaseTls {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prefer => "prefer",
+            Self::Require => "require",
+            Self::Verify => "verify",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "prefer" => Some(Self::Prefer),
+            "require" => Some(Self::Require),
+            "verify" => Some(Self::Verify),
+            _ => None,
+        }
+    }
+}
+
+/// `cloud:` of a connection (ADR 0047): ssh reaches the host through a cloud provider's session service instead of a
+/// network route – no public SSH port, no bastion VM. Rendered as a fixed `ProxyCommand`; a shared file only names
+/// the provider and validated values, never a command.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum CloudProxy {
+    /// AWS Systems Manager Session Manager: `aws ssm start-session --document-name AWS-StartSSHSession` – `host` is
+    /// the instance id (`i-…` / `mi-…`), the AWS CLI + Session Manager plugin must be installed and logged in.
+    AwsSsm { region: String, profile: Option<String> },
+}
+
+impl CloudProxy {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::AwsSsm { .. } => "aws-ssm",
+        }
+    }
+
+    /// `ProxyCommand` value; `aws` = the AWS CLI command (absolute path in the app-internal config). ssh fills in
+    /// `%h` (the instance id) and `%p`.
+    pub fn proxy_command(&self, aws: &str) -> String {
+        match self {
+            Self::AwsSsm { region, profile } => {
+                let mut command = format!(
+                    "{aws} ssm start-session --target %h --document-name AWS-StartSSHSession \
+                     --parameters portNumber=%p --region {region}"
+                );
+                if let Some(profile) = profile {
+                    command.push_str(" --profile ");
+                    command.push_str(profile);
+                }
+                command
+            }
+        }
+    }
+
+    /// Why the values must not be used (`None` = fine). They end up in a command line run by the user's shell, so
+    /// only plain names pass – no quoting is ever needed. `host` is the connection's host (the instance id).
+    pub fn problem(&self, host: &str) -> Option<String> {
+        match self {
+            Self::AwsSsm { region, profile } => {
+                if !is_aws_instance_id(host) {
+                    return Some(format!(
+                        "AWS Session Manager needs the instance id as host (i-… or mi-…), not “{host}”"
+                    ));
+                }
+                if !is_aws_region(region) {
+                    return Some(format!("AWS region “{region}” is not a region name like eu-central-1"));
+                }
+                if let Some(p) = profile
+                    && !is_valid_alias(p)
+                {
+                    return Some(format!(
+                        "AWS profile “{p}” may only contain letters, digits, “.”, “_” and “-” (not at the start)"
+                    ));
+                }
+                None
+            }
+        }
+    }
+}
+
+/// EC2 instance (`i-` + 8 or 17 hex digits) or SSM managed instance (`mi-` + 17 hex digits).
+pub fn is_aws_instance_id(value: &str) -> bool {
+    let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    if let Some(rest) = value.strip_prefix("mi-") {
+        return rest.len() == 17 && hex(rest);
+    }
+    value
+        .strip_prefix("i-")
+        .is_some_and(|rest| (rest.len() == 8 || rest.len() == 17) && hex(rest))
+}
+
+/// `eu-central-1`, `us-gov-west-1`, `ap-southeast-4`: lower-case words separated by “-”, ending in a number.
+pub fn is_aws_region(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('-').collect();
+    value.len() <= 32
+        && parts.len() >= 3
+        && parts
+            .last()
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        && parts[..parts.len() - 1]
+            .iter()
+            .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()))
+}
+
+/// Host of a `host:port` forward target (`None` for a unix socket path or a bracketed IPv6 address).
+pub fn target_host(target: &str) -> Option<&str> {
+    if target.starts_with('/') || target.starts_with('[') {
+        return None;
+    }
+    let (host, port) = target.rsplit_once(':')?;
+    (!host.is_empty() && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())).then_some(host)
+}
+
+/// A DNS name or IPv4 address (letters, digits, “.”, “-”; not starting with “-”) – the name a TLS certificate is
+/// checked against.
+pub fn is_host_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 253
+        && !value.starts_with(['-', '.'])
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
 /// Use of a database by AI assistants (MCP): `auto` = `find_data` may pick it, `named` = only when the user names
 /// it, `off` = never.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -119,6 +256,8 @@ pub struct ForwardEntry {
     pub data_tab: bool,
     /// Database use by AI assistants.
     pub ai: AiAccess,
+    /// Database: TLS of the client connection (ADR 0047).
+    pub tls: DatabaseTls,
 }
 
 impl ForwardEntry {
@@ -168,6 +307,10 @@ pub struct DatabaseSource {
     pub ai: AiAccess,
     /// Its own tunnel `<server>+<module>` (ADR 0033) – state, connect and disconnect go there.
     pub tunnel: String,
+    /// TLS of the client connection (ADR 0047).
+    pub tls: DatabaseTls,
+    /// Host name of the forward's target – what `tls: verify` checks the certificate against (empty for a socket).
+    pub tls_name: String,
 }
 
 impl DatabaseSource {
@@ -251,6 +394,8 @@ pub struct ServerEntry {
     pub host: String,
     pub port: Option<i64>,
     pub proxy: Option<String>,
+    /// Reached through a cloud session service instead of a network route (ADR 0047) – `ProxyCommand`.
+    pub cloud: Option<CloudProxy>,
     /// Login user; `None` = the user from the settings.
     pub user: Option<String>,
     /// Key file (`IdentityFile`); `None` = the key from the settings.
@@ -348,6 +493,8 @@ impl ServerEntry {
                 data_tab: forward.data_tab,
                 ai: forward.ai,
                 tunnel: format!("{}{TUNNEL_SEPARATOR}{}", self.id, labels[index]),
+                tls: forward.tls,
+                tls_name: target_host(&forward.target).unwrap_or_default().to_owned(),
             });
         }
         sources
@@ -372,7 +519,7 @@ impl ServerEntry {
         format!("{}-sftp", self.id)
     }
 
-    fn sftp_has_own_host(&self) -> bool {
+    pub fn sftp_has_own_host(&self) -> bool {
         self.sftp.as_ref().is_some_and(|s| s.host.is_some())
     }
 
@@ -471,6 +618,10 @@ impl ServerEntry {
             if value.starts_with('-') {
                 return Some(format!("{label}: {field} must not start with “-”"));
             }
+        }
+        // the values become part of a command line the user's shell runs (`ProxyCommand`)
+        if let Some(problem) = self.cloud.as_ref().and_then(|c| c.problem(&self.host)) {
+            return Some(format!("{label}: {problem}"));
         }
         None
     }

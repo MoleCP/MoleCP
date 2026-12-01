@@ -80,22 +80,45 @@ pub enum Answer {
 }
 
 /// Kind of a request from ssh's prompt and `SSH_ASKPASS_PROMPT` ("none" = touch notice, "confirm").
+///
+/// The text of a keyboard-interactive prompt is chosen by the **server**; ssh (≥ 8.4) only puts "(user@host) " in
+/// front of it. A server sent `Enter passphrase for key '/Users/u/.ssh/id_ed25519': ` that way and got the saved
+/// passphrase of that key (audit 2026-11-30, ADR 0046). So: a keyboard-interactive prompt is never a key prompt or a
+/// host key question, and only ssh's own wording ("Enter passphrase for …", "Enter PIN for …") is a passphrase/PIN.
+/// Anything else is asked like a one-time code – dialog only, never saved, never sent automatically.
 pub fn kind(prompt: &str, askpass_prompt: Option<&str>) -> Kind {
     match askpass_prompt {
         Some("none") => Kind::Notice,
         Some("confirm") => Kind::Confirm,
         _ => {
-            if contains_ignoring_case(prompt, "continue connecting") {
+            let server_text = is_keyboard_interactive(prompt);
+            if !server_text && contains_ignoring_case(prompt, "continue connecting") {
                 Kind::HostKey
             } else if is_one_time_code_prompt(prompt) {
                 Kind::Code
             } else if is_password_prompt(prompt) {
                 Kind::Password
-            } else {
+            } else if !server_text && is_key_prompt(prompt) {
                 Kind::Passphrase
+            } else {
+                Kind::Code
             }
         }
     }
+}
+
+/// A keyboard-interactive prompt: ssh writes it as "(user@host) <server text>" (OpenSSH ≥ 8.4). ssh's own prompts
+/// (passphrase, PIN, password, host key) never start with "(".
+pub fn is_keyboard_interactive(prompt: &str) -> bool {
+    let text = trim_blank(prompt);
+    text.starts_with('(') && text.find(") ").is_some_and(|end| text[1..end].contains('@'))
+}
+
+/// ssh's own prompt for a key passphrase or a PIN (security key, PKCS#11 token): "Enter passphrase for key '…': ",
+/// "Enter passphrase for /path: " (ssh-add), "Enter PIN for ED25519-SK key …: ", "Enter PIN for '<token>': ".
+pub fn is_key_prompt(prompt: &str) -> bool {
+    let text = trim_blank(prompt);
+    text.starts_with("Enter passphrase for ") || text.starts_with("Enter PIN for ")
 }
 
 /// Keyboard-interactive prompt for a one-time code ("(user@host) Verification code: ", "One-time password (OATH)
@@ -140,9 +163,22 @@ pub fn is_password_prompt(prompt: &str) -> bool {
     contains_ignoring_case(prompt, "password") && !contains_ignoring_case(prompt, "passphrase")
 }
 
-/// A passphrase request is for a security-key PIN (the prompt contains "PIN").
+/// Oldest OpenSSH that marks keyboard-interactive prompts with "(user@host) " – older clients pass the server's text
+/// unchanged, so a server could imitate ssh's own passphrase or password prompt (ADR 0046).
+pub const MIN_OPENSSH: (u32, u32) = (8, 4);
+
+/// `(major, minor)` from `ssh -V` output (`OpenSSH_9.6p1 Ubuntu-3ubuntu13, OpenSSL 3.0.13 30 Jan 2024`).
+pub fn openssh_version(text: &str) -> Option<(u32, u32)> {
+    let rest = &text[text.find("OpenSSH_")? + "OpenSSH_".len()..];
+    let mut numbers = rest.split(|c: char| !c.is_ascii_digit());
+    let major = numbers.next()?.parse().ok()?;
+    let minor = numbers.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+/// A passphrase request is for a security-key / token PIN ("Enter PIN for …" – ssh's own wording only, ADR 0046).
 pub fn is_pin_prompt(prompt: &str) -> bool {
-    prompt.contains("PIN")
+    !is_keyboard_interactive(prompt) && trim_blank(prompt).starts_with("Enter PIN")
 }
 
 /// Keychain account of a server password: "password user@host" – the same for the password and the
@@ -252,22 +288,17 @@ pub fn parse_answer(line: &str) -> Option<Answer> {
 
 /// Title of the secret dialog of the helper itself (app not running / foreign peer).
 pub fn fallback_dialog_title(prompt: &str) -> &'static str {
-    let is_code = is_one_time_code_prompt(prompt);
-    if is_code {
-        "One-time code"
-    } else if is_pin_prompt(prompt) {
-        "Security key PIN"
-    } else if is_password_prompt(prompt) {
-        "Password"
-    } else {
-        "Key passphrase"
+    match kind(prompt, None) {
+        Kind::Password => "Password",
+        Kind::Passphrase if is_pin_prompt(prompt) => "Security key PIN",
+        Kind::Passphrase => "Key passphrase",
+        _ => "One-time code",
     }
 }
 
 /// The helper's own dialog verifies a passphrase against the key file only for real passphrase prompts.
 pub fn fallback_verifies_key_file(prompt: &str) -> bool {
-    let is_code = is_one_time_code_prompt(prompt);
-    !(is_code || is_pin_prompt(prompt) || is_password_prompt(prompt))
+    kind(prompt, None) == Kind::Passphrase && !is_pin_prompt(prompt)
 }
 
 pub const NOTE_APP_NOT_RUNNING: &str =

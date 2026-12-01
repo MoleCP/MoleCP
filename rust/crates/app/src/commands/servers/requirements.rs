@@ -109,6 +109,13 @@ pub fn client_install(engine: DatabaseEngine) -> String {
     }
 }
 
+/// `ssh -V` (prints to stderr) → `(major, minor)`; None when ssh is missing or the output is unknown.
+fn openssh_version(ssh: &Path) -> Option<(u32, u32)> {
+    let output = molecp_platform::command::command(ssh).arg("-V").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stderr).into_owned() + &String::from_utf8_lossy(&output.stdout);
+    molecp_ssh::askpass::openssh_version(&text)
+}
+
 fn any_exists(paths: &[PathBuf]) -> bool {
     paths.iter().any(|p| p.exists())
 }
@@ -190,6 +197,34 @@ fn uses_security_key(catalog: &Catalog, settings: &Settings) -> bool {
         })
 }
 
+/// Install command of the AWS CLI v2 and the Session Manager plugin (AWS's own packages – the distributions' `awscli`
+/// is often v1 or missing).
+fn aws_install(mac: bool, distro: Distro) -> String {
+    if mac {
+        return "brew install awscli && brew install --cask session-manager-plugin".to_owned();
+    }
+    let cli = "curl -fsSL \"https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip\" -o /tmp/awscliv2.zip \
+               && unzip -q -o /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install --update";
+    let arm = std::env::consts::ARCH == "aarch64";
+    let plugin = match distro {
+        Distro::Apt => format!(
+            "curl -fsSL https://s3.amazonaws.com/session-manager-downloads/plugin/latest/{}/session-manager-plugin.deb \
+             -o /tmp/session-manager-plugin.deb && sudo dpkg -i /tmp/session-manager-plugin.deb",
+            if arm { "ubuntu_arm64" } else { "ubuntu_64bit" }
+        ),
+        Distro::Dnf => format!(
+            "sudo dnf install -y https://s3.amazonaws.com/session-manager-downloads/plugin/latest/{}/\
+             session-manager-plugin.rpm",
+            if arm { "linux_arm64" } else { "linux_64bit" }
+        ),
+        // the plugin is in the AUR only
+        Distro::Pacman => {
+            return "sudo pacman -S --needed aws-cli-v2 && yay -S aws-session-manager-plugin".to_owned();
+        }
+    };
+    format!("{cli} && {plugin}")
+}
+
 /// All requirements for this OS.
 pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
     let mac = cfg!(target_os = "macos");
@@ -228,14 +263,28 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             Some(MAC_OPENSSH.into()),
         ));
     } else {
-        list.push(Requirement::new(
+        let mut openssh = Requirement::new(
             "openssh",
             "OpenSSH client",
             "tunnels, terminal, mounts and the file browser",
             tools.ssh.exists(),
             false,
             Some(distro.install("openssh-client", "openssh-clients", "openssh")),
-        ));
+        );
+        if let Some(version) = openssh_version(&tools.ssh)
+            && version < molecp_ssh::askpass::MIN_OPENSSH
+        {
+            // ADR 0046: without the "(user@host)" mark a server could imitate ssh's own passphrase/password prompt
+            openssh.installed = false;
+            openssh.detail = Some(format!(
+                "OpenSSH {}.{} is older than {}.{} – a server could imitate its passphrase and password prompts;                  update the system",
+                version.0,
+                version.1,
+                molecp_ssh::askpass::MIN_OPENSSH.0,
+                molecp_ssh::askpass::MIN_OPENSSH.1
+            ));
+        }
+        list.push(openssh);
         let mut udev = Requirement::new(
             "fido",
             "Security key access (libfido2)",
@@ -302,6 +351,30 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             distro.install("curl", "curl", "curl")
         }),
     ));
+    // `cloud: aws-ssm` connections (ADR 0047): the AWS CLI starts the session, it needs the Session Manager plugin
+    let has_aws_ssm = catalog.selectable().any(|s| s.cloud.is_some());
+    let aws = molecp_engine::config::aws_cli().is_some();
+    let ssm_plugin = molecp_engine::config::ssm_plugin().is_some();
+    let mut aws_item = Requirement::new(
+        "aws-ssm",
+        "AWS CLI + Session Manager plugin",
+        "connections through AWS Session Manager (cloud: aws-ssm)",
+        aws && ssm_plugin,
+        !has_aws_ssm,
+        Some(aws_install(mac, distro)),
+    );
+    if aws != ssm_plugin {
+        aws_item.detail = Some(
+            if aws {
+                "AWS CLI found, but not the Session Manager plugin"
+            } else {
+                "Session Manager plugin found, but not the AWS CLI"
+            }
+            .to_owned(),
+        );
+    }
+    aws_item.note = Some("Log in once in a terminal (aws sso login / aws configure) – MoleCP uses that login.".into());
+    list.push(aws_item);
     if !mac {
         let desktop = std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()

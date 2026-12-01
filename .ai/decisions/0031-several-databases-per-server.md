@@ -18,8 +18,8 @@ unreachable, and its login could not be set separately.
   first one. MCP matches `<alias>/<forward>` case-insensitively like aliases.
 - Tunnel, SSH login, Connect selection and the MCP approval stay per **server**: a database's tunnel state is its
   server's (`data-tunnel-status` carries the server id, the UI applies it to every database of the server). A tunnel
-  connect collects the catalogs of all databases of the server (`CatalogUpdater::update_server`); user actions
-  collect one (`update_source`).
+  connect collects the catalogs of the databases behind it (`CatalogUpdater::update_tunnel`, see the addendum); user
+  actions collect one (`update_source`).
 - Catalog file of a further database: `catalog/<server>@<forward>.json` (`@` occurs in no server id, `_` does).
 - The Servers tab shows one login picker per database forward (also with MCP off – the Data tab uses the logins too);
   Settings → **Databases** lists the logins (edit, password, used by) and the mysql/psql client paths. "Access
@@ -37,3 +37,11 @@ multi-database host (MySQL with password, PostgreSQL, second MySQL `mysql-socket
 need a per-database key, and the AI assistant could not name the database); keys by forward position only (`#n` like
 port overrides – unreadable for AI assistants and in the UI); renaming the first database to `<server>/<label>`
 (would orphan every saved assignment and catalog).
+
+**Addendum 2026-12-01 – catalog on tunnel connect:** the connect hook collects only the databases behind the tunnel
+that connected (module key `<server>+<module>`, ADR 0033; a plain server id = all of them) and only when the catalog
+is missing or older than a day (`force = false`, `catalog::MAX_AGE`). Before, every module tunnel and every automatic
+reconnect (network change, dropped tunnel) forced a run for all connected databases of the server – the Data tab's
+tree reloaded without a visible cause (user report, translated: "I still get reloads here and there and don't know
+where from"). Forced runs stay for user actions and hints of a changed schema: the Reload button, MCP
+`refresh_catalog`, a login change, "unknown table" answers.

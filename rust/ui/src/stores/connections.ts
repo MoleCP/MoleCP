@@ -44,6 +44,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   if (m.type === "database") {
     lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
     lines.push(`Data tab: ${m.dataTab ? "yes" : "no"} · AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}`);
+    if (m.tls !== "prefer") lines.push(m.tls === "verify" ? "TLS required, certificate checked" : "TLS required");
   }
   if (m.type === "forward") {
     lines.push(`local ${m.localPort || "–"} → ${m.target || "–"}`);
@@ -68,7 +69,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
     id: draftId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
   };
   const used = new Set((d?.modules ?? []).map((x) => x.name));
@@ -90,7 +91,7 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
 export function emptyConnection(): ConnectionDraft {
   return {
     id: draftId(), uid: "", originalName: null, aliasList: [""], group: "", teams: [], scope: "team", host: "", port: "22",
-    via: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
+    via: "", cloud: "none", cloudRegion: "", cloudProfile: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
     controlPath: "", controlPersist: "", modules: [],
   };
 }

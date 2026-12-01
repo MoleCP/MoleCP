@@ -101,7 +101,7 @@ pub fn read_line_limited(reader: &mut impl std::io::BufRead, max: usize) -> Opti
 
 /// Sends one request to the running app. `None` = app not running (or too old to know the socket).
 pub fn send(path: &Path, request: &Value) -> Option<Value> {
-    let mut stream = LocalStream::connect(path).ok()?;
+    let mut stream = peer::connect_own(path).ok()?; // the app as this user, never another user's socket (ADR 0046)
     // every request carries this build: the app lists MCP processes of a former build (`mcp_sessions`)
     let mut request = request.clone();
     if let Some(object) = request.as_object_mut() {

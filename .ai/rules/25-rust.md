@@ -70,7 +70,9 @@ general rules in `15-coding.md` apply as well.
 
 ## Tauri rules
 - Capabilities (Tauri 2 ACL) per window: only the commands that window needs; no `shell`/`fs` plugin access from the
-  frontend – the frontend never starts processes or reads files, it calls typed commands.
+  frontend – the frontend never starts processes or reads files, it calls typed commands. App commands are not in the
+  ACL yet: `window_may_call` in `main.rs` limits `dialog-*` windows to `DIALOG_COMMANDS` (ADR 0046) – a new command a
+  dialog needs goes there.
 - Strict CSP, no remote content, no `eval`; all assets bundled.
 - Commands validate their input again (the frontend is not a trust boundary we rely on) and return typed errors.
 - **Secrets never go to the frontend.** A dialog may send a typed PIN/password *to* Rust once; Rust never sends saved
