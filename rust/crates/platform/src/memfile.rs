@@ -6,7 +6,6 @@
 //!   told about it where the cache is configured.
 
 use std::fs::File;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -25,6 +24,7 @@ impl MemFile {
     pub fn create(name: &str, contents: &[u8], temp_dir: &Path) -> std::io::Result<Self> {
         #[cfg(target_os = "linux")]
         {
+            use std::io::Write as _;
             use std::os::fd::AsRawFd as _;
             let _ = temp_dir;
             let fd = crate::ffi::memfd(name)?;
