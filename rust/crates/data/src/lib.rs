@@ -25,6 +25,7 @@ pub mod mcp_stdio;
 pub mod registration;
 pub mod remote;
 pub mod reset;
+pub mod sqlite;
 pub mod store;
 pub mod updater;
 

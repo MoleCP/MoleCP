@@ -162,6 +162,8 @@ pub struct CommandSpec {
     /// The password variable (`MYSQL_PWD` / `PGPASSWORD`) – the only place a password goes.
     pub secret_env: Option<(&'static str, Secret)>,
     pub stdin: Option<String>,
+    /// A file to read as stdin instead (a `SQLite` copy in a memory file, ADR 0052) – wins over `stdin`.
+    pub stdin_file: Option<PathBuf>,
     pub timeout: Duration,
 }
 
@@ -235,14 +237,21 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
     if let Some((key, value)) = &spec.secret_env {
         command.env(key, value.expose());
     }
-    command
-        .stdin(if spec.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let stdin = match &spec.stdin_file {
+        Some(path) => match std::fs::File::open(path) {
+            Ok(file) => Stdio::from(file),
+            Err(e) => {
+                return ClientOutput {
+                    status: ClientStatus::SpawnFailed(format!("Could not open the database copy: {e}")),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                };
+            }
+        },
+        None if spec.stdin.is_some() => Stdio::piped(),
+        None => Stdio::null(),
+    };
+    command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -366,6 +375,7 @@ impl DatabaseConnection {
             env: Vec::new(),
             secret_env: self.secret_env("MYSQL_PWD"),
             stdin: Some(client::mysql_script(statement, max_rows)),
+            stdin_file: None,
             timeout: MYSQL_TIMEOUT,
         }
     }
@@ -389,6 +399,7 @@ impl DatabaseConnection {
             ],
             secret_env: self.secret_env("PGPASSWORD"),
             stdin: None,
+            stdin_file: None,
             timeout: PSQL_TIMEOUT,
         }
     }
@@ -413,6 +424,7 @@ impl DatabaseConnection {
             env: Vec::new(),
             secret_env: self.secret_env("CLICKHOUSE_PASSWORD"),
             stdin: Some(format!("{statement}\n")),
+            stdin_file: None,
             timeout: CLICKHOUSE_TIMEOUT,
         }
     }
@@ -806,6 +818,7 @@ mod tests {
             env: vec![("MOLECP_X".into(), "1".into())],
             secret_env: Some(("MOLECP_SECRET", Secret::new("v".into()))),
             stdin: Some("input\n".into()),
+            stdin_file: None,
             timeout: Duration::from_secs(timeout),
         };
         let out = run_client(&spec(

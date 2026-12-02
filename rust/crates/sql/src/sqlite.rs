@@ -1,0 +1,134 @@
+//! `SQLite` through the `sqlite3` shell (ADR 0052), pure parts: the script fed on stdin and the parser of its output.
+//! The file is always opened read-only (`-readonly`) in safe mode (`-safe`: no `.shell`, `.output`, `ATTACH`, …); the
+//! statement passed `read_only::check` before (single statement, no `PRAGMA`, no line starting with `.`).
+
+use crate::tabular::TabularResult;
+
+/// Field separator (U+001F), record separator (U+001E) and NULL marker (U+001A) of the output – control characters
+/// that do not occur in ordinary text (like psql's structured mode, `tabular::parse_postgres`).
+pub const FIELD: char = '\u{1f}';
+pub const RECORD: char = '\u{1e}';
+pub const NULL: char = '\u{1a}';
+
+/// Arguments of `sqlite3` before the database file: read-only, safe mode, no `~/.sqliterc`, batch mode (no prompts).
+pub const ARGUMENTS: &[&str] = &["-readonly", "-safe", "-batch", "-bail", "-init", "/dev/null"];
+
+/// The script on stdin: the output format as dot commands of our own (sqlite3 resolves the octal escapes), then the
+/// statement – a SELECT / WITH limited to `max_rows` by an outer query (the caller sees `max_rows` rows and reports
+/// the limit); EXPLAIN as it is.
+pub fn script(statement: &str, max_rows: i64) -> String {
+    let mut out = OUTPUT_COMMANDS.join("\n");
+    out.push('\n');
+    out += &limited(statement, max_rows);
+    out += ";\n";
+    out
+}
+
+/// The output format as dot commands (also passed one by one with `-cmd` when stdin carries the database copy).
+pub const OUTPUT_COMMANDS: &[&str] = &[
+    ".headers on",
+    ".mode list",
+    ".separator \"\\037\" \"\\036\"",
+    ".nullvalue \"\\032\"",
+];
+
+/// A SELECT / WITH wrapped in an outer query with `LIMIT max_rows`; anything else (EXPLAIN) as it is.
+pub fn limited(statement: &str, max_rows: i64) -> String {
+    let lower = statement.trim_start().to_lowercase();
+    if lower.starts_with("select") || lower.starts_with("with") {
+        format!("SELECT * FROM ({statement}) LIMIT {max_rows}")
+    } else {
+        statement.to_owned()
+    }
+}
+
+/// Arguments for a database copy fed on stdin (`-deserialize /dev/stdin`): sqlite3 reads the whole copy into its own
+/// memory – it never opens a path of it (a memory file's `/proc` link cannot be opened by path). The statement is the
+/// last argument (like `psql -c`).
+pub fn stdin_copy_arguments(statement: &str, max_rows: i64) -> Vec<String> {
+    let mut args: Vec<String> = ARGUMENTS.iter().map(|a| (*a).to_owned()).collect();
+    args.push("-deserialize".into());
+    for command in OUTPUT_COMMANDS {
+        args.push("-cmd".into());
+        args.push((*command).to_owned());
+    }
+    args.push("/dev/stdin".into());
+    args.push(limited(statement, max_rows));
+    args
+}
+
+/// Output of [`script`]: header record, then rows; a trailing record separator / newline is dropped.
+pub fn parse(text: &str) -> TabularResult {
+    let mut records: Vec<&str> = text.split(RECORD).collect();
+    while records.last().is_some_and(|r| r.trim_matches('\n').is_empty()) {
+        records.pop();
+    }
+    let Some(header) = records.first() else {
+        return TabularResult::default();
+    };
+    let columns = header.split(FIELD).map(str::to_owned).collect();
+    let rows = records[1..]
+        .iter()
+        .map(|record| {
+            record
+                .split(FIELD)
+                .map(|v| {
+                    if v.len() == 1 && v.starts_with(NULL) {
+                        None
+                    } else {
+                        Some(v.to_owned())
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    TabularResult::new(columns, rows)
+}
+
+/// The same rows in the `mysql --batch` text format (tab separated, `\t` `\n` `\\` escaped, NULL as `NULL`) – what the
+/// MCP answers and the catalog parser read.
+pub fn batch_text(result: &TabularResult) -> String {
+    if result.columns.is_empty() {
+        return String::new();
+    }
+    let escape = |v: &str| v.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n");
+    let mut out = result.columns.iter().map(|c| escape(c)).collect::<Vec<_>>().join("\t");
+    out.push('\n');
+    for row in &result.rows {
+        let line: Vec<String> = row
+            .iter()
+            .map(|v| v.as_deref().map_or_else(|| "NULL".to_owned(), escape))
+            .collect();
+        out += &line.join("\t");
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn script_limits_selects_only() {
+        assert!(script("SELECT 1", 5).contains("SELECT * FROM (SELECT 1) LIMIT 5;\n"));
+        assert!(script("EXPLAIN SELECT 1", 5).ends_with("\nEXPLAIN SELECT 1;\n"));
+        assert!(script("SELECT 1", 5).starts_with(".headers on\n"));
+    }
+
+    #[test]
+    fn parse_keeps_line_breaks_tabs_and_null() {
+        let text = format!("a{FIELD}b{RECORD}x\ny{FIELD}{NULL}{RECORD}t\tab{FIELD}{RECORD}\n");
+        let result = parse(&text);
+        assert_eq!(result.columns, ["a", "b"]);
+        assert_eq!(
+            result.rows,
+            [
+                vec![Some("x\ny".to_owned()), None],
+                vec![Some("t\tab".to_owned()), Some(String::new())]
+            ]
+        );
+        assert_eq!(batch_text(&result), "a\tb\nx\\ny\tNULL\nt\\tab\t\n");
+        assert!(parse("").columns.is_empty());
+    }
+}
