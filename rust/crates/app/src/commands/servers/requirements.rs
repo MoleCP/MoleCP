@@ -194,6 +194,8 @@ struct Usage {
     mariadb: bool,
     postgresql: bool,
     clickhouse: bool,
+    /// A `SQLite` module reads its copy on this computer (ADR 0052) – sqlite3 on the server is the server's business.
+    sqlite_local: bool,
     remote_mcp: bool,
     aws_ssm: bool,
 }
@@ -242,6 +244,14 @@ impl Usage {
             mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
             clickhouse: database(DatabaseEngine::Clickhouse),
+            sqlite_local: active.iter().any(|s| {
+                s.database_sources().iter().any(|d| {
+                    (d.data_tab || d.ai != AiAccess::Off)
+                        && d.sqlite
+                            .as_ref()
+                            .is_some_and(|(_, f)| f.process == molecp_core::models::SqliteProcess::Local)
+                })
+            }),
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
             remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
                 e.tunnel
@@ -408,6 +418,15 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             "Data tab and MCP: ClickHouse queries",
             molecp_data::db::client_path(DatabaseEngine::Clickhouse, &settings.clickhouse_path).is_some(),
             Some(client_install(DatabaseEngine::Clickhouse)),
+        ));
+    }
+    if usage.sqlite_local {
+        list.push(Requirement::new(
+            "sqlite",
+            "sqlite3",
+            "SQLite databases read on this computer",
+            molecp_data::db::client_path(DatabaseEngine::Sqlite, &settings.sqlite_path).is_some(),
+            Some(client_install(DatabaseEngine::Sqlite)),
         ));
     }
     // remote MCP servers (ADR 0034): curl is the HTTP transport – macOS ships it, Linux has it in most installs
@@ -645,6 +664,7 @@ mod tests {
             mariadb: true,
             postgresql: true,
             clickhouse: true,
+            sqlite_local: true,
             remote_mcp: true,
             aws_ssm: true,
         };

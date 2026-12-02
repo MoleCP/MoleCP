@@ -229,7 +229,7 @@ export interface KnownHostConflict {
   known: string[];
 }
 /** SQL dialect the UI works with – MariaDB is "mysql" here (ADR 0051). */
-export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse";
+export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse" | "sqlite";
 /** Engine as connections.yaml names it (the editor): MariaDB has its own name. */
 export type DraftEngine = DatabaseEngine | "mariadb";
 export interface CopyItem {
@@ -388,6 +388,10 @@ export interface ModuleDraft {
   localPort: string;
   target: string;
   dataTab: boolean;
+  /** database, SQLite (ADR 0052): read a copy on this computer instead of sqlite3 on the server. */
+  sqliteLocal: boolean;
+  /** SQLite: cache hours of the local copy, whole number ("" = 24). */
+  cacheHours: string;
   /** database: TLS of the client connection through the tunnel (ADR 0047) – verify: PostgreSQL, host:port target. */
   tls: "prefer" | "require" | "verify";
   /** database: use by AI assistants (MCP); files, mount, folder: AI file access (off = not a file source). */
@@ -692,6 +696,7 @@ export interface Settings {
   mysqlPath: string;
   psqlPath: string;
   clickhousePath: string;
+  sqlitePath: string;
   terminalApp: string;
   favoriteGroups: FavoriteGroup[];
   extraCategories: string[];
@@ -737,7 +742,7 @@ export interface UiState {
   /** Team filter of the menu bar panel ("" / absent = all teams). */
   panelTeam?: string;
 }
-export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "terminalApp" | "mountBase";
+export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
 /** An identity in Settings → SSH with its usage. */
 export interface IdentityStatus extends SshIdentity {
@@ -761,12 +766,14 @@ export interface SettingsStatus {
   hasSavedSecrets: boolean;
   securityKeyRequired: boolean;
   defaultSshfsOptions: string;
-  tools: Record<"sshfs" | "mysql" | "psql" | "clickhouse", { found: boolean; install: string }>;
+  tools: Record<"sshfs" | "mysql" | "psql" | "clickhouse" | "sqlite", { found: boolean; install: string }>;
   hasPostgresServers: boolean;
   /** A connection has a MySQL database module (Settings → Databases shows the mysql client then). */
   hasMysqlServers: boolean;
   /** A connection has a ClickHouse database module (ADR 0052). */
   hasClickhouseServers: boolean;
+  /** A SQLite module reads its copy on this computer (ADR 0052). */
+  hasLocalSqlite: boolean;
   /** A connection has a mount module (Settings → Mounts is shown only then). */
   hasMounts: boolean;
   catalog: { summary: string; running: number };
@@ -948,6 +955,8 @@ export const api = {
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
   openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
+  /** Settings → Connections: test a saved database module (message, or the error as rejection). */
+  databaseTest: (server: string, module: string) => call<string>("database_test", { server, module }),
   /** Settings → Mounts: the mount folder in the Finder / file manager. */
   mountFolderOpen: () => call<void>("mount_folder_open"),
   /** Settings → Connections at the field that pins a host key: by the host ssh named, or a connection (+ endpoint). */
