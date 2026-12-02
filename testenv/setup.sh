@@ -211,6 +211,12 @@ check_all() {
     retry 30 docker compose exec -T db-clickhouse clickhouse client --user dev --password "$(env_value DEV_DB_PASSWORD)" \
         -q 'SELECT 1'
     result $? "ClickHouse: database login dev (password)" "database volume older than .env – rerun setup.sh without --keep-data"
+    retry 120 docker compose exec -T db-mongo mongosh --quiet -u dev -p "$(env_value DEV_DB_PASSWORD)" \
+        --authenticationDatabase admin --eval 'db.getSiblingDB("shop").orders.countDocuments()'
+    result $? "MongoDB: login dev (password), dummy data loaded" "database volume older than .env – rerun setup.sh without --keep-data"
+    REDISCLI_AUTH=$(env_value DEV_DB_PASSWORD) retry 60 docker compose exec -T -e REDISCLI_AUTH db-redis \
+        redis-cli --user dev --no-auth-warning hget customer:1 name
+    result $? "Redis: login dev (password), dummy keys loaded"
     retry 60 docker compose exec -T mcp-oauth python -c \
         "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/.well-known/oauth-protected-resource')"
     result $? "common MCP server answers"
@@ -467,6 +473,16 @@ connections:
         engine: clickhouse
         local-port: 48902
         target: db-clickhouse.molecp.test:9000
+      - type: database
+        name: mongodb
+        engine: mongodb
+        local-port: 48903
+        target: db-mongo.molecp.test:27017
+      - type: database
+        name: redis
+        engine: redis
+        local-port: 48904
+        target: db-redis.molecp.test:6379
       - type: database
         name: shop-sqlite
         engine: sqlite

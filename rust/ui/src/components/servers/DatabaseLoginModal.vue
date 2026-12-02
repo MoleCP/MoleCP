@@ -60,12 +60,16 @@ async function remove() {
       </div>
       <span class="lbl">Database</span>
       <div class="col">
-        <input v-model="database" :placeholder="engine === 'postgresql' ? 'postgres' : 'optional'" />
+        <input v-model="database" :placeholder="engine === 'postgresql' ? 'postgres' : engine === 'mongodb' ? 'admin' : engine === 'redis' ? '0' : 'optional'" />
         <span class="muted small">{{
           engine === "postgresql"
             ? "PostgreSQL connects to this database (default: postgres)."
             : engine === "mysql"
               ? "Default database for queries without one."
+              : engine === "mongodb"
+                ? "MongoDB: the database the user is defined in (authSource, default: admin)."
+                : engine === "redis"
+                  ? "Redis: the database number (default: 0); the user is an ACL user – empty or \"default\" for a plain password."
               : "MySQL: default database for queries without one. PostgreSQL: the database it connects to (default: postgres)."
         }}</span>
       </div>

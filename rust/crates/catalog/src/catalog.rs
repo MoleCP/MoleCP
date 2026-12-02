@@ -165,6 +165,8 @@ impl ServerSchema {
             DatabaseEngine::Postgresql,
             DatabaseEngine::Clickhouse,
             DatabaseEngine::Sqlite,
+            DatabaseEngine::Mongodb,
+            DatabaseEngine::Redis,
         ]
         .into_iter()
         .find(|e| self.engine.as_deref() == Some(e.title()))

@@ -39,9 +39,15 @@ function cancel() {
       </div>
       <span>Database</span>
       <div class="d-col" style="gap: 3px">
-        <input v-model="draft.database" class="d-input" :placeholder="draft.engine === 'postgresql' ? 'postgres' : 'optional'" />
+        <input v-model="draft.database" class="d-input" :placeholder="draft.engine === 'postgresql' ? 'postgres' : draft.engine === 'mongodb' ? 'admin' : draft.engine === 'redis' ? '0' : 'optional'" />
         <span class="d-muted d-caption">{{
-          draft.engine === "postgresql" ? "Default database to connect to – the catalog reads every database the user may connect to." : "Default database for queries without one."
+          draft.engine === "postgresql"
+            ? "Default database to connect to – the catalog reads every database the user may connect to."
+            : draft.engine === "mongodb"
+              ? "The database the user is defined in (authSource, default: admin)."
+              : draft.engine === "redis"
+                ? "The database number (default: 0)."
+                : "Default database for queries without one."
         }}</span>
       </div>
     </div>

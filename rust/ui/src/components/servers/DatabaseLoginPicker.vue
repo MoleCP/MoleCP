@@ -31,7 +31,7 @@ function change(e: Event) {
 
 <template>
   <select :value="assigned" class="picker" @change="change">
-    <option value="">{{ engine === "mysql" ? `SSH user ${sshUser} (auth_socket)` : `SSH user ${sshUser}, no password` }}</option>
+    <option value="">{{ engine === "mysql" ? `SSH user ${sshUser} (auth_socket)` : engine === "mongodb" || engine === "redis" ? "No login (no password)" : `SSH user ${sshUser}, no password` }}</option>
     <option v-for="l in logins" :key="l.id" :value="l.id">{{ title(l) }}</option>
     <option value="new">New Login…</option>
   </select>

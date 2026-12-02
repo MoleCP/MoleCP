@@ -54,6 +54,8 @@ pub fn allowed_starts(engine: DatabaseEngine) -> &'static [&'static str] {
         DatabaseEngine::Clickhouse => &["select", "show", "describe", "desc", "explain", "with", "exists"],
         // no PRAGMA: several of them write (journal_mode, user_version …)
         DatabaseEngine::Sqlite => &["select", "explain", "with"],
+        // ADR 0054: checked by `mongo` / `redis`, never by this scanner
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => &[],
     }
 }
 
@@ -61,7 +63,14 @@ const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not
                                       settings) – double the quote instead, e.g. 'it''s'";
 
 /// Returns the statement as one line without comments (newlines inside strings stay).
+/// `MongoDB` / `Redis` (ADR 0054): their own check – a request of the read operations / one command of the
+/// allowlist – returns the canonical text.
 pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    match engine {
+        DatabaseEngine::Mongodb => return crate::mongo::check(sql),
+        DatabaseEngine::Redis => return crate::redis::check(sql),
+        _ => {}
+    }
     let mysql = engine.is_mysql();
     // ADR 0052: ClickHouse and SQLite quote identifiers with backticks too; ClickHouse also knows `#` comments
     let backticks = mysql || matches!(engine, DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite);
@@ -265,6 +274,9 @@ const ONLY_SELECT: &str = "only SELECT queries are allowed (SELECT … or WITH �
 /// `WITH … UPDATE`, `SELECT … INTO`). Quote an identifier that is named like such a keyword. The read-only
 /// transaction stays the actual protection.
 pub fn check_select(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    if engine.is_nosql() {
+        return check(sql, engine);
+    }
     // the Query tab's own message first (check() would also name SHOW/EXPLAIN)
     let source = utf16(sql);
     if let Some(first) = lexer::tokens_utf16(&source, engine)

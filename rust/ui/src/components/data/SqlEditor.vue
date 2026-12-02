@@ -21,7 +21,7 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { classHighlighter } from "@lezer/highlight";
-import { dataApi, type Engine, type FunctionHint, type RanStatements, type Suggestions } from "../../lib/api-data";
+import { dataApi, isNoSql, type Engine, type FunctionHint, type RanStatements, type Suggestions } from "../../lib/api-data";
 
 const props = withDefaults(
   defineProps<{
@@ -105,6 +105,8 @@ function applyRan() {
 }
 
 function dialect(engine: Engine): Extension {
+  // MongoDB requests / Redis commands (ADR 0054): plain text – SQL colors would mislead
+  if (isNoSql(engine)) return [];
   return sql({ dialect: engine === "postgresql" ? PostgreSQL : MySQL, upperCaseKeywords: true });
 }
 
@@ -123,7 +125,7 @@ async function source(context: CompletionContext): Promise<CompletionResult | nu
 function updateHint(v: EditorView) {
   window.clearTimeout(hintTimer);
   const selection = v.state.selection.main;
-  if (!v.hasFocus || !selection.empty) {
+  if (!v.hasFocus || !selection.empty || isNoSql(props.engine)) {
     emit("hint", null);
     return;
   }

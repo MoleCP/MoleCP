@@ -37,6 +37,55 @@ pub fn run(c: &mut Checks) {
     pretty_sql(c);
     mariadb_dialect(c);
     clickhouse_sqlite_dialects(c);
+    mongodb_redis(c);
+}
+
+/// `MongoDB` and `Redis` (ADR 0054): requests are parsed and checked, never evaluated – writes, server-side code and
+/// blocking commands are refused; the checked words are what the client reads.
+fn mongodb_redis(c: &mut Checks) {
+    let (mongo, redis) = (DatabaseEngine::Mongodb, DatabaseEngine::Redis);
+    c.expect(
+        read_only::check_select("db.orders.find({status: 'paid'}).sort({total: -1}).limit(5)", mongo).is_ok()
+            && read_only::check("db.orders.aggregate([{$group: {_id: '$plan', n: {$sum: 1}}}])", mongo).is_ok()
+            && read_only::check("db.orders.deleteMany({})", mongo).is_err()
+            && read_only::check("db.orders.find({$where: 'sleep(100)'})", mongo).is_err()
+            && read_only::check("db.orders.find({\"\\u0024where\": '1'})", mongo).is_err()
+            && read_only::check("db.orders.aggregate([{$out: 'copy'}])", mongo).is_err()
+            && read_only::check("db.orders.aggregate([{$merge: {into: 'x'}}])", mongo).is_err()
+            && read_only::check("db.orders.find({$expr: {$function: {body: 'x'}}})", mongo).is_err()
+            && read_only::check("db.orders.find({}); db.dropDatabase()", mongo).is_err()
+            && read_only::check("db.orders.find({a: this.b})", mongo).is_err(),
+        "mongodb: read operations only, no JavaScript, $where/$function/$out/$merge refused",
+    );
+    let sorted = crate::mongo::parse("db.o.find({}).sort({zeta: 1, alpha: -1})")
+        .ok()
+        .and_then(|r| r.wire(Some("shop"), 5).ok());
+    c.expect(
+        sorted.is_some_and(|w| w.contains("\"sort\":{\"zeta\":1,\"alpha\":-1}")),
+        "mongodb: key order of sort documents is kept",
+    );
+    c.expect(
+        read_only::check("HGETALL user:1", redis).is_ok()
+            && read_only::check("SCAN 0 MATCH user:* COUNT 100", redis).is_ok()
+            && read_only::check("SET k v", redis).is_err()
+            && read_only::check("FLUSHALL", redis).is_err()
+            && read_only::check("KEYS *", redis).is_err()
+            && read_only::check("EVAL_RO \"return 1\" 0", redis).is_err()
+            && read_only::check("GET a\nDEL a", redis).is_err()
+            && read_only::check("\"\\x53ET\" k v", redis).is_err()
+            && read_only::check("OBJECT HELP", redis).is_err(),
+        "redis: allowlisted read commands only, one per request",
+    );
+    let word = b"a b\"c\\\n\xff";
+    let line = format!("GET {}", crate::redis::quote(word));
+    c.expect(
+        crate::redis::split(&line)
+            .ok()
+            .and_then(|w| w.get(1).cloned())
+            .as_deref()
+            == Some(&word[..]),
+        "redis: the re-quoted words read back byte for byte",
+    );
 }
 
 /// `ClickHouse` and `SQLite` (ADR 0052): text the scanner could misread as code is refused, not parsed.

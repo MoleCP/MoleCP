@@ -23,7 +23,7 @@ function change(value: string) {
 <template>
   <span class="d-row" style="gap: 8px">
     <select class="d-select" :value="current" @change="change(($event.target as HTMLSelectElement).value)">
-      <option value="">{{ engine === "mysql" ? `SSH user ${sshUser} (auth_socket)` : `SSH user ${sshUser}, no password` }}</option>
+      <option value="">{{ engine === "mysql" ? `SSH user ${sshUser} (auth_socket)` : engine === "mongodb" || engine === "redis" ? "No login (no password)" : `SSH user ${sshUser}, no password` }}</option>
       <option v-for="l in store.logins.logins" :key="l.id" :value="l.id">{{ l.title }}</option>
       <option value="new">New Login…</option>
     </select>

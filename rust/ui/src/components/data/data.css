@@ -47,6 +47,8 @@
   --d-badge-sql: #73737a;
   --d-badge-ch: #a37f00;
   --d-badge-lite: #3f7d3a;
+  --d-badge-mongo: #13834f;
+  --d-badge-redis: #c4372c;
   --d-badge-mcp: #8a4fc7;
 }
 :root[data-theme="dark"] {

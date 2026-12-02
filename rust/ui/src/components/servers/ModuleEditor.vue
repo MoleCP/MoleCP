@@ -45,6 +45,8 @@ const databaseTargets = {
   postgresql: "127.0.0.1:5432",
   clickhouse: "127.0.0.1:9000",
   sqlite: "",
+  mongodb: "127.0.0.1:27017",
+  redis: "127.0.0.1:6379",
 } as const;
 /** A connection without host: a SQLite file on this computer (ADR 0052). */
 const onThisComputer = computed(() => !props.draft.host.trim());
@@ -233,7 +235,7 @@ const tlsTip =
       <FormRow v-if="!onThisComputer" label="Engine">
         <Segmented
           :model-value="module.engine"
-          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }, { value: 'sqlite', label: 'SQLite' }]"
+          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }, { value: 'sqlite', label: 'SQLite' }, { value: 'mongodb', label: 'MongoDB' }, { value: 'redis', label: 'Redis' }]"
           @update:model-value="engine($event as DraftEngine)"
         />
       </FormRow>

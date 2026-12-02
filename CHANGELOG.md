@@ -7,6 +7,15 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-02 (not yet released)
 
+- **MongoDB and Redis**: a database module can now be **MongoDB** (`engine: mongodb`) or **Redis** (`engine: redis`),
+  through its own tunnel like the other databases. In the **Data tab** MongoDB collections are tables – filter with a
+  document like `{status: "paid"}`, sort, page, count, Structure shows the fields of sampled documents and the
+  indexes; the Query tab takes requests like `db.orders.find({…})` or `db.orders.aggregate([…])`. Redis keys are
+  grouped by prefix (`user:*`) – the key browser shows type, TTL, size and a preview of the value, the filter is a
+  key pattern; the Query tab takes read commands like `HGETALL user:1`. **AI assistants** get the same, and the data
+  catalog lists collections with their fields and Redis key groups (never values). Everything is read-only: MoleCP
+  checks every request itself – writes, `$where`/JavaScript, `KEYS` and scripts are refused before anything is sent.
+  Needs **mongosh** / **redis-cli** on this computer (Settings → Requirements shows the install command).
 - **Terminal on a login without a shell**: when a server allows no shell for your login (`/sbin/nologin`, `/bin/false`
   or `ForceCommand internal-sftp` – tunnels and files still work), MoleCP now checks this before it opens the terminal
   window: no window opens, and the connection's row says "The server allows no shell for this login" with the

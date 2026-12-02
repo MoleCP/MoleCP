@@ -231,7 +231,7 @@ export interface KnownHostConflict {
   known: string[];
 }
 /** SQL dialect the UI works with – MariaDB is "mysql" here (ADR 0051). */
-export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse" | "sqlite";
+export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis";
 /** Engine as connections.yaml names it (the editor): MariaDB has its own name. */
 export type DraftEngine = DatabaseEngine | "mariadb";
 export interface CopyItem {
@@ -707,6 +707,9 @@ export interface Settings {
   psqlPath: string;
   clickhousePath: string;
   sqlitePath: string;
+  /** mongosh / redis-cli (ADR 0054); empty = detected. */
+  mongoshPath: string;
+  redisCliPath: string;
   terminalApp: string;
   favoriteGroups: FavoriteGroup[];
   extraCategories: string[];
@@ -752,7 +755,7 @@ export interface UiState {
   /** Team filter of the menu bar panel ("" / absent = all teams). */
   panelTeam?: string;
 }
-export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "terminalApp" | "mountBase";
+export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
 /** An identity in Settings → SSH with its usage. */
 export interface IdentityStatus extends SshIdentity {
@@ -776,12 +779,15 @@ export interface SettingsStatus {
   hasSavedSecrets: boolean;
   securityKeyRequired: boolean;
   defaultSshfsOptions: string;
-  tools: Record<"sshfs" | "mysql" | "psql" | "clickhouse" | "sqlite", { found: boolean; install: string }>;
+  tools: Record<"sshfs" | "mysql" | "psql" | "clickhouse" | "sqlite" | "mongosh" | "redis", { found: boolean; install: string }>;
   hasPostgresServers: boolean;
   /** A connection has a MySQL database module (Settings → Databases shows the mysql client then). */
   hasMysqlServers: boolean;
   /** A connection has a ClickHouse database module (ADR 0052). */
   hasClickhouseServers: boolean;
+  /** A connection has a MongoDB / Redis module (ADR 0054). */
+  hasMongodbServers: boolean;
+  hasRedisServers: boolean;
   /** A SQLite module reads its copy on this computer (ADR 0052). */
   hasLocalSqlite: boolean;
   /** A connection has a mount module (Settings → Mounts is shown only then). */

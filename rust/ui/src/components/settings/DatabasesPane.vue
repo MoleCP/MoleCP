@@ -78,6 +78,24 @@ function close() {
         :install="status.tools.clickhouse.install"
       />
     </SettingsRow>
+    <SettingsRow v-if="status.hasMongodbServers" label="MongoDB Shell">
+      <ToolPathField
+        field="mongoshPath"
+        placeholder="/opt/homebrew/bin/mongosh"
+        :found="status.tools.mongosh.found"
+        missing="not found – your MongoDB databases need mongosh"
+        :install="status.tools.mongosh.install"
+      />
+    </SettingsRow>
+    <SettingsRow v-if="status.hasRedisServers" label="Redis client">
+      <ToolPathField
+        field="redisCliPath"
+        placeholder="/opt/homebrew/bin/redis-cli"
+        :found="status.tools.redis.found"
+        missing="not found – your Redis databases need redis-cli"
+        :install="status.tools.redis.install"
+      />
+    </SettingsRow>
     <SettingsRow v-if="status.hasLocalSqlite" label="sqlite3">
       <ToolPathField
         field="sqlitePath"

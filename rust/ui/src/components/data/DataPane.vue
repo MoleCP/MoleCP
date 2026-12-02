@@ -2,7 +2,7 @@
 // Data pane: toolbar (Sorting, Columns, limit, paging, reload, reset, Open in Query), WHERE filter (history, SQL
 // field with completion, Apply), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
 import { computed, onBeforeUnmount, onMounted } from "vue";
-import { copyText } from "../../lib/api-data";
+import { copyText, isNoSql } from "../../lib/api-data";
 import { keys, shiftClick } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
@@ -24,7 +24,25 @@ const shared = useDataShared();
 const hidden = computed(() => browser.hidden(browser.tableHiddenKey));
 const shownColumns = computed(() => browser.allColumns.filter((c) => !hidden.value.includes(c)).length);
 const history = computed(() => shared.filtersOf(browser.tableHiddenKey));
-const complete = browser.completer(
+/** MongoDB / Redis (ADR 0054): the filter is a document / a key pattern – no SQL completion, quick filters or "Open in
+ *  Query" (they build SQL). */
+const noSql = computed(() => isNoSql(browser.engine));
+const filterLabel = computed(() => (browser.engine === "mongodb" ? "{ }" : browser.engine === "redis" ? "MATCH" : "WHERE"));
+const filterTip = computed(() =>
+  browser.engine === "mongodb"
+    ? "Filter document like in find() – e.g. {status: \"paid\", total: {$gt: 10}}"
+    : browser.engine === "redis"
+      ? "Key pattern (glob) instead of the group's – e.g. user:1* or session:*:token"
+      : "WHERE condition – completes columns and tables while typing (Esc shows all, ↑↓ choose, Return/Tab insert)",
+);
+const filterPlaceholder = computed(() =>
+  browser.engine === "mongodb"
+    ? "e.g. {status: \"paid\", created: {$gte: ISODate(\"2026-11-01\")}}"
+    : browser.engine === "redis"
+      ? "e.g. user:1* – a key pattern"
+      : "e.g. id IN (10, 20, 33, 45) AND created_at > '2026-11-01' – Esc lists columns",
+);
+const sqlComplete = browser.completer(
   () => browser.tableDatabase,
   () => browser.tableId,
 );
@@ -94,7 +112,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
       <button
         v-dtip="'Open these rows in a new query tab – with the visible columns, filter, sort, limit, page and database'"
         class="d-btn"
-        :disabled="!browser.result"
+        :disabled="!browser.result || noSql"
         @click="browser.openDataInQuery()"
       >
         <DIcon name="open-query" :size="12" /> Open in Query
@@ -108,17 +126,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         :style="{ color: history.length ? 'var(--d-accent)' : 'var(--d-muted)' }"
         @click="historyMenu"
       >
-        <span class="d-mono" style="font-size: 11px">WHERE</span><DIcon name="history" :size="11" />
+        <span class="d-mono" style="font-size: 11px">{{ filterLabel }}</span><DIcon name="history" :size="11" />
       </button>
       <SqlEditor
-        v-dtip="'WHERE condition – completes columns and tables while typing (Esc shows all, ↑↓ choose, Return/Tab insert)'"
+        v-dtip="filterTip"
         class="d-grow"
         :model-value="browser.filter"
         :engine="browser.engine ?? 'mysql'"
         single-line
         :focus-on-switch="false"
-        placeholder="e.g. id IN (10, 20, 33, 45) AND created_at > '2026-11-01' – Esc lists columns"
-        :complete="complete"
+        :placeholder="filterPlaceholder"
+        :complete="noSql ? null : sqlComplete"
         @update:model-value="browser.filter = $event"
         @submit="browser.applyFilter()"
         @hint="browser.functionHint = $event"
@@ -139,8 +157,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         :marks="browser.structure?.columnMarks ?? {}"
         :hidden="hidden"
         server-sort
-        quick-filter
-        open-in-query
+        :quick-filter="!noSql"
+        :open-in-query="!noSql"
         @sort="(column, additive) => browser.sort(column, additive)"
         @set-order="browser.setOrder($event)"
         @filter="(column, values) => browser.addFilter(column, values)"

@@ -27,7 +27,7 @@ pub async fn settings_get(app: AppHandle) -> CmdResult<Settings> {
 }
 
 /// Fields that are file paths or single-line values (no control characters – they end up in argv / configs).
-const SINGLE_LINE_FIELDS: [&str; 9] = [
+const SINGLE_LINE_FIELDS: [&str; 11] = [
     "mountBase",
     "sshfsPath",
     "sshfsOptions",
@@ -35,6 +35,8 @@ const SINGLE_LINE_FIELDS: [&str; 9] = [
     "psqlPath",
     "clickhousePath",
     "sqlitePath",
+    "mongoshPath",
+    "redisCliPath",
     "terminalApp",
     "glossaryPath",
 ];
@@ -266,6 +268,8 @@ pub struct Tools {
     pub psql: ToolStatus,
     pub clickhouse: ToolStatus,
     pub sqlite: ToolStatus,
+    pub mongosh: ToolStatus,
+    pub redis: ToolStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -329,6 +333,9 @@ pub struct SettingsStatus {
     pub has_mysql_servers: bool,
     /// A connection has a `ClickHouse` module (ADR 0052).
     pub has_clickhouse_servers: bool,
+    /// A connection has a `MongoDB` / `Redis` module (ADR 0054).
+    pub has_mongodb_servers: bool,
+    pub has_redis_servers: bool,
     /// A `SQLite` module reads its copy on this computer – Settings → Databases shows sqlite3 then (ADR 0052).
     pub has_local_sqlite: bool,
     /// A connection has a mount module – Settings → Mounts is shown only then.
@@ -486,10 +493,14 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             },
             clickhouse: tool_status(&settings, DatabaseEngine::Clickhouse),
             sqlite: tool_status(&settings, DatabaseEngine::Sqlite),
+            mongosh: tool_status(&settings, DatabaseEngine::Mongodb),
+            redis: tool_status(&settings, DatabaseEngine::Redis),
         },
         has_postgres_servers: has_engine(&catalog, DatabaseEngine::Postgresql),
         has_mysql_servers: has_engine(&catalog, DatabaseEngine::Mysql),
         has_clickhouse_servers: has_engine(&catalog, DatabaseEngine::Clickhouse),
+        has_mongodb_servers: has_engine(&catalog, DatabaseEngine::Mongodb),
+        has_redis_servers: has_engine(&catalog, DatabaseEngine::Redis),
         has_local_sqlite: catalog.selectable().any(|s| {
             s.forwards.iter().any(|f| {
                 f.sqlite
@@ -570,6 +581,8 @@ pub enum PathField {
     PsqlPath,
     ClickhousePath,
     SqlitePath,
+    MongoshPath,
+    RedisCliPath,
     TerminalApp,
     MountBase,
 }
@@ -585,7 +598,12 @@ pub async fn settings_choose_path(app: AppHandle, field: PathField) -> CmdResult
         let chosen = match field {
             PathField::SshfsPath => panels::pick_file(core, "Choose sshfs", Some(&bin_dir("/usr/local/bin")), None)
                 .map(|p| p.to_string_lossy().into_owned()),
-            PathField::MysqlPath | PathField::PsqlPath | PathField::ClickhousePath | PathField::SqlitePath => {
+            PathField::MysqlPath
+            | PathField::PsqlPath
+            | PathField::ClickhousePath
+            | PathField::SqlitePath
+            | PathField::MongoshPath
+            | PathField::RedisCliPath => {
                 panels::pick_file(core, "Choose the client", Some(&bin_dir("/opt/homebrew/bin")), None)
                     .map(|p| p.to_string_lossy().into_owned())
             }
@@ -608,6 +626,8 @@ pub async fn settings_choose_path(app: AppHandle, field: PathField) -> CmdResult
                 PathField::PsqlPath => &mut s.psql_path,
                 PathField::ClickhousePath => &mut s.clickhouse_path,
                 PathField::SqlitePath => &mut s.sqlite_path,
+                PathField::MongoshPath => &mut s.mongosh_path,
+                PathField::RedisCliPath => &mut s.redis_cli_path,
                 PathField::TerminalApp => &mut s.terminal_app,
                 PathField::MountBase => &mut s.mount_base,
             };

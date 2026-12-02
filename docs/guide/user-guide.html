@@ -94,6 +94,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <tr><td>libfido2 (Linux)</td><td>logins with a security key</td></tr>
   <tr><td>sshfs + macFUSE or FUSE-T (Linux: FUSE 3)</td><td>a mount module</td></tr>
   <tr><td><code>mysql</code> (or <code>mariadb</code>) / <code>psql</code> / <code>clickhouse-client</code></td><td>a MySQL / MariaDB / PostgreSQL / ClickHouse database module (Data tab and AI assistants)</td></tr>
+  <tr><td><code>mongosh</code> / <code>redis-cli</code></td><td>a MongoDB / Redis database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
   <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
   <tr><td>MCP in Claude Code / Claude Desktop / Grok Build / OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
@@ -176,7 +177,7 @@ module.</figcaption></figure>
   <tr><td>Files</td><td>file browser over the SSH login (start folder optional)</td></tr>
   <tr><td>Mount</td><td>SFTP folder in the Finder – on the connection's host or on <b>another host</b> (own port,
     jump host, user, host key)</td></tr>
-  <tr><td>Database</td><td>MySQL, MariaDB, PostgreSQL or ClickHouse through its own tunnel, or a SQLite file on the
+  <tr><td>Database</td><td>MySQL, MariaDB, PostgreSQL, ClickHouse, MongoDB or Redis through its own tunnel, or a SQLite file on the
     server (read there, or as an encrypted copy on this computer – <b>Test</b> checks it); choose whether it appears in the Data tab and
     whether AI assistants may use it automatically, only when named, or not at all</td></tr>
   <tr><td>Port forward</td><td>any port, optionally with a web address for “Open” (http/https only)</td></tr>
@@ -261,6 +262,26 @@ table, its structure or the schema overview load again by themselves.</p>
     <code>FROM</code>, <code>WHERE</code>, …) on its own line with its content indented below, one column per line,
     <code>AND</code> / <code>OR</code> on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved
     words change – undo (⌘Z) brings the old layout back.</li>
+</ul>
+<h3>MongoDB and Redis</h3>
+<p>Both are read-only too: MoleCP never runs text you type as a script – it reads the request itself and refuses
+writes, server-side JavaScript (<code>$where</code>, <code>$function</code>), <code>$out</code> / <code>$merge</code>,
+<code>KEYS</code> and Lua scripts before anything is sent. A database user with read rights only is still the best
+protection (MongoDB role <code>read</code>, Redis ACL <code>+@read -@dangerous</code>). The login's <b>Database</b> is
+MongoDB's authentication database (empty = <code>admin</code>) or the Redis database number.</p>
+<ul>
+  <li><b>MongoDB</b>: collections appear as tables under their database. The filter is a document like
+    <code>{status: "paid", total: {$gt: 10}}</code>; click headers to sort. Nested values open in the value viewer as
+    JSON. <b>Structure</b> lists the fields of sampled documents (with their types and how often they occur) and the
+    indexes. In a query tab write <code>db.orders.find({…}).sort({…}).limit(20)</code>,
+    <code>db.orders.aggregate([…])</code>, <code>countDocuments</code>, <code>distinct</code>,
+    <code>show collections</code> – ⌘↩ runs the request under the cursor (blank lines separate requests); pick the
+    database above the editor or write <code>db.getSiblingDB("shop").orders…</code>.</li>
+  <li><b>Redis</b>: keys are grouped by the part before the first colon (<code>user:*</code>) per database
+    (<code>db0</code>). The key browser shows type, time to live, size, memory and a preview of the value (a string's
+    first 4 KB, the first 50 elements of a hash, list, set, sorted set or stream). The filter is a key pattern like
+    <code>user:1*</code>. A query tab runs one read command per line, e.g. <code>HGETALL user:1</code> or
+    <code>ZRANGE leaderboard 0 9 WITHSCORES</code>.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>
 <figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">

@@ -584,6 +584,22 @@ impl Connection {
                         ));
                     }
                 }
+                // ADR 0054: the clients connect to 127.0.0.1:<local port> – the tunnel's target is host:port
+                ModuleKind::Database(d) if d.engine.is_nosql() && target_host(&d.target).is_none() => {
+                    return Some(format!(
+                        "{label}: {} database “{}” needs a target host:port, not a socket",
+                        d.engine.title(),
+                        d.name
+                    ));
+                }
+                ModuleKind::Database(d) if d.engine.is_nosql() && d.tls == DatabaseTls::Verify => {
+                    return Some(format!(
+                        "{label}: database “{}”: tls: verify works only for PostgreSQL – {} cannot check the server \
+                         name through a tunnel; use tls: require",
+                        d.name,
+                        d.engine.client_name()
+                    ));
+                }
                 ModuleKind::Database(d) if d.tls == DatabaseTls::Verify => {
                     if d.engine != DatabaseEngine::Postgresql {
                         return Some(format!(
@@ -1278,10 +1294,11 @@ fn module(item: &Value) -> Result<Module, String> {
             }
         }
         "database" => {
-            let engine = str_of(item, "engine")
-                .ok_or("a database module needs an “engine” (mysql, mariadb, postgresql, clickhouse, sqlite)")?;
+            let engine = str_of(item, "engine").ok_or(
+                "a database module needs an “engine” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis)",
+            )?;
             let engine = DatabaseEngine::from_raw(&lower(&engine)).ok_or_else(|| {
-                format!("unknown database engine “{engine}” (mysql, mariadb, postgresql, clickhouse, sqlite)")
+                format!("unknown database engine “{engine}” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis)")
             })?;
             ModuleKind::Database(DatabaseModule {
                 name: name().unwrap_or_else(|| engine.as_str().to_owned()),
@@ -1733,6 +1750,29 @@ mod tests {
         );
         assert!(bad("- name: a\n  modules:\n    - type: terminal\n").contains("without a host"));
         assert!(bad("- name: a\n  host: h\n  modules:\n    - type: database\n      target: x\n").contains("engine"));
+        // ADR 0054: MongoDB / Redis go through a tunnel to host:port – no socket, no certificate check
+        assert!(
+            bad("- name: a\n  host: h\n  modules:\n    - type: database\n      engine: redis\n      target: /run/redis.sock\n")
+                .contains("needs a target host:port")
+        );
+        assert!(
+            bad(
+                "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: mongodb\n      target: m:27017\n\
+                 \x20     tls: verify\n"
+            )
+            .contains("verify works only for PostgreSQL")
+        );
+        let servers = servers_of(
+            "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: mongodb\n      local-port: 48903\n\
+             \x20     target: m:27017\n    - type: database\n      engine: redis\n      local-port: 48904\n\
+             \x20     target: r:6379\n      tls: require\n",
+        )
+        .unwrap();
+        let sources = servers[0].database_sources();
+        assert_eq!(
+            sources.iter().map(|s| (s.label.as_str(), s.engine)).collect::<Vec<_>>(),
+            [("mongodb", DatabaseEngine::Mongodb), ("redis", DatabaseEngine::Redis)]
+        );
         assert!(bad("- name: a\n  host: h\n- name: a\n  host: h2\n").contains("used twice"));
         assert!(bad("- name: a\n  host: h\n  modules:\n    - type: shell\n").contains("unknown module"));
         assert!(

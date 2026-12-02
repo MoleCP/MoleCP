@@ -475,6 +475,10 @@ pub async fn data_completions(
     if let Some(table) = &context_table {
         validate::text("Table", table, validate::MAX_NAME, false)?;
     }
+    // MongoDB requests and Redis commands are no SQL – no SQL completion (ADR 0054)
+    if engine.is_nosql() {
+        return Ok(None);
+    }
     blocking(move || {
         let catalog = state.catalog(&server_id)?;
         let tables: Vec<molecp_sql::catalog::CatalogTable> = catalog.tables.iter().map(dto::sql_table).collect();
@@ -507,6 +511,7 @@ pub async fn data_completions(
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
                 (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
             }
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
         };
         let context_tables: Vec<molecp_sql::catalog::CatalogTable> = context.into_iter().collect();
         let ctx = Context {

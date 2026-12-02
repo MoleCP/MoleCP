@@ -268,6 +268,12 @@ pub struct Settings {
     /// `sqlite3` on this computer – `SQLite` files read here (ADR 0052); empty = detected.
     #[serde(default)]
     pub sqlite_path: String,
+    /// `mongosh` (ADR 0054); empty = detected.
+    #[serde(default)]
+    pub mongosh_path: String,
+    /// `redis-cli` (ADR 0054); empty = detected.
+    #[serde(default)]
+    pub redis_cli_path: String,
     #[serde(default)]
     pub terminal_app: String,
     #[serde(default)]
@@ -368,6 +374,8 @@ fn unreachable_defaults() -> Settings {
         psql_path: String::new(),
         clickhouse_path: String::new(),
         sqlite_path: String::new(),
+        mongosh_path: String::new(),
+        redis_cli_path: String::new(),
         terminal_app: String::new(),
         favorite_groups: Vec::new(),
         extra_categories: Vec::new(),
@@ -564,6 +572,8 @@ impl Settings {
             E::Postgresql => &self.psql_path,
             E::Clickhouse => &self.clickhouse_path,
             E::Sqlite => &self.sqlite_path,
+            E::Mongodb => &self.mongosh_path,
+            E::Redis => &self.redis_cli_path,
         }
     }
 

@@ -27,6 +27,10 @@ pub fn date_text(time: Timestamp) -> String {
 /// Runs the catalog flow (`molecp_catalog::catalog::collect`) through a connection. Blocking.
 /// `Ok` = save it (may be a "no access" catalog); `Err` = keep the previous catalog.
 pub fn collect(server: &str, connection: &DatabaseConnection) -> Result<ServerSchema, String> {
+    // MongoDB / Redis (ADR 0054): collections / key groups without SQL
+    if connection.engine.is_nosql() {
+        return crate::nosql::collect(server, connection, catalog_store::now());
+    }
     let mut run = |statement: &str, database: Option<&str>, max_rows: usize| {
         connection.run(statement, database, i64::try_from(max_rows).unwrap_or(i64::MAX), None)
     };

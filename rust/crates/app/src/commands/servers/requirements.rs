@@ -101,9 +101,10 @@ pub fn client_install(engine: DatabaseEngine) -> String {
             DatabaseEngine::Mysql => d.install("default-mysql-client", "mariadb", "mariadb-clients"),
             DatabaseEngine::Mariadb => d.install("mariadb-client", "mariadb", "mariadb-clients"),
             DatabaseEngine::Postgresql => d.install("postgresql-client", "postgresql", "postgresql"),
-            // no distribution package everywhere – ClickHouse's own installer
-            DatabaseEngine::Clickhouse => molecp_data::db::install_hint(engine).to_owned(),
+            // no distribution package everywhere – ClickHouse's own installer, mongosh from npm
+            DatabaseEngine::Clickhouse | DatabaseEngine::Mongodb => molecp_data::db::install_hint(engine).to_owned(),
             DatabaseEngine::Sqlite => d.install("sqlite3", "sqlite", "sqlite"),
+            DatabaseEngine::Redis => d.install("redis-tools", "redis", "redis"),
         }
     }
 }
@@ -195,6 +196,9 @@ struct Usage {
     mariadb: bool,
     postgresql: bool,
     clickhouse: bool,
+    /// `MongoDB` / `Redis` modules (ADR 0054): `mongosh` / `redis-cli`.
+    mongodb: bool,
+    redis: bool,
     /// A `SQLite` module reads its copy on this computer (ADR 0052) – sqlite3 on the server is the server's business.
     sqlite_local: bool,
     remote_mcp: bool,
@@ -247,6 +251,8 @@ impl Usage {
             mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
             clickhouse: database(DatabaseEngine::Clickhouse),
+            mongodb: database(DatabaseEngine::Mongodb),
+            redis: database(DatabaseEngine::Redis),
             sqlite_local: active.iter().any(|s| {
                 s.database_sources().iter().any(|d| {
                     (d.data_tab || d.ai != AiAccess::Off)
@@ -423,6 +429,24 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             "Data tab and MCP: ClickHouse queries",
             molecp_data::db::client_path(DatabaseEngine::Clickhouse, &settings.clickhouse_path).is_some(),
             Some(client_install(DatabaseEngine::Clickhouse)),
+        ));
+    }
+    if usage.mongodb {
+        list.push(Requirement::new(
+            "mongosh",
+            "MongoDB Shell",
+            "Data tab and MCP: MongoDB requests",
+            molecp_data::db::client_path(DatabaseEngine::Mongodb, &settings.mongosh_path).is_some(),
+            Some(client_install(DatabaseEngine::Mongodb)),
+        ));
+    }
+    if usage.redis {
+        list.push(Requirement::new(
+            "redis-cli",
+            "Redis client",
+            "Data tab and MCP: Redis commands",
+            molecp_data::db::client_path(DatabaseEngine::Redis, &settings.redis_cli_path).is_some(),
+            Some(client_install(DatabaseEngine::Redis)),
         ));
     }
     if usage.sqlite_local {
@@ -669,6 +693,8 @@ mod tests {
             mariadb: true,
             postgresql: true,
             clickhouse: true,
+            mongodb: true,
+            redis: true,
             sqlite_local: true,
             remote_mcp: true,
             aws_ssm: true,

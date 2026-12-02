@@ -160,7 +160,9 @@ impl TableStructure {
         self.default_collation = match engine {
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => table.as_ref().and_then(|t| t.collation.clone()),
             DatabaseEngine::Postgresql => Some(POSTGRES_DEFAULT_COLLATION.to_owned()),
-            DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => None,
+            DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite | DatabaseEngine::Mongodb | DatabaseEngine::Redis => {
+                None
+            }
         };
         self.table = table.map(Box::new);
         self
@@ -269,6 +271,8 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
+            // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, COLLATION_NAME \
                  FROM information_schema.COLUMNS \
@@ -301,6 +305,8 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
+            // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT INDEX_NAME, CASE WHEN INDEX_NAME = 'PRIMARY' THEN 'PRIMARY' WHEN NON_UNIQUE = 0 THEN 'UNIQUE' ELSE 'INDEX' END, \
                  COLUMN_NAME, INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {name} \
@@ -332,6 +338,8 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
+            // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
                  FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {name} \

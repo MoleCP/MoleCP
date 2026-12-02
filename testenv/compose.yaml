@@ -280,6 +280,44 @@ services:
       backend:
         aliases: [db-clickhouse.molecp.test]
 
+  # MongoDB (ADR 0054): reached through dev-postgres-key's mongodb module (tunnel, local port 48903)
+  db-mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+      DEV_DB_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+    volumes:
+      - ./mongo/init:/docker-entrypoint-initdb.d:ro
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    mem_limit: 600m
+    networks:
+      backend:
+        aliases: [db-mongo.molecp.test]
+
+  # Redis (ADR 0054): reached through dev-postgres-key's redis module (tunnel, local port 48904)
+  db-redis:
+    image: redis:7-alpine
+    environment:
+      DEV_DB_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+    entrypoint: ["sh", "/seed/start.sh"]
+    volumes:
+      - ./redis:/seed:ro
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$DEV_DB_PASSWORD redis-cli --user dev --no-auth-warning get greeting | grep -q Gott"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    mem_limit: 100m
+    networks:
+      backend:
+        aliases: [db-redis.molecp.test]
+
   # "Common" MCP server behind SSH: Streamable HTTP with OAuth 2.1 (PKCE, dynamic client registration), read-only tools
   # on the dummy data – reached through the common MCP module (tunnel) of dev-mysql-yubikey / dev-mysql-key.
   mcp-oauth: &mcp
@@ -347,3 +385,4 @@ volumes:
   mysql2-data: {}
   pg-data: {}
   ch-data: {}
+  mongo-data: {}

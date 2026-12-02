@@ -82,6 +82,22 @@ pub const SQLITE_CANDIDATES: &[&str] = &[
     "/usr/bin/sqlite3",
 ];
 
+/// `mongosh` (ADR 0054): Homebrew, the `MongoDB` packages, npm's global folder.
+pub const MONGOSH_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/mongosh",
+    "/usr/local/bin/mongosh",
+    "/home/linuxbrew/.linuxbrew/bin/mongosh",
+    "/usr/bin/mongosh",
+];
+
+/// `redis-cli` (ADR 0054): Homebrew (`redis`), the distribution's `redis-tools`.
+pub const REDIS_CLI_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/redis-cli",
+    "/usr/local/bin/redis-cli",
+    "/home/linuxbrew/.linuxbrew/bin/redis-cli",
+    "/usr/bin/redis-cli",
+];
+
 /// Install command shown when no client was found (Requirements tab).
 pub fn install_hint(engine: DatabaseEngine) -> &'static str {
     let mac = std::env::consts::OS == "macos";
@@ -99,6 +115,10 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
         }
         (DatabaseEngine::Sqlite, true) => "brew install sqlite",
         (DatabaseEngine::Sqlite, false) => "sudo apt install sqlite3 (or your distribution's sqlite3)",
+        (DatabaseEngine::Mongodb, true) => "brew install mongosh",
+        (DatabaseEngine::Mongodb, false) => "sudo npm install -g mongosh (or your distribution's mongosh)",
+        (DatabaseEngine::Redis, true) => "brew install redis",
+        (DatabaseEngine::Redis, false) => "sudo apt install redis-tools (or your distribution's redis-cli)",
     }
 }
 
@@ -124,6 +144,8 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
         DatabaseEngine::Postgresql => PSQL_CANDIDATES,
         DatabaseEngine::Clickhouse => CLICKHOUSE_CANDIDATES,
         DatabaseEngine::Sqlite => SQLITE_CANDIDATES,
+        DatabaseEngine::Mongodb => MONGOSH_CANDIDATES,
+        DatabaseEngine::Redis => REDIS_CLI_CANDIDATES,
     };
     candidates.iter().map(PathBuf::from).find(|p| is_executable(p))
 }
@@ -149,6 +171,10 @@ pub const MYSQL_TIMEOUT: Duration = Duration::from_secs(120);
 pub const PSQL_TIMEOUT: Duration = Duration::from_secs(130);
 /// The server stops a query after `max_execution_time` (110 s) – the client gets a little longer.
 pub const CLICKHOUSE_TIMEOUT: Duration = Duration::from_secs(130);
+/// `mongosh` (ADR 0054): `maxTimeMS` 110 s on the server, plus the shell's start.
+pub const MONGOSH_TIMEOUT: Duration = Duration::from_secs(130);
+/// `redis-cli` (ADR 0054): commands of the allowlist are quick – a stuck server is not waited for long.
+pub const REDIS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Everything needed to start one client run. `Debug` never shows the password.
 #[derive(Clone)]
@@ -432,6 +458,172 @@ impl DatabaseConnection {
         }
     }
 
+    /// `mongosh` run (ADR 0054): the fixed script (`mongo::SCRIPT`) – never text from the user – reads the checked
+    /// request (`wire`) on stdin; port, login and TLS come from the environment, the password only in
+    /// `MOLECP_MONGO_PASSWORD`. No `~/.mongoshrc.js`, no telemetry.
+    pub fn mongo_command(&self, wire: String) -> CommandSpec {
+        let mut env: Vec<(String, String)> = vec![
+            ("MOLECP_MONGO_PORT".into(), self.port.to_string()),
+            ("DO_NOT_TRACK".into(), "1".into()),
+        ];
+        if !self.user.is_empty() && self.password.is_some() {
+            env.push(("MOLECP_MONGO_USER".into(), self.user.clone()));
+            if let Some(auth) = self.database.as_deref().filter(|d| !d.is_empty()) {
+                env.push(("MOLECP_MONGO_AUTH_DB".into(), auth.to_owned()));
+            }
+        }
+        if self.tls.mode != molecp_core::models::DatabaseTls::Prefer {
+            env.push(("MOLECP_MONGO_TLS".into(), "1".into()));
+        }
+        CommandSpec {
+            program: self.client.clone(),
+            args: vec![
+                "--nodb".into(),
+                "--quiet".into(),
+                "--norc".into(),
+                "--eval".into(),
+                molecp_sql::mongo::SCRIPT.into(),
+            ],
+            env_remove_prefix: "MOLECP_MONGO",
+            env,
+            secret_env: self.secret_env("MOLECP_MONGO_PASSWORD"),
+            stdin: Some(wire),
+            stdin_file: None,
+            timeout: MONGOSH_TIMEOUT,
+        }
+    }
+
+    /// `redis-cli` run (ADR 0054): checked commands on stdin, one per line (`redis::Command::line` – the words that
+    /// were checked); the password only in `REDISCLI_AUTH`. `raw_keys`: `--quoted-json` (keys come back byte-exact,
+    /// for the key browser) instead of `--json` (readable text).
+    pub fn redis_command(&self, database: Option<&str>, lines: &str, raw_keys: bool) -> CommandSpec {
+        let mut args: Vec<String> = vec!["-h".into(), "127.0.0.1".into(), "-p".into(), self.port.to_string()];
+        if !self.user.is_empty() && self.password.is_some() && self.user != "default" {
+            args.extend(["--user".into(), self.user.clone()]);
+        }
+        if let Some(n) = redis_database(database.or(self.database.as_deref())) {
+            args.extend(["-n".into(), n.to_string()]);
+        }
+        if self.tls.mode != molecp_core::models::DatabaseTls::Prefer {
+            args.extend(["--tls".into(), "--insecure".into()]);
+        }
+        args.push("--no-auth-warning".into());
+        args.push(if raw_keys { "--quoted-json" } else { "--json" }.into());
+        CommandSpec {
+            program: self.client.clone(),
+            args,
+            env_remove_prefix: "REDISCLI",
+            env: Vec::new(),
+            secret_env: self.secret_env("REDISCLI_AUTH"),
+            stdin: Some(lines.to_owned()),
+            stdin_file: None,
+            timeout: REDIS_TIMEOUT,
+        }
+    }
+
+    /// Runs a `MongoDB` request: checked again (the one place every request passes right before the client) and
+    /// sent; the documents printed. `Err` = refusal or the shell's error.
+    pub fn mongo_documents(
+        &self,
+        statement: &str,
+        database: Option<&str>,
+        max_rows: i64,
+    ) -> Result<Vec<molecp_sql::mongo::Fields>, String> {
+        let request = molecp_sql::mongo::parse(statement).map_err(|r| format!("Refused: {r}"))?;
+        let wire = request.wire(database, max_rows).map_err(|r| format!("Refused: {r}"))?;
+        let output = run_client(&self.mongo_command(wire));
+        match output.status {
+            ClientStatus::Exited(0) => Ok(molecp_sql::mongo::documents(&output.stdout)),
+            ClientStatus::Exited(code) => {
+                let error = molecp_sql::mongo::error_text(&output.stderr);
+                Err(if error.is_empty() {
+                    format!("mongosh exited with code {code}")
+                } else {
+                    error
+                })
+            }
+            other => Err(Self::status_error(other, MONGOSH_TIMEOUT)),
+        }
+    }
+
+    /// Runs checked `Redis` commands as one pipeline: one reply per command. `Err` = the connection or login failed
+    /// (`redis-cli` prints that on stderr and exits 0 without replies).
+    pub fn redis_replies(
+        &self,
+        database: Option<&str>,
+        commands: &[molecp_sql::redis::Command],
+        raw_keys: bool,
+    ) -> Result<Vec<molecp_sql::redis::Reply>, String> {
+        use molecp_sql::redis::{self, Reply};
+        if commands.is_empty() {
+            return Ok(Vec::new());
+        }
+        for command in commands {
+            redis::allowed(command).map_err(|r| format!("Refused: {r}"))?;
+        }
+        let single = commands.len() == 1;
+        if !single && commands.iter().any(redis::Command::is_multiline) {
+            return Err("Refused: INFO only on its own".into());
+        }
+        let lines: String = commands.iter().map(|c| c.line() + "\n").collect();
+        let output = run_client(&self.redis_command(database, &lines, raw_keys));
+        let ClientStatus::Exited(_) = output.status else {
+            return Err(Self::status_error(output.status, REDIS_TIMEOUT));
+        };
+        let replies: Vec<Reply> = if single {
+            if output.stdout.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![Reply::parse_output(&output.stdout)]
+            }
+        } else {
+            output.stdout.lines().map(Reply::parse_line).collect()
+        };
+        if replies.len() != commands.len() {
+            let error = redis::error_text(&output.stderr, &output.stdout);
+            return Err(if error.is_empty() {
+                format!("redis-cli answered {} of {} commands", replies.len(), commands.len())
+            } else {
+                error
+            });
+        }
+        // a refused login shows on stderr while the commands get "NOAUTH" – name the login failure
+        if let Some(Reply::Error(e)) = replies.first()
+            && redis::is_access_denied(e)
+        {
+            let login = redis::error_text(&output.stderr, "");
+            return Err(if login.is_empty() { e.clone() } else { login });
+        }
+        Ok(replies)
+    }
+
+    fn status_error(status: ClientStatus, timeout: Duration) -> String {
+        match status {
+            ClientStatus::TimedOut => format!("Query timed out after {} s and was aborted.", timeout.as_secs()),
+            ClientStatus::TooMuchOutput => format!(
+                "The result is larger than {} MB and was aborted – narrow the query.",
+                MAX_CLIENT_STDOUT / 1024 / 1024
+            ),
+            ClientStatus::SpawnFailed(message) => message,
+            ClientStatus::Exited(code) => format!("exited with code {code}"),
+        }
+    }
+
+    /// `MongoDB` / `Redis` (ADR 0054) as a grid: documents → columns, a reply → rows.
+    fn nosql_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
+        if self.engine == DatabaseEngine::Mongodb {
+            let docs = self.mongo_documents(statement, database, max_rows)?;
+            return Ok(molecp_sql::mongo::table(&docs));
+        }
+        let command = molecp_sql::redis::parse(statement).map_err(|r| format!("Refused: {r}"))?;
+        let replies = self.redis_replies(database, std::slice::from_ref(&command), false)?;
+        let reply = replies.first().ok_or("no reply")?;
+        let mut table = molecp_sql::redis::reply_table(&command, reply)?;
+        // the row cap like every engine (LRANGE 0 -1 of a big list)
+        table.rows.truncate(usize::try_from(max_rows).unwrap_or(usize::MAX));
+        Ok(table)
+    }
+
     /// Runs the client; `Err` = error text (already the message the user/AI sees).
     fn execute(&self, spec: &CommandSpec) -> Result<String, String> {
         let output = run_client(spec);
@@ -477,6 +669,12 @@ impl DatabaseConnection {
                 let text = molecp_sql::sqlite::batch_text(&rows);
                 Ok(client::finish_output(&text, max_rows, max_output, true))
             }),
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => {
+                self.nosql_table(statement, target, max_rows).map(|rows| {
+                    let text = molecp_sql::sqlite::batch_text(&rows);
+                    client::finish_output(&text, max_rows, max_output, true)
+                })
+            }
         };
         match result {
             Ok(text) => RunOutput { text, failed: false },
@@ -504,6 +702,10 @@ impl DatabaseConnection {
                 Ok(TabularResult::parse_postgres(&out))
             }
             DatabaseEngine::Sqlite => self.sqlite_access()?.query(statement, max_rows),
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => {
+                let target = non_empty(database).or(self.database.as_deref());
+                self.nosql_table(statement, target, max_rows)
+            }
         }
     }
 
@@ -522,6 +724,12 @@ impl DatabaseConnection {
     pub fn is_unknown_object(&self, error: &str) -> bool {
         client::is_unknown_object(self.engine, error)
     }
+}
+
+/// The `Redis` database number of a schema name (`db3` → 3) or a login's database field (`3`).
+pub fn redis_database(name: Option<&str>) -> Option<u32> {
+    let name = name?.trim();
+    name.strip_prefix("db").unwrap_or(name).parse().ok()
 }
 
 // MARK: Resolving the connection of a server
