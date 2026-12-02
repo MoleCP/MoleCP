@@ -15,6 +15,11 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **SQLite**: a database module can be a **SQLite** file on the server (`engine: sqlite`, `target: ~/data/app.db`).
+  It is read with sqlite3 **on the server** (recommended, sqlite3 3.37+ there) or as a **copy on this computer** –
+  cached encrypted for 24 hours by default (adjustable, whole hours), re-fetched when the file changed; on Linux the
+  decrypted copy stays in memory, on macOS it lies in MoleCP's private temp folder while a query runs (the editor
+  says so). Always read-only (`-readonly -safe`). **Test** in the module checks it right away.
 - **ClickHouse**: a database module can now be **ClickHouse** (`engine: clickhouse`, through a tunnel to its native
   port 9000). The Data tab browses, filters and queries it, AI assistants query it read-only – the server itself
   refuses writes (`readonly`), the password goes to `clickhouse-client` only through its environment. Needs
