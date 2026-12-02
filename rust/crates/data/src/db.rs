@@ -20,7 +20,7 @@ use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
 use molecp_ssh::secrets::{Secret, StoredSecret};
 
-use crate::access::{SecretAccess, TunnelInfo};
+use crate::access::{SecretAccess, TunnelInfo, TunnelStatus};
 use crate::logins;
 
 /// `mysql` candidates: Homebrew (Apple silicon, Intel, Linuxbrew), the distribution's client, the MySQL installer.
@@ -325,6 +325,8 @@ pub struct DatabaseConnection {
     pub database: Option<String>,
     /// TLS of the module (ADR 0047).
     pub tls: client::ClientTls,
+    /// `SQLite` (ADR 0052): the file and how it is read – no client process of this struct, no tunnel.
+    pub sqlite: Option<crate::sqlite::SqliteAccess>,
 }
 
 impl fmt::Debug for DatabaseConnection {
@@ -337,6 +339,7 @@ impl fmt::Debug for DatabaseConnection {
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("database", &self.database)
             .field("tls", &self.tls)
+            .field("sqlite", &self.sqlite)
             .finish()
     }
 }
@@ -469,7 +472,11 @@ impl DatabaseConnection {
             DatabaseEngine::Clickhouse => self
                 .execute(&self.clickhouse_command(statement, target, max_rows))
                 .map(|out| client::finish_output(&out, max_rows, max_output, true)),
-            DatabaseEngine::Sqlite => Err(SQLITE_NO_TUNNEL.to_owned()),
+            DatabaseEngine::Sqlite => self.sqlite_access().and_then(|access| {
+                let rows = access.query(statement, max_rows)?;
+                let text = molecp_sql::sqlite::batch_text(&rows);
+                Ok(client::finish_output(&text, max_rows, max_output, true))
+            }),
         };
         match result {
             Ok(text) => RunOutput { text, failed: false },
@@ -496,8 +503,14 @@ impl DatabaseConnection {
                     .map_err(|e| trim_ws_nl(&e).to_owned())?;
                 Ok(TabularResult::parse_postgres(&out))
             }
-            DatabaseEngine::Sqlite => Err(SQLITE_NO_TUNNEL.to_owned()),
+            DatabaseEngine::Sqlite => self.sqlite_access()?.query(statement, max_rows),
         }
+    }
+
+    fn sqlite_access(&self) -> Result<&crate::sqlite::SqliteAccess, String> {
+        self.sqlite
+            .as_ref()
+            .ok_or_else(|| "This SQLite module has no file access".to_owned())
     }
 
     /// Login refused (wrong user/password, no grants) – the server is remembered as "no access".
@@ -511,10 +524,74 @@ impl DatabaseConnection {
     }
 }
 
-/// A `SQLite` module has no tunnel – it is read through `sqlite` (ADR 0052), never through a `DatabaseConnection`.
-const SQLITE_NO_TUNNEL: &str = "SQLite databases are read with sqlite3, not through a tunnel";
-
 // MARK: Resolving the connection of a server
+
+/// A `SQLite` module (ADR 0052): the file sessions of the app, the local `sqlite3` when the copy is read here, the
+/// cache key from the secret store (created once; never prompts – a locked store means no cache this time).
+fn sqlite_connection(
+    app: &dyn TunnelInfo,
+    secrets: &dyn SecretAccess,
+    server: &ServerEntry,
+    source: &DatabaseSource,
+    path: &str,
+    file: molecp_core::models::SqliteFile,
+) -> Result<DatabaseConnection, DatabaseError> {
+    use molecp_core::models::SqliteProcess;
+    let files = app.files().ok_or_else(|| {
+        DatabaseError::new("SQLite files are read through the app's file access – not available here")
+    })?;
+    let settings = app.settings();
+    let client = if file.process == SqliteProcess::Local {
+        Some(
+            client_path(DatabaseEngine::Sqlite, settings.client_setting(DatabaseEngine::Sqlite)).ok_or_else(|| {
+                DatabaseError::new(format!(
+                    "No sqlite3 on this computer – install it with `{}` or set the path in Settings → Databases.",
+                    install_hint(DatabaseEngine::Sqlite)
+                ))
+            })?,
+        )
+    } else {
+        None
+    };
+    let key = (file.process == SqliteProcess::Local && file.cache_hours > 0)
+        .then(|| sqlite_cache_key(secrets))
+        .flatten();
+    let runtime = molecp_platform::paths::app_runtime_dir();
+    Ok(DatabaseConnection {
+        engine: DatabaseEngine::Sqlite,
+        client: client.clone().unwrap_or_default(),
+        port: 0,
+        user: String::new(),
+        password: None,
+        database: None,
+        tls: client::ClientTls::default(),
+        sqlite: Some(crate::sqlite::SqliteAccess {
+            source: source.id.clone(),
+            server: server.id.clone(),
+            path: path.to_owned(),
+            file,
+            files,
+            client,
+            cache: crate::sqlite::SqliteCache::new(runtime.join("sqlite-cache")),
+            key,
+            temp_dir: runtime.join("sqlite-read"),
+        }),
+    })
+}
+
+/// The cache key (ADR 0052): read without prompting; made and saved once when none exists.
+fn sqlite_cache_key(secrets: &dyn SecretAccess) -> Option<Arc<molecp_ssh::sealed::MasterKey>> {
+    use molecp_ssh::sealed::{KEY_LEN, MasterKey};
+    match secrets.stored_secret(crate::sqlite::CACHE_KEY_ACCOUNT, false) {
+        StoredSecret::Found(value) => MasterKey::parse(value.expose()).ok().map(Arc::new),
+        StoredSecret::NotSaved => {
+            let key = MasterKey::from_bytes(&molecp_platform::ids::random_bytes(KEY_LEN).ok()?)?;
+            secrets.save(crate::sqlite::CACHE_KEY_ACCOUNT, &Secret::new(key.to_text()));
+            Some(Arc::new(key))
+        }
+        _ => None,
+    }
+}
 
 /// Why no connection could be built – the message names the cause and the next step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -634,6 +711,16 @@ pub fn all_sources(app: &dyn TunnelInfo) -> Vec<(ServerEntry, DatabaseSource)> {
 }
 
 /// Local port of the source's forward (`None` = turned off in the Connect tab).
+/// Whether a database can be queried now: its tunnel's state – a `SQLite` file has none and is always "connected"
+/// (its ssh login happens with the query, through the file sessions – ADR 0052).
+pub fn source_state(app: &dyn TunnelInfo, source: &DatabaseSource) -> TunnelStatus {
+    if source.sqlite.is_some() {
+        TunnelStatus::Connected
+    } else {
+        app.tunnel_state(&source.tunnel)
+    }
+}
+
 pub fn source_port(app: &dyn TunnelInfo, source: &DatabaseSource) -> Option<u16> {
     app.forward_port(&source.server, source.forward)
 }
@@ -648,6 +735,9 @@ pub fn database_connection(
     interactive: bool,
 ) -> Result<DatabaseConnection, DatabaseError> {
     let engine = source.engine;
+    if let Some((path, file)) = &source.sqlite {
+        return sqlite_connection(app, secrets, server, source, path, *file);
+    }
     let Some(port) = source_port(app, source) else {
         return Err(DatabaseError::new(format!(
             "{} has no active database forward (local port of “{}” turned off in the Connect tab?)",
@@ -676,6 +766,7 @@ pub fn database_connection(
             password: None,
             database: postgres_default,
             tls: source_tls(source),
+            sqlite: None,
         });
     };
     let password = match secrets.stored_secret(&login.secret_account(), interactive) {
@@ -709,6 +800,7 @@ pub fn database_connection(
             Some(database.to_owned())
         },
         tls: source_tls(source),
+        sqlite: None,
     })
 }
 
@@ -726,6 +818,7 @@ mod tests {
             password: Some(Secret::new("s3cret-pw".into())),
             database: None,
             tls: client::ClientTls::default(),
+            sqlite: None,
         }
     }
 

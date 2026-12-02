@@ -253,7 +253,7 @@ impl CatalogUpdater {
         force: bool,
         interactive: bool,
     ) {
-        if app.tunnel_state(&source.tunnel) != TunnelStatus::Connected
+        if crate::db::source_state(app, source) != TunnelStatus::Connected
             || db::source_port(app, source).is_none()
             || (!force && self.store.is_fresh(&source.id))
         {

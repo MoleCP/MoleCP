@@ -32,7 +32,10 @@ fn sqlite_modules(c: &mut Checks) {
     c.expect(
         loaded.as_ref().is_ok_and(|f| {
             let rendered = connections::render(f);
-            let source = f.servers().first().and_then(|s| s.database_sources().into_iter().next());
+            let source = f
+                .servers()
+                .first()
+                .and_then(|s| s.database_sources().into_iter().next());
             rendered.contains("engine: sqlite")
                 && rendered.contains("process: local")
                 && rendered.contains("cache-hours: 12")

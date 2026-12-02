@@ -567,6 +567,24 @@ impl ControlHandler {
         if let Some(blocker) = self.app.connection_blocker() {
             return error(blocker);
         }
+        // a SQLite file has no tunnel: inside the MCP scope it is ready; outside, the user approves like a tunnel
+        // (its ssh login happens with the first query – ADR 0052)
+        if source.sqlite.is_some() {
+            let settings = self.app.settings();
+            if self.in_connect(server, &settings.connect_servers) {
+                return json!({"ok": true, "result": "active"});
+            }
+            let _dialog = locked(&self.dialog);
+            let note = format!(
+                "{} is not selected in the Connect tab, so you may not have access to it.",
+                server.id
+            );
+            return if self.approver.ask_tunnel_approval(server, requester, Some(&note)) {
+                json!({"ok": true, "result": "active"})
+            } else {
+                json!({"ok": true, "result": "denied"})
+            };
+        }
         if db::source_port(self.app.as_ref(), source).is_none() {
             return error(format!(
                 "{} has no active database forward (local port turned off in the Connect tab?)",
@@ -612,7 +630,7 @@ impl ControlHandler {
     /// connect hook) is waited for first instead of starting a second one.
     fn refresh_now(&self, server: &ServerEntry, source: &DatabaseSource) -> Value {
         let id = &source.id;
-        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
             return error(format!("{id} is not connected – call connect_server first."));
         }
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -649,7 +667,7 @@ impl ControlHandler {
         if let Err(rejection) = prepare(source.engine) {
             return rejected(rejection.to_string());
         }
-        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
             return error(format!(
                 "{id} is not connected – call connect_server first (the user has to approve it)."
             ));
@@ -725,7 +743,7 @@ impl ControlHandler {
         if let Err(text) = build(source.engine, requested_database) {
             return rejected(text);
         }
-        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
             return error(format!(
                 "{id} is not connected – call connect_server first (the user has to approve it)."
             ));
@@ -754,7 +772,7 @@ impl ControlHandler {
     fn structure(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
         let id = &source.id;
         let name = request.get("table").and_then(Value::as_str).unwrap_or_default();
-        if self.app.tunnel_state(&source.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
             return error(format!("{id} is not connected"));
         }
         let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, false)
@@ -861,7 +879,7 @@ impl ControlHandler {
                 if let Some(port) = db::source_port(self.app.as_ref(), &source) {
                     item.insert("port".into(), json!(port));
                 }
-                let status = self.app.tunnel_state(&source.tunnel);
+                let status = crate::db::source_state(self.app.as_ref(), &source);
                 item.insert("status".into(), json!(status.name()));
                 if let Some(detail) = status.detail() {
                     item.insert("detail".into(), json!(detail));

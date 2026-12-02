@@ -260,7 +260,7 @@ impl DataContext {
     /// The database's own module tunnel must be connected (ADR 0033); the error names the server.
     fn require_tunnel(&self, source: &Source) -> Result<(), DataError> {
         let server = source.server.id.clone();
-        match self.app.tunnel_state(&source.db.tunnel) {
+        match crate::db::source_state(self.app.as_ref(), &source.db) {
             TunnelStatus::Connected => Ok(()),
             TunnelStatus::Connecting(_) => Err(DataError::TunnelMissing {
                 server,
@@ -571,7 +571,7 @@ impl DataContext {
         }
         let source = self.source(server)?;
         let engine = source.db.engine;
-        if self.app.tunnel_state(&source.db.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), &source.db) != TunnelStatus::Connected {
             return Err(DataError::TunnelMissing {
                 server: source.server.id.clone(),
                 connecting: false,
