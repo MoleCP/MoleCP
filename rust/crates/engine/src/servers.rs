@@ -131,6 +131,7 @@ fn personal_login(identity: &SshIdentity) -> PersonalLogin {
             IdentityAuth::Key => LoginAuth::Key,
             IdentityAuth::Password => LoginAuth::Password,
         },
+        add_to_agent: identity.adds_to_agent(),
     }
 }
 
@@ -319,7 +320,7 @@ impl<'a> View<'a> {
         let default = self.default_identity();
         GlobalOptions {
             user: user.to_owned(),
-            add_keys_to_agent: self.settings.add_keys_to_agent,
+            default_add_to_agent: default.as_ref().is_some_and(SshIdentity::adds_to_agent),
             sftp_users,
             identity_file: self.identity_file(),
             default_auth: default
@@ -710,6 +711,7 @@ mod tests {
             user: "ops".into(),
             auth: IdentityAuth::Key,
             key: "~/.ssh/ops_sk".into(),
+            add_to_agent: false,
         });
         let server = c.server("s1").unwrap();
         let shared = View::new(&c, &s).file_endpoint(server, "logs").unwrap();

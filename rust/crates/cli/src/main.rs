@@ -264,7 +264,7 @@ fn print_config(names: &str, args: &[String]) -> Result<ExitCode, String> {
     selected.retain(|s| !s.server.is_jump_proxy());
     let options = GlobalOptions {
         user,
-        add_keys_to_agent: value_of("--add-keys", args).is_some_and(|v| v.eq_ignore_ascii_case("yes")),
+        default_add_to_agent: value_of("--add-keys", args).is_some_and(|v| v.eq_ignore_ascii_case("yes")),
         // no key file unless given (ssh's own defaults)
         identity_file: value_of("--identity-file", args).map(str::to_owned),
         app_internal: args.iter().any(|a| a == "--app-internal"),

@@ -3,7 +3,7 @@
 use crate::check::Checks;
 use crate::config::{self, GlobalOptions, PersonalLogin};
 use crate::connections;
-use crate::models::{DatabaseEngine, LoginAuth, source_server_id};
+use crate::models::{DatabaseEngine, LoginAuth, ServerEntry, source_server_id};
 use crate::yaml;
 
 pub fn run(c: &mut Checks) {
@@ -180,6 +180,7 @@ fn logins(c: &mut Checks) {
             user: String::new(),
             key: None,
             auth: LoginAuth::Password,
+            add_to_agent: false,
         },
     );
     let l = config::server_login(own, &global);
@@ -193,6 +194,7 @@ fn logins(c: &mut Checks) {
             user: "partner".into(),
             key: None,
             auth: LoginAuth::Key,
+            add_to_agent: false,
         },
     );
     let l = config::sftp_login(plain, &global);
@@ -211,6 +213,35 @@ fn logins(c: &mut Checks) {
     c.expect(
         !rendered.contains("User") && !with_server.contains("    User "),
         "login: empty default user writes no User line",
+    );
+    agent_lines(c, own, plain);
+}
+
+/// `AddKeysToAgent` (ADR 0049): written only when the identity asks for it, only into the user's exported config and
+/// only for the identity's own key.
+fn agent_lines(c: &mut Checks, own: &ServerEntry, plain: &ServerEntry) {
+    let mut global = GlobalOptions {
+        identity_file: Some("~/.ssh/work".into()),
+        ..GlobalOptions::default()
+    };
+    let selected = [own, plain].map(|server| config::SelectedServer {
+        server,
+        forward_ports: Vec::new(),
+    });
+    c.expect(
+        !config::render(&[], &selected, &global, "~/x", "t").contains("AddKeysToAgent"),
+        "agent: no AddKeysToAgent line unless an identity asks (the user's ssh config decides)",
+    );
+    global.default_add_to_agent = true;
+    let exported = config::render(&[], &selected, &global, "~/x", "t");
+    c.expect(
+        exported.matches("AddKeysToAgent yes").count() == 2,
+        "agent: the default identity's key goes to the agent (server + its SFTP endpoint, not the own-key server)",
+    );
+    global.app_internal = true;
+    c.expect(
+        !config::render(&[], &selected, &global, "~/x", "t").contains("AddKeysToAgent"),
+        "agent: the app-internal config never writes AddKeysToAgent",
     );
 }
 

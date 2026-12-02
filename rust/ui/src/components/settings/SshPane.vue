@@ -3,7 +3,6 @@ import { computed } from "vue";
 import type { SettingsTab } from "../../lib/api";
 import { storeName } from "../../lib/platform";
 import { useSettings } from "../../stores/settings";
-import Segmented from "../ui/Segmented.vue";
 import IdentitiesEditor from "./IdentitiesEditor.vue";
 import PinRetries from "./PinRetries.vue";
 import SettingsRow from "./SettingsRow.vue";
@@ -12,19 +11,12 @@ const emit = defineEmits<{ tab: [tab: SettingsTab] }>();
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
-const agent = computed({
-  get: () => (s.value?.addKeysToAgent ? "yes" : "no"),
-  set: (v: "yes" | "no") => void st.patch({ addKeysToAgent: v === "yes" }),
-});
 </script>
 
 <template>
   <template v-if="s">
     <SettingsRow label="Identities">
       <IdentitiesEditor />
-    </SettingsRow>
-    <SettingsRow label="AddKeysToAgent">
-      <Segmented v-model="agent" :options="[{ value: 'no', label: 'no' }, { value: 'yes', label: 'yes' }]" v-tip="'Set in every Host block (default: no)'" />
     </SettingsRow>
     <SettingsRow label="Passwords">
       <div class="row">

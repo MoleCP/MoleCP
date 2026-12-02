@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use molecp_core::models::DatabaseEngine;
+use molecp_core::models::{AiAccess, DatabaseEngine, ServerEntry};
 use molecp_data::registration::{self, Status};
 use molecp_engine::config::Tools;
 use molecp_engine::servers::{Catalog, View};
@@ -18,8 +18,6 @@ pub struct Requirement {
     pub name: String,
     pub feature: String,
     pub installed: bool,
-    /// Missing, but the feature is not in use (shown grey instead of orange).
-    pub optional: bool,
     pub command: Option<String>,
     pub detail: Option<String>,
     /// Instead of copying a command: a button that sets it up (`requirement_action`).
@@ -28,13 +26,12 @@ pub struct Requirement {
 }
 
 impl Requirement {
-    fn new(id: &str, name: &str, feature: &str, installed: bool, optional: bool, command: Option<String>) -> Self {
+    fn new(id: &str, name: &str, feature: &str, installed: bool, command: Option<String>) -> Self {
         Self {
             id: id.to_owned(),
             name: name.to_owned(),
             feature: feature.to_owned(),
             installed,
-            optional,
             command,
             detail: None,
             action_title: None,
@@ -84,8 +81,6 @@ pub const MAC_SSHFS: &str = concat!(
     " && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs",
     " && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs"
 );
-const MAC_CLAUDE: &str = "brew install --cask claude-code";
-const LINUX_CLAUDE: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// Install command of sshfs (Settings → SFTP "not found").
 pub fn sshfs_install() -> String {
@@ -118,17 +113,6 @@ fn openssh_version(ssh: &Path) -> Option<(u32, u32)> {
 
 fn any_exists(paths: &[PathBuf]) -> bool {
     paths.iter().any(|p| p.exists())
-}
-
-fn claude_installed() -> bool {
-    let home = molecp_platform::paths::home();
-    any_exists(&[
-        PathBuf::from("/opt/homebrew/bin/claude"),
-        PathBuf::from("/usr/local/bin/claude"),
-        PathBuf::from("/usr/bin/claude"),
-        home.join(".local/bin/claude"),
-        home.join(".claude/local/claude"),
-    ])
 }
 
 /// macFUSE or FUSE-T (macOS) / fusermount (Linux) – sshfs needs one of them.
@@ -191,16 +175,73 @@ fn status_text(status: Status) -> Option<String> {
     (status == Status::Outdated).then(|| "outdated (the app moved) – set up again".to_owned())
 }
 
-/// A security key is in use: the default identity is one, or a selectable server (or its mount endpoint, or a jump host
-/// in between) logs in with one – through its own key, an assigned identity or the default (ADR 0030).
-fn uses_security_key(catalog: &Catalog, settings: &Settings) -> bool {
-    let view = View::new(catalog, settings);
-    let is_sk = |key: &str| molecp_platform::fido::is_security_key_identity(key);
-    view.identity_file().is_some_and(|key| is_sk(&key))
-        || catalog.selectable().any(|s| {
-            view.uses_security_key(&s.id, &is_sk)
-                || (s.sftp.is_some() && view.uses_security_key(&s.sftp_alias(), &is_sk))
-        })
+/// What the **active** modules need (user, 2026-12-01, translated: "a module in the connections means: it is in there
+/// and active – a switched-off module needs nothing"). Active = a connection ticked for Connect (Settings →
+/// Connections) or one of its jump hosts; a forward the user switched off (port 0) does not count. Without an active
+/// SSH connection MoleCP needs no ssh at all – it may only serve remote MCP servers or local folders.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // one flag per requirement
+struct Usage {
+    ssh: bool,
+    security_key: bool,
+    mount: bool,
+    mysql: bool,
+    postgresql: bool,
+    remote_mcp: bool,
+    aws_ssm: bool,
+}
+
+impl Usage {
+    fn of(catalog: &Catalog, settings: &Settings) -> Self {
+        let view = View::new(catalog, settings);
+        let mut active: Vec<&ServerEntry> = Vec::new();
+        let mut pending: Vec<&ServerEntry> = catalog
+            .selectable()
+            .filter(|s| settings.connect_servers.contains(&s.id))
+            .collect();
+        // the jump hosts on the way are needed too (`via`, also of a mount endpoint)
+        while let Some(s) = pending.pop() {
+            if active.iter().any(|a| a.id == s.id) {
+                continue;
+            }
+            for alias in s.proxy.iter().chain(s.sftp.as_ref().and_then(|x| x.proxy.as_ref())) {
+                for name in alias.split(',') {
+                    if let Some(jump) = catalog.selectable().find(|j| j.names.iter().any(|n| n == name.trim())) {
+                        pending.push(jump);
+                    }
+                }
+            }
+            active.push(s);
+        }
+        let is_sk = |key: &str| molecp_platform::fido::is_security_key_identity(key);
+        let database = |engine: DatabaseEngine| {
+            active.iter().any(|s| {
+                s.database_sources().iter().any(|d| {
+                    d.engine == engine
+                        && (d.data_tab || d.ai != AiAccess::Off)
+                        && view.forward_port(s, d.forward).is_some()
+                })
+            })
+        };
+        let connect_ids: Vec<&str> = active.iter().map(|s| s.id.as_str()).collect();
+        Self {
+            ssh: !active.is_empty(),
+            security_key: active.iter().any(|s| {
+                view.uses_security_key(&s.id, &is_sk)
+                    || (s.sftp.is_some() && view.uses_security_key(&s.sftp_alias(), &is_sk))
+            }),
+            mount: active.iter().any(|s| s.sftp.is_some()),
+            mysql: database(DatabaseEngine::Mysql),
+            postgresql: database(DatabaseEngine::Postgresql),
+            // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
+            remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
+                e.tunnel
+                    .as_ref()
+                    .is_none_or(|(server, _, _)| connect_ids.contains(&server.as_str()))
+            }),
+            aws_ssm: active.iter().any(|s| s.cloud.is_some()),
+        }
+    }
 }
 
 /// Install command of the AWS CLI v2 and the Session Manager plugin (AWS's own packages – the distributions' `awscli`
@@ -231,167 +272,161 @@ fn aws_install(mac: bool, distro: Distro) -> String {
     format!("{cli} && {plugin}")
 }
 
-/// All requirements for this OS.
+/// The requirements of what is in use on this OS. A tool no active module needs is not listed at all (it used to be
+/// listed grey as "optional", which read like something to install for a broad audience – user, 2026-12-01).
 pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
+    needed(Usage::of(catalog, settings), settings, ctx)
+}
+
+fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
     let mac = cfg!(target_os = "macos");
     let distro = Distro::detect();
-    let security_key = uses_security_key(catalog, settings);
-    let has_sftp = catalog.selectable().any(|s| s.sftp.is_some());
-    let has_engine = |e: DatabaseEngine| {
-        catalog
-            .selectable()
-            .any(|s| s.forwards.iter().any(|f| f.engine() == Some(e)))
-    };
-    let sshfs = Tools::sshfs(&settings.sshfs_path).is_some();
-    let fuse = fuse_installed();
-    let mysql = molecp_data::db::client_path(DatabaseEngine::Mysql, &settings.mysql_path).is_some();
-    let psql = molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some();
-    let claude = claude_installed();
     let tools = Tools::detect();
 
     let mut list = Vec::new();
     if mac {
-        let brew = any_exists(&["/opt/homebrew/bin/brew".into(), "/usr/local/bin/brew".into()]);
-        list.push(Requirement::new(
-            "brew",
-            "Homebrew",
-            "installs everything below",
-            brew,
-            false,
-            Some(MAC_BREW_INSTALL.into()),
-        ));
-        list.push(Requirement::new(
-            "openssh",
-            "OpenSSH (Homebrew)",
-            "tunnels, terminal and mounts with a security key",
-            tools.ssh_supports_security_keys(),
-            !security_key,
-            Some(MAC_OPENSSH.into()),
-        ));
-    } else {
-        let mut openssh = Requirement::new(
-            "openssh",
-            "OpenSSH client",
-            "tunnels, terminal, mounts and the file browser",
-            tools.ssh.exists(),
-            false,
-            Some(distro.install("openssh-client", "openssh-clients", "openssh")),
-        );
-        if let Some(version) = openssh_version(&tools.ssh)
-            && version < molecp_ssh::askpass::MIN_OPENSSH
-        {
-            // ADR 0046: without the "(user@host)" mark a server could imitate ssh's own passphrase/password prompt
-            openssh.installed = false;
-            openssh.detail = Some(format!(
-                "OpenSSH {}.{} is older than {}.{} – a server could imitate its passphrase and password prompts;                  update the system",
-                version.0,
-                version.1,
-                molecp_ssh::askpass::MIN_OPENSSH.0,
-                molecp_ssh::askpass::MIN_OPENSSH.1
+        // Apple's ssh does everything but security keys (it silently ignores `*_sk` keys)
+        if usage.security_key {
+            list.push(Requirement::new(
+                "openssh",
+                "OpenSSH (Homebrew)",
+                "logins with a security key",
+                tools.ssh_supports_security_keys(),
+                Some(MAC_OPENSSH.into()),
             ));
         }
-        list.push(openssh);
-        let mut udev = Requirement::new(
-            "fido",
-            "Security key access (libfido2)",
-            "logins with a security key and the PIN retry check",
-            fido_udev_rules() && super::pin_retries::tool().is_some(),
-            !security_key,
-            Some(distro.install("libfido2-1 fido2-tools", "libfido2 fido2-tools", "libfido2")),
-        );
-        if fido_udev_rules() && super::pin_retries::tool().is_none() {
-            udev.detail = Some("device access works, fido2-token (PIN retries) is missing".into());
+    } else {
+        if usage.ssh {
+            let mut openssh = Requirement::new(
+                "openssh",
+                "OpenSSH client",
+                "tunnels, terminal, mounts and the file browser",
+                tools.ssh.exists(),
+                Some(distro.install("openssh-client", "openssh-clients", "openssh")),
+            );
+            if let Some(version) = openssh_version(&tools.ssh)
+                && version < molecp_ssh::askpass::MIN_OPENSSH
+            {
+                // ADR 0046: without the "(user@host)" mark a server could imitate ssh's own passphrase/password prompt
+                openssh.installed = false;
+                openssh.detail = Some(format!(
+                    "OpenSSH {}.{} is older than {}.{} – a server could imitate its passphrase and password prompts; \
+                     update the system",
+                    version.0,
+                    version.1,
+                    molecp_ssh::askpass::MIN_OPENSSH.0,
+                    molecp_ssh::askpass::MIN_OPENSSH.1
+                ));
+            }
+            list.push(openssh);
         }
-        list.push(udev);
+        if usage.security_key {
+            let mut udev = Requirement::new(
+                "fido",
+                "Security key access (libfido2)",
+                "logins with a security key and the PIN retry check",
+                fido_udev_rules() && super::pin_retries::tool().is_some(),
+                Some(distro.install("libfido2-1 fido2-tools", "libfido2 fido2-tools", "libfido2")),
+            );
+            if fido_udev_rules() && super::pin_retries::tool().is_none() {
+                udev.detail = Some("device access works, fido2-token (PIN retries) is missing".into());
+            }
+            list.push(udev);
+        }
     }
-    let mut sshfs_item = Requirement::new(
-        "sshfs",
-        if mac { "sshfs + FUSE-T" } else { "sshfs + FUSE 3" },
-        if mac {
-            "SFTP mounts in Finder (the file browser works without)"
-        } else {
-            "SFTP mounts (the file browser works without)"
-        },
-        sshfs && fuse,
-        !has_sftp,
-        Some(sshfs_install()),
-    );
-    if sshfs && !fuse {
-        sshfs_item.detail = Some(
+    if usage.mount {
+        let sshfs = Tools::sshfs(&settings.sshfs_path).is_some();
+        let fuse = fuse_installed();
+        let mut sshfs_item = Requirement::new(
+            "sshfs",
+            if mac { "sshfs + FUSE-T" } else { "sshfs + FUSE 3" },
             if mac {
-                "sshfs found, but neither FUSE-T nor macFUSE"
+                "SFTP mounts in Finder (the file browser works without)"
             } else {
-                "sshfs found, but no fusermount"
-            }
-            .into(),
+                "SFTP mounts (the file browser works without)"
+            },
+            sshfs && fuse,
+            Some(sshfs_install()),
         );
+        if sshfs && !fuse {
+            sshfs_item.detail = Some(
+                if mac {
+                    "sshfs found, but neither FUSE-T nor macFUSE"
+                } else {
+                    "sshfs found, but no fusermount"
+                }
+                .into(),
+            );
+        }
+        list.push(sshfs_item);
     }
-    list.push(sshfs_item);
-    list.push(Requirement::new(
-        "mysql",
-        "MySQL client",
-        "Data tab and MCP: MySQL queries",
-        mysql,
-        !has_engine(DatabaseEngine::Mysql),
-        Some(client_install(DatabaseEngine::Mysql)),
-    ));
-    list.push(Requirement::new(
-        "psql",
-        "PostgreSQL client",
-        "Data tab and MCP: PostgreSQL queries",
-        psql,
-        !has_engine(DatabaseEngine::Postgresql),
-        Some(client_install(DatabaseEngine::Postgresql)),
-    ));
+    if usage.mysql {
+        list.push(Requirement::new(
+            "mysql",
+            "MySQL client",
+            "Data tab and MCP: MySQL queries",
+            molecp_data::db::client_path(DatabaseEngine::Mysql, &settings.mysql_path).is_some(),
+            Some(client_install(DatabaseEngine::Mysql)),
+        ));
+    }
+    if usage.postgresql {
+        list.push(Requirement::new(
+            "psql",
+            "PostgreSQL client",
+            "Data tab and MCP: PostgreSQL queries",
+            molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some(),
+            Some(client_install(DatabaseEngine::Postgresql)),
+        ));
+    }
     // remote MCP servers (ADR 0034): curl is the HTTP transport – macOS ships it, Linux has it in most installs
-    let has_remote_mcp = !molecp_data::remote::endpoints(catalog).is_empty();
-    list.push(Requirement::new(
-        "curl",
-        "curl",
-        "remote MCP servers (gateway for AI assistants)",
-        Tools::curl().is_some(),
-        !has_remote_mcp,
-        Some(if mac {
-            "brew install curl".to_owned()
-        } else {
-            distro.install("curl", "curl", "curl")
-        }),
-    ));
-    // `cloud: aws-ssm` connections (ADR 0047): the AWS CLI starts the session, it needs the Session Manager plugin
-    let has_aws_ssm = catalog.selectable().any(|s| s.cloud.is_some());
-    let aws = molecp_engine::config::aws_cli().is_some();
-    let ssm_plugin = molecp_engine::config::ssm_plugin().is_some();
-    let mut aws_item = Requirement::new(
-        "aws-ssm",
-        "AWS CLI + Session Manager plugin",
-        "connections through AWS Session Manager (cloud: aws-ssm)",
-        aws && ssm_plugin,
-        !has_aws_ssm,
-        Some(aws_install(mac, distro)),
-    );
-    if aws != ssm_plugin {
-        aws_item.detail = Some(
-            if aws {
-                "AWS CLI found, but not the Session Manager plugin"
+    if usage.remote_mcp {
+        list.push(Requirement::new(
+            "curl",
+            "curl",
+            "remote MCP servers (gateway for AI assistants)",
+            Tools::curl().is_some(),
+            Some(if mac {
+                "brew install curl".to_owned()
             } else {
-                "Session Manager plugin found, but not the AWS CLI"
-            }
-            .to_owned(),
-        );
+                distro.install("curl", "curl", "curl")
+            }),
+        ));
     }
-    aws_item.note = Some("Log in once in a terminal (aws sso login / aws configure) – MoleCP uses that login.".into());
-    list.push(aws_item);
+    // `cloud: aws-ssm` connections (ADR 0047): the AWS CLI starts the session, it needs the Session Manager plugin
+    if usage.aws_ssm {
+        let aws = molecp_engine::config::aws_cli().is_some();
+        let ssm_plugin = molecp_engine::config::ssm_plugin().is_some();
+        let mut aws_item = Requirement::new(
+            "aws-ssm",
+            "AWS CLI + Session Manager plugin",
+            "connections through AWS Session Manager (cloud: aws-ssm)",
+            aws && ssm_plugin,
+            Some(aws_install(mac, distro)),
+        );
+        if aws != ssm_plugin {
+            aws_item.detail = Some(
+                if aws {
+                    "AWS CLI found, but not the Session Manager plugin"
+                } else {
+                    "Session Manager plugin found, but not the AWS CLI"
+                }
+                .to_owned(),
+            );
+        }
+        aws_item.note =
+            Some("Log in once in a terminal (aws sso login / aws configure) – MoleCP uses that login.".into());
+        list.push(aws_item);
+    }
     if !mac {
         let desktop = std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
             .to_ascii_uppercase();
-        if desktop.contains("GNOME") {
+        if desktop.contains("GNOME") && settings.menu_bar_enabled {
             let mut tray = Requirement::new(
                 "appindicator",
                 "GNOME AppIndicator extension",
                 "the tray icon (the main window works without)",
                 gnome_appindicator(),
-                !settings.menu_bar_enabled,
                 Some(distro.install(
                     "gnome-shell-extension-appindicator",
                     "gnome-shell-extension-appindicator",
@@ -401,38 +436,62 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             tray.note = Some("Enable it in the Extensions app afterwards and log in again.".into());
             list.push(tray);
         }
-        let mut store = Requirement::new(
-            "secretService",
-            "Secret Service (GNOME Keyring / KWallet)",
-            "saving passphrases, PIN and passwords (without it they are kept only until the app quits)",
-            ctx.secret_store,
-            false,
-            Some(distro.install("gnome-keyring", "gnome-keyring", "gnome-keyring")),
-        );
-        store.detail =
-            (!ctx.secret_store).then(|| "no Secret Service running – KDE: enable KWallet's Secret Service".into());
-        list.push(store);
+        // passwords, PINs, database logins and OAuth tokens of remote MCP servers live in it
+        if usage.ssh || usage.remote_mcp {
+            let mut store = Requirement::new(
+                "secretService",
+                "Secret Service (GNOME Keyring / KWallet)",
+                "saving passphrases, PIN and passwords (without it they are kept only until the app quits)",
+                ctx.secret_store,
+                Some(distro.install("gnome-keyring", "gnome-keyring", "gnome-keyring")),
+            );
+            store.detail =
+                (!ctx.secret_store).then(|| "no Secret Service running – KDE: enable KWallet's Secret Service".into());
+            list.push(store);
+        }
     }
-    list.push(Requirement::new(
-        "claude",
-        "Claude Code",
-        "MCP: setting up Claude Code",
-        claude,
-        !settings.mcp_enabled,
-        Some(if mac { MAC_CLAUDE } else { LINUX_CLAUDE }.into()),
-    ));
-    let code_entries = registration::Entries::read(&registration::claude_code_config());
-    let code = code_entries.status(&ctx.mcp_binary);
-    let mut mcp = Requirement::new(
-        "mcp",
-        "MCP in Claude Code",
-        "Claude Code: access to this app",
-        code == Status::Registered,
-        !settings.mcp_enabled || !claude,
-        Some(registration::command(&ctx.mcp_binary, &code_entries)),
-    );
-    mcp.detail = status_text(code);
-    list.push(mcp);
+    list.extend(mcp_clients(settings, ctx));
+    // Homebrew only when something above is installed with it and still missing
+    if mac
+        && list
+            .iter()
+            .any(|r| !r.installed && r.command.as_deref().is_some_and(|c| c.starts_with("brew ")))
+    {
+        let brew = any_exists(&["/opt/homebrew/bin/brew".into(), "/usr/local/bin/brew".into()]);
+        list.insert(
+            0,
+            Requirement::new(
+                "brew",
+                "Homebrew",
+                "installs the tools below",
+                brew,
+                Some(MAC_BREW_INSTALL.into()),
+            ),
+        );
+    }
+    list
+}
+
+/// MCP registrations: only while MCP is on, and only for assistants installed on this computer – other assistants
+/// get the entry to add by hand in Settings → MCP.
+fn mcp_clients(settings: &Settings, ctx: &Context) -> Vec<Requirement> {
+    let mut list = Vec::new();
+    if !settings.mcp_enabled {
+        return list;
+    }
+    if registration::claude_code_installed() {
+        let code_entries = registration::Entries::read(&registration::claude_code_config());
+        let code = code_entries.status(&ctx.mcp_binary);
+        let mut mcp = Requirement::new(
+            "mcp",
+            "MCP in Claude Code",
+            "Claude Code: access to this app",
+            code == Status::Registered,
+            Some(registration::command(&ctx.mcp_binary, &code_entries)),
+        );
+        mcp.detail = status_text(code);
+        list.push(mcp);
+    }
     if registration::claude_desktop_installed() {
         let status = registration::status_in(&registration::claude_desktop_config(), &ctx.mcp_binary);
         let mut item = Requirement::new(
@@ -440,7 +499,6 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             "MCP in Claude Desktop",
             "Claude chat app: access to this app",
             status == Status::Registered,
-            !settings.mcp_enabled,
             None,
         );
         item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
@@ -452,14 +510,13 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
         let status = registration::status_in(&registration::cursor_config(), &ctx.mcp_binary);
         let mut item = Requirement::new(
             "cursor",
-            "MCP in Cursor",
-            "Cursor: access to this app",
+            "MCP in Grok Build (Cursor)",
+            "Grok Build (Cursor): access to this app",
             status == Status::Registered,
-            !settings.mcp_enabled,
             None,
         );
         item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
-        item.action_title = Some("Add to Cursor".into());
+        item.action_title = Some("Add to Grok Build".into());
         list.push(item);
     }
     if registration::opencode_installed() {
@@ -469,7 +526,6 @@ pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Require
             "MCP in OpenCode",
             "OpenCode: access to this app",
             status == Status::Registered,
-            !settings.mcp_enabled,
             None,
         );
         item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
@@ -504,6 +560,43 @@ mod tests {
         );
     }
 
+    const YAML: &str = "- name: jump\n  group: g\n  host: jump.example.com\n  jump-host: yes\n  modules:\n    - type: terminal\n\
+                        - name: db1\n  group: g\n  host: db1.example.com\n  via: jump\n  modules:\n\
+                        \x20   - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33201\n\
+                        \x20     target: 127.0.0.1:3306\n\
+                        \x20   - type: mount\n      path: /srv\n      mount: srv\n\
+                        - name: pg1\n  group: g\n  host: pg1.example.com\n  modules:\n\
+                        \x20   - type: database\n      name: pg\n      engine: postgresql\n      local-port: 33202\n\
+                        \x20     target: 127.0.0.1:5432\n";
+
+    fn fixture() -> (Catalog, Settings) {
+        let catalog = Catalog {
+            servers: molecp_core::connections::servers_of(YAML).unwrap(),
+            ..Catalog::default()
+        };
+        (catalog, Settings::with_default_login("me", ""))
+    }
+
+    #[test]
+    fn nothing_is_needed_without_an_active_connection() {
+        let (catalog, settings) = fixture();
+        assert_eq!(Usage::of(&catalog, &settings), Usage::default());
+    }
+
+    #[test]
+    fn active_modules_and_their_jump_host_count() {
+        let (catalog, mut settings) = fixture();
+        settings.connect_servers.insert("db1".into());
+        let usage = Usage::of(&catalog, &settings);
+        assert!(usage.ssh && usage.mount && usage.mysql, "{usage:?}");
+        assert!(!usage.postgresql && !usage.security_key && !usage.aws_ssm && !usage.remote_mcp);
+        // a database forward switched off on this computer needs no client
+        settings.port_overrides.insert("db1".into(), 0);
+        assert!(!Usage::of(&catalog, &settings).mysql);
+        settings.connect_servers.insert("pg1".into());
+        assert!(Usage::of(&catalog, &settings).postgresql);
+    }
+
     #[test]
     fn every_item_has_a_way_to_install() {
         let ctx = Context {
@@ -512,7 +605,16 @@ mod tests {
             claude_desktop_message: None,
             opencode_message: None,
         };
-        for item in all(&Catalog::default(), &Settings::default(), &ctx) {
+        let everything = Usage {
+            ssh: true,
+            security_key: true,
+            mount: true,
+            mysql: true,
+            postgresql: true,
+            remote_mcp: true,
+            aws_ssm: true,
+        };
+        for item in needed(everything, &Settings::default(), &ctx) {
             assert!(item.command.is_some() || item.action_title.is_some(), "{}", item.id);
         }
     }

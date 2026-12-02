@@ -8,7 +8,7 @@
 own SSH logins.**
 
 MoleCP is a desktop app for macOS and Linux. It is an MCP server for any AI assistant that speaks MCP – Claude,
-Cursor, GitHub Copilot, Codex, LM Studio with local models and more. It finds the right table, asks you before it
+Grok Build (formerly Cursor), GitHub Copilot, Codex, LM Studio with local models and more. It finds the right table, asks you before it
 opens a tunnel and runs read-only queries – and it is also the place where you manage the SSH side of your daily work:
 port forwards, SFTP mounts, a file browser, terminals and a read-only SQL browser. Built with Rust and Tauri 2. OpenSSH does the logins (security keys such as YubiKey included).
 
@@ -115,7 +115,7 @@ server, plus a **Tools** pane that calls any tool with a form built from its inp
 ### Set up in one minute
 
 Settings → **MCP** registers MoleCP with your assistant: *Copy Command* for Claude Code, *Add to Claude Desktop*,
-*Add to Cursor* and *Add to OpenCode* (shown when they are installed). For Claude Code the command looks like this:
+*Add to Grok Build* (formerly Cursor) and *Add to OpenCode* (shown when they are installed). For Claude Code the command looks like this:
 
 ```bash
 claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp

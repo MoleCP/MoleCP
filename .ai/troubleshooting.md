@@ -363,7 +363,7 @@ setup, states and recent logs without secrets.
 
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app Settings → MCP shows
-  "Outdated – app location or name changed" – register again there (Claude Code, Claude Desktop, Cursor).
+  "Outdated – app location or name changed" – register again there (Claude Code, Claude Desktop, Grok Build (Cursor)).
 - Linux AppImage, builds before 2026-11-29: the registration pointed into the AppImage's mount
   (`/tmp/.mount_…/usr/bin/molecp-cli`), which is gone after every app restart. Newer builds register the AppImage
   itself (`<path>.AppImage --mcp`) – register once more in Settings → MCP (Claude Desktop must not run while its file
@@ -372,8 +372,11 @@ setup, states and recent logs without secrets.
 ### MoleCP is listed twice in the assistant (`molecp` and `MoleCP`), every tool exists twice
 - Builds before 2026-11-27 registered the server as `molecp`, newer ones as `MoleCP`; the clients keep both
   entries. Settings → MCP shows "Outdated": the copied Claude Code command removes the former entry
-  (`claude mcp remove --scope user molecp`), "Add to Claude Desktop" replaces it. Cursor writes its config itself –
-  remove the `molecp` entry in Cursor's MCP settings (or from `~/.cursor/mcp.json`).
+  (`claude mcp remove --scope user molecp`), "Add to Claude Desktop" replaces it. Grok Build (formerly Cursor) writes its config itself –
+  remove the `molecp` entry in its MCP settings (or from `~/.cursor/mcp.json`).
+- Cursor was renamed **Grok Build** on 2026-11-30. MoleCP shows it as "Grok Build (Cursor)" and finds it under either
+  bundle name; the install link (`cursor://…`) and `~/.cursor/mcp.json` stayed. Should a later Grok Build release move
+  them, "Add to Grok Build" does nothing / the status stays "not added" – check `registration::cursor_*` then.
 - Claude Code permission rules name the server: `mcp__molecp__…` rules no longer match, the tools are
   `mcp__MoleCP__…` now.
 
@@ -449,7 +452,7 @@ setup, states and recent logs without secrets.
 
 ## Remote MCP servers (ADR 0034)
 
-### Remote tools don't show up in Claude / Cursor
+### Remote tools don't show up in Claude / Grok Build (Cursor)
 - Only **reviewed** tools are offered: MCP tab → Remote Servers → *Fetch tools* → choose Read/Write/Blocked →
   *Confirm*. A tool the server changed since (description or schema) is "changed – blocked" until confirmed again.
 - Write tools need "Allow writing tools on this Mac"; every call asks in a dialog.

@@ -59,7 +59,7 @@
 
 <h2>1. What MoleCP does</h2>
 <p>MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file
-browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Cursor, GitHub Copilot, Codex, LM Studio, …). It uses
+browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Grok Build (formerly Cursor), GitHub Copilot, Codex, LM Studio, …). It uses
 the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own
 dialogs and can keep them in the Keychain.</p>
 <p>Everything is organized as <b>connections</b>: a connection says <i>how</i> you reach something (a host, maybe
@@ -85,13 +85,18 @@ as <code>~/Applications/MoleCP.AppImage</code> (made executable with <code>chmod
 AI assistants’ setup store its path, so replace the file under the same name when you update. GNOME needs the
 AppIndicator extension for the tray icon; without a tray everything works from the main window.</p>
 <h3>Requirements</h3>
-<p><b>Settings → Requirements</b> shows what is missing and copies the install command:</p>
+<p><b>Settings → Requirements</b> lists only what the connections you use need – a connection ticked for Connect, with
+the module switched on – and copies the install command. With no such connection the list is empty; MoleCP then
+needs nothing else (e.g. when it only serves remote MCP servers or local folders).</p>
 <table>
   <tr><th>Tool</th><th>Needed for</th></tr>
-  <tr><td>OpenSSH from Homebrew (macOS)</td><td>logins with a security key – Apple's ssh can't use them</td></tr>
-  <tr><td>sshfs + macFUSE or FUSE-T</td><td>mounting SFTP folders in the Finder</td></tr>
-  <tr><td><code>mysql</code> / <code>psql</code> client</td><td>Data tab and AI assistants on MySQL / PostgreSQL</td></tr>
+  <tr><td>OpenSSH client (Linux) / OpenSSH from Homebrew (macOS)</td><td>any SSH connection / logins with a security key – Apple's ssh can't use them</td></tr>
+  <tr><td>libfido2 (Linux)</td><td>logins with a security key</td></tr>
+  <tr><td>sshfs + macFUSE or FUSE-T (Linux: FUSE 3)</td><td>a mount module</td></tr>
+  <tr><td><code>mysql</code> / <code>psql</code> client</td><td>a MySQL / PostgreSQL database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
+  <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
+  <tr><td>MCP in Claude Code / Claude Desktop / Grok Build / OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
 </table>
 
 <h3>Reset and uninstall</h3>
@@ -100,7 +105,7 @@ AppIndicator extension for the tray icon; without a tray everything works from t
   <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
-    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Cursor and OpenCode. Every
+    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Grok Build (Cursor) and OpenCode. Every
     connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
@@ -277,7 +282,7 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Cursor or OpenCode (listed there as
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Grok Build (formerly Cursor) or OpenCode (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
@@ -315,7 +320,7 @@ that have a table are found in your data catalog, so a moved table needs no chan
 <h3>Other assistants</h3>
 <p>Any assistant that can start a local (“stdio”) MCP server works the same way: name the server <b>MoleCP</b> and
 let it start <code>molecp-cli</code> with the argument <code>--mcp</code> – no environment variables, no API key. The
-command is the part after <code>--</code> of <b>Copy Command</b>: on macOS
+command – or a ready <code>mcpServers</code> entry to paste – is copied by <b>Settings → MCP → Other assistants</b>: on macOS
 <code>/Applications/MoleCP.app/Contents/MacOS/molecp-cli</code>, with the Linux .deb <code>/usr/bin/molecp-cli</code>,
 with the AppImage the AppImage file itself.</p>
 <ul>

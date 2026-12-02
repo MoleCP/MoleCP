@@ -27,9 +27,9 @@ const regText = (r: McpRegistration | null, name: string) =>
     <SettingsRow label="Access">
       <label class="check">
         <input type="checkbox" :checked="s.mcpEnabled" @change="st.patch({ mcpEnabled: !s.mcpEnabled })" />
-        Allow AI assistants (Claude, Cursor, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
+        Allow AI assistants (Claude, Grok Build, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
       </label>
-      <span class="muted">Claude Code, Claude Desktop, Cursor or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
+      <span class="muted">Claude Code, Claude Desktop, Grok Build (Cursor) or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
     </SettingsRow>
     <SettingsRow label="Data catalog">
@@ -108,7 +108,7 @@ const regText = (r: McpRegistration | null, name: string) =>
         <button class="btn" :disabled="off" v-tip="'Opens the Data tab of the main window'" @click="api.openMainWindow('data', 'glossary')">Edit…</button>
       </div>
     </SettingsRow>
-    <SettingsRow label="Claude Code">
+    <SettingsRow v-if="status.mcp.claudeCodeInstalled" label="Claude Code">
       <div class="row" :class="{ dim: off }">
         <span :class="status.mcp.claudeCode === 'outdated' ? 'orange row' : 'muted'">
           <Icon v-if="status.mcp.claudeCode === 'outdated'" name="warning" />
@@ -131,11 +131,11 @@ const regText = (r: McpRegistration | null, name: string) =>
       </div>
       <span v-if="status.mcp.claudeDesktopMessage" class="muted">{{ status.mcp.claudeDesktopMessage }}</span>
     </SettingsRow>
-    <SettingsRow v-if="status.mcp.cursor" label="Cursor">
+    <SettingsRow v-if="status.mcp.cursor" label="Grok Build (Cursor)">
       <div class="row" :class="{ dim: off }">
         <span :class="status.mcp.cursor === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.cursor, status.mcp.name) }}</span>
-        <button v-if="status.mcp.cursor !== 'registered'" class="btn" :disabled="off" v-tip="'Opens Cursor, which asks you to confirm the MCP server'" @click="api.mcpSetup('cursor')">
-          Add to Cursor
+        <button v-if="status.mcp.cursor !== 'registered'" class="btn" :disabled="off" v-tip="'Opens Grok Build (formerly Cursor), which asks you to confirm the MCP server'" @click="api.mcpSetup('cursor')">
+          Add to Grok Build
         </button>
       </div>
     </SettingsRow>
@@ -153,6 +153,17 @@ const regText = (r: McpRegistration | null, name: string) =>
       <span v-if="status.mcp.opencodeMessage" class="muted">{{ status.mcp.opencodeMessage }}</span>
       <code v-if="status.mcp.opencodeMessage?.includes('by hand')" class="mono small selectable cmd">{{ status.mcp.opencodeEntry }}</code>
       <span v-if="status.mcp.opencode !== 'registered'" class="muted">{{ status.mcp.opencodeHint }}</span>
+    </SettingsRow>
+    <SettingsRow label="Other assistants">
+      <div class="row" :class="{ dim: off }">
+        <span class="muted">Any assistant that speaks MCP over stdio (GitHub Copilot, Codex, LM Studio, …): add this command with
+          the argument <code class="mono">--mcp</code>, or paste the entry into its MCP config.</span>
+      </div>
+      <code class="mono small selectable cmd">{{ status.mcp.binary }} --mcp</code>
+      <div class="row" :class="{ dim: off }">
+        <CopyCommandButton :command="status.mcp.binary" title="Copy Path" />
+        <CopyCommandButton :command="status.mcp.manualEntry" title="Copy Config Entry" />
+      </div>
     </SettingsRow>
   </template>
 </template>

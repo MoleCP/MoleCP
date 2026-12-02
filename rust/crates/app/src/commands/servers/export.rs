@@ -183,7 +183,7 @@ fn state(core: &AppCore, filter: &str) -> ExportState {
         summary: Summary {
             user,
             identity_file: view.identity_file().unwrap_or_else(|| "none".to_owned()),
-            add_keys_to_agent: settings.add_keys_to_agent,
+            add_keys_to_agent: settings.default_identity().is_some_and(|i| i.adds_to_agent()),
         },
         load_error: catalog.load_error.clone(),
     }

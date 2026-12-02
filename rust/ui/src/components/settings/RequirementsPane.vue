@@ -21,9 +21,9 @@ onMounted(load);
     <div class="row">
       <span v-if="r.installed" class="green row"><Icon name="checkCircle" />installed</span>
       <template v-else>
-        <span class="row" :class="r.optional ? 'muted' : 'orange'">
-          <Icon :name="r.optional ? 'xCircle' : 'warning'" />
-          {{ r.optional ? "not installed (feature not in use)" : r.detail ? "outdated" : "missing" }}
+        <span class="row orange">
+          <Icon name="warning" />
+          {{ r.detail ? "outdated" : "missing" }}
         </span>
         <CopyCommandButton v-if="r.command" :command="r.command" />
         <button v-if="r.actionTitle" class="btn" @click="api.requirementAction(r.id).then(load)">{{ r.actionTitle }}</button>
@@ -32,6 +32,10 @@ onMounted(load);
     <span class="muted">{{ r.detail ?? `for ${r.feature}` }}</span>
     <span v-if="r.note">{{ r.note }}</span>
     <code v-if="!r.installed && r.command" class="mono small muted selectable cmd">{{ r.command }}</code>
+  </SettingsRow>
+  <SettingsRow v-if="!list.length" label="">
+    <span class="muted">Nothing needed right now. Tools show up here as soon as a connection you use in Connect needs them –
+      e.g. sshfs for a mount module, a database client for a database module.</span>
   </SettingsRow>
   <SettingsRow label="">
     <div class="row">
