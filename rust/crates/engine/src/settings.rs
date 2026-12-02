@@ -233,6 +233,11 @@ pub struct Settings {
     /// Servers in the Connect tab and the menu bar.
     #[serde(default)]
     pub connect_servers: BTreeSet<String>,
+    /// Modules switched off on this device while their connection is in Connect, key `<server id>/<module key>`
+    /// (`ModuleKind::device_key`). Only kept for ticked connections: unticking a connection, ticking it again or
+    /// switching off its last module clears its entries (`set_connect`, `set_module`).
+    #[serde(default)]
+    pub disabled_modules: BTreeSet<String>,
     /// Local port per forward key (`<id>` / `<id>#<n>`); 0 = forward explicitly disabled by the user.
     #[serde(default)]
     pub port_overrides: BTreeMap<String, i64>,
@@ -350,6 +355,7 @@ fn unreachable_defaults() -> Settings {
         identity_assignments: BTreeMap::new(),
         selected_servers: BTreeSet::new(),
         connect_servers: BTreeSet::new(),
+        disabled_modules: BTreeSet::new(),
         port_overrides: BTreeMap::new(),
         mount_overrides: BTreeMap::new(),
         mcp_remote: BTreeMap::new(),
@@ -562,6 +568,52 @@ impl Settings {
     }
 
     /// Local port of a forward key: override (0 = off) or the yaml default.
+    /// A module the user switched off on this device (its connection may still be in Connect).
+    pub fn module_off(&self, server_id: &str, module_key: &str) -> bool {
+        self.disabled_modules.contains(&format!("{server_id}/{module_key}"))
+    }
+
+    /// Connect selection of one connection (ADR 0053): on = in Connect with every module, off = not in Connect.
+    pub fn set_connect(&mut self, server_id: &str, on: bool) {
+        if on {
+            self.connect_servers.insert(server_id.to_owned());
+        } else {
+            self.connect_servers.remove(server_id);
+        }
+        self.clear_disabled_modules(server_id);
+    }
+
+    /// Switches one module of a connection (ADR 0053); `all` = the device keys of every module of it. A module of an
+    /// unticked connection ticks the connection with only this module on; the last module off unticks it.
+    pub fn set_module(&mut self, server_id: &str, module_key: &str, on: bool, all: &[String]) {
+        let entry = format!("{server_id}/{module_key}");
+        if !self.connect_servers.contains(server_id) {
+            if !on {
+                return;
+            }
+            self.connect_servers.insert(server_id.to_owned());
+            self.clear_disabled_modules(server_id);
+            for key in all.iter().filter(|k| *k != module_key) {
+                self.disabled_modules.insert(format!("{server_id}/{key}"));
+            }
+            return;
+        }
+        if on {
+            self.disabled_modules.remove(&entry);
+        } else {
+            self.disabled_modules.insert(entry);
+        }
+        if all.iter().all(|k| self.module_off(server_id, k)) {
+            self.connect_servers.remove(server_id);
+            self.clear_disabled_modules(server_id);
+        }
+    }
+
+    fn clear_disabled_modules(&mut self, server_id: &str) {
+        let prefix = format!("{server_id}/");
+        self.disabled_modules.retain(|k| !k.starts_with(&prefix));
+    }
+
     pub fn forward_port(&self, key: &str, default: Option<i64>) -> Option<i64> {
         match self.port_overrides.get(key) {
             Some(0) => None,
@@ -575,6 +627,38 @@ impl Settings {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR 0053: the connection checkbox sets every module; a single module ticks / unticks the connection.
+    #[test]
+    fn module_switches_follow_the_connection() {
+        let all: Vec<String> = [":terminal", "mysql", ":files"].map(str::to_owned).to_vec();
+        let mut s = Settings::default();
+        s.set_connect("a", true);
+        assert!(s.connect_servers.contains("a") && s.disabled_modules.is_empty());
+        s.set_module("a", "mysql", false, &all);
+        assert!(s.module_off("a", "mysql") && !s.module_off("a", ":terminal"));
+        // ticking the connection again switches every module on
+        s.set_connect("a", true);
+        assert!(!s.module_off("a", "mysql"));
+        // the last module off unticks the connection and leaves no entries behind
+        for key in &all {
+            s.set_module("a", key, false, &all);
+        }
+        assert!(!s.connect_servers.contains("a") && s.disabled_modules.is_empty());
+        // a module of an unticked connection ticks it with only this module on
+        s.set_module("a", ":files", true, &all);
+        assert!(s.connect_servers.contains("a"));
+        assert!(s.module_off("a", ":terminal") && s.module_off("a", "mysql") && !s.module_off("a", ":files"));
+        // switching off a module of an unticked connection changes nothing
+        s.set_connect("a", false);
+        s.set_module("a", "mysql", false, &all);
+        assert!(!s.connect_servers.contains("a") && s.disabled_modules.is_empty());
+        // keys of another connection with the same prefix stay
+        s.set_connect("ab", true);
+        s.set_module("ab", ":terminal", false, &all);
+        s.set_connect("a", false);
+        assert!(s.module_off("ab", ":terminal"));
+    }
 
     /// Builds before 2026-11-29 stored `launchAtLogin` without ever writing the login item: still pending once. A
     /// user who switched it off is never touched.

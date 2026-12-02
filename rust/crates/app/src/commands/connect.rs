@@ -75,6 +75,7 @@ pub const COMMANDS: &[&str] = &[
     "set_mount_text",
     "reset_sftp",
     "set_connect",
+    "set_module",
     "log_read",
     "lock_now",
     "known_hosts_remove",
@@ -146,6 +147,7 @@ pub fn handler() -> Handler {
         set_mount_text,
         reset_sftp,
         set_connect,
+        set_module,
         log_read,
         lock_now,
         known_hosts_remove,
@@ -965,13 +967,35 @@ async fn set_connect(app: AppHandle, servers: Vec<String>, on: bool) -> CmdResul
         self::servers(core, &servers)?;
         core.update_settings(|s| {
             for id in &servers {
-                if on {
-                    s.connect_servers.insert(id.clone());
-                } else {
-                    s.connect_servers.remove(id);
-                }
+                s.set_connect(id, on);
             }
         });
+        Ok(())
+    })
+    .await
+}
+
+/// Switches one module of a connection on this device (ADR 0053) – `module` is its device key
+/// (`ModuleKind::device_key`).
+#[tauri::command]
+async fn set_module(app: AppHandle, server: String, module: String, on: bool) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let entry = server_by_name(core, &server)?;
+        let all: Vec<String> = core
+            .catalog()
+            .file
+            .connections
+            .iter()
+            .find(|c| c.name() == entry.id)
+            .map(|c| c.modules.iter().map(|m| m.kind.device_key()).collect())
+            .unwrap_or_default();
+        if !all.contains(&module) {
+            return Err(format!(
+                "Unknown module “{}” – reload the connections",
+                module.escape_debug()
+            ));
+        }
+        core.update_settings(|s| s.set_module(&entry.id, &module, on, &all));
         Ok(())
     })
     .await
@@ -1441,6 +1465,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 65);
+        assert_eq!(COMMANDS.len(), 66);
     }
 }

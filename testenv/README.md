@@ -18,6 +18,7 @@ your security key).
   │ scp-only         :42126 no SFTP     │        │ ssh-multidb ── tcp ──▶ db-mysql, db-postgres;                    │
   │ ssh-noforward    :42127 no forwards │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
   │ ssh-otp          :42128 key + code  │        │ ssh-noforward ── (every forward refused) ✕ web-internal         │
+  │ ssh-nologin      :42129 nologin     │        │ ssh-nologin ── tcp ──▶ web-internal                             │
   │ mcp-oauth-public :42180 MCP (OAuth) │        └───────────────────────────────────────────────────────────────┘
   │ mcp-open-public  :42181 MCP, no auth│
   └─────────────────────────────────────┘
@@ -81,6 +82,7 @@ the next `up`); keys and `.env` stay.
 | `dev-mcp-open-direct` (dev-mcp) | none | MCP server **without login** (`auth: none`, `mcp-open-public`, port 42181): Connect works without a browser page |
 | `dev-web-forward` (dev-forward) | test key | **forward module** with `open:` – connection without terminal; Connect, then "Open" shows the `web-internal` page on `http://127.0.0.1:48310/` |
 | `dev-web-noforward` (dev-forward) | test key | **login without port forwarding** (`ssh-noforward`, `AllowTcpForwarding no`): the tunnel logs in and listens; "Open" (or any connection to `127.0.0.1:48311`) is refused by the server (`open failed: administratively prohibited`) → the app ends the tunnel with "Port forwarding not allowed for this login". The terminal works |
+| `dev-web-nologin` (dev-forward) | test key | **login shell `/sbin/nologin`** (`ssh-nologin`): tunnel ("Open" on `127.0.0.1:48312`), file browser and Test Login work; the terminal is checked over the master before a window opens → no window, the row shows "The server allows no shell for this login" with the server's message, Test Login adds the same note. Variant: `SFTP_SUBSYSTEM=external` on the container (sftp-server binary started through the login shell) – then SFTP fails too |
 | `dev-otp-code` (dev-otp) | test key **and** a one-time code | **one-time code** (`ssh-otp`, PAM with `pam_google_authenticator`, TOTP): after the key the server asks "Verification code" → askpass kind `code` (ADR 0024): the dialog has no "Remember", the code is never saved or sent automatically – every login asks again. Current code: `testenv/setup.sh --otp-code` (or the secret `DEV_OTP_SECRET` from `.env` in an authenticator app) |
 | `dev-wrong-hostkey` (dev-hostkey) | test key | pinned host key mismatch → critical alert with only "Reject" |
 

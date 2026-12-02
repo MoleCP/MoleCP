@@ -127,6 +127,10 @@ you chose elsewhere and exported files. If the app does not start any more: <cod
 addresses that are opened), and a connection that only carries personal modules – skip it or take it over as your own
 copy. The document icon opens a connection as YAML to adjust it before importing.</figcaption></figure>
 <p>Then tick <b>Connect</b> next to the connections you use – they appear in the Connect tab and in the menu bar.
+Each module tile of a connection has a checkbox of its own: untick a module you don't use (another team's database, a
+mount you don't need) and it disappears from Connect and the menu bar, opens no tunnel and is not offered to AI
+assistants – only for you on this computer. A connection with some modules off shows a minus; a click on it switches
+all its modules on again, and unticking every module unticks the connection.
 Your SSH user and key are set once in <b>Settings → SSH</b> (identities). Light or dark windows:
 <b>Settings → General → Appearance</b> (System follows your Mac or desktop).</p>
 
@@ -466,6 +470,12 @@ Support → Copy Diagnostics</b> collects versions, setup and recent logs withou
     (<i>open failed: administratively prohibited</i>) and the app ended the tunnel: the login may not forward ports – a
     server setting (<code>restrict</code> / <code>no-port-forwarding</code> / <code>AllowTcpForwarding no</code>). Ask the
     server's admin; a jump host needs forwarding as well.</td></tr>
+  <tr><td>Terminal: The server allows no shell for this login</td><td>the login works for tunnels and files, but its
+    shell is <code>nologin</code> / <code>false</code> or the server forces SFTP (<code>ForceCommand internal-sftp</code>) –
+    MoleCP checks this before it opens the terminal window. Remove the terminal module of the connection, or ask the
+    server's admin for a shell.</td></tr>
+  <tr><td>Terminal window: Session ended with exit status …</td><td>the ssh session ended with an error; the window
+    stays open so you can read the message above the line. Press Return to close it.</td></tr>
   <tr><td>Terminal: PTY allocation request failed</td><td>the login allows no terminal (sftp-only, <code>no-pty</code>);
     use files and mount instead.</td></tr>
   <tr><td>Remote MCP: not logged in</td><td>click <b>Log in…</b> next to the message in the Data tab, in Settings →

@@ -52,7 +52,7 @@ credentials() {
 Test logins (values from testenv/.env – test values only)
   1. Connections tab → Import… → testenv/dev-connections.yaml → "My file – import".
   2. SSH – what the dialogs ask for:
-    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward, dev-web-noforward
+    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward, dev-web-noforward, dev-web-nologin
                           nothing (key testenv/keys/id_ed25519_dev is set in dev-connections.yaml)
     dev-otp-code          one-time code ("Verification code"): testenv/setup.sh --otp-code prints the current one;
                           or add the TOTP secret  $(v DEV_OTP_SECRET)  to an authenticator app
@@ -124,7 +124,7 @@ check_all() {
     addr=$(env_value BIND)
     case "$addr" in ""|0.0.0.0) addr=127.0.0.1 ;; esac
     tmp=$(mktemp -d)
-    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126 ssh-noforward:42127 ssh-otp:42128; do
+    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126 ssh-noforward:42127 ssh-otp:42128 ssh-nologin:42129; do
         printf '[%s]:%s %s\n' "$addr" "${host#*:}" "$(cut -d' ' -f1,2 "keys/hostkeys/${host%%:*}/ssh_host_ed25519_key.pub")"
     done > "$tmp/known_hosts"
     for host in ssh-mysql ssh-postgres; do
@@ -178,6 +178,14 @@ check_all() {
         && { ssh -o LogLevel=INFO "${base[@]}" "${devkey[@]}" -p 42127 -W web-internal.molecp.test:8080 "dev@$addr" \
             </dev/null 2>&1 || true; } | grep -q 'open failed: administratively prohibited'
     result $? "dev-web-noforward: key login works, every forward is refused (administratively prohibited)"
+    # the tunnel and SFTP work, a command ends with nologin's exit status 1 (not ssh's 255)
+    ssh "${base[@]}" "${devkey[@]}" -p 42129 "dev@$addr" true </dev/null >/dev/null 2>&1
+    local nologin_code=$?
+    [ "$nologin_code" -eq 1 ] \
+        && ssh "${base[@]}" "${devkey[@]}" -p 42129 -W web-internal.molecp.test:8080 "dev@$addr" \
+            < <(printf 'GET / HTTP/1.0\r\n\r\n') 2>/dev/null | grep -q 'Internal dashboard' \
+        && echo "ls files/docs" | sftp "${sftp_base[@]}" -P 42129 -b - "dev@$addr" 2>/dev/null | grep -q plans.md
+    result $? "dev-web-nologin: shell /sbin/nologin – command refused (exit $nologin_code), forward and SFTP work"
     # wrong code refused, the current one (computed in the container) accepted; the code goes through SSH_ASKPASS
     local code
     code=$(otp_code 2>/dev/null)
@@ -262,7 +270,7 @@ chmod 700 keys
 [ -f keys/id_ed25519_dev ] || ssh-keygen -q -t ed25519 -N "" -C "molecp-dev" -f keys/id_ed25519_dev
 [ -f keys/id_ed25519_dev_pass ] || ssh-keygen -q -t ed25519 -N "$passphrase" -C "molecp-dev-passphrase" \
     -f keys/id_ed25519_dev_pass
-for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only ssh-noforward ssh-otp; do
+for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only ssh-noforward ssh-otp ssh-nologin; do
     mkdir -p "keys/hostkeys/$host"
     [ -f "keys/hostkeys/$host/ssh_host_ed25519_key" ] || \
         ssh-keygen -q -t ed25519 -N "" -C "$host.molecp.test" -f "keys/hostkeys/$host/ssh_host_ed25519_key"
@@ -322,6 +330,7 @@ FP_SFTP=$(fp keys/hostkeys/sftp-only/ssh_host_ed25519_key.pub)
 FP_SCP=$(fp keys/hostkeys/scp-only/ssh_host_ed25519_key.pub)
 FP_NOFORWARD=$(fp keys/hostkeys/ssh-noforward/ssh_host_ed25519_key.pub)
 FP_OTP=$(fp keys/hostkeys/ssh-otp/ssh_host_ed25519_key.pub)
+FP_NOLOGIN=$(fp keys/hostkeys/ssh-nologin/ssh_host_ed25519_key.pub)
 FP_WRONG=$(fp keys/wrong-hostkey.pub)
 
 cat > dev-connections.yaml <<YAML
@@ -629,6 +638,27 @@ connections:
         local-port: 48311
         target: web-internal.molecp.test:8080
         open: http://127.0.0.1:48311/
+  # the same forward on a login whose shell is /sbin/nologin: tunnel and files work, the terminal is refused before a
+  # window opens ("The server allows no shell for this login")
+  - id: DEV-WEB-NOLOGIN
+    name: dev-web-nologin
+    group: dev-forward
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42129
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_NOLOGIN}
+    modules:
+      - type: terminal
+      - type: files
+        path: /home/dev/files
+      - type: forward
+        name: web
+        local-port: 48312
+        target: web-internal.molecp.test:8080
+        open: http://127.0.0.1:48312/
   # dev-otp: test key AND a one-time code (askpass kind code – never saved, never sent automatically, ADR 0024)
   - id: DEV-OTP-CODE
     name: dev-otp-code

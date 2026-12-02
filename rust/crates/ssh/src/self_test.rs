@@ -21,6 +21,7 @@ pub fn run(c: &mut Checks) {
     remote_commands(c);
     sealed_file(c);
     cloud_sessions(c);
+    shell_checks(c);
 }
 
 /// AWS Session Manager (ADR 0047): the CLI's own errors become a next step; a PIN error stays a PIN error.
@@ -47,6 +48,46 @@ fn cloud_sessions(c: &mut Checks) {
         ssh_output::cloud_session_problem("debug1: Token has expired").is_none()
             && ssh_output::cloud_session_problem("Permission denied (publickey).").is_none(),
         "cloud: debug lines and ssh errors are no cloud problem",
+    );
+}
+
+/// Shell check before a terminal opens: nologin / `ForceCommand` refuse, ssh errors stay unclear (the terminal opens
+/// and shows them), the server's message is one clean line.
+fn shell_checks(c: &mut Checks) {
+    use ssh_output::{SHELL_MESSAGE_MAX, ShellCheck, shell_check};
+    c.expect(
+        shell_check(Some(0), "") == ShellCheck::Available && shell_check(Some(0), "Welcome\n") == ShellCheck::Available,
+        "shell check: status 0 opens the terminal",
+    );
+    c.expect(
+        shell_check(Some(1), "This account is currently not available.\n")
+            == ShellCheck::Refused {
+                message: Some("This account is currently not available.".into()),
+            }
+            && shell_check(Some(1), "This service allows sftp connections only.\n")
+                == ShellCheck::Refused {
+                    message: Some("This service allows sftp connections only.".into()),
+                }
+            && shell_check(Some(1), "") == ShellCheck::Refused { message: None },
+        "shell check: nologin, false and ForceCommand internal-sftp are refused",
+    );
+    c.expect(
+        shell_check(Some(255), "Control socket connect: No such file or directory") == ShellCheck::Unclear
+            && shell_check(None, "") == ShellCheck::Unclear
+            && shell_check(Some(-1), "") == ShellCheck::Unclear,
+        "shell check: ssh errors and timeouts are unclear",
+    );
+    let long = "x".repeat(SHELL_MESSAGE_MAX + 50);
+    let refused = |output: &str| match shell_check(Some(1), output) {
+        ShellCheck::Refused { message } => message,
+        _ => None,
+    };
+    c.expect(
+        refused("debug1: noise\nAuthenticated to host\n\u{1b}[31mNo shell\u{7}\r\nsecond line").as_deref()
+            == Some("[31mNo shell")
+            && refused(&long).is_some_and(|m| m.chars().count() == SHELL_MESSAGE_MAX + 1 && m.ends_with('…'))
+            && refused("\u{202E}evil\n").as_deref() == Some("evil"),
+        "shell check: server message is one line without control characters, capped",
     );
 }
 

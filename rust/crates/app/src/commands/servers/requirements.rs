@@ -181,7 +181,8 @@ fn status_text(status: Status) -> Option<String> {
 
 /// What the **active** modules need (user, 2026-12-01, translated: "a module in the connections means: it is in there
 /// and active – a switched-off module needs nothing"). Active = a connection ticked for Connect (Settings →
-/// Connections) or one of its jump hosts; a forward the user switched off (port 0) does not count. Without an active
+/// Connections) or one of its jump hosts; a forward the user switched off (port 0) or a module switched off
+/// (ADR 0053) does not count. Without an active
 /// SSH connection MoleCP needs no ssh at all – it may only serve remote MCP servers or local folders.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // one flag per requirement
@@ -239,7 +240,9 @@ impl Usage {
                 view.uses_security_key(&s.id, &is_sk)
                     || (s.sftp.is_some() && view.uses_security_key(&s.sftp_alias(), &is_sk))
             }),
-            mount: active.iter().any(|s| s.sftp.is_some()),
+            mount: active
+                .iter()
+                .any(|s| s.sftp.is_some() && !view.module_off(s, molecp_core::models::MOUNT_MODULE_KEY)),
             mysql: database(DatabaseEngine::Mysql),
             mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
@@ -247,6 +250,7 @@ impl Usage {
             sqlite_local: active.iter().any(|s| {
                 s.database_sources().iter().any(|d| {
                     (d.data_tab || d.ai != AiAccess::Off)
+                        && !view.module_off(s, &d.label)
                         && d.sqlite
                             .as_ref()
                             .is_some_and(|(_, f)| f.process == molecp_core::models::SqliteProcess::Local)
@@ -254,9 +258,10 @@ impl Usage {
             }),
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
             remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
-                e.tunnel
-                    .as_ref()
-                    .is_none_or(|(server, _, _)| connect_ids.contains(&server.as_str()))
+                !settings.module_off(&e.connection, &e.module)
+                    && e.tunnel
+                        .as_ref()
+                        .is_none_or(|(server, _, _)| connect_ids.contains(&server.as_str()))
             }),
             aws_ssm: active.iter().any(|s| s.cloud.is_some()),
         }

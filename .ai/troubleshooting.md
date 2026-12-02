@@ -439,6 +439,21 @@ setup, states and recent logs without secrets.
 - **Fix:** none on the client side; use the file browser / mount. (Connections plan: such a connection simply gets
   no terminal module.)
 
+### Terminal: "The server allows no shell for this login" / window closes at once
+- **Cause:** the login's shell is `/sbin/nologin` / `/bin/false`, or sshd forces a command (`ForceCommand
+  internal-sftp` prints "This service allows sftp connections only."). Tunnels and the master need no shell
+  (`ssh -N`), so they work; any command ends with exit status 1 and one line from the server. Since 2026-12-02 the app
+  runs `ssh -T <alias> -- exit 0` over the master before the window opens (`ssh_output::shell_check`, log
+  `shell-check-<alias>.log`): status 1–254 → no window, this message, master ended when unused; 255 / timeout → the
+  window opens as before. Test Login adds "No terminal: …" for connections with a terminal module. Before, the row
+  showed the terminal as connected and the window closed (Linux terminals: before anything could be read) – the
+  terminal script now keeps the window open with "[MoleCP] Session ended with exit status N". Reproduce: testenv
+  `dev-web-nologin`.
+- **SFTP on such a login:** works only with `Subsystem sftp internal-sftp`. With the `sftp-server` binary (some
+  distributions' default) sshd starts it through the login shell → `sftp` says `Received message too long
+  1416128883` (the bytes of "This…" read as a length), the file browser and mounts fail. testenv: `SFTP_SUBSYSTEM=external`.
+- **Fix:** remove the terminal module of the connection (or ask for a shell); for SFTP ask for `internal-sftp`.
+
 ### "Port forwarding not allowed for this login" (`open failed: administratively prohibited`)
 - **Cause:** the login may not forward ports – `restrict` or `no-port-forwarding` in `authorized_keys`,
   `AllowTcpForwarding no` / `AllowStreamLocalForwarding no` (socket targets) / `PermitOpen` in sshd_config. ssh keeps

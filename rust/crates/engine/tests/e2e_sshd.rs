@@ -48,6 +48,11 @@ fn keygen(path: &Path) {
 }
 
 fn start_sshd(dir: &Path, port: u16) -> Sshd {
+    start_sshd_with(dir, port, "")
+}
+
+/// `extra`: further `sshd_config` lines (e.g. `ForceCommand`).
+fn start_sshd_with(dir: &Path, port: u16, extra: &str) -> Sshd {
     keygen(&dir.join("hostkey"));
     keygen(&dir.join("id"));
     std::fs::copy(dir.join("id.pub"), dir.join("authorized_keys")).unwrap();
@@ -64,7 +69,7 @@ fn start_sshd(dir: &Path, port: u16) -> Sshd {
         format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/hostkey\nAuthorizedKeysFile {d}/authorized_keys\n\
              UsePAM no\nStrictModes no\nPidFile none\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-             AllowTcpForwarding yes\nSubsystem sftp internal-sftp\nLogLevel ERROR\n"
+             AllowTcpForwarding yes\nSubsystem sftp internal-sftp\nLogLevel ERROR\n{extra}"
         ),
     )
     .unwrap();
@@ -369,6 +374,87 @@ fn file_sessions_sftp_and_scp() {
         e.files_close(key);
     }
     assert!(wait_for(T, || !dir.join("cm-f1").exists()), "master still running");
+    drop(e);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A login without a shell (here `ForceCommand internal-sftp`; nologin behaves the same – exit status 1 and one
+/// line): the terminal is refused before a window opens, the row says why, the master ends, Test Login notes it.
+#[test]
+fn terminal_refused_without_shell() {
+    use molecp_ssh::ssh_output::SHELL_REFUSED;
+    if !Path::new(SSHD).exists() || !Path::new(SSH).exists() {
+        return; // Homebrew OpenSSH missing
+    }
+    let dir = temp_dir("e2e-noshell");
+    let port = free_port();
+    let _sshd = start_sshd_with(&dir, port, "ForceCommand internal-sftp\n");
+    let d = dir.display();
+    let ssh = script(
+        &dir,
+        "ssh",
+        &format!(
+            "exec {SSH} -o UserKnownHostsFile={d}/known_hosts -o StrictHostKeyChecking=yes -o IdentityFile={d}/id \
+             -o IdentitiesOnly=yes \"$@\""
+        ),
+    );
+    let yaml =
+        format!("- name: t1\n  group: test\n  host: 127.0.0.1\n  port: {port}\n  modules:\n    - type: terminal\n");
+    let user = std::env::var("USER").unwrap();
+    let e = engine(
+        EngineConfig::for_tests(&dir, ssh),
+        settings(&user),
+        &yaml,
+        Arc::new(NoAuth::default()),
+    );
+
+    e.open_terminal("t1");
+    let refused = |e: &molecp_engine::Engine| {
+        let server = &e.snapshot().servers[0];
+        server.terminal_failed
+            && matches!(&server.terminal, SessionStatus::Failed { message, hint }
+                if message.starts_with(SHELL_REFUSED)
+                    && message.contains("This service allows sftp connections only.")
+                    && hint.is_some())
+    };
+    assert!(
+        wait_for(T, || refused(&e)),
+        "{:?}\n{}",
+        e.snapshot().servers[0].terminal,
+        e.log_text("t1", true)
+    );
+    assert!(wait_for(T, || !dir.join("cm-t1").exists()), "master still running");
+    assert!(refused(&e), "status kept after the master ended");
+    let scripts: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|f| f.file_name().to_str().map(str::to_owned))
+        .filter(|n| n.starts_with("ssh-t1."))
+        .collect();
+    assert!(scripts.is_empty(), "no terminal window: {scripts:?}");
+
+    let server = e.catalog().servers[0].clone();
+    let options = molecp_core::config::GlobalOptions {
+        user: user.clone(),
+        ..Default::default()
+    };
+    e.test_login("draft", server.clone(), vec![server], options);
+    assert!(wait_for(T, || e.login_test_result("draft").running.is_none()
+        && !e.login_test_result("draft").steps.is_empty()));
+    let steps = e.login_test_result("draft").steps;
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert!(steps[0].ok, "{steps:?}");
+    assert!(!steps[1].ok && steps[1].text.starts_with("No terminal: "), "{steps:?}");
+
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        if let Some(alias) = entry.file_name().to_str().and_then(|n| n.strip_prefix("cm-")) {
+            let _ = Command::new(dir.join("ssh"))
+                .args(["-F"])
+                .arg(dir.join("connections.conf"))
+                .args(["-O", "exit", alias])
+                .status();
+        }
+    }
     drop(e);
     std::fs::remove_dir_all(&dir).unwrap();
 }

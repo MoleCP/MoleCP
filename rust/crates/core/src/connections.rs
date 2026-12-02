@@ -309,6 +309,14 @@ impl ModuleKind {
         }
     }
 
+    /// Key of the module in this device's settings (`disabledModules`): the name of a named module, `:terminal`,
+    /// `:files` or `:mount` for the single ones – names cannot contain “:”, so the two never collide (a forward may be
+    /// called “terminal”).
+    pub fn device_key(&self) -> String {
+        self.name()
+            .map_or_else(|| format!(":{}", self.type_name()), str::to_owned)
+    }
+
     /// AI file access of a files / mount / folder module.
     pub fn file_ai(&self) -> Option<&FileAi> {
         match self {
@@ -1623,6 +1631,24 @@ pub fn servers_of(items: &str) -> Result<Vec<ServerEntry>, CatalogError> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR 0053: device keys never collide – a forward may be called “terminal”.
+    #[test]
+    fn device_keys() {
+        let file = parse(
+            "format: molecp-connections\nversion: 1\nconnections:\n  - name: s\n    host: h\n    modules:\n\
+             \x20     - type: terminal\n      - type: files\n      - type: files\n        name: logs\n\
+             \x20     - type: forward\n        name: terminal\n        local-port: 48001\n        target: 127.0.0.1:1\n\
+             \x20     - type: mount\n        path: /d\n        mount: d\n",
+        )
+        .unwrap();
+        let keys: Vec<String> = file.connections[0]
+            .modules
+            .iter()
+            .map(|m| m.kind.device_key())
+            .collect();
+        assert_eq!(keys, [":terminal", ":files", "logs", "terminal", ":mount"]);
+    }
 
     const FILE: &str = "format: molecp-connections\nversion: 1\nconnections:\n\
         - id: J1\n  name: jump jump2\n  group: Jump hosts\n  host: j.example\n  port: 2222\n  jump-host: yes\n\

@@ -251,6 +251,7 @@ impl DataContext {
             // a SQLite file on this computer (no host) is always there, like a local folder (ADR 0052)
             .filter(|(s, db)| {
                 db.data_tab
+                    && !settings.module_off(&s.id, &db.label)
                     && (s.host.is_empty() || settings.connect_servers.contains(&s.id) || self.app.is_active(&s.id))
             })
             .map(|(server, db)| Source { server, db })

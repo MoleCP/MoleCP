@@ -288,10 +288,12 @@ impl ControlHandler {
         let server = catalog
             .database_servers()
             .find(|s| s.names.iter().any(|n| n.to_lowercase() == alias))?;
+        // `ai: off` and databases switched off on this device (ADR 0053) are unknown to AI assistants
+        let settings = self.app.settings();
         let sources: Vec<DatabaseSource> = server
             .database_sources()
             .into_iter()
-            .filter(|s| s.ai != AiAccess::Off)
+            .filter(|s| s.ai != AiAccess::Off && !settings.module_off(&server.id, &s.label))
             .collect();
         let source = match forward {
             None => sources.into_iter().next(),
@@ -849,10 +851,11 @@ impl ControlHandler {
             }
             // one entry per database (ADR 0031): `<server>` for the first, `<server>/<forward>` for further ones
             // `ai: off` databases are not offered to AI assistants at all (ADR 0033)
+            // and neither are databases switched off on this device (ADR 0053)
             let sources: Vec<DatabaseSource> = server
                 .database_sources()
                 .into_iter()
-                .filter(|s| s.ai != AiAccess::Off)
+                .filter(|s| s.ai != AiAccess::Off && !settings.module_off(&server.id, &s.label))
                 .collect();
             let several = sources.len() > 1;
             for source in sources {

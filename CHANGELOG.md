@@ -5,6 +5,24 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-02 (not yet released)
+
+- **Terminal on a login without a shell**: when a server allows no shell for your login (`/sbin/nologin`, `/bin/false`
+  or `ForceCommand internal-sftp` – tunnels and files still work), MoleCP now checks this before it opens the terminal
+  window: no window opens, and the connection's row says "The server allows no shell for this login" with the
+  server's own message. Before, the row showed the terminal as connected while the window closed again at once.
+  **Test Login** notes it too when the connection has a terminal module.
+- **Switch single modules on or off**: in **Settings → Connections** every module tile has its own checkbox – only for
+  you on this computer, like the connection's Connect checkbox. A switched-off module disappears from the Connect tab
+  and the menu bar, opens no tunnel and is not offered to AI assistants or the Data tab. Ticking or unticking a
+  connection switches all its modules; a connection with some modules off shows a minus. Switching on one module of
+  an unticked connection ticks it with only that module; switching off its last module unticks it.
+- **SQLite with sqlite3 3.50 or newer**: empty values (NULL) were shown as the text `^Z` with newer sqlite3 versions
+  (e.g. the one of macOS). They are NULL again.
+- **Terminal window stays open after an error**: when the ssh session in the terminal window ends with an error, the
+  window now shows the exit status and waits for Return – most Linux terminals closed it at once, so the error was
+  never seen.
+
 ### Build 2026-12-01 (not yet released)
 
 - **Several file modules per connection**: a connection can now have more than one **files** module – give each

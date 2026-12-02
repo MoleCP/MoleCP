@@ -38,6 +38,14 @@ export function fileAiText(m: ModuleDraft): string {
   return parts.join(" · ");
 }
 
+/** Key of a module in this device's switches (ADR 0053, Rust `ModuleKind::device_key`): the name of a named module,
+ *  ":terminal", ":files" or ":mount" for the single ones. */
+export function deviceKey(m: ModuleDraft): string {
+  const name = m.name.trim();
+  if (name && m.type !== "terminal" && m.type !== "mount") return name;
+  return `:${m.type}`;
+}
+
 /** Short description lines of a module (list tooltip, overview tiles). */
 export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   const lines: string[] = [];

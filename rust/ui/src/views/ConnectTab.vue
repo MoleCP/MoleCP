@@ -28,7 +28,7 @@ const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tun
 const serverGroups = computed(() => {
   const d = o.data;
   if (!d) return [];
-  const list = d.servers.filter((s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value));
+  const list = o.servers.filter((s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value));
   return groupServers(d.groups, list);
 });
 const groups = computed(() => {

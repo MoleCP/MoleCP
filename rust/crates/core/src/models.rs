@@ -451,6 +451,11 @@ impl Files {
     }
 }
 
+/// Device keys of the single modules (`ModuleKind::device_key`) – the projection's terminal, unnamed files and mount.
+pub const TERMINAL_MODULE_KEY: &str = ":terminal";
+pub const FILES_MODULE_KEY: &str = ":files";
+pub const MOUNT_MODULE_KEY: &str = ":mount";
+
 /// One `files` module of a connection (ADR 0048): several per connection, each but one named.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FileModuleEntry {
@@ -474,6 +479,11 @@ impl FileModuleEntry {
     /// Name shown in menus and titles.
     pub fn label(&self) -> &str {
         self.key()
+    }
+
+    /// Key in this device's module switches (`ModuleKind::device_key`).
+    pub fn device_key(&self) -> String {
+        self.name.clone().unwrap_or_else(|| FILES_MODULE_KEY.to_owned())
     }
 }
 

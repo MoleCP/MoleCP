@@ -201,14 +201,21 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// The script text (pure): macOS `#!/bin/zsh`, Linux `#!/bin/sh`; `clear`, then the command.
+/// The script text (pure): macOS `#!/bin/zsh`, Linux `#!/bin/sh`; `clear`, then the command. When the command fails
+/// the window stays open with its exit status until Return: most Linux terminals close the window when the script
+/// ends, so a server's "This account is currently not available" (nologin) or ssh's own error was gone before anyone
+/// could read it (2026-12-02). `code`, not `status` – that is read-only in zsh.
 pub fn script_body(command: &str) -> String {
     let shell = if cfg!(target_os = "macos") {
         "/bin/zsh"
     } else {
         "/bin/sh"
     };
-    format!("#!{shell}\nclear\n{command}\n")
+    format!(
+        "#!{shell}\nclear\n{command}\ncode=$?\nif [ \"$code\" -ne 0 ]; then\n    \
+         printf '\\n[MoleCP] Session ended with exit status %s - press Return to close.\\n' \"$code\"\n    \
+         read -r _\nfi\n"
+    )
 }
 
 /// Writes `<dir>/<name>.command` (macOS) / `<name>.sh` (Linux) atomically with mode 0700.
@@ -300,7 +307,9 @@ mod tests {
 
     #[test]
     fn script_body_and_file() {
-        assert!(script_body("exec ssh x").ends_with("\nclear\nexec ssh x\n"));
+        let body = script_body("ssh x");
+        assert!(body.contains("\nclear\nssh x\ncode=$?\n"));
+        assert!(body.ends_with("read -r _\nfi\n"));
         let dir = std::env::temp_dir().join(format!("molecp-term-test-{}", std::process::id()));
         let path = write_script(&dir, "ssh-test", "exec true").unwrap();
         #[cfg(unix)]

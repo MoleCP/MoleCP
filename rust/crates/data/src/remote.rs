@@ -364,7 +364,11 @@ impl Remote {
     /// The tools AI assistants may use: reviewed, unchanged, read – or write while write access is on.
     pub fn offered(&self, catalog: &Catalog, settings: &Settings) -> Vec<Offered> {
         let mut list = Vec::new();
-        for ep in endpoints(catalog) {
+        // a module switched off on this device offers no tools (ADR 0053)
+        for ep in endpoints(catalog)
+            .into_iter()
+            .filter(|e| !settings.module_off(&e.connection, &e.module))
+        {
             let device = settings.mcp_remote.get(&ep.key);
             for tool in self.cached_tools(&ep).tools {
                 let state = ToolState::of(&tool, review_of(device, &tool.name).as_ref());
