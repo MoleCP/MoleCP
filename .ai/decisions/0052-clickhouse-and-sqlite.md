@@ -27,4 +27,13 @@ the transport exists; dialect, structure and catalog queries are in place and te
 - Read-only: the file opened read-only (`-readonly`), `-safe` (no `.shell` / `.output` / `ATTACH` …), and the check:
   no `PRAGMA`, no line starting with `.`, no `[…]` identifiers (scanner/server mismatch), single statement.
 - A "Test" button: sqlite3 present (version), file readable, tables found – each failure names the next step.
-- Open: caching a downloaded copy (off / hours) and its encryption at rest – see the plan.
+- Cache of a copy processed on this computer (user, 2026-12-01, translated): hours as an integer field, default 24.
+  Encrypted at rest (XChaCha20-Poly1305, `molecp_data::sqlite::SqliteCache`, key in the secret store account
+  "sqlite cache key"); invalid when the remote file's size / modification time changed or the hours passed.
+- Reading a copy: decrypted into `molecp_platform::memfile::MemFile` and handed to sqlite3 as stdin with
+  `-deserialize` – Linux: a memfd, never on a disk (a `/proc/<pid>/fd` path cannot be opened by sqlite3, it resolves
+  the link to `/memfd:… (deleted)`; stdin avoids inheriting a descriptor into other children). macOS has no memfd:
+  a 0600 file in the private temp folder for the query – the module editor says so when the copy is processed locally
+  on macOS (user accepted that with a visible hint). Writes into the deserialized copy only change sqlite3's memory.
+- Local files: changes are detected automatically (modification time / size before a query and by a file watch for
+  the catalog) – user's wish.
