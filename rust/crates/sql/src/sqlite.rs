@@ -25,9 +25,13 @@ pub fn script(statement: &str, max_rows: i64) -> String {
 }
 
 /// The output format as dot commands (also passed one by one with `-cmd` when stdin carries the database copy).
+/// `ascii`, not `list`: since sqlite3 3.50 the list mode escapes control characters by default (`--escape symbol`) –
+/// the NULL marker came back as the two characters `^Z` and a NULL became that text (seen 2026-12-02 with macOS'
+/// `/usr/bin/sqlite3` 3.51; `.mode list --escape off` is refused by older versions). `ascii` prints values raw in
+/// every version and uses the same separators.
 pub const OUTPUT_COMMANDS: &[&str] = &[
     ".headers on",
-    ".mode list",
+    ".mode ascii",
     ".separator \"\\037\" \"\\036\"",
     ".nullvalue \"\\032\"",
 ];
