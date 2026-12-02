@@ -262,6 +262,10 @@ impl<'a> View<'a> {
     /// Local port of forward `index` (`None` = off).
     pub fn forward_port(&self, server: &ServerEntry, index: usize) -> Option<i64> {
         let forward = server.forwards.get(index)?;
+        // a SQLite module is a file – never a tunnel, whatever a port override says (ADR 0052)
+        if forward.sqlite.is_some() {
+            return None;
+        }
         self.settings
             .forward_port(&server.forward_key(index), forward.port)
             .filter(|p| (1..=65_535).contains(p))

@@ -110,6 +110,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                         data_tab: false,
                         ai: AiAccess::Off,
                         tunnel: String::new(),
+                        sqlite: None,
                         tls: molecp_core::models::DatabaseTls::Prefer,
                         tls_name: String::new(),
                     });

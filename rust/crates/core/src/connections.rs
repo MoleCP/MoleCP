@@ -14,10 +14,15 @@ use std::fmt::Write as _;
 
 use crate::models::{
     AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files, ForwardEntry, ForwardKind,
-    LoginAuth, ServerEntry, SftpEntry, is_host_name, is_valid_alias, target_host,
+    LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, is_host_name, is_valid_alias, target_host,
 };
 use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
 use crate::yaml::{self, Value, quote};
+
+/// Hours a fetched `SQLite` copy is cached when the module sets none (user, 2026-12-01: 24 h, ADR 0052).
+pub const DEFAULT_CACHE_HOURS: u32 = 24;
+/// Upper bound of `cache-hours` (30 days).
+pub const MAX_CACHE_HOURS: u32 = 720;
 
 /// First key of every connections file – recognizes the file by content, never by its name ("… (1).yaml").
 pub const FORMAT: &str = "molecp-connections";
@@ -256,6 +261,8 @@ pub struct DatabaseModule {
     pub ai: AiAccess,
     /// `tls:` – encryption of the client connection through the tunnel (ADR 0047).
     pub tls: DatabaseTls,
+    /// `engine: sqlite` (ADR 0052): `process: server | local`, `cache-hours` – the file is `target`.
+    pub sqlite: Option<SqliteFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -535,6 +542,27 @@ impl Connection {
                 ModuleKind::Database(d) if d.target.is_empty() => {
                     return Some(format!("{label}: database “{}” needs a target", d.name));
                 }
+                // ADR 0052: a file, no tunnel – the path reaches the server's shell only quoted (`remote_cmd::quote`)
+                ModuleKind::Database(d) if d.engine == DatabaseEngine::Sqlite => {
+                    if d.local_port.is_some() || d.tls != DatabaseTls::Prefer {
+                        return Some(format!(
+                            "{label}: SQLite database “{}” is a file – no local-port or tls",
+                            d.name
+                        ));
+                    }
+                    if !(d.target.starts_with('/') || d.target.starts_with("~/")) {
+                        return Some(format!(
+                            "{label}: SQLite database “{}” needs the file's path as target (/… or ~/…)",
+                            d.name
+                        ));
+                    }
+                    if d.sqlite.is_some_and(|s| s.cache_hours > MAX_CACHE_HOURS) {
+                        return Some(format!(
+                            "{label}: SQLite database “{}”: cache-hours at most {MAX_CACHE_HOURS}",
+                            d.name
+                        ));
+                    }
+                }
                 ModuleKind::Database(d) if d.tls == DatabaseTls::Verify => {
                     if d.engine != DatabaseEngine::Postgresql {
                         return Some(format!(
@@ -668,6 +696,7 @@ impl Connection {
                     data_tab: d.data_tab,
                     ai: d.ai,
                     tls: d.tls,
+                    sqlite: d.sqlite,
                 }),
                 ModuleKind::Forward(f) => forwards.push(ForwardEntry {
                     name: Some(f.name.clone()),
@@ -678,6 +707,7 @@ impl Connection {
                     data_tab: false,
                     ai: AiAccess::Off,
                     tls: DatabaseTls::Prefer,
+                    sqlite: None,
                 }),
                 ModuleKind::Folder(_) => {}
                 ModuleKind::Mcp(m) => {
@@ -691,6 +721,7 @@ impl Connection {
                             data_tab: false,
                             ai: AiAccess::Off,
                             tls: DatabaseTls::Prefer,
+                            sqlite: None,
                         });
                     }
                 }
@@ -1179,9 +1210,11 @@ fn module(item: &Value) -> Result<Module, String> {
             }
         }
         "database" => {
-            let engine = str_of(item, "engine").ok_or("a database module needs an “engine” (mysql, postgresql)")?;
-            let engine = DatabaseEngine::from_raw(&lower(&engine))
-                .ok_or_else(|| format!("unknown database engine “{engine}” (mysql, postgresql)"))?;
+            let engine = str_of(item, "engine")
+                .ok_or("a database module needs an “engine” (mysql, mariadb, postgresql, clickhouse, sqlite)")?;
+            let engine = DatabaseEngine::from_raw(&lower(&engine)).ok_or_else(|| {
+                format!("unknown database engine “{engine}” (mysql, mariadb, postgresql, clickhouse, sqlite)")
+            })?;
             ModuleKind::Database(DatabaseModule {
                 name: name().unwrap_or_else(|| engine.as_str().to_owned()),
                 engine,
@@ -1198,6 +1231,21 @@ fn module(item: &Value) -> Result<Module, String> {
                     None => DatabaseTls::Prefer,
                     Some(t) => DatabaseTls::parse(&t)
                         .ok_or_else(|| format!("unknown database tls “{t}” (prefer, require, verify)"))?,
+                },
+                sqlite: if engine == DatabaseEngine::Sqlite {
+                    Some(SqliteFile {
+                        process: match str_of(item, "process") {
+                            None => SqliteProcess::Server,
+                            Some(p) => SqliteProcess::parse(&lower(&p))
+                                .ok_or_else(|| format!("unknown SQLite process “{p}” (server, local)"))?,
+                        },
+                        cache_hours: match port_of(item, "cache-hours")? {
+                            None => DEFAULT_CACHE_HOURS,
+                            Some(h) => u32::try_from(h).map_err(|_| "“cache-hours” must be 0 or more".to_owned())?,
+                        },
+                    })
+                } else {
+                    None
                 },
             })
         }
@@ -1397,6 +1445,14 @@ fn render_connection(out: &mut String, c: &Connection) {
                 }
                 if d.tls != DatabaseTls::Prefer {
                     let _ = writeln!(out, "        tls: {}", d.tls.as_str());
+                }
+                if let Some(s) = d.sqlite {
+                    if s.process != SqliteProcess::Server {
+                        let _ = writeln!(out, "        process: {}", s.process.as_str());
+                    }
+                    if s.cache_hours != DEFAULT_CACHE_HOURS {
+                        let _ = writeln!(out, "        cache-hours: {}", s.cache_hours);
+                    }
                 }
             }
             ModuleKind::Forward(f) => {
