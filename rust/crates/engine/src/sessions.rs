@@ -742,6 +742,34 @@ impl Engine {
         });
     }
 
+    /// An empty terminal window with the user's login shell – Settings → Requirements "Open Terminal": the user pastes
+    /// the install command there. The app never runs an install command itself (Requirements, user 2026-12-02: a
+    /// "play" button was considered and dropped – it would start package managers with `sudo`). Fixed script text,
+    /// no ssh config needed.
+    pub fn open_shell_terminal(&self) {
+        let terminal = self.lock().settings.terminal_app.clone();
+        let app =
+            molecp_platform::terminal::terminal_by_id(&terminal).or_else(molecp_platform::terminal::default_terminal);
+        let Some(app) = app else {
+            self.alert("No terminal app found", "Choose a terminal app in Settings → General.");
+            return;
+        };
+        let script = match molecp_platform::terminal::write_script(
+            &self.cfg.paths.dir,
+            "shell",
+            r#"exec "${SHELL:-/bin/sh}" -l"#,
+        ) {
+            Ok(s) => s,
+            Err(e) => return self.alert(&format!("Could not open {}", app.name), &e.to_string()),
+        };
+        let Some(me) = self.arc() else { return };
+        spawn_thread("molecp-terminal", move || {
+            if let Err(e) = molecp_platform::terminal::open_script(&app, &script) {
+                me.alert(&format!("Could not open {}", app.name), &e.to_string());
+            }
+        });
+    }
+
     /// Terminal connection open to the server or its SFTP endpoint.
     pub fn terminal_active(&self, server: &ServerEntry) -> bool {
         let st = self.lock();

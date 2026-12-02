@@ -1161,6 +1161,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   mcp_setup: () => undefined,
   requirements: () => requirements(),
   requirement_action: () => undefined,
+  requirement_terminal: () => undefined,
   pin_retries: () => ({ checking: false, devices: [{ name: "YubiKey 5C NFC", retries: 8 }], max: 8, error: null, blocker: null }),
   pin_retries_check: () => ({ checking: false, devices: [{ name: "YubiKey 5C NFC", retries: 8 }], max: 8, error: null, blocker: null }),
 

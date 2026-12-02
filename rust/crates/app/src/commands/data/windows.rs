@@ -47,6 +47,7 @@ pub async fn data_open_window(
         table,
         pane: pane.unwrap_or_default(),
         query: None,
+        open_table: None,
     };
     check_state(&data.0, &initial)?;
     let window_id = open_window(&data.0, initial)?;
@@ -118,6 +119,7 @@ pub fn data_window_state(data: State<'_, Data>, window_id: String) -> CmdResult<
             table: None,
             pane: Pane::Data,
             query: None,
+            open_table: None,
         });
     }
     Ok(locked(&data.0.windows).get(&window_id).cloned().unwrap_or_default())
@@ -166,6 +168,7 @@ mod tests {
             table: None,
             pane: Pane::Data,
             query: None,
+            open_table: None,
         };
         assert_eq!(window_title(&state), "Data – srv-x");
         state.table = Some("shop.orders".into());

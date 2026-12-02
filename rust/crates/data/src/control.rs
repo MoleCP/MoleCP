@@ -687,6 +687,7 @@ impl ControlHandler {
         let database = request.get("database").and_then(Value::as_str);
         self.log_update(request, |e| {
             e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
             if let Some(database) = database.or(connection.database.as_deref()).filter(|d| !d.is_empty()) {
                 e.detail("database", database);
             }
@@ -765,6 +766,7 @@ impl ControlHandler {
         let database = query.table.connection_database().to_owned();
         self.log_update(request, |e| {
             e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
             e.detail("database", &database);
             e.detail("user", &connection.user);
         });
@@ -815,9 +817,17 @@ impl ControlHandler {
             Ok(c) => c,
             Err(e) => return error(e.message),
         };
+        // Redis: the request is the key browser's `SCAN … MATCH` (many rounds) – table and pattern let the activity
+        // open the key group in the Data tab ("Open in Data", ADR 0054 addendum 2026-12-02); Redis has no Query pane
         self.log_update(request, |e| {
             e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
             e.detail("database", schema);
+            if !mongo {
+                e.detail("table", name);
+                let pattern = if filter.trim().is_empty() { table } else { filter.trim() };
+                e.detail("pattern", pattern);
+            }
             e.detail("user", &connection.user);
         });
         let output = if mongo {

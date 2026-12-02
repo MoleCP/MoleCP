@@ -540,3 +540,14 @@ setup, states and recent logs without secrets.
   `missing: delete_item`, a method that only existed on another worktree's branch. Fix: rebuild the workspace crates,
   e.g. `rust/docker/linux.sh cargo clean -p molecp-platform -p molecp-auth -p molecp-engine -p molecp-data
   -p molecp-app -p molecp-cli -p molecp-askpass` (dependencies stay cached), then run the check again.
+
+## `ERR invalid cursor` (Redis, Data tab Query pane)
+- Cause: MCP activity → "Open in Query" on a Redis `browse_table` copied the log's display text `SCAN … MATCH <pattern>`
+  (the key browser's many SCAN rounds, the cursor shown as "…") into a query tab; Redis read "…" as the cursor.
+- Fix (2026-12-02, ADR 0054 addendum): Redis has no Query pane; the activity offers "Open in Data" for its key browser
+  calls. A log display text is never a command.
+
+## Requirements: a database client is "missing" although it was installed
+- ClickHouse's `curl https://clickhouse.com/ | sh` only downloads `./clickhouse` into the current folder. MoleCP looks
+  in the usual system folders and (since 2026-12-02) `~/.local/bin`; anything else needs its path in Settings →
+  Databases. Same for MongoDB's mongosh archive.

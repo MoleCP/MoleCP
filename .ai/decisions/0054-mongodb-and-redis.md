@@ -68,3 +68,17 @@ module's tunnel is connected (no idle timeout – the user ties it to Connect): 
 when the tunnel is down or the saved passwords are locked (a request needs the unlocked password anyway); a changed
 password, a login error, a timeout, too much output or a dead shell end it as well; Reset and quit end all. Requests to
 one shell run one after another. The CLI keeps the one-shell-per-request mode.
+
+**Addendum 2026-12-02 – no Query pane for Redis; "Open in Data" from the activity** (user, translated: "does Redis
+in the Query tab make sense at all? … the Data Browser itself should be enough"):
+- The Data tab offers no Query pane for Redis sources (`hasQueryPane` in the browser store; `data_query_open` refuses a
+  Redis source). MCP `query` keeps single read commands for AI assistants – same allowlist.
+- The activity log of a Redis `browse_table` carries details `engine`, `table` and `pattern` (every database call now
+  logs `engine`). Its row offers **Open in Data** (`data_table_open`, event `data-open-table`, or `openTable` in an
+  extra window's start state): the key group with the pattern in the filter field, read right away – a key browser
+  page is the same read as a click on the group (user 2026-12-03, translated: "can be loaded directly"). Before, "Open in Query" copied the logged `SCAN … MATCH` line – a display text, not a command –
+  and Redis answered "invalid cursor".
+- "Open in Query" (SQL, MongoDB) puts the caret into the editor and never runs the statement (user 2026-12-02,
+  translated: "definitely do not run it directly").
+- Install commands: `mongosh` from MongoDB's packages / the AUR (`mongosh-bin`) instead of npm; `clickhouse` and
+  `mongosh` are also found in `~/.local/bin` (single-binary downloads); remarks are shown next to a command, never in it.

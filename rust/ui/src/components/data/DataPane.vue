@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Data pane: toolbar (Sorting, Columns, limit, paging, reload, reset, Open in Query), WHERE filter (history, SQL
 // field with completion, Apply), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
 import { keys, shiftClick } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
@@ -46,6 +46,16 @@ const sqlComplete = browser.completer(
   () => browser.tableDatabase,
   () => browser.tableId,
 );
+const filterEditor = ref<InstanceType<typeof SqlEditor> | null>(null);
+// opened from the MCP activity with a pattern in the filter field: caret there to refine it (also on mount – the pane
+// appears together with the request)
+function focusRequested() {
+  if (!browser.focusFilter || !filterEditor.value) return;
+  browser.focusFilter = false;
+  requestAnimationFrame(() => filterEditor.value?.focus());
+}
+watch(() => browser.focusFilter, focusRequested, { flush: "post" });
+onMounted(focusRequested);
 const firstRow = computed(() => browser.offset + (browser.result?.rows.length ? 1 : 0));
 
 function historyMenu(event: MouseEvent) {
@@ -129,6 +139,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         <span class="d-mono" style="font-size: 11px">{{ filterLabel }}</span><DIcon name="history" :size="11" />
       </button>
       <SqlEditor
+        ref="filterEditor"
         v-dtip="filterTip"
         class="d-grow"
         :model-value="browser.filter"

@@ -845,6 +845,16 @@ pub async fn requirement_action(app: AppHandle, id: String) -> CmdResult<()> {
     .await
 }
 
+/// Settings → Requirements "Open Terminal": an empty terminal window to paste the copied command into – nothing runs.
+#[tauri::command]
+pub async fn requirement_terminal(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core, _state| {
+        core.engine.open_shell_terminal();
+        Ok(())
+    })
+    .await
+}
+
 // MARK: PIN retries
 
 #[tauri::command]

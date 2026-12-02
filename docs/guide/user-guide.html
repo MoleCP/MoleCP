@@ -86,7 +86,8 @@ AI assistants’ setup store its path, so replace the file under the same name w
 AppIndicator extension for the tray icon; without a tray everything works from the main window.</p>
 <h3>Requirements</h3>
 <p><b>Settings → Requirements</b> lists only what the connections you use need – a connection ticked for Connect, with
-the module switched on – and copies the install command. With no such connection the list is empty; MoleCP then
+the module switched on. A missing tool shows its install command like in a terminal: copy it, click <b>Open
+Terminal</b> and paste it there (MoleCP never runs it itself). With no such connection the list is empty; MoleCP then
 needs nothing else (e.g. when it only serves remote MCP servers or local folders).</p>
 <table>
   <tr><th>Tool</th><th>Needed for</th></tr>
@@ -280,8 +281,8 @@ MongoDB's authentication database (empty = <code>admin</code>) or the Redis data
   <li><b>Redis</b>: keys are grouped by the part before the first colon (<code>user:*</code>) per database
     (<code>db0</code>). The key browser shows type, time to live, size, memory and a preview of the value (a string's
     first 4 KB, the first 50 elements of a hash, list, set, sorted set or stream). The filter is a key pattern like
-    <code>user:1*</code>. A query tab runs one read command per line, e.g. <code>HGETALL user:1</code> or
-    <code>ZRANGE leaderboard 0 9 WITHSCORES</code>.</li>
+    <code>user:1*</code>. Redis has no Query pane – the key browser covers it; AI assistants can still send single
+    read commands.</li>
 </ul>
 <h3>MCP servers in the Data tab</h3>
 <figure><img src="img/data-mcp-tools.png" alt="Tools pane of an MCP server">
@@ -446,8 +447,10 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li><b>Open in Query</b> (the arrow button in a database call's row, or in the opened row) copies the SQL the
     assistant sent into a temporary query tab of that database in the Data tab – to run, change or keep it yourself.
     When the main window shows another database, the tab opens in an extra Data window, so your work there stays
-    as it is.
-    Very long statements the log kept only in part cannot be opened. The copy button next to it copies the request.</li>
+    as it is. The editor gets the caret right away; nothing runs until you run it.
+    Very long statements the log kept only in part cannot be opened. The copy button next to it copies the request.
+    A Redis key browser call offers <b>Open in Data</b> instead: the key group with the assistant's pattern in the
+    filter field, read right away.</li>
   <li>With <b>Write log files</b> on, the calls also go to your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and are kept for the
     days you choose in Settings → MCP (today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b>
     menu. The trash button deletes the files and the calls shown.</li>

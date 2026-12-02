@@ -122,6 +122,7 @@
 //   mcp_setup             { client: "claudeDesktop" | "cursor" | "opencode" } → void
 //   requirements                                     → Requirement[]
 //   requirement_action    { id }                     → void
+//   requirement_terminal  {}                         → void   (empty terminal window with the login shell)
 //   pin_retries                                      → PinRetries
 //   pin_retries_check                                → PinRetries  (fido2-token -I, only while no login runs)
 //
@@ -1090,6 +1091,7 @@ export const api = {
   mcpSetup: (client: "claudeDesktop" | "cursor" | "opencode") => call<void>("mcp_setup", { client }),
   requirements: () => call<Requirement[]>("requirements"),
   requirementAction: (id: string) => call<void>("requirement_action", { id }),
+  requirementTerminal: () => call<void>("requirement_terminal"),
   pinRetries: () => call<PinRetries>("pin_retries"),
   pinRetriesCheck: () => call<PinRetries>("pin_retries_check"),
 

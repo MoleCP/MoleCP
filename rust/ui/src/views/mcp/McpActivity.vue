@@ -77,6 +77,9 @@ const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString
 const toolText = (e: McpLogEntry) => (e.kind === "remote" ? (e.details?.tool ?? e.tool.split("__").pop() ?? e.tool) : e.tool);
 const targetText = (e: McpLogEntry) => (e.kind === "catalog" ? (e.target ?? "") : targetTitle(e.kind, e.target ?? ""));
 const DETAIL_LABEL: Record<string, string> = {
+  engine: "Engine",
+  table: "Key group",
+  pattern: "Key pattern",
   database: "Database",
   user: "Database user",
   approval: "Your answer",
@@ -89,7 +92,19 @@ const DETAIL_LABEL: Record<string, string> = {
 /** Tools whose request is the SQL that ran (`browse_table`: the statement the app built) */
 const SQL_TOOLS = ["query", "browse_table"];
 const TRUNCATED = " … (truncated)";
-const hasSql = (e: McpLogEntry) => e.kind === "database" && SQL_TOOLS.includes(e.tool) && !!e.request && !!e.target;
+/** Redis call: logged engine, or – entries before 2026-12-02 – the key browser's request text */
+const REDIS_SCAN = "SCAN … MATCH ";
+const isRedis = (e: McpLogEntry) => e.details?.engine === "redis" || (e.tool === "browse_table" && !!e.request?.startsWith(REDIS_SCAN));
+/** Redis has no Query pane (ADR 0054 addendum 2026-12-02): its key browser calls open the key group instead */
+const hasSql = (e: McpLogEntry) => e.kind === "database" && SQL_TOOLS.includes(e.tool) && !!e.request && !!e.target && !isRedis(e);
+const hasKeyGroup = (e: McpLogEntry) => e.kind === "database" && e.tool === "browse_table" && !!e.target && isRedis(e);
+/** Pattern of a Redis browse: logged since 2026-12-02, else read back from `SCAN … MATCH <pattern>` (quoted when it
+ *  has unusual characters – then only its plain form is taken) */
+function keyPattern(e: McpLogEntry): string {
+  if (e.details?.pattern) return e.details.pattern;
+  const text = (e.request ?? "").slice(REDIS_SCAN.length).trim();
+  return text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1).replace(/\\(["\\])/g, "$1") : text;
+}
 const isCut = (e: McpLogEntry) => !!e.request?.endsWith(TRUNCATED);
 /** The request as a temporary query tab of its database in the Data tab (main window comes to the front). */
 async function openInQuery(e: McpLogEntry) {
@@ -97,6 +112,18 @@ async function openInQuery(e: McpLogEntry) {
   const time = new Date(e.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   try {
     await dataApi.openQuery({ serverId: e.target, sql: e.request, database: e.details?.database ?? null, name: `${clientTitle(e)} ${time}` });
+  } catch (error) {
+    act.error = errorText(error);
+  }
+}
+
+/** A Redis `browse_table`: the key group in the Data tab with the pattern in the filter field, read right away */
+async function openInData(e: McpLogEntry) {
+  if (!hasKeyGroup(e) || !e.target) return;
+  const pattern = keyPattern(e);
+  const table = e.details?.table ?? `${e.details?.database ?? "db0"}.${pattern}`;
+  try {
+    await dataApi.openTable({ serverId: e.target, table, filter: pattern });
   } catch (error) {
     act.error = errorText(error);
   }
@@ -114,6 +141,7 @@ async function copyRequest(e: McpLogEntry) {
 }
 const copyTip = (e: McpLogEntry) =>
   copied.value === e.id ? "Copied" : isCut(e) ? "Copy the request (the log kept only its start)" : hasSql(e) ? "Copy the SQL" : "Copy the request";
+const OPEN_DATA_TIP = "Open in Data – the key group in the Data tab with this pattern in the filter field";
 const openTip = (e: McpLogEntry) =>
   isCut(e) ? "The log keeps only the start of this statement – it cannot be opened" : "Open in Query – a temporary query tab of this database in the Data tab";
 
@@ -204,6 +232,9 @@ async function doDelete() {
               <button v-if="hasSql(e)" class="d-icon-btn" :disabled="isCut(e)" v-dtip="openTip(e)" aria-label="Open in Query" @click.stop="openInQuery(e)">
                 <DIcon name="open-query" :size="12" />
               </button>
+              <button v-else-if="hasKeyGroup(e)" class="d-icon-btn" v-dtip="OPEN_DATA_TIP" aria-label="Open in Data" @click.stop="openInData(e)">
+                <DIcon name="open-query" :size="12" />
+              </button>
               <button v-if="e.request" class="d-icon-btn" v-dtip="copyTip(e)" :aria-label="hasSql(e) ? 'Copy SQL' : 'Copy Request'" @click.stop="copyRequest(e)">
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
               </button>
@@ -228,6 +259,9 @@ async function doDelete() {
               <button class="d-btn" v-dtip="copyTip(e)" @click="copyRequest(e)">
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />{{ copied === e.id ? "Copied" : "Copy SQL" }}
               </button>
+            </div>
+            <div v-else-if="hasKeyGroup(e)" class="d-row" style="gap: 8px">
+              <button class="d-btn" v-dtip="OPEN_DATA_TIP" @click="openInData(e)"><DIcon name="open-query" :size="12" />Open in Data</button>
             </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">

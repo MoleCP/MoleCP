@@ -7,12 +7,25 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-02 (not yet released)
 
+- **Activity → Open in Query**: the query tab now gets the caret right away – before, the first keystroke went
+  nowhere. Nothing runs until you run it. For a **Redis** key browser call the button is **Open in Data**: the key
+  group with the assistant's pattern in the filter field, read right away (before, it copied the log's
+  shortened `SCAN … MATCH` line into a query tab, which Redis refused with "invalid cursor").
+- **Redis has no Query pane** any more – the key browser covers it. AI assistants can still send single read commands.
+- **Reload keeps the tab**: reloading the main window (right click → Reload) sometimes switched to another tab – the
+  tab of the last "open on this tab" request (menu bar panel, Open in Query, "Show…" in Settings).
+- **Requirements**: a missing tool's install command is shown like in a terminal, with a copy button and **Open
+  Terminal** (an empty terminal window to paste it into – MoleCP still never runs it). Remarks are shown below the
+  block, no longer inside the command. mongosh no longer needs npm (Arch/CachyOS: `mongosh-bin` from the AUR; Debian/Ubuntu/Fedora: MongoDB's
+  `mongodb-mongosh` package). MoleCP finds `clickhouse` and `mongosh` in `~/.local/bin` too – ClickHouse's installer
+  downloads its single binary into the current folder, so it showed as missing although it was there.
+
 - **MongoDB and Redis**: a database module can now be **MongoDB** (`engine: mongodb`) or **Redis** (`engine: redis`),
   through its own tunnel like the other databases. In the **Data tab** MongoDB collections are tables – filter with a
   document like `{status: "paid"}`, sort, page, count, Structure shows the fields of sampled documents and the
   indexes; the Query tab takes requests like `db.orders.find({…})` or `db.orders.aggregate([…])`. Redis keys are
   grouped by prefix (`user:*`) – the key browser shows type, TTL, size and a preview of the value, the filter is a
-  key pattern; the Query tab takes read commands like `HGETALL user:1`. **AI assistants** get the same, and the data
+  key pattern. **AI assistants** get the same (plus single Redis read commands like `HGETALL user:1`), and the data
   catalog lists collections with their fields and Redis key groups (never values). Everything is read-only: MoleCP
   checks every request itself – writes, `$where`/JavaScript, `KEYS` and scripts are refused before anything is sent.
   Needs **mongosh** / **redis-cli** on this computer (Settings → Requirements shows the install command). MoleCP

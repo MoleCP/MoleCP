@@ -5,7 +5,7 @@
 // name – e.g. from MCP activity → "Open in Query") are not saved and gone when the app quits; "Keep" saves one. After a
 // run the editor frames what was sent (SET statements used + the query). "Format" (⇧⌘F) lays out the selection or the
 // whole tab readably – MCP queries arrive as one line.
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
 import { keys } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
@@ -24,11 +24,21 @@ import SqlText from "./SqlText.vue";
 const browser = useBrowser();
 const shared = useDataShared();
 const editorHeight = ref(180);
+const editor = ref<InstanceType<typeof SqlEditor> | null>(null);
 const renaming = ref<string | null>(null);
 const renameText = ref("");
 const renameInput = ref<HTMLInputElement[] | HTMLInputElement | null>(null);
 
 const query = computed(() => browser.currentQuery);
+// a tab opened for the user ("Open in Query"): caret into the editor – only the caret, nothing runs. Also on mount:
+// the pane often appears together with the request, when the flag no longer changes.
+function focusRequested() {
+  if (!browser.focusEditor || !editor.value) return;
+  browser.focusEditor = false;
+  requestAnimationFrame(() => editor.value?.focus());
+}
+watch(() => [browser.focusEditor, query.value?.id] as const, focusRequested, { flush: "post" });
+onMounted(focusRequested);
 const outcome = computed(() => browser.currentOutcome);
 const hidden = computed(() => browser.hidden(browser.queryHiddenKey));
 /** MongoDB: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
@@ -166,6 +176,7 @@ function setDatabase(value: string) {
     <div class="d-col" :style="{ height: `${editorHeight}px`, flex: 'none' }">
       <SqlEditor
         v-if="query"
+        ref="editor"
         class="d-grow"
         :model-value="query.sql"
         :doc-id="`${browser.serverId}|${query.id}`"

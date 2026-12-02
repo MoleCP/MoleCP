@@ -91,21 +91,53 @@ pub fn sshfs_install() -> String {
     }
 }
 
-/// Install command of a database client.
+/// Install command of a database client – only the command: Requirements shows it as a command to paste, and a
+/// remark in it ("(or your distribution's …)") looked like part of the command (user 2026-12-02). Remarks are
+/// `client_install_note`.
 pub fn client_install(engine: DatabaseEngine) -> String {
     if cfg!(target_os = "macos") {
-        molecp_data::db::install_hint(engine).to_owned()
-    } else {
-        let d = Distro::detect();
-        match engine {
-            DatabaseEngine::Mysql => d.install("default-mysql-client", "mariadb", "mariadb-clients"),
-            DatabaseEngine::Mariadb => d.install("mariadb-client", "mariadb", "mariadb-clients"),
-            DatabaseEngine::Postgresql => d.install("postgresql-client", "postgresql", "postgresql"),
-            // no distribution package everywhere – ClickHouse's own installer, mongosh from npm
-            DatabaseEngine::Clickhouse | DatabaseEngine::Mongodb => molecp_data::db::install_hint(engine).to_owned(),
-            DatabaseEngine::Sqlite => d.install("sqlite3", "sqlite", "sqlite"),
-            DatabaseEngine::Redis => d.install("redis-tools", "redis", "redis"),
+        return molecp_data::db::install_hint(engine).to_owned();
+    }
+    let d = Distro::detect();
+    match engine {
+        DatabaseEngine::Mysql => d.install("default-mysql-client", "mariadb", "mariadb-clients"),
+        DatabaseEngine::Mariadb => d.install("mariadb-client", "mariadb", "mariadb-clients"),
+        DatabaseEngine::Postgresql => d.install("postgresql-client", "postgresql", "postgresql"),
+        // no distribution package – ClickHouse's own installer
+        // writes `./clickhouse` into the current folder – run in `~/.local/bin`, where `detect_client` looks
+        DatabaseEngine::Clickhouse => {
+            "mkdir -p ~/.local/bin && cd ~/.local/bin && curl https://clickhouse.com/ | sh".to_owned()
         }
+        // MongoDB's own package (its apt / dnf repository) or the AUR – no npm (user 2026-12-02: npm is often missing)
+        DatabaseEngine::Mongodb => match d {
+            Distro::Pacman => "paru -S mongosh-bin".to_owned(),
+            Distro::Apt | Distro::Dnf => d.install("mongodb-mongosh", "mongodb-mongosh", ""),
+        },
+        DatabaseEngine::Sqlite => d.install("sqlite3", "sqlite", "sqlite"),
+        DatabaseEngine::Redis => d.install("redis-tools", "redis", "redis"),
+    }
+}
+
+/// What the install command needs besides itself, shown as text next to it (never inside the copied command).
+pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    match engine {
+        DatabaseEngine::Clickhouse => Some(
+            "Downloads the single clickhouse binary into ~/.local/bin, where MoleCP finds it. Elsewhere: set its path \
+             in Settings → Databases."
+                .to_owned(),
+        ),
+        DatabaseEngine::Mongodb => Some(match Distro::detect() {
+            Distro::Pacman => "From the AUR (yay -S mongosh-bin works too). Or MongoDB's archive from \
+                               mongodb.com → MongoDB Shell: put bin/mongosh into ~/.local/bin."
+                .to_owned(),
+            Distro::Apt | Distro::Dnf => "Needs MongoDB's package repository (mongodb.com → Docs → Install \
+                                          mongosh). Or MongoDB's archive: put bin/mongosh into ~/.local/bin."
+                .to_owned(),
+        }),
+        _ => None,
     }
 }
 
@@ -423,22 +455,30 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
         ));
     }
     if usage.clickhouse {
-        list.push(Requirement::new(
+        let mut item = Requirement::new(
             "clickhouse",
             "ClickHouse client",
             "Data tab and MCP: ClickHouse queries",
             molecp_data::db::client_path(DatabaseEngine::Clickhouse, &settings.clickhouse_path).is_some(),
             Some(client_install(DatabaseEngine::Clickhouse)),
-        ));
+        );
+        if !item.installed {
+            item.note = client_install_note(DatabaseEngine::Clickhouse);
+        }
+        list.push(item);
     }
     if usage.mongodb {
-        list.push(Requirement::new(
+        let mut item = Requirement::new(
             "mongosh",
             "MongoDB Shell",
             "Data tab and MCP: MongoDB requests",
             molecp_data::db::client_path(DatabaseEngine::Mongodb, &settings.mongosh_path).is_some(),
             Some(client_install(DatabaseEngine::Mongodb)),
-        ));
+        );
+        if !item.installed {
+            item.note = client_install_note(DatabaseEngine::Mongodb);
+        }
+        list.push(item);
     }
     if usage.redis {
         list.push(Requirement::new(

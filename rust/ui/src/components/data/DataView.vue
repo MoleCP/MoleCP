@@ -2,7 +2,7 @@
 // Data tab / Data window (HeidiSQL-like, ADR 0027): sidebar (server + table tree) | header with Data / Structure /
 // Query and the pane. Each DataView has its own browser (`windowId`); query tabs and hidden columns are shared.
 import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
-import type { DataPaneKind, DataWindowState } from "../../lib/api-data";
+import { isNoSql, type DataPaneKind, type DataWindowState } from "../../lib/api-data";
 import { useDataBrowser } from "../../stores/dataBrowser";
 import { browserKey } from "./browserKey";
 import { vDtip } from "./tooltip";
@@ -29,8 +29,8 @@ const panes = computed(() => {
   const list: { id: DataPaneKind; title: string }[] = [
     { id: "data", title: "Data" },
     { id: "structure", title: "Structure" },
-    { id: "query", title: "Query" },
   ];
+  if (browser.hasQueryPane) list.push({ id: "query", title: "Query" });
   // remote MCP servers (ADR 0036): their tools with a form each
   if (browser.server?.kind === "mcp") list.push({ id: "tools", title: "Tools" });
   return list;
@@ -86,7 +86,7 @@ function openInQuery() {
           </template>
           <span class="d-spacer" />
           <button
-            v-if="browser.pane !== 'query' && browser.pane !== 'tools' && browser.table && !browser.noQueryTool"
+            v-if="browser.pane !== 'query' && browser.pane !== 'tools' && browser.table && !browser.noQueryTool && !isNoSql(browser.engine)"
             v-dtip="'Open the table (with filter, sort and visible columns) in a new query tab'"
             class="d-link"
             @click="openInQuery"

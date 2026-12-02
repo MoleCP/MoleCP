@@ -564,6 +564,16 @@ pub fn saved_queries(list: &[SavedQuery]) -> Vec<SavedQueryDto> {
     list.iter().map(SavedQueryDto::from).collect()
 }
 
+/// Event `data-open-table`: the main window's Data tab shows this Redis key group with `filter` in the filter field
+/// (MCP activity → "Open in Data", ADR 0054 addendum 2026-12-02). Also an extra window's start state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTableEvent {
+    pub server_id: String,
+    pub table: String,
+    pub filter: String,
+}
+
 /// Event `data-open-query`: the main window's Data tab shows this new tab (MCP activity → "Open in Query").
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -756,6 +766,10 @@ pub struct DataWindowState {
     /// Engine-side only: never sent to the frontend, and what the frontend sends is ignored.
     #[serde(default, skip_serializing)]
     pub query: Option<String>,
+    /// Redis key group + pattern an extra window opened by MCP activity → "Open in Data" shows (ADR 0054
+    /// addendum 2026-12-02). Engine-side: sent to the frontend once, what the frontend sends is ignored.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub open_table: Option<OpenTableEvent>,
 }
 
 #[derive(Debug, Clone, Serialize)]

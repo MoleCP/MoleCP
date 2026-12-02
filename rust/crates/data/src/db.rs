@@ -82,7 +82,8 @@ pub const SQLITE_CANDIDATES: &[&str] = &[
     "/usr/bin/sqlite3",
 ];
 
-/// `mongosh` (ADR 0054): Homebrew, the `MongoDB` packages, npm's global folder.
+/// `mongosh` (ADR 0054): Homebrew, the `MongoDB` packages / AUR `mongosh-bin` (`/usr/bin`), npm's global folder. The
+/// archive's binary in `~/.local/bin` is found too (`detect_client`).
 pub const MONGOSH_CANDIDATES: &[&str] = &[
     "/opt/homebrew/bin/mongosh",
     "/usr/local/bin/mongosh",
@@ -116,7 +117,7 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
         (DatabaseEngine::Sqlite, true) => "brew install sqlite",
         (DatabaseEngine::Sqlite, false) => "sudo apt install sqlite3 (or your distribution's sqlite3)",
         (DatabaseEngine::Mongodb, true) => "brew install mongosh",
-        (DatabaseEngine::Mongodb, false) => "sudo npm install -g mongosh (or your distribution's mongosh)",
+        (DatabaseEngine::Mongodb, false) => "MongoDB's mongosh package (Settings → Requirements shows the command)",
         (DatabaseEngine::Redis, true) => "brew install redis",
         (DatabaseEngine::Redis, false) => "sudo apt install redis-tools (or your distribution's redis-cli)",
     }
@@ -147,7 +148,21 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
         DatabaseEngine::Mongodb => MONGOSH_CANDIDATES,
         DatabaseEngine::Redis => REDIS_CLI_CANDIDATES,
     };
-    candidates.iter().map(PathBuf::from).find(|p| is_executable(p))
+    candidates
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| is_executable(p))
+        .or_else(|| {
+            // Single-binary downloads land in the user's own `~/.local/bin` (Linux): ClickHouse's `curl … | sh`
+            // installer writes `./clickhouse` into the current folder – "missing" although installed (user 2026-12-02)
+            let names: &[&str] = match engine {
+                DatabaseEngine::Clickhouse => &["clickhouse-client", "clickhouse"],
+                DatabaseEngine::Mongodb => &["mongosh"],
+                _ => &[],
+            };
+            let bin = molecp_platform::paths::home().join(".local").join("bin");
+            names.iter().map(|n| bin.join(n)).find(|p| is_executable(p))
+        })
 }
 
 /// The path from the Settings if it is executable, otherwise the detected client.
