@@ -20,6 +20,8 @@ entries are sorted by build date, newest first.
   cached encrypted for 24 hours by default (adjustable, whole hours), re-fetched when the file changed; on Linux the
   decrypted copy stays in memory, on macOS it lies in MoleCP's private temp folder while a query runs (the editor
   says so). Always read-only (`-readonly -safe`). **Test** in the module checks it right away.
+  A SQLite file **on this computer** goes into a connection without host (**SQLite file**, with **Choose…**): read in
+  place, and its table list follows the file automatically when it changes.
 - **ClickHouse**: a database module can now be **ClickHouse** (`engine: clickhouse`, through a tunnel to its native
   port 9000). The Data tab browses, filters and queries it, AI assistants query it read-only – the server itself
   refuses writes (`readonly`), the password goes to `clickhouse-client` only through its environment. Needs

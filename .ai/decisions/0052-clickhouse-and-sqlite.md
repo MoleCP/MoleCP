@@ -1,6 +1,5 @@
 # 0052 ClickHouse as a database engine; SQLite prepared
-**Status:** accepted (2026-12-01/02; SQLite on SSH connections built, local files in connections without host follow) –
-extends 0027, 0031
+**Status:** accepted (2026-12-01/02) – extends 0027, 0031
 **Context:** The user asked for more database types (translated: "MariaDB, SQLite, ClickHouse"), working in the Data
 tab and for AI assistants, with Docker containers to test against. MariaDB: ADR 0051.
 **Decision – ClickHouse:**
@@ -44,3 +43,11 @@ WAL mode may have recent data only in `-wal` (not copied) – read such files on
   on macOS (user accepted that with a visible hint). Writes into the deserialized copy only change sqlite3's memory.
 - Local files: changes are detected automatically (modification time / size before a query and by a file watch for
   the catalog) – user's wish.
+- **Files on this computer**: a database module with `engine: sqlite` in a connection without host (like `folder`; no
+  `process` / `cache-hours`). `ConnectionsFile::local_databases` projects such connections into
+  `Catalog::local_databases` – a list beside `servers`, so they never reach an ssh config, Connect, tunnels or exports;
+  only the database paths look at both (`Catalog::database_servers`: Data tab, MCP, catalog, Test). Read in place with
+  the local `sqlite3 -readonly -safe` (always the current content). In the MCP scope like a local folder.
+- **Changes noticed automatically** (user's wish): `CatalogUpdater::update_local_files` – whenever the Data tab lists its
+  sources – collects a local file's catalog when it is missing or the file changed after it (modification time).
+  A SQLite file on a server gets its catalog through Reload / `refresh_catalog` (no automatic ssh login).

@@ -825,6 +825,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   open_settings: (a) =>
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
+  choose_database_file: () => "~/data/notes.db",
   database_test: () => "Works – 3 tables and views (read on the server)",
   open_host_key_pin: (a) => {
     const host = str(a, "host");

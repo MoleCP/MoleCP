@@ -478,12 +478,25 @@ impl Connection {
                     "{label}: a personal connection cannot contain team modules ({type_name})"
                 ));
             }
+            let local_sqlite = matches!(&module.kind, ModuleKind::Database(d) if d.engine == DatabaseEngine::Sqlite);
             let without_ssh = matches!(&module.kind, ModuleKind::Mcp(m) if m.local_port.is_none())
-                || matches!(module.kind, ModuleKind::Folder(_));
+                || matches!(module.kind, ModuleKind::Folder(_))
+                || local_sqlite;
             if !self.has_ssh() && !without_ssh {
                 return Some(format!(
-                    "{label}: without a host only MCP servers reached by URL and local folders are possible \
-                     ({type_name})"
+                    "{label}: without a host only MCP servers reached by URL, local folders and SQLite files are \
+                     possible ({type_name})"
+                ));
+            }
+            // a SQLite file on this computer is read there – nothing to fetch or cache (ADR 0052)
+            if !self.has_ssh()
+                && let ModuleKind::Database(d) = &module.kind
+                && d.sqlite
+                    .is_some_and(|s| s.process != SqliteProcess::Server || s.cache_hours != DEFAULT_CACHE_HOURS)
+            {
+                return Some(format!(
+                    "{label}: SQLite file “{}” on this computer takes no process / cache-hours",
+                    d.name
                 ));
             }
             if self.has_ssh() && matches!(module.kind, ModuleKind::Folder(_)) {
@@ -654,6 +667,45 @@ impl Connection {
     }
 
     /// The runtime view (tunnels, mounts, sessions, ssh config) – `None` for connections without SSH.
+    /// The `SQLite` files of a connection without host (ADR 0052) as a database entry for the Data tab / MCP: no host,
+    /// so it never reaches an ssh config, Connect, tunnels or exports – those use [`Connection::server`] only.
+    pub fn local_databases(&self) -> Option<ServerEntry> {
+        if self.has_ssh() {
+            return None;
+        }
+        let forwards: Vec<ForwardEntry> = self
+            .modules
+            .iter()
+            .filter_map(|m| match &m.kind {
+                ModuleKind::Database(d) if d.engine == DatabaseEngine::Sqlite => Some(ForwardEntry {
+                    name: Some(d.name.clone()),
+                    port: None,
+                    target: d.target.clone(),
+                    kind: ForwardKind::Database(d.engine),
+                    open: None,
+                    data_tab: d.data_tab,
+                    ai: d.ai,
+                    tls: d.tls,
+                    sqlite: d.sqlite,
+                }),
+                _ => None,
+            })
+            .collect();
+        if forwards.is_empty() {
+            return None;
+        }
+        Some(ServerEntry {
+            id: self.name().to_owned(),
+            uid: self.id.clone(),
+            group: self.group.clone(),
+            names: vec![self.name().to_owned()],
+            forwards,
+            teams: self.teams.clone(),
+            personal: self.scope == Scope::Personal,
+            ..ServerEntry::default()
+        })
+    }
+
     pub fn server(&self) -> Option<ServerEntry> {
         if !self.has_ssh() {
             return None;
@@ -891,6 +943,14 @@ impl ConnectionsFile {
     /// The runtime view of every SSH connection, in file order.
     pub fn servers(&self) -> Vec<ServerEntry> {
         self.connections.iter().filter_map(Connection::server).collect()
+    }
+
+    /// `SQLite` files on this computer (connections without host, ADR 0052), in file order.
+    pub fn local_databases(&self) -> Vec<ServerEntry> {
+        self.connections
+            .iter()
+            .filter_map(Connection::local_databases)
+            .collect()
     }
 
     /// Problems across connections: unique names / ids, `via` names a jump host connection.

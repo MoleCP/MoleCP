@@ -78,7 +78,8 @@ connections:
   `CloudProxy::proxy_command`) – a file never contributes a command; region/profile pass only as plain names. Such a
   connection may be a jump host for others (databases behind an SSM instance).
 - `type: folder` (`name`, `path` absolute or `~/…`, the AI keys above, `ai` default auto) only in a connection without
-  `host` – like an MCP server reached by URL (ADR 0037). A connection without host may hold only those two.
+  `host` – like an MCP server reached by URL (ADR 0037). A connection without host may hold only those two and SQLite
+  database modules (a file on this computer, ADR 0052 – `Catalog::local_databases`, never an ssh entry).
 - Login per connection (optional, also on jump hosts): `user`, `key` (IdentityFile + `IdentitiesOnly yes`),
   `auth: password` (`PubkeyAuthentication no` + keyboard-interactive/password). Fallback: the user's default SSH
   identity; a personal identity assigned to the connection wins (ADR 0030). Resolution exists once:

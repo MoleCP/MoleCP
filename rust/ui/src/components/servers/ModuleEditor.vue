@@ -45,6 +45,15 @@ const databaseTargets = {
   clickhouse: "127.0.0.1:9000",
   sqlite: "",
 } as const;
+/** A connection without host: a SQLite file on this computer (ADR 0052). */
+const onThisComputer = computed(() => !props.draft.host.trim());
+async function chooseDatabaseFile() {
+  const path = await api.chooseDatabaseFile().catch(() => null);
+  if (path) {
+    m.value.target = path;
+    cs.touch();
+  }
+}
 const testing = ref(false);
 const testResult = ref<{ ok: boolean; text: string } | null>(null);
 async function test() {
@@ -219,7 +228,7 @@ const tlsTip =
     </template>
 
     <template v-else-if="module.type === 'database'">
-      <FormRow label="Engine">
+      <FormRow v-if="!onThisComputer" label="Engine">
         <Segmented
           :model-value="module.engine"
           :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }, { value: 'sqlite', label: 'SQLite' }]"
@@ -227,7 +236,16 @@ const tlsTip =
         />
       </FormRow>
       <FormRow label="Name"><input v-model="module.name" placeholder="e.g. mysql" class="short" /></FormRow>
-      <template v-if="module.engine === 'sqlite'">
+      <template v-if="module.engine === 'sqlite' && onThisComputer">
+        <FormRow label="File">
+          <input v-model="module.target" placeholder="~/data/app.db on this computer" class="grow" />
+          <button class="btn" @click="chooseDatabaseFile">Choose…</button>
+        </FormRow>
+        <FormRow>
+          <span class="muted small">Read in place with sqlite3 on this computer, read-only – changes to the file show up on their own.</span>
+        </FormRow>
+      </template>
+      <template v-else-if="module.engine === 'sqlite'">
         <FormRow label="File">
           <input v-model="module.target" placeholder="/srv/app/data.db or ~/data/app.db on the server" class="grow" />
         </FormRow>

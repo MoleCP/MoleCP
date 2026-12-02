@@ -67,6 +67,18 @@ fn sqlite_modules(c: &mut Checks) {
             && connections::load(&file("      target: /d.db\n      cache-hours: 9999\n")).is_err(),
         "sqlite: relative path, port, unknown process and endless cache refused",
     );
+    let local = |module: &str| {
+        format!(
+            "format: molecp-connections\nversion: 1\nconnections:\n- name: mine\n  modules:\n\
+             \x20   - type: database\n      name: notes\n      engine: sqlite\n      target: ~/notes.db\n{module}"
+        )
+    };
+    c.expect(
+        connections::load(&local("")).is_ok_and(|f| f.servers().is_empty() && f.local_databases().len() == 1)
+            && connections::load(&local("      process: local\n")).is_err()
+            && connections::load(&local("      cache-hours: 2\n")).is_err(),
+        "sqlite: a file on this computer needs no host, never an ssh entry, no process / cache",
+    );
 }
 
 /// MariaDB (ADR 0051): its own name in the file, the MySQL dialect and client everywhere else.

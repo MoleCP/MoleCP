@@ -223,6 +223,25 @@ impl CatalogUpdater {
     /// only its own databases, a plain server id all of the server's. Before 2026-12-01 every module tunnel of a
     /// server (and every automatic reconnect) forced a run for all its connected databases – the table list
     /// reloaded "out of nowhere" while the user worked.
+    /// `SQLite` files on this computer (ADR 0052): the catalog is collected when missing and again whenever the file
+    /// changed after it – the user's wish, changes are noticed without a click. Never prompts, never logs in anywhere.
+    pub fn update_local_files(self: &Arc<Self>, app: &dyn TunnelInfo, secrets: &dyn SecretAccess) {
+        let catalog = app.servers();
+        for server in &catalog.local_databases {
+            for source in server.database_sources() {
+                let Some((path, _)) = &source.sqlite else { continue };
+                let changed = match (crate::sqlite::local_modified(path), self.store.modified(&source.id)) {
+                    (Some(file), Some(catalog)) => file > catalog.0,
+                    (Some(_), None) => true,
+                    (None, _) => false,
+                };
+                if changed {
+                    self.update_found(app, secrets, server, &source, true, false);
+                }
+            }
+        }
+    }
+
     pub fn update_tunnel(
         self: &Arc<Self>,
         app: &dyn TunnelInfo,
@@ -234,7 +253,7 @@ impl CatalogUpdater {
         let server_id = molecp_core::models::server_of(tunnel);
         let whole_server = server_id == tunnel;
         let catalog = app.servers();
-        let Some(server) = catalog.selectable().find(|s| s.id == server_id) else {
+        let Some(server) = catalog.database_servers().find(|s| s.id == server_id) else {
             return;
         };
         for source in server.database_sources() {
@@ -254,7 +273,7 @@ impl CatalogUpdater {
         interactive: bool,
     ) {
         if crate::db::source_state(app, source) != TunnelStatus::Connected
-            || db::source_port(app, source).is_none()
+            || (source.sqlite.is_none() && db::source_port(app, source).is_none())
             || (!force && self.store.is_fresh(&source.id))
         {
             return;

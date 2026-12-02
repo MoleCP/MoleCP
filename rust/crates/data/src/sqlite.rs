@@ -105,7 +105,8 @@ pub struct SqliteAccess {
     /// The module's path (absolute or `~/…`).
     pub path: String,
     pub file: SqliteFile,
-    pub files: Arc<dyn RemoteFiles>,
+    /// The app's file sessions – `None` for a file on this computer (connection without host).
+    pub files: Option<Arc<dyn RemoteFiles>>,
     /// Local `sqlite3` (processing on this computer).
     pub client: Option<PathBuf>,
     pub cache: SqliteCache,
@@ -131,9 +132,17 @@ impl SqliteAccess {
         format!("sqlite:{}", self.source)
     }
 
+    fn files(&self) -> Result<&Arc<dyn RemoteFiles>, String> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| "This SQLite file is on this computer".to_owned())
+    }
+
     /// Logs in over the connection's ssh login (session master) and resolves `~/` against the login folder.
     fn open(&self) -> Result<String, String> {
-        let home = self.files.open(&self.session(), &self.server, "files", false, true)?;
+        let home = self
+            .files()?
+            .open(&self.session(), &self.server, "files", false, true)?;
         Ok(match self.path.strip_prefix("~/") {
             Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
             None => self.path.clone(),
@@ -142,12 +151,21 @@ impl SqliteAccess {
 
     /// Runs a checked statement; the result as rows.
     pub fn query(&self, statement: &str, max_rows: i64) -> Result<TabularResult, String> {
+        if self.files.is_none() {
+            // a file on this computer: read in place, read-only – always its current content
+            let client = self.client.as_ref().ok_or("No sqlite3 on this computer")?;
+            let path = local_path(&self.path);
+            if !path.is_file() {
+                return Err(format!("{} does not exist (or is not a file)", path.display()));
+            }
+            return run_local(client, LocalDatabase::File(&path), statement, max_rows);
+        }
         let path = self.open()?;
         match self.file.process {
             SqliteProcess::Server => {
                 let command = remote_command(&path)?;
                 let out = self
-                    .files
+                    .files()?
                     .run(
                         &self.session(),
                         &command,
@@ -175,7 +193,7 @@ impl SqliteAccess {
     /// The file's bytes: the cached copy while the remote file is unchanged and the hours did not pass, else a fresh
     /// download (cached encrypted again).
     fn copy(&self, path: &str) -> Result<Vec<u8>, String> {
-        let stat = self.files.stat(&self.session(), path)?;
+        let stat = self.files()?.stat(&self.session(), path)?;
         let state = format!(
             "{} {}",
             stat.size.unwrap_or_default(),
@@ -199,7 +217,7 @@ impl SqliteAccess {
         }
         let mut bytes = Vec::new();
         let mut too_big = false;
-        self.files.read(&self.session(), path, &mut |chunk| {
+        self.files()?.read(&self.session(), path, &mut |chunk| {
             bytes.extend_from_slice(chunk);
             too_big = bytes.len() > MAX_COPY;
             !too_big
@@ -213,6 +231,21 @@ impl SqliteAccess {
         }
         Ok(bytes)
     }
+}
+
+/// A local path from the file: `~/` = the user's home folder.
+pub fn local_path(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => molecp_platform::paths::home().join(rest),
+        None => PathBuf::from(path),
+    }
+}
+
+/// When a local file last changed (seconds) – the catalog is refreshed when it is newer than the catalog (the user's
+/// wish: changes are noticed automatically, ADR 0052).
+pub fn local_modified(path: &str) -> Option<i64> {
+    let modified = std::fs::metadata(local_path(path)).ok()?.modified().ok()?;
+    i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
 }
 
 /// sqlite3 missing on the server is the common first-time error – say what to do.

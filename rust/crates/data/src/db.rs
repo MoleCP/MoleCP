@@ -537,11 +537,17 @@ fn sqlite_connection(
     file: molecp_core::models::SqliteFile,
 ) -> Result<DatabaseConnection, DatabaseError> {
     use molecp_core::models::SqliteProcess;
-    let files = app.files().ok_or_else(|| {
-        DatabaseError::new("SQLite files are read through the app's file access – not available here")
-    })?;
+    // no host: the file is on this computer – read in place with the local sqlite3, nothing fetched or cached
+    let on_this_computer = server.host.is_empty();
+    let files = if on_this_computer {
+        None
+    } else {
+        Some(app.files().ok_or_else(|| {
+            DatabaseError::new("SQLite files are read through the app's file access – not available here")
+        })?)
+    };
     let settings = app.settings();
-    let client = if file.process == SqliteProcess::Local {
+    let client = if on_this_computer || file.process == SqliteProcess::Local {
         Some(
             client_path(DatabaseEngine::Sqlite, settings.client_setting(DatabaseEngine::Sqlite)).ok_or_else(|| {
                 DatabaseError::new(format!(
@@ -553,7 +559,7 @@ fn sqlite_connection(
     } else {
         None
     };
-    let key = (file.process == SqliteProcess::Local && file.cache_hours > 0)
+    let key = (!on_this_computer && file.process == SqliteProcess::Local && file.cache_hours > 0)
         .then(|| sqlite_cache_key(secrets))
         .flatten();
     let runtime = molecp_platform::paths::app_runtime_dir();
@@ -671,7 +677,7 @@ fn mysql_flavor(client: &Path) -> client::MysqlFlavor {
 /// A server's database by source id (ADR 0031) among the selectable servers.
 pub fn find_source(app: &dyn TunnelInfo, id: &str) -> Option<(ServerEntry, DatabaseSource)> {
     let catalog = app.servers();
-    let server = catalog.selectable().find(|s| s.id == source_server_id(id))?;
+    let server = catalog.database_servers().find(|s| s.id == source_server_id(id))?;
     let source = server.database_source(id)?;
     Some((server.clone(), source))
 }
@@ -686,7 +692,7 @@ pub fn find_source_by_name(app: &dyn TunnelInfo, name: &str) -> Option<(ServerEn
     }
     let wanted = name.to_lowercase();
     let catalog = app.servers();
-    catalog.selectable().find_map(|server| {
+    catalog.database_servers().find_map(|server| {
         server
             .database_sources()
             .into_iter()
@@ -705,12 +711,11 @@ pub fn find_source_by_name(app: &dyn TunnelInfo, name: &str) -> Option<(ServerEn
 pub fn all_sources(app: &dyn TunnelInfo) -> Vec<(ServerEntry, DatabaseSource)> {
     let catalog = app.servers();
     catalog
-        .selectable()
+        .database_servers()
         .flat_map(|server| server.database_sources().into_iter().map(|s| (server.clone(), s)))
         .collect()
 }
 
-/// Local port of the source's forward (`None` = turned off in the Connect tab).
 /// Whether a database can be queried now: its tunnel's state – a `SQLite` file has none and is always "connected"
 /// (its ssh login happens with the query, through the file sessions – ADR 0052).
 pub fn source_state(app: &dyn TunnelInfo, source: &DatabaseSource) -> TunnelStatus {
@@ -721,6 +726,7 @@ pub fn source_state(app: &dyn TunnelInfo, source: &DatabaseSource) -> TunnelStat
     }
 }
 
+/// Local port of the source's forward (`None` = turned off in the Connect tab).
 pub fn source_port(app: &dyn TunnelInfo, source: &DatabaseSource) -> Option<u16> {
     app.forward_port(&source.server, source.forward)
 }

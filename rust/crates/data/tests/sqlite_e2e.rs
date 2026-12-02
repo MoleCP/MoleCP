@@ -188,3 +188,63 @@ fn sqlite_on_the_server_and_as_a_local_copy() {
     assert_eq!(rows.rows, [vec![Some("3".into())]], "a changed file is fetched again");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A `SQLite` file on this computer (connection without host): read in place, read-only, and its catalog follows the
+/// file – collected when missing, again after the file changed.
+#[test]
+fn sqlite_file_on_this_computer() {
+    let Some(client) = db::detect_client(DatabaseEngine::Sqlite) else {
+        eprintln!("skipped: no sqlite3");
+        return;
+    };
+    let dir = common::temp_dir("sqlite-local");
+    let file = dir.join("notes.db");
+    assert!(
+        Command::new(&client)
+            .arg(&file)
+            .arg("CREATE TABLE notes (id INTEGER, text TEXT)")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let text = format!(
+        "format: molecp-connections\nversion: 1\nconnections:\n- name: mine\n  group: local\n  modules:\n\
+         \x20   - type: database\n      name: notes\n      engine: sqlite\n      target: {}\n",
+        file.display()
+    );
+    let app = FakeApp::with_connections(&text);
+    let secrets = FakeSecrets::default();
+    assert!(app.catalog.servers.is_empty(), "no ssh entry for a local file");
+    let server = app.catalog.local_databases[0].clone();
+    let source = server.database_sources().remove(0);
+    let connection = db::database_connection(app.as_ref(), &secrets, &server, &source, false).unwrap();
+    let rows = connection.run_table("SELECT count(*) FROM notes", None, 10).unwrap();
+    assert_eq!(rows.rows, [vec![Some("0".into())]]);
+    let write = connection.run("DELETE FROM notes", None, 10, None);
+    assert!(write.failed && write.text.contains("readonly"), "{}", write.text);
+
+    let updater = CatalogUpdater::new(CatalogStore::new(dir.join("catalog")));
+    let wait = |updater: &Arc<CatalogUpdater>, tables: usize| {
+        for _ in 0..100 {
+            if updater.store.load("mine").is_some_and(|c| c.tables.len() == tables) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    };
+    updater.update_local_files(app.as_ref(), &secrets);
+    assert!(wait(&updater, 1), "catalog collected when missing");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(
+        Command::new(&client)
+            .arg(&file)
+            .arg("CREATE TABLE tags (name TEXT)")
+            .status()
+            .unwrap()
+            .success()
+    );
+    updater.update_local_files(app.as_ref(), &secrets);
+    assert!(wait(&updater, 2), "a changed file gets a fresh catalog");
+    std::fs::remove_dir_all(dir).unwrap();
+}

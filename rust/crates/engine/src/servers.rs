@@ -20,6 +20,8 @@ pub struct Catalog {
     pub file: ConnectionsFile,
     /// Runtime view of every SSH connection (`Connection::server`).
     pub servers: Vec<ServerEntry>,
+    /// `SQLite` files on this computer (connections without host, ADR 0052) – database sources only, never ssh.
+    pub local_databases: Vec<ServerEntry>,
     /// Shown instead of the servers (file broken or unsafe).
     pub load_error: Option<String>,
 }
@@ -53,6 +55,7 @@ impl Catalog {
     /// Replaces the connections (after a save or import) – the runtime view follows.
     pub fn set_file(&mut self, file: ConnectionsFile) {
         self.servers = file.servers();
+        self.local_databases = file.local_databases();
         self.file = file;
         self.load_error = None;
     }
@@ -68,6 +71,12 @@ impl Catalog {
 
     pub fn server(&self, id: &str) -> Option<&ServerEntry> {
         self.servers.iter().find(|s| s.id == id)
+    }
+
+    /// Every entry with databases: the SSH connections and the local `SQLite` files (ADR 0052) – for the Data tab,
+    /// MCP and the catalog only.
+    pub fn database_servers(&self) -> impl Iterator<Item = &ServerEntry> {
+        self.servers.iter().chain(&self.local_databases)
     }
 
     /// Servers by group (file order), filtered by name, host or group.

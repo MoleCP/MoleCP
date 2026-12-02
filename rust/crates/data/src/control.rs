@@ -286,7 +286,7 @@ impl ControlHandler {
         };
         let catalog = self.app.servers();
         let server = catalog
-            .selectable()
+            .database_servers()
             .find(|s| s.names.iter().any(|n| n.to_lowercase() == alias))?;
         let sources: Vec<DatabaseSource> = server
             .database_sources()
@@ -307,7 +307,8 @@ impl ControlHandler {
 
     /// Servers the user works with: ticked for Connect, or with an active tunnel (also one connected by name).
     fn in_connect(&self, server: &ServerEntry, connect_servers: &std::collections::BTreeSet<String>) -> bool {
-        connect_servers.contains(&server.id) || self.app.is_active(&server.id)
+        // a SQLite file on this computer (no host) is in scope like a local folder (ADR 0052)
+        server.host.is_empty() || connect_servers.contains(&server.id) || self.app.is_active(&server.id)
     }
 
     /// One request (blocks while an approval dialog is shown or a query runs).
@@ -841,7 +842,7 @@ impl ControlHandler {
         let catalog = self.app.servers();
         let view = View::new(&catalog, &settings);
         let mut servers = Vec::new();
-        for server in catalog.selectable() {
+        for server in catalog.database_servers() {
             let connect = self.in_connect(server, &settings.connect_servers);
             if !all && !connect {
                 continue;

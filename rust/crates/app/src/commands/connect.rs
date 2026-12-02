@@ -478,7 +478,8 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = data.app.servers();
         let entry = catalog
-            .server(&server)
+            .database_servers()
+            .find(|s| s.id == server)
             .ok_or_else(|| format!("Unknown connection “{}” – save it first", server.escape_debug()))?;
         let source = entry
             .database_sources()
@@ -514,6 +515,7 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
                     String::new()
                 }
             ),
+            Some(_) if entry.host.is_empty() => format!("Works – {count} tables and views (file on this computer)"),
             Some(_) => format!("Works – {count} tables and views (read on the server)"),
             None => "Works – the database answered".to_owned(),
         })
