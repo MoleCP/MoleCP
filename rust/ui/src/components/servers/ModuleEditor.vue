@@ -2,7 +2,8 @@
 // One module of a connection: the fields of its type, team/personal switch (only on team connections – a personal
 // connection cannot contain team modules), remove, and below "Your settings" (login, own port, mount point – only on
 // this machine, ADR 0035).
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { reveal } from "../../lib/reveal";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
@@ -16,6 +17,18 @@ const emit = defineEmits<{ remove: []; close: [] }>();
 const cs = useConnections();
 const m = computed(() => props.module);
 const info = computed(() => MODULE_INFO[m.value.type]);
+/** A refused host key of the mount endpoint led here (ADR 0050). */
+const marked = computed(
+  () => m.value.type === "mount" && cs.hostKeyMark?.field === "endpointHostKey" && cs.hostKeyMark.connection === props.draft.originalName,
+);
+const endpointHostKeyField = ref<HTMLInputElement | null>(null);
+watch(
+  () => marked.value && !!endpointHostKeyField.value,
+  (ready) => {
+    if (ready) void nextTick(() => reveal(endpointHostKeyField.value));
+  },
+  { immediate: true },
+);
 const scope = computed({
   get: () => (m.value.scope === "personal" ? "personal" : "team"),
   set: (v: string) => {
@@ -140,7 +153,18 @@ const tlsTip =
           <KeyFileField v-model="module.endpointKey" placeholder="empty = key of the connection" />
         </FormRow>
         <FormRow label="Host key">
-          <input v-model="module.endpointHostKey" placeholder="optional: SHA256:… – “Test Login” shows it" v-tip="'Pinned host key of the SFTP host'" />
+          <input
+            ref="endpointHostKeyField"
+            v-model="module.endpointHostKey"
+            :class="{ attention: marked }"
+            placeholder="optional: SHA256:… – “Test Login” shows it"
+            v-tip="'Pinned host key of the SFTP host'"
+            @input="cs.hostKeyMark = null"
+          />
+        </FormRow>
+        <FormRow v-if="marked">
+          <span class="red small">The SFTP host's key did not match this pin, or known_hosts bypasses it. Change it only if you know
+            the server's key really changed – “Test Login” shows the current one.</span>
         </FormRow>
       </template>
       <FormRow label="AI assistants">

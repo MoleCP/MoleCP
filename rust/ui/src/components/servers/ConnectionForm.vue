@@ -2,7 +2,8 @@
 // One connection: an overview first (card with how it is reached, tiles per module with icons) – the input fields
 // appear only when you edit the connection or a module (the wizard is for creating). Edits the draft in place; any
 // input marks the drafts dirty, Rust validates (problems below and in the footer).
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { reveal } from "../../lib/reveal";
 import type { ConnectionDraft, ModuleType } from "../../lib/api";
 import { storeName, thisDevice } from "../../lib/platform";
 import { MODULE_INFO, emptyModule, moduleScope, moduleSummary, useConnections } from "../../stores/connections";
@@ -32,6 +33,24 @@ const editing = ref(d.value.originalName === null || problems.value.length > 0);
 /** Modules shown with their input fields. */
 const editingModules = ref<Set<string>>(new Set());
 const showPersonal = ref(false);
+/** Led here by a refused host key / known_hosts conflict (ADR 0050): open the field and mark it until it is edited. */
+const mark = computed(() => (cs.hostKeyMark && cs.hostKeyMark.connection === d.value.originalName ? cs.hostKeyMark.field : null));
+watch(
+  mark,
+  (field) => {
+    if (field === "hostKey") {
+      editing.value = true;
+      void nextTick(() => reveal(hostKeyField.value));
+    }
+    const mount = d.value.modules.find((m) => m.type === "mount");
+    if (field === "endpointHostKey" && mount) editModule(mount.id, true);
+  },
+  { immediate: true },
+);
+const hostKeyField = ref<HTMLInputElement | null>(null);
+function unmark() {
+  cs.hostKeyMark = null;
+}
 function editModule(id: string, on: boolean) {
   const next = new Set(editingModules.value);
   if (on) next.add(id);
@@ -220,7 +239,13 @@ function scope(v: "team" | "personal") {
             <option v-if="d.via && !jumpChoices.includes(d.via)" :value="d.via">{{ d.via }} (missing)</option>
           </select>
         </FormRow>
-        <FormRow label="Host key"><input v-model="d.hostKey" :placeholder="hostKeyPlaceholder" v-tip="hostKeyTip" /></FormRow>
+        <FormRow label="Host key">
+          <input ref="hostKeyField" v-model="d.hostKey" :class="{ attention: mark === 'hostKey' }" :placeholder="hostKeyPlaceholder" v-tip="hostKeyTip" @input="unmark" />
+        </FormRow>
+        <FormRow v-if="mark === 'hostKey'">
+          <span class="red small">The server's host key did not match this pin, or known_hosts bypasses it. Change the pin only if you
+            know the server's key really changed – “Test Login” shows the current one.</span>
+        </FormRow>
         <FormRow v-if="conflicts.length"><KnownHostConflicts :conflicts="conflicts" /></FormRow>
         <FormRow>
           <label

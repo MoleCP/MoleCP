@@ -87,16 +87,62 @@ fn hide_panel(app: &AppHandle) {
 pub fn open_settings(app: &AppHandle, tab: Option<&str>, section: Option<&str>) -> Result<(), String> {
     let tab = check_settings_tab(tab)?;
     let section = check_settings_section(tab, section)?;
-    hide_panel(app);
-    dock_icon(app, true);
     // `tab` / `section` are fixed names (checked above) – nothing user-controlled reaches the script or the URL.
     let route = match (tab, section) {
         (Some(tab), Some(section)) => format!("#/settings/{tab}/{section}"),
         (Some(tab), None) => format!("#/settings/{tab}"),
         _ => "#/settings".to_owned(),
     };
+    open_settings_route(app, &route, tab.is_some())
+}
+
+/// Settings → Connections with the connection that pins a host key selected and its host key field marked (ADR 0050):
+/// `host` as ssh named it in a refused host key (the dialog), or `server` + `sftp` (a `known_hosts` conflict).
+pub fn open_host_key_pin(app: &AppHandle, host: Option<&str>, server: Option<&str>, sftp: bool) -> Result<(), String> {
+    let core = app.try_state::<AppCore>().ok_or("The app is still starting")?;
+    let catalog = core.catalog();
+    let (id, sftp) = match (host, server) {
+        (Some(host), _) => molecp_ssh::host_keys::pin_owner(&catalog.servers, host)
+            .ok_or_else(|| format!("No connection pins the host key of {}", host.escape_debug()))?,
+        (None, Some(server)) => {
+            let s = catalog
+                .server(server)
+                .ok_or_else(|| format!("Unknown connection “{}”", server.escape_debug()))?;
+            (s.id.clone(), sftp)
+        }
+        (None, None) => return Err("Name a host or a connection".to_owned()),
+    };
+    let focus = if sftp { "endpointHostKey" } else { "hostKey" };
+    // the id comes from the catalog (validated names); percent-encoded anyway, it ends up in a script string
+    // `n` changes every time, so the same target twice still changes the hash (and navigates)
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let route = format!(
+        "#/settings/connections/servers?connection={}&focus={focus}&n={nonce}",
+        url_component(&id)
+    );
+    open_settings_route(app, &route, true)
+}
+
+/// Everything but `[A-Za-z0-9._-]` as `%XX` – safe in a URL and inside a single-quoted script string.
+fn url_component(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+fn open_settings_route(app: &AppHandle, route: &str, navigate: bool) -> Result<(), String> {
+    hide_panel(app);
+    dock_icon(app, true);
     if let Some(window) = app.get_webview_window("settings") {
-        if tab.is_some() {
+        if navigate {
             let _ = window.eval(format!("window.location.hash = '{route}'"));
         }
         let _ = window.unminimize();
@@ -222,6 +268,12 @@ pub fn panel_set_height(app: &AppHandle, height: f64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_component_keeps_names_and_encodes_the_rest() {
+        assert_eq!(url_component("shop-db1.example_2"), "shop-db1.example_2");
+        assert_eq!(url_component("a'b c/ü"), "a%27b%20c%2F%C3%BC");
+    }
 
     #[test]
     fn settings_tabs() {

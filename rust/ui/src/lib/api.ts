@@ -11,6 +11,8 @@
 //   event "appearance" "system"|"light"|"dark"       → recolor the window (Settings → General → Appearance)
 //   open_main_window      { tab?: MainTab, section?: DataSection }  → void   (hides the panel, shows + focuses main window)
 //   open_settings         { tab?: SettingsTab, section? } → void (window "settings", loads #/settings/<tab>[/<section>])
+//   mount_folder_open                                → void   (mount folder in the Finder / file manager)
+//   open_host_key_pin     { host? | server?, sftp? }  → void (Settings → Connections, host key field marked – ADR 0050)
 //   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp];
 //                                                              server "<id>+<name>" = a named files module, ADR 0048)
 //   set_file_module_settings { server, module, identity, path, ai } → void (your settings of a files / mount module)
@@ -757,6 +759,10 @@ export interface SettingsStatus {
   defaultSshfsOptions: string;
   tools: Record<"sshfs" | "mysql" | "psql", { found: boolean; install: string }>;
   hasPostgresServers: boolean;
+  /** A connection has a MySQL database module (Settings → Databases shows the mysql client then). */
+  hasMysqlServers: boolean;
+  /** A connection has a mount module (Settings → Mounts is shown only then). */
+  hasMounts: boolean;
   catalog: { summary: string; running: number };
   glossary: { count: number; path: string };
   mcp: {
@@ -829,7 +835,6 @@ export interface SecretsStatus {
   /** Values unlocked in memory (names only). */
   session: { account: string; label: string; kind: SecretKind }[];
   lock: LockState;
-  hostKeys: { owner: string; fingerprint: string }[];
 }
 
 // ---------- File browser ----------
@@ -937,6 +942,10 @@ export const api = {
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
   openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
+  /** Settings → Mounts: the mount folder in the Finder / file manager. */
+  mountFolderOpen: () => call<void>("mount_folder_open"),
+  /** Settings → Connections at the field that pins a host key: by the host ssh named, or a connection (+ endpoint). */
+  openHostKeyPin: (target: { host: string } | { server: string; sftp: boolean }) => call<void>("open_host_key_pin", target),
   openBrowser: (server: string, sftp: boolean) => call<void>("open_browser", { server, sftp }),
   quit: () => call<void>("quit_app"),
   panelSetHeight: (height: number) => call<void>("panel_set_height", { height }),

@@ -321,6 +321,33 @@ pub fn hash_known_hosts(text: &str, mut salt: impl FnMut() -> [u8; 20]) -> Strin
     out
 }
 
+/// The ssh endpoints of a server with their pins: the server itself and – when it has an own host – the mount
+/// endpoint (`sftp` = true).
+fn endpoints(server: &ServerEntry) -> Vec<(bool, String, Option<i64>, Vec<String>)> {
+    let mut list = vec![(false, server.host.clone(), server.port, server.host_keys.clone())];
+    if server.sftp.as_ref().is_some_and(|s| s.host.is_some()) {
+        list.push((
+            true,
+            server.sftp_host_name(),
+            server.sftp_port(),
+            server.sftp_host_keys(),
+        ));
+    }
+    list
+}
+
+/// Which connection pinned the key of a host ssh asked about (`host` as [`host_in_prompt`] returns it – the name
+/// without port, the key of the pins): the server id and whether the pin is the mount endpoint's. Leads from a refused
+/// host key straight to the field that holds the pin. Only endpoints with a pin count; the first in file order wins.
+pub fn pin_owner(servers: &[ServerEntry], host: &str) -> Option<(String, bool)> {
+    servers.iter().find_map(|server| {
+        endpoints(server).into_iter().find_map(|(sftp, name, _, keys)| {
+            (keys.iter().any(|k| fingerprint(k).is_some()) && name.eq_ignore_ascii_case(host))
+                .then(|| (server.id.clone(), sftp))
+        })
+    })
+}
+
 /// Pinned hosts whose `known_hosts` keys match none of their pins. `known(name)` returns the fingerprints of all
 /// `known_hosts` files for a lookup name (e.g. [`known_fingerprints`] over each file's text); it is called once per
 /// name and never for hosts without pins (no pins → no file lookup at all).
@@ -328,16 +355,7 @@ pub fn conflicts(servers: &[ServerEntry], mut known: impl FnMut(&str) -> Vec<Str
     let mut result = Vec::new();
     let mut checked: HashMap<String, Vec<String>> = HashMap::new();
     for server in servers {
-        let mut endpoints = vec![(false, server.host.clone(), server.port, server.host_keys.clone())];
-        if server.sftp.as_ref().is_some_and(|s| s.host.is_some()) {
-            endpoints.push((
-                true,
-                server.sftp_host_name(),
-                server.sftp_port(),
-                server.sftp_host_keys(),
-            ));
-        }
-        for (sftp, host, port, keys) in endpoints {
+        for (sftp, host, port, keys) in endpoints(server) {
             let pinned: BTreeSet<String> = keys.iter().filter_map(|k| fingerprint(k)).collect();
             if pinned.is_empty() {
                 continue;

@@ -321,6 +321,10 @@ pub struct SettingsStatus {
     pub default_sshfs_options: &'static str,
     pub tools: Tools,
     pub has_postgres_servers: bool,
+    /// A connection has a MySQL database module – Settings → Databases shows the mysql client then.
+    pub has_mysql_servers: bool,
+    /// A connection has a mount module – Settings → Mounts is shown only then.
+    pub has_mounts: bool,
     pub catalog: CatalogStatus,
     pub glossary: GlossaryStatus,
     pub mcp: McpStatus,
@@ -473,11 +477,9 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
                 install: requirements::client_install(DatabaseEngine::Postgresql),
             },
         },
-        has_postgres_servers: catalog.selectable().any(|s| {
-            s.forwards
-                .iter()
-                .any(|f| f.engine() == Some(DatabaseEngine::Postgresql))
-        }),
+        has_postgres_servers: has_engine(&catalog, DatabaseEngine::Postgresql),
+        has_mysql_servers: has_engine(&catalog, DatabaseEngine::Mysql),
+        has_mounts: catalog.selectable().any(|s| s.sftp.is_some()),
         catalog: CatalogStatus {
             summary: core.updater.summary().text,
             running: core.updater.running().len(),
@@ -515,6 +517,13 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             .iter()
             .any(|r| !r.installed),
     }
+}
+
+/// Some connection has a database module of this engine (switched on or not – the settings tab is about setting up).
+fn has_engine(catalog: &molecp_engine::servers::Catalog, engine: DatabaseEngine) -> bool {
+    catalog
+        .selectable()
+        .any(|s| s.forwards.iter().any(|f| f.engine() == Some(engine)))
 }
 
 #[tauri::command]

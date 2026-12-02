@@ -4,7 +4,7 @@
 use crate::askpass::{self, Kind};
 use crate::host_keys::{
     conflicts_in_texts, fingerprint, fingerprints_in_lookup, first_fingerprint, hash_known_hosts, host_in_prompt,
-    is_conflict, known_hosts_name, remove,
+    is_conflict, known_hosts_name, pin_owner, remove,
 };
 use crate::sftp::{Attributes, FileKind, RemoteFile, Response, SftpError, Writer, codes, path};
 use crate::ssh_output;
@@ -361,6 +361,12 @@ fn known_hosts_file(c: &mut Checks, key: &str, fp: &str) {
         "known_hosts: symlinked file stays a symlink",
     );
     c.expect(rest.lines().count() == 2, "known_hosts: other entries kept");
+    c.expect(
+        pin_owner(&servers, "pinned.example") == Some(("pinned".to_owned(), false))
+            && pin_owner(&servers, "unrelated.example").is_none()
+            && pin_owner(&servers, "elsewhere.example").is_none(),
+        "hostkey: a refused host leads to the connection that pinned it (not to unpinned ones)",
+    );
 }
 
 // MARK: SFTP browser (ADR 0026)

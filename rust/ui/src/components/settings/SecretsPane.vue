@@ -83,22 +83,10 @@ function minutes(e: Event) {
       <span v-if="error" class="red selectable">{{ error }}</span>
     </SettingsRow>
     <MasterKeyPane v-if="status" :status="status" @status="(s) => (status = s)" />
-    <SettingsRow label="Host keys">
-      <span v-if="!status?.hostKeys.length" class="muted">No host keys pinned – add them in Settings → Connections (“Host key”, or “Pin” after “Test Login”).</span>
-      <template v-else>
-        <div v-for="(k, i) in status.hostKeys" :key="i" class="row hk">
-          <span class="owner ellipsis">{{ k.owner }}</span>
-          <span class="mono small muted ellipsis selectable">{{ k.fingerprint }}</span>
-        </div>
-        <span class="muted small">From your connections – edit them in Settings → Connections.</span>
-      </template>
-    </SettingsRow>
   </template>
 </template>
 
 <style scoped>
 .mins { width: 56px; text-align: right; }
 .entry { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 520px; }
-.hk { width: 100%; }
-.owner { width: 220px; flex: none; }
 </style>

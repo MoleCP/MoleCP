@@ -55,3 +55,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0047 | Cloud access: `cloud: aws-ssm` renders a fixed `ProxyCommand` (AWS Session Manager, validated names only); `tls:` per database module (`require`, `verify` = PostgreSQL certificate check through the tunnel) |
 | 0048 | Several files modules per connection; your own login, path and AI access per files / mount module |
 | 0049 | AddKeysToAgent per SSH identity, written only when asked |
+| 0050 | Host key pins live in the connection; errors lead there |
