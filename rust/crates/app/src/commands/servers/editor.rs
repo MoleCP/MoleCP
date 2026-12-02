@@ -389,6 +389,21 @@ pub async fn choose_folder(app: AppHandle) -> CmdResult<Option<String>> {
     .await
 }
 
+/// A `SQLite` file on this computer for a database module of a connection without host (ADR 0052).
+#[tauri::command]
+pub async fn choose_database_file(app: AppHandle) -> CmdResult<Option<String>> {
+    blocking(app, |core, _| {
+        Ok(panels::pick_file(
+            core,
+            "SQLite database file",
+            Some(&molecp_platform::paths::home()),
+            None,
+        )
+        .map(|p| tilde(&p)))
+    })
+    .await
+}
+
 /// "Test Login" with the values of a draft (also unsaved). Progress: engine status `login-test:<draftId>`.
 #[tauri::command]
 pub async fn login_test_start(app: AppHandle, draft: ConnectionDraft, drafts: Vec<ConnectionDraft>) -> CmdResult<()> {

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use molecp_catalog::favorites as fav;
 use molecp_core::models::ServerEntry;
@@ -41,6 +41,7 @@ pub const COMMANDS: &[&str] = &[
     "open_settings",
     "open_host_key_pin",
     "mount_folder_open",
+    "database_test",
     "open_browser",
     "set_file_module_settings",
     "quit_app",
@@ -112,6 +113,7 @@ pub fn handler() -> Handler {
         open_settings,
         open_host_key_pin,
         mount_folder_open,
+        database_test,
         open_browser,
         set_file_module_settings,
         quit_app,
@@ -462,6 +464,61 @@ async fn open_host_key_pin(
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         windows::open_host_key_pin(&handle, host.as_deref(), server.as_deref(), sftp.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "Test" of a saved database module in Settings → Connections (ADR 0052, `SQLite` first): connects the way the Data
+/// tab does and counts the tables – the message names what is missing (sqlite3 on the server, the file, a login).
+#[tauri::command]
+async fn database_test(app: AppHandle, server: String, module: String) -> CmdResult<String> {
+    let core = app.try_state::<AppCore>().ok_or("The app is still starting")?;
+    let data = Arc::clone(&core.data);
+    tauri::async_runtime::spawn_blocking(move || {
+        let catalog = data.app.servers();
+        let entry = catalog
+            .database_servers()
+            .find(|s| s.id == server)
+            .ok_or_else(|| format!("Unknown connection “{}” – save it first", server.escape_debug()))?;
+        let source = entry
+            .database_sources()
+            .into_iter()
+            .find(|s| s.label == module)
+            .ok_or_else(|| format!("No saved database module “{}” – save first", module.escape_debug()))?;
+        let connection =
+            molecp_data::db::database_connection(data.app.as_ref(), data.secrets.as_ref(), entry, &source, true)
+                .map_err(|e| e.to_string())?;
+        if source.sqlite.is_none()
+            && molecp_data::db::source_state(data.app.as_ref(), &source) != molecp_data::TunnelStatus::Connected
+        {
+            return Err("Connect the module's tunnel first (Connect tab), then test again".to_owned());
+        }
+        let statement = match source.engine {
+            molecp_core::models::DatabaseEngine::Sqlite => {
+                "SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'view')"
+            }
+            _ => "SELECT 1",
+        };
+        let rows = connection.run_table(statement, None, 1)?;
+        let count = rows
+            .rows
+            .first()
+            .and_then(|r| r.first().cloned().flatten())
+            .unwrap_or_default();
+        Ok(match source.sqlite {
+            Some((_, file)) if file.process == molecp_core::models::SqliteProcess::Local => format!(
+                "Works – {count} tables and views (a copy read on this computer{})",
+                if file.cache_hours > 0 {
+                    format!(", cached {} h, encrypted", file.cache_hours)
+                } else {
+                    String::new()
+                }
+            ),
+            Some(_) if entry.host.is_empty() => format!("Works – {count} tables and views (file on this computer)"),
+            Some(_) => format!("Works – {count} tables and views (read on the server)"),
+            None => "Works – the database answered".to_owned(),
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1384,6 +1441,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 64);
+        assert_eq!(COMMANDS.len(), 65);
     }
 }

@@ -78,6 +78,15 @@ function close() {
         :install="status.tools.clickhouse.install"
       />
     </SettingsRow>
+    <SettingsRow v-if="status.hasLocalSqlite" label="sqlite3">
+      <ToolPathField
+        field="sqlitePath"
+        placeholder="/opt/homebrew/opt/sqlite/bin/sqlite3"
+        :found="status.tools.sqlite.found"
+        missing="not found – SQLite copies read on this computer need sqlite3"
+        :install="status.tools.sqlite.install"
+      />
+    </SettingsRow>
     <SettingsRow v-if="status.hasPostgresServers" label="psql client">
       <ToolPathField
         field="psqlPath"

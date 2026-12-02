@@ -116,6 +116,7 @@ const settings: Settings = {
   mysqlPath: "/opt/homebrew/bin/mysql",
   psqlPath: "",
   clickhousePath: "",
+  sqlitePath: "",
   terminalApp: "/System/Applications/Utilities/Terminal.app",
   favoriteGroups: [
     { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"] },
@@ -430,7 +431,7 @@ const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
     id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
@@ -767,10 +768,12 @@ function settingsStatus(): SettingsStatus {
       mysql: { found: !!settings.mysqlPath, install: "brew install mysql-client" },
       psql: { found: !!settings.psqlPath, install: "brew install libpq" },
       clickhouse: { found: !!settings.clickhousePath, install: "brew install --cask clickhouse" },
+      sqlite: { found: true, install: "brew install sqlite" },
     },
     hasPostgresServers: true,
     hasMysqlServers: true,
     hasClickhouseServers: false,
+    hasLocalSqlite: false,
     hasMounts: servers.some((s) => !!s.sftp),
     catalog: { summary: "6 servers, 412 tables – updated today 09:41", running: 0 },
     glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
@@ -822,6 +825,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
   open_settings: (a) =>
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
+  choose_database_file: () => "~/data/notes.db",
+  database_test: () => "Works – 3 tables and views (read on the server)",
   open_host_key_pin: (a) => {
     const host = str(a, "host");
     const owner = a["server"]

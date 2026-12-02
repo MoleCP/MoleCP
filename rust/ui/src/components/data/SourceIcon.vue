@@ -6,9 +6,9 @@ import { computed } from "vue";
 import type { SourceKind, TunnelStatus } from "../../lib/api-data";
 
 const props = defineProps<{ kind: SourceKind; tunnel: TunnelStatus["state"] }>();
-const badge = computed(() => ({ mysql: "MY", postgresql: "PG", clickhouse: "CH", sql: "SQL", mcp: "MCP" })[props.kind]);
+const badge = computed(() => ({ mysql: "MY", postgresql: "PG", clickhouse: "CH", sqlite: "SQ", sql: "SQL", mcp: "MCP" })[props.kind]);
 const badgeColor = computed(
-  () => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", clickhouse: "var(--d-badge-ch)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind],
+  () => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", clickhouse: "var(--d-badge-ch)", sqlite: "var(--d-badge-lite)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind],
 );
 const dot = computed(() => ({ connected: "var(--d-ok)", connecting: "var(--d-orange)", failed: "var(--d-error)", disconnected: "" })[props.tunnel]);
 </script>

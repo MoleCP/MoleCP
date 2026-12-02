@@ -10,6 +10,11 @@ use molecp_sql::sqlite;
 use molecp_sql::tabular::TabularResult;
 use molecp_ssh::sealed::{self, MasterKey};
 
+use std::sync::Arc;
+
+use molecp_core::models::{SqliteFile, SqliteProcess};
+
+use crate::access::RemoteFiles;
 use crate::db::{ClientStatus, CommandSpec, run_client};
 
 /// A query on a file runs at most this long (the client is killed after it).
@@ -85,6 +90,174 @@ pub fn error_text(stderr: &str, code: i32) -> String {
         format!("sqlite3 exited with code {code}")
     } else {
         text.to_owned()
+    }
+}
+
+/// Largest file copied to this computer (a bigger one is read on the server).
+pub const MAX_COPY: usize = 512 * 1024 * 1024;
+
+/// One `SQLite` module of a server, ready to run checked statements (Data tab, MCP, catalog).
+#[derive(Clone)]
+pub struct SqliteAccess {
+    /// Database source id – also the file session key (`sqlite:<id>`) and the cache entry.
+    pub source: String,
+    pub server: String,
+    /// The module's path (absolute or `~/…`).
+    pub path: String,
+    pub file: SqliteFile,
+    /// The app's file sessions – `None` for a file on this computer (connection without host).
+    pub files: Option<Arc<dyn RemoteFiles>>,
+    /// Local `sqlite3` (processing on this computer).
+    pub client: Option<PathBuf>,
+    pub cache: SqliteCache,
+    /// Cache key; `None` = no cache (secret store locked / unavailable, or `cache-hours: 0`).
+    pub key: Option<Arc<MasterKey>>,
+    /// Folder for the decrypted copy where no memory file exists (macOS).
+    pub temp_dir: PathBuf,
+}
+
+impl std::fmt::Debug for SqliteAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SqliteAccess")
+            .field("source", &self.source)
+            .field("path", &self.path)
+            .field("file", &self.file)
+            .field("cached", &self.key.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SqliteAccess {
+    fn session(&self) -> String {
+        format!("sqlite:{}", self.source)
+    }
+
+    fn files(&self) -> Result<&Arc<dyn RemoteFiles>, String> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| "This SQLite file is on this computer".to_owned())
+    }
+
+    /// Logs in over the connection's ssh login (session master) and resolves `~/` against the login folder.
+    fn open(&self) -> Result<String, String> {
+        let home = self
+            .files()?
+            .open(&self.session(), &self.server, "files", false, true)?;
+        Ok(match self.path.strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+            None => self.path.clone(),
+        })
+    }
+
+    /// Runs a checked statement; the result as rows.
+    pub fn query(&self, statement: &str, max_rows: i64) -> Result<TabularResult, String> {
+        if self.files.is_none() {
+            // a file on this computer: read in place, read-only – always its current content
+            let client = self.client.as_ref().ok_or("No sqlite3 on this computer")?;
+            let path = local_path(&self.path);
+            if !path.is_file() {
+                return Err(format!("{} does not exist (or is not a file)", path.display()));
+            }
+            return run_local(client, LocalDatabase::File(&path), statement, max_rows);
+        }
+        let path = self.open()?;
+        match self.file.process {
+            SqliteProcess::Server => {
+                let command = remote_command(&path)?;
+                let out = self
+                    .files()?
+                    .run(
+                        &self.session(),
+                        &command,
+                        sqlite::script(statement, max_rows).as_bytes(),
+                    )
+                    .map_err(|e| server_error(&e))?;
+                Ok(sqlite::parse(&out))
+            }
+            SqliteProcess::Local => {
+                let client = self.client.as_ref().ok_or_else(|| {
+                    format!(
+                        "No sqlite3 on this computer – install it with `{}`",
+                        crate::db::install_hint(molecp_core::models::DatabaseEngine::Sqlite)
+                    )
+                })?;
+                let bytes = self.copy(&path)?;
+                let memory = molecp_platform::memfile::MemFile::create("molecp-sqlite", &bytes, &self.temp_dir)
+                    .map_err(|e| format!("Could not prepare the copy: {e}"))?;
+                drop(bytes);
+                run_local(client, LocalDatabase::Copy(memory.path()), statement, max_rows)
+            }
+        }
+    }
+
+    /// The file's bytes: the cached copy while the remote file is unchanged and the hours did not pass, else a fresh
+    /// download (cached encrypted again).
+    fn copy(&self, path: &str) -> Result<Vec<u8>, String> {
+        let stat = self.files()?.stat(&self.session(), path)?;
+        let state = format!(
+            "{} {}",
+            stat.size.unwrap_or_default(),
+            stat.modified.unwrap_or_default()
+        );
+        let now = molecp_platform::time::unix_now();
+        let hours = self.file.cache_hours;
+        if let Some(key) = self.key.as_deref().filter(|_| hours > 0)
+            && let Some(bytes) = self.cache.load(key, &self.source, &state, now, hours)
+        {
+            return Ok(bytes);
+        }
+        if stat
+            .size
+            .is_some_and(|s| usize::try_from(s).map_or(true, |s| s > MAX_COPY))
+        {
+            return Err(format!(
+                "The file is larger than {} MB – read it on the server (process: server)",
+                MAX_COPY / 1024 / 1024
+            ));
+        }
+        let mut bytes = Vec::new();
+        let mut too_big = false;
+        self.files()?.read(&self.session(), path, &mut |chunk| {
+            bytes.extend_from_slice(chunk);
+            too_big = bytes.len() > MAX_COPY;
+            !too_big
+        })?;
+        if too_big {
+            return Err("The file grew beyond the copy limit – read it on the server (process: server)".into());
+        }
+        if let Some(key) = self.key.as_deref().filter(|_| hours > 0) {
+            // a cache that cannot be written only costs the next download
+            let _ = self.cache.store(key, &self.source, &state, now, &bytes);
+        }
+        Ok(bytes)
+    }
+}
+
+/// A local path from the file: `~/` = the user's home folder.
+pub fn local_path(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => molecp_platform::paths::home().join(rest),
+        None => PathBuf::from(path),
+    }
+}
+
+/// When a local file last changed (seconds) – the catalog is refreshed when it is newer than the catalog (the user's
+/// wish: changes are noticed automatically, ADR 0052).
+pub fn local_modified(path: &str) -> Option<i64> {
+    let modified = std::fs::metadata(local_path(path)).ok()?.modified().ok()?;
+    i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
+}
+
+/// sqlite3 missing on the server is the common first-time error – say what to do.
+fn server_error(error: &str) -> String {
+    if error.contains("sqlite3: command not found") || error.contains("sqlite3: not found") {
+        "sqlite3 is not installed on the server – install it there (e.g. apt install sqlite3), or read a copy on this \
+         computer (Processing: on this computer)"
+            .to_owned()
+    } else if error.contains("unknown option: -safe") || error.contains("-safe") && error.contains("unknown") {
+        "The server's sqlite3 is older than 3.37 (no safe mode) – update it, or read a copy on this computer".to_owned()
+    } else {
+        error.to_owned()
     }
 }
 

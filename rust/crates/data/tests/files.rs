@@ -89,6 +89,9 @@ impl RemoteFiles for FakeRemote {
         }
         Ok(())
     }
+    fn run(&self, _key: &str, _command: &str, _stdin: &[u8]) -> Result<String, String> {
+        Err("no commands in this fake".into())
+    }
 }
 
 /// Answers access with `allow`, the summary question with `summary`; records what was asked.

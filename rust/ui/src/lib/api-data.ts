@@ -108,9 +108,9 @@
 import type { McpLogEntry } from "./api";
 
 /** SQL dialect of a Data source – MariaDB is "mysql" (ADR 0051), ClickHouse its own (ADR 0052). */
-export type Engine = "mysql" | "postgresql" | "clickhouse";
+export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite";
 /** Badge of a Data server: MY / PG / SQL (engine of the forward, ADR 0027) */
-export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sql" | "mcp";
+export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "sql" | "mcp";
 export type ColumnKind = "integer" | "decimal" | "text" | "date" | "json" | "binary" | "enumeration" | "bool" | "other";
 
 export type TunnelStatus =

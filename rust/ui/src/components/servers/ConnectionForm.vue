@@ -86,15 +86,20 @@ function setAlias(i: number, v: string) {
 const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
 const addItems = computed<MenuItem[]>(() =>
   (Object.keys(MODULE_INFO) as ModuleType[])
-    // without SSH only direct MCP servers and local folders; a local folder never belongs to an SSH connection
-    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "folder"))
+    // without SSH only direct MCP servers, local folders and SQLite files (ADR 0052); a local folder never belongs to an
+    // SSH connection
+    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "folder" || t === "database"))
     .map((t) => ({
-      label: MODULE_INFO[t].title,
+      label: !ssh.value && t === "database" ? "SQLite file" : MODULE_INFO[t].title,
       icon: MODULE_INFO[t].icon,
       tip: MODULE_INFO[t].hint,
       disabled: single(t) && d.value.modules.some((m) => m.type === t),
       action: () => {
         const m = emptyModule(t, d.value);
+        if (!ssh.value && t === "database") {
+          m.engine = "sqlite";
+          m.name = "sqlite";
+        }
         d.value.modules.push(m);
         if (t !== "terminal") editModule(m.id, true);
         cs.touch();
@@ -153,7 +158,7 @@ function scope(v: "team" | "personal") {
           <span class="fact"><Icon name="key" :size="12" />{{ loginText }}</span>
           <span class="fact" :class="{ orange: !hostKeyCount }"><Icon name="shield" :size="12" />{{ hostKeyCount ? `host key pinned${hostKeyCount > 1 ? ` (${hostKeyCount})` : ""}` : "no host key pinned" }}</span>
         </template>
-        <span v-else class="fact"><Icon :name="d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="12" />no SSH – MCP servers by URL and local folders</span>
+        <span v-else class="fact"><Icon :name="d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="12" />no SSH – MCP servers by URL, local folders and SQLite files</span>
         <span class="fact"><Icon name="folder" :size="12" />{{ d.group || "no group" }}</span>
         <span v-for="t in d.teams" :key="t" class="fact"><Icon name="tag" :size="12" />{{ t }}</span>
       </div>

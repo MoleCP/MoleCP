@@ -74,8 +74,7 @@ impl DatabaseEngine {
             "mariadb" => Some(Self::Mariadb),
             "postgresql" => Some(Self::Postgresql),
             "clickhouse" => Some(Self::Clickhouse),
-            // not in files yet: the SQLite transport (sqlite3 over ssh / on this computer) is its own change – the
-            // dialect, structure and catalog queries are prepared (ADR 0052)
+            "sqlite" => Some(Self::Sqlite),
             _ => None,
         }
     }
@@ -295,6 +294,42 @@ pub enum ForwardKind {
 }
 
 /// One `LocalForward` of a server.
+/// Where a `SQLite` file is read (ADR 0052).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SqliteProcess {
+    /// `sqlite3` on the server over the connection's ssh login (recommended – needs sqlite3 there).
+    #[default]
+    Server,
+    /// A copy fetched to this computer (cached encrypted) and read with the local `sqlite3`.
+    Local,
+}
+
+impl SqliteProcess {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Local => "local",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "server" => Some(Self::Server),
+            "local" => Some(Self::Local),
+            _ => None,
+        }
+    }
+}
+
+/// How a `SQLite` database module reads its file (ADR 0052; the path is the module's `target`). Such a module has no
+/// tunnel – its "forward" never gets a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SqliteFile {
+    pub process: SqliteProcess,
+    /// Hours a copy fetched to this computer is kept (encrypted); 0 = not cached.
+    pub cache_hours: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ForwardEntry {
     /// Optional label, e.g. "mysql".
@@ -312,6 +347,8 @@ pub struct ForwardEntry {
     pub ai: AiAccess,
     /// Database: TLS of the client connection (ADR 0047).
     pub tls: DatabaseTls,
+    /// `SQLite`: how the file (`target`) is read – `Some` only for `engine: sqlite`.
+    pub sqlite: Option<SqliteFile>,
 }
 
 impl ForwardEntry {
@@ -365,6 +402,8 @@ pub struct DatabaseSource {
     pub tls: DatabaseTls,
     /// Host name of the forward's target – what `tls: verify` checks the certificate against (empty for a socket).
     pub tls_name: String,
+    /// `SQLite` (ADR 0052): the file's path and how it is read; such a source has no tunnel.
+    pub sqlite: Option<(String, SqliteFile)>,
 }
 
 impl DatabaseSource {
@@ -577,6 +616,7 @@ impl ServerEntry {
                 tunnel: format!("{}{TUNNEL_SEPARATOR}{}", self.id, labels[index]),
                 tls: forward.tls,
                 tls_name: target_host(&forward.target).unwrap_or_default().to_owned(),
+                sqlite: forward.sqlite.map(|f| (forward.target.clone(), f)),
             });
         }
         sources

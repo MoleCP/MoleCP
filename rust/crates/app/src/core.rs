@@ -122,6 +122,9 @@ impl TunnelInfo for EngineAccess {
     fn servers(&self) -> Arc<Catalog> {
         Arc::new(self.engine.catalog())
     }
+    fn files(&self) -> Option<Arc<dyn RemoteFiles>> {
+        Some(Arc::new(EngineFiles(Arc::clone(&self.engine))))
+    }
     fn settings(&self) -> Settings {
         self.engine.settings()
     }
@@ -224,6 +227,9 @@ impl RemoteFiles for EngineFiles {
     }
     fn read(&self, key: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
         self.0.files_read(key, path, sink)
+    }
+    fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String> {
+        self.0.files_run(key, command, stdin)
     }
 }
 

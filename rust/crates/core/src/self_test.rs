@@ -16,6 +16,69 @@ pub fn run(c: &mut Checks) {
     cloud_access(c);
     file_modules(c);
     mariadb(c);
+    sqlite_modules(c);
+}
+
+/// `SQLite` modules (ADR 0052): a file path, no port; `process` / `cache-hours` kept; never a `LocalForward`.
+fn sqlite_modules(c: &mut Checks) {
+    let file = |module: &str| {
+        format!(
+            "format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  host: h\n  modules:\n\
+             \x20   - type: database\n      name: app\n      engine: sqlite\n{module}"
+        )
+    };
+    let good = file("      target: /srv/app/data.db\n      process: local\n      cache-hours: 12\n");
+    let loaded = connections::load(&good);
+    c.expect(
+        loaded.as_ref().is_ok_and(|f| {
+            let rendered = connections::render(f);
+            let source = f
+                .servers()
+                .first()
+                .and_then(|s| s.database_sources().into_iter().next());
+            rendered.contains("engine: sqlite")
+                && rendered.contains("process: local")
+                && rendered.contains("cache-hours: 12")
+                && source.is_some_and(|s| {
+                    s.sqlite.as_ref().is_some_and(|(path, f)| {
+                        path == "/srv/app/data.db"
+                            && f.process == crate::models::SqliteProcess::Local
+                            && f.cache_hours == 12
+                    })
+                })
+                && !config::render(
+                    &[],
+                    &[config::SelectedServer {
+                        server: &f.servers()[0],
+                        forward_ports: vec![None],
+                    }],
+                    &GlobalOptions::default(),
+                    "~/x",
+                    "t",
+                )
+                .contains("LocalForward")
+        }),
+        "sqlite: file module kept on save, no tunnel",
+    );
+    c.expect(
+        connections::load(&file("      target: data.db\n")).is_err()
+            && connections::load(&file("      target: /d.db\n      local-port: 33999\n")).is_err()
+            && connections::load(&file("      target: /d.db\n      process: elsewhere\n")).is_err()
+            && connections::load(&file("      target: /d.db\n      cache-hours: 9999\n")).is_err(),
+        "sqlite: relative path, port, unknown process and endless cache refused",
+    );
+    let local = |module: &str| {
+        format!(
+            "format: molecp-connections\nversion: 1\nconnections:\n- name: mine\n  modules:\n\
+             \x20   - type: database\n      name: notes\n      engine: sqlite\n      target: ~/notes.db\n{module}"
+        )
+    };
+    c.expect(
+        connections::load(&local("")).is_ok_and(|f| f.servers().is_empty() && f.local_databases().len() == 1)
+            && connections::load(&local("      process: local\n")).is_err()
+            && connections::load(&local("      cache-hours: 2\n")).is_err(),
+        "sqlite: a file on this computer needs no host, never an ssh entry, no process / cache",
+    );
 }
 
 /// MariaDB (ADR 0051): its own name in the file, the MySQL dialect and client everywhere else.

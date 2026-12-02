@@ -197,6 +197,9 @@ check_all() {
     result $? "PostgreSQL: database login pwuser (password)" "database volume older than .env – rerun setup.sh without --keep-data"
     retry 120 docker compose exec -T db-clickhouse clickhouse client -q 'SELECT count() FROM analytics.page_views'
     result $? "ClickHouse: dummy data loaded"
+    retry 30 docker compose exec -T ssh-postgres sqlite3 -readonly -safe /home/dev/files/data/shop.db \
+        'SELECT count(*) FROM customers'
+    result $? "SQLite: sample database on ssh-postgres (sqlite3 installed)"
     retry 30 docker compose exec -T db-clickhouse clickhouse client --user dev --password "$(env_value DEV_DB_PASSWORD)" \
         -q 'SELECT 1'
     result $? "ClickHouse: database login dev (password)" "database volume older than .env – rerun setup.sh without --keep-data"
@@ -455,6 +458,16 @@ connections:
         engine: clickhouse
         local-port: 48902
         target: db-clickhouse.molecp.test:9000
+      - type: database
+        name: shop-sqlite
+        engine: sqlite
+        target: ~/files/data/shop.db
+      - type: database
+        name: shop-sqlite-copy
+        engine: sqlite
+        target: ~/files/data/shop.db
+        process: local
+        cache-hours: 1
       - type: files
         path: /home/dev/files
         ai: named

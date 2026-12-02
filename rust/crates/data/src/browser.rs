@@ -242,10 +242,17 @@ impl DataContext {
     /// Databases of the Data tab: every MySQL/PostgreSQL module of the Connect servers (or active ones) that is
     /// meant for the Data tab (`data-tab`, ADR 0033).
     pub fn sources(&self) -> Vec<Source> {
+        // local SQLite files: a changed file gets a fresh table list (ADR 0052) – cheap when nothing changed
+        self.updater
+            .update_local_files(self.app.as_ref(), self.secrets.as_ref());
         let settings = self.app.settings();
         db::all_sources(self.app.as_ref())
             .into_iter()
-            .filter(|(s, db)| db.data_tab && (settings.connect_servers.contains(&s.id) || self.app.is_active(&s.id)))
+            // a SQLite file on this computer (no host) is always there, like a local folder (ADR 0052)
+            .filter(|(s, db)| {
+                db.data_tab
+                    && (s.host.is_empty() || settings.connect_servers.contains(&s.id) || self.app.is_active(&s.id))
+            })
             .map(|(server, db)| Source { server, db })
             .collect()
     }
@@ -260,7 +267,7 @@ impl DataContext {
     /// The database's own module tunnel must be connected (ADR 0033); the error names the server.
     fn require_tunnel(&self, source: &Source) -> Result<(), DataError> {
         let server = source.server.id.clone();
-        match self.app.tunnel_state(&source.db.tunnel) {
+        match crate::db::source_state(self.app.as_ref(), &source.db) {
             TunnelStatus::Connected => Ok(()),
             TunnelStatus::Connecting(_) => Err(DataError::TunnelMissing {
                 server,
@@ -571,7 +578,7 @@ impl DataContext {
         }
         let source = self.source(server)?;
         let engine = source.db.engine;
-        if self.app.tunnel_state(&source.db.tunnel) != TunnelStatus::Connected {
+        if crate::db::source_state(self.app.as_ref(), &source.db) != TunnelStatus::Connected {
             return Err(DataError::TunnelMissing {
                 server: source.server.id.clone(),
                 connecting: false,

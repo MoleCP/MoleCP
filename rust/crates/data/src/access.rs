@@ -57,6 +57,10 @@ pub trait TunnelInfo: Send + Sync {
     fn connect(&self, id: &str);
     /// Why connections cannot be started right now (user name missing, connections.yaml broken, …).
     fn connection_blocker(&self) -> Option<String>;
+    /// The app's remote file sessions – `SQLite` modules read their file through them (ADR 0052).
+    fn files(&self) -> Option<Arc<dyn RemoteFiles>> {
+        None
+    }
 }
 
 /// Saved secrets of database logins (account `database <id>`), implemented on top of `molecp-auth`.
@@ -82,6 +86,8 @@ pub trait RemoteFiles: Send + Sync {
     fn stat(&self, key: &str, path: &str) -> Result<Listed, String>;
     /// Streams the file to `sink` until EOF or `sink` returns `false`.
     fn read(&self, key: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String>;
+    /// Runs a command on the server of an open session with `stdin` (`sqlite3`, ADR 0052); stdout or the error.
+    fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String>;
 }
 
 /// The user's answer to "store file summaries?" (ADR 0037).

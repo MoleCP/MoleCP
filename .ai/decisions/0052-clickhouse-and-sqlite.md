@@ -1,5 +1,5 @@
 # 0052 ClickHouse as a database engine; SQLite prepared
-**Status:** accepted for ClickHouse (2026-12-01); SQLite: decided design, transport not built yet (extends 0027, 0031)
+**Status:** accepted (2026-12-01/02) – extends 0027, 0031
 **Context:** The user asked for more database types (translated: "MariaDB, SQLite, ClickHouse"), working in the Data
 tab and for AI assistants, with Docker containers to test against. MariaDB: ADR 0051.
 **Decision – ClickHouse:**
@@ -18,8 +18,14 @@ tab and for AI assistants, with Docker containers to test against. MariaDB: ADR 
   check – the client only sees `127.0.0.1` (like the MySQL clients).
 - Table functions (`file()`, `url()`, `remote()`) are governed by the server's grants – recommend a read-only user.
 - Test: `testenv` service `db-clickhouse` (module `clickhouse` on `dev-postgres-key`), `crates/data/tests/clickhouse_e2e.rs`.
-**Decision – SQLite (design, not in files yet):** `DatabaseEngine::Sqlite` is not parsed from connections.yaml until
-the transport exists; dialect, structure and catalog queries are in place and tested:
+**Decision – SQLite:** `engine: sqlite`, the file as `target` (`/…` or `~/…`), `process: server | local`,
+`cache-hours` (default 24, ≤ 720). The module is a database "forward" that never gets a port (no tunnel, also not
+through a port override – `View::forward_port`); `DatabaseSource::sqlite` carries the file. It reads through the app's
+file sessions (`RemoteFiles::open/stat/read/run`, `TunnelInfo::files`): `~/` resolved against the login folder;
+`db::source_state` counts it as connected; MCP `connect_server` asks like a tunnel outside the MCP scope. Settings →
+Connections has "Test" (`database_test`). The cached copy is valid while size + modification time (seconds, what
+SFTP / `find` report) are unchanged – a change within the same second with the same size is not noticed; a database in
+WAL mode may have recent data only in `-wal` (not copied) – read such files on the server.
 - Processing chosen per module: on the server (recommended – `ssh <alias> sqlite3 -readonly -safe <quoted path>` over
   the session master, the statement on stdin; needs sqlite3 ≥ 3.37 there) or on this computer (the file copied over
   SFTP into the private temp folder, read with the local `sqlite3`). Local files: a database module with
@@ -37,3 +43,11 @@ the transport exists; dialect, structure and catalog queries are in place and te
   on macOS (user accepted that with a visible hint). Writes into the deserialized copy only change sqlite3's memory.
 - Local files: changes are detected automatically (modification time / size before a query and by a file watch for
   the catalog) – user's wish.
+- **Files on this computer**: a database module with `engine: sqlite` in a connection without host (like `folder`; no
+  `process` / `cache-hours`). `ConnectionsFile::local_databases` projects such connections into
+  `Catalog::local_databases` – a list beside `servers`, so they never reach an ssh config, Connect, tunnels or exports;
+  only the database paths look at both (`Catalog::database_servers`: Data tab, MCP, catalog, Test). Read in place with
+  the local `sqlite3 -readonly -safe` (always the current content). In the MCP scope like a local folder.
+- **Changes noticed automatically** (user's wish): `CatalogUpdater::update_local_files` – whenever the Data tab lists its
+  sources – collects a local file's catalog when it is missing or the file changed after it (modification time).
+  A SQLite file on a server gets its catalog through Reload / `refresh_catalog` (no automatic ssh login).

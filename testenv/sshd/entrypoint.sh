@@ -36,6 +36,18 @@ sample_files() {
     printf '{"server": "%s", "dummy": true, "items": [1, 2, 3]}\n' "$(hostname)" > "$files/config.json"
     head -c 5242880 /dev/urandom > "$files/random-5mb.bin"
     printf 'name with spaces\n' > "$files/Ümlaut & Spaces/file with spaces.txt"
+    # SQLite sample database (ADR 0052): read on the server or as a local copy
+    mkdir -p "$files/data"
+    sqlite3 "$files/data/shop.db" <<'SQL'
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT, plan TEXT DEFAULT 'basic');
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), amount REAL, note TEXT);
+CREATE INDEX orders_customer ON orders (customer_id);
+CREATE VIEW plan_counts AS SELECT plan, count(*) AS n FROM customers GROUP BY plan;
+INSERT INTO customers VALUES (1, 'Max Mustermann', 'München', 'pro'), (2, 'Erika Musterfrau', 'Köln', 'plus'),
+    (3, 'Hans Beispiel', NULL, 'basic');
+INSERT INTO orders VALUES (1, 1, 49.99, 'line1
+line2'), (2, 2, 19.99, NULL), (3, 1, 49.99, 'tab	inside');
+SQL
     # text documents for AI summaries (find_files / read_file / save_summary)
     cat > "$files/docs/plans.md" <<'DOC'
 # Subscription plans (dummy)

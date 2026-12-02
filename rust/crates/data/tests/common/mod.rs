@@ -55,12 +55,22 @@ pub const SERVERS: &str = "\
     - type: files
 ";
 
-#[derive(Debug)]
 pub struct FakeApp {
     pub catalog: Arc<Catalog>,
     pub settings: Mutex<Settings>,
     pub states: Mutex<HashMap<String, TunnelStatus>>,
     pub connects: Mutex<Vec<String>>,
+    /// File sessions (`SQLite` modules, ADR 0052) – none by default.
+    #[allow(dead_code)] // only the SQLite test sets it
+    pub files: Mutex<Option<Arc<dyn molecp_data::access::RemoteFiles>>>,
+}
+
+impl std::fmt::Debug for FakeApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeApp")
+            .field("catalog", &self.catalog)
+            .finish_non_exhaustive()
+    }
 }
 
 impl FakeApp {
@@ -77,6 +87,7 @@ impl FakeApp {
             settings: Mutex::new(settings),
             states: Mutex::new(HashMap::new()),
             connects: Mutex::new(Vec::new()),
+            files: Mutex::new(None),
         })
     }
 
@@ -92,6 +103,7 @@ impl FakeApp {
             settings: Mutex::new(settings),
             states: Mutex::new(HashMap::new()),
             connects: Mutex::new(Vec::new()),
+            files: Mutex::new(None),
         })
     }
 
@@ -103,6 +115,9 @@ impl FakeApp {
 impl TunnelInfo for FakeApp {
     fn servers(&self) -> Arc<Catalog> {
         Arc::clone(&self.catalog)
+    }
+    fn files(&self) -> Option<Arc<dyn molecp_data::access::RemoteFiles>> {
+        self.files.lock().unwrap().clone()
     }
     fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()

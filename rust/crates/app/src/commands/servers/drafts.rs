@@ -6,10 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use molecp_core::connections::{
-    self, Connection, ConnectionsFile, DatabaseModule, FileAi, FileProtocol, FileScope, FolderModule, ForwardModule,
-    McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
+    self, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi, FileProtocol, FileScope,
+    FolderModule, ForwardModule, McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
 };
-use molecp_core::models::{AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, is_valid_alias};
+use molecp_core::models::{
+    AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile, SqliteProcess,
+    is_valid_alias,
+};
 use molecp_core::text::{last_path_component, trim_blank};
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +169,10 @@ pub struct ModuleDraft {
     pub data_tab: bool,
     /// Database: TLS of the client connection (ADR 0047).
     pub tls: TlsDraft,
+    /// `SQLite` (ADR 0052): read a copy on this computer instead of `sqlite3` on the server.
+    pub sqlite_local: bool,
+    /// `SQLite`: hours the local copy is cached, whole number; empty = the default (24).
+    pub cache_hours: String,
     /// Database, files and mount modules: use by AI assistants (ADR 0033, 0037).
     pub ai: AiDraft,
     /// Files module: `scp` = the server has no SFTP subsystem – AI file access uses `scp -O` (ADR 0037).
@@ -354,6 +361,10 @@ impl ModuleDraft {
                     DatabaseTls::Require => TlsDraft::Require,
                     DatabaseTls::Verify => TlsDraft::Verify,
                 };
+                if let Some(s) = db.sqlite {
+                    d.sqlite_local = s.process == SqliteProcess::Local;
+                    d.cache_hours = s.cache_hours.to_string();
+                }
             }
             ModuleKind::Forward(f) => {
                 d.kind = ModuleType::Forward;
@@ -514,6 +525,20 @@ impl ModuleDraft {
                         TlsDraft::Require => DatabaseTls::Require,
                         TlsDraft::Verify => DatabaseTls::Verify,
                     },
+                    sqlite: (engine == DatabaseEngine::Sqlite).then(|| SqliteFile {
+                        process: if self.sqlite_local {
+                            SqliteProcess::Local
+                        } else {
+                            SqliteProcess::Server
+                        },
+                        cache_hours: match trim_blank(&self.cache_hours) {
+                            "" => DEFAULT_CACHE_HOURS,
+                            text => text.parse().unwrap_or_else(|_| {
+                                problems.push(format!("{label}: cache hours must be a whole number"));
+                                DEFAULT_CACHE_HOURS
+                            }),
+                        },
+                    }),
                 })
             }
             ModuleType::Forward => ModuleKind::Forward(ForwardModule {

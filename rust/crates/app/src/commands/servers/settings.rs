@@ -265,6 +265,7 @@ pub struct Tools {
     pub mysql: ToolStatus,
     pub psql: ToolStatus,
     pub clickhouse: ToolStatus,
+    pub sqlite: ToolStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -328,6 +329,8 @@ pub struct SettingsStatus {
     pub has_mysql_servers: bool,
     /// A connection has a `ClickHouse` module (ADR 0052).
     pub has_clickhouse_servers: bool,
+    /// A `SQLite` module reads its copy on this computer – Settings → Databases shows sqlite3 then (ADR 0052).
+    pub has_local_sqlite: bool,
     /// A connection has a mount module – Settings → Mounts is shown only then.
     pub has_mounts: bool,
     pub catalog: CatalogStatus,
@@ -482,10 +485,17 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
                 install: requirements::client_install(DatabaseEngine::Postgresql),
             },
             clickhouse: tool_status(&settings, DatabaseEngine::Clickhouse),
+            sqlite: tool_status(&settings, DatabaseEngine::Sqlite),
         },
         has_postgres_servers: has_engine(&catalog, DatabaseEngine::Postgresql),
         has_mysql_servers: has_engine(&catalog, DatabaseEngine::Mysql),
         has_clickhouse_servers: has_engine(&catalog, DatabaseEngine::Clickhouse),
+        has_local_sqlite: catalog.selectable().any(|s| {
+            s.forwards.iter().any(|f| {
+                f.sqlite
+                    .is_some_and(|q| q.process == molecp_core::models::SqliteProcess::Local)
+            })
+        }),
         has_mounts: catalog.selectable().any(|s| s.sftp.is_some()),
         catalog: CatalogStatus {
             summary: core.updater.summary().text,

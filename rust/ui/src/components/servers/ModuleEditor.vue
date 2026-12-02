@@ -5,6 +5,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
 import { api, type ConnectionDraft, type DraftEngine, type ModuleDraft } from "../../lib/api";
+import { isMac } from "../../lib/platform";
 import { MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
 import ModulePersonal from "./ModulePersonal.vue";
@@ -37,7 +38,36 @@ const scope = computed({
   },
 });
 const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== props.draft.id).flatMap((x) => x.aliasList.filter(Boolean)));
-const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", mariadb: "/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432", clickhouse: "127.0.0.1:9000" } as const;
+const databaseTargets = {
+  mysql: "/var/run/mysqld/mysqld.sock",
+  mariadb: "/run/mysqld/mysqld.sock",
+  postgresql: "127.0.0.1:5432",
+  clickhouse: "127.0.0.1:9000",
+  sqlite: "",
+} as const;
+/** A connection without host: a SQLite file on this computer (ADR 0052). */
+const onThisComputer = computed(() => !props.draft.host.trim());
+async function chooseDatabaseFile() {
+  const path = await api.chooseDatabaseFile().catch(() => null);
+  if (path) {
+    m.value.target = path;
+    cs.touch();
+  }
+}
+const testing = ref(false);
+const testResult = ref<{ ok: boolean; text: string } | null>(null);
+async function test() {
+  testing.value = true;
+  testResult.value = null;
+  try {
+    const text = await api.databaseTest(cs.savedId(props.draft) ?? "", m.value.name);
+    testResult.value = { ok: true, text };
+  } catch (e) {
+    testResult.value = { ok: false, text: String(e) };
+  } finally {
+    testing.value = false;
+  }
+}
 const aiTip =
   "AI assistants (MoleCP's MCP file tools): not shared = no file source; offered = listed in list_file_sources; only when named = only when you name it. You are asked before any access; remote files are read over SFTP, never through a mount.";
 async function chooseFolder() {
@@ -198,15 +228,53 @@ const tlsTip =
     </template>
 
     <template v-else-if="module.type === 'database'">
-      <FormRow label="Engine">
+      <FormRow v-if="!onThisComputer" label="Engine">
         <Segmented
           :model-value="module.engine"
-          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }]"
+          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }, { value: 'sqlite', label: 'SQLite' }]"
           @update:model-value="engine($event as DraftEngine)"
         />
       </FormRow>
       <FormRow label="Name"><input v-model="module.name" placeholder="e.g. mysql" class="short" /></FormRow>
-      <FormRow label="Forward">
+      <template v-if="module.engine === 'sqlite' && onThisComputer">
+        <FormRow label="File">
+          <input v-model="module.target" placeholder="~/data/app.db on this computer" class="grow" />
+          <button class="btn" @click="chooseDatabaseFile">Choose…</button>
+        </FormRow>
+        <FormRow>
+          <span class="muted small">Read in place with sqlite3 on this computer, read-only – changes to the file show up on their own.</span>
+        </FormRow>
+      </template>
+      <template v-else-if="module.engine === 'sqlite'">
+        <FormRow label="File">
+          <input v-model="module.target" placeholder="/srv/app/data.db or ~/data/app.db on the server" class="grow" />
+        </FormRow>
+        <FormRow label="Read">
+          <Segmented
+            :model-value="module.sqliteLocal ? 'local' : 'server'"
+            :options="[{ value: 'server', label: 'on the server (recommended)' }, { value: 'local', label: 'on this computer' }]"
+            @update:model-value="module.sqliteLocal = $event === 'local'; cs.touch()"
+          />
+        </FormRow>
+        <FormRow>
+          <span class="muted small">{{
+            module.sqliteLocal
+              ? "A copy of the file is fetched over SSH and read with sqlite3 on this computer – nothing has to be installed on the server."
+              : "sqlite3 runs on the server (version 3.37 or newer must be installed there); only results travel."
+          }}</span>
+        </FormRow>
+        <template v-if="module.sqliteLocal">
+          <FormRow label="Cache">
+            <input v-model="module.cacheHours" class="port" inputmode="numeric" placeholder="24" v-tip="'Hours the copy is kept (encrypted) – 0 = fetch it for every query'" />
+            <span class="muted">hours, encrypted</span>
+          </FormRow>
+          <FormRow v-if="isMac()">
+            <span class="orange small row"><Icon name="warning" />On macOS the decrypted copy lies in MoleCP's private temp folder while a query runs
+              (Linux keeps it in memory only).</span>
+          </FormRow>
+        </template>
+      </template>
+      <FormRow v-else label="Forward">
         <input v-model="module.localPort" placeholder="33059" class="port" v-tip="'Local port'" />
         <Icon name="arrowRight" class="muted" />
         <input v-model="module.target" placeholder="/var/run/mysqld/mysqld.sock or host:port" class="grow" />
@@ -219,7 +287,13 @@ const tlsTip =
           <option value="off">AI: off</option>
         </select>
       </FormRow>
-      <FormRow label="TLS">
+      <FormRow v-if="cs.savedId(draft)" label="Test">
+        <button class="btn" :disabled="testing" v-tip="'Connects like the Data tab and counts the tables – save your changes first'" @click="test">
+          <Icon name="checkCircle" />Test
+        </button>
+        <span v-if="testResult" :class="testResult.ok ? 'green' : 'red'" class="small selectable">{{ testResult.text }}</span>
+      </FormRow>
+      <FormRow v-if="module.engine !== 'sqlite'" label="TLS">
         <select v-model="module.tls" class="short" v-tip="tlsTip">
           <option value="prefer">when offered</option>
           <option value="require">required</option>

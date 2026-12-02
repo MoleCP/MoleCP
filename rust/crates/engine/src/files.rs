@@ -329,6 +329,19 @@ impl Engine {
         result
     }
 
+    /// `ssh <alias> -- <command>` over the session's master with `stdin` fed to it – `sqlite3` on the server
+    /// (ADR 0052). The command is built by the caller with `remote_cmd::quote` for every value. stdout capped like a
+    /// listing; the error is the last stderr line.
+    pub fn files_run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String> {
+        let (alias, master, _) = self.files_session(key)?;
+        let mut args = vec!["-F".to_owned(), self.config_arg()];
+        args.extend(self.mux_options(&master));
+        args.extend(["-o", "ClearAllForwardings=yes", "-T", &alias, "--", command].map(str::to_owned));
+        let mut cmd = process::command(&self.tools().ssh, &args, &self.hooks.child_env());
+        cmd.stdin(Stdio::piped());
+        Self::run_command(cmd, Some(stdin.to_vec()))
+    }
+
     /// `ssh <alias> -- <command>` over the master; stdout (capped), error from stderr when it fails.
     fn files_command(&self, alias: &str, master: &str, command: &str) -> Result<String, String> {
         let mut args = vec!["-F".to_owned(), self.config_arg()];
@@ -339,9 +352,21 @@ impl Engine {
 
     /// Runs ssh / scp, collects stdout and stderr (capped), waits ≤ 2 minutes.
     fn run_tool(&self, program: &std::path::Path, args: &[String]) -> Result<String, String> {
-        let mut cmd = process::command(program, args, &self.hooks.child_env());
+        Self::run_command(process::command(program, args, &self.hooks.child_env()), None)
+    }
+
+    /// [`Self::run_tool`] with an optional stdin written on its own thread (the command's stdin must be piped).
+    fn run_command(mut cmd: std::process::Command, stdin: Option<Vec<u8>>) -> Result<String, String> {
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let proc = Proc::spawn(&mut cmd).map_err(|e| format!("Could not start {}: {e}", program.display()))?;
+        let program = cmd.get_program().to_string_lossy().into_owned();
+        let proc = Proc::spawn(&mut cmd).map_err(|e| format!("Could not start {program}: {e}"))?;
+        let stdin_thread = match (stdin, proc.take_stdin()) {
+            (Some(data), Some(mut pipe)) => Some(std::thread::spawn(move || {
+                use std::io::Write as _;
+                let _ = pipe.write_all(&data);
+            })),
+            _ => None,
+        };
         let read = |stream: Option<Box<dyn std::io::Read + Send>>| {
             let data = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&data);
@@ -363,6 +388,9 @@ impl Engine {
         });
         let _ = out_thread.join();
         let _ = err_thread.join();
+        if let Some(handle) = stdin_thread {
+            let _ = handle.join();
+        }
         let stdout = String::from_utf8_lossy(&lock(&out)).into_owned();
         let stderr = String::from_utf8_lossy(&lock(&err)).into_owned();
         if code == 0 || (code != -1 && !stdout.is_empty() && stderr.trim().is_empty()) {
