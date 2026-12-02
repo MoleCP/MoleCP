@@ -83,9 +83,17 @@ fn mongodb_end_to_end() {
     let server = app.catalog.server("mongosrv").unwrap().clone();
     let source = server.database_source("mongosrv").unwrap();
     let connection = db::database_connection(app.as_ref(), secrets.as_ref(), &server, &source, false).unwrap();
-    let spec = connection.mongo_command("{}".into());
+    let home = dir.join("mongosh-home");
+    molecp_data::mongo_session::use_home(home.clone());
+    let spec = connection.mongo_command("{}");
     assert!(spec.args.iter().all(|a| !a.contains(&password)));
+    assert!(spec.env.iter().all(|(_, v)| !v.contains(&password)) && spec.secret_env.is_none());
+    assert!(
+        spec.stdin.as_deref().unwrap().starts_with("{\"user\":\"dev\""),
+        "the login goes through stdin"
+    );
     assert_eq!(spec.args.last().map(String::as_str), Some(molecp_sql::mongo::SCRIPT));
+    assert_eq!(connection.keep_open.as_deref(), Some("mongosrv+mongodb"));
 
     // catalog: collections, the view, sampled fields – no values
     let schema = updater.run_update("mongosrv", &connection).unwrap();
@@ -107,6 +115,40 @@ fn mongodb_end_to_end() {
     );
     let json = serde_json::to_string(&schema).unwrap();
     assert!(!json.contains("Mustermann"), "the catalog holds no values");
+
+    // kept open while the tunnel is connected: the second request does not start a shell; no logs, no telemetry
+    // the catalog run above already opened the shell – start from none
+    molecp_data::mongo_session::prune(&|_| false, true);
+    assert_eq!(molecp_data::mongo_session::open_count(), 0);
+    let first = std::time::Instant::now();
+    query(&ctx, "db.orders.countDocuments()", Some("shop")).result.unwrap();
+    let cold = first.elapsed();
+    assert_eq!(molecp_data::mongo_session::open_count(), 1);
+    let again = std::time::Instant::now();
+    query(&ctx, "db.orders.countDocuments()", Some("shop")).result.unwrap();
+    let warm = again.elapsed();
+    assert!(warm < cold && warm.as_millis() < 300, "cold {cold:?}, warm {warm:?}");
+    let shell_files: Vec<String> = std::fs::read_dir(home.join(".mongodb/mongosh"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(shell_files.iter().all(|f| !f.ends_with("_log")), "{shell_files:?}");
+    // one shell per request as before when the connection is not kept open (CLI)
+    let mut single = connection.clone();
+    single.keep_open = None;
+    assert_eq!(
+        single
+            .run_table("db.orders.countDocuments()", Some("shop"), 5)
+            .unwrap()
+            .rows,
+        [[Some("3".into())]]
+    );
+    // tunnel gone or saved passwords locked → the shell ends
+    molecp_data::mongo_session::prune(&|_| true, false);
+    assert_eq!(molecp_data::mongo_session::open_count(), 0);
+    query(&ctx, "db.orders.countDocuments()", Some("shop")).result.unwrap();
+    molecp_data::mongo_session::prune(&|tunnel| tunnel != "mongosrv+mongodb", true);
+    assert_eq!(molecp_data::mongo_session::open_count(), 0);
 
     // Query tab: shell syntax, documents → rows (non-ASCII intact, nested values JSON, key order kept)
     let outcome = query(

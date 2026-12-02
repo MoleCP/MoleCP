@@ -318,6 +318,20 @@ impl AppCore {
             on_updater.update_tunnel(on_access.as_ref(), on_secrets.as_ref(), id, false, false);
         }));
         engine.start_watchers();
+        // MongoDB (ADR 0054 addendum): a kept-open mongosh lives only while its tunnel is connected and the saved
+        // passwords are unlocked – checked every second, off the main thread
+        let (pruned_engine, pruned_auth) = (Arc::downgrade(&engine), Arc::downgrade(&auth));
+        std::thread::spawn(move || {
+            while let (Some(engine), Some(auth)) = (pruned_engine.upgrade(), pruned_auth.upgrade()) {
+                let unlocked = auth.is_unlocked();
+                molecp_data::mongo_session::prune(
+                    &|tunnel| engine.tunnel_state(tunnel) == molecp_engine::tunnels::TunnelStatus::Connected,
+                    unlocked,
+                );
+                drop((engine, auth));
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        });
         // builds before 2026-11-29 kept their files in ~/.ssh/molecp (ADR 0041) – off the main thread (ssh -O exit)
         let former = engine.clone();
         std::thread::spawn(move || former.clean_former_dir(&molecp_platform::paths::former_app_ssh_dir()));
@@ -437,6 +451,7 @@ impl AppCore {
     /// stop the sockets – nothing may write into the app's folders while they are removed.
     pub fn shutdown_for_reset(&self) {
         self.freeze_settings();
+        molecp_data::mongo_session::close_all();
         self.files.end_all();
         self.engine.shutdown_for_reset();
         if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {
@@ -449,6 +464,7 @@ impl AppCore {
 
     /// Normal quit: tunnels end with the app, sockets are released (masters/mounts stay – ADR 0009/0020).
     pub fn shutdown(&self) {
+        molecp_data::mongo_session::close_all();
         self.files.end_all();
         self.engine.terminate_all();
         if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {

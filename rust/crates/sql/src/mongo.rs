@@ -23,58 +23,124 @@ use std::fmt::Write as _;
 use crate::read_only::Rejection;
 use crate::tabular::TabularResult;
 
-/// The fixed `mongosh` script (`--eval`): the request comes on stdin, the login from the environment
-/// (`MOLECP_MONGO_*`, the password never in argv). Prints one Extended JSON document per line.
-pub const SCRIPT: &str = r"const r = EJSON.parse(require('fs').readFileSync(0, 'utf8'));
+/// The fixed `mongosh` script (`--eval`) – no text of the user or an AI assistant is ever part of it. stdin carries
+/// the login as the first line (`{"user", "password", "authDb"}`, `{}` = none – the password never in argv or the
+/// environment), then one request per line (`Request::wire`). Each request prints its documents as Extended JSON,
+/// one per line, and ends with a line `END_MARKER` + `{}` or `{"error": …}`; the shell then reads the next line, so
+/// one process can serve several requests (kept open while the tunnel is connected – `molecp_data::mongo_session`).
+/// Port and TLS come from the environment (`MOLECP_MONGO_PORT`, `MOLECP_MONGO_TLS`).
+pub const SCRIPT: &str = r"const fs = require('fs');
 const env = process.env;
+const END = '\u0001MOLECP-END ';
+let pending = Buffer.alloc(0);
+const chunk = Buffer.alloc(65536);
+const nextLine = () => {
+  for (;;) {
+    const i = pending.indexOf(10);
+    if (i >= 0) { const line = pending.subarray(0, i).toString('utf8'); pending = pending.subarray(i + 1); return line; }
+    let n = 0;
+    try { n = fs.readSync(0, chunk, 0, chunk.length, null); } catch (e) { if (e.code === 'EAGAIN') { sleep(5); continue; } throw e; }
+    if (n === 0) return null;
+    pending = Buffer.concat([pending, chunk.subarray(0, n)]);
+  }
+};
+const login = JSON.parse(nextLine() || '{}');
 let uri = 'mongodb://';
-if (env.MOLECP_MONGO_USER) uri += encodeURIComponent(env.MOLECP_MONGO_USER) + ':' + encodeURIComponent(env.MOLECP_MONGO_PASSWORD || '') + '@';
+if (login.user) uri += encodeURIComponent(login.user) + ':' + encodeURIComponent(login.password || '') + '@';
 uri += '127.0.0.1:' + env.MOLECP_MONGO_PORT + '/?directConnection=true&serverSelectionTimeoutMS=10000&appName=MoleCP';
-if (env.MOLECP_MONGO_USER) uri += '&authSource=' + encodeURIComponent(env.MOLECP_MONGO_AUTH_DB || 'admin');
+if (login.user) uri += '&authSource=' + encodeURIComponent(login.authDb || 'admin');
 if (env.MOLECP_MONGO_TLS === '1') uri += '&tls=true&tlsAllowInvalidCertificates=true&tlsAllowInvalidHostnames=true';
-const client = new Mongo(uri);
-const max = r.maxRows;
+login.password = '';
+let client = null;
+try { client = new Mongo(uri); } catch (e) { print(END + JSON.stringify({ error: String(e.message || e), fatal: true })); quit(1); }
+uri = '';
 const ms = 110000;
 const out = (d) => print(EJSON.stringify(d, { relaxed: true }));
 const each = (cursor, n) => { let i = 0; while (i < n && cursor.hasNext()) { out(cursor.next()); i++; } };
 const dbs = () => client.getDB('admin').adminCommand({ listDatabases: 1, nameOnly: true, authorizedDatabases: true }).databases.map((d) => d.name);
 const colls = (d) => d.getCollectionInfos({}, { nameOnly: true, authorizedCollections: true });
-const base = r.db ? client.getDB(r.db) : null;
-const c = r.collection ? base.getCollection(r.collection) : null;
-switch (r.op) {
-  case 'find': { let q = c.find(r.filter, r.projection || undefined).maxTimeMS(ms); if (r.sort) q = q.sort(r.sort); if (r.skip) q = q.skip(r.skip); q = q.limit(r.limit ? Math.min(r.limit, max) : max); each(q, max); break; }
-  case 'aggregate': each(c.aggregate(r.pipeline, { maxTimeMS: ms }), max); break;
-  case 'count': out({ count: c.countDocuments(r.filter, { maxTimeMS: ms }) }); break;
-  case 'distinct': c.distinct(r.key, r.filter, { maxTimeMS: ms }).slice(0, max).forEach((v) => out({ value: v })); break;
-  case 'indexes': c.getIndexes().slice(0, max).forEach(out); break;
-  case 'collections': colls(base).slice(0, max).forEach((i) => out({ name: i.name, type: i.type })); break;
-  case 'databases': dbs().slice(0, max).forEach((n) => out({ name: n })); break;
-  case 'sample': each(c.aggregate([{ $sample: { size: r.size } }], { maxTimeMS: ms }), r.size); break;
-  case 'catalog': {
-    let left = r.maxCollections;
-    for (const name of dbs()) {
-      if (name === 'admin' || name === 'config' || name === 'local') continue;
-      const d = client.getDB(name);
-      let infos = [];
-      try { infos = colls(d); } catch (e) { out({ db: name, error: String(e.message || e) }); continue; }
-      for (const i of infos) {
-        if (left-- <= 0) break;
-        if (i.name.startsWith('system.')) continue;
-        const line = { db: name, collection: i.name, type: i.type };
-        try {
-          const x = d.getCollection(i.name);
-          if (i.type === 'collection') line.count = x.estimatedDocumentCount();
-          const stage = i.type === 'view' ? { $limit: r.size } : { $sample: { size: r.size } };
-          line.sample = x.aggregate([stage], { maxTimeMS: 20000 }).toArray();
-        } catch (e) { line.error = String(e.message || e); }
-        out(line);
+const run = (r) => {
+  const max = r.maxRows;
+  const base = r.db ? client.getDB(r.db) : null;
+  const c = r.collection ? base.getCollection(r.collection) : null;
+  switch (r.op) {
+    case 'find': { let q = c.find(r.filter, r.projection || undefined).maxTimeMS(ms); if (r.sort) q = q.sort(r.sort); if (r.skip) q = q.skip(r.skip); q = q.limit(r.limit ? Math.min(r.limit, max) : max); each(q, max); break; }
+    case 'aggregate': each(c.aggregate(r.pipeline, { maxTimeMS: ms }), max); break;
+    case 'count': out({ count: c.countDocuments(r.filter, { maxTimeMS: ms }) }); break;
+    case 'distinct': c.distinct(r.key, r.filter, { maxTimeMS: ms }).slice(0, max).forEach((v) => out({ value: v })); break;
+    case 'indexes': c.getIndexes().slice(0, max).forEach(out); break;
+    case 'collections': colls(base).slice(0, max).forEach((i) => out({ name: i.name, type: i.type })); break;
+    case 'databases': dbs().slice(0, max).forEach((n) => out({ name: n })); break;
+    case 'sample': each(c.aggregate([{ $sample: { size: r.size } }], { maxTimeMS: ms }), r.size); break;
+    case 'catalog': {
+      let left = r.maxCollections;
+      for (const name of dbs()) {
+        if (name === 'admin' || name === 'config' || name === 'local') continue;
+        const d = client.getDB(name);
+        let infos = [];
+        try { infos = colls(d); } catch (e) { out({ db: name, error: String(e.message || e) }); continue; }
+        for (const i of infos) {
+          if (left-- <= 0) break;
+          if (i.name.startsWith('system.')) continue;
+          const line = { db: name, collection: i.name, type: i.type };
+          try {
+            const x = d.getCollection(i.name);
+            if (i.type === 'collection') line.count = x.estimatedDocumentCount();
+            const stage = i.type === 'view' ? { $limit: r.size } : { $sample: { size: r.size } };
+            line.sample = x.aggregate([stage], { maxTimeMS: 20000 }).toArray();
+          } catch (e) { line.error = String(e.message || e); }
+          out(line);
+        }
       }
+      break;
     }
-    break;
+    default: throw new Error('unknown request');
   }
-  default: throw new Error('unknown request');
+};
+for (;;) {
+  const line = nextLine();
+  if (line === null) break;
+  if (!line.trim()) continue;
+  try { run(EJSON.parse(line)); print(END + '{}'); } catch (e) { print(END + JSON.stringify({ error: String(e.message || e) })); }
 }
 ";
+
+/// Starts the line that ends the output of one request (followed by `{}` or `{"error": …}`). U+0001 never starts a
+/// document line.
+pub const END_MARKER: &str = "\u{1}MOLECP-END ";
+
+/// The login line the script reads first (JSON; `None` = no login). The password goes only through stdin.
+pub fn login_line(user: Option<(&str, &str, &str)>) -> String {
+    let mut line = match user {
+        Some((user, password, auth_db)) => format!(
+            "{{\"user\":{},\"password\":{},\"authDb\":{}}}",
+            json_string(user),
+            json_string(password),
+            json_string(auth_db)
+        ),
+        None => "{}".to_owned(),
+    };
+    line.push('\n');
+    line
+}
+
+/// The answer to one request: the document lines before the end marker and the error the marker names. `None` =
+/// no end marker (the shell died – its stderr names why).
+pub fn split_reply(lines: &[String]) -> Option<(Vec<Fields>, Option<String>)> {
+    let end = lines.iter().position(|l| l.starts_with(END_MARKER))?;
+    let status = Doc::parse_json(&lines[end][END_MARKER.len()..]);
+    let error = status
+        .as_ref()
+        .and_then(|s| s.get("error"))
+        .and_then(Doc::as_str)
+        .map(str::to_owned);
+    Some((documents(&lines[..end].join("\n")), error))
+}
+
+/// The config `mongosh` reads from its home folder: no telemetry, no log files. MoleCP starts mongosh with an own,
+/// private home folder – mongosh ignored `DO_NOT_TRACK` and wrote one log file per run to `~/.mongodb/mongosh`
+/// (seen 2026-12-02), and the user's own mongosh settings stay untouched.
+pub const SHELL_CONFIG: &str = "{\"enableTelemetry\":false,\"disableLogging\":true}\n";
 
 /// Documents per collection the catalog reads to name its fields.
 pub const CATALOG_SAMPLE: i64 = 20;
@@ -1636,6 +1702,29 @@ mod tests {
         assert_eq!(fields, ["last", "first"]);
         let text = d(r#"{"key": {"body": "text"}, "name": "body_text"}"#);
         assert_eq!(index(text.as_object().unwrap()).unwrap().3, "text");
+    }
+
+    #[test]
+    fn replies_and_login_line() {
+        let lines: Vec<String> = ["{\"a\":1}", "{\"a\":2}", &format!("{END_MARKER}{{}}"), "{\"next\":1}"]
+            .iter()
+            .map(|l| (*l).to_owned())
+            .collect();
+        let (docs, error) = split_reply(&lines).unwrap();
+        assert_eq!((docs.len(), error), (2, None));
+        let failed = vec![format!("{END_MARKER}{{\"error\":\"not authorized\"}}")];
+        assert_eq!(split_reply(&failed).unwrap().1.as_deref(), Some("not authorized"));
+        assert!(split_reply(&["{}".to_owned()]).is_none());
+        let line = login_line(Some(("dev", "p\"w\n", "admin")));
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1, "{line}");
+        assert_eq!(
+            Doc::parse_json(line.trim_end())
+                .unwrap()
+                .get("password")
+                .and_then(Doc::as_str),
+            Some("p\"w\n")
+        );
+        assert_eq!(login_line(None), "{}\n");
     }
 
     #[test]

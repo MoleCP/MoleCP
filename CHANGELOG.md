@@ -15,7 +15,10 @@ entries are sorted by build date, newest first.
   key pattern; the Query tab takes read commands like `HGETALL user:1`. **AI assistants** get the same, and the data
   catalog lists collections with their fields and Redis key groups (never values). Everything is read-only: MoleCP
   checks every request itself – writes, `$where`/JavaScript, `KEYS` and scripts are refused before anything is sent.
-  Needs **mongosh** / **redis-cli** on this computer (Settings → Requirements shows the install command).
+  Needs **mongosh** / **redis-cli** on this computer (Settings → Requirements shows the install command). MoleCP
+  keeps mongosh running while the database's tunnel is connected, so requests answer in milliseconds instead of
+  about a second; it gets the password only through its input (never the command line or environment) and writes no
+  log files and sends no telemetry.
 - **Terminal on a login without a shell**: when a server allows no shell for your login (`/sbin/nologin`, `/bin/false`
   or `ForceCommand internal-sftp` – tunnels and files still work), MoleCP now checks this before it opens the terminal
   window: no window opens, and the connection's row says "The server allows no shell for this login" with the

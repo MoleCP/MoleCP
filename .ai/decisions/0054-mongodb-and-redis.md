@@ -48,10 +48,23 @@ server's decision. Everything so far is SQL (`ReadOnlySQL`, `TableQuery`, lexer,
   instructions say so), `browse_table` takes `database.collection` / `db0.prefix:*` (split at the first dot) with a
   filter document / key pattern, `describe_table` reads MongoDB indexes live. No new tool names: assistants already
   know the four, and the check is the same one the Data tab uses.
-- mongosh keeps its own log under `~/.mongodb/mongosh/` (outside MoleCP's folders, not removed by Reset); requests
-  reach it only as JSON on stdin, passwords never. Telemetry is turned off with `DO_NOT_TRACK=1`.
+- mongosh runs with its own home folder (`<app runtime folder>/mongosh-home`, 0700, removed by Reset) whose config
+  turns telemetry and log files off (`mongo::SHELL_CONFIG`). `DO_NOT_TRACK=1` alone was ignored: mongosh sent
+  telemetry and wrote one log file per run to `~/.mongodb/mongosh` (seen 2026-12-02) – the user's own mongosh
+  settings are never touched.
 - Tests: `testenv` services `db-mongo` and `db-redis` (modules `mongodb` 48903 and `redis` 48904 on
   `dev-postgres-key`; the `dev` users may write on purpose), `crates/data/tests/mongo_e2e.rs` and `redis_e2e.rs`.
 **Consequences:** two more clients to install; MongoDB requests are a subset of the shell (pipelines incl. `$lookup`
-work, JavaScript helpers and variables do not); mongosh starts in about a second per request; Redis counts over a
+work, JavaScript helpers and variables do not); Redis counts over a
 pattern are approximate beyond 200 SCAN rounds.
+
+**Addendum 2026-12-02 – mongosh kept open, login over stdin** (user, translated: "can mongosh be kept alive … tie it to
+Connect"): a shell start costs ≈ 0.6–1 s, a running shell answers in milliseconds. `molecp_data::mongo_session` keeps
+one shell per tunnel + client + login and sends it one request per line; the fixed script loops over its stdin and
+ends every answer with a marker line (`mongo::END_MARKER`). Every request is still checked in Rust right before it is
+written. The password reaches the shell only as the first stdin line (`mongo::login_line`) – never argv or the
+environment, also for single runs – and the script forgets it after connecting. The shell lives only while its
+module's tunnel is connected (no idle timeout – the user ties it to Connect): the app checks every second and ends it
+when the tunnel is down or the saved passwords are locked (a request needs the unlocked password anyway); a changed
+password, a login error, a timeout, too much output or a dead shell end it as well; Reset and quit end all. Requests to
+one shell run one after another. The CLI keeps the one-shell-per-request mode.

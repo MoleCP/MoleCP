@@ -158,6 +158,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/lib.rs` | Database and MCP parts root |
 | `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, mongosh script, redis-cli) |
 | `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy, local files |
+| `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
@@ -195,7 +196,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`$XDG_RUNTIME_DIR`).
 - App runtime folder (ADR 0041, `paths::app_runtime_dir`, 0700): macOS `~/Library/Caches/MoleCP/` (Linux
   `/run/user/<uid>/molecp/`, fallback `/tmp/molecp-<uid>/`): `connections.conf` (app-internal config, written before
-  every ssh start), `cm-*` control sockets, terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
+  every ssh start), `cm-*` control sockets, `mongosh-home/` (mongosh's private home: config without telemetry and logs – ADR 0054),
+  terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
   `test-login.batch` / `upload-<id>.batch`.
 - Logs (ADR 0041, `paths::log_dir`, 0700, `EnginePaths::log_file`): macOS `~/Library/Logs/MoleCP/` (Linux
   `~/.local/state/molecp/log/`): `session-*.log`, `mount-*.log`, `tunnel-*.log` (all attempts appended,

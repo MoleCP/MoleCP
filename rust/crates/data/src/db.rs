@@ -353,6 +353,9 @@ pub struct DatabaseConnection {
     pub tls: client::ClientTls,
     /// `SQLite` (ADR 0052): the file and how it is read – no client process of this struct, no tunnel.
     pub sqlite: Option<crate::sqlite::SqliteAccess>,
+    /// `MongoDB` (ADR 0054 addendum): the module's tunnel – `mongosh` stays open while it is connected
+    /// (`mongo_session`). `None` = one shell per request (CLI, tests).
+    pub keep_open: Option<String>,
 }
 
 impl fmt::Debug for DatabaseConnection {
@@ -366,6 +369,7 @@ impl fmt::Debug for DatabaseConnection {
             .field("database", &self.database)
             .field("tls", &self.tls)
             .field("sqlite", &self.sqlite)
+            .field("keep_open", &self.keep_open)
             .finish()
     }
 }
@@ -458,23 +462,22 @@ impl DatabaseConnection {
         }
     }
 
-    /// `mongosh` run (ADR 0054): the fixed script (`mongo::SCRIPT`) – never text from the user – reads the checked
-    /// request (`wire`) on stdin; port, login and TLS come from the environment, the password only in
-    /// `MOLECP_MONGO_PASSWORD`. No `~/.mongoshrc.js`, no telemetry.
-    pub fn mongo_command(&self, wire: String) -> CommandSpec {
+    /// `mongosh` run (ADR 0054): the fixed script (`mongo::SCRIPT`) – never text from the user. stdin carries the login
+    /// line (the password only there, never argv or the environment) and the checked request (`wire`); port and TLS
+    /// come from the environment. Its own home folder: no telemetry, no log files, no `~/.mongoshrc.js`.
+    pub fn mongo_command(&self, wire: &str) -> CommandSpec {
+        let home = crate::mongo_session::shell_home();
         let mut env: Vec<(String, String)> = vec![
             ("MOLECP_MONGO_PORT".into(), self.port.to_string()),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
             ("DO_NOT_TRACK".into(), "1".into()),
         ];
-        if !self.user.is_empty() && self.password.is_some() {
-            env.push(("MOLECP_MONGO_USER".into(), self.user.clone()));
-            if let Some(auth) = self.database.as_deref().filter(|d| !d.is_empty()) {
-                env.push(("MOLECP_MONGO_AUTH_DB".into(), auth.to_owned()));
-            }
-        }
         if self.tls.mode != molecp_core::models::DatabaseTls::Prefer {
             env.push(("MOLECP_MONGO_TLS".into(), "1".into()));
         }
+        let mut stdin = molecp_sql::mongo::login_line(self.mongo_login());
+        stdin.push_str(wire);
+        stdin.push('\n');
         CommandSpec {
             program: self.client.clone(),
             args: vec![
@@ -486,11 +489,24 @@ impl DatabaseConnection {
             ],
             env_remove_prefix: "MOLECP_MONGO",
             env,
-            secret_env: self.secret_env("MOLECP_MONGO_PASSWORD"),
-            stdin: Some(wire),
+            secret_env: None,
+            stdin: Some(stdin),
             stdin_file: None,
             timeout: MONGOSH_TIMEOUT,
         }
+    }
+
+    /// User, password and authentication database (empty = admin) – only with a saved password; without one the
+    /// shell connects without a login.
+    fn mongo_login(&self) -> Option<(&str, &str, &str)> {
+        let password = self.password.as_ref()?;
+        (!self.user.is_empty()).then(|| {
+            (
+                self.user.as_str(),
+                password.expose(),
+                self.database.as_deref().unwrap_or(""),
+            )
+        })
     }
 
     /// `redis-cli` run (ADR 0054): checked commands on stdin, one per line (`redis::Command::line` – the words that
@@ -522,7 +538,8 @@ impl DatabaseConnection {
     }
 
     /// Runs a `MongoDB` request: checked again (the one place every request passes right before the client) and
-    /// sent; the documents printed. `Err` = refusal or the shell's error.
+    /// sent – to the shell kept open for the module's tunnel (`keep_open`), else to a shell of its own. `Err` =
+    /// refusal or the shell's error.
     pub fn mongo_documents(
         &self,
         statement: &str,
@@ -531,10 +548,27 @@ impl DatabaseConnection {
     ) -> Result<Vec<molecp_sql::mongo::Fields>, String> {
         let request = molecp_sql::mongo::parse(statement).map_err(|r| format!("Refused: {r}"))?;
         let wire = request.wire(database, max_rows).map_err(|r| format!("Refused: {r}"))?;
-        let output = run_client(&self.mongo_command(wire));
-        match output.status {
-            ClientStatus::Exited(0) => Ok(molecp_sql::mongo::documents(&output.stdout)),
-            ClientStatus::Exited(code) => {
+        if let Some(tunnel) = &self.keep_open {
+            let login = self.mongo_login();
+            let key = crate::mongo_session::SessionKey {
+                tunnel: tunnel.clone(),
+                port: self.port,
+                client: self.client.clone(),
+                tls: self.tls.mode != molecp_core::models::DatabaseTls::Prefer,
+                user: login.map(|(u, _, _)| u.to_owned()).unwrap_or_default(),
+                auth_db: login.map(|(_, _, a)| a.to_owned()).unwrap_or_default(),
+            };
+            let password = login.and(self.password.as_ref());
+            return crate::mongo_session::run(&key, password, &wire, MONGOSH_TIMEOUT, MAX_CLIENT_STDOUT);
+        }
+        crate::mongo_session::prepare_home(&crate::mongo_session::shell_home())
+            .map_err(|e| format!("Could not prepare mongosh's folder: {e}"))?;
+        let output = run_client(&self.mongo_command(&wire));
+        let lines: Vec<String> = output.stdout.lines().map(str::to_owned).collect();
+        match (&output.status, molecp_sql::mongo::split_reply(&lines)) {
+            (ClientStatus::Exited(_), Some((docs, None))) => Ok(docs),
+            (ClientStatus::Exited(_), Some((_, Some(error)))) => Err(error),
+            (ClientStatus::Exited(code), None) => {
                 let error = molecp_sql::mongo::error_text(&output.stderr);
                 Err(if error.is_empty() {
                     format!("mongosh exited with code {code}")
@@ -542,7 +576,7 @@ impl DatabaseConnection {
                     error
                 })
             }
-            other => Err(Self::status_error(other, MONGOSH_TIMEOUT)),
+            (other, _) => Err(Self::status_error(other.clone(), MONGOSH_TIMEOUT)),
         }
     }
 
@@ -790,6 +824,7 @@ fn sqlite_connection(
             key,
             temp_dir: runtime.join("sqlite-read"),
         }),
+        keep_open: None,
     })
 }
 
@@ -981,6 +1016,7 @@ pub fn database_connection(
             database: postgres_default,
             tls: source_tls(source),
             sqlite: None,
+            keep_open: (engine == DatabaseEngine::Mongodb).then(|| source.tunnel.clone()),
         });
     };
     let password = match secrets.stored_secret(&login.secret_account(), interactive) {
@@ -1015,6 +1051,7 @@ pub fn database_connection(
         },
         tls: source_tls(source),
         sqlite: None,
+        keep_open: (engine == DatabaseEngine::Mongodb).then(|| source.tunnel.clone()),
     })
 }
 
@@ -1033,6 +1070,7 @@ mod tests {
             database: None,
             tls: client::ClientTls::default(),
             sqlite: None,
+            keep_open: None,
         }
     }
 
