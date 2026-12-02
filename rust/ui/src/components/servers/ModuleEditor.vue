@@ -37,7 +37,7 @@ const scope = computed({
   },
 });
 const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== props.draft.id).flatMap((x) => x.aliasList.filter(Boolean)));
-const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", mariadb: "/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432" } as const;
+const databaseTargets = { mysql: "/var/run/mysqld/mysqld.sock", mariadb: "/run/mysqld/mysqld.sock", postgresql: "127.0.0.1:5432", clickhouse: "127.0.0.1:9000" } as const;
 const aiTip =
   "AI assistants (MoleCP's MCP file tools): not shared = no file source; offered = listed in list_file_sources; only when named = only when you name it. You are asked before any access; remote files are read over SFTP, never through a mount.";
 async function chooseFolder() {
@@ -201,7 +201,7 @@ const tlsTip =
       <FormRow label="Engine">
         <Segmented
           :model-value="module.engine"
-          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }]"
+          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }]"
           @update:model-value="engine($event as DraftEngine)"
         />
       </FormRow>

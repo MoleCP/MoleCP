@@ -257,6 +257,12 @@ pub struct Settings {
     pub mysql_path: String,
     #[serde(default)]
     pub psql_path: String,
+    /// `clickhouse-client` / `clickhouse` (ADR 0052); empty = detected.
+    #[serde(default)]
+    pub clickhouse_path: String,
+    /// `sqlite3` on this computer – `SQLite` files read here (ADR 0052); empty = detected.
+    #[serde(default)]
+    pub sqlite_path: String,
     #[serde(default)]
     pub terminal_app: String,
     #[serde(default)]
@@ -354,6 +360,8 @@ fn unreachable_defaults() -> Settings {
         sshfs_options: default_sshfs_options(),
         mysql_path: String::new(),
         psql_path: String::new(),
+        clickhouse_path: String::new(),
+        sqlite_path: String::new(),
         terminal_app: String::new(),
         favorite_groups: Vec::new(),
         extra_categories: Vec::new(),
@@ -540,6 +548,17 @@ impl Settings {
     pub fn module_identity(&self, server_id: &str, module: &str) -> Option<SshIdentity> {
         let id = self.file_module(server_id, module).identity;
         self.ssh_identities.iter().find(|i| i.id == id).cloned()
+    }
+
+    /// The client path set for an engine (empty = detected); `MariaDB` shares MySQL's (ADR 0051).
+    pub fn client_setting(&self, engine: molecp_core::models::DatabaseEngine) -> &str {
+        use molecp_core::models::DatabaseEngine as E;
+        match engine {
+            E::Mysql | E::Mariadb => &self.mysql_path,
+            E::Postgresql => &self.psql_path,
+            E::Clickhouse => &self.clickhouse_path,
+            E::Sqlite => &self.sqlite_path,
+        }
     }
 
     /// Local port of a forward key: override (0 = off) or the yaml default.

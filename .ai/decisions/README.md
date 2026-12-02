@@ -57,3 +57,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0049 | AddKeysToAgent per SSH identity, written only when asked |
 | 0050 | Host key pins live in the connection; errors lead there |
 | 0051 | MariaDB as its own database engine (MySQL dialect) |
+| 0052 | ClickHouse as a database engine; SQLite prepared |

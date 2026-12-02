@@ -1,0 +1,39 @@
+# 0052 ClickHouse as a database engine; SQLite prepared
+**Status:** accepted for ClickHouse (2026-12-01); SQLite: decided design, transport not built yet (extends 0027, 0031)
+**Context:** The user asked for more database types (translated: "MariaDB, SQLite, ClickHouse"), working in the Data
+tab and for AI assistants, with Docker containers to test against. MariaDB: ADR 0051.
+**Decision – ClickHouse:**
+- `engine: clickhouse` – a database module like the others: a tunnel to the native protocol (`127.0.0.1:9000` target
+  by default), the client on this computer (`clickhouse-client`, or the single `clickhouse` binary with `client` as
+  first argument; `clickhousePath` in settings).
+- Read-only: the server enforces it – `--readonly=2` (no writes, settings stay changeable; `1` would refuse the row
+  limit MoleCP sets) – plus `molecp_sql::read_only` as second line: backticks/`#` comments like MySQL, `INTO OUTFILE`
+  refused (any `INTO`), and `$` outside strings refused: a heredoc (`$$'$$`) is text the scanner would read as code,
+  so a quote inside could hide a second statement from it.
+- Password only in `CLICKHOUSE_PASSWORD`; every other `CLICKHOUSE*` variable of the user is removed.
+- Output `TabSeparatedWithNames` with NULL printed as `NULL` – the MySQL batch parsers read it (Data grid, MCP,
+  catalog). Row limit: `max_result_rows` + `result_overflow_mode=break`; `max_execution_time=110`.
+- Catalog from `system.columns` / `system.tables` (system databases left out), structure from `system.columns`
+  (primary key = sorting key prefix, no foreign keys). TLS `require`/`verify` = `--secure` without the certificate
+  check – the client only sees `127.0.0.1` (like the MySQL clients).
+- Table functions (`file()`, `url()`, `remote()`) are governed by the server's grants – recommend a read-only user.
+- Test: `testenv` service `db-clickhouse` (module `clickhouse` on `dev-postgres-key`), `crates/data/tests/clickhouse_e2e.rs`.
+**Decision – SQLite (design, not in files yet):** `DatabaseEngine::Sqlite` is not parsed from connections.yaml until
+the transport exists; dialect, structure and catalog queries are in place and tested:
+- Processing chosen per module: on the server (recommended – `ssh <alias> sqlite3 -readonly -safe <quoted path>` over
+  the session master, the statement on stdin; needs sqlite3 ≥ 3.37 there) or on this computer (the file copied over
+  SFTP into the private temp folder, read with the local `sqlite3`). Local files: a database module with
+  `engine: sqlite` in a connection without host (like `folder`).
+- Read-only: the file opened read-only (`-readonly`), `-safe` (no `.shell` / `.output` / `ATTACH` …), and the check:
+  no `PRAGMA`, no line starting with `.`, no `[…]` identifiers (scanner/server mismatch), single statement.
+- A "Test" button: sqlite3 present (version), file readable, tables found – each failure names the next step.
+- Cache of a copy processed on this computer (user, 2026-12-01, translated): hours as an integer field, default 24.
+  Encrypted at rest (XChaCha20-Poly1305, `molecp_data::sqlite::SqliteCache`, key in the secret store account
+  "sqlite cache key"); invalid when the remote file's size / modification time changed or the hours passed.
+- Reading a copy: decrypted into `molecp_platform::memfile::MemFile` and handed to sqlite3 as stdin with
+  `-deserialize` – Linux: a memfd, never on a disk (a `/proc/<pid>/fd` path cannot be opened by sqlite3, it resolves
+  the link to `/memfd:… (deleted)`; stdin avoids inheriting a descriptor into other children). macOS has no memfd:
+  a 0600 file in the private temp folder for the query – the module editor says so when the copy is processed locally
+  on macOS (user accepted that with a visible hint). Writes into the deserialized copy only change sqlite3's memory.
+- Local files: changes are detected automatically (modification time / size before a query and by a file watch for
+  the catalog) – user's wish.

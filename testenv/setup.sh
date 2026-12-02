@@ -195,6 +195,11 @@ check_all() {
     PGPASSWORD=$(env_value DEV_DB_PASSWORD) retry 30 docker compose exec -T -e PGPASSWORD db-postgres \
         psql -h 127.0.0.1 -U pwuser -d crm -tAc 'SELECT 1'
     result $? "PostgreSQL: database login pwuser (password)" "database volume older than .env – rerun setup.sh without --keep-data"
+    retry 120 docker compose exec -T db-clickhouse clickhouse client -q 'SELECT count() FROM analytics.page_views'
+    result $? "ClickHouse: dummy data loaded"
+    retry 30 docker compose exec -T db-clickhouse clickhouse client --user dev --password "$(env_value DEV_DB_PASSWORD)" \
+        -q 'SELECT 1'
+    result $? "ClickHouse: database login dev (password)" "database volume older than .env – rerun setup.sh without --keep-data"
     retry 60 docker compose exec -T mcp-oauth python -c \
         "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/.well-known/oauth-protected-resource')"
     result $? "common MCP server answers"
@@ -445,6 +450,11 @@ connections:
         engine: postgresql
         local-port: 48901
         target: db-postgres.molecp.test:5432
+      - type: database
+        name: clickhouse
+        engine: clickhouse
+        local-port: 48902
+        target: db-clickhouse.molecp.test:9000
       - type: files
         path: /home/dev/files
         ai: named

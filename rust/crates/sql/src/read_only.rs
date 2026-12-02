@@ -51,6 +51,9 @@ pub fn allowed_starts(engine: DatabaseEngine) -> &'static [&'static str] {
     match engine {
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb => &["select", "show", "describe", "desc", "explain", "with"],
         DatabaseEngine::Postgresql => &["select", "show", "explain", "with"],
+        DatabaseEngine::Clickhouse => &["select", "show", "describe", "desc", "explain", "with", "exists"],
+        // no PRAGMA: several of them write (journal_mode, user_version …)
+        DatabaseEngine::Sqlite => &["select", "explain", "with"],
     }
 }
 
@@ -60,6 +63,9 @@ const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not
 /// Returns the statement as one line without comments (newlines inside strings stay).
 pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     let mysql = engine.is_mysql();
+    // ADR 0052: ClickHouse and SQLite quote identifiers with backticks too; ClickHouse also knows `#` comments
+    let backticks = mysql || matches!(engine, DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite);
+    let hash_comments = mysql || engine == DatabaseEngine::Clickhouse;
     let chars: Vec<char> = sql.chars().collect();
     let n = chars.len();
     let mut normalized = String::new();
@@ -73,6 +79,8 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
         let c = chars[i];
         let line_comment = if mysql {
             (c == '-' && at(i + 1) == Some('-') && at(i + 2).is_none_or(char::is_whitespace)) || c == '#'
+        } else if hash_comments {
+            (c == '-' && at(i + 1) == Some('-')) || c == '#'
         } else {
             c == '-' && at(i + 1) == Some('-')
         };
@@ -101,8 +109,23 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
             code.push(' ');
             continue;
         }
+        // ClickHouse heredocs ($$…$$, $tag$…$tag$) and SQLite's [identifier] quote text this scanner would read as
+        // code – a quote inside could hide a second statement from it (ADR 0052). Refused instead of parsed.
+        if engine == DatabaseEngine::Clickhouse && c == '$' {
+            return Err(Rejection::new(
+                "$ outside strings (heredocs) is not allowed – use '…' strings",
+            ));
+        }
+        if engine == DatabaseEngine::Sqlite && c == '[' {
+            return Err(Rejection::new(
+                "[…] identifiers are not allowed – quote with \"…\" instead",
+            ));
+        }
         // PostgreSQL dollar quote: $$…$$ or $tag$…$tag$ (not $1 parameters, not inside identifiers)
-        if !mysql && c == '$' && !is_identifier(if i > 0 { Some(chars[i - 1]) } else { None }) {
+        if engine == DatabaseEngine::Postgresql
+            && c == '$'
+            && !is_identifier(if i > 0 { Some(chars[i - 1]) } else { None })
+        {
             let mut tag_end = i + 1;
             while let Some(t) = at(tag_end) {
                 if !(t.is_alphabetic() || t == '_' || (tag_end > i + 1 && t.is_numeric())) {
@@ -131,7 +154,7 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
                 continue;
             }
         }
-        if c == '\'' || c == '"' || (mysql && c == '`') {
+        if c == '\'' || c == '"' || (backticks && c == '`') {
             let mut end = i + 1;
             let mut closed = false;
             while end < n {
@@ -187,6 +210,13 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     }
     if checked.contains('\\') {
         return Err(Rejection::new("backslash commands are not allowed"));
+    }
+    // sqlite3 reads its input line by line: a line starting with "." would be a shell command (`.shell`, `.output`)
+    // – `-safe` refuses those too, this is the second line (ADR 0052)
+    if engine == DatabaseEngine::Sqlite && statement.lines().any(|l| l.trim_start().starts_with('.')) {
+        return Err(Rejection::new(
+            "a line starting with “.” is not allowed (sqlite3 dot command)",
+        ));
     }
     let lower = checked.to_lowercase();
     let first: String = lower.chars().take_while(|c| c.is_alphabetic()).collect();

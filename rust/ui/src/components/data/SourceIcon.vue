@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // Tunnel status dot + data source badge (SourceIcon): green connected, orange connecting, red failed, grey ring off;
-// MY = MySQL, PG = PostgreSQL, SQL = not recognized, MCP = remote MCP server (ADR 0036). Letter badges, no vendor
+// MY = MySQL / MariaDB, PG = PostgreSQL, CH = ClickHouse, SQL = not recognized, MCP = remote MCP server (ADR 0036). Letter badges, no vendor
 // logos (ADR 0027).
 import { computed } from "vue";
 import type { SourceKind, TunnelStatus } from "../../lib/api-data";
 
 const props = defineProps<{ kind: SourceKind; tunnel: TunnelStatus["state"] }>();
-const badge = computed(() => ({ mysql: "MY", postgresql: "PG", sql: "SQL", mcp: "MCP" })[props.kind]);
-const badgeColor = computed(() => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind]);
+const badge = computed(() => ({ mysql: "MY", postgresql: "PG", clickhouse: "CH", sql: "SQL", mcp: "MCP" })[props.kind]);
+const badgeColor = computed(
+  () => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", clickhouse: "var(--d-badge-ch)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind],
+);
 const dot = computed(() => ({ connected: "var(--d-ok)", connecting: "var(--d-orange)", failed: "var(--d-error)", disconnected: "" })[props.tunnel]);
 </script>
 

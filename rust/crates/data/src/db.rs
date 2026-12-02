@@ -62,6 +62,26 @@ pub const PSQL_CANDIDATES: &[&str] = &[
     "/usr/bin/psql",
 ];
 
+/// `ClickHouse`'s client: the `clickhouse-client` link of the packages, or the single `clickhouse` binary (Homebrew cask,
+/// the curl installer) that takes `client` as its first argument (ADR 0052).
+pub const CLICKHOUSE_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/bin/clickhouse-client",
+    "/opt/homebrew/bin/clickhouse",
+    "/usr/local/bin/clickhouse-client",
+    "/usr/local/bin/clickhouse",
+    "/home/linuxbrew/.linuxbrew/bin/clickhouse",
+    "/usr/bin/clickhouse-client",
+    "/usr/bin/clickhouse",
+];
+
+/// `sqlite3` on this computer (macOS ships one; Homebrew's is newer).
+pub const SQLITE_CANDIDATES: &[&str] = &[
+    "/opt/homebrew/opt/sqlite/bin/sqlite3",
+    "/usr/local/opt/sqlite/bin/sqlite3",
+    "/home/linuxbrew/.linuxbrew/bin/sqlite3",
+    "/usr/bin/sqlite3",
+];
+
 /// Install command shown when no client was found (Requirements tab).
 pub fn install_hint(engine: DatabaseEngine) -> &'static str {
     let mac = std::env::consts::OS == "macos";
@@ -73,6 +93,12 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
         (DatabaseEngine::Mysql, false) => "sudo apt install default-mysql-client (or your distribution's mysql client)",
         (DatabaseEngine::Mariadb, false) => "sudo apt install mariadb-client (or your distribution's mariadb client)",
         (DatabaseEngine::Postgresql, false) => "sudo apt install postgresql-client (or your distribution's psql)",
+        (DatabaseEngine::Clickhouse, true) => "brew install --cask clickhouse",
+        (DatabaseEngine::Clickhouse, false) => {
+            "curl https://clickhouse.com/ | sh (or your distribution's clickhouse-client)"
+        }
+        (DatabaseEngine::Sqlite, true) => "brew install sqlite",
+        (DatabaseEngine::Sqlite, false) => "sudo apt install sqlite3 (or your distribution's sqlite3)",
     }
 }
 
@@ -96,6 +122,8 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
     let candidates = match engine {
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb => MYSQL_CANDIDATES,
         DatabaseEngine::Postgresql => PSQL_CANDIDATES,
+        DatabaseEngine::Clickhouse => CLICKHOUSE_CANDIDATES,
+        DatabaseEngine::Sqlite => SQLITE_CANDIDATES,
     };
     candidates.iter().map(PathBuf::from).find(|p| is_executable(p))
 }
@@ -119,6 +147,8 @@ pub const MAX_CLIENT_STDERR: usize = 1024 * 1024;
 
 pub const MYSQL_TIMEOUT: Duration = Duration::from_secs(120);
 pub const PSQL_TIMEOUT: Duration = Duration::from_secs(130);
+/// The server stops a query after `max_execution_time` (110 s) – the client gets a little longer.
+pub const CLICKHOUSE_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// Everything needed to start one client run. `Debug` never shows the password.
 #[derive(Clone)]
@@ -132,6 +162,8 @@ pub struct CommandSpec {
     /// The password variable (`MYSQL_PWD` / `PGPASSWORD`) – the only place a password goes.
     pub secret_env: Option<(&'static str, Secret)>,
     pub stdin: Option<String>,
+    /// A file to read as stdin instead (a `SQLite` copy in a memory file, ADR 0052) – wins over `stdin`.
+    pub stdin_file: Option<PathBuf>,
     pub timeout: Duration,
 }
 
@@ -205,14 +237,21 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
     if let Some((key, value)) = &spec.secret_env {
         command.env(key, value.expose());
     }
-    command
-        .stdin(if spec.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let stdin = match &spec.stdin_file {
+        Some(path) => match std::fs::File::open(path) {
+            Ok(file) => Stdio::from(file),
+            Err(e) => {
+                return ClientOutput {
+                    status: ClientStatus::SpawnFailed(format!("Could not open the database copy: {e}")),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                };
+            }
+        },
+        None if spec.stdin.is_some() => Stdio::piped(),
+        None => Stdio::null(),
+    };
+    command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -336,6 +375,7 @@ impl DatabaseConnection {
             env: Vec::new(),
             secret_env: self.secret_env("MYSQL_PWD"),
             stdin: Some(client::mysql_script(statement, max_rows)),
+            stdin_file: None,
             timeout: MYSQL_TIMEOUT,
         }
     }
@@ -359,17 +399,40 @@ impl DatabaseConnection {
             ],
             secret_env: self.secret_env("PGPASSWORD"),
             stdin: None,
+            stdin_file: None,
             timeout: PSQL_TIMEOUT,
+        }
+    }
+
+    /// `clickhouse-client` run (ADR 0052): the statement on stdin; `readonly=2` – the server refuses every write while
+    /// settings stay changeable (`readonly=1` would also refuse the row limit set here); the row limit breaks the
+    /// result instead of failing; NULL printed as `NULL` so the MySQL batch parsers read the output; the password only
+    /// in `CLICKHOUSE_PASSWORD`, every other `CLICKHOUSE*` variable of the user removed.
+    pub fn clickhouse_command(&self, statement: &str, database: Option<&str>, max_rows: i64) -> CommandSpec {
+        let single_binary = self.client.file_name().is_some_and(|n| n == "clickhouse");
+        let mut args: Vec<String> = Vec::new();
+        if single_binary {
+            args.push("client".into());
+        }
+        args.extend(client::clickhouse_arguments(
+            self.port, &self.user, database, max_rows, &self.tls,
+        ));
+        CommandSpec {
+            program: self.client.clone(),
+            args,
+            env_remove_prefix: "CLICKHOUSE",
+            env: Vec::new(),
+            secret_env: self.secret_env("CLICKHOUSE_PASSWORD"),
+            stdin: Some(format!("{statement}\n")),
+            stdin_file: None,
+            timeout: CLICKHOUSE_TIMEOUT,
         }
     }
 
     /// Runs the client; `Err` = error text (already the message the user/AI sees).
     fn execute(&self, spec: &CommandSpec) -> Result<String, String> {
         let output = run_client(spec);
-        let program = match self.engine {
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => "mysql",
-            DatabaseEngine::Postgresql => "psql",
-        };
+        let program = self.engine.client_name();
         match output.status {
             ClientStatus::Exited(0) => Ok(output.stdout),
             ClientStatus::Exited(code) => {
@@ -403,6 +466,10 @@ impl DatabaseConnection {
             DatabaseEngine::Postgresql => self
                 .execute(&self.psql_command(statement, target.unwrap_or("postgres"), max_rows, false))
                 .map(|out| client::finish_output(&out, max_rows, max_output, client::postgres_uses_cursor(statement))),
+            DatabaseEngine::Clickhouse => self
+                .execute(&self.clickhouse_command(statement, target, max_rows))
+                .map(|out| client::finish_output(&out, max_rows, max_output, true)),
+            DatabaseEngine::Sqlite => Err(SQLITE_NO_TUNNEL.to_owned()),
         };
         match result {
             Ok(text) => RunOutput { text, failed: false },
@@ -414,7 +481,8 @@ impl DatabaseConnection {
     /// values stay inside the value, NULL distinct from 'NULL'). `Err` = error text. Blocking.
     pub fn run_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
         match self.engine {
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
+            // ClickHouse prints the same escaped batch format (ADR 0052)
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse => {
                 let output = self.run(statement, database, max_rows, None);
                 if output.failed {
                     return Err(trim_ws_nl(&output.text).to_owned());
@@ -428,6 +496,7 @@ impl DatabaseConnection {
                     .map_err(|e| trim_ws_nl(&e).to_owned())?;
                 Ok(TabularResult::parse_postgres(&out))
             }
+            DatabaseEngine::Sqlite => Err(SQLITE_NO_TUNNEL.to_owned()),
         }
     }
 
@@ -441,6 +510,9 @@ impl DatabaseConnection {
         client::is_unknown_object(self.engine, error)
     }
 }
+
+/// A `SQLite` module has no tunnel – it is read through `sqlite` (ADR 0052), never through a `DatabaseConnection`.
+const SQLITE_NO_TUNNEL: &str = "SQLite databases are read with sqlite3, not through a tunnel";
 
 // MARK: Resolving the connection of a server
 
@@ -509,7 +581,7 @@ fn source_tls(source: &DatabaseSource) -> client::ClientTls {
     }
 }
 
-/// MySQL or MariaDB client – by the resolved file name (`/usr/bin/mysql` links to `mariadb` on many distributions).
+/// MySQL or `MariaDB` client – by the resolved file name (`/usr/bin/mysql` links to `mariadb` on many distributions).
 fn mysql_flavor(client: &Path) -> client::MysqlFlavor {
     let resolved = std::fs::canonicalize(client).unwrap_or_else(|_| client.to_path_buf());
     let name = resolved
@@ -584,12 +656,9 @@ pub fn database_connection(
         )));
     };
     let settings = app.settings();
-    let configured = match engine {
-        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => &settings.mysql_path,
-        DatabaseEngine::Postgresql => &settings.psql_path,
-    };
+    let configured = settings.client_setting(engine);
     let Some(client) = client_path(engine, configured) else {
-        let name = if engine.is_mysql() { "mysql" } else { "psql" };
+        let name = engine.client_name();
         return Err(DatabaseError::new(format!(
             "No {name} client found – install it with `{}` or set the path in Settings → Databases.",
             install_hint(engine)
@@ -749,6 +818,7 @@ mod tests {
             env: vec![("MOLECP_X".into(), "1".into())],
             secret_env: Some(("MOLECP_SECRET", Secret::new("v".into()))),
             stdin: Some("input\n".into()),
+            stdin_file: None,
             timeout: Duration::from_secs(timeout),
         };
         let out = run_client(&spec(

@@ -27,7 +27,7 @@ flowchart LR
     A["AI assistant<br/>any MCP client"] -- "MCP (stdio)" --> C["molecp-cli --mcp"]
     C -- "local socket" --> M["MoleCP app"]
     M -- "approval dialog" --> U(("you"))
-    M -- "SSH tunnel<br/>your login, your key" --> DB[("MySQL / MariaDB / PostgreSQL")]
+    M -- "SSH tunnel<br/>your login, your key" --> DB[("MySQL / MariaDB / PostgreSQL / ClickHouse")]
     M -- "SFTP / SCP" --> F["server files"]
     M -- "HTTP + OAuth" --> R["remote MCP servers"]
 ```
@@ -169,7 +169,7 @@ command). Database logins are set per database module (Settings → Connections 
   one failed automatic PIN attempt, touch notices that name the host, disconnect when the key is pulled.
 - **Mounts and files** – sshfs mounts over the shared login, an own SFTP file browser (upload, download, copy between
   servers) – no FUSE needed for browsing.
-- **Data tab** – a read-only SQL browser for MySQL, MariaDB and PostgreSQL: data with filter and sort, structure, query tabs
+- **Data tab** – a read-only SQL browser for MySQL, MariaDB, PostgreSQL and ClickHouse: data with filter and sort, structure, query tabs
   with completion, export (CSV, JSON, SQL, Markdown) – every statement read-only. Next to it the glossary and the data
   catalog your AI assistant uses.
 - **Connections with modules** – a connection says how to reach a host (optionally via a jump host); its modules say

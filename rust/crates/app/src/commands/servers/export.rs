@@ -84,14 +84,8 @@ pub fn forward_views(view: &View<'_>, server: &ServerEntry, has_saved_secrets: b
         settings.database_logins.iter().find(|l| &l.id == id)
     };
     let client = |engine: DatabaseEngine| {
-        let configured = match engine {
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => &settings.mysql_path,
-            DatabaseEngine::Postgresql => &settings.psql_path,
-        };
-        molecp_data::db::client_path(engine, configured).map_or_else(
-            || if engine.is_mysql() { "mysql" } else { "psql" }.to_owned(),
-            |p| p.to_string_lossy().into_owned(),
-        )
+        molecp_data::db::client_path(engine, settings.client_setting(engine))
+            .map_or_else(|| engine.client_name().to_owned(), |p| p.to_string_lossy().into_owned())
     };
     server
         .forwards

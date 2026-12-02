@@ -115,6 +115,23 @@ impl TableInfo {
                      WHERE n.nspname = {schema}{filter} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') ORDER BY c.relname"
                 )
             }
+            DatabaseEngine::Clickhouse => {
+                let filter = only.map(|n| format!(" AND name = {n}")).unwrap_or_default();
+                format!(
+                    "SELECT name, if(engine LIKE '%View', 'VIEW', 'BASE TABLE'), engine, total_rows, total_bytes, NULL, \
+                     NULL, NULL, NULL, NULL, NULL, metadata_modification_time, comment FROM system.tables \
+                     WHERE database = {schema}{filter} AND NOT is_temporary ORDER BY name"
+                )
+            }
+            // one file = the schema `main` (ADR 0052); sqlite_master works on every 3.x
+            DatabaseEngine::Sqlite => {
+                let filter = only.map(|n| format!(" AND name = {n}")).unwrap_or_default();
+                format!(
+                    "SELECT name, CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, NULL, NULL, NULL, NULL, \
+                     NULL, NULL, NULL, NULL, NULL, NULL, '' FROM sqlite_master WHERE type IN ('table', 'view') \
+                     AND substr(name, 1, 7) <> 'sqlite_'{filter} ORDER BY name"
+                )
+            }
         })
     }
 
@@ -167,6 +184,8 @@ impl SchemaOverview {
             DatabaseEngine::Postgresql => "SELECT pg_encoding_to_char(encoding), datcollate FROM pg_database \
                  WHERE datname = current_database()"
                 .to_owned(),
+            DatabaseEngine::Clickhouse => "SELECT 'UTF-8', NULL".to_owned(),
+            DatabaseEngine::Sqlite => "SELECT encoding, NULL FROM pragma_encoding".to_owned(),
         })
     }
 
@@ -187,6 +206,8 @@ impl SchemaOverview {
                  WHERE n.nspname = {schema} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 \
                  AND NOT a.attisdropped AND co.collname <> '{POSTGRES_DEFAULT_COLLATION}' ORDER BY c.relname, a.attnum"
             ),
+            // no per-column collations worth listing
+            DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => "SELECT '', '', '' WHERE 1 = 0".to_owned(),
         })
     }
 

@@ -26,6 +26,21 @@ pub fn local_time(secs: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {
     }
 }
 
+/// An anonymous file in memory (`memfd_create`, close-on-exec, ADR 0052) – Linux only.
+#[cfg(target_os = "linux")]
+pub fn memfd(name: &str) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd as _;
+    let name = std::ffi::CString::new(name).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: `name` is a valid NUL-terminated string for the duration of the call; a non-negative result is a new
+    // descriptor this process owns exclusively, handed to `OwnedFd` once.
+    let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: see above – `fd` is open and owned by nobody else.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
 /// Real user id of this process.
 pub fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.

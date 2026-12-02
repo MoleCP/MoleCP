@@ -121,7 +121,8 @@ export function dateText(iso: string): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export const engineTitle = (engine: Engine | null) => (engine === "postgresql" ? "PostgreSQL" : engine === "mysql" ? "MySQL" : "SQL database");
+export const engineTitle = (engine: Engine | null) =>
+  engine === "postgresql" ? "PostgreSQL" : engine === "mysql" ? "MySQL" : engine === "clickhouse" ? "ClickHouse" : "SQL database";
 
 /** One grid line: first 300 characters, line breaks / tabs as symbols (the tooltip shows the full value) */
 export function flatValue(value: string): string {

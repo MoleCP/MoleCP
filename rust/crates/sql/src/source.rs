@@ -10,6 +10,8 @@ use molecp_core::models::{DatabaseEngine, ServerEntry};
 pub enum DataSourceKind {
     Mysql,
     Postgresql,
+    Clickhouse,
+    Sqlite,
     Sql,
     Mcp,
 }
@@ -19,6 +21,8 @@ impl DataSourceKind {
         match engine {
             Some(DatabaseEngine::Mysql | DatabaseEngine::Mariadb) => Self::Mysql,
             Some(DatabaseEngine::Postgresql) => Self::Postgresql,
+            Some(DatabaseEngine::Clickhouse) => Self::Clickhouse,
+            Some(DatabaseEngine::Sqlite) => Self::Sqlite,
             None => Self::Sql,
         }
     }
@@ -37,6 +41,8 @@ impl DataSourceKind {
         match self {
             Self::Mysql => "MY",
             Self::Postgresql => "PG",
+            Self::Clickhouse => "CH",
+            Self::Sqlite => "SQ",
             Self::Sql => "SQL",
             Self::Mcp => "MCP",
         }
@@ -46,6 +52,8 @@ impl DataSourceKind {
         match self {
             Self::Mysql => "MySQL",
             Self::Postgresql => "PostgreSQL",
+            Self::Clickhouse => "ClickHouse",
+            Self::Sqlite => "SQLite",
             Self::Sql => "SQL database",
             Self::Mcp => "MCP server",
         }

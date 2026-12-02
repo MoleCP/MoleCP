@@ -26,6 +26,7 @@ pub mod read_only;
 pub mod saved;
 pub mod self_test;
 pub mod source;
+pub mod sqlite;
 pub mod structure;
 pub mod table;
 pub mod tabular;

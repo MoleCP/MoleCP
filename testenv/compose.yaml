@@ -8,7 +8,7 @@
 #   code), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
 #   MCP without any login)
 #   backend network (internal, no ports, no internet): ssh-mysql + ssh-postgres (SSH hosts behind the jump host), the
-#   databases, mcp-oauth (the "common" MCP server behind SSH), web-internal
+#   databases (MySQL, PostgreSQL, ClickHouse), mcp-oauth (the "common" MCP server behind SSH), web-internal
 #
 # Hostnames: <service>.molecp.test (reserved TLD) – the jump host resolves them, like the real jump hosts do.
 #
@@ -243,6 +243,25 @@ services:
       backend:
         aliases: [db-postgres.molecp.test]
 
+  # ClickHouse (ADR 0052): native protocol 9000, reached through dev-postgres-key's clickhouse module (tunnel)
+  db-clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      DEV_DB_PASSWORD: ${DEV_DB_PASSWORD:?run testenv/setup.sh first}
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    volumes:
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - ch-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse client -q 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    mem_limit: 700m
+    networks:
+      backend:
+        aliases: [db-clickhouse.molecp.test]
+
   # "Common" MCP server behind SSH: Streamable HTTP with OAuth 2.1 (PKCE, dynamic client registration), read-only tools
   # on the dummy data – reached through the common MCP module (tunnel) of dev-mysql-yubikey / dev-mysql-key.
   mcp-oauth: &mcp
@@ -309,3 +328,4 @@ volumes:
   mysql2-run: {}
   mysql2-data: {}
   pg-data: {}
+  ch-data: {}

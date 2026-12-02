@@ -37,9 +37,14 @@ impl LoginAuth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DatabaseEngine {
     Mysql,
-    /// MariaDB (ADR 0051): the MySQL dialect, client and read-only rules – its own name in the file and the UI.
+    /// `MariaDB` (ADR 0051): the MySQL dialect, client and read-only rules – its own name in the file and the UI.
     Mariadb,
     Postgresql,
+    /// `ClickHouse` (ADR 0052): through a tunnel like the others, `clickhouse-client` with `readonly=2`.
+    Clickhouse,
+    /// `SQLite` (ADR 0052): a database file – read with `sqlite3 -readonly -safe` on the server (over ssh) or on this
+    /// computer (a downloaded copy, or a local file).
+    Sqlite,
 }
 
 impl DatabaseEngine {
@@ -48,6 +53,8 @@ impl DatabaseEngine {
             Self::Mysql => "mysql",
             Self::Mariadb => "mariadb",
             Self::Postgresql => "postgresql",
+            Self::Clickhouse => "clickhouse",
+            Self::Sqlite => "sqlite",
         }
     }
 
@@ -56,6 +63,8 @@ impl DatabaseEngine {
             Self::Mysql => "MySQL",
             Self::Mariadb => "MariaDB",
             Self::Postgresql => "PostgreSQL",
+            Self::Clickhouse => "ClickHouse",
+            Self::Sqlite => "SQLite",
         }
     }
 
@@ -64,17 +73,46 @@ impl DatabaseEngine {
             "mysql" => Some(Self::Mysql),
             "mariadb" => Some(Self::Mariadb),
             "postgresql" => Some(Self::Postgresql),
+            "clickhouse" => Some(Self::Clickhouse),
+            // not in files yet: the SQLite transport (sqlite3 over ssh / on this computer) is its own change – the
+            // dialect, structure and catalog queries are prepared (ADR 0052)
             _ => None,
         }
     }
 
     /// The SQL dialect the UI works with (`mysql` / `postgresql`): the Data tab, editor, completion and logins know
-    /// these two – MariaDB is MySQL there (ADR 0051). `as_str` stays the file / MCP name.
+    /// these two – `MariaDB` is MySQL there (ADR 0051). `as_str` stays the file / MCP name.
     pub fn dialect_name(self) -> &'static str {
-        if self.is_mysql() { "mysql" } else { "postgresql" }
+        match self {
+            Self::Mysql | Self::Mariadb => "mysql",
+            Self::Postgresql => "postgresql",
+            Self::Clickhouse => "clickhouse",
+            Self::Sqlite => "sqlite",
+        }
     }
 
-    /// MySQL or MariaDB: the same SQL dialect, client (`mysql` / `mariadb`) and read-only rules (ADR 0051).
+    /// Back from [`DatabaseEngine::dialect_name`] (what the UI sends).
+    pub fn from_dialect(name: &str) -> Option<Self> {
+        match name {
+            "mysql" => Some(Self::Mysql),
+            "postgresql" => Some(Self::Postgresql),
+            "clickhouse" => Some(Self::Clickhouse),
+            "sqlite" => Some(Self::Sqlite),
+            _ => None,
+        }
+    }
+
+    /// Name of the command-line client (copy menus, messages).
+    pub fn client_name(self) -> &'static str {
+        match self {
+            Self::Mysql | Self::Mariadb => "mysql",
+            Self::Postgresql => "psql",
+            Self::Clickhouse => "clickhouse-client",
+            Self::Sqlite => "sqlite3",
+        }
+    }
+
+    /// MySQL or `MariaDB`: the same SQL dialect, client (`mysql` / `mariadb`) and read-only rules (ADR 0051).
     pub fn is_mysql(self) -> bool {
         matches!(self, Self::Mysql | Self::Mariadb)
     }

@@ -80,6 +80,8 @@ pub enum EngineDraft {
     Mysql,
     Mariadb,
     Postgresql,
+    Clickhouse,
+    Sqlite,
 }
 
 /// `tls:` of a database module (ADR 0047).
@@ -339,6 +341,8 @@ impl ModuleDraft {
                 d.engine = match db.engine {
                     DatabaseEngine::Mysql => EngineDraft::Mysql,
                     DatabaseEngine::Mariadb => EngineDraft::Mariadb,
+                    DatabaseEngine::Clickhouse => EngineDraft::Clickhouse,
+                    DatabaseEngine::Sqlite => EngineDraft::Sqlite,
                     DatabaseEngine::Postgresql => EngineDraft::Postgresql,
                 };
                 d.local_port = port_text(db.local_port);
@@ -490,6 +494,8 @@ impl ModuleDraft {
                 let engine = match self.engine {
                     EngineDraft::Mysql => DatabaseEngine::Mysql,
                     EngineDraft::Mariadb => DatabaseEngine::Mariadb,
+                    EngineDraft::Clickhouse => DatabaseEngine::Clickhouse,
+                    EngineDraft::Sqlite => DatabaseEngine::Sqlite,
                     EngineDraft::Postgresql => DatabaseEngine::Postgresql,
                 };
                 ModuleKind::Database(DatabaseModule {

@@ -15,6 +15,10 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **ClickHouse**: a database module can now be **ClickHouse** (`engine: clickhouse`, through a tunnel to its native
+  port 9000). The Data tab browses, filters and queries it, AI assistants query it read-only – the server itself
+  refuses writes (`readonly`), the password goes to `clickhouse-client` only through its environment. Needs
+  `clickhouse-client` (Settings → Requirements / Databases).
 - **MariaDB**: a database module can now be **MariaDB** (connections.yaml `engine: mariadb`). It works like MySQL in
   the Data tab and for AI assistants – read-only, catalog, structure – and Requirements offers MariaDB's own client.
 - **From a host key warning to the pin**: "Host key does not match" and a `known_hosts` conflict in Connect now have
