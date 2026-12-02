@@ -171,6 +171,63 @@ pub const FORWARD_REFUSED_HINT: &str = "the server refused the connection throug
      administratively prohibited) – the login has no port forwarding (restrict / no-port-forwarding in \
      authorized_keys, AllowTcpForwarding no in sshd_config). Ask the server's admin to allow it.";
 
+/// Remote command of the shell check before a terminal opens: every shell (sh, bash, zsh, fish, csh) knows `exit 0`.
+pub const SHELL_CHECK_COMMAND: &str = "exit 0";
+
+/// Outcome of the shell check: `ssh -T <alias> -- exit 0` over the logged-in master, before the terminal window
+/// opens. A login whose shell is `/sbin/nologin` / `/bin/false`, or with `ForceCommand internal-sftp`, logs in fine
+/// (tunnels and the master need no shell) – the terminal then showed only "This account is currently not available"
+/// and closed, on many Linux terminals before anyone could read it, while MoleCP showed the terminal as connected
+/// (seen 2026-12-02 in testenv `ssh-nologin`: nologin and `ForceCommand internal-sftp` both end with status 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellCheck {
+    /// The command ran (status 0) – open the terminal.
+    Available,
+    /// The server ran something other than a shell (status other than 0 / 255) – no terminal. `message` is the
+    /// server's first output line (untrusted: one line, control characters removed, at most
+    /// [`SHELL_MESSAGE_MAX`] characters).
+    Refused { message: Option<String> },
+    /// ssh itself failed (status 255, not started, timed out) – unclear, so the terminal opens as before and shows
+    /// ssh's own error.
+    Unclear,
+}
+
+/// Longest server message [`ShellCheck::Refused`] keeps.
+pub const SHELL_MESSAGE_MAX: usize = 160;
+
+/// Status text when [`ShellCheck::Refused`].
+pub const SHELL_REFUSED: &str = "The server allows no shell for this login";
+/// Hint shown with [`SHELL_REFUSED`].
+pub const SHELL_REFUSED_HINT: &str = "the login works (tunnels, files), but its shell is nologin / false or the \
+     server forces another command (e.g. ForceCommand internal-sftp). Remove the terminal module of this connection \
+     or ask the server's admin for a shell.";
+
+/// Classifies the shell check from ssh's exit status (`None` = not started / timed out) and its output.
+pub fn shell_check(status: Option<i32>, output: &str) -> ShellCheck {
+    match status {
+        Some(0) => ShellCheck::Available,
+        Some(code) if code > 0 && code != 255 => ShellCheck::Refused {
+            message: lines(output)
+                .into_iter()
+                .filter(|l| !is_noise(l))
+                .map(server_line)
+                .find(|l| !l.is_empty()),
+        },
+        _ => ShellCheck::Unclear,
+    }
+}
+
+/// One line of server output made safe to show: control characters removed, blanks trimmed, length capped.
+fn server_line(line: &str) -> String {
+    let clean: String = line.chars().filter(|c| !molecp_core::text::is_control(*c)).collect();
+    let clean = trim_blank(&clean);
+    if clean.chars().count() <= SHELL_MESSAGE_MAX {
+        return clean.to_owned();
+    }
+    let cut: String = clean.chars().take(SHELL_MESSAGE_MAX).collect();
+    format!("{}…", trim_blank(&cut))
+}
+
 /// Error text for the user plus what it means for the PIN cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explanation {

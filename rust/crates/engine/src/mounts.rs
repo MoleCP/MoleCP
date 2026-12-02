@@ -194,7 +194,11 @@ impl Engine {
             if self.mount_blocker(st).is_some() || st.mounts.busy.contains(id) {
                 return;
             }
-            let Some(server) = st.server(id).filter(|s| s.sftp.is_some()) else {
+            // a mount switched off on this device (ADR 0053) stays down – also from a favorite
+            let Some(server) = st
+                .server(id)
+                .filter(|s| s.sftp.is_some() && !st.view().module_off(s, molecp_core::models::MOUNT_MODULE_KEY))
+            else {
                 return;
             };
             let Some(path) = st.view().mount_path(&server) else {

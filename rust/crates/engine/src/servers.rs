@@ -128,6 +128,10 @@ impl Catalog {
         let ids: Vec<&str> = self.selectable().map(|s| s.id.as_str()).collect();
         settings.selected_servers.retain(|id| ids.contains(&id.as_str()));
         settings.connect_servers.retain(|id| ids.contains(&id.as_str()));
+        settings.disabled_modules.retain(|key| {
+            key.split_once('/')
+                .is_some_and(|(id, _)| settings.connect_servers.contains(id))
+        });
     }
 }
 
@@ -268,11 +272,17 @@ impl<'a> View<'a> {
             .collect()
     }
 
+    /// A module the user switched off on this device (ADR 0053) – `key` is its device key.
+    pub fn module_off(&self, server: &ServerEntry, key: &str) -> bool {
+        self.settings.module_off(&server.id, key)
+    }
+
     /// Local port of forward `index` (`None` = off).
     pub fn forward_port(&self, server: &ServerEntry, index: usize) -> Option<i64> {
         let forward = server.forwards.get(index)?;
-        // a SQLite module is a file – never a tunnel, whatever a port override says (ADR 0052)
-        if forward.sqlite.is_some() {
+        // a SQLite module is a file – never a tunnel, whatever a port override says (ADR 0052); a module switched off
+        // on this device opens no tunnel either (ADR 0053)
+        if forward.sqlite.is_some() || forward.name.as_deref().is_some_and(|n| self.module_off(server, n)) {
             return None;
         }
         self.settings
@@ -710,6 +720,20 @@ mod tests {
         assert_eq!(View::new(&c, &s).forward_ports(server), vec![Some(33001)]);
         s.port_overrides.insert("s1".into(), 0);
         assert!(!View::new(&c, &s).has_tunnel(server));
+    }
+
+    /// ADR 0053: a database module switched off on this device opens no tunnel; its port setting stays.
+    #[test]
+    fn switched_off_module_has_no_tunnel() {
+        let c = catalog();
+        let mut s = Settings::default();
+        let server = c.server("s1").unwrap();
+        s.set_connect("s1", true);
+        s.set_module("s1", "mysql", false, &[":terminal".into(), "mysql".into()]);
+        let v = View::new(&c, &s);
+        assert_eq!(v.forward_ports(server), vec![None]);
+        assert!(!v.has_tunnel(server) && v.module_off(server, "mysql") && !v.module_off(server, ":terminal"));
+        assert_eq!(s.forward_port("s1", Some(33001)), Some(33001), "your port is kept");
     }
 
     #[test]

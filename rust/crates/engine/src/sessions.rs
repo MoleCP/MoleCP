@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use molecp_core::models::ServerEntry;
-use molecp_ssh::ssh_output::{self, LoginPhase};
+use molecp_ssh::ssh_output::{self, LoginPhase, ShellCheck};
 use serde::Serialize;
 
 use crate::config::SessionStrategy;
@@ -604,11 +604,17 @@ impl Engine {
     }
 
     /// Opens an ssh session in the terminal app. The app logs in first (master), so the terminal is logged in at
-    /// once; port forwards are left to the tunnels.
+    /// once; port forwards are left to the tunnels. Before the window opens, the shell check over the master
+    /// (`ssh_output::shell_check`) finds logins without a shell (nologin, `ForceCommand internal-sftp`): then no window,
+    /// the row says why.
     pub fn open_terminal(&self, id: &str) {
         let alias = {
             let mut st = self.lock();
-            if self.blocker(&st).is_some() || st.server(id).is_none() {
+            // a terminal switched off on this device (ADR 0053) does not open
+            let off = st
+                .server(id)
+                .is_none_or(|s| st.view().module_off(&s, molecp_core::models::TERMINAL_MODULE_KEY));
+            if self.blocker(&st).is_some() || off {
                 return;
             }
             st.sessions.terminals.insert(id.to_owned());
@@ -620,19 +626,89 @@ impl Engine {
                 if result.is_err() {
                     return; // the message is shown in the server row (failed terminal)
                 }
-                let q = molecp_platform::terminal::shell_quote;
-                let paths = &e.cfg.paths;
-                let args = attach_args(e.strategy(), &paths.config_file(), &paths.control_path(&alias));
-                let args: Vec<String> = args.iter().map(|a| q(a)).collect();
-                let command = format!(
-                    "exec {} {} {}",
-                    q(&e.tools().ssh.to_string_lossy()),
-                    args.join(" "),
-                    q(&alias)
-                );
-                e.run_in_terminal(&format!("ssh-{alias}"), &command);
+                if e.strategy() == SessionStrategy::Direct {
+                    // no master: the check would be a login of its own (one more touch) – the window's exit line
+                    // (`terminal::script_body`) shows the server's message instead
+                    e.open_terminal_window(&alias);
+                    return;
+                }
+                let me = Arc::clone(e);
+                spawn_thread("molecp-shell-check", move || match me.shell_check(&alias) {
+                    ShellCheck::Refused { message } => me.terminal_refused(&alias, message),
+                    ShellCheck::Available | ShellCheck::Unclear => me.open_terminal_window(&alias),
+                });
             }),
         );
+    }
+
+    /// `ssh -T <alias> -- exit 0` over the master (blocking, ≤ 20 s). `BatchMode=yes`: if the master went away in
+    /// between, ssh must not log in on its own (PIN, touch) – it fails with 255 (unclear), and the terminal logs in
+    /// as before.
+    fn shell_check(&self, alias: &str) -> ShellCheck {
+        let paths = &self.cfg.paths;
+        let mut args = attach_args(self.strategy(), &paths.config_file(), &paths.control_path(alias));
+        args.extend(
+            [
+                "-o",
+                "BatchMode=yes",
+                "-T",
+                alias,
+                "--",
+                ssh_output::SHELL_CHECK_COMMAND,
+            ]
+            .map(str::to_owned),
+        );
+        let outcome = process::run_logged(
+            &self.tools().ssh,
+            &args,
+            &[],
+            &paths.log_file(&format!("shell-check-{alias}.log")),
+            Some(Duration::from_secs(20)),
+        );
+        let status = (outcome.pid != 0).then_some(outcome.code);
+        ssh_output::shell_check(status, &outcome.output)
+    }
+
+    /// The login has no shell: no window, the row shows why; the master ends unless a mount, browser or file session
+    /// uses it (it was logged in for this terminal).
+    fn terminal_refused(&self, alias: &str, server_message: Option<String>) {
+        let close = self.update(|st, fx| {
+            st.sessions.terminals.remove(alias);
+            st.sessions.failed_terminals.insert(alias.to_owned());
+            let message = server_message.map_or_else(
+                || ssh_output::SHELL_REFUSED.to_owned(),
+                |m| format!("{} (\u{201c}{m}\u{201d})", ssh_output::SHELL_REFUSED),
+            );
+            st.sessions.set(
+                fx,
+                alias,
+                SessionStatus::Failed {
+                    message,
+                    hint: Some(ssh_output::SHELL_REFUSED_HINT.to_owned()),
+                },
+            );
+            fx.log(alias, "session");
+            !st.mounts.uses_master(alias) && !st.browsers.needs_master(alias) && !st.files.uses_master(alias)
+        });
+        if close {
+            let cp = format!("ControlPath={}", self.control_path(alias).display());
+            self.run_ssh_control(&["-O".into(), "exit".into(), "-o".into(), cp, alias.to_owned()]);
+        }
+    }
+
+    /// The terminal window itself: `ssh` over the master in the chosen terminal app.
+    fn open_terminal_window(&self, alias: &str) {
+        let q = molecp_platform::terminal::shell_quote;
+        let paths = &self.cfg.paths;
+        let args = attach_args(self.strategy(), &paths.config_file(), &paths.control_path(alias));
+        let args: Vec<String> = args.iter().map(|a| q(a)).collect();
+        let command = format!(
+            "{} {} {}",
+            q(&self.tools().ssh.to_string_lossy()),
+            args.join(" "),
+            q(alias)
+        );
+        self.run_in_terminal(&format!("ssh-{alias}"), &command);
     }
 
     /// Writes `<name>.command` / `.sh` (0700) next to the config and opens it in the chosen terminal app.

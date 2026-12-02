@@ -72,6 +72,13 @@ pub fn apply_renames(settings: &mut Settings, renames: &BTreeMap<String, String>
     };
     settings.selected_servers = rename(&settings.selected_servers);
     settings.connect_servers = rename(&settings.connect_servers);
+    settings.disabled_modules = std::mem::take(&mut settings.disabled_modules)
+        .into_iter()
+        .map(|key| match key.split_once('/') {
+            Some((server, module)) => renames.get(server).map_or(key.clone(), |new| format!("{new}/{module}")),
+            None => key,
+        })
+        .collect();
     for group in &mut settings.favorite_groups {
         for entry in &mut group.server_ids {
             let (server, _) = molecp_catalog::favorites::member(entry);

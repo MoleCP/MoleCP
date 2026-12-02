@@ -106,6 +106,8 @@ const settings: Settings = {
   selectedServers: ["shop-db1", "stats1"],
   connectServers: ["shop-db1", "shop-replica1", "reports-sftp1", "partner-sftp1",
     "stats1", "webstats-db1", "webstats-db2", "bi-dwh1", "ml-tracking1"],
+  // one switched-off module, so the list shows a mixed checkbox (ADR 0053)
+  disabledModules: ["stats1/:terminal"],
   portOverrides: {},
   mountOverrides: {},
   sftpUserOverrides: {},
@@ -228,6 +230,7 @@ function forwardViews(s: MockServer): ForwardView[] {
       index, label: f.name, target: f.target, defaultPort: f.port, portText: port === null ? "" : String(port), engine, source, copyItems,
       kind: engine ? ("database" as const) : ("forward" as const), open: web ? `http://127.0.0.1:${f.port}/` : null,
       key, tunnel: tunnels.get(key) ?? tunnels.get(s.id) ?? { state: "disconnected" as const }, hasLog: logs.has(`${s.id}/tunnel`),
+      off: moduleOff(s.id, f.name),
     };
   });
 }
@@ -253,6 +256,7 @@ function fileModuleViews(s: MockServer): FileModuleView[] {
       browser: named ? (browsers.get(`${s.id}-files-${key}`)?.state.state ?? null) : null,
       defaultPath, identity: mine.identity ?? "", path: mine.path ?? null, ai: mine.ai ?? null, defaultAi,
       ownLogin: !!identity, user: identity?.user ?? userOf(s),
+      off: moduleOff(s.id, mount ? ":mount" : named ? key : ":files"),
     };
   };
   return [
@@ -261,6 +265,14 @@ function fileModuleViews(s: MockServer): FileModuleView[] {
     ...(s.sftp ? [view("mount", false, true, s.sftp.path, "off")] : []),
   ];
 }
+
+const moduleOff = (server: string, key: string) => settings.disabledModules.includes(`${server}/${key}`);
+/** Device keys of a mock connection's modules (like `ModuleKind::device_key`). */
+const moduleKeys = (s: MockServer) => [
+  ":terminal", ...s.forwards.map((f) => f.name), ":files", ...(s.fileModules ?? []).map((f) => f.name), ...(s.sftp ? [":mount"] : []),
+  // the extra modules of the mock drafts (connections_drafts): grafana forward, tunnelled MCP server
+  ...(s.id === "stats1" ? ["grafana"] : []), ...(s.id === "shop-db1" ? ["common"] : []),
+];
 
 function serverView(s: MockServer): ServerView {
   const fw = forwardViews(s);
@@ -309,7 +321,13 @@ function serverView(s: MockServer): ServerView {
     personal: false,
     // two teams in the mock, so the panel's team filter shows up
     teams: s.group === "research" ? [] : [s.group === "finance" ? "finance" : "sales"],
-    modules: { terminal: true, files: true, filesNote: null, mount: !!s.sftp },
+    modulesOff: settings.disabledModules.filter((k) => k.startsWith(`${s.id}/`)).map((k) => k.slice(s.id.length + 1)),
+    modules: {
+      terminal: !moduleOff(s.id, ":terminal"),
+      files: !moduleOff(s.id, ":files") || (!!s.sftp && !moduleOff(s.id, ":mount")),
+      filesNote: null,
+      mount: !!s.sftp && !moduleOff(s.id, ":mount"),
+    },
   };
 }
 
@@ -947,6 +965,30 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const set = new Set(settings.connectServers);
     ids.forEach((id) => (a["on"] ? set.add(id) : set.delete(id)));
     settings.connectServers = [...set];
+    settings.disabledModules = settings.disabledModules.filter((k) => !ids.some((id) => k.startsWith(`${id}/`)));
+    changed();
+  },
+  // Settings::set_module (ADR 0053)
+  set_module: (a) => {
+    const s = find(str(a, "server"));
+    const key = str(a, "module");
+    const on = !!a["on"];
+    const all = moduleKeys(s);
+    const entry = (k: string) => `${s.id}/${k}`;
+    const clear = () => (settings.disabledModules = settings.disabledModules.filter((k) => !k.startsWith(`${s.id}/`)));
+    if (!settings.connectServers.includes(s.id)) {
+      if (!on) return;
+      settings.connectServers = [...settings.connectServers, s.id];
+      clear();
+      settings.disabledModules.push(...all.filter((k) => k !== key).map(entry));
+    } else {
+      settings.disabledModules = settings.disabledModules.filter((k) => k !== entry(key));
+      if (!on) settings.disabledModules.push(entry(key));
+      if (all.every((k) => moduleOff(s.id, k))) {
+        settings.connectServers = settings.connectServers.filter((id) => id !== s.id);
+        clear();
+      }
+    }
     changed();
   },
   log_read: (a) => ({

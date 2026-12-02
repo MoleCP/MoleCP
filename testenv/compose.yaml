@@ -5,7 +5,7 @@
 #
 #   edge network (ports on ${BIND}):  ssh-jump (42122), ssh-multidb (42124, password + passphrase key, three databases),
 #   sftp-only (42125), scp-only (42126), ssh-noforward (42127, no port forwarding), ssh-otp (42128, key + one-time
-#   code), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
+#   code), ssh-nologin (42129, login shell /sbin/nologin), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
 #   MCP without any login)
 #   backend network (internal, no ports, no internet): ssh-mysql + ssh-postgres (SSH hosts behind the jump host), the
 #   databases (MySQL, PostgreSQL, ClickHouse), mcp-oauth (the "common" MCP server behind SSH), web-internal
@@ -152,6 +152,24 @@ services:
       - ./keys/hostkeys/ssh-noforward:/hostkeys:ro
     ports:
       - "${BIND:-127.0.0.1}:42127:22"
+    networks:
+      edge:
+      backend:
+
+  # Login whose shell is /sbin/nologin: tunnels and SFTP (internal-sftp) work, a terminal or remote command ends at
+  # once ("This account is not available") – dev-web-nologin; the app checks before it opens a terminal.
+  ssh-nologin:
+    <<: *sshd
+    hostname: ssh-nologin
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:nologin"
+      SAMPLE_FILES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-nologin:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42129:22"
     networks:
       edge:
       backend:

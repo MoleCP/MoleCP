@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use molecp_core::connections::ModuleKind;
 use molecp_core::models::{
-    AiAccess, DatabaseEngine, FileModuleEntry, Files, ForwardKind, LoginAuth, ServerEntry, TUNNEL_SEPARATOR,
+    AiAccess, DatabaseEngine, FILES_MODULE_KEY, FileModuleEntry, Files, ForwardKind, LoginAuth, MOUNT_MODULE_KEY,
+    ServerEntry, TERMINAL_MODULE_KEY, TUNNEL_SEPARATOR,
 };
 use molecp_engine::Snapshot;
 use molecp_engine::mounts::MountStatus;
@@ -100,6 +101,8 @@ pub struct ForwardView {
     pub key: String,
     pub tunnel: TunnelView,
     pub has_log: bool,
+    /// Switched off on this device (ADR 0053): not in Connect / the menu bar, no tunnel.
+    pub off: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -144,6 +147,8 @@ pub struct FileModuleView {
     pub own_login: bool,
     /// User of its login (empty = ssh's default).
     pub user: String,
+    /// Switched off on this device (ADR 0053): no button in Connect / the menu bar.
+    pub off: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -186,7 +191,10 @@ pub struct ServerView {
     pub personal: bool,
     /// Team tags (panel team filter).
     pub teams: Vec<String>,
+    /// What Connect and the menu bar show – modules switched off on this device are left out (ADR 0053).
     pub modules: ModuleFlags,
+    /// Device keys (`ModuleKind::device_key`) of the modules switched off on this device (ADR 0053).
+    pub modules_off: Vec<String>,
 }
 
 /// Which buttons a connection's row shows (ADR 0033: one button per module).
@@ -416,10 +424,16 @@ fn forward_views(
                 label: f.label(),
                 target: f.target.clone(),
                 default_port: f.port,
-                port_text: view
-                    .forward_port(server, index)
-                    .map(|p| p.to_string())
-                    .unwrap_or_default(),
+                // your port, also while the module is switched off (that is not "port off")
+                port_text: if f.sqlite.is_some() {
+                    String::new()
+                } else {
+                    settings
+                        .forward_port(&server.forward_key(index), f.port)
+                        .filter(|p| (1..=65_535).contains(p))
+                        .map(|p| p.to_string())
+                        .unwrap_or_default()
+                },
                 engine: f.engine().map(DatabaseEngine::dialect_name),
                 source: source_of(index).map(|s| s.id.clone()),
                 copy_items,
@@ -436,6 +450,7 @@ fn forward_views(
                         .map_or(TunnelStatus::Idle, |f| f.tunnel.clone()),
                 ),
                 has_log: status.and_then(|s| s.forwards.get(index)).is_some_and(|f| f.has_log),
+                off: f.name.as_deref().is_some_and(|n| view.module_off(server, n)),
             }
         })
         .collect()
@@ -492,6 +507,7 @@ fn file_module_views(
                 default_ai: ai_of(m.key()),
                 own_login: endpoint.as_ref().is_some_and(|e| e.alias != server.id),
                 user: endpoint.map(|e| e.user).unwrap_or_default(),
+                off: view.module_off(server, &m.device_key()),
             }
         })
         .collect();
@@ -511,6 +527,7 @@ fn file_module_views(
             default_ai: ai_of(FileModuleSettings::MOUNT),
             own_login: view.mount_master(server) != server.id,
             user: view.sftp_user(server),
+            off: view.module_off(server, MOUNT_MODULE_KEY),
         });
     }
     list
@@ -560,6 +577,16 @@ fn conflicts_for(server: &ServerEntry, catalog: &Catalog, conflicts: &[Conflict]
         .collect()
 }
 
+/// Device keys of a connection's modules switched off on this device (ADR 0053).
+fn modules_off(settings: &Settings, server_id: &str) -> Vec<String> {
+    let prefix = format!("{server_id}/");
+    settings
+        .disabled_modules
+        .iter()
+        .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+        .collect()
+}
+
 /// Everything [`build`] needs besides catalog and settings.
 #[derive(Debug)]
 pub struct Inputs {
@@ -595,7 +622,11 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 proxy: server.proxy.clone(),
                 forwards: forward_views(&view, server, inputs.has_saved_secrets, status),
                 file_modules: file_module_views(catalog, &view, server, status),
-                can_forward: server.can_forward(),
+                can_forward: server.can_forward()
+                    && server
+                        .forwards
+                        .iter()
+                        .any(|f| !f.name.as_deref().is_some_and(|n| view.module_off(server, n))),
                 has_tunnel: view.has_tunnel(server),
                 in_connect: settings.connect_servers.contains(&server.id),
                 identity: settings.assigned_identity(&server.id).map(|i| i.id),
@@ -617,14 +648,19 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 jump_host: server.jump_host,
                 personal: server.personal,
                 teams: server.teams.clone(),
+                modules_off: modules_off(settings, &server.id),
                 modules: ModuleFlags {
-                    terminal: server.terminal,
-                    files: server.files.browser_start().is_some() || server.sftp.is_some(),
-                    files_note: (server.files == Files::ScpOnly && server.sftp.is_none()).then_some(
+                    terminal: server.terminal && !view.module_off(server, TERMINAL_MODULE_KEY),
+                    files: (server.files.browser_start().is_some() && !view.module_off(server, FILES_MODULE_KEY))
+                        || (server.sftp.is_some() && !view.module_off(server, MOUNT_MODULE_KEY)),
+                    files_note: (server.files == Files::ScpOnly
+                        && server.sftp.is_none()
+                        && !view.module_off(server, FILES_MODULE_KEY))
+                    .then_some(
                         "No file browser: this server has no SFTP (files module with protocol scp). AI assistants read \
                          its files over SCP – Settings → MCP → File Sources.",
                     ),
-                    mount: server.sftp.is_some(),
+                    mount: server.sftp.is_some() && !view.module_off(server, MOUNT_MODULE_KEY),
                 },
             }
         })

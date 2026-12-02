@@ -9,6 +9,7 @@ import { isMac } from "../../lib/platform";
 import { MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
 import ModulePersonal from "./ModulePersonal.vue";
+import ModuleSwitch from "./ModuleSwitch.vue";
 import FormRow from "../ui/FormRow.vue";
 import Icon from "../ui/Icon.vue";
 import Segmented from "../ui/Segmented.vue";
@@ -93,6 +94,7 @@ const tlsTip =
 <template>
   <div class="module" :class="{ personal: draft.scope === 'personal' || module.scope === 'personal' }">
     <div class="mhead row">
+      <ModuleSwitch :draft="draft" :module="module" />
       <Icon :name="info.icon" />
       <span class="mtitle">{{ info.title }}</span>
       <span class="muted small ellipsis grow">{{ info.hint }}</span>

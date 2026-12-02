@@ -19,6 +19,18 @@ export function memberEntry(entry: string): { id: string; part: "whole" | "tunne
   return m ? { id: m[1] ?? entry, part: m[2] as "tunnel" | "mount" } : { id: entry, part: "whole" };
 }
 
+/** What Connect and the menu bar show of a connection: modules switched off on this device are left out
+ *  (ADR 0053). The settings keep the full view (`byId`) – your port of a switched-off forward stays editable. */
+export function connectView(s: ServerView): ServerView {
+  if (!s.modulesOff.length) return s;
+  return {
+    ...s,
+    forwards: s.forwards.filter((f) => !f.off),
+    fileModules: s.fileModules.filter((f) => !f.off),
+    sftp: s.modules.mount ? s.sftp : null,
+  };
+}
+
 export const useOverview = defineStore("overview", () => {
   const data = ref<Overview | null>(null);
   const error = ref<string | null>(null);
@@ -79,8 +91,11 @@ export const useOverview = defineStore("overview", () => {
     scheduleRefresh();
   }
 
-  const servers = computed(() => data.value?.servers ?? []);
-  const byId = computed(() => new Map(servers.value.map((s) => [s.id, s])));
+  /** Connect tab and menu bar: modules switched off on this device left out (`connectView`). */
+  const servers = computed(() => (data.value?.servers ?? []).map(connectView));
+  const connectById = computed(() => new Map(servers.value.map((s) => [s.id, s])));
+  /** Full view – Settings → Connections (your settings of every module). */
+  const byId = computed(() => new Map((data.value?.servers ?? []).map((s) => [s.id, s])));
   const blocker = computed(() => data.value?.connectionBlocker ?? null);
   const mountBlocker = computed(() => data.value?.mountBlocker ?? null);
 
@@ -89,7 +104,7 @@ export const useOverview = defineStore("overview", () => {
   const membersOf = (g: FavoriteGroup): ServerView[] =>
     g.serverIDs.flatMap((entry) => {
       const { id, part } = memberEntry(entry);
-      const s = byId.value.get(id);
+      const s = connectById.value.get(id);
       if (!s) return [];
       if (part === "tunnel") return [{ ...s, sftp: null, modules: { ...s.modules, mount: false } }];
       if (part === "module") {

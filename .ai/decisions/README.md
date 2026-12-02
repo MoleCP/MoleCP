@@ -58,3 +58,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0050 | Host key pins live in the connection; errors lead there |
 | 0051 | MariaDB as its own database engine (MySQL dialect) |
 | 0052 | ClickHouse as a database engine; SQLite prepared |
+| 0053 | Modules can be switched on and off per device, like the Connect selection |

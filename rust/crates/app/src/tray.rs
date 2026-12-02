@@ -359,7 +359,7 @@ mod model {
     fn member(s: &ServerView) -> MemberStatus {
         MemberStatus {
             has_tunnel: s.has_tunnel,
-            has_sftp: s.sftp.is_some(),
+            has_sftp: s.modules.mount,
             tunnel_active: s.tunnel_active(),
             tunnel_connected: s.tunnel.state == "connected",
             tunnel_connecting: s.tunnel.state == "connecting",
@@ -434,13 +434,13 @@ mod model {
                 label: label(s),
                 tunnel_active: s.tunnel_active(),
                 has_tunnel: s.has_tunnel,
-                has_sftp: s.sftp.is_some(),
+                has_sftp: s.modules.mount,
                 mounted: s.mounted(),
                 terminal_ready: s.session.terminal_ready,
                 file_modules: s
                     .file_modules
                     .iter()
-                    .filter(|m| m.named && !m.scp)
+                    .filter(|m| m.named && !m.scp && !m.off)
                     .map(|m| (m.key.clone(), m.server_ref.clone()))
                     .collect(),
             })
@@ -455,7 +455,8 @@ mod model {
                     id: s.id.clone(),
                     label: label(s),
                     checked: s.tunnel_active() || s.mounted(),
-                    enabled: s.has_tunnel || (s.sftp.is_some() && !mount_blocked),
+                    // `modules.mount`: no mount switched off on this device (ADR 0053)
+                    enabled: s.has_tunnel || (s.modules.mount && !mount_blocked),
                 })
                 .collect();
             if !entries.is_empty() {

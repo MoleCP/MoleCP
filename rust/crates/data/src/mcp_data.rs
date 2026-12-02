@@ -110,9 +110,11 @@ pub fn sources(app: &dyn TunnelInfo, remote: &Remote) -> Vec<McpSource> {
     remote::endpoints(&app.servers())
         .into_iter()
         .filter(|ep| {
-            ep.tunnel
-                .as_ref()
-                .is_none_or(|(server, _, key)| settings.connect_servers.contains(server) || app.is_active(key))
+            !settings.module_off(&ep.connection, &ep.module)
+                && ep
+                    .tunnel
+                    .as_ref()
+                    .is_none_or(|(server, _, key)| settings.connect_servers.contains(server) || app.is_active(key))
         })
         .map(|ep| source(app, remote, ep))
         .collect()

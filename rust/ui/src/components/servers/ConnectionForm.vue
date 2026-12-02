@@ -18,6 +18,7 @@ import KeyFileField from "./KeyFileField.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 import ModulePersonal from "./ModulePersonal.vue";
+import ModuleSwitch from "./ModuleSwitch.vue";
 import McpServersSection from "./McpServersSection.vue";
 import PersonalSection from "./PersonalSection.vue";
 
@@ -273,7 +274,7 @@ function scope(v: "team" | "personal") {
     <FormRow><button class="btn" :disabled="!d.aliasList.some(Boolean)" @click="editing = false"><Icon name="check" />Done</button></FormRow>
     </template>
 
-    <FormSection title="Modules" footer="What you do with this connection. Every module shows up as a button in Connect and the menu bar.">
+    <FormSection title="Modules" footer="What you do with this connection. Every module shows up as a button in Connect and the menu bar. The checkbox switches a module on or off for you on this computer – like the connection's Connect checkbox, not saved in the connection.">
       <div class="tiles">
         <template v-for="m in d.modules" :key="m.id">
           <ModuleEditor
@@ -287,6 +288,7 @@ function scope(v: "team" | "personal") {
           />
           <div v-else class="tile" :class="{ personal: moduleScope(d, m) === 'personal' }">
             <div class="row thead">
+              <ModuleSwitch :draft="d" :module="m" />
               <Icon :name="MODULE_INFO[m.type].icon" :size="16" />
               <span class="ttitle grow ellipsis">{{ MODULE_INFO[m.type].title }}<span v-if="m.name" class="muted"> · {{ m.name }}</span></span>
               <Icon v-if="moduleScope(d, m) === 'personal'" name="person" :size="11" class="muted" v-tip="'Personal module'" />

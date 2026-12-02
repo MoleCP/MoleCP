@@ -45,7 +45,9 @@
 //   set_identity          { server, identity }       → void   (null = connection login / default identity)
 //   set_mount_text        { server, text }           → void   ("" = default)
 //   reset_sftp            { server }                 → void
-//   set_connect           { servers: string[], on }  → void   (Connect selection, ADR 0021)
+//   set_connect           { servers: string[], on }  → void   (Connect selection, ADR 0021; clears module switches)
+//   set_module            { server, module, on }     → void   (module switch on this device, ADR 0053;
+//                                                               module = deviceKey – name, ":terminal", ":files", ":mount")
 //   log_read              { server, channel: LogChannel } → LogText
 //   lock_now                                         → void   (forget in-memory secrets)
 //   known_hosts_remove    { server, sftp, name }     → void   (ssh-keygen -R, ADR 0023)
@@ -257,6 +259,8 @@ export interface ForwardView {
   key: string;
   tunnel: TunnelStatus;
   hasLog: boolean;
+  /** Switched off on this device (ADR 0053): not in Connect / the menu bar, no tunnel. */
+  off: boolean;
 }
 export interface SftpView {
   hostName: string;
@@ -292,6 +296,8 @@ export interface FileModuleView {
   /** Logs in through its own alias (your login differs from the connection's). */
   ownLogin: boolean;
   user: string;
+  /** Switched off on this device (ADR 0053): no button in Connect / the menu bar. */
+  off: boolean;
 }
 export interface ServerView {
   id: string;
@@ -325,7 +331,9 @@ export interface ServerView {
   personal: boolean;
   /** Team tags (ADR 0033) – the panel's team filter. */
   teams: string[];
-  /** Buttons of the row: one per module. */
+  /** Device keys of the modules switched off on this device (ADR 0053) – `deviceKey` in stores/connections. */
+  modulesOff: string[];
+  /** Buttons of the row: one per module (switched-off modules left out). */
   /** filesNote: why a files module has no browser (protocol scp – no SFTP); shown on a disabled button. */
   modules: { terminal: boolean; files: boolean; filesNote: string | null; mount: boolean };
 }
@@ -685,6 +693,8 @@ export interface Settings {
   identityAssignments: Record<string, string>;
   selectedServers: string[];
   connectServers: string[];
+  /** Modules switched off on this device while their connection is in Connect (ADR 0053): "<server>/<deviceKey>". */
+  disabledModules: string[];
   portOverrides: Record<string, number>;
   mountOverrides: Record<string, string>;
   sftpUserOverrides: Record<string, string>;
@@ -999,6 +1009,7 @@ export const api = {
   setMountText: (server: string, text: string) => call<void>("set_mount_text", { server, text }),
   resetSftp: (server: string) => call<void>("reset_sftp", { server }),
   setConnect: (servers: string[], on: boolean) => call<void>("set_connect", { servers, on }),
+  setModule: (server: string, module: string, on: boolean) => call<void>("set_module", { server, module, on }),
   readLog: (server: string, channel: LogChannel) => call<LogText>("log_read", { server, channel }),
   lockNow: () => call<void>("lock_now"),
   removeKnownHost: (c: KnownHostConflict) =>

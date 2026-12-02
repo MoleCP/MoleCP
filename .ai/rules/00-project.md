@@ -193,7 +193,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `test-login.batch` / `upload-<id>.batch`.
 - Logs (ADR 0041, `paths::log_dir`, 0700, `EnginePaths::log_file`): macOS `~/Library/Logs/MoleCP/` (Linux
   `~/.local/state/molecp/log/`): `session-*.log`, `mount-*.log`, `tunnel-*.log` (all attempts appended,
-  `=== Connect <time> ===`), `browse-*.log` (file browser's ssh), `upload-*.log`, `test-login*.log`. `~/.ssh/molecp/`
+  `=== Connect <time> ===`), `browse-*.log` (file browser's ssh), `upload-*.log`, `test-login*.log`, `shell-check-*.log` (shell check before a terminal opens). `~/.ssh/molecp/`
   of builds before 2026-11-29 is removed once at launch (`Engine::clean_former_dir`).
 - `molecp-drag/` in the temp folder – files dragged from the file browser (cleared when the first browser opens and at
   quit); downloads write `.<name>.molecp-download` next to the target until complete.
@@ -219,8 +219,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.
-  Two server selections: `connectServers` (Connect tab + menu bar, ticked in Settings → Connections) and
-  `selectedServers` (SSH export). Device settings of a connection are edited in Settings → Connections (section
+  Two server selections: `connectServers` (Connect tab + menu bar, ticked in Settings → Connections; single modules
+  switched off in `disabledModules` – ADR 0053) and `selectedServers` (SSH export). Device settings of a connection are edited in Settings → Connections (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
 - Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker

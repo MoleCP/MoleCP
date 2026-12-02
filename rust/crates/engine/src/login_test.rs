@@ -205,6 +205,21 @@ impl Engine {
                     text: format!("Login to {} failed: {failure}", server.host),
                 }
             });
+            // the same `exit` tells whether the terminal module can work (nologin, ForceCommand internal-sftp)
+            if server.terminal && authenticated(&server.host, &outcome.output) {
+                let status = (outcome.pid != 0).then_some(outcome.code);
+                if let ssh_output::ShellCheck::Refused { message } = ssh_output::shell_check(status, &outcome.output) {
+                    let quoted = message.map(|m| format!(" (\u{201c}{m}\u{201d})")).unwrap_or_default();
+                    result.steps.push(LoginStep {
+                        ok: false,
+                        text: format!(
+                            "No terminal: {}{quoted} – {}",
+                            ssh_output::SHELL_REFUSED,
+                            ssh_output::SHELL_REFUSED_HINT
+                        ),
+                    });
+                }
+            }
             result.host_key = target_host_key(&outcome.output, jump_host(server.proxy.clone()).as_deref());
         }
         if let Some(sftp) = &server.sftp {

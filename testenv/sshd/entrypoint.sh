@@ -5,12 +5,15 @@
 #   SSH_USERS      space separated "name:mode[:uid]" – mode: key (public key, also security keys), password (password
 #                  only), sftp (public key, SFTP only, chrooted to /srv/sftp, writable folder /srv/sftp/upload),
 #                  noforward (public key, no port forwarding – AllowTcpForwarding no), otp (public key AND a one-time
-#                  code: keyboard-interactive over PAM with pam_google_authenticator, TOTP secret OTP_SECRET); uid
+#                  code: keyboard-interactive over PAM with pam_google_authenticator, TOTP secret OTP_SECRET), nologin
+#                  (public key, login shell /sbin/nologin: tunnels and SFTP work, a terminal or command does not); uid
 #                  fixed when another container must know the user by uid (MySQL auth_socket, db-mysql-socket)
 #   SSH_PASSWORD   password of the "password" users (from testenv/.env)
 #   SAMPLE_FILES   yes = put sample files into ~/files of the key users and /srv/sftp/upload/files of the sftp users
 #                  (file browser, upload, drag, AI file access: text documents, hidden names, umlauts, symlinks)
-#   SFTP_SUBSYSTEM no = no SFTP subsystem at all (SCP-only host: `sftp` fails, `scp -O` and `ls`/`find` work)
+#   SFTP_SUBSYSTEM no = no SFTP subsystem at all (SCP-only host: `sftp` fails, `scp -O` and `ls`/`find` work);
+#                  external = the sftp-server binary instead of internal-sftp (sshd starts it through the login shell –
+#                  with /sbin/nologin SFTP fails, like on distributions that default to the binary)
 #   OTP_SECRET     base32 TOTP secret of the "otp" users (from testenv/.env); `oathtool --totp -b "$OTP_SECRET"` in the
 #                  container prints the current code (testenv/setup.sh --otp-code)
 #
@@ -86,12 +89,14 @@ for entry in ${SSH_USERS:-}; do
     mode=${rest%%:*}
     uid=""
     [ "$rest" = "$mode" ] || uid=${rest#*:}
+    shell=/bin/sh
+    [ "$mode" = nologin ] && shell=/sbin/nologin
     if ! id "$name" >/dev/null 2>&1; then
         if [ -n "$uid" ]; then
             addgroup -g "$uid" "$name"
-            adduser -D -s /bin/sh -u "$uid" -G "$name" "$name"
+            adduser -D -s "$shell" -u "$uid" -G "$name" "$name"
         else
-            adduser -D -s /bin/sh "$name"
+            adduser -D -s "$shell" "$name"
         fi
     fi
     case "$mode" in
@@ -100,7 +105,7 @@ for entry in ${SSH_USERS:-}; do
             echo "$name:$SSH_PASSWORD" | chpasswd
             password_auth=yes
             ;;
-        key|sftp|noforward|otp)
+        key|sftp|noforward|otp|nologin)
             # not locked ("!"): without PAM sshd refuses locked accounts even for public keys
             echo "$name:*" | chpasswd -e
             [ "$mode" = noforward ] && noforward_users="$noforward_users $name"
@@ -161,7 +166,11 @@ fi
     echo "AllowAgentForwarding yes"
     echo "ClientAliveInterval 30"
     echo "LogLevel VERBOSE"
-    [ "${SFTP_SUBSYSTEM:-yes}" = no ] || echo "Subsystem sftp internal-sftp"
+    case "${SFTP_SUBSYSTEM:-yes}" in
+        no) ;;
+        external) echo "Subsystem sftp /usr/lib/ssh/sftp-server" ;;
+        *) echo "Subsystem sftp internal-sftp" ;;
+    esac
     for name in $sftp_users; do
         echo "Match User $name"
         echo "    ChrootDirectory /srv/sftp"

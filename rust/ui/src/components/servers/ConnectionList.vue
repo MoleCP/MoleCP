@@ -4,7 +4,7 @@
 import { computed } from "vue";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
-import { MODULE_INFO, hasPersonal, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
+import { MODULE_INFO, deviceKey, hasPersonal, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
@@ -25,6 +25,16 @@ const sections = computed(() => {
   return result.sort((a, b) => Number(b.drafts.some((d) => d.jumpHost)) - Number(a.drafts.some((d) => d.jumpHost)));
 });
 const inConnect = (id: string) => o.byId.get(id)?.inConnect ?? false;
+/** A module switched off on this device (ADR 0053) – shown dimmed; the connection's checkbox is mixed then. */
+const moduleOff = (d: ConnectionDraft, m: ModuleDraft) => {
+  const s = o.byId.get(cs.savedId(d) ?? "");
+  return !!s && s.inConnect && s.modulesOff.includes(deviceKey(m));
+};
+/** One state per module: on = the connection is in Connect and the module not switched off. */
+const moduleStates = (d: ConnectionDraft) => {
+  const on = inConnect(cs.savedId(d) ?? "");
+  return d.modules.length ? d.modules.map((m) => on && !moduleOff(d, m)) : [on];
+};
 const connectable = (d: ConnectionDraft) => d.host.trim() !== "" && cs.savedId(d) !== null && !!o.byId.get(cs.savedId(d) ?? "");
 const savedIds = (drafts: ConnectionDraft[]) =>
   drafts.filter(connectable).map((d) => cs.savedId(d)).filter((x): x is string => x !== null);
@@ -84,20 +94,18 @@ const chips = (d: ConnectionDraft) => d.modules;
               v-for="m in chips(d)"
               :key="m.id"
               class="chip"
-              :class="{ personal: moduleScope(d, m) === 'personal' }"
-              v-tip="moduleTip(d, m)"
+              :class="{ personal: moduleScope(d, m) === 'personal', off: moduleOff(d, m) }"
+              v-tip="moduleOff(d, m) ? `${moduleTip(d, m)}\nSwitched off on this computer` : moduleTip(d, m)"
             ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'folder'">{{ m.name }}</span></span>
             <span v-for="t in d.teams" :key="`t-${t}`" class="chip team" v-tip="`Team ${t}`"><Icon name="tag" :size="11" />{{ t }}</span>
           </span>
         </div>
         <span v-if="(cs.problems[d.id] ?? []).length" class="orange" v-tip="(cs.problems[d.id] ?? []).join('\n')"><Icon name="warning" /></span>
-        <input
+        <TriCheckbox
           v-if="connectable(d)"
-          type="checkbox"
-          :checked="inConnect(cs.savedId(d)!)"
-          v-tip="'Show in the Connect tab and the menu bar – only for you'"
-          @click.stop
-          @change="setConnect([cs.savedId(d)!], ($event.target as HTMLInputElement).checked)"
+          :states="moduleStates(d)"
+          v-tip="moduleStates(d).some((x) => !x) && inConnect(cs.savedId(d)!) ? 'In the Connect tab with some modules switched off – click to use all modules' : 'Show in the Connect tab and the menu bar – only for you'"
+          @change="setConnect([cs.savedId(d)!], $event)"
         />
       </div>
     </section>
@@ -119,4 +127,5 @@ const chips = (d: ConnectionDraft) => d.modules;
 }
 .chip.personal { outline: 0.5px dashed var(--muted); }
 .chip.team { background: none; }
+.chip.off { opacity: 0.45; text-decoration: line-through; }
 </style>
