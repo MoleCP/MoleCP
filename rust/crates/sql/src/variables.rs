@@ -161,7 +161,7 @@ fn assignment_prefix(text: &str) -> Option<(usize, String)> {
 
 /// `SET @a = 1, @b := 'x' COLLATE …` → [(@a, 1), (@b, 'x' COLLATE …)] with earlier variables put into the values.
 pub fn assignments(statement: &str, engine: DatabaseEngine, known: &[Variable]) -> Result<Vec<Variable>, Rejection> {
-    if engine != DatabaseEngine::Mysql {
+    if !engine.is_mysql() {
         return Err(Rejection::new(
             "SET statements are not supported for PostgreSQL – write the values into the query",
         ));
@@ -255,7 +255,7 @@ pub fn assignments(statement: &str, engine: DatabaseEngine, known: &[Variable]) 
 /// Replaces every `@name` (outside strings/comments) with its value – a single literal as it is, anything else in
 /// parentheses. An unknown variable is refused (MySQL would silently use NULL).
 pub fn substitute(text: &str, engine: DatabaseEngine, variables: &[Variable]) -> Result<String, Rejection> {
-    if engine != DatabaseEngine::Mysql {
+    if !engine.is_mysql() {
         return Ok(text.to_owned());
     }
     let mut result = utf16(text);

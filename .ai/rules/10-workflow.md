@@ -77,6 +77,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   with `--port=3399 --bind-address=127.0.0.1 --mysqlx=OFF --socket=$TMPDIR/<short>.sock` (socket path ≤ 103 chars –
   the scratchpad path is too long), create a password user, stop it with `kill $(cat pid)` and delete the data dir.
   `rust/crates/data/tests/mysql_e2e.rs` runs against it with `MOLECP_TEST_MYSQL_PORT` / `MOLECP_TEST_MYSQL_PASSWORD`.
+  MariaDB (ADR 0051): the same test with `MOLECP_TEST_MYSQL_ENGINE=mariadb` against `mariadbd` (Linux cloud session:
+  `apt-get install mariadb-server`, `mariadb-install-db --user=root --datadir=<dir>`, run `mariadbd --user=root` – the
+  `mysql` user cannot enter the scratchpad; data: the tables named in the test's header).
 - **Docker test environment `testenv/`** (README there; names say what a thing is – containers `ssh-*`, `sftp-only`,
   `scp-only`, `db-*`, `mcp-*`, `web-internal`, connections `dev-<target>-<login>`): jump host, MySQL host (socket
   forward), PostgreSQL host, multi-database host with password + passphrase logins (MySQL, PostgreSQL, a second MySQL

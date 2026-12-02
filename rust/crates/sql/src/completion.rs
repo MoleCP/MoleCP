@@ -94,7 +94,7 @@ fn is_simple_identifier(value: &str) -> bool {
 pub fn name(value: &str, engine: DatabaseEngine) -> String {
     let simple = is_simple_identifier(value)
         && !lexer::is_keyword(&value.to_lowercase())
-        && (engine == DatabaseEngine::Mysql || value == value.to_lowercase()); // PostgreSQL folds unquoted names to lower case
+        && (engine.is_mysql() || value == value.to_lowercase()); // PostgreSQL folds unquoted names to lower case
     if simple {
         value.to_owned()
     } else {

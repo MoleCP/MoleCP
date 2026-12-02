@@ -587,7 +587,7 @@ impl<'a> View<'a> {
         let encoded = percent_encode_user(&user);
         let exe = client(engine);
         Some(match engine {
-            DatabaseEngine::Mysql => {
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
                 let mut command = format!("{exe} --protocol=TCP -h 127.0.0.1 -P {port} -u {user}");
                 if login.is_some() && has_saved_secrets {
                     command += " -p";

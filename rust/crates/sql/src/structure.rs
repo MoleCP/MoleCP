@@ -158,7 +158,7 @@ impl TableStructure {
     #[must_use]
     pub fn with_table(mut self, table: Option<TableInfo>, engine: DatabaseEngine) -> Self {
         self.default_collation = match engine {
-            DatabaseEngine::Mysql => table.as_ref().and_then(|t| t.collation.clone()),
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => table.as_ref().and_then(|t| t.collation.clone()),
             DatabaseEngine::Postgresql => Some(POSTGRES_DEFAULT_COLLATION.to_owned()),
         };
         self.table = table.map(Box::new);
@@ -268,7 +268,7 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
-            DatabaseEngine::Mysql => format!(
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT, COLLATION_NAME \
                  FROM information_schema.COLUMNS \
                  WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {name} ORDER BY ORDINAL_POSITION"
@@ -290,7 +290,7 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
-            DatabaseEngine::Mysql => format!(
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT INDEX_NAME, CASE WHEN INDEX_NAME = 'PRIMARY' THEN 'PRIMARY' WHEN NON_UNIQUE = 0 THEN 'UNIQUE' ELSE 'INDEX' END, \
                  COLUMN_NAME, INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {name} \
                  ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
@@ -311,7 +311,7 @@ impl TableStructure {
         let schema = quote::literal(&table.schema)?;
         let name = quote::literal(&table.table)?;
         Some(match table.engine {
-            DatabaseEngine::Mysql => format!(
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
                  FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {name} \
                  AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION"

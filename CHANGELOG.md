@@ -15,6 +15,8 @@ entries are sorted by build date, newest first.
   identity (user + key or password) for just that module, your own start folder / remote path, and whether AI
   assistants may use it – only on this computer, never exported. A mount with its own SFTP server can now use your
   key or password instead of the team's.
+- **MariaDB**: a database module can now be **MariaDB** (connections.yaml `engine: mariadb`). It works like MySQL in
+  the Data tab and for AI assistants – read-only, catalog, structure – and Requirements offers MariaDB's own client.
 - **From a host key warning to the pin**: "Host key does not match" and a `known_hosts` conflict in Connect now have
   **Show Pinned Key…** – it opens the connection in Settings → Connections with the pinned key (also a mount
   endpoint's) scrolled into view and marked. The read-only host key list under Settings → Keychain is gone.

@@ -64,7 +64,7 @@ pub async fn data_servers(data: State<'_, Data>) -> CmdResult<Vec<DataServerDto>
             .sources()
             .into_iter()
             .map(|s| {
-                let engine = s.db.engine.as_str();
+                let engine = s.db.engine.dialect_name();
                 DataServerDto {
                     kind: engine,
                     engine: Some(engine),
@@ -80,7 +80,7 @@ pub async fn data_servers(data: State<'_, Data>) -> CmdResult<Vec<DataServerDto>
         for source in molecp_data::mcp_data::sources(info, &state.data.remote) {
             list.push(DataServerDto {
                 kind: "mcp",
-                engine: Some(source.engine.as_str()),
+                engine: Some(source.engine.dialect_name()),
                 tunnel: TunnelDto::new(
                     molecp_data::mcp_data::connection_state(info, &state.data.remote, &source),
                     || blocker.clone(),

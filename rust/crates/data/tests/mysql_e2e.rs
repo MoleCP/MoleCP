@@ -2,7 +2,8 @@
 //! `MOLECP_TEST_MYSQL_PORT` and `MOLECP_TEST_MYSQL_PASSWORD` are set (user `molecp`, database `shop` with the table
 //! `orders` (id, city, note, token BINARY(16)), the view `cities` and `order_items` (`id`, `order_id` → `orders.id`, `sku`;
 //! unique key `uq_order_sku`) for the MCP keys; the user has INSERT/UPDATE/DELETE grants on purpose – the read-only
-//! transaction must stop writes that pass the statement check).
+//! transaction must stop writes that pass the statement check). With `MOLECP_TEST_MYSQL_ENGINE=mariadb` the database
+//! module is `engine: mariadb` – run it against a MariaDB server (ADR 0051).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
@@ -35,7 +36,12 @@ fn mysql_end_to_end() {
         return;
     };
     let dir = common::temp_dir("e2e");
-    let app = FakeApp::new(SERVERS);
+    let servers = if std::env::var("MOLECP_TEST_MYSQL_ENGINE").as_deref() == Ok("mariadb") {
+        SERVERS.replacen("engine: mysql", "engine: mariadb", 1)
+    } else {
+        SERVERS.to_owned()
+    };
+    let app = FakeApp::new(&servers);
     app.settings
         .lock()
         .unwrap()

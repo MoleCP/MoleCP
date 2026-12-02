@@ -39,7 +39,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn available(&self, engine: DatabaseEngine) -> bool {
-        self.engines == Engines::Both || (self.engines == Engines::Mysql) == (engine == DatabaseEngine::Mysql)
+        self.engines == Engines::Both || (self.engines == Engines::Mysql) == (engine.is_mysql())
     }
 }
 

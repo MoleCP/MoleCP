@@ -228,7 +228,10 @@ export interface KnownHostConflict {
   /** Fingerprints known_hosts has for it. */
   known: string[];
 }
+/** SQL dialect the UI works with – MariaDB is "mysql" here (ADR 0051). */
 export type DatabaseEngine = "mysql" | "postgresql";
+/** Engine as connections.yaml names it (the editor): MariaDB has its own name. */
+export type DraftEngine = DatabaseEngine | "mariadb";
 export interface CopyItem {
   title: string;
   value: string;
@@ -381,7 +384,7 @@ export interface ModuleDraft {
   name: string;
   path: string;
   mount: string;
-  engine: DatabaseEngine;
+  engine: DraftEngine;
   localPort: string;
   target: string;
   dataTab: boolean;

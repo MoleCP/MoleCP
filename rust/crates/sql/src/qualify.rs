@@ -30,7 +30,7 @@ const FROM_LIST: &[&str] = &[
 /// `sql` with `` `database`. `` in front of every table reference of `database` (`tables`: its table names, compared
 /// case-insensitively). MySQL only – PostgreSQL's "database" is not a name prefix; the text is returned unchanged.
 pub fn tables(sql: &str, database: &str, tables: &[String], engine: DatabaseEngine) -> String {
-    if engine != DatabaseEngine::Mysql || database.is_empty() || tables.is_empty() {
+    if !engine.is_mysql() || database.is_empty() || tables.is_empty() {
         return sql.to_owned();
     }
     let u = utf16(sql);

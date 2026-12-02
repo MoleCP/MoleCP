@@ -60,12 +60,12 @@ function close() {
       </div>
     </SettingsRow>
     <!-- only the clients your connections need (user, 2026-12-01) -->
-    <SettingsRow v-if="status.hasMysqlServers" label="mysql client">
+    <SettingsRow v-if="status.hasMysqlServers" label="MySQL / MariaDB client">
       <ToolPathField
         field="mysqlPath"
         placeholder="/opt/homebrew/bin/mysql"
         :found="status.tools.mysql.found"
-        missing="not found – your MySQL databases need the mysql client"
+        missing="not found – your MySQL / MariaDB databases need the mysql or mariadb client"
         :install="status.tools.mysql.install"
       />
     </SettingsRow>
