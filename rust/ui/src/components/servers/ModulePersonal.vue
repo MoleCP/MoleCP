@@ -5,6 +5,7 @@
 // connections.yaml or exports, applied immediately (no Save). Shown for the saved module only – the settings are
 // keyed by the saved connection and module name.
 import { computed, ref, watch } from "vue";
+import { dataApi } from "../../lib/api-data";
 import { api, type ConnectionDraft, type FileModuleView, type ForwardView, type ModuleDraft } from "../../lib/api";
 import { useConnections } from "../../stores/connections";
 import { useOverview } from "../../stores/overview";
@@ -54,6 +55,20 @@ function saveFileModule(change: { identity?: string; path?: string; ai?: string 
     api.setFileModuleSettings(id, f.key, change.identity ?? f.identity, change.path ?? (f.path ?? ""), change.ai ?? (f.ai ?? "")),
   );
 }
+/** A SQLite file on a server read as a copy here (ADR 0052): no port; the cache encryption is your choice. */
+const sqliteCopy = computed(() => forward.value?.engine === "sqlite" && props.module.sqliteLocal && !!server.value?.host);
+const cacheEncrypted = computed(() => !(forward.value?.source && st.settings?.sqliteCachePlain.includes(forward.value.source)));
+const encryptionTip = [
+  "Encrypted (default): the copy is stored with XChaCha20-Poly1305, its key in the system keychain – a backup, another user or a lost disk sees no data. Every query decrypts the whole copy first (Linux: in memory, macOS: a private temp file) – for files of several hundred MB about a second or more per query.",
+  "",
+  "Not encrypted: sqlite3 opens the cached file directly – faster for big files, no keychain needed. The data lies readable in MoleCP's private cache folder (only your user) until it expires.",
+  "",
+  "Switching removes the current copy; the next read fetches it again.",
+].join("\n");
+function setCacheEncrypted(on: boolean) {
+  const source = forward.value?.source;
+  if (source) void o.run(() => dataApi.sqliteSetPlain(source, !on)).then(() => st.load());
+}
 const aiNames: Record<string, string> = { auto: "offered", named: "only when named", off: "not shared" };
 
 /** Name the engine gives an unnamed forward (`ForwardEntry::label`). */
@@ -90,7 +105,8 @@ const summary = computed(() => {
     const login = st.settings?.databaseLogins.find((l) => l.id === id);
     parts.push(login ? `login ${login.name || login.user}` : `login: SSH user ${server.value?.sshUser ?? ""}`);
   }
-  if (f && f.portText !== (f.defaultPort?.toString() ?? "")) parts.push(f.portText ? `local port ${f.portText}` : "forward off");
+  if (sqliteCopy.value && !cacheEncrypted.value) parts.push("cache not encrypted");
+  if (f && f.engine !== "sqlite" && f.portText !== (f.defaultPort?.toString() ?? "")) parts.push(f.portText ? `local port ${f.portText}` : "forward off");
   const s = sftp.value;
   if (s && s.user !== s.defaultUser) parts.push(`SFTP user ${s.user}`);
   if (s && s.mountText && s.mountText !== s.defaultMount) parts.push(`mount ${s.mountText}`);
@@ -129,7 +145,16 @@ watch(
       <FormRow v-if="forward?.engine && forward.source" label="Login" hint="Data tab, AI assistants, data catalog">
         <DatabaseLoginPicker :server="forward.source" :engine="forward.engine" :ssh-user="server.sshUser" />
       </FormRow>
-      <FormRow v-if="forward" label="Local port" hint="empty = this forward is off">
+      <FormRow v-if="sqliteCopy" label="Cache" hint="the copy kept on this computer">
+        <label class="row check">
+          <input type="checkbox" :checked="cacheEncrypted" :disabled="module.cacheHours.trim() === '0'" @change="setCacheEncrypted(($event.target as HTMLInputElement).checked)" />
+          Encrypted
+        </label>
+        <span class="info-tip" tabindex="0" role="img" aria-label="About the encryption" v-tip="encryptionTip">
+          <Icon name="info" class="muted" />
+        </span>
+      </FormRow>
+      <FormRow v-if="forward && forward.engine !== 'sqlite'" label="Local port" hint="empty = this forward is off">
         <ForwardPortField :server="server.id" :forward="forward" :disabled="portBusy" show-reset hide-label />
         <span v-if="portBusy" class="muted small">disconnect the tunnel to change it</span>
       </FormRow>
@@ -186,6 +211,13 @@ watch(
 }
 .compact {
   gap: 4px;
+}
+.check {
+  gap: 5px;
+}
+.info-tip {
+  display: inline-flex;
+  cursor: help;
 }
 .mine-head {
   gap: 5px;

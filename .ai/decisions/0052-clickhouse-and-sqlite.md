@@ -59,3 +59,18 @@ collection behind Reload / opening a source and the MCP tab's list asked the tun
 disconnected, "Connect" did nothing and Reload never started. Opening the source in the Data tab now reads a missing
 table list (a user action – the ssh login over the session master may ask for a PIN/passphrase); the automatic
 updater on connect still does not log in for it. The Connect tab shows "No tunnel" instead of port and Connect.
+
+**Addendum 2026-12-03 – fresh copies, progress, encryption switchable** (user, translated: "a way to fetch the data
+fresh … the Reload button should always fetch fresh data … a hint and a progress bar"; "disable the encryption,
+default on, with an info button on pros and cons"):
+- Reload in the Data tab drops the cached copy first (`data_sqlite_refresh` → `SqliteCache::remove`) and then reads the
+  table list; the open table is read again afterwards. An error of such a source offers "Fetch fresh copy".
+- Downloads report their progress (`molecp_data::sqlite::download`, bytes / size from `stat`); the Data tab polls
+  `data_sqlite_cache` while it reads (400 ms) – no event per chunk.
+- Encryption off is a **device setting** (`sqliteCachePlain`, source ids, Your settings of the module), never a
+  connections.yaml key: a shared file must not switch a protection off on the colleagues' computers. Off = the copy
+  is a plain 0600 `<source>.db` + `<source>.meta` (state, time) in the cache folder, opened by sqlite3 in place
+  (`-readonly`) – no decryption of the whole file per query and no keychain key. Switching either way removes the
+  current copy; storing one form removes the other.
+- Not done: reading an old copy while the server is unreachable – its unchanged state cannot be checked then.
+

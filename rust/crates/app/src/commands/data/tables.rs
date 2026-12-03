@@ -17,8 +17,8 @@ use tauri::State;
 use super::cache::KeptResult;
 use super::dto::{
     AddFilterResultDto, CountDto, DataErrorDto, DataServerDto, DataSettingsDto, FormattedValueDto, SchemaOverviewDto,
-    SchemaOverviewResultDto, SortKeyDto, StoreEvent, StructureResultDto, TablePageDto, TableStructureDto, TabularDto,
-    TunnelDto,
+    SchemaOverviewResultDto, SortKeyDto, SqliteCacheDto, StoreEvent, StructureResultDto, TablePageDto,
+    TableStructureDto, TabularDto, TunnelDto,
 };
 use super::{CmdResult, CommandError, Data, DataState, blocking, events, locked, validate};
 
@@ -112,6 +112,76 @@ pub fn data_connect_tunnel(data: State<'_, Data>, server_id: String) -> CmdResul
         }
     }
     Ok(())
+}
+
+/// A `SQLite` file on a server read as a copy on this computer (ADR 0052) – `None` for every other source.
+fn sqlite_copy(data: &DataState, server_id: &str) -> CmdResult<Option<(String, molecp_core::models::SqliteFile)>> {
+    let validate::AnySource::Database(source) = validate::data_source(&data.data, server_id)? else {
+        return Ok(None);
+    };
+    Ok(source
+        .db
+        .sqlite
+        .filter(|(_, file)| !source.server.host.is_empty() && file.process == molecp_core::models::SqliteProcess::Local)
+        .map(|(_, file)| (source.db.id.clone(), file)))
+}
+
+/// Cache state and running download of a `SQLite` copy – the Data tab polls it while it reads (progress bar).
+#[tauri::command]
+pub async fn data_sqlite_cache(data: State<'_, Data>, server_id: String) -> CmdResult<Option<SqliteCacheDto>> {
+    let state = Arc::clone(&data.0);
+    blocking(move || {
+        let Some((source, file)) = sqlite_copy(&state, &server_id)? else {
+            return Ok(None);
+        };
+        let plain = state.tunnel_info().settings().sqlite_cache_plain.contains(&source);
+        let download = molecp_data::sqlite::download(&source);
+        Ok(Some(SqliteCacheDto {
+            hours: file.cache_hours,
+            plain,
+            stored_at: molecp_data::sqlite::SqliteCache::new(molecp_data::sqlite::cache_dir()).stored_at(&source),
+            download_done: download.map(|d| d.done),
+            download_total: download.and_then(|d| d.total),
+        }))
+    })
+    .await?
+}
+
+/// "Fetch fresh copy" / Reload: drops the cached copy – the next read downloads the file again.
+#[tauri::command]
+pub async fn data_sqlite_refresh(data: State<'_, Data>, server_id: String) -> CmdResult<()> {
+    let state = Arc::clone(&data.0);
+    blocking(move || {
+        if let Some((source, _)) = sqlite_copy(&state, &server_id)? {
+            molecp_data::sqlite::SqliteCache::new(molecp_data::sqlite::cache_dir()).remove(&source);
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Your settings (Settings → Connections): cache the copy of this database without encryption on this device.
+/// The existing copy is removed either way – it never stays in the form the user just switched away from.
+#[tauri::command]
+pub async fn data_sqlite_set_plain(data: State<'_, Data>, server_id: String, plain: bool) -> CmdResult<()> {
+    let state = Arc::clone(&data.0);
+    blocking(move || {
+        let Some((source, _)) = sqlite_copy(&state, &server_id)? else {
+            return Err(CommandError::input(format!(
+                "{server_id} is no SQLite database read on this computer"
+            )));
+        };
+        state.tunnel_info().update_settings(&mut |s| {
+            if plain {
+                s.sqlite_cache_plain.insert(source.clone());
+            } else {
+                s.sqlite_cache_plain.remove(&source);
+            }
+        });
+        molecp_data::sqlite::SqliteCache::new(molecp_data::sqlite::cache_dir()).remove(&source);
+        Ok(())
+    })
+    .await?
 }
 
 /// "Disconnect" of an MCP server in the Data tab: ends the session (a tunnel stays – it belongs to the Connect tab).

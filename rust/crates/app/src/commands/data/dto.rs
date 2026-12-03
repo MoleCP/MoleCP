@@ -649,6 +649,21 @@ pub struct FormattedValueDto {
     pub text: String,
 }
 
+/// The copy of a `SQLite` file read on this computer (ADR 0052): cache state and a running download.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteCacheDto {
+    /// Hours a copy is kept (0 = fetched for every query).
+    pub hours: u32,
+    /// Encryption switched off on this device.
+    pub plain: bool,
+    /// When the cached copy was stored (Unix seconds); `None` = no copy.
+    pub stored_at: Option<i64>,
+    /// Bytes fetched so far / file size of a running download.
+    pub download_done: Option<u64>,
+    pub download_total: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataSettingsDto {

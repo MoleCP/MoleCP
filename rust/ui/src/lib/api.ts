@@ -701,6 +701,8 @@ export interface Settings {
   sftpUserOverrides: Record<string, string>;
   /** Your settings of files / mount modules (ADR 0048), key "<server>/<module>". */
   fileModuleSettings: Record<string, { identity?: string; path?: string; ai?: "auto" | "named" | "off" }>;
+  /** SQLite databases (source ids) whose copy is cached without encryption on this device (ADR 0052). */
+  sqliteCachePlain: string[];
   mountBase: string;
   sshfsPath: string;
   sshfsOptions: string;
