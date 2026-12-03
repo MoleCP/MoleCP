@@ -40,15 +40,25 @@ browser. Built with Rust and Tauri 2; OpenSSH does the logins (security keys suc
 Every database is a **module** of a connection and is reached through its own SSH tunnel (or read in place for
 SQLite). The Data tab and the AI tools are the same for all of them – read-only by construction.
 
-| | Engine | `engine:` | Data tab & AI access | Client on your computer |
-|:-:|---|---|---|---|
-| <img src="docs/img/logos/mysql.svg" width="40" alt="MySQL"> | **MySQL** | `mysql` | Tables, structure, query tabs with completion, catalog | `mysql` |
-| <img src="docs/img/logos/mariadb.svg" width="40" alt="MariaDB"> | **MariaDB** | `mariadb` | Like MySQL, with MariaDB's own client | `mariadb` |
-| <img src="docs/img/logos/postgresql.svg" width="40" alt="PostgreSQL"> | **PostgreSQL** | `postgresql` | Tables, schemas, structure, queries; TLS *required* or *required + certificate checked* | `psql` |
-| <img src="docs/img/logos/clickhouse.svg" width="40" alt="ClickHouse"> | **ClickHouse** | `clickhouse` | Browse, filter, query – the server itself refuses writes (`readonly`) | `clickhouse` |
-| <img src="docs/img/logos/sqlite.svg" width="40" alt="SQLite"> | **SQLite** | `sqlite` | A file on the server (read there, or as an encrypted cached copy) or on this computer – `-readonly -safe` | `sqlite3` |
-| <img src="docs/img/logos/mongodb.svg" width="40" alt="MongoDB"> | **MongoDB** | `mongodb` | Collections as tables, filter documents (`{status: "paid"}`), `find` / `aggregate`, sampled fields and indexes | `mongosh` |
-| <img src="docs/img/logos/redis.svg" width="40" alt="Redis"> | **Redis** | `redis` | Key browser grouped by prefix (`user:*`) with type, TTL, size and preview; single read commands | `redis-cli` |
+<p align="center">
+  <img src="docs/img/logos/mysql.svg" width="56" height="56" alt="MySQL" title="MySQL">
+  <img src="docs/img/logos/mariadb.svg" width="56" height="56" alt="MariaDB" title="MariaDB">
+  <img src="docs/img/logos/postgresql.svg" width="56" height="56" alt="PostgreSQL" title="PostgreSQL">
+  <img src="docs/img/logos/clickhouse.svg" width="56" height="56" alt="ClickHouse" title="ClickHouse">
+  <img src="docs/img/logos/sqlite.svg" width="56" height="56" alt="SQLite" title="SQLite">
+  <img src="docs/img/logos/mongodb.svg" width="56" height="56" alt="MongoDB" title="MongoDB">
+  <img src="docs/img/logos/redis.svg" width="56" height="56" alt="Redis" title="Redis">
+</p>
+
+| Engine | `engine:` | Data tab & AI access | Client on your computer |
+|---|---|---|---|
+| <img src="docs/img/logos/mysql.svg" width="28" height="28" alt="" align="absmiddle"> **MySQL** | `mysql` | Tables, structure, query tabs with completion, catalog | `mysql` |
+| <img src="docs/img/logos/mariadb.svg" width="28" height="28" alt="" align="absmiddle"> **MariaDB** | `mariadb` | Like MySQL, with MariaDB's own client | `mariadb` |
+| <img src="docs/img/logos/postgresql.svg" width="28" height="28" alt="" align="absmiddle"> **PostgreSQL** | `postgresql` | Tables, schemas, structure, queries; TLS *required* or *required + certificate checked* | `psql` |
+| <img src="docs/img/logos/clickhouse.svg" width="28" height="28" alt="" align="absmiddle"> **ClickHouse** | `clickhouse` | Browse, filter, query – the server itself refuses writes (`readonly`) | `clickhouse` |
+| <img src="docs/img/logos/sqlite.svg" width="28" height="28" alt="" align="absmiddle"> **SQLite** | `sqlite` | A file on the server (read there, or as an encrypted cached copy) or on this computer – `-readonly -safe` | `sqlite3` |
+| <img src="docs/img/logos/mongodb.svg" width="28" height="28" alt="" align="absmiddle"> **MongoDB** | `mongodb` | Collections as tables, filter documents (`{status: "paid"}`), `find` / `aggregate`, sampled fields and indexes | `mongosh` |
+| <img src="docs/img/logos/redis.svg" width="28" height="28" alt="" align="absmiddle"> **Redis** | `redis` | Key browser grouped by prefix (`user:*`) with type, TTL, size and preview; single read commands | `redis-cli` |
 
 How read-only is enforced: SQL runs inside a read-only transaction **and** passes MoleCP's own statement check;
 MongoDB requests are parsed and refused when they write or carry JavaScript (`$where`, `$out`, `$merge`, …); Redis
