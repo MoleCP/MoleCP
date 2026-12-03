@@ -117,6 +117,10 @@ you chose elsewhere and exported files. If the app does not start any more: <cod
 (add <code>--dry-run</code> to only see the list).</p>
 
 <h2>3. First start: import your team's connections</h2>
+<p>At the very first start MoleCP opens a <b>setup wizard</b>: requirements, your SSH login, your connections
+(import a file, take over servers from <code>~/.ssh/config</code>, create one or later), security, how the app runs and
+AI assistants. Every option is explained in a sentence (the <b>(i)</b> icon has the details) and applies right away;
+<b>Skip setup</b> keeps the defaults. <b>Settings → General → Run Setup Again</b> opens it again later.</p>
 <p>Without connections the Connect tab offers <b>Open Connections…</b> – it opens <b>Settings → Connections</b>. Click <b>Import…</b> and choose the file you got from your team
 (for example <code>connections_team_sales.yaml</code>). MoleCP asks how to treat it:</p>
 <ul>
@@ -227,7 +231,12 @@ connection, and database logins with IAM / Entra ID tokens.</p>
 <figcaption>New… opens the wizard: choose what you connect, then name and login (with Test Login), the modules and
 finally group, teams and whether it is a team or personal connection.</figcaption></figure>
 <p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
-“Offer as jump host”: other connections can log in through it.</p>
+“Offer as jump host”: other connections can log in through it. The steps follow the type: a <b>local folder</b>, an
+<b>MCP server</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step; <b>Database</b> asks
+first whether it is on a server or a local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
+when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that
+file are never taken over. <b>Group</b> only arranges the list; <b>Teams</b> decide which connections a team export
+contains.</p>
 
 <h2 class="page-break">7. Team, personal and sharing</h2>
 <ul>

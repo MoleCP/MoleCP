@@ -858,6 +858,9 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
     else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
   },
+  open_setup: () => {
+    window.open(`${window.location.pathname}#/setup`, "_blank");
+  },
   open_settings: (a) =>
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),

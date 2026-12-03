@@ -1,5 +1,5 @@
 # Setup wizards, ssh config import, AI clients in one place
-Status: in progress (2026-12-03)
+Status: done in code (2026-12-03) – real app and guide screenshots not checked yet
 
 ## Goal
 User (2026-12-03, translated): mockups for a setup wizard – one for the general setup, one for new connections
@@ -86,7 +86,7 @@ User (2026-12-03, translated): mockups for a setup wizard – one for the genera
 - [x] AI client table in `registration.rs`; status list + generic setup command; `McpPane.vue` rows from the list;
       reset / requirements / diagnostics from the table; new clients; `mcp_log` retention values + default 1.
 - [x] Connection wizard: per-type steps, explanations, mount point picker, sharing step without favorites.
-- [ ] Setup wizard window (first start detection, "Run Setup Again"), steps as above.
+- [x] Setup wizard window (first start detection, "Run Setup Again"), steps as above.
 - [ ] Guide (wizards, import, client list – mock screenshots), CHANGELOG, `00-project.md` layout rows.
 
 ## Verification

@@ -7,6 +7,10 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-03
 
+- **Setup wizard**: at the very first start MoleCP opens a short setup – requirements, your SSH login, importing
+  connections (file or ~/.ssh/config), security, how the app runs and AI assistants. Every step explains its options
+  and applies them right away; *Skip setup* keeps the defaults. Run it again any time from **Settings → General →
+  Run Setup Again**.
 - **Your `~/.ssh` folder is only read when you ask**: the **Keys** menu (identities, connection editor, mount
   endpoint) no longer lists the keys in `~/.ssh` whenever a window opens. It offers **Choose File…** and **Show Keys
   in ~/.ssh** – the folder is listed on that click only, every time anew, and only the file names are read.

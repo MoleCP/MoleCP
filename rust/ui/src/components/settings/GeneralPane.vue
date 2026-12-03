@@ -116,6 +116,12 @@ async function copyDiagnostics() {
       <span class="muted">Versions, setup, connection states and recent logs for a support request – contains host and user
         names, never passwords, passphrases or PINs.</span>
     </SettingsRow>
+    <SettingsRow label="Setup">
+      <div class="row">
+        <button class="btn" v-tip="'Opens the setup wizard – it shows your current settings, nothing is reset'" @click="api.openSetup()"><Icon name="sparkles" />Run Setup Again…</button>
+      </div>
+      <span class="muted">Walks through login, connections, security, app and AI assistants step by step.</span>
+    </SettingsRow>
     <SettingsRow label="Reset">
       <div class="row">
         <button class="btn" v-tip="'Data catalogs, file catalogs and AI summaries, logs, leftovers – rebuilt by themselves'" @click="reset = 'cache'">Clear Cache…</button>

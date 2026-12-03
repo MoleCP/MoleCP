@@ -34,7 +34,9 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
   (strict CSP), no emoji in the UI. One icon per meaning across the app (the same module icon in list, Connect,
   panel and Data tab).
 - The window should rarely appear on its own: in menu bar mode the app starts without window; don't add flows that
-  open/activate the main window unless the user triggered them.
+  open/activate the main window unless the user triggered them. The one exception: the setup wizard window
+  (`#/setup`) at a real first start (no settings, no connections – also after a full Reset); later only from Settings →
+  General → Run Setup Again.
 
 ## Layout
 Keep this table complete – every module in `rust/crates/*/src/` has a row (check:
@@ -187,7 +189,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
-Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045,
+Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 

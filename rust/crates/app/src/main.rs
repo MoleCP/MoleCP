@@ -83,6 +83,10 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            // a real first start: no settings and no connections yet (also after a full Reset) → the setup wizard opens
+            // – the one window the app shows unasked (rule 00: windows only when the user triggered them)
+            let first_start =
+                !molecp_engine::settings::settings_path().exists() && !commands::servers::editor::store_path().exists();
             let core = core::AppCore::start(app.handle());
             let show_window = core.settings().show_window_at_launch;
             #[cfg(target_os = "macos")]
@@ -106,7 +110,11 @@ fn main() {
                     commands::servers::settings::apply_login_item_default(&core);
                 }
             });
-            if show_window {
+            if first_start {
+                if let Err(e) = commands::connect::windows::open_setup(app.handle()) {
+                    eprintln!("{e}");
+                }
+            } else if show_window {
                 commands::show_main(app.handle());
             }
             Ok(())

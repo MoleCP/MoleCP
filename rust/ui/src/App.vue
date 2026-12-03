@@ -11,6 +11,7 @@ const BrowserView = defineAsyncComponent(() => import("./views/BrowserView.vue")
 const DialogView = defineAsyncComponent(() => import("./views/DialogView.vue"));
 const DataWindow = defineAsyncComponent(() => import("./views/data/DataWindow.vue"));
 const ActivityTab = defineAsyncComponent(() => import("./views/mcp/ActivityTab.vue"));
+const SetupView = defineAsyncComponent(() => import("./views/SetupView.vue"));
 
 const r = computed(() => route.value);
 </script>
@@ -22,6 +23,7 @@ const r = computed(() => route.value);
   <DialogView v-else-if="r.name === 'dialog'" :key="r.id" :id="r.id" />
   <div v-else-if="r.name === 'data'" class="data-window-root"><DataWindow :key="r.windowId" /></div>
   <div v-else-if="r.name === 'activity'" class="data-window-root"><ActivityTab standalone /></div>
+  <SetupView v-else-if="r.name === 'setup'" />
   <MainView v-else :tab="r.tab" :section="r.section" />
   <ContextMenuHost />
 </template>

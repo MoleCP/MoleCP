@@ -1007,6 +1007,7 @@ export const api = {
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
   openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
+  openSetup: () => call<void>("open_setup"),
   /** Settings → Connections: test a saved database module (message, or the error as rejection). */
   databaseTest: (server: string, module: string) => call<string>("database_test", { server, module }),
   /** Settings → Mounts: the mount folder in the Finder / file manager. */

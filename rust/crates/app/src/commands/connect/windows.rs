@@ -64,7 +64,7 @@ fn titled_window_open(app: &AppHandle, closing: &str) -> bool {
         label != closing
             && match label.as_str() {
                 "main" => w.is_visible().unwrap_or(false),
-                "settings" => true,
+                "settings" | "setup" => true,
                 l => l.starts_with("browser-"),
             }
     })
@@ -163,6 +163,34 @@ fn open_settings_route(app: &AppHandle, route: &str, navigate: bool) -> Result<(
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
             window_closed(&handle, "settings");
+        }
+    });
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// The setup wizard (plan 2026-12-setup-wizards): its own window – at the very first start (no settings, no
+/// connections) and from Settings → General → "Run Setup Again". It only edits settings through the usual commands.
+pub fn open_setup(app: &AppHandle) -> Result<(), String> {
+    hide_panel(app);
+    dock_icon(app, true);
+    if let Some(window) = app.get_webview_window("setup") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html#/setup".into()))
+        .title("Set up MoleCP")
+        .inner_size(820.0, 600.0)
+        .min_inner_size(640.0, 480.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Could not open the setup window: {e}"))?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            window_closed(&handle, "setup");
         }
     });
     let _ = window.set_focus();

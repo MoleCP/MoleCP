@@ -5,6 +5,7 @@
 //   #/browser/<id>[/sftp] file browser window
 //   #/dialog/<id>        askpass / approval dialog window
 //   #/activity           MCP activity in its own window (ADR 0040)
+//   #/setup              setup wizard (first start, Settings → General → Run Setup Again)
 import { ref } from "vue";
 import type { DataSection, MainTab, SettingsSection, SettingsTab } from "./api";
 
@@ -23,7 +24,8 @@ export type Route =
   | { name: "browser"; server: string; sftp: boolean }
   | { name: "dialog"; id: number }
   | { name: "data"; windowId: string }
-  | { name: "activity" };
+  | { name: "activity" }
+  | { name: "setup" };
 
 const tabs: MainTab[] = ["connect", "data", "activity"];
 const dataSections: DataSection[] = ["databases", "glossary", "catalog"];
@@ -40,6 +42,8 @@ export function parse(hash: string): Route {
   switch (parts[0]) {
     case "panel":
       return { name: "panel" };
+    case "setup":
+      return { name: "setup" };
     case "settings": {
       const t = parts[1] as SettingsTab | undefined;
       const tab = t && settingsTabs.includes(t) ? t : null;
