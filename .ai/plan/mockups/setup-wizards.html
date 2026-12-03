@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup Wizards – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-setup-wizards.md: first-start setup wizard + per-type "New connection"
+     wizard. Styling copies the tokens of rust/ui/src/style.css and the icon paths of components/ui/Icon.vue.
+     Open in a browser; the toolbar switches wizard, theme and OS. -->
+<style>
+:root {
+  --bg: #ececec; --pane: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
+  --accent: #0a66d9; --accent-soft: rgba(10,102,217,.12); --line: #dcdcde; --line-strong: #c7c7cc;
+  --row-hover: rgba(0,0,0,.04); --row-select: #d3e3fb; --field: #fff; --field-line: #c9c9cd;
+  --button: #fff; --button-line: #c9c9cd; --green: #28a745; --orange: #e8890c; --red: #d70015;
+  --grey-dot: #b8b8bd; --shadow: 0 8px 28px rgba(0,0,0,.18), 0 0 0 .5px rgba(0,0,0,.15);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --page: #d9dbe0; --note: #fff8dc; --note-line: #e8d9a0; --tip-bg: #2b2b2e; --tip-fg: #f2f2f4;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Ubuntu, sans-serif;
+  font-size: 13px; line-height: 1.35; color: var(--fg); color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e; --pane: #262626; --fg: #ececec; --muted: #9a9a9f; --faint: #6a6a6f;
+  --accent: #3d8bff; --accent-soft: rgba(61,139,255,.18); --line: #383838; --line-strong: #4a4a4c;
+  --row-hover: rgba(255,255,255,.05); --row-select: #1f3f6e; --field: #1c1c1e; --field-line: #4a4a4c;
+  --button: #3a3a3c; --button-line: #4a4a4c; --green: #32d74b; --orange: #ff9f0a; --red: #ff453a;
+  --grey-dot: #636366; --shadow: 0 8px 28px rgba(0,0,0,.5), 0 0 0 .5px rgba(255,255,255,.12);
+  --page: #121214; --note: #2c2814; --note-line: #574d22; --tip-bg: #e9e9ec; --tip-fg: #1d1d1f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); min-height: 100vh; color: var(--fg); }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: 11px; }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+.green { color: var(--green); } .orange { color: var(--orange); } .red { color: var(--red); }
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; } .spacer { flex: 1; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: .02em; }
+svg.i { flex: none; vertical-align: -2px; }
+button { font: inherit; color: inherit; }
+.btn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: .5px solid var(--button-line); background: var(--button); color: var(--fg); white-space: nowrap;
+  box-shadow: 0 .5px 1px rgba(0,0,0,.08); cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn:disabled { opacity: .45; }
+.link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; white-space: nowrap; }
+input[type=text], select { font: inherit; color: var(--fg); background: var(--field); border: .5px solid var(--field-line);
+  border-radius: 5px; height: 22px; padding: 0 6px; min-width: 0; }
+select:disabled { opacity: .5; }
+html[data-os="linux"] select { appearance: none; padding-right: 20px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+
+/* only one OS's text is shown */
+html[data-os="macos"] .lx { display: none !important; }
+html[data-os="linux"] .mac { display: none !important; }
+
+/* page toolbar (not part of the mockup) */
+.toolbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  padding: 10px 16px; background: var(--pane); border-bottom: .5px solid var(--line-strong); }
+.toolbar h1 { font-size: 14px; margin: 0; }
+.seg { display: inline-flex; border: .5px solid var(--button-line); border-radius: 6px; overflow: hidden; background: var(--button); flex: none; }
+.seg button { border: none; background: none; padding: 2px 10px; height: 22px; border-left: .5px solid var(--button-line); display: inline-flex; align-items: center; gap: 4px; }
+.seg button:first-child { border-left: none; }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg.small button { height: 18px; padding: 0 7px; font-size: 11px; }
+
+.stage { display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; align-items: flex-start; padding: 24px 16px 48px; }
+
+/* window chrome */
+.win { width: 760px; max-width: 100%; background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden;
+  display: flex; flex-direction: column; }
+html[data-os="linux"] .win { border-radius: 8px; }
+.titlebar { height: 30px; flex: none; display: flex; align-items: center; justify-content: center; position: relative;
+  font-weight: 600; font-size: 12.5px; color: var(--muted); border-bottom: .5px solid var(--line); background: var(--bg); }
+.lights { position: absolute; left: 11px; display: flex; gap: 7px; }
+.lights span { width: 12px; height: 12px; border-radius: 50%; }
+.lights span:nth-child(1) { background: #ff5f57; } .lights span:nth-child(2) { background: #febc2e; } .lights span:nth-child(3) { background: #28c840; }
+.lxbtns { position: absolute; right: 8px; display: flex; gap: 6px; }
+.lxbtns span { width: 18px; height: 18px; border-radius: 50%; background: var(--row-hover); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+html[data-os="linux"] .lights { display: none; }
+html[data-os="macos"] .lxbtns { display: none; }
+
+/* setup wizard: step list on the left */
+.setup { display: flex; height: 560px; }
+.side { width: 190px; flex: none; padding: 14px 10px; border-right: .5px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.side .s { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.side .s:hover { background: var(--row-hover); }
+.side .s.active { background: var(--row-select); color: var(--fg); font-weight: 600; }
+.side .s.done { color: var(--fg); }
+.n { width: 17px; height: 17px; border-radius: 50%; border: 1px solid currentColor; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 10px; flex: none; }
+.s.done .n { border-color: var(--green); color: var(--green); }
+.side .s .opt { margin-left: auto; font-size: 10px; font-weight: 400; color: var(--faint); }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.content { flex: 1; overflow: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: .5px solid var(--line); }
+h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.lead { color: var(--muted); margin: -6px 0 0; }
+
+/* blocks */
+.box { background: var(--pane); border: .5px solid var(--line-strong); border-radius: 8px; }
+.box > .r { display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-top: .5px solid var(--line); min-height: 34px; }
+.box > .r:first-child { border-top: none; }
+.box > .r .lbl { width: 110px; flex: none; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.box > .r input[type=text], .box > .r select.wide { flex: 1; }
+.r.top { align-items: flex-start; }
+.r.sel { background: var(--row-select); }
+.expl { color: var(--muted); font-size: 11.5px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles.two { grid-template-columns: repeat(2, 1fr); }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px; border-radius: 8px; text-align: left;
+  border: .5px solid var(--line-strong); background: var(--pane); cursor: pointer; }
+.tile:hover { border-color: var(--accent); }
+.tile.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tile svg { color: var(--accent); }
+.tile b { font-weight: 600; }
+.tile.wide { flex-direction: row; align-items: center; gap: 10px; }
+.sw { width: 28px; height: 16px; border-radius: 8px; background: var(--grey-dot); position: relative; flex: none; margin-top: 1px; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.sw.on { background: var(--green); } .sw.on::after { left: 14px; }
+.chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; white-space: nowrap; }
+.badge { font-size: 10px; padding: 0 5px; border-radius: 3px; border: .5px solid currentColor; white-space: nowrap; }
+.hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 18px 10px 4px; }
+.logo { width: 72px; height: 72px; border-radius: 18px; background: linear-gradient(160deg, #6b4f3a, #3c2a1e); display: flex;
+  align-items: center; justify-content: center; color: #f3e3c9; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.feat { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.feat > div { display: flex; gap: 9px; align-items: flex-start; padding: 10px; }
+.feat svg { color: var(--accent); margin-top: 1px; }
+.drop { border: 1.5px dashed var(--line-strong); border-radius: 8px; padding: 14px; text-align: center; color: var(--muted); }
+.log { font-family: var(--mono); font-size: 11px; background: var(--field); border: .5px solid var(--line); border-radius: 6px; padding: 7px 9px; line-height: 1.55; }
+.cmd { font-family: var(--mono); font-size: 11px; background: var(--row-hover); border-radius: 4px; padding: 1px 5px; }
+.callout { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 7px; background: var(--accent-soft); }
+.callout > svg { color: var(--accent); margin-top: 1px; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.host .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 5px; }
+.more { cursor: pointer; }
+
+/* info tooltips: (i) icon, text shown in a floating box (hover or focus) */
+.tip { display: inline-flex; color: var(--faint); cursor: help; border-radius: 50%; }
+.tip:hover, .tip:focus { color: var(--accent); outline: none; }
+#tipbox { position: fixed; z-index: 50; max-width: 290px; padding: 7px 9px; border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg);
+  font-size: 11.5px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; display: none; }
+
+/* connection wizard: modal over a dimmed settings window */
+.dim { position: relative; height: 640px; background: var(--bg); }
+.dim .behind { position: absolute; inset: 0; padding: 14px; opacity: .55; }
+.dim::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.22); }
+.modal { position: absolute; z-index: 2; left: 50%; top: 18px; transform: translateX(-50%); width: 660px; max-width: calc(100% - 24px);
+  background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: 604px; }
+.modal .mh { padding: 12px 16px 0; display: flex; align-items: center; gap: 8px; }
+.modal .mh b { font-size: 13.5px; }
+.hsteps { display: flex; gap: 4px; padding: 10px 16px 0; font-size: 12px; flex-wrap: wrap; align-items: center; }
+.hsteps .s { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); cursor: pointer; padding: 2px 4px; }
+.hsteps .s.active { color: var(--accent); font-weight: 600; }
+.hsteps .s.done { color: var(--fg); }
+.hsteps .sep { color: var(--faint); }
+.modal .content { padding: 12px 16px; }
+
+/* notes next to the window */
+.notes { width: 330px; max-width: 100%; background: var(--note); border: .5px solid var(--note-line); border-radius: 8px; padding: 12px 14px; }
+.notes h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.notes ul { margin: 0; padding-left: 17px; } .notes li { margin: 4px 0; }
+.notes .new { color: var(--accent); font-weight: 600; }
+@media (max-width: 1150px) { .notes { width: 760px; } }
+@media (max-width: 640px) {
+  .side { display: none; } .tiles { grid-template-columns: 1fr 1fr; } .feat { grid-template-columns: 1fr; }
+  .box > .r .lbl { width: 86px; }
+}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <h1>Setup wizards – mockup</h1>
+  <div class="seg" id="wizSeg"><button data-v="setup" class="on">First start</button><button data-v="conn">New connection</button></div>
+  <div class="seg" id="osSeg"><button data-v="macos" class="on">macOS</button><button data-v="linux">Linux</button></div>
+  <div class="seg" id="themeSeg"><button data-v="light" class="on">Light</button><button data-v="dark">Dark</button></div>
+  <span class="muted small">Click steps, Next/Back, tiles and switches; hover the (i) icons. Nothing is saved.</span>
+</div>
+<div class="stage" id="stage"></div>
+<div id="tipbox" role="tooltip"></div>
+
+<script>
+const P = {
+  search:"M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
+  terminal:"M1.5 2.5h13v11h-13zM4 6l2.5 2L4 10M8 10.5h4",
+  folder:"M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  folderLocal:"M3 3.5h3.5l1.2 1.2h5.3v6.3H3zM1 12.5h14",
+  download:"M8 2.5V11M4.5 7.5 8 11l3.5-3.5M2.5 11v3h11v-3",
+  drive:"M2 7h12l-1.5-4.5h-9zM2 7v4h12V7M4.5 9h.01M8 11v2.5M3 13.5h10",
+  lock:"M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  hand:"M5.5 8V3a1 1 0 0 1 2 0v4.5M7.5 7V2a1 1 0 0 1 2 0v5M9.5 7V3a1 1 0 0 1 2 0v6c0 3-1.8 5.5-4.5 5.5-2 0-3-1-4.2-3L1.6 9a1 1 0 0 1 1.7-1l2.2 2",
+  chevronRight:"M6 3.5 10.5 8 6 12.5", chevronLeft:"M10 3.5 5.5 8l4.5 4.5",
+  pin:"M10 1.5 14.5 6l-2 .5-3 3 .5 3-1 1-3-3-3.5 3.5M5.5 8.5l-1-1 1-1 3 .5 3-3 .5-2",
+  people:"M5.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1 14c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M11 7.5a2 2 0 1 0 0-4M12 10c1.8.3 3 1.6 3 3.5",
+  tag:"M1.5 1.5h6l7 7-6 6-7-7zM5 5h.01",
+  shield:"M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  openExternal:"M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v4h-9v-9h4",
+  plus:"M8 3v10M3 8h10", copy:"M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
+  warning:"M8 1.8 15 14H1zM8 6v4M8 12h.01", check:"M3 8.5 6.5 12 13 4.5",
+  checkCircle:"M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  xCircle:"M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4",
+  info:"M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.3v4.2M8 4.9h.01",
+  server:"M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  branch:"M4.5 2v12M4.5 9c0-3 7-2 7-5.5M11.5 2v1.5", x:"M4 4l8 8M12 4l-8 8",
+  person:"M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  database:"M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  key:"M10.5 8a3.5 3.5 0 1 0-3.3-2.3L1.5 11.5v3h3v-1.5H6V11.5h1.5l1.2-1.2A3.5 3.5 0 0 0 10.5 8zM11 4.5h.01",
+  boltHorizontal:"M1.5 7 9 12.5V8.5l5.5.5L7 3.5v4z",
+  network:"M8 3.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM3 15a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM13 15a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM7.3 3.3l-3.6 8.4M8.7 3.3l3.6 8.4M4.5 13.5h7",
+  sparkles:"M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  checklist:"M2 3.5l1 1 2-2M2 8l1 1 2-2M2 12.5l1 1 2-2M7.5 3.5h7M7.5 8h7M7.5 12.5h7",
+  window:"M1.5 2.5h13v11h-13zM1.5 5.5h13", pulse:"M1 8.5h3l2-5 4 9 2-4h3",
+  log:"M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M9.5 12.5l1.5 1.5M8 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
+};
+const I = (n, s = 14, cls = "") => `<svg class="i ${cls}" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const esc = (t) => t.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+/** (i) icon with a tooltip – the details; the always-visible sentence explains the option in plain words. */
+const tip = (text) => `<span class="tip" tabindex="0" data-tip="${esc(text)}" aria-label="${esc(text)}">${I("info", 13)}</span>`;
+const sw = (on, attrs = "") => `<span class="sw${on ? " on" : ""}" role="switch" aria-checked="${on}" ${attrs}></span>`;
+const os = (mac, lx) => `<span class="mac">${mac}</span><span class="lx">${lx}</span>`;
+/** Switch row: title + tooltip, plain-language sentence underneath. */
+const opt = (title, expl, details, on, extra = "") =>
+  `<div class="r top">${sw(on)}<div class="col grow"><span class="row" style="gap:5px">${title}${details ? tip(details) : ""}</span>${expl ? `<span class="expl">${expl}</span>` : ""}</div>${extra}</div>`;
+const lbl = (text, details) => `<span class="lbl">${text}${details ? tip(details) : ""}</span>`;
+const teamSeg = (team) => `<div class="seg small"><button class="${team ? "on" : ""}">${I("people", 11)}Team</button><button class="${team ? "" : "on"}">${I("person", 11)}Personal</button></div>`;
+
+const GROUP_TIP = "Only changes how the list looks: connections with the same group are shown together in Connect and Settings. Has no effect on sharing.";
+const TEAM_TIP = "Tags for sharing: Settings → Connections → Export → Team writes every connection with that tag into the file you send to colleagues. A connection can have several tags.";
+const SCOPE_TIP = "Team: may go into a team export. Personal: stays on this device and is never part of a team export.";
+const AI_TIP = "auto – AI assistants may use it whenever it fits the question.\nnamed – only when you name this connection in your question.\noff – assistants never see it.";
+
+/** Hosts read from ~/.ssh/config (and its Include files) – only after the click. Shared by both wizards. */
+const sshConfigHosts = () => `
+    <div class="box">
+      <div class="r"><span class="section-title grow">Host entries in ~/.ssh/config</span><span class="muted small">incl. 2 Include files · read on your click</span></div>
+      <div class="r top host"><input type="checkbox" checked style="margin-top:2px"><div class="col grow">
+        <span class="row"><b class="mono">web-old</b><span class="muted small mono">web-old.example.com:2222 · user deploy · ~/.ssh/id_ed25519</span></span>
+        <div class="meta">${teamSeg(false)}<span class="tags"><button class="link small">${I("tag", 11)} Add tag</button></span><span class="muted small">Group</span><select style="height:18px;font-size:11px"><option>Imported</option><option>shop</option></select></div></div></div>
+      <div class="r top host"><input type="checkbox" checked style="margin-top:2px"><div class="col grow">
+        <span class="row"><b class="mono">backup1</b><span class="muted small mono">192.0.2.40 · ProxyJump web-old</span></span>
+        <div class="meta">${teamSeg(true)}<span class="tags"><span class="chip">${I("tag", 10)}ops <button class="link" aria-label="Remove tag">${I("x", 9)}</button></span><button class="link small">${I("tag", 11)} Add tag</button></span><span class="chip">${I("branch", 10)}web-old becomes a jump host</span></div></div></div>
+      <div class="r top host"><input type="checkbox" style="margin-top:2px"><div class="col grow">
+        <span class="row"><b class="mono">github.com</b><span class="muted small">looks like no server login – not ticked</span></span></div></div>
+      <div class="r"><span class="faint small grow">From <span class="mono">~/.ssh/conf.d/work.conf</span> (Include) · not taken over: <span class="mono">Host *</span>, <span class="mono">Match</span>, ProxyCommand, LocalCommand, RemoteCommand</span></div>
+    </div>`;
+
+/* ---------------- First start ---------------- */
+const CLIENTS = [
+  { n: "Claude Code", found: true, kind: "copy", state: "registered" },
+  { n: "Claude Desktop", found: true, kind: "add" },
+  { n: "Codex", found: true, kind: "copy", hint: "CLI, IDE extension and ChatGPT desktop share one config" },
+  { n: "VS Code · GitHub Copilot", found: true, kind: "add" },
+  { n: "GitHub Copilot CLI", found: false, kind: "add" },
+  { n: "Grok Build (Cursor)", found: false, kind: "link" },
+  { n: "Antigravity", found: false, kind: "add" },
+  { n: "Gemini CLI", found: false, kind: "copy" },
+  { n: "Windsurf", found: false, kind: "add" },
+  { n: "OpenCode", found: false, kind: "add" },
+];
+const clientAction = (c) => c.state === "registered" ? `<span class="row green small">${I("checkCircle", 12)}set up</span>`
+  : c.kind === "copy" ? `<button class="btn small" data-tipbtn="Copies the command – run it in a terminal. MoleCP never runs it itself.">${I("copy", 12)}Copy command</button>`
+  : c.kind === "link" ? `<button class="btn small">${I("openExternal", 12)}Open to add</button>`
+  : `<button class="btn small">${I("plus", 12)}Add</button>`;
+let showAllClients = false;
+
+const SETUP = [
+  { t: "Welcome", body: () => `
+    <div class="hero">
+      <div class="logo">${I("network", 38)}</div>
+      <h2>Welcome to MoleCP</h2>
+      <span class="muted">Your SSH connections in one place – tunnels, files, terminals and databases.<br>A few short steps – every one can be changed later in Settings.</span>
+    </div>
+    <div class="feat">
+      <div class="box">${I("boltHorizontal", 16)}<div class="col"><b>Port forwards</b><span class="muted small">One click per tunnel, reconnects after a network change</span></div></div>
+      <div class="box">${I("folder", 16)}<div class="col"><b>Files &amp; mounts</b><span class="muted small">File browser over SFTP, sshfs mounts</span></div></div>
+      <div class="box">${I("database", 16)}<div class="col"><b>Read-only data</b><span class="muted small">MySQL, PostgreSQL, ClickHouse, SQLite, MongoDB, Redis</span></div></div>
+      <div class="box">${I("sparkles", 16)}<div class="col"><b>AI assistants</b><span class="muted small">MCP server – you approve every tunnel</span></div></div>
+    </div>
+    <div class="callout">${I("shield")}<div class="col"><span>MoleCP looks at nothing on your ${os("Mac", "computer")} or your servers on its own.</span><span class="muted small">Your keys and your ssh config are only read when you click for it.</span></div></div>`,
+    notes: [
+      "Shown only on a real first start (no <code>connections.yaml</code>, no <code>settings.json</code> – also after a full Reset).",
+      "<span class='new'>New:</span> Settings → General → “Run Setup Again” starts it any time; values already set are shown, nothing is reset.",
+      "“Skip setup” keeps all defaults.",
+      "The consent line states ADR 0055 (read the user's setup only on request)."] },
+
+  { t: "Requirements", body: () => `
+    <h2>What MoleCP needs</h2>
+    <p class="lead">Checked on this ${os("Mac", "computer")}. Only OpenSSH is required now – the rest is checked when a connection needs it.</p>
+    <div class="box">
+      <div class="r">${I("checkCircle", 16, "green")}<div class="col grow"><b>OpenSSH ${os("(Homebrew)", "")}</b><span class="muted small mono">${os("/opt/homebrew/bin/ssh · OpenSSH_10.0p2", "/usr/bin/ssh · OpenSSH_10.0p2")}</span></div><span class="badge green">required</span></div>
+      <div class="r">${I("checkCircle", 16, "green")}<div class="col grow"><span class="row" style="gap:5px"><b>Security keys (FIDO2)</b>${tip("Needed for keys like a YubiKey (*-sk). " + "Apple's own /usr/bin/ssh cannot use them – that is why MoleCP uses Homebrew's OpenSSH on macOS.")}</span><span class="muted small">${os("Homebrew ssh supports *-sk keys", "libfido2 found")}</span></div></div>
+      <div class="r">${I("warning", 16, "orange")}<div class="col grow"><b>sshfs</b><span class="muted small">Only for mount modules (a server folder in ${os("the Finder", "your file manager")}) · ${os("needs macFUSE or FUSE-T", "needs FUSE 3")}</span></div><button class="btn small">${I("copy", 12)}Copy install command</button></div>
+      <div class="r">${I("xCircle", 16, "faint")}<div class="col grow"><span class="muted">Database clients (mysql, psql, …)</span><span class="faint small">Checked when you add a database module</span></div><span class="badge faint">later</span></div>
+    </div>
+    <div class="row muted small">${I("terminal", 12)}<span class="cmd">${os("brew install macfuse gromgit/fuse/sshfs-mac", "sudo pacman -S --needed sshfs")}</span><button class="link small">Check again</button></div>`,
+    notes: [
+      "Same data as Settings → Requirements (<code>requirements::Usage</code>) – at first start no module is active, so only ssh is required.",
+      "Checks only whether the tools exist (paths/versions) – no user file is read.",
+      "The app never runs brew/pacman itself – copy only."] },
+
+  { t: "SSH identity", body: () => `
+    <h2>How do you log in?</h2>
+    <p class="lead">Your default login for every connection that does not bring its own user or key.</p>
+    <div class="box">
+      <div class="r">${lbl("User name", "The user name on the servers. Empty = the same name as on this " + "computer – that is what ssh does without a setting.")}<input type="text" value="mmustermann"></div>
+    </div>
+    <div class="section-title">Key</div>
+    <div class="box">
+      <label class="r sel"><input type="radio" name="k" checked>${I("terminal")}<div class="col grow"><span>Let ssh decide</span><span class="expl">ssh tries your usual keys itself – fine if you never set up anything special.</span></div></label>
+      <div class="r"><button class="btn small">${I("folder", 12)}Choose key file…</button><button class="btn small" data-reveal="keys">${I("search", 12)}Show keys in ~/.ssh</button><span class="muted small grow">reads only the file names, now</span></div>
+      <div id="keys" hidden>
+      <label class="r"><input type="radio" name="k">${I("key")}<div class="col grow"><span class="mono">~/.ssh/id_ed25519_sk</span><span class="muted small">Security key (FIDO2)</span></div><span class="row green small">${I("checkCircle", 12)}key plugged in</span></label>
+      <label class="r"><input type="radio" name="k">${I("key")}<div class="col grow"><span class="mono">~/.ssh/id_ed25519</span><span class="muted small">ED25519</span></div></label>
+      </div>
+    </div>
+    <div class="box">
+      ${opt("Watch the security key", "Pull the key and MoleCP closes your connections – like taking the key out of a door.",
+        "Ends tunnels, mounts and terminal logins and locks saved values when the last security key is removed. Only shown for a security key (*-sk).", true)}
+    </div>`,
+    notes: [
+      "<span class='new'>Changed (ADR 0055):</span> nothing in ~/.ssh is listed until “Show keys in ~/.ssh” – asked every time, no remembered consent. The same button replaces the automatic list in Settings → Identities and the connection editor.",
+      "Key type comes from the <code>.pub</code>; private keys are never read.",
+      "Writes <code>sshIdentities</code> + <code>defaultIdentity</code> (ADR 0030)."] },
+
+  { t: "Connections", body: () => `
+    <h2>Your connections</h2>
+    <p class="lead">Import what your team shared, take over servers you already use, or start empty.</p>
+    <div class="tiles two">
+      <button class="tile on" data-show="opt-file">${I("download", 22)}<b>Import a file</b><span class="muted small">connections_team.yaml from a colleague</span></button>
+      <button class="tile" data-show="opt-sshcfg">${I("terminal", 22)}<b>Import from ~/.ssh/config</b><span class="muted small">Servers you already reach with ssh</span></button>
+      <button class="tile" data-show="opt-none">${I("plus", 22)}<b>Create one</b><span class="muted small">Opens the connection wizard after the setup</span></button>
+      <button class="tile" data-show="opt-none">${I("chevronRight", 22)}<b>Later</b><span class="muted small">Start with an empty Connect tab</span></button>
+    </div>
+    <div id="opt-sshcfg" class="opt-pane col" style="gap:12px" hidden>
+      <div class="row"><button class="btn" data-reveal="cfghosts">${I("search", 12)}Read ~/.ssh/config</button><span class="muted small">reads your config and the files it includes – nothing else</span></div>
+      <div id="cfghosts" class="col" style="gap:12px" hidden>${sshConfigHosts()}
+      <div class="row"><span class="muted small grow">Mark each server Team or Personal and add team tags – you can change it later.</span><button class="btn primary">${I("download", 12)}Import 2 servers</button></div></div>
+    </div>
+    <div id="opt-file" class="opt-pane col" style="gap:12px">
+    <div class="drop">${I("download", 18)}<br>Drop a connections file here or <button class="link">choose…</button></div>
+    <div class="box">
+      <div class="r">${I("checkCircle", 16, "green")}<div class="col grow"><b>connections_team_sales.yaml</b><span class="muted small">Team <b>sales</b> · 9 connections · 3 jump hosts · all host keys pinned</span></div><button class="link small">Review…</button></div>
+      <div class="r"><span class="section-title row grow" style="gap:5px">Show in Connect ${tip("Ticked groups appear as rows in the Connect tab and the " + "menu bar. The others stay available in Settings → Connections.")}</span><button class="link small">All</button><button class="link small">None</button></div>
+      <label class="r"><input type="checkbox" checked><span class="grow">Jump hosts</span><span class="muted small">SalesJump, FinanceJump, OpsJump</span></label>
+      <label class="r"><input type="checkbox" checked><span class="grow">shop</span><span class="muted small">shop-db1, shop-web1, shop-sftp1</span></label>
+      <label class="r"><input type="checkbox"><span class="grow">finance</span><span class="muted small">reports1, bi-dwh1</span></label>
+      <label class="r"><input type="checkbox" checked><span class="grow">AI</span><span class="muted small">team-mcp</span></label>
+    </div>
+    <div class="callout">${I("warning", 14, "orange")}<div class="col"><span>2 things to check – a forward opens <span class="mono">http://127.0.0.1:48300/</span>, one MCP server uses http without a tunnel.</span><span class="muted small">Same review as Settings → Connections → Import.</span></div></div>
+    </div>`,
+    notes: [
+      "Import file = the existing import review (risks, foreign file); validation always.",
+      "Connect selection by group right after import (<code>connectServers</code>).",
+      "<span class='new'>New:</span> ~/.ssh/config import – a second click reads the config <b>with its Include files</b> (like ssh: globs, relative to ~/.ssh, nested). Per host: Team/Personal, tags, group. ProxyJump → <code>via</code>, the jump host comes along. Never taken over: ProxyCommand, LocalCommand, RemoteCommand, Match, Host *."] },
+
+  { t: "Security", body: () => `
+    <h2>Passwords, PINs and passphrases</h2>
+    <p class="lead">How MoleCP handles what you type when a server or your key asks for it.</p>
+    <div class="box">
+      <div class="r">${I("lock")}<div class="col grow"><span class="row" style="gap:5px">Safe storage${tip("Saved values are encrypted in the file secrets.bin. Its key is kept in the " + "macOS Keychain / Secret Service, so the file alone is useless to anyone who copies it.")}</span><span class="expl">${os("Saved values are locked with a key from your Mac's Keychain.", "Saved values are locked with a key from your desktop's password store (KWallet).")}</span></div><span class="row green small">${I("checkCircle", 12)}available</span></div>
+      ${opt("Offer to save what I type", "Login dialogs have “Remember” ticked already, so you type your PIN or password only once.",
+        "Untick “Remember” in a dialog to use a value just this once. Saved values can be removed one by one in Settings → Keychain. One-time codes (2FA) are never saved.", true)}
+      ${opt("Fill in saved values automatically", "MoleCP answers the login for you. Off: you are asked every time, even when a value is saved.",
+        "A saved PIN is tried at most once – if the key or server rejects it, it is removed and you are asked again. Passwords go only to the login that asked for them.", true)}
+      ${opt("Lock when I'm away", `After <select style="height:19px"><option>5 minutes</option><option>15 minutes</option><option>1 hour</option></select> without use MoleCP forgets the unlocked values; you unlock with ${os("Touch ID or your Mac password", "your login password")}.`,
+        "Like a screen lock for your saved values: they stay saved, only the unlocked copy in memory is dropped. Connections that are up stay up.", true)}
+    </div>
+    <div class="callout lx">${I("warning", 14, "orange")}<div class="col"><span>On Linux every program you run can read the password store.</span><span class="muted small">Lock the screen when you leave – that locks KWallet / GNOME Keyring too.</span></div></div>`,
+    notes: [
+      "<span class='new'>Changed:</span> every option = plain sentence (always visible) + (i) with the details; wording without app jargon (“Remember is pre-checked” → “Offer to save what I type”).",
+      "Defaults as today (save offered, auto-fill on, lock on / 5 min).",
+      "Opening this step reads no secret (no Keychain prompt) – only whether the store exists (<code>store_provider</code>)."] },
+
+  { t: "App", body: () => `
+    <h2>How MoleCP runs</h2>
+    <p class="lead">MoleCP lives in the ${os("menu bar", "system tray")} and stays out of the way.</p>
+    <div class="box">
+      ${opt(os("Menu bar icon", "Tray icon"), os("Shows at a glance which tunnels are up; click it for quick actions.", "Left click = quick panel, right click = menu."), "", true)}
+      ${opt("Open at login", "Your tunnels are one click away right after you log in.", os("Adds a login item (~/Library/LaunchAgents).", "Adds an autostart entry (~/.config/autostart)."), true)}
+      ${opt("Show this window at launch", "Off: MoleCP starts quietly in the background.", "", false)}
+      <div class="r">${lbl("Appearance")}<div class="seg" id="appearance"><button data-appearance="system" class="on">System</button><button data-appearance="light">Light</button><button data-appearance="dark">Dark</button></div><span class="muted small">applies right away</span></div>
+      ${opt("Reconnect after a network change", "Switching between Wi-Fi and cable reconnects your tunnels and mounts on its own.", "Mounts are unmounted right away and mounted again one after another, so the security key is asked only once at a time.", true)}
+    </div>
+    <div class="callout lx">${I("warning", 14, "orange")}<div class="col"><span>GNOME shows tray icons only with the AppIndicator extension.</span><span class="muted small">Without it MoleCP is fully usable from this window.</span></div></div>`,
+    notes: [
+      "<span class='new'>Changed:</span> Appearance switches the wizard's theme on click (the toolbar above overrides it again – mockup only).",
+      "Writes <code>menuBarEnabled</code>, <code>launchAtLogin</code>, <code>showWindowAtLaunch</code>, <code>appearance</code>.",
+      "GNOME hint only when no StatusNotifier host is on the bus."] },
+
+  { t: "AI assistants", opt: true, body: () => {
+    const shown = CLIENTS.filter((c) => c.found || showAllClients);
+    const hidden = CLIENTS.filter((c) => !c.found).length;
+    return `
+    <h2>AI assistants <span class="muted" style="font-weight:400;font-size:13px">optional</span></h2>
+    <p class="lead">Let Claude, Codex, Copilot &amp; co. read your databases and shared files – read-only, and you approve every tunnel.</p>
+    <div class="box">
+      ${opt("MCP server", "Assistants can list your servers, search the data catalog and run read-only queries.",
+        "MCP (Model Context Protocol) is how AI assistants talk to tools. MoleCP only allows reading; a tunnel opens only after you approve it in a MoleCP dialog.", true)}
+      <div class="r"><span class="section-title grow">Set up in</span><span class="muted small">installed on this ${os("Mac", "computer")}</span></div>
+      ${shown.map((c) => `<div class="r"><span class="grow${c.found ? "" : " muted"}">${c.n}${c.hint ? ` <span class="faint small">· ${c.hint}</span>` : ""}</span>${c.found ? clientAction(c) : '<span class="faint small">not installed</span>'}</div>`).join("")}
+      <div class="r"><button class="link small more" data-more>${showAllClients ? "Hide clients that are not installed" : `Show ${hidden} more (not installed)`}</button></div>
+    </div>
+    <div class="box">
+      ${opt("Activity log", "Keeps a list of what assistants asked for – useful to see what an AI did.",
+        "Stores the requests of every tool call (never the answers or query results) in a file per day. Off by default.", false,
+        `<select style="height:20px" disabled><option selected>1 day</option><option>3 days</option><option>7 days</option><option>14 days</option><option>30 days</option></select>`)}
+    </div>`; },
+    notes: [
+      "<span class='new'>New:</span> clients from one table in <code>registration.rs</code> (name, detection, config path, format, setup kind) – Settings → MCP, this step, reset and diagnostics render the same list.",
+      "Added: Codex, VS Code · GitHub Copilot, GitHub Copilot CLI, Antigravity, Gemini CLI, Windsurf. “Copy command” where the client has a CLI (Claude Code, Codex, Gemini); “Add” edits the client's file on click; Grok Build opens its install link.",
+      "<span class='new'>Changed:</span> activity log keeps <b>1 day</b> by default (1/3/7/14/30), still off; the dropdown is enabled with the switch – same in Settings → MCP.",
+      "Open: the status (“set up”) reads the client's config file – fine as it is the client's file, not the user's ssh setup?"] },
+
+  { t: "Done", body: () => `
+    <div class="hero">
+      <div class="logo" style="background:linear-gradient(160deg,#2e8b57,#1c5b38)">${I("check", 38)}</div>
+      <h2>MoleCP is ready</h2>
+      <span class="muted">Everything can be changed in Settings – or run this setup again from Settings → General.</span>
+    </div>
+    <div class="box">
+      <div class="r">${I("key")}<span class="grow">Login as <b>mmustermann</b> · ssh decides the key</span><button class="link small" data-step="2">Change</button></div>
+      <div class="r">${I("server")}<span class="grow">9 connections imported · 7 shown in Connect</span><button class="link small" data-step="3">Change</button></div>
+      <div class="r">${I("lock")}<span class="grow">Values are saved and filled in · lock after 5 minutes</span><button class="link small" data-step="4">Change</button></div>
+      <div class="r">${I("window")}<span class="grow">${os("Menu bar", "Tray")} · open at login</span><button class="link small" data-step="5">Change</button></div>
+      <div class="r">${I("sparkles")}<span class="grow">MCP for Claude Code · activity log off</span><button class="link small" data-step="6">Change</button></div>
+      <div class="r">${I("warning", 14, "orange")}<span class="grow">sshfs missing – mounts will not work yet</span><button class="link small" data-step="1">Requirements</button></div>
+    </div>`,
+    notes: [
+      "“Change” jumps back to that step.",
+      "<span class='new'>Changed:</span> no “Connect favorites now” – the first connect happens in Connect, where the user expects the security key prompt.",
+      "“Open Connect” closes the wizard and shows the Connect tab."] },
+];
+
+/* ---------------- New connection ---------------- */
+const PRESETS = [
+  { id: "server", icon: "server", t: "Server", h: "Terminal, files, databases" },
+  { id: "jump", icon: "branch", t: "Jump host", h: "Gateway for other servers" },
+  { id: "database", icon: "database", t: "Database", h: "On a server or a local SQLite file" },
+  { id: "sftp", icon: "folder", t: "SFTP account", h: "Files only, no shell" },
+  { id: "mcp", icon: "sparkles", t: "MCP server", h: "Remote tools for AI" },
+  { id: "folder", icon: "folderLocal", t: "Local folder", h: "Folder on this computer for AI" },
+];
+let preset = "server", dbKind = "ssh";
+
+const nameRow = (value, hint = "ssh alias") => `
+  <div class="r top">${lbl("Name", "Used as the ssh alias (ssh " + value + ") and shown in Connect. Must be unique: it is checked against every connection and every further alias.")}<div class="col grow"><input type="text" value="${value}"><span class="row green small" style="margin-top:3px">${I("check", 11)}free – no other connection or alias uses it</span></div><span class="muted small">${hint}</span></div>`;
+const reachRows = () => `
+  <div class="r">${lbl("Host")}<input type="text" value="db2.shop.example.com"><span class="lbl" style="width:auto">Port</span><input type="text" value="2222" style="max-width:60px;flex:none"></div>
+  <div class="r">${lbl("Via jump host", "A server you log in to first; this connection is reached through it (ProxyJump). Direct = no jump host.")}<select class="wide"><option>SalesJump</option><option>direct</option></select></div>
+  <div class="r">${lbl("Login", "Your identity = the user and key from Settings → Identities (set up in the setup wizard). Own key = only for this connection. Password = the server asks for a password.")}<div class="seg"><button class="on">Your identity</button><button>Own key</button><button>Password</button></div><span class="muted small mono">mmustermann</span></div>`;
+const testBox = () => `
+  <div class="box">
+    <div class="r"><div class="col grow"><b>Test login</b><span class="expl">Logs in once to check the settings – nothing is changed on the server.</span></div><button class="btn small primary">${I("pulse", 12)}Test</button></div>
+    <div class="r" style="display:block"><div class="log">
+      <div><span class="green">✓</span> 1/2 Jump host SalesJump – logged in <span class="faint">(key touched)</span></div>
+      <div><span class="green">✓</span> 2/2 shop-db2 – logged in · shell and SFTP available</div>
+    </div></div>
+    <label class="r top"><input type="checkbox" checked style="margin-top:2px">${I("pin")}<div class="col grow"><span class="row" style="gap:5px">Pin this host key${tip("The server's fingerprint is stored with the connection. If the server ever shows another key (a different machine answering), MoleCP refuses to connect.")}</span><span class="muted small mono">SHA256:pR3vX9…kq2A (ED25519)</span></div></label>
+  </div>`;
+const aiSelect = () => `<select style="height:19px;width:96px"><option>AI: auto</option><option>AI: named</option><option>AI: off</option></select>${tip(AI_TIP)}`;
+const pathRow = (label, value, button, details) => `
+  <div class="r">${lbl(label, details)}<input type="text" value="${value}"><button class="btn small">${I("folder", 12)}${button}</button></div>`;
+const MOD = (icon, title, on, detail, extra = "") =>
+  `<div class="r top">${sw(on)}${I(icon)}<div class="col grow"><b>${title}</b><span class="muted small">${detail}</span></div><span class="row" style="gap:5px">${extra}</span></div>`;
+
+const sharingStep = (name, chips) => ({ t: "Sharing", body: () => `
+    <div class="box">
+      <div class="r top">${lbl("Group", GROUP_TIP)}<div class="col grow"><select class="wide"><option>shop</option><option>finance</option><option>+ New group…</option></select><span class="expl" style="margin-top:3px">Only for the list – rows with the same group are shown together.</span></div></div>
+      <div class="r top">${lbl("Teams", TEAM_TIP)}<div class="col grow"><span class="tags"><span class="chip">${I("tag", 11)}sales <button class="link" aria-label="Remove tag">${I("x", 10)}</button></span><button class="link small">${I("plus", 11)} Add tag</button></span><span class="expl" style="margin-top:3px">For passing it on – a team export takes every connection with this tag.</span></div></div>
+      <div class="r top">${lbl("Scope", SCOPE_TIP)}<div class="col grow"><div class="seg" style="align-self:flex-start"><button class="on">${I("people", 12)} Team</button><button>${I("person", 12)} Personal</button></div><span class="expl" style="margin-top:3px">Personal = only on this device, never in a team export.</span></div></div>
+      ${preset === "server" ? `<label class="r">${sw(false)}${I("branch")}<span>Offer as jump host</span>${tip("Other connections can then be reached through this one (Via jump host).")}</label>` : ""}
+    </div>
+    <div class="section-title">Summary</div>
+    <div class="box">
+      <div class="r">${I(PRESETS.find((p) => p.id === preset).icon)}<div class="col grow"><b>${name}</b></div></div>
+      <div class="r" style="flex-wrap:wrap;gap:4px">${chips}</div>
+    </div>
+    <label class="check"><input type="checkbox" checked>Show in Connect</label>`,
+  notes: [
+    "<span class='new'>Changed:</span> Group / Teams / Scope each with a plain sentence + (i): Group = list only, Team tags = what a team export contains, Scope = may it be exported at all.",
+    "<span class='new'>Dropped:</span> “Add to favorites”, “Connect now”. Kept: “Show in Connect” (default on).",
+    "Create = saves <code>connections.yaml</code>; Team/Personal rules stay checked."] });
+
+function connSteps() {
+  const type = { t: "Type", body: () => `
+    <div class="tiles">${PRESETS.map((p) => `<button class="tile${p.id === preset ? " on" : ""}" data-preset="${p.id}">${I(p.icon, 22)}<b>${p.t}</b><span class="muted small">${p.h}</span></button>`).join("")}</div>
+    <div class="tiles two">
+      <button class="tile wide">${I("download", 20)}<div class="col"><b>Import a file</b><span class="muted small">Connections file from a colleague</span></div></button>
+      <button class="tile wide${preset === "sshcfg" ? " on" : ""}" data-preset="sshcfg">${I("terminal", 20)}<div class="col"><b>Import from ~/.ssh/config</b><span class="muted small">Servers you already reach with ssh</span></div></button>
+    </div>`,
+    notes: [
+      "Picking a tile goes straight to the next step; the following steps depend on the type (see the step bar).",
+      "Database: server or local SQLite file. Local folder and local SQLite: no host, no login. MCP server: URL first.",
+      "<span class='new'>New:</span> “Import from ~/.ssh/config” – reads the config (with Include files) only after this click."] };
+
+  if (preset === "sshcfg") return [type, { t: "Choose hosts", last: "Import 2 connections", body: () => `
+    ${sshConfigHosts()}
+    <div class="callout">${I("info")}<div class="col"><span>Each server becomes a connection with Terminal and Files.</span><span class="muted small">Add databases or forwards afterwards in Settings → Connections.</span></div></div>`,
+    notes: [
+      "Same host list as in the setup wizard: per host Team/Personal, team tags, group.",
+      "ProxyJump → <code>via</code>; an unknown jump host is imported too and flagged as jump host.",
+      "Everything passes <code>Connection::problem</code> and the import review, like a file from a colleague."] }];
+
+  if (preset === "folder") return [type, { t: "Folder", body: () => `
+    <div class="box">
+      ${nameRow("team-drive", "shown in Connect")}
+      ${pathRow("Folder", "~/Library/CloudStorage/Dropbox/Shared", "Choose…", "A folder on this computer – e.g. a Dropbox, OneDrive or network drive folder.")}
+      <div class="r top">${lbl("AI access", AI_TIP)}<div class="col grow"><select class="wide"><option>auto</option><option>named</option><option>off</option></select><span class="expl" style="margin-top:3px">Assistants still ask you before they list or read anything in it.</span></div></div>
+      ${opt("Include hidden files", "Names starting with a dot (.env, .git) stay hidden unless you switch this on.", "", false)}
+    </div>
+    <div class="callout">${I("shield")}<div class="col"><span>No host, no login – the folder stays on this computer.</span><span class="muted small">Links that lead out of the folder are not followed.</span></div></div>`,
+    notes: [
+      "No “Reach” and no “Modules” step: a local folder has no host or login (ADR 0037).",
+      "<span class='new'>“Choose…”</span> opens the Finder / file manager (<code>choose_folder</code>) – every local path in the wizards has one."] }, sharingStep("team-drive", `<span class="chip">${I("folderLocal", 12)}Folder · AI auto</span>`)];
+
+  if (preset === "database") {
+    const kindSeg = `<div class="r top">${lbl("Where is it?")}<div class="col grow"><div class="seg" style="align-self:flex-start"><button data-dbkind="ssh" class="${dbKind === "ssh" ? "on" : ""}">${I("server", 12)}On a server (via SSH)</button><button data-dbkind="sqlite" class="${dbKind === "sqlite" ? "on" : ""}">${I("folderLocal", 12)}Local SQLite file</button></div><span class="expl" style="margin-top:3px">${dbKind === "ssh" ? "MoleCP opens a tunnel to the server and reads the database through it." : "A SQLite file on this computer – no server, no login."}</span></div></div>`;
+    if (dbKind === "sqlite") return [type, { t: "File", body: () => `
+      <div class="box">${kindSeg}
+        ${nameRow("budget", "shown in Connect")}
+        ${pathRow("File", "~/Documents/budget.sqlite", "Choose…", "Opened read-only. The file is never changed.")}
+        <div class="r">${lbl("AI access", AI_TIP)}<select class="wide"><option>auto</option><option>named</option><option>off</option></select></div>
+      </div>`,
+      notes: ["Local SQLite (ADR 0052): a connection without host holding only this module.", "“Choose…” = <code>choose_database_file</code>."] },
+      sharingStep("budget", `<span class="chip">${I("database", 12)}SQLite · AI auto</span>`)];
+    return [type, { t: "Reach", body: () => `
+      <div class="box">${kindSeg}${nameRow("shop-db2")}${reachRows()}</div>${testBox()}`,
+      notes: ["Same as a server, but the next step starts with the database module."] },
+      { t: "Database", body: () => `
+      <div class="box">
+        <div class="r">${lbl("Engine", "Chosen by you – MoleCP never guesses it.")}<select class="wide"><option>MySQL</option><option>MariaDB</option><option>PostgreSQL</option><option>ClickHouse</option><option>MongoDB</option><option>Redis</option></select></div>
+        <div class="r">${lbl("On the server", "Socket path or host:port as seen from the server.")}<input type="text" value="/var/run/mysqld/mysqld.sock"></div>
+        <div class="r">${lbl("Local port", "The tunnel's end on this computer. Suggested from the team's range (MySQL 33xxx).")}<input type="text" value="33241" style="max-width:80px;flex:none"><span class="muted small">free</span></div>
+        <div class="r">${lbl("AI access", AI_TIP)}<select class="wide"><option>auto</option><option>named</option><option>off</option></select></div>
+      </div>
+      <div class="callout">${I("info")}<div class="col"><span>Your database login is asked for when you first open it.</span><span class="muted small">It is saved on this device only – never in a shared file.</span></div></div>`,
+      notes: ["<span class='new'>Dropped:</span> “Look for databases on the server” – no probing of a server (ADR 0055).", "The user enters socket/host:port; the engine is an explicit choice (ADR 0051)."] },
+      sharingStep("shop-db2", `<span class="chip">${I("database", 12)}mysql · AI auto</span>`)];
+  }
+
+  if (preset === "mcp") return [type, { t: "Server", body: () => `
+    <div class="box">
+      ${nameRow("team-mcp", "shown in Connect")}
+      <div class="r">${lbl("URL")}<input type="text" value="https://mcp.example.com/mcp"></div>
+      <div class="r">${lbl("Login", "OAuth = the MCP server opens a browser page to log in; None = no login.")}<div class="seg"><button class="on">None</button><button>OAuth</button></div></div>
+      <div class="r top">${lbl("Reach it via", "Only if the MCP server is not reachable from your computer: MoleCP then opens a tunnel through an SSH connection.")}<div class="col grow"><select class="wide"><option>directly (URL)</option><option>SSH tunnel over shop-db1</option></select><span class="expl" style="margin-top:3px">Most MCP servers are reached directly.</span></div></div>
+    </div>`, notes: ["URL first; SSH only for a tunnel (ADR 0034).", "http without tunnel to another machine shows the existing warning."] },
+    { t: "Tools", body: () => `
+    <div class="box">
+      <div class="r"><b class="grow">Tools of team-mcp</b><button class="btn small">${I("search", 12)}Load tools</button></div>
+      <div class="r"><span class="muted small grow">Tools are reviewed before an assistant may use them – as in Settings → MCP → Remote Servers.</span></div>
+    </div>`, notes: ["Loading the tool list is a click (it contacts the server)."] },
+    sharingStep("team-mcp", `<span class="chip">${I("sparkles", 12)}MCP · common</span>`)];
+
+  /* server, jump host, SFTP account */
+  const mods = preset === "jump"
+    ? MOD("terminal", "Terminal", true, "Opens a terminal on the jump host")
+    : preset === "sftp"
+    ? MOD("folder", "Files", true, "File browser over SFTP · start in home folder") + mountMod()
+    : MOD("terminal", "Terminal", true, "Opens a terminal logged in to shop-db2")
+      + MOD("folder", "Files", true, "File browser over SFTP · start in home folder", aiSelect())
+      + mountMod()
+      + MOD("database", "Database · mysql", false, "Add a database the server runs – you enter the socket or port", `<button class="link small">Set up</button>`)
+      + MOD("boltHorizontal", "Forward · grafana", true, "127.0.0.1:3000 → local port 48301 · opens http://127.0.0.1:48301/", `<button class="link small">Edit</button>`);
+  return [type, { t: "Reach", body: () => `<div class="box">${nameRow(preset === "jump" ? "SalesJump2" : "shop-db2")}${reachRows()}</div>${testBox()}`,
+    notes: [
+      "<span class='new'>New:</span> the name check is shown inline: unique across all connections <b>and every further alias</b> (today only the first name is checked).",
+      "Login as one choice: your identity (ADR 0030) / own key / password – each with (i).",
+      "Test Login as today (a click) – the result says “shell and SFTP available”, so step 3 can preselect files vs. SCP."] },
+    { t: "Modules", body: () => `
+    <div class="box">${mods}
+      <div class="r"><button class="link">${I("plus", 12)} Add module…</button><span class="spacer"></span><span class="muted small">Local ports are suggested free and follow the team ranges</span></div>
+    </div>`,
+    notes: [
+      "Modules as switches with one line each; details in a popover (“Edit” / “Set up”).",
+      "<span class='new'>Changed:</span> AI access with (i): auto / named / off explained.",
+      "<span class='new'>New:</span> mount point with “Choose…” (Finder / file manager).",
+      "<span class='new'>Dropped:</span> database detection on the server."] },
+    sharingStep(preset === "jump" ? "SalesJump2" : "shop-db2", preset === "jump" ? `<span class="chip">${I("terminal", 12)}Terminal</span>` :
+      `<span class="chip">${I("terminal", 12)}Terminal</span><span class="chip">${I("folder", 12)}Files</span><span class="chip">${I("drive", 12)}Mount</span><span class="chip">${I("boltHorizontal", 12)}grafana</span>`)];
+}
+function mountMod() {
+  return `<div class="r top">${sw(true)}${I("drive")}<div class="col grow"><span class="row" style="gap:6px"><b>Mount</b><span class="badge orange">sshfs missing</span></span>
+    <span class="muted small">The server folder appears as a drive in ${os("the Finder", "your file manager")}.</span>
+    <span class="row" style="margin-top:5px"><span class="muted small" style="width:80px">Server folder</span><input type="text" value="/srv/shop" style="flex:1;height:20px"></span>
+    <span class="row" style="margin-top:4px"><span class="muted small" style="width:80px">Mount point</span><input type="text" value="~/MoleCP/shop-db2" style="flex:1;height:20px"><button class="btn small">${I("folder", 12)}Choose…</button></span></div></div>`;
+}
+
+/* ---------------- render ---------------- */
+let wiz = "setup", step = 0;
+const stage = document.getElementById("stage");
+const steps = () => (wiz === "setup" ? SETUP : connSteps());
+const notesHtml = (s) => `<aside class="notes"><h3>Notes – ${s.t}</h3><ul>${s.notes.map((x) => `<li>${x}</li>`).join("")}</ul></aside>`;
+const titlebar = (t) => `<div class="titlebar"><div class="lights"><span></span><span></span><span></span></div>${t}<div class="lxbtns"><span>${I("x", 10)}</span></div></div>`;
+
+function renderSetup() {
+  const s = SETUP[step], last = step === SETUP.length - 1;
+  stage.innerHTML = `
+  <div class="win">${titlebar("Set up MoleCP")}
+    <div class="setup">
+      <nav class="side">${SETUP.map((x, i) => `<div class="s${i === step ? " active" : i < step ? " done" : ""}" data-step="${i}"><span class="n">${i < step ? I("check", 10) : i + 1}</span>${x.t}${x.opt ? '<span class="opt">optional</span>' : ""}</div>`).join("")}
+        <span class="spacer"></span><span class="faint small" style="padding:0 8px">Beta · 2026-12-03 UTC</span></nav>
+      <div class="main"><div class="content">${s.body()}</div>
+        <div class="foot">
+          ${step === 0 ? '<button class="link">Skip setup</button>' : `<button class="btn" data-go="-1">${I("chevronLeft")}Back</button>`}
+          <span class="spacer"></span>
+          ${s.opt ? '<button class="btn" data-go="1">Skip</button>' : ""}
+          ${last ? `<button class="btn primary">${I("check")}Open Connect</button>` : `<button class="btn primary" data-go="1">${step === 0 ? "Start" : "Next"}${I("chevronRight")}</button>`}
+        </div></div>
+    </div></div>${notesHtml(s)}`;
+}
+
+function renderConn() {
+  const all = connSteps(), s = all[step], last = step === all.length - 1 && step > 0;
+  stage.innerHTML = `
+  <div class="win">${titlebar("Settings")}
+    <div class="dim"><div class="behind"><div class="row" style="gap:16px;justify-content:center;margin-bottom:12px"><span>General</span><b>Connections</b><span>MCP</span><span>Requirements</span></div>
+      <div class="box" style="height:560px"></div></div>
+      <div class="modal">
+        <div class="mh"><b>New connection</b>${step > 0 ? `<span class="chip">${I(preset === "sshcfg" ? "terminal" : PRESETS.find((p) => p.id === preset).icon, 11)}${preset === "sshcfg" ? "~/.ssh/config" : PRESETS.find((p) => p.id === preset).t}</span>` : ""}<span class="spacer"></span><button class="link" aria-label="Close">${I("x")}</button></div>
+        <div class="hsteps">${all.map((x, i) => `${i ? '<span class="sep">›</span>' : ""}<span class="s${i === step ? " active" : i < step ? " done" : ""}" data-step="${i}"><span class="n">${i < step ? I("check", 10) : i + 1}</span>${x.t}</span>`).join("")}</div>
+        <div class="content">${s.body()}</div>
+        <div class="foot">
+          ${step > 0 ? `<button class="btn" data-go="-1">${I("chevronLeft")}Back</button>` : '<span class="muted small">Pick what you want to add</span>'}
+          <span class="spacer"></span><button class="btn">Cancel</button>
+          ${last ? `<button class="btn primary">${I("check")}${s.last ?? "Create"}</button>` : step > 0 ? `<button class="btn primary" data-go="1">Next${I("chevronRight")}</button>` : ""}
+        </div>
+      </div></div></div>${notesHtml(s)}`;
+}
+const render = () => { hideTip(); (wiz === "setup" ? renderSetup : renderConn)(); };
+
+stage.addEventListener("click", (e) => {
+  const seg = e.target.closest(".seg button");
+  if (seg) seg.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === seg));
+  const ap = e.target.closest("[data-appearance]");
+  if (ap) { const v = ap.dataset.appearance; setTheme(v === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : v); return; }
+  const dk = e.target.closest("[data-dbkind]");
+  if (dk) { dbKind = dk.dataset.dbkind; render(); return; }
+  if (e.target.closest("[data-more]")) { showAllClients = !showAllClients; render(); return; }
+  const rv = e.target.closest("[data-reveal]");
+  if (rv) { const x = document.getElementById(rv.dataset.reveal); if (x) x.hidden = false; rv.disabled = true; return; }
+  const t = e.target.closest("[data-step],[data-go],[data-preset],.tile,.r");
+  if (!t) return;
+  if (t.dataset.step) { step = +t.dataset.step; render(); return; }
+  if (t.dataset.go) { step = Math.max(0, Math.min(steps().length - 1, step + +t.dataset.go)); render(); return; }
+  if (t.dataset.preset) { preset = t.dataset.preset; step = 1; render(); return; }
+  if (t.classList.contains("tile")) {
+    t.parentElement.querySelectorAll(".tile").forEach((x) => x.classList.toggle("on", x === t));
+    if (t.dataset.show) stage.querySelectorAll(".opt-pane").forEach((x) => (x.hidden = x.id !== t.dataset.show));
+    return;
+  }
+  const s = e.target.closest(".sw") || (e.target.closest("label.r") ? t.querySelector(":scope > .sw") : null);
+  if (s) {
+    s.classList.toggle("on");
+    const sel = s.closest(".r").querySelector(":scope > select");
+    if (sel) sel.disabled = !s.classList.contains("on");
+  }
+});
+
+/* tooltips */
+const tipbox = document.getElementById("tipbox");
+function showTip(el) {
+  tipbox.textContent = el.dataset.tip || el.dataset.tipbtn; tipbox.style.whiteSpace = "pre-line"; tipbox.style.display = "block";
+  const r = el.getBoundingClientRect(), w = tipbox.offsetWidth, h = tipbox.offsetHeight;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  const top = r.bottom + 6 + h > innerHeight ? r.top - h - 6 : r.bottom + 6;
+  tipbox.style.left = left + "px"; tipbox.style.top = top + "px";
+}
+function hideTip() { tipbox.style.display = "none"; }
+document.addEventListener("mouseover", (e) => { const t = e.target.closest("[data-tip],[data-tipbtn]"); t ? showTip(t) : hideTip(); });
+document.addEventListener("focusin", (e) => { const t = e.target.closest("[data-tip]"); if (t) showTip(t); });
+document.addEventListener("focusout", hideTip);
+addEventListener("scroll", hideTip, true);
+
+function setTheme(v) {
+  document.documentElement.dataset.theme = v;
+  document.querySelectorAll("#themeSeg button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+}
+function seg(id, fn) {
+  const el = document.getElementById(id);
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    el.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); fn(b.dataset.v);
+  });
+}
+seg("wizSeg", (v) => { wiz = v; step = 0; render(); });
+seg("osSeg", (v) => { document.documentElement.dataset.os = v; });
+seg("themeSeg", (v) => setTheme(v));
+render();
+</script>
+</body>
+</html>
