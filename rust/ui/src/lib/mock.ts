@@ -514,7 +514,6 @@ function draftsPayload(): DraftsPayload {
     drafts: list,
     savedNames: list.map((d) => d.aliasList[0] ?? ""),
     storePath: "~/Library/Application Support/MoleCP/connections.yaml",
-    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
     teams: ["sales", "finance"],
   };
 }
@@ -771,7 +770,6 @@ function settingsStatus(): SettingsStatus {
       keyWarning: i.auth === "key" && i.key.includes("missing") ? "File not found" : null,
       securityKey: i.auth === "key" && i.key.endsWith("_sk"),
     })),
-    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
     loginItemStatus: null,
     terminalApps: [
       { path: "/System/Applications/Utilities/Terminal.app", name: "Terminal" },
@@ -1086,6 +1084,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   remote_mcp_write_access: (a) => remoteUpdate(str(a, "key"), (s) => (s.writeAccess = a["on"] === true)),
   connections_export: (a) => `~/Desktop/connections_${str(a, "scope")}${str(a, "suffix") ? `_${str(a, "suffix")}` : ""}.yaml`,
   choose_key_file: () => "~/.ssh/id_ed25519_sk",
+  list_ssh_keys: () => ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
   login_test_start: (a) => {
     const d = a["draft"] as ConnectionDraft;
     testResults.set(d.id, { running: "Logging in with ssh…", steps: [], hostKey: null, sftpHostKey: null, pinned: [], sftpPinned: [] });

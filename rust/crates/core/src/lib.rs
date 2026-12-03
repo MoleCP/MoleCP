@@ -8,5 +8,6 @@ pub mod models;
 pub mod reset;
 pub mod self_test;
 pub mod sharing;
+pub mod ssh_config;
 pub mod text;
 pub mod yaml;

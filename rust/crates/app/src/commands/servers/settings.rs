@@ -319,7 +319,6 @@ pub struct SettingsStatus {
     pub user_error: Option<&'static str>,
     /// All identities with their usage.
     pub identities: Vec<IdentityStatus>,
-    pub available_keys: Vec<String>,
     pub login_item_status: Option<String>,
     pub terminal_apps: Vec<TerminalChoice>,
     pub terminal_app_name: String,
@@ -461,7 +460,6 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             .iter()
             .any(|i| i.security_key && (i.is_default || !i.used_by.is_empty())),
         identities,
-        available_keys: molecp_engine::ssh_state::private_keys(&molecp_platform::paths::ssh_dir()),
         login_item_status: login_item_status(&settings),
         terminal_apps: terminals
             .iter()

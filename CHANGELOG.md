@@ -5,6 +5,15 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-03
+
+- **Your `~/.ssh` folder is only read when you ask**: the **Keys** menu (identities, connection editor, mount
+  endpoint) no longer lists the keys in `~/.ssh` whenever a window opens. It offers **Choose File…** and **Show Keys
+  in ~/.ssh** – the folder is listed on that click only, every time anew, and only the file names are read.
+- **SSH Export follows `Include`**: the check for `Host` entries of your own that clash with exported names now reads
+  every file your `~/.ssh/config` includes (also outside `~/.ssh/conf.d`, also nested) – and no longer files in
+  `conf.d` that nothing includes.
+
 ### Build 2026-12-02
 
 - **Version 0.11.0** (was 0.10.0) – contains this build and the builds of 2026-12-01 and 2026-11-30 below.

@@ -21,6 +21,9 @@ distilled from the existing code and from bugs that happened.
   tools listed in Settings → Requirements. A new external tool needs a Requirements entry; a new library or language needs an ADR and the user's OK.
 - **No time-based heuristics** for security decisions ("asked again within N s = wrong PIN"). Decide on facts
   (process ids, log lines, exit status); if the outcome is unclear, stop automatic behavior and ask the user.
+- **Read the user's setup only on request** (ADR 0055): `~/.ssh` keys, `~/.ssh/config` + includes and anything on a
+  server beyond what the user started are read only after a click that says what is read – every time, no
+  remembered consent, never while a window or payload just loads.
 - **Fail visibly, never destructively.** Unknown state → show it ("unreadable", "locked", "unclear"), don't delete
   or overwrite user data/secrets on a guess (Keychain read failure, PIN rejection by a key error).
 

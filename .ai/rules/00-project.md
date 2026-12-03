@@ -51,6 +51,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/sharing.rs` | Export filter (Team/Personal/Complete), import review (actions, changes, risks) and merge |
 | `core/src/yaml.rs` | Own minimal YAML parser (block style, literal blocks) and `quote` for connections.yaml / glossary.yaml |
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
+| `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
@@ -151,7 +152,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
 | `engine/src/login_test.rs` | "Test Login" in Settings → Connections |
 | `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
-| `engine/src/ssh_state.rs` | SSH setup state (keys, `Include`, foreign `Host` patterns) |
+| `engine/src/ssh_state.rs` | SSH setup state for the export (`Include`, foreign `Host` patterns via `molecp_core::ssh_config`), the `~/.ssh` key list on request |
 | `engine/src/logs.rs` | Caps/cleans log files |
 | `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
 | `engine/src/hooks.rs` | What the managers need from `molecp-auth` |

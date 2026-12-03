@@ -17,6 +17,7 @@ export interface MenuItem {
 }
 
 const props = defineProps<{ items: MenuItem[]; disabled?: boolean; tip?: string; align?: "left" | "right"; buttonClass?: string }>();
+const emit = defineEmits<{ close: [] }>();
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const pos = ref({ left: 0, top: 0 });
@@ -44,6 +45,7 @@ function outside(e: MouseEvent) {
   close();
 }
 function close() {
+  if (open.value) emit("close");
   open.value = false;
   window.removeEventListener("mousedown", outside, true);
 }
@@ -52,6 +54,11 @@ function pick(item: MenuItem) {
   close();
   item.action?.();
 }
+/** Opens the menu from code (e.g. again after an item loaded more entries). */
+function show() {
+  if (!open.value) void toggle();
+}
+defineExpose({ show });
 onBeforeUnmount(close);
 </script>
 

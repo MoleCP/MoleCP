@@ -67,6 +67,7 @@
 //   connections_import_apply  { drafts, scope, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
 //   connections_export    { ids, scope, suffix }             → string | null  (saved connections; native save panel)
 //   choose_key_file                                  → string | null  (native panel in ~/.ssh, "~/…" path)
+//   list_ssh_keys                                    → string[]  ("~/.ssh/<name>" with a .pub next to it – only on the user's click, ADR 0055)
 //   login_test_start      { draft: ConnectionDraft, drafts: ConnectionDraft[] } → void   (progress: Status{server:"login-test:<draftId>"})
 //   login_test_result     { draftId }                → LoginTestResult
 //
@@ -470,8 +471,6 @@ export interface DraftsPayload {
   savedNames: string[];
   /** "~/Library/…/connections.yaml". */
   storePath: string;
-  /** Keys in ~/.ssh for the "Keys" menu ("~/.ssh/id_ed25519_sk"). */
-  availableKeys: string[];
   /** Team tags in use. */
   teams: string[];
 }
@@ -771,7 +770,6 @@ export interface SettingsStatus {
   userError: string | null;
   /** All identities, also the one built from the settings of builds without identities. */
   identities: IdentityStatus[];
-  availableKeys: string[];
   /** Login item problem (needs approval …), null = fine. */
   loginItemStatus: string | null;
   terminalApps: { path: string; name: string }[];
@@ -1066,6 +1064,7 @@ export const api = {
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
   resetQuit: () => call<void>("reset_quit"),
   chooseKeyFile: () => call<string | null>("choose_key_file"),
+  listSshKeys: () => call<string[]>("list_ssh_keys"),
   loginTestStart: (draft: ConnectionDraft, drafts: ConnectionDraft[]) => call<void>("login_test_start", { draft, drafts }),
   loginTestResult: (draftId: string) => call<LoginTestResult>("login_test_result", { draftId }),
 

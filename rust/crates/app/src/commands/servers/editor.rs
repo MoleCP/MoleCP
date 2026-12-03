@@ -30,7 +30,6 @@ pub struct DraftsPayload {
     pub saved_names: Vec<String>,
     /// Where the app keeps its connections ("~/Library/…/connections.yaml").
     pub store_path: String,
-    pub available_keys: Vec<String>,
     /// Team tags used anywhere (export suffix suggestions, team filter).
     pub teams: Vec<String>,
 }
@@ -57,7 +56,6 @@ fn payload(core: &AppCore) -> DraftsPayload {
             .collect(),
         saved_names: catalog.file.connections.iter().map(|c| c.name().to_owned()).collect(),
         store_path: tilde(&store_path()),
-        available_keys: molecp_engine::ssh_state::private_keys(&molecp_platform::paths::ssh_dir()),
         teams: teams.into_iter().collect(),
     }
 }
@@ -380,6 +378,18 @@ pub async fn choose_key_file(app: AppHandle) -> CmdResult<Option<String>> {
     blocking(app, |core, _| {
         let dir = molecp_platform::paths::ssh_dir();
         Ok(panels::pick_file(core, "Choose a key file", Some(&dir), None).map(|p| tilde(&p)))
+    })
+    .await
+}
+
+/// Keys in `~/.ssh` (file names with a `.pub` next to them) – only on the user's click "Show keys in ~/.ssh"
+/// (ADR 0055): no payload lists them, the folder is read every time anew.
+#[tauri::command]
+pub async fn list_ssh_keys(app: AppHandle) -> CmdResult<Vec<String>> {
+    blocking(app, |_, _| {
+        Ok(molecp_engine::ssh_state::private_keys(
+            &molecp_platform::paths::ssh_dir(),
+        ))
     })
     .await
 }

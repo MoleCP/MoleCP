@@ -463,6 +463,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
 <ul>
   <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
     <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
+  <li>MoleCP does not look around on your computer or your servers by itself: the key files in <code>~/.ssh</code> are
+    listed only when you click <b>Keys → Show Keys in ~/.ssh</b> (only their names, every time anew), and nothing is
+    probed on a server except what you start (Test Login, connecting).</li>
   <li>Saved passphrases, PINs and passwords live in an encrypted file (<code>secrets.bin</code>); only its master key is
     in the Keychain (Linux: the secret store of your desktop – GNOME Keyring, KWallet or KeePassXC; Settings → Keychain shows which one). A timeout lock forgets the values
     after inactivity (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>

@@ -139,7 +139,6 @@ export const useConnections = defineStore("connections", () => {
   const drafts = ref<ConnectionDraft[]>([]);
   const savedNames = ref<string[]>([]);
   const storePath = ref("");
-  const availableKeys = ref<string[]>([]);
   const teams = ref<string[]>([]);
   const selectedId = ref<string | null>(null);
   const dirty = ref(false);
@@ -149,11 +148,10 @@ export const useConnections = defineStore("connections", () => {
   const message = ref<{ title: string; text: string } | null>(null);
   const teamFilter = ref<string>("");
 
-  function applyPayload(p: { drafts: ConnectionDraft[]; savedNames: string[]; storePath: string; availableKeys: string[]; teams: string[] }) {
+  function applyPayload(p: { drafts: ConnectionDraft[]; savedNames: string[]; storePath: string; teams: string[] }) {
     drafts.value = p.drafts;
     savedNames.value = p.savedNames;
     storePath.value = p.storePath;
-    availableKeys.value = p.availableKeys;
     teams.value = p.teams;
     dirty.value = false;
     loaded.value = true;
@@ -330,7 +328,7 @@ export const useConnections = defineStore("connections", () => {
   }
 
   return {
-    drafts, savedNames, storePath, availableKeys, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
+    drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
     hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
     reset, show, validate, touch, savedId, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
