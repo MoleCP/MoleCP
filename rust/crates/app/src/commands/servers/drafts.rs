@@ -717,16 +717,18 @@ impl ConnectionDraft {
         if aliases.is_empty() {
             list.push("Name is required".to_owned());
         }
-        if connection.host.is_empty()
-            && connection
-                .modules
-                .iter()
-                .any(|m| !matches!(m.kind, ModuleKind::Mcp(_) | ModuleKind::Folder(_)))
-        {
+        // without a host only direct MCP servers, local folders and SQLite files on this computer (ADR 0052) – the
+        // editor refused the SQLite case before (2026-12-03), although connections.yaml allows it
+        let local = |m: &Module| match &m.kind {
+            ModuleKind::Mcp(_) | ModuleKind::Folder(_) => true,
+            ModuleKind::Database(db) => db.engine == DatabaseEngine::Sqlite,
+            _ => false,
+        };
+        if connection.host.is_empty() && !connection.modules.iter().all(local) {
             list.push("Host is required".to_owned());
         }
         if connection.host.is_empty() && connection.modules.is_empty() {
-            list.push("Add a host, an MCP server or a local folder".to_owned());
+            list.push("Add a host, an MCP server, a local folder or a SQLite file".to_owned());
         }
         if !aliases.is_empty()
             && let Some(problem) = connection.problem()
@@ -954,6 +956,31 @@ mod tests {
         let mut d = drafts();
         d[1].modules[2].open = "file:///etc/passwd".into();
         assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("http")));
+    }
+
+    #[test]
+    fn local_sqlite_needs_no_host() {
+        let mut d = drafts();
+        let mut local = ConnectionDraft {
+            id: "l".into(),
+            alias_list: vec!["budget".into()],
+            port: String::new(),
+            ..ConnectionDraft::default()
+        };
+        local.modules.push(ModuleDraft {
+            kind: ModuleType::Database,
+            name: "sqlite".into(),
+            engine: EngineDraft::Sqlite,
+            target: "~/budget.sqlite".into(),
+            ..ModuleDraft::default()
+        });
+        d.push(local);
+        let p = validate(&d);
+        assert!(
+            !p.get("l")
+                .is_some_and(|l| l.iter().any(|x| x.contains("Host is required"))),
+            "{p:?}"
+        );
     }
 
     #[test]

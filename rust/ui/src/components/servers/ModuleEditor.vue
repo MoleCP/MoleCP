@@ -73,6 +73,18 @@ async function test() {
 }
 const aiTip =
   "AI assistants (MoleCP's MCP file tools): not shared = no file source; offered = listed in list_file_sources; only when named = only when you name it. You are asked before any access; remote files are read over SFTP, never through a mount.";
+/** Plain-language help next to the AI access choice (setup wizard review, 2026-12-03). */
+const aiHelp =
+  "Offered: AI assistants may find these files when they look for something – they still ask you before they list or read anything.\nOnly when named: only when you name this connection in your question.\nNot shared: assistants never see them.";
+const dbAiHelp =
+  "Automatic: AI assistants may use this database whenever it fits your question.\nOnly when named: only when you name this connection in your question.\nOff: assistants never see it. Every tunnel still needs your approval.";
+async function chooseMountPoint() {
+  const path = await api.chooseFolder("mount").catch(() => null);
+  if (path) {
+    m.value.mount = path;
+    cs.touch();
+  }
+}
 async function chooseFolder() {
   const path = await api.chooseFolder().catch(() => null);
   if (path) {
@@ -129,6 +141,7 @@ const tlsTip =
           <option value="auto">Files: offered</option>
           <option value="named">Files: only when named</option>
         </select>
+        <Icon name="info" class="info" v-tip="aiHelp" />
       </FormRow>
       <template v-if="module.ai !== 'off'">
         <FormRow label="">
@@ -155,7 +168,10 @@ const tlsTip =
 
     <template v-else-if="module.type === 'mount'">
       <FormRow label="Remote folder"><input v-model="module.path" placeholder="/" /></FormRow>
-      <FormRow label="Mount point"><input v-model="module.mount" placeholder="name below the mount folder, or an absolute path" /></FormRow>
+      <FormRow label="Mount point">
+        <input v-model="module.mount" placeholder="name below the mount folder, or an absolute path" class="grow" />
+        <button class="btn" v-tip="'Choose the folder in which the server folder appears'" @click="chooseMountPoint"><Icon name="folder" />Choose…</button>
+      </FormRow>
 
       <FormRow label="Host">
         <Segmented
@@ -207,6 +223,7 @@ const tlsTip =
           <option value="auto">Files: offered</option>
           <option value="named">Files: only when named</option>
         </select>
+        <Icon name="info" class="info" v-tip="aiHelp" />
       </FormRow>
       <template v-if="module.ai !== 'off'">
         <FormRow label="">
@@ -290,6 +307,7 @@ const tlsTip =
           <option value="named">AI: only when named</option>
           <option value="off">AI: off</option>
         </select>
+        <Icon name="info" class="info" v-tip="dbAiHelp" />
       </FormRow>
       <FormRow v-if="cs.savedId(draft)" label="Test">
         <button class="btn" :disabled="testing" v-tip="'Connects like the Data tab and counts the tables – save your changes first'" @click="test">
@@ -330,6 +348,7 @@ const tlsTip =
           <option value="auto">Files: offered</option>
           <option value="named">Files: only when named</option>
         </select>
+        <Icon name="info" class="info" v-tip="aiHelp" />
       </FormRow>
       <template v-if="module.ai !== 'off'">
         <FormRow label="">
@@ -391,4 +410,6 @@ const tlsTip =
 .short { max-width: 200px; flex: 0 0 200px !important; }
 .port { flex: 0 0 90px !important; min-width: 0 !important; }
 .hint { display: block; margin: 2px 0 6px; }
+.info { color: var(--faint); cursor: help; flex: none; }
+.info:hover { color: var(--accent); }
 </style>

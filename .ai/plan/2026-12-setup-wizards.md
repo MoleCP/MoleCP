@@ -85,7 +85,7 @@ User (2026-12-03, translated): mockups for a setup wizard – one for the genera
       `ConnectionsFile::problem` on purpose – a stricter load check would make existing stores unreadable.
 - [x] AI client table in `registration.rs`; status list + generic setup command; `McpPane.vue` rows from the list;
       reset / requirements / diagnostics from the table; new clients; `mcp_log` retention values + default 1.
-- [ ] Connection wizard: per-type steps, explanations, mount point picker, sharing step without favorites.
+- [x] Connection wizard: per-type steps, explanations, mount point picker, sharing step without favorites.
 - [ ] Setup wizard window (first start detection, "Run Setup Again"), steps as above.
 - [ ] Guide (wizards, import, client list – mock screenshots), CHANGELOG, `00-project.md` layout rows.
 

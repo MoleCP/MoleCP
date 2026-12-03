@@ -524,7 +524,7 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
   for (const d of list) {
     const p: string[] = [];
     if (aliasesOf(d).length === 0) p.push("Name is required");
-    if (!d.host.trim() && d.modules.some((m) => m.type !== "mcp" && m.type !== "folder")) p.push("Host is required");
+    if (!d.host.trim() && d.modules.some((m) => m.type !== "mcp" && m.type !== "folder" && !(m.type === "database" && m.engine === "sqlite"))) p.push("Host is required");
     if (d.host.trim() && d.modules.some((m) => m.type === "folder")) p.push("A local folder belongs to a connection without SSH (no host)");
     const bad = aliasesOf(d).find((a) => !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(a));
     if (bad) p.push(`Name “${bad}” may only contain letters, digits, “.”, “_” and “-” (not at the start)`);
@@ -862,6 +862,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
   choose_database_file: () => "~/data/notes.db",
+  choose_folder: (a) => (a["purpose"] === "mount" ? "~/MoleCP/shop" : "~/Dropbox/Shared"),
   database_test: () => "Works – 3 tables and views (read on the server)",
   open_host_key_pin: (a) => {
     const host = str(a, "host");

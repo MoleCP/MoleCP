@@ -394,14 +394,16 @@ pub async fn list_ssh_keys(app: AppHandle) -> CmdResult<Vec<String>> {
     .await
 }
 
-/// Folder of a `folder` module (ADR 0037): native panel, `~/…` path.
+/// Folder of a `folder` module (ADR 0037) or a mount point (`purpose: "mount"`): native panel, `~/…` path. The
+/// purpose only picks a fixed title – no text of the frontend reaches the panel.
 #[tauri::command]
-pub async fn choose_folder(app: AppHandle) -> CmdResult<Option<String>> {
-    blocking(app, |core, _| {
-        Ok(
-            panels::pick_folder(core, "Folder for AI assistants", Some(&molecp_platform::paths::home()))
-                .map(|p| tilde(&p)),
-        )
+pub async fn choose_folder(app: AppHandle, purpose: Option<String>) -> CmdResult<Option<String>> {
+    let title = match purpose.as_deref() {
+        Some("mount") => "Mount point",
+        _ => "Folder for AI assistants",
+    };
+    blocking(app, move |core, _| {
+        Ok(panels::pick_folder(core, title, Some(&molecp_platform::paths::home())).map(|p| tilde(&p)))
     })
     .await
 }

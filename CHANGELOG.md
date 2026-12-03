@@ -23,6 +23,11 @@ entries are sorted by build date, newest first.
   sets itself up in **Codex** (copies `codex mcp add …`), **VS Code (GitHub Copilot)**, **GitHub Copilot CLI**,
   **Antigravity**, **Gemini CLI** and **Windsurf** (adds its entry to their config file on your click). Assistants that
   are not installed are listed under *Show … more*. Reset removes the entries from all of them.
+- **New connection wizard per type**: a local folder, an MCP server and a SQLite file on this computer skip the
+  SSH and modules steps; *Database* asks first whether it is on a server (through a tunnel) or a local SQLite file.
+  The name shows whether it is free; Group, Teams, Scope and the AI access choices have a short explanation and an
+  (i) with details. The mount point has a **Choose…** button. Fixed: a connection with only a local SQLite file was
+  refused with "Host is required".
 - **Activity log files**: kept for **1 day** by default (was 7) – choose 1, 3, 7, 14 or 30 days. Logging stays off
   until you switch it on; a value you chose before is kept.
 

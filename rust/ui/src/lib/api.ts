@@ -1088,7 +1088,7 @@ export const api = {
   fileSourceClear: (id: string) => call<FileSourcesView>("file_source_clear", { id }),
   fileSourceClearSummaries: (id: string) => call<FileSourcesView>("file_source_clear_summaries", { id }),
   fileSourceEntries: (id: string, filter: string, summaries: boolean) => call<FileEntryView[]>("file_source_entries", { id, filter, summaries }),
-  chooseFolder: () => call<string | null>("choose_folder"),
+  chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),
   catalogClearAll: () => call<void>("catalog_clear_all"),
