@@ -520,7 +520,12 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
             Some((_, file)) if file.process == molecp_core::models::SqliteProcess::Local => format!(
                 "Works – {count} tables and views (a copy read on this computer{})",
                 if file.cache_hours > 0 {
-                    format!(", cached {} h, encrypted", file.cache_hours)
+                    let plain = data.app.settings().sqlite_cache_plain.contains(&source.id);
+                    format!(
+                        ", cached {} h{}",
+                        file.cache_hours,
+                        if plain { ", not encrypted" } else { ", encrypted" }
+                    )
                 } else {
                     String::new()
                 }

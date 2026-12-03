@@ -1920,6 +1920,14 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const state: CatalogState = { catalog, error: entry && !entry.catalog ? (entry.engine ? null : "No MySQL/PostgreSQL forward – the table list cannot be read") : null, collecting: running.has(id) };
       return state;
     }
+    case "data_sqlite_cache": {
+      const entry = server(str(args, "serverId"));
+      if (entry?.engine !== "sqlite") return null;
+      return { hours: 24, plain: false, storedAt: Math.floor(Date.now() / 1000) - 1800, downloadDone: null, downloadTotal: null };
+    }
+    case "data_sqlite_refresh":
+    case "data_sqlite_set_plain":
+      return null;
     case "data_catalog_reload": {
       const id = str(args, "serverId");
       running.add(id);

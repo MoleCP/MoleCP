@@ -252,6 +252,11 @@ pub struct Settings {
     /// Your settings of files and mount modules (ADR 0048), key `<server id>/<module key>`.
     #[serde(default)]
     pub file_module_settings: BTreeMap<String, FileModuleSettings>,
+    /// `SQLite` databases (source ids) whose copy on this computer is cached without encryption – the user's choice
+    /// on this device, never in connections.yaml: a shared file must not switch the encryption off (ADR 0052
+    /// addendum 2026-12-03).
+    #[serde(default)]
+    pub sqlite_cache_plain: BTreeSet<String>,
     #[serde(default = "default_mount_base")]
     pub mount_base: String,
     #[serde(default)]
@@ -367,6 +372,7 @@ fn unreachable_defaults() -> Settings {
         mcp_remote: BTreeMap::new(),
         sftp_user_overrides: BTreeMap::new(),
         file_module_settings: BTreeMap::new(),
+        sqlite_cache_plain: BTreeSet::new(),
         mount_base: default_mount_base(),
         sshfs_path: String::new(),
         sshfs_options: default_sshfs_options(),

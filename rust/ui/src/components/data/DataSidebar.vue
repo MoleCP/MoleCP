@@ -43,6 +43,35 @@ function chooseServer(event: MouseEvent) {
   );
 }
 
+// SQLite copy on this computer (ADR 0052): age of the copy, or the progress while a fresh one is fetched
+const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0);
+const copy = computed(() => browser.sqliteCopy);
+const downloading = computed(() => copy.value?.downloadDone != null);
+const downloadPercent = computed(() => {
+  const c = copy.value;
+  return c?.downloadDone != null && c.downloadTotal ? Math.min(100, (c.downloadDone / c.downloadTotal) * 100) : null;
+});
+const downloadText = computed(() => {
+  const c = copy.value;
+  if (c?.downloadDone == null) return "";
+  return `Fetching a fresh copy… ${mb(c.downloadDone)}${c.downloadTotal ? ` of ${mb(c.downloadTotal)}` : ""} MB`;
+});
+const copyText = computed(() => {
+  const c = copy.value;
+  if (!c) return "";
+  if (c.hours === 0) return "Fetched for every query (no cache)";
+  if (c.storedAt == null) return "No copy yet – fetched when a table is read";
+  const at = new Date(c.storedAt * 1000);
+  const expires = c.storedAt + c.hours * 3600 - Date.now() / 1000;
+  const when = at.toLocaleString(undefined, { dateStyle: at.toDateString() === new Date().toDateString() ? undefined : "short", timeStyle: "short" });
+  return `Copy from ${when}${expires > 0 ? "" : " · expired"}`;
+});
+const copyTip = computed(() => {
+  const c = copy.value;
+  if (!c) return "";
+  return `A copy of the file is read on this computer – kept ${c.hours} h${c.plain ? ", not encrypted" : ", encrypted"} and fetched again when the file on the server changed. Reload fetches a fresh copy right away.`;
+});
+
 function isOpen(schema: string, count: number): boolean {
   return searching.value || count === 1 || browser.expanded.includes(schema);
 }
@@ -91,9 +120,21 @@ function tableMenu(event: MouseEvent, table: string) {
           <button v-dtip="connectTip" class="d-link" :disabled="browser.server.tunnel.blocker !== null && !(isMcp && browser.server.mcp?.direct)" @click="browser.connect()">{{ connectLabel }}</button>
         </div>
       </template>
+      <template v-if="copy">
+        <div v-if="downloading" class="d-col" style="gap: 3px">
+          <span class="d-caption d-muted d-ellipsis">{{ downloadText }}</span>
+          <div class="copy-bar" role="progressbar" :aria-valuenow="downloadPercent ?? undefined" aria-valuemin="0" aria-valuemax="100">
+            <div :class="downloadPercent === null ? 'copy-bar-busy' : 'copy-bar-fill'" :style="downloadPercent === null ? {} : { width: `${downloadPercent}%` }" />
+          </div>
+        </div>
+        <div v-else v-dtip="copyTip" class="d-row d-caption" style="gap: 6px">
+          <span class="d-muted d-ellipsis">{{ copyText }}</span>
+          <button class="d-link" :disabled="browser.collecting" @click="browser.collectCatalog()">Fetch fresh</button>
+        </div>
+      </template>
       <div class="d-row">
         <input v-model="browser.search" class="d-input d-grow" placeholder="Filter tables or columns" />
-        <button v-dtip="'Reload the list of databases and tables'" class="d-icon-btn" :disabled="!browser.tunnelConnected || browser.collecting" @click="browser.collectCatalog()">
+        <button v-dtip="copy ? 'Fetch a fresh copy of the file and read its tables again' : 'Reload the list of databases and tables'" class="d-icon-btn" :disabled="!browser.tunnelConnected || browser.collecting" @click="browser.collectCatalog()">
           <span v-if="browser.collecting" class="d-spinner" />
           <DIcon v-else name="reload" />
         </button>
@@ -219,4 +260,9 @@ function tableMenu(event: MouseEvent, table: string) {
 .d-tree-row.d-tree-on .d-faint {
   color: rgba(255, 255, 255, 0.85) !important;
 }
+/* SQLite copy download (ADR 0052): a determinate bar when the size is known, else a moving one */
+.copy-bar { height: 4px; border-radius: 2px; background: var(--d-line, rgba(127, 127, 127, 0.25)); overflow: hidden; position: relative; }
+.copy-bar-fill { height: 100%; background: var(--d-accent, #3b82f6); transition: width 0.3s; }
+.copy-bar-busy { position: absolute; top: 0; bottom: 0; width: 30%; background: var(--d-accent, #3b82f6); animation: copy-busy 1.2s ease-in-out infinite; }
+@keyframes copy-busy { from { left: -30%; } to { left: 100%; } }
 </style>

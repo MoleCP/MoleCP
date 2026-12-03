@@ -33,20 +33,22 @@ const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.
       <span v-if="statusText" class="small selectable two" :class="t.state === 'failed' ? 'red' : 'muted'">{{ statusText }}</span>
     </div>
     <template v-if="!noTunnel">
-      <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label />
+      <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label>
+        <template v-if="f.open" #default>
+          <button
+            class="icon-btn"
+            :disabled="t.state !== 'connected'"
+            v-tip="t.state === 'connected' ? `Open ${f.label}: ${f.open}` : `Open ${f.label} – connect first`"
+            @click="o.run(() => api.forwardOpen(server.id, f.index))"
+          ><Icon name="openExternal" /></button>
+        </template>
+      </ForwardPortField>
       <FavoriteMenu :server="server" :entry="f.key" @new-group="emit('newGroup', $event)" />
     </template>
     <button class="icon-btn" :class="{ invisible: !f.hasLog }" :disabled="!f.hasLog" v-tip="'Show the ssh log of this module'" @click="emit('log', f.key)">
       <Icon name="log" />
     </button>
-    <button
-      v-if="f.open"
-      class="icon-btn"
-      :disabled="t.state !== 'connected'"
-      v-tip="t.state === 'connected' ? `Open ${f.label}: ${f.open}` : `Open ${f.label} – connect first`"
-      @click="o.run(() => api.forwardOpen(server.id, f.index))"
-    ><Icon name="openExternal" /></button>
-    <span v-else class="icon-btn invisible" />
+    <span class="icon-btn invisible" />
     <span class="icon-btn invisible" />
     <div class="action">
       <span v-if="noTunnel" class="muted small" v-tip="'A SQLite file needs no tunnel – open it in the Data tab'">No tunnel</span>

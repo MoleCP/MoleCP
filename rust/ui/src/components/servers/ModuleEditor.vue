@@ -286,8 +286,8 @@ const tlsTip =
         </FormRow>
         <template v-if="module.sqliteLocal">
           <FormRow label="Cache">
-            <input v-model="module.cacheHours" class="port" inputmode="numeric" placeholder="24" v-tip="'Hours the copy is kept (encrypted) – 0 = fetch it for every query'" />
-            <span class="muted">hours, encrypted</span>
+            <input v-model="module.cacheHours" class="port" inputmode="numeric" placeholder="24" v-tip="'Hours the copy is kept – 0 = fetch it for every query'" />
+            <span class="muted">hours – encrypted unless you switch it off under Your settings</span>
           </FormRow>
           <FormRow v-if="isMac()">
             <span class="orange small row"><Icon name="warning" />On macOS the decrypted copy lies in MoleCP's private temp folder while a query runs

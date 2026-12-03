@@ -816,7 +816,9 @@ fn sqlite_connection(
     } else {
         None
     };
-    let key = (!on_this_computer && file.process == SqliteProcess::Local && file.cache_hours > 0)
+    // encryption switched off for this database on this device: no key needed (ADR 0052 addendum 2026-12-03)
+    let plain = settings.sqlite_cache_plain.contains(&source.id);
+    let key = (!on_this_computer && !plain && file.process == SqliteProcess::Local && file.cache_hours > 0)
         .then(|| sqlite_cache_key(secrets))
         .flatten();
     let runtime = molecp_platform::paths::app_runtime_dir();
@@ -835,8 +837,9 @@ fn sqlite_connection(
             file,
             files,
             client,
-            cache: crate::sqlite::SqliteCache::new(runtime.join("sqlite-cache")),
+            cache: crate::sqlite::SqliteCache::new(crate::sqlite::cache_dir()),
             key,
+            plain,
             temp_dir: runtime.join("sqlite-read"),
         }),
         keep_open: None,

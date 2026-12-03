@@ -112,6 +112,7 @@ const settings: Settings = {
   mountOverrides: {},
   sftpUserOverrides: {},
   fileModuleSettings: {},
+  sqliteCachePlain: [],
   mountBase: "/Users/demo/mnt",
   sshfsPath: "/usr/local/bin/sshfs",
   sshfsOptions: "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000",

@@ -28,7 +28,6 @@ const sessionText = computed(() => {
   return null;
 });
 const conflicts = computed(() => props.server.knownHostConflicts.filter((c) => !c.sftp));
-const opens = computed(() => props.server.forwards.filter((f) => f.open));
 /** Several forwards: one row per module, each with its own tunnel (ADR 0033). */
 const modular = computed(() => props.server.forwards.length > 1);
 </script>
@@ -47,7 +46,16 @@ const modular = computed(() => props.server.forwards.length > 1);
       <span v-if="sessionText" class="small selectable two" :class="sessionText.failed ? 'red' : 'muted'">{{ sessionText.text }}</span>
       <KnownHostConflicts :conflicts="conflicts" compact />
     </div>
-    <ForwardPortField v-for="f in modular ? [] : server.forwards" :key="f.index" :server="server.id" :forward="f" :disabled="active" />
+    <ForwardPortField v-for="f in modular ? [] : server.forwards" :key="f.index" :server="server.id" :forward="f" :disabled="active">
+      <template v-if="f.open" #default>
+        <button
+          class="icon-btn"
+          :disabled="!active"
+          v-tip="active ? `Open ${f.label}: ${f.open}` : `Open ${f.label} – connect the tunnel first`"
+          @click="o.run(() => api.forwardOpen(server.id, f.index))"
+        ><Icon name="openExternal" /></button>
+      </template>
+    </ForwardPortField>
     <!-- ☆ belongs to what this row connects: its one module tunnel (the mount row and module rows have their own ☆) -->
     <FavoriteMenu
       v-if="server.canForward && !modular && server.forwards[0]"
@@ -65,22 +73,13 @@ const modular = computed(() => props.server.forwards.length > 1);
     >
       <Icon name="log" />
     </button>
-    <button
-      v-for="f in modular ? [] : opens"
-      :key="`open-${f.index}`"
-      class="icon-btn"
-      :disabled="!active"
-      v-tip="active ? `Open ${f.label}: ${f.open}` : `Open ${f.label} – connect the tunnel first`"
-      @click="o.run(() => api.forwardOpen(server.id, f.index))"
-    ><Icon name="openExternal" /></button>
-    <!-- "Open" of a web forward takes the files slot when there is no browser, like in a module row -->
     <BrowserButton v-if="server.modules.files" :server="server" />
     <span
       v-else-if="server.modules.filesNote"
       v-tip="server.modules.filesNote"
       :aria-label="server.modules.filesNote"
     ><button class="icon-btn grey" disabled><Icon name="transfer" /></button></span>
-    <span v-else-if="modular || !opens.length" class="icon-btn invisible" />
+    <span v-else class="icon-btn invisible" />
     <!-- further, named files modules (ADR 0048): one browser button each, the name in the tooltip -->
     <BrowserButton v-for="m in server.fileModules.filter((x) => x.named && !x.scp)" :key="`files-${m.key}`" :server="server" :module="m" />
     <TerminalButton v-if="server.modules.terminal" :server="server" />

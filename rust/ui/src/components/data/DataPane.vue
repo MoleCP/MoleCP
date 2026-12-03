@@ -184,6 +184,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
           <span>{{ browser.error.message }}</span>
           <button v-if="browser.error.kind === 'tunnel' && browser.error.tunnel === 'disconnected'" class="d-link" @click="browser.connect()">Connect</button>
           <McpLoginAction :error="browser.error" />
+          <!-- SQLite copy (ADR 0052): the server was not reachable or the copy is gone – fetch the file again -->
+          <button v-if="browser.sqliteCopy" class="d-link" :disabled="browser.collecting" @click="browser.collectCatalog()">Fetch fresh copy</button>
         </div>
         <span v-else-if="browser.loading && !browser.result" class="d-spinner d-big" />
         <span v-else-if="browser.result && !browser.result.rows.length" class="d-muted">{{ browser.appliedFilter ? "No rows match the filter" : "No rows" }}</span>
