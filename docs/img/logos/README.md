@@ -1,7 +1,8 @@
 # Logos in the README
 
 Tiles (64×64, rounded) that name the supported databases and cloud services in the top-level `README.md`. Each tile
-wraps an unchanged logo path in the brand's own color:
+wraps an unchanged logo path in the brand's own color on a white tile (ClickHouse: its black logomark for light
+backgrounds – yellow is unreadable on white):
 
 | Files | Source | License |
 |---|---|---|
