@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-03
 
+- **Version 0.12.0** (was 0.11.0).
 - **Setup wizard**: at the very first start MoleCP opens a short setup – requirements, your SSH login, importing
   connections (file or ~/.ssh/config), security, how the app runs and AI assistants. Every step explains its options
   and applies them right away; *Skip setup* keeps the defaults. Run it again any time from **Settings → General →
