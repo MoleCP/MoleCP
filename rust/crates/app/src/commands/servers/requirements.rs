@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use molecp_core::models::{AiAccess, DatabaseEngine, ServerEntry};
-use molecp_data::registration::{self, Status};
+use molecp_data::registration::{Client, Setup, Status};
 use molecp_engine::config::Tools;
 use molecp_engine::servers::{Catalog, View};
 use molecp_engine::settings::Settings;
@@ -198,8 +198,8 @@ fn gnome_appindicator() -> bool {
 pub struct Context {
     pub mcp_binary: String,
     pub secret_store: bool,
-    pub claude_desktop_message: Option<String>,
-    pub opencode_message: Option<String>,
+    /// Outcome of the last "Add to …" per client id (`registration::Client::id`).
+    pub client_messages: std::collections::BTreeMap<&'static str, String>,
 }
 
 /// Shown when setting up OpenCode (any model provider can be chosen there): what MoleCP answers goes to that
@@ -599,61 +599,26 @@ fn mcp_clients(settings: &Settings, ctx: &Context) -> Vec<Requirement> {
     if !settings.mcp_enabled {
         return list;
     }
-    if registration::claude_code_installed() {
-        let code_entries = registration::Entries::read(&registration::claude_code_config());
-        let code = code_entries.status(&ctx.mcp_binary);
-        let mut mcp = Requirement::new(
-            "mcp",
-            "MCP in Claude Code",
-            "Claude Code: access to this app",
-            code == Status::Registered,
-            Some(registration::command(&ctx.mcp_binary, &code_entries)),
-        );
-        mcp.detail = status_text(code);
-        list.push(mcp);
-    }
-    if registration::claude_desktop_installed() {
-        let status = registration::status_in(&registration::claude_desktop_config(), &ctx.mcp_binary);
+    for client in Client::ALL.into_iter().filter(|c| c.installed()) {
+        let status = client.status(&ctx.mcp_binary);
+        let command = (client.setup() == Setup::Command)
+            .then(|| client.command(&ctx.mcp_binary))
+            .flatten();
         let mut item = Requirement::new(
-            "claudeDesktop",
-            "MCP in Claude Desktop",
-            "Claude chat app: access to this app",
+            client.id(),
+            &format!("MCP in {}", client.name()),
+            &format!("{}: access to this app", client.name()),
             status == Status::Registered,
-            None,
+            command.clone(),
         );
-        item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
-        item.action_title = Some("Add to Claude Desktop".into());
-        item.note.clone_from(&ctx.claude_desktop_message);
-        list.push(item);
-    }
-    if registration::cursor_installed() {
-        let status = registration::status_in(&registration::cursor_config(), &ctx.mcp_binary);
-        let mut item = Requirement::new(
-            "cursor",
-            "MCP in Grok Build (Cursor)",
-            "Grok Build (Cursor): access to this app",
-            status == Status::Registered,
-            None,
-        );
-        item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
-        item.action_title = Some("Add to Grok Build".into());
-        list.push(item);
-    }
-    if registration::opencode_installed() {
-        let status = registration::opencode_status(&ctx.mcp_binary);
-        let mut item = Requirement::new(
-            "opencode",
-            "MCP in OpenCode",
-            "OpenCode: access to this app",
-            status == Status::Registered,
-            None,
-        );
-        item.detail = (status == Status::Outdated).then(|| "outdated (the app moved) – add again".into());
-        item.action_title = Some("Add to OpenCode".into());
-        item.note = ctx
-            .opencode_message
-            .clone()
-            .or_else(|| (status != Status::Registered).then(|| OPENCODE_HINT.to_owned()));
+        item.detail = status_text(status);
+        if command.is_none() {
+            item.action_title = Some(format!("Add to {}", client.name()));
+        }
+        item.note =
+            ctx.client_messages.get(client.id()).cloned().or_else(|| {
+                (client == Client::OpenCode && status != Status::Registered).then(|| OPENCODE_HINT.to_owned())
+            });
         list.push(item);
     }
     list
@@ -722,8 +687,7 @@ mod tests {
         let ctx = Context {
             mcp_binary: "/x/molecp-cli".into(),
             secret_store: true,
-            claude_desktop_message: None,
-            opencode_message: None,
+            client_messages: std::collections::BTreeMap::new(),
         };
         let everything = Usage {
             ssh: true,

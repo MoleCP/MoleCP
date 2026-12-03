@@ -515,7 +515,6 @@ function draftsPayload(): DraftsPayload {
     drafts: list,
     savedNames: list.map((d) => d.aliasList[0] ?? ""),
     storePath: "~/Library/Application Support/MoleCP/connections.yaml",
-    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
     teams: ["sales", "finance"],
   };
 }
@@ -526,7 +525,7 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
   for (const d of list) {
     const p: string[] = [];
     if (aliasesOf(d).length === 0) p.push("Name is required");
-    if (!d.host.trim() && d.modules.some((m) => m.type !== "mcp" && m.type !== "folder")) p.push("Host is required");
+    if (!d.host.trim() && d.modules.some((m) => m.type !== "mcp" && m.type !== "folder" && !(m.type === "database" && m.engine === "sqlite"))) p.push("Host is required");
     if (d.host.trim() && d.modules.some((m) => m.type === "folder")) p.push("A local folder belongs to a connection without SSH (no host)");
     const bad = aliasesOf(d).find((a) => !/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(a));
     if (bad) p.push(`Name “${bad}” may only contain letters, digits, “.”, “_” and “-” (not at the start)`);
@@ -583,6 +582,27 @@ function remoteUpdate(key: string, change: (s: RemoteServerView) => void): Remot
   change(s);
   return s;
 }
+const MOCK_BIN = "/Applications/MoleCP.app/Contents/MacOS/molecp-cli";
+function mockClients(): import("./api").McpClientRow[] {
+  const row = (id: string, name: string, setup: "command" | "link" | "file", installed: boolean, status: "registered" | "outdated" | "missing", config: string, command: string | null = null) => ({
+    id, name, setup, installed, status, command, config, message: null, pending: false,
+    entry: `{\n  "mcpServers": {\n    "MoleCP": {\n      "command": "${MOCK_BIN}",\n      "args": ["--mcp"]\n    }\n  }\n}`,
+    hint: id === "opencode" ? "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with." : null,
+  });
+  return [
+    row("claudeCode", "Claude Code", "command", true, "registered", "~/.claude.json", `claude mcp add --scope user MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("claudeDesktop", "Claude Desktop", "file", true, "missing", "~/Library/Application Support/Claude/claude_desktop_config.json"),
+    row("codex", "Codex", "command", true, "missing", "~/.codex/config.toml", `codex mcp add MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("vscode", "VS Code (GitHub Copilot)", "file", true, "missing", "~/Library/Application Support/Code/User/mcp.json"),
+    row("copilotCli", "GitHub Copilot CLI", "file", false, "missing", "~/.copilot/mcp-config.json"),
+    row("cursor", "Grok Build (Cursor)", "link", false, "missing", "~/.cursor/mcp.json"),
+    row("antigravity", "Antigravity", "file", false, "missing", "~/.gemini/config/mcp_config.json"),
+    row("geminiCli", "Gemini CLI", "file", false, "missing", "~/.gemini/settings.json"),
+    row("windsurf", "Windsurf", "file", false, "missing", "~/.codeium/windsurf/mcp_config.json"),
+    row("opencode", "OpenCode", "file", true, "missing", "~/.config/opencode/opencode.json"),
+  ];
+}
+
 const importBlocks = [
   "- id: 7B1E-NEW\n  name: newsletter1\n  group: marketing\n  teams:\n    - marketing\n  host: newsletter1.example.com\n  via: SalesJump\n  modules:\n    - type: terminal\n    - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33301\n      target: /var/run/mysqld/mysqld.sock\n    - type: forward\n      name: admin\n      local-port: 48301\n      target: 127.0.0.1:8080\n      open: http://127.0.0.1:48301/\n",
   "- id: S4\n  name: stats1\n  group: sales\n  host: stats1.example.com\n  via: SalesJump\n  modules:\n    - type: forward\n      name: jupyter\n      scope: personal\n      local-port: 48888\n      target: 127.0.0.1:8888\n",
@@ -772,7 +792,6 @@ function settingsStatus(): SettingsStatus {
       keyWarning: i.auth === "key" && i.key.includes("missing") ? "File not found" : null,
       securityKey: i.auth === "key" && i.key.endsWith("_sk"),
     })),
-    availableKeys: ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
     loginItemStatus: null,
     terminalApps: [
       { path: "/System/Applications/Utilities/Terminal.app", name: "Terminal" },
@@ -803,14 +822,7 @@ function settingsStatus(): SettingsStatus {
     catalog: { summary: "6 servers, 412 tables – updated today 09:41", running: 0 },
     glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
     mcp: {
-      claudeCode: "registered",
-      claudeCodeInstalled: true,
-      command: "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp",
-      claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null,
-      opencode: "missing", opencodeMessage: null,
-      opencodeEntry: '{\n  "mcp": {\n    "MoleCP": {\n      "command": [\n        "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",\n        "--mcp"\n      ],\n      "enabled": true,\n      "type": "local"\n    }\n  }\n}',
-      opencodeConfig: "~/.config/opencode/opencode.json",
-      opencodeHint: "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with.",
+      clients: mockClients(),
       name: "MoleCP",
       binary: "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",
       manualEntry: '{\n  "mcpServers": {\n    "MoleCP": {\n      "args": [\n        "--mcp"\n      ],\n      "command": "/Applications/MoleCP.app/Contents/MacOS/molecp-cli"\n    }\n  }\n}',
@@ -825,9 +837,9 @@ function requirements(): Requirement[] {
     { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
     { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
     { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, command: "brew install libpq", detail: null, actionTitle: null, note: null },
-    { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
+    { id: "claudeCode", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.clients[0]?.command ?? null, detail: null, actionTitle: null, note: null },
     { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
-    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.opencodeHint },
+    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.clients.find((c) => c.id === "opencode")?.hint ?? null },
   ];
 }
 
@@ -847,10 +859,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
     else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
   },
+  open_setup: () => {
+    window.open(`${window.location.pathname}#/setup`, "_blank");
+  },
   open_settings: (a) =>
     openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
   choose_database_file: () => "~/data/notes.db",
+  choose_folder: (a) => (a["purpose"] === "mount" ? "~/MoleCP/shop" : "~/Dropbox/Shared"),
   database_test: () => "Works – 3 tables and views (read on the server)",
   open_host_key_pin: (a) => {
     const host = str(a, "host");
@@ -1087,6 +1103,28 @@ const handlers: Record<string, (a: Args) => unknown> = {
   remote_mcp_write_access: (a) => remoteUpdate(str(a, "key"), (s) => (s.writeAccess = a["on"] === true)),
   connections_export: (a) => `~/Desktop/connections_${str(a, "scope")}${str(a, "suffix") ? `_${str(a, "suffix")}` : ""}.yaml`,
   choose_key_file: () => "~/.ssh/id_ed25519_sk",
+  list_ssh_keys: () => ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
+  ssh_config_read: () => ({
+    candidates: [
+      { alias: "web-old", host: "web-old.example.com", port: 2222, user: "deploy", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [[48300, "127.0.0.1:3000"]], notTaken: ["serveraliveinterval"], notes: [], file: "~/.ssh/config", line: 4, looksLikeGit: false, exists: false },
+      { alias: "backup1", host: "192.0.2.40", port: null, user: null, key: null, via: "web-old", forwardAgent: null, forwards: [], notTaken: ["proxycommand"], notes: [], file: "~/.ssh/conf.d/work.conf", line: 1, looksLikeGit: false, exists: false },
+      { alias: "far-away", host: "far.example.com", port: null, user: null, key: null, via: null, forwardAgent: null, forwards: [], notTaken: [], notes: ["ProxyJump “a,b” is not taken over – only the name of one host (add it as a jump host)"], file: "~/.ssh/conf.d/work.conf", line: 6, looksLikeGit: false, exists: false },
+      { alias: "github.com", host: "github.com", port: null, user: "git", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [], notTaken: [], notes: [], file: "~/.ssh/config", line: 12, looksLikeGit: true, exists: false },
+    ],
+    files: ["~/.ssh/config", "~/.ssh/conf.d/work.conf"],
+    matchBlocks: 1,
+    problems: [],
+  }),
+  ssh_config_blocks: (a) => {
+    const cands = (a["candidates"] ?? []) as { alias: string; host: string; via: string | null }[];
+    const choices = (a["choices"] ?? []) as { alias: string; scope: string; teams: string[]; group: string }[];
+    return choices.map((ch) => {
+      const c = cands.find((x) => x.alias === ch.alias);
+      const teams = ch.scope === "team" && ch.teams.length ? `  teams:\n${ch.teams.map((t) => `    - ${t}\n`).join("")}` : "";
+      const scope = ch.scope === "personal" ? "  scope: personal\n" : "";
+      return `- id: ""\n  name: ${ch.alias}\n  group: ${ch.group || "Imported"}\n${teams}${scope}  host: ${c?.host ?? ch.alias}\n${c?.via ? `  via: ${c.via}\n` : ""}  modules:\n    - type: terminal\n    - type: files\n`;
+    });
+  },
   login_test_start: (a) => {
     const d = a["draft"] as ConnectionDraft;
     testResults.set(d.id, { running: "Logging in with ssh…", steps: [], hostKey: null, sftpHostKey: null, pinned: [], sftpPinned: [] });

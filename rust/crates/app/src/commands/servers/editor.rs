@@ -30,7 +30,6 @@ pub struct DraftsPayload {
     pub saved_names: Vec<String>,
     /// Where the app keeps its connections ("~/Library/…/connections.yaml").
     pub store_path: String,
-    pub available_keys: Vec<String>,
     /// Team tags used anywhere (export suffix suggestions, team filter).
     pub teams: Vec<String>,
 }
@@ -57,7 +56,6 @@ fn payload(core: &AppCore) -> DraftsPayload {
             .collect(),
         saved_names: catalog.file.connections.iter().map(|c| c.name().to_owned()).collect(),
         store_path: tilde(&store_path()),
-        available_keys: molecp_engine::ssh_state::private_keys(&molecp_platform::paths::ssh_dir()),
         teams: teams.into_iter().collect(),
     }
 }
@@ -390,14 +388,28 @@ pub async fn choose_key_file(app: AppHandle) -> CmdResult<Option<String>> {
     .await
 }
 
-/// Folder of a `folder` module (ADR 0037): native panel, `~/…` path.
+/// Keys in `~/.ssh` (file names with a `.pub` next to them) – only on the user's click "Show keys in ~/.ssh"
+/// (ADR 0055): no payload lists them, the folder is read every time anew.
 #[tauri::command]
-pub async fn choose_folder(app: AppHandle) -> CmdResult<Option<String>> {
-    blocking(app, |core, _| {
-        Ok(
-            panels::pick_folder(core, "Folder for AI assistants", Some(&molecp_platform::paths::home()))
-                .map(|p| tilde(&p)),
-        )
+pub async fn list_ssh_keys(app: AppHandle) -> CmdResult<Vec<String>> {
+    blocking(app, |_, _| {
+        Ok(molecp_engine::ssh_state::private_keys(
+            &molecp_platform::paths::ssh_dir(),
+        ))
+    })
+    .await
+}
+
+/// Folder of a `folder` module (ADR 0037) or a mount point (`purpose: "mount"`): native panel, `~/…` path. The
+/// purpose only picks a fixed title – no text of the frontend reaches the panel.
+#[tauri::command]
+pub async fn choose_folder(app: AppHandle, purpose: Option<String>) -> CmdResult<Option<String>> {
+    let title = match purpose.as_deref() {
+        Some("mount") => "Mount point",
+        _ => "Folder for AI assistants",
+    };
+    blocking(app, move |core, _| {
+        Ok(panels::pick_folder(core, title, Some(&molecp_platform::paths::home())).map(|p| tilde(&p)))
     })
     .await
 }

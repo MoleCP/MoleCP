@@ -67,6 +67,9 @@
 //   connections_import_apply  { drafts, scope, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
 //   connections_export    { ids, scope, suffix }             → string | null  (saved connections; native save panel)
 //   choose_key_file                                  → string | null  (native panel in ~/.ssh, "~/…" path)
+//   ssh_config_read                                  → SshConfigRead  (~/.ssh/config + includes – only on the user's click, ADR 0055)
+//   ssh_config_blocks     { candidates, choices }    → string[]  (connection blocks for the import review)
+//   list_ssh_keys                                    → string[]  ("~/.ssh/<name>" with a .pub next to it – only on the user's click, ADR 0055)
 //   login_test_start      { draft: ConnectionDraft, drafts: ConnectionDraft[] } → void   (progress: Status{server:"login-test:<draftId>"})
 //   login_test_result     { draftId }                → LoginTestResult
 //
@@ -119,7 +122,7 @@
 //   settings_choose_path  { field: PathField }       → Settings  (native panel, sets the field)
 //   open_login_items                                 → void   (macOS System Settings → Login Items)
 //   catalog_update_all                               → void
-//   mcp_setup             { client: "claudeDesktop" | "cursor" | "opencode" } → void
+//   mcp_setup             { client: McpClientRow.id }  → void  (copies the command / opens the link / adds the entry)
 //   requirements                                     → Requirement[]
 //   requirement_action    { id }                     → void
 //   requirement_terminal  {}                         → void   (empty terminal window with the login shell)
@@ -470,8 +473,6 @@ export interface DraftsPayload {
   savedNames: string[];
   /** "~/Library/…/connections.yaml". */
   storePath: string;
-  /** Keys in ~/.ssh for the "Keys" menu ("~/.ssh/id_ed25519_sk"). */
-  availableKeys: string[];
   /** Team tags in use. */
   teams: string[];
 }
@@ -488,6 +489,38 @@ export interface ReviewEntry {
   problems: string[];
 }
 export type ImportDecision = "import" | "skip" | "takeOver";
+/** A host of ~/.ssh/config the user may import (ADR 0055 – read only on the user's click). */
+export interface SshConfigCandidate {
+  alias: string;
+  host: string;
+  port: number | null;
+  user: string | null;
+  key: string | null;
+  via: string | null;
+  forwardAgent: boolean | null;
+  /** [local port, "host:port"] */
+  forwards: [number, string][];
+  /** Keywords not taken over (ProxyCommand, LocalCommand, …), lower case. */
+  notTaken: string[];
+  notes: string[];
+  file: string;
+  line: number;
+  looksLikeGit: boolean;
+  /** A connection with this name exists already (the review would replace it). */
+  exists: boolean;
+}
+export interface SshConfigRead {
+  candidates: SshConfigCandidate[];
+  files: string[];
+  matchBlocks: number;
+  problems: string[];
+}
+export interface SshConfigChoice {
+  alias: string;
+  scope: "team" | "personal";
+  teams: string[];
+  group: string;
+}
 /** Remote MCP servers (ADR 0034) – MCP tab. Tokens never reach the UI ("loggedIn" only). */
 export type ToolAccess = "read" | "write" | "blocked";
 export interface RemoteToolView {
@@ -760,6 +793,22 @@ export interface UiState {
 }
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
+/** One AI client (Settings → MCP, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
+export interface McpClientRow {
+  id: string;
+  name: string;
+  setup: "command" | "link" | "file";
+  installed: boolean;
+  status: McpRegistration;
+  command: string | null;
+  /** File that holds the entry ("~/…"). */
+  config: string;
+  message: string | null;
+  pending: boolean;
+  /** Our entry for adding it by hand (a file with comments is not rewritten). */
+  entry: string;
+  hint: string | null;
+}
 /** An identity in Settings → SSH with its usage. */
 export interface IdentityStatus extends SshIdentity {
   isDefault: boolean;
@@ -773,7 +822,6 @@ export interface SettingsStatus {
   userError: string | null;
   /** All identities, also the one built from the settings of builds without identities. */
   identities: IdentityStatus[];
-  availableKeys: string[];
   /** Login item problem (needs approval …), null = fine. */
   loginItemStatus: string | null;
   terminalApps: { path: string; name: string }[];
@@ -798,21 +846,8 @@ export interface SettingsStatus {
   catalog: { summary: string; running: number };
   glossary: { count: number; path: string };
   mcp: {
-    claudeCode: McpRegistration;
-    /** The Claude Code CLI was found – its row is shown only then. */
-    claudeCodeInstalled: boolean;
-    command: string;
-    claudeDesktop: McpRegistration | null;
-    claudeDesktopMessage: string | null;
-    claudeDesktopPending: boolean;
-    cursor: McpRegistration | null;
-    /** null = OpenCode not found. */
-    opencode: McpRegistration | null;
-    opencodeMessage: string | null;
-    /** Our entry for adding it by hand (a config file with comments is not rewritten). */
-    opencodeEntry: string;
-    opencodeConfig: string;
-    opencodeHint: string;
+    /** Every AI client of the one table in Rust (`registration::Client`), installed or not. */
+    clients: McpClientRow[];
     name: string;
     /** `molecp-cli` an assistant starts with `--mcp`, and our `mcpServers` entry to add by hand. */
     binary: string;
@@ -974,6 +1009,7 @@ export const api = {
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
   openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
+  openSetup: () => call<void>("open_setup"),
   /** Settings → Connections: test a saved database module (message, or the error as rejection). */
   databaseTest: (server: string, module: string) => call<string>("database_test", { server, module }),
   /** Settings → Mounts: the mount folder in the Finder / file manager. */
@@ -1055,7 +1091,7 @@ export const api = {
   fileSourceClear: (id: string) => call<FileSourcesView>("file_source_clear", { id }),
   fileSourceClearSummaries: (id: string) => call<FileSourcesView>("file_source_clear_summaries", { id }),
   fileSourceEntries: (id: string, filter: string, summaries: boolean) => call<FileEntryView[]>("file_source_entries", { id, filter, summaries }),
-  chooseFolder: () => call<string | null>("choose_folder"),
+  chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),
   catalogClearAll: () => call<void>("catalog_clear_all"),
@@ -1068,6 +1104,9 @@ export const api = {
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
   resetQuit: () => call<void>("reset_quit"),
   chooseKeyFile: () => call<string | null>("choose_key_file"),
+  listSshKeys: () => call<string[]>("list_ssh_keys"),
+  sshConfigRead: () => call<SshConfigRead>("ssh_config_read"),
+  sshConfigBlocks: (candidates: SshConfigCandidate[], choices: SshConfigChoice[]) => call<string[]>("ssh_config_blocks", { candidates, choices }),
   loginTestStart: (draft: ConnectionDraft, drafts: ConnectionDraft[]) => call<void>("login_test_start", { draft, drafts }),
   loginTestResult: (draftId: string) => call<LoginTestResult>("login_test_result", { draftId }),
 
@@ -1090,7 +1129,7 @@ export const api = {
   settingsChoosePath: (field: PathField) => call<Settings>("settings_choose_path", { field }),
   openLoginItems: () => call<void>("open_login_items"),
   catalogUpdateAll: () => call<void>("catalog_update_all"),
-  mcpSetup: (client: "claudeDesktop" | "cursor" | "opencode") => call<void>("mcp_setup", { client }),
+  mcpSetup: (client: string) => call<void>("mcp_setup", { client }),
   requirements: () => call<Requirement[]>("requirements"),
   requirementAction: (id: string) => call<void>("requirement_action", { id }),
   requirementTerminal: () => call<void>("requirement_terminal"),

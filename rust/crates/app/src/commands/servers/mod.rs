@@ -25,6 +25,7 @@ pub mod reset;
 pub mod secrets;
 pub mod settings;
 pub mod ssh_export;
+pub mod ssh_import;
 
 /// Command names handled by this module (must match `tauri::generate_handler!` below).
 pub const COMMANDS: &[&str] = &[
@@ -58,6 +59,9 @@ pub const COMMANDS: &[&str] = &[
     "reset_run",
     "reset_quit",
     "choose_key_file",
+    "list_ssh_keys",
+    "ssh_config_read",
+    "ssh_config_blocks",
     "choose_folder",
     "choose_database_file",
     "login_test_start",
@@ -122,6 +126,9 @@ pub fn handler() -> Handler {
         reset::reset_run,
         reset::reset_quit,
         editor::choose_key_file,
+        editor::list_ssh_keys,
+        ssh_import::ssh_config_read,
+        ssh_import::ssh_config_blocks,
         editor::choose_folder,
         editor::choose_database_file,
         editor::login_test_start,
@@ -171,8 +178,8 @@ pub struct ServersState {
     /// Login tests started per draft id → fingerprints pinned in the draft at start (server, own SFTP host).
     tests: Mutex<HashMap<String, TestPins>>,
     claude_desktop: Mutex<ClaudeDesktopSetup>,
-    /// Outcome of the last "Add to OpenCode" (shown until the next status read finds the entry).
-    opencode_message: Mutex<Option<String>>,
+    /// Outcome of the last "Add to …" per client id (Claude Desktop uses `claude_desktop`).
+    client_messages: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pins: Mutex<pin_retries::PinState>,
 }
 

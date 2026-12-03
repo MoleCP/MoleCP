@@ -17,6 +17,108 @@ pub fn run(c: &mut Checks) {
     file_modules(c);
     mariadb(c);
     sqlite_modules(c);
+    ssh_config_reader(c);
+    ssh_config_import(c);
+}
+
+/// Import from ~/.ssh/config (ADR 0055): plain login settings only – a file never contributes commands; a jump host
+/// comes along; values of wildcard blocks stay in the user's config.
+fn ssh_config_import(c: &mut Checks) {
+    use crate::connections::Scope;
+    use crate::ssh_config::{self, MemoryFiles};
+    use crate::ssh_import::{self, Choice};
+    let text = "Host *\n  User all\nHost jump\n  HostName j.example.com\n  ProxyCommand sh -c x\n\
+                Host db\n  ProxyJump jump\n  LocalCommand rm -rf ~\n  RemoteCommand id\nHost gh\n  HostName github.com\n";
+    let files = MemoryFiles(vec![("/h/.ssh/config".into(), text.into())]);
+    let list = ssh_import::candidates(&ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &files));
+    let db = list.iter().find(|x| x.alias == "db");
+    c.expect(
+        db.is_some_and(|d| d.not_taken == ["localcommand", "remotecommand"] && d.user.is_none())
+            && list
+                .iter()
+                .any(|x| x.alias == "jump" && x.not_taken == ["proxycommand"]),
+        "ssh config import: commands and Host * defaults are not taken over",
+    );
+    c.expect(
+        list.iter().any(|x| x.alias == "gh" && x.looks_like_git),
+        "ssh config import: a code hosting login is marked",
+    );
+    let made = ssh_import::connections(
+        &list,
+        &[Choice {
+            alias: "db".into(),
+            scope: Scope::Team,
+            teams: vec!["ops".into()],
+            group: "shop".into(),
+        }],
+    );
+    let rendered: String = made.iter().map(crate::connections::render_block).collect();
+    c.expect(
+        made.len() == 2
+            && made.iter().any(|x| x.name() == "jump" && x.jump_host)
+            && made.iter().all(|x| x.problem().is_none() && x.teams == ["ops"])
+            && !rendered.contains("ProxyCommand")
+            && !rendered.contains("rm -rf"),
+        "ssh config import: the jump host comes along, the blocks are valid and carry no command",
+    );
+}
+
+/// The user's ssh config as ssh reads it (ADR 0055 – read only on request): `Include` anywhere, globs below
+/// `~/.ssh`, nested up to ssh's limit; `Match` blocks counted, never taken over.
+fn ssh_config_reader(c: &mut Checks) {
+    use crate::ssh_config::{self, ConfigProblem, MemoryFiles};
+    let files =
+        |list: &[(&str, &str)]| MemoryFiles(list.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())).collect());
+    let fs = files(&[
+        (
+            "/h/.ssh/config",
+            "Include conf.d/*.conf\nInclude ~/dotfiles/ssh\nHost web\n  HostName web.example.com\n",
+        ),
+        ("/h/.ssh/conf.d/b.conf", "Host b\n"),
+        ("/h/.ssh/conf.d/a.conf", "Host a\n"),
+        ("/h/dotfiles/ssh", "Host jump=x\nMatch exec \"true\"\n  User m\n"),
+    ]);
+    let cfg = ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &fs);
+    let names: Vec<&str> = cfg
+        .hosts
+        .iter()
+        .flat_map(|h| h.patterns.iter().map(String::as_str))
+        .collect();
+    c.expect(
+        names == ["a", "b", "jump=x", "web"],
+        "ssh config: includes followed in ssh's order (globs sorted, ~/)",
+    );
+    c.expect(
+        cfg.match_blocks == 1 && cfg.hosts.iter().all(|h| h.first("user").is_none()),
+        "ssh config: Match block options not taken over",
+    );
+    let nested = files(&[
+        ("/h/.ssh/config", "Host a\n  Include more\nHost b\n"),
+        ("/h/.ssh/more", "Port 2222\n"),
+    ]);
+    let cfg = ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &nested);
+    c.expect(
+        cfg.hosts.first().and_then(|h| h.first("port")) == Some(&["2222".to_owned()][..])
+            && cfg.hosts.get(1).is_some_and(|h| h.options.is_empty()),
+        "ssh config: Include inside a Host block continues that block",
+    );
+    let looping = files(&[("/h/.ssh/config", "Include config\nHost a\n")]);
+    let cfg = ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &looping);
+    c.expect(
+        matches!(cfg.problems.as_slice(), [ConfigProblem::TooDeep { .. }])
+            && cfg.files.len() == ssh_config::MAX_INCLUDE_DEPTH + 1,
+        "ssh config: a file including itself stops at ssh's depth limit",
+    );
+    let missing = files(&[("/h/.ssh/config", "Include nothing-here /abs/none*\nHost a\n")]);
+    let cfg = ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &missing);
+    c.expect(
+        cfg.problems.is_empty() && cfg.hosts.len() == 1,
+        "ssh config: missing include files are ignored like ssh does",
+    );
+    c.expect(
+        !ssh_config::path_glob_match("/h/.ssh/conf.d/*.conf", "/h/.ssh/conf.d/sub/x.conf"),
+        "ssh config: a glob never crosses a folder",
+    );
 }
 
 /// `SQLite` modules (ADR 0052): a file path, no port; `process` / `cache-hours` kept; never a `LocalForward`.

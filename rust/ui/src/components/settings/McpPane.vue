@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { api, type McpRegistration, type McpSettingsSection } from "../../lib/api";
 import { useSettings } from "../../stores/settings";
 import Icon from "../ui/Icon.vue";
@@ -15,9 +15,17 @@ function setSummaries(v: string) {
   void st.patch({ fileSummaries: v === "ask" ? null : (v as "always" | "session" | "never") });
 }
 const logDays = computed(() => {
-  const days = s.value?.mcpLogDays ?? 7;
-  return [1, 7, 30, 90].includes(days) ? [1, 7, 30, 90] : [1, 7, 30, 90, days].sort((x, y) => x - y);
+  const choices = [1, 3, 7, 14, 30]; // molecp_catalog::mcp_log::DAY_CHOICES
+  const days = s.value?.mcpLogDays ?? 1;
+  return choices.includes(days) ? choices : [...choices, days].sort((x, y) => x - y);
 });
+/** Installed clients first; the others only on request (one list for all – `registration::Client` in Rust). */
+const showAllClients = ref(false);
+const shownClients = computed(() => {
+  const all = status.value?.mcp.clients ?? [];
+  return [...all.filter((c) => c.installed), ...(showAllClients.value ? all.filter((c) => !c.installed) : [])];
+});
+const hiddenClients = computed(() => (status.value?.mcp.clients ?? []).filter((c) => !c.installed).length);
 const regText = (r: McpRegistration | null, name: string) =>
   r === "registered" ? `Set up as MCP server “${name}”` : r === "outdated" ? "Outdated – the app moved" : "Not set up yet";
 </script>
@@ -27,9 +35,9 @@ const regText = (r: McpRegistration | null, name: string) =>
     <SettingsRow label="Access">
       <label class="check">
         <input type="checkbox" :checked="s.mcpEnabled" @change="st.patch({ mcpEnabled: !s.mcpEnabled })" />
-        Allow AI assistants (Claude, Grok Build, OpenCode) to list servers and run read-only MySQL and PostgreSQL queries
+        Allow AI assistants (Claude, Codex, Copilot, …) to list servers and run read-only database queries
       </label>
-      <span class="muted">Claude Code, Claude Desktop, Grok Build (Cursor) or OpenCode start the app in MCP mode. A tunnel opens only after you allow it in a
+      <span class="muted">The assistants set up below start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
     </SettingsRow>
     <SettingsRow label="Data catalog">
@@ -108,55 +116,37 @@ const regText = (r: McpRegistration | null, name: string) =>
         <button class="btn" :disabled="off" v-tip="'Opens the Data tab of the main window'" @click="api.openMainWindow('data', 'glossary')">Edit…</button>
       </div>
     </SettingsRow>
-    <SettingsRow v-if="status.mcp.claudeCodeInstalled" label="Claude Code">
+    <SettingsRow v-for="c in shownClients" :key="c.id" :label="c.name">
       <div class="row" :class="{ dim: off }">
-        <span :class="status.mcp.claudeCode === 'outdated' ? 'orange row' : 'muted'">
-          <Icon v-if="status.mcp.claudeCode === 'outdated'" name="warning" />
-          {{ status.mcp.claudeCode === "registered" ? regText("registered", status.mcp.name) : status.mcp.claudeCode === "outdated" ? "Outdated (the app moved) – run in a terminal:" : "Not set up yet – run in a terminal:" }}
-        </span>
-        <CopyCommandButton v-if="status.mcp.claudeCode !== 'registered'" :command="status.mcp.command" />
+        <span v-if="!c.installed" class="faint">Not installed</span>
+        <template v-else>
+          <span :class="c.status === 'outdated' ? 'orange row' : 'muted'">
+            <Icon v-if="c.status === 'outdated'" name="warning" />
+            {{ c.setup === "command" && c.status !== "registered" ? (c.status === "outdated" ? "Outdated (the app moved) – run in a terminal:" : "Not set up yet – run in a terminal:") : regText(c.status, status.mcp.name) }}
+          </span>
+          <CopyCommandButton v-if="c.setup === 'command' && c.command && c.status !== 'registered'" :command="c.command" />
+          <button
+            v-else-if="c.setup !== 'command' && c.status !== 'registered'"
+            class="btn"
+            :disabled="off || c.pending"
+            v-tip="c.setup === 'link' ? `Opens ${c.name}, which asks you to confirm the MCP server` : `Adds the MCP server to ${c.config}${c.id === 'claudeDesktop' ? ' – Claude must not be running while the file is written' : ''}`"
+            @click="api.mcpSetup(c.id).then(st.load)"
+          >Add to {{ c.name }}</button>
+        </template>
       </div>
-      <code v-if="status.mcp.claudeCode !== 'registered'" class="mono small selectable cmd">{{ status.mcp.command }}</code>
+      <code v-if="c.installed && c.setup === 'command' && c.command && c.status !== 'registered'" class="mono small selectable cmd">{{ c.command }}</code>
+      <span v-if="c.message" class="muted">{{ c.message }}</span>
+      <code v-if="c.message?.includes('by hand')" class="mono small selectable cmd">{{ c.entry }}</code>
+      <span v-if="c.installed && c.hint && c.status !== 'registered'" class="muted">{{ c.hint }}</span>
     </SettingsRow>
-    <SettingsRow v-if="status.mcp.claudeDesktop" label="Claude Desktop">
-      <div class="row" :class="{ dim: off }">
-        <span :class="status.mcp.claudeDesktop === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.claudeDesktop, status.mcp.name) }}</span>
-        <button
-          v-if="status.mcp.claudeDesktop !== 'registered'"
-          class="btn"
-          :disabled="off || status.mcp.claudeDesktopPending"
-          v-tip="'Adds the MCP server to Claude\'s config file (the chat in the Claude app). Claude must not be running while the file is written.'"
-          @click="api.mcpSetup('claudeDesktop').then(st.load)"
-        >Add to Claude Desktop</button>
-      </div>
-      <span v-if="status.mcp.claudeDesktopMessage" class="muted">{{ status.mcp.claudeDesktopMessage }}</span>
-    </SettingsRow>
-    <SettingsRow v-if="status.mcp.cursor" label="Grok Build (Cursor)">
-      <div class="row" :class="{ dim: off }">
-        <span :class="status.mcp.cursor === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.cursor, status.mcp.name) }}</span>
-        <button v-if="status.mcp.cursor !== 'registered'" class="btn" :disabled="off" v-tip="'Opens Grok Build (formerly Cursor), which asks you to confirm the MCP server'" @click="api.mcpSetup('cursor')">
-          Add to Grok Build
-        </button>
-      </div>
-    </SettingsRow>
-    <SettingsRow v-if="status.mcp.opencode" label="OpenCode">
-      <div class="row" :class="{ dim: off }">
-        <span :class="status.mcp.opencode === 'outdated' ? 'orange' : 'muted'">{{ regText(status.mcp.opencode, status.mcp.name) }}</span>
-        <button
-          v-if="status.mcp.opencode !== 'registered'"
-          class="btn"
-          :disabled="off"
-          v-tip="`Adds the MCP server to ${status.mcp.opencodeConfig} (OpenCode reads it at start)`"
-          @click="api.mcpSetup('opencode').then(st.load)"
-        >Add to OpenCode</button>
-      </div>
-      <span v-if="status.mcp.opencodeMessage" class="muted">{{ status.mcp.opencodeMessage }}</span>
-      <code v-if="status.mcp.opencodeMessage?.includes('by hand')" class="mono small selectable cmd">{{ status.mcp.opencodeEntry }}</code>
-      <span v-if="status.mcp.opencode !== 'registered'" class="muted">{{ status.mcp.opencodeHint }}</span>
+    <SettingsRow v-if="hiddenClients" label="">
+      <button class="link" @click="showAllClients = !showAllClients">
+        {{ showAllClients ? "Hide assistants that are not installed" : `Show ${hiddenClients} more (not installed)` }}
+      </button>
     </SettingsRow>
     <SettingsRow label="Other assistants">
       <div class="row" :class="{ dim: off }">
-        <span class="muted">Any assistant that speaks MCP over stdio (GitHub Copilot, Codex, LM Studio, …): add this command with
+        <span class="muted">Any assistant that speaks MCP over stdio (LM Studio, Zed, …): add this command with
           the argument <code class="mono">--mcp</code>, or paste the entry into its MCP config.</span>
       </div>
       <code class="mono small selectable cmd">{{ status.mcp.binary }} --mcp</code>

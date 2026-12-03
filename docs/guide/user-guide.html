@@ -98,7 +98,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <tr><td><code>mongosh</code> / <code>redis-cli</code></td><td>a MongoDB / Redis database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
   <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
-  <tr><td>MCP in Claude Code / Claude Desktop / Grok Build / OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
+  <tr><td>MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
 </table>
 
 <h3>Reset and uninstall</h3>
@@ -107,7 +107,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
-    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Grok Build (Cursor) and OpenCode. Every
+    passwords and PINs, logs, the login item, the SSH export and its entries in the AI assistants' config files (Claude Desktop, VS Code, Grok Build, OpenCode, …). Every
     connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
@@ -117,6 +117,10 @@ you chose elsewhere and exported files. If the app does not start any more: <cod
 (add <code>--dry-run</code> to only see the list).</p>
 
 <h2>3. First start: import your team's connections</h2>
+<p>At the very first start MoleCP opens a <b>setup wizard</b>: requirements, your SSH login, your connections
+(import a file, take over servers from <code>~/.ssh/config</code>, create one or later), security, how the app runs and
+AI assistants. Every option is explained in a sentence (the <b>(i)</b> icon has the details) and applies right away;
+<b>Skip setup</b> keeps the defaults. <b>Settings → General → Run Setup Again</b> opens it again later.</p>
 <p>Without connections the Connect tab offers <b>Open Connections…</b> – it opens <b>Settings → Connections</b>. Click <b>Import…</b> and choose the file you got from your team
 (for example <code>connections_team_sales.yaml</code>). MoleCP asks how to treat it:</p>
 <ul>
@@ -124,6 +128,9 @@ you chose elsewhere and exported files. If the app does not start any more: <cod
   <li><b>Foreign file – review</b>: from a colleague or chat – you see every connection with what is new, what changes
     and what to look at before anything is imported.</li>
 </ul>
+<p><b>Replace all connections</b> (a checkbox in the import) makes the file the complete list: connections that are not
+in it are removed. Missing team connections are listed and removed; your personal ones are listed with a checkbox each –
+none is ticked, <b>Select all</b> ticks them all – and only the ticked ones are removed.</p>
 <figure><img src="img/import-review.png" alt="Import review">
 <figcaption>Review of a foreign file: new and changed connections, points to check (missing host keys, jump hosts,
 addresses that are opened), and a connection that only carries personal modules – skip it or take it over as your own
@@ -227,7 +234,12 @@ connection, and database logins with IAM / Entra ID tokens.</p>
 <figcaption>New… opens the wizard: choose what you connect, then name and login (with Test Login), the modules and
 finally group, teams and whether it is a team or personal connection.</figcaption></figure>
 <p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
-“Offer as jump host”: other connections can log in through it.</p>
+“Offer as jump host”: other connections can log in through it. The steps follow the type: a <b>local folder</b>, an
+<b>MCP server</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step; <b>Database</b> asks
+first whether it is on a server or a local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
+when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that
+file are never taken over. <b>Group</b> only arranges the list; <b>Teams</b> decide which connections a team export
+contains.</p>
 
 <h2 class="page-break">7. Team, personal and sharing</h2>
 <ul>
@@ -312,7 +324,7 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Grok Build (formerly Cursor) or OpenCode (listed there as
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build (formerly Cursor), Antigravity, Gemini CLI, Windsurf or OpenCode – assistants that are not installed are listed under “Show … more”. For Claude Code and Codex MoleCP copies the command to run in a terminal; for the others it adds its entry to the assistant's config file (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
@@ -455,7 +467,7 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
     A Redis key browser call offers <b>Open in Data</b> instead: the key group with the assistant's pattern in the
     filter field, read right away.</li>
   <li>With <b>Write log files</b> on, the calls also go to your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and are kept for the
-    days you choose in Settings → MCP (today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b>
+    days you choose in Settings → MCP (today only – the default –, 3, 7, 14 or 30 days); older days can be opened from the <b>Live</b>
     menu. The trash button deletes the files and the calls shown.</li>
 </ul>
 
@@ -463,6 +475,9 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
 <ul>
   <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
     <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
+  <li>MoleCP does not look around on your computer or your servers by itself: the key files in <code>~/.ssh</code> are
+    listed only when you click <b>Keys → Show Keys in ~/.ssh</b> (only their names, every time anew), and nothing is
+    probed on a server except what you start (Test Login, connecting).</li>
   <li>Saved passphrases, PINs and passwords live in an encrypted file (<code>secrets.bin</code>); only its master key is
     in the Keychain (Linux: the secret store of your desktop – GNOME Keyring, KWallet or KeePassXC; Settings → Keychain shows which one). A timeout lock forgets the values
     after inactivity (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.</li>

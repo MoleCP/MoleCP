@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// "New connection" (ADR 0033): 1 type (preset) → 2 name and how to reach it (+ Test Login, pin the host key) →
-// 3 modules → 4 group, teams, scope. Only for creating – editing uses the flat form. The draft is checked by Rust like any
-// other draft; "Create" adds it to the list and saves when everything is valid.
+// "New connection" (ADR 0033): type (preset) → how to reach it (+ Test Login, pin the host key) → modules → group,
+// teams, scope. The steps depend on the type (setup wizard plan 2026-12-03): a local folder, a local SQLite file and an
+// MCP server have no modules step and no SSH login. Only for creating – editing uses the flat form. The draft is checked
+// by Rust like any other draft; "Create" adds it to the list and saves when everything is valid.
 import { computed, ref, watch } from "vue";
 import { api, type ConnectionDraft, type ModuleType } from "../../lib/api";
 import { MODULE_INFO, PRESETS, emptyModule, fromPreset, useConnections, type Preset } from "../../stores/connections";
@@ -15,16 +16,46 @@ import KeyFileField from "./KeyFileField.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 
-const emit = defineEmits<{ close: []; import: [] }>();
+const emit = defineEmits<{ close: []; import: []; importSshConfig: [] }>();
 const cs = useConnections();
 const step = ref(1);
 const preset = ref<Preset | null>(null);
 const d = ref<ConnectionDraft | null>(null);
 const problems = ref<string[]>([]);
-const STEPS = ["Type", "Connection", "Modules", "Group & sharing"];
+/** Database: on a server (tunnel over SSH) or a SQLite file on this computer (no host, ADR 0052). */
+const dbKind = ref<"ssh" | "sqlite">("ssh");
+const steps = computed(() => {
+  switch (preset.value) {
+    case "mcp":
+      return ["Type", "Server", "Sharing"];
+    case "folder":
+      return ["Type", "Folder", "Sharing"];
+    case "database":
+      return dbKind.value === "sqlite" ? ["Type", "File", "Sharing"] : ["Type", "Connection", "Database", "Sharing"];
+    default:
+      return ["Type", "Connection", "Modules", "Sharing"];
+  }
+});
+/** Name of the current step – the template switches on it. */
+const stepName = computed(() => steps.value[step.value - 1] ?? "Type");
+const reachStep = computed(() => step.value === 2);
+const lastStep = computed(() => step.value === steps.value.length);
+function setDbKind(kind: "ssh" | "sqlite") {
+  dbKind.value = kind;
+  if (!d.value) return;
+  const db = d.value.modules.find((m) => m.type === "database");
+  if (kind === "sqlite") {
+    Object.assign(d.value, { host: "", port: "", via: "", user: "", key: "" });
+    if (db) Object.assign(db, { engine: "sqlite", name: "sqlite", target: "", localPort: "", tls: "prefer" });
+  } else {
+    d.value.port = "22";
+    if (db) Object.assign(db, { engine: "mysql", name: "mysql", target: "/var/run/mysqld/mysqld.sock" });
+  }
+}
 
 function choose(p: Preset) {
   preset.value = p;
+  dbKind.value = "ssh";
   d.value = fromPreset(p);
   if (p === "jump") d.value.group = "Jump hosts";
   else d.value.group = cs.selected && !cs.selected.jumpHost ? cs.selected.group : cs.allGroups.find((g) => g !== "Jump hosts") ?? "";
@@ -49,15 +80,21 @@ watch(
 /** Problems that belong to the current step – the name step shows the rest. */
 const stepProblems = computed(() => {
   const p = problems.value;
-  if (step.value === 2) return p.filter((x) => /name|host|port|jump|key|user|url/i.test(x) && !/^Module/.test(x));
-  if (step.value === 3) return p.filter((x) => /module|database|forward|mcp|mount|local port|url/i.test(x));
-  return p;
+  if (lastStep.value) return p;
+  if (reachStep.value) return p.filter((x) => /name|host|port|jump|key|user|url|file|folder|path/i.test(x) && !/^Module/.test(x));
+  return p.filter((x) => /module|database|forward|mcp|mount|local port|url/i.test(x));
 });
+/** Name entered and no name problem – shown as "free" next to the field. */
+const nameFree = computed(() => !!d.value?.aliasList[0]?.trim() && !problems.value.some((x) => /name/i.test(x)));
+const withoutHost = computed(() => preset.value === "mcp" || preset.value === "folder" || (preset.value === "database" && dbKind.value === "sqlite"));
 const canNext = computed(() => {
   if (!d.value) return false;
-  if (step.value === 2) return (ssh.value || preset.value === "mcp" || preset.value === "folder") && d.value.aliasList.some((a) => a.trim()) && stepProblems.value.length === 0;
-  if (step.value === 3) return stepProblems.value.length === 0 && d.value.modules.length > 0;
-  return problems.value.length === 0;
+  if (lastStep.value) return problems.value.length === 0;
+  if (reachStep.value) {
+    const sqliteFile = !(preset.value === "database" && dbKind.value === "sqlite") || d.value.modules.some((m) => m.target.trim());
+    return (ssh.value || withoutHost.value) && sqliteFile && d.value.aliasList.some((a) => a.trim()) && stepProblems.value.length === 0;
+  }
+  return stepProblems.value.length === 0 && d.value.modules.length > 0;
 });
 const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
 const addItems = computed<MenuItem[]>(() =>
@@ -90,9 +127,9 @@ async function create() {
 <template>
   <Modal title="New connection" :width="640" escape @close="emit('close')">
     <div class="steps row">
-      <template v-for="(s, i) in STEPS" :key="s">
+      <template v-for="(s, i) in steps" :key="s">
         <span class="step" :class="{ active: step === i + 1, done: step > i + 1 }"><span class="num">{{ i + 1 }}</span>{{ s }}</span>
-        <Icon v-if="i < STEPS.length - 1" name="chevronRight" :size="12" class="muted" />
+        <Icon v-if="i < steps.length - 1" name="chevronRight" :size="12" class="muted" />
       </template>
     </div>
 
@@ -107,19 +144,39 @@ async function create() {
         <span class="ttitle">Import</span>
         <span class="muted small">Connections file from a colleague</span>
       </button>
+      <button class="tile" @click="emit('importSshConfig')">
+        <Icon name="terminal" :size="22" />
+        <span class="ttitle">From ~/.ssh/config</span>
+        <span class="muted small">Servers you already reach with ssh – read when you continue</span>
+      </button>
     </div>
 
     <div v-else-if="d" class="body scroll">
-      <template v-if="step === 2">
+      <template v-if="reachStep">
+        <FormSection v-if="preset === 'database'" title="Where is the database?">
+          <FormRow label="">
+            <Segmented :model-value="dbKind" :options="[{ value: 'ssh', label: 'On a server (via SSH)' }, { value: 'sqlite', label: 'Local SQLite file' }]" @update:model-value="setDbKind" />
+          </FormRow>
+          <FormRow label="">
+            <span class="muted small">{{ dbKind === "ssh" ? "MoleCP opens a tunnel to the server and reads the database through it." : "A SQLite file on this computer – no server, no login. It is only read, never changed." }}</span>
+          </FormRow>
+        </FormSection>
+        <FormSection v-if="preset === 'database' && dbKind === 'sqlite'" title="SQLite file">
+          <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'database')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
+        </FormSection>
         <FormSection v-if="preset === 'mcp'" title="MCP server" footer="Reached directly by URL, or through an SSH connection (enter a host below).">
           <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'mcp')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
         </FormSection>
         <FormSection v-if="preset === 'folder'" title="Local folder" footer="A folder on this computer that AI assistants may read once you allow access, e.g. a Dropbox or shared drive folder.">
           <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'folder')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
         </FormSection>
-        <FormSection :title="preset === 'mcp' ? 'Name and SSH (optional)' : preset === 'folder' ? 'Name' : 'Name and how to reach it'">
-          <FormRow label="Name"><input :value="d.aliasList[0]" placeholder="ssh name, e.g. sales-db1" autofocus @input="d.aliasList[0] = ($event.target as HTMLInputElement).value.replace(/\s/g, '')" /></FormRow>
-          <FormRow v-if="preset !== 'folder'" label="Host"><input v-model="d.host" :placeholder="preset === 'mcp' ? 'only for a tunnel – empty = direct' : 'e.g. db1.example.com'" /></FormRow>
+        <FormSection :title="preset === 'mcp' ? 'Name and SSH (optional)' : withoutHost ? 'Name' : 'Name and how to reach it'">
+          <FormRow label="Name">
+            <input :value="d.aliasList[0]" placeholder="ssh name, e.g. sales-db1" autofocus @input="d.aliasList[0] = ($event.target as HTMLInputElement).value.replace(/\s/g, '')" />
+            <span v-if="nameFree" class="green small row"><Icon name="check" :size="11" />free</span>
+            <Icon name="info" class="info" v-tip="'Used as the ssh name (ssh <name>) and shown in Connect. It must be unique – every connection and every further name is checked.'" />
+          </FormRow>
+          <FormRow v-if="!withoutHost || preset === 'mcp'" label="Host"><input v-model="d.host" :placeholder="preset === 'mcp' ? 'only for a tunnel – empty = direct' : 'e.g. db1.example.com'" /></FormRow>
           <template v-if="ssh">
             <FormRow label="Port"><input v-model="d.port" placeholder="22" class="short" /></FormRow>
             <FormRow label="Jump host">
@@ -138,7 +195,7 @@ async function create() {
         <LoginTestSection v-if="ssh" :draft="d" :can-test="stepProblems.length === 0 && d.aliasList.some((a) => a.trim() !== '')" />
       </template>
 
-      <template v-else-if="step === 3">
+      <template v-else-if="!lastStep">
         <FormSection title="Modules" footer="Each module becomes a button in Connect. You can change them later.">
           <ModuleEditor v-for="m in d.modules" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
           <FormRow><MenuButton :items="addItems" button-class="btn" align="left"><Icon name="plus" />Add module</MenuButton></FormRow>
@@ -150,17 +207,22 @@ async function create() {
           <FormRow label="Group">
             <input v-model="d.group" list="group-list" placeholder="e.g. sales" />
             <datalist id="group-list"><option v-for="g in cs.allGroups" :key="g" :value="g" /></datalist>
+            <Icon name="info" class="info" v-tip="'Only changes how the list looks: connections with the same group are shown together in Connect and Settings. It has no effect on sharing.'" />
           </FormRow>
+          <FormRow label=""><span class="muted small">Only for the list – rows with the same group are shown together.</span></FormRow>
           <FormRow label="Teams">
             <span v-for="t in d.teams" :key="t" class="tag row"><Icon name="tag" :size="11" />{{ t }}
               <button class="icon-btn tiny" @click="d.teams = d.teams.filter((x) => x !== t)"><Icon name="x" :size="10" /></button>
             </span>
             <input v-model="newTeam" list="wiz-team-list" placeholder="add team…" class="team-input" @keydown.enter.prevent="addTeam" @change="addTeam" />
             <datalist id="wiz-team-list"><option v-for="t in cs.allTeams" :key="t" :value="t" /></datalist>
+            <Icon name="info" class="info" v-tip="'Tags for passing connections on: Settings → Connections → Export → Team writes every connection with the tag into the file you send to colleagues. A connection can have several tags.'" />
           </FormRow>
+          <FormRow label=""><span class="muted small">For passing it on – a team export takes every connection with this tag.</span></FormRow>
           <FormRow label="Scope">
             <Segmented v-model="d.scope" :options="[{ value: 'team', label: 'Team' }, { value: 'personal', label: 'Personal' }]" />
             <span class="muted small">{{ d.scope === "personal" ? "Only yours – not in team exports." : "Shared with your team in team exports." }}</span>
+            <Icon name="info" class="info" v-tip="'Team: may go into a team export. Personal: stays on this device and is never part of a team export.'" />
           </FormRow>
           <FormRow v-if="ssh && preset !== 'jump'">
             <label class="check"><input v-model="d.jumpHost" type="checkbox" /> <Icon name="branch" :size="13" /> Offer as jump host</label>
@@ -183,8 +245,8 @@ async function create() {
     <template #footer>
       <button class="btn" @click="emit('close')">Cancel</button>
       <button v-if="step > 1" class="btn" @click="step--"><Icon name="chevronLeft" />Back</button>
-      <button v-if="step > 1 && step < 4" class="btn primary" :disabled="!canNext" @click="step++">Next<Icon name="chevronRight" /></button>
-      <button v-if="step === 4" class="btn primary" :disabled="!canNext" @click="create"><Icon name="check" />Create</button>
+      <button v-if="step > 1 && !lastStep" class="btn primary" :disabled="!canNext" @click="step++">Next<Icon name="chevronRight" /></button>
+      <button v-if="step > 1 && lastStep" class="btn primary" :disabled="!canNext" @click="create"><Icon name="check" />Create</button>
     </template>
   </Modal>
 </template>
@@ -210,4 +272,6 @@ async function create() {
 .chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; }
 .summary { gap: 4px; flex-wrap: wrap; }
 .problems { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.info { color: var(--faint); cursor: help; flex: none; }
+.info:hover { color: var(--accent); }
 </style>

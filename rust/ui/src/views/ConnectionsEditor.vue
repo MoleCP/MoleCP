@@ -11,6 +11,7 @@ import ExportDialog from "../components/servers/ExportDialog.vue";
 import GroupManager from "../components/servers/GroupManager.vue";
 import ImportDialog from "../components/servers/ImportDialog.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
+import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
 import Modal from "../components/ui/Modal.vue";
@@ -20,6 +21,9 @@ const o = useOverview();
 const showGroups = ref(false);
 const showWizard = ref(false);
 const showImport = ref(false);
+const showSshImport = ref(false);
+/** Blocks from the ~/.ssh/config import, reviewed by the import dialog. */
+const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(undefined);
 const showExport = ref(false);
 const newGroup = ref<string | null>(null);
 
@@ -53,6 +57,19 @@ function confirmNewGroup() {
     cs.selected.group = name;
     cs.touch();
   }
+}
+function sshConfigImport() {
+  showWizard.value = false;
+  showSshImport.value = true;
+}
+function reviewSshConfig(fileName: string, blocks: string[]) {
+  showSshImport.value = false;
+  importPreset.value = { fileName, blocks };
+  showImport.value = true;
+}
+function closeImport() {
+  showImport.value = false;
+  importPreset.value = undefined;
 }
 function wizardImport() {
   showWizard.value = false;
@@ -94,6 +111,7 @@ function wizardImport() {
         >
           <button class="btn primary" @click="showImport = true"><Icon name="download" />Import…</button>
           <button class="btn" @click="showWizard = true"><Icon name="plus" />New connection…</button>
+          <button class="btn" @click="showSshImport = true"><Icon name="terminal" />From ~/.ssh/config…</button>
         </Empty>
         <ConnectionForm v-else-if="cs.selected" :key="cs.selected.id" :draft="cs.selected" @new-group="newGroup = ''" />
         <Empty v-else icon="server" title="No connection selected" description="Select a connection on the left or create a new one." />
@@ -109,8 +127,9 @@ function wizardImport() {
       <button class="btn primary" :disabled="!cs.dirty || cs.problemList.length > 0 || cs.busy" v-tip="`Save (${shortcut('s')})`" @click="cs.save()"><Icon name="check" />Save</button>
     </div>
 
-    <NewConnectionWizard v-if="showWizard" @close="showWizard = false" @import="wizardImport" />
-    <ImportDialog v-if="showImport" @close="showImport = false" />
+    <NewConnectionWizard v-if="showWizard" @close="showWizard = false" @import="wizardImport" @import-ssh-config="sshConfigImport" />
+    <ImportDialog v-if="showImport" :preset="importPreset" @close="closeImport" />
+    <SshConfigImport v-if="showSshImport" @close="showSshImport = false" @review="reviewSshConfig" />
     <ExportDialog v-if="showExport" @close="showExport = false" />
     <GroupManager v-if="showGroups" @close="showGroups = false" />
     <Modal v-if="newGroup !== null" title="New group" :width="340" escape @close="newGroup = null">

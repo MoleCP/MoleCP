@@ -29,4 +29,5 @@ Files:
 - `2026-11-secret-vault.md` – encrypted secrets file with a master key in the OS store (ADR 0043; the password manager source was removed again 2026-11-30).
 - `2026-11-mcp-log.md` – MCP activity log with live list and data flow view (opt-in, retention; done, ADR 0040).
 - `2026-12-terminal-no-shell.md` – terminal on a login without a shell (nologin): check before opening, window stays open on failure (done).
+- `2026-12-setup-wizards.md` – first-start setup wizard, per-type connection wizard, ssh config import, AI clients in one place, consent before reading the user's setup (planned; mockup `mockups/setup-wizards.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

@@ -1,8 +1,10 @@
-//! SSH setup state (keys in `~/.ssh`, `Include` present, foreign `Host` patterns – read only) and the
+//! SSH setup state (`Include` present, foreign `Host` patterns – read only), the key list of `~/.ssh` (on request,
+//! ADR 0055) and the
 //! combined log texts of the log window.
 
 use std::path::{Path, PathBuf};
 
+use molecp_core::ssh_config::{ConfigFiles, SshConfig, path_glob_match};
 use serde::Serialize;
 
 use crate::engine::Engine;
@@ -19,14 +21,13 @@ pub struct HostPattern {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshState {
-    /// private keys in `~/.ssh` (a `.pub` next to them), as `~/.ssh/<name>`
-    pub available_keys: Vec<String>,
     /// `~/.ssh/config` includes the generated file (global `Include` before the first `Host`/`Match`)
     pub include_present: bool,
     pub foreign_patterns: Vec<HostPattern>,
 }
 
-/// Private keys in `dir`: files with a matching `.pub` next to them, sorted.
+/// Private keys in `dir`: files with a matching `.pub` next to them, sorted. Only names – called only on the user's
+/// click (ADR 0055), never while a window or payload loads.
 pub fn private_keys(dir: &Path) -> Vec<String> {
     let names: Vec<String> = std::fs::read_dir(dir)
         .map(|r| {
@@ -76,55 +77,79 @@ pub fn include_covers(file: &Path, config_text: &str, home: &Path, ssh_dir: &Pat
     false
 }
 
-/// `Host` patterns (no negations, not `*`) of the given config texts.
-pub fn host_patterns(text: &str, file: &str) -> Vec<HostPattern> {
-    let mut list = Vec::new();
-    for raw in text.lines() {
-        let words: Vec<&str> = raw.split_whitespace().collect();
-        if words.first().map(|w| w.to_lowercase()).as_deref() != Some("host") {
-            continue;
-        }
-        for pattern in &words[1..] {
-            if !pattern.starts_with('!') && *pattern != "*" {
-                list.push(HostPattern {
-                    pattern: (*pattern).to_owned(),
-                    file: file.to_owned(),
-                });
-            }
-        }
+/// `Host` patterns (no negations, not `*`) of every file the user's config reads – except `skip` (our own export
+/// file, which the `Include` usually covers too).
+pub fn foreign_patterns(config: &SshConfig, skip: &str, tilde: impl Fn(&str) -> String) -> Vec<HostPattern> {
+    config
+        .hosts
+        .iter()
+        .filter(|h| h.file != skip)
+        .flat_map(|h| {
+            h.patterns
+                .iter()
+                .filter(|p| !p.starts_with('!') && p.as_str() != "*")
+                .map(|p| HostPattern {
+                    pattern: p.clone(),
+                    file: tilde(&h.file),
+                })
+        })
+        .collect()
+}
+
+/// The user's files for [`molecp_core::ssh_config::read`]: links followed, globs expanded segment by segment like
+/// `glob(3)` (`*` does not match a leading dot).
+#[derive(Debug)]
+pub struct UserConfigFiles;
+
+impl ConfigFiles for UserConfigFiles {
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(molecp_platform::fs::resolve(Path::new(path))).ok()
     }
-    list
+
+    fn glob(&self, pattern: &str) -> Vec<String> {
+        let mut current = vec![PathBuf::from("/")];
+        for segment in pattern.split('/').filter(|s| !s.is_empty()) {
+            let mut next = Vec::new();
+            for dir in &current {
+                if !segment.contains(['*', '?']) {
+                    next.push(dir.join(segment));
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    if (!name.starts_with('.') || segment.starts_with('.')) && path_glob_match(segment, &name) {
+                        next.push(dir.join(name));
+                    }
+                }
+            }
+            current = next;
+        }
+        current
+            .into_iter()
+            .filter(|p| p.is_file())
+            .filter_map(|p| p.to_str().map(str::to_owned))
+            .collect()
+    }
 }
 
 impl Engine {
-    /// Reads the user's ssh setup (read only): keys, Include of the generated file, foreign Host patterns.
+    /// Reads the user's ssh setup (read only) for the SSH export: Include of the generated file, foreign Host patterns
+    /// of the config and every file it includes (`molecp_core::ssh_config`).
     pub fn ssh_state(&self) -> SshState {
         let home = molecp_platform::paths::home();
         let ssh_dir = molecp_platform::paths::ssh_dir();
         let output = molecp_platform::paths::generated_config();
         let config = ssh_dir.join("config");
         let config_text = std::fs::read_to_string(molecp_platform::fs::resolve(&config)).unwrap_or_default();
-        let mut files: Vec<PathBuf> = vec![config];
-        if let Ok(read) = std::fs::read_dir(ssh_dir.join("conf.d")) {
-            let mut extra: Vec<PathBuf> = read
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "conf") && p.file_name() != output.file_name())
-                .collect();
-            extra.sort();
-            files.extend(extra);
-        }
-        let foreign_patterns = files
-            .iter()
-            .filter_map(|f| {
-                std::fs::read_to_string(f)
-                    .ok()
-                    .map(|t| host_patterns(&t, &molecp_platform::paths::tilde(f)))
-            })
-            .flatten()
-            .collect();
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let read = molecp_core::ssh_config::read(&text(&config), &text(&home), &text(&ssh_dir), &UserConfigFiles);
+        let foreign_patterns = foreign_patterns(&read, &text(&output), |f| molecp_platform::paths::tilde(Path::new(f)));
         SshState {
-            available_keys: private_keys(&ssh_dir),
             include_present: include_covers(&output, &config_text, &home, &ssh_dir),
             foreign_patterns,
         }
@@ -189,21 +214,24 @@ mod tests {
         ));
         assert!(include_covers(file, "include \"conf.d/*.conf\"", home, ssh));
         assert!(!include_covers(file, "Host a\nInclude ~/.ssh/conf.d/*.conf", home, ssh));
+        let files = molecp_core::ssh_config::MemoryFiles(vec![
+            (
+                "/h/.ssh/config".into(),
+                "Include conf.d/*.conf\nHost a b* !c *\n  HostName x\nhost d".into(),
+            ),
+            ("/h/.ssh/conf.d/generated-servers.conf".into(), "Host ours\n".into()),
+            ("/h/.ssh/conf.d/other.conf".into(), "Host e\n".into()),
+        ]);
+        let read = molecp_core::ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &files);
+        let found = foreign_patterns(&read, "/h/.ssh/conf.d/generated-servers.conf", str::to_owned);
+        let pairs: Vec<(&str, &str)> = found.iter().map(|p| (p.pattern.as_str(), p.file.as_str())).collect();
         assert_eq!(
-            host_patterns("Host a b* !c *\n  HostName x\nhost d", "f"),
-            vec![
-                HostPattern {
-                    pattern: "a".into(),
-                    file: "f".into()
-                },
-                HostPattern {
-                    pattern: "b*".into(),
-                    file: "f".into()
-                },
-                HostPattern {
-                    pattern: "d".into(),
-                    file: "f".into()
-                },
+            pairs,
+            [
+                ("e", "/h/.ssh/conf.d/other.conf"),
+                ("a", "/h/.ssh/config"),
+                ("b*", "/h/.ssh/config"),
+                ("d", "/h/.ssh/config")
             ]
         );
     }

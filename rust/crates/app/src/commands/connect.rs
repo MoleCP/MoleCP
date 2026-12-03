@@ -39,6 +39,7 @@ type CmdResult<T> = Result<T, String>;
 pub const COMMANDS: &[&str] = &[
     // app / windows
     "open_settings",
+    "open_setup",
     "open_host_key_pin",
     "mount_folder_open",
     "database_test",
@@ -112,6 +113,7 @@ pub const COMMANDS: &[&str] = &[
 pub fn handler() -> Handler {
     Box::new(tauri::generate_handler![
         open_settings,
+        open_setup,
         open_host_key_pin,
         mount_folder_open,
         database_test,
@@ -453,6 +455,12 @@ pub fn quit(app: &AppHandle) {
 #[tauri::command]
 async fn open_settings(app: AppHandle, tab: Option<String>, section: Option<String>) -> CmdResult<()> {
     windows::open_settings(&app, tab.as_deref(), section.as_deref())
+}
+
+/// Settings → General → "Run Setup Again".
+#[tauri::command]
+async fn open_setup(app: AppHandle) -> CmdResult<()> {
+    windows::open_setup(&app)
 }
 
 /// A refused host key / `known_hosts` conflict → the connection's host key field (the dialog window may call it).
@@ -1470,6 +1478,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 66);
+        assert_eq!(COMMANDS.len(), 67);
     }
 }

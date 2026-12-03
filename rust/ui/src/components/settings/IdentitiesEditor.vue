@@ -81,7 +81,6 @@ function remove() {
     :only="!!edited && identities.length === 1"
     :used-count="edited?.usedBy.length ?? 0"
     :security-key="!!edited?.securityKey"
-    :keys="st.status?.availableKeys ?? []"
     :taken-names="identities.filter((i) => i.id !== editing).map((i) => i.name)"
     @close="editing = null"
     @save="save"

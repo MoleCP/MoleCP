@@ -7,6 +7,38 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-03
 
+- **Version 0.12.0** (was 0.11.0).
+- **Setup wizard**: at the very first start MoleCP opens a short setup – requirements, your SSH login, importing
+  connections (file or ~/.ssh/config), security, how the app runs and AI assistants. Every step explains its options
+  and applies them right away; *Skip setup* keeps the defaults. Run it again any time from **Settings → General →
+  Run Setup Again**. Its login step is the full identity editor: several identities, a name each, key or password,
+  and which one is the default.
+- **Import: Replace all connections** – removes the connections that are not in the imported file. Team connections
+  that are missing are listed and removed; your personal ones are listed with a checkbox each (none ticked, *Select
+  all* available) – only the ticked ones go.
+- **Your `~/.ssh` folder is only read when you ask**: the **Keys** menu (identities, connection editor, mount
+  endpoint) no longer lists the keys in `~/.ssh` whenever a window opens. It offers **Choose File…** and **Show Keys
+  in ~/.ssh** – the folder is listed on that click only, every time anew, and only the file names are read.
+- **SSH Export follows `Include`**: the check for `Host` entries of your own that clash with exported names now reads
+  every file your `~/.ssh/config` includes (also outside `~/.ssh/conf.d`, also nested) – and no longer files in
+  `conf.d` that nothing includes.
+- **Import from ~/.ssh/config**: Settings → Connections → New… → *From ~/.ssh/config* reads your ssh config (and the
+  files it includes) when you click, lists its hosts and imports the ones you tick – each as Team or Personal, with
+  team tags and a group. Name, host, port, user, key, jump host and port forwards are taken over; commands in the
+  file (ProxyCommand, LocalCommand, …) never. The result goes through the usual import review.
+- **Connection names**: the editor now also refuses the same name twice within one connection and a name like
+  `web-sftp` while the connection `web` has a mount (the mount uses that name internally).
+- **More AI assistants in Settings → MCP**: besides Claude Code, Claude Desktop, Grok Build and OpenCode, MoleCP now
+  sets itself up in **Codex** (copies `codex mcp add …`), **VS Code (GitHub Copilot)**, **GitHub Copilot CLI**,
+  **Antigravity**, **Gemini CLI** and **Windsurf** (adds its entry to their config file on your click). Assistants that
+  are not installed are listed under *Show … more*. Reset removes the entries from all of them.
+- **New connection wizard per type**: a local folder, an MCP server and a SQLite file on this computer skip the
+  SSH and modules steps; *Database* asks first whether it is on a server (through a tunnel) or a local SQLite file.
+  The name shows whether it is free; Group, Teams, Scope and the AI access choices have a short explanation and an
+  (i) with details. The mount point has a **Choose…** button. Fixed: a connection with only a local SQLite file was
+  refused with "Host is required".
+- **Activity log files**: kept for **1 day** by default (was 7) – choose 1, 3, 7, 14 or 30 days. Logging stays off
+  until you switch it on; a value you chose before is kept.
 - **Menu bar panel**: a click on the **Connections** title opens all groups and keeps them open (pinned); a second
   click folds them again.
 - **Connect tab**: a web forward's **Open** button now sits next to its port (where databases have the copy menu) –

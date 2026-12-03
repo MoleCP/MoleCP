@@ -34,7 +34,9 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
   (strict CSP), no emoji in the UI. One icon per meaning across the app (the same module icon in list, Connect,
   panel and Data tab).
 - The window should rarely appear on its own: in menu bar mode the app starts without window; don't add flows that
-  open/activate the main window unless the user triggered them.
+  open/activate the main window unless the user triggered them. The one exception: the setup wizard window
+  (`#/setup`) at a real first start (no settings, no connections – also after a full Reset); later only from Settings →
+  General → Run Setup Again.
 
 ## Layout
 Keep this table complete – every module in `rust/crates/*/src/` has a row (check:
@@ -51,6 +53,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/sharing.rs` | Export filter (Team/Personal/Complete), import review (actions, changes, risks) and merge |
 | `core/src/yaml.rs` | Own minimal YAML parser (block style, literal blocks) and `quote` for connections.yaml / glossary.yaml |
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
+| `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
+| `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
@@ -151,7 +155,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
 | `engine/src/login_test.rs` | "Test Login" in Settings → Connections |
 | `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
-| `engine/src/ssh_state.rs` | SSH setup state (keys, `Include`, foreign `Host` patterns) |
+| `engine/src/ssh_state.rs` | SSH setup state for the export (`Include`, foreign `Host` patterns via `molecp_core::ssh_config`), the `~/.ssh` key list on request |
 | `engine/src/logs.rs` | Caps/cleans log files |
 | `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
 | `engine/src/hooks.rs` | What the managers need from `molecp-auth` |
@@ -166,7 +170,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
 | `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
-| `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Grok Build (Cursor) / OpenCode |
+| `data/src/registration.rs` | MCP registration: `Client` = the one table of AI clients (Claude Code, Claude Desktop, Codex, VS Code, Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode – name, config file, format, setup kind, detection); add a client only there |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
@@ -182,10 +186,10 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries` |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
-Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045,
+Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 
@@ -220,7 +224,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), your settings of files / mount modules
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,

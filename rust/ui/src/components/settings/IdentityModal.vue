@@ -16,7 +16,6 @@ const props = defineProps<{
   usedCount: number;
   /** The saved key is a security key (its .pub starts with sk-). */
   securityKey: boolean;
-  keys: string[];
   /** Names already taken by other identities. */
   takenNames: string[];
 }>();
@@ -81,7 +80,7 @@ const authOptions = [
       <div class="col">
         <Segmented v-model="auth" :options="authOptions" />
         <template v-if="auth === 'key'">
-          <div class="row"><KeyFileField v-model="key" placeholder="ssh's default keys" :keys="keys" /></div>
+          <div class="row"><KeyFileField v-model="key" placeholder="ssh's default keys" /></div>
           <span class="muted small">Written with IdentitiesOnly yes. A security key (…_sk) asks for PIN and touch.</span>
           <label v-if="!securityKey" class="check" v-tip="'Writes AddKeysToAgent yes for this identity\'s connections into the exported SSH config (your terminal). MoleCP itself never uses an agent. Off: your own ~/.ssh/config decides.'">
             <input v-model="addToAgent" type="checkbox" />

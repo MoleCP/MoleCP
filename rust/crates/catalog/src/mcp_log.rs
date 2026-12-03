@@ -16,8 +16,11 @@ pub const MAX_DAY_BYTES: u64 = 20_000_000;
 pub const RECENT_ENTRIES: usize = 500;
 /// A call without `logEnd` (MCP process killed) is written as `unfinished` after this long.
 pub const UNFINISHED_AFTER_MS: i64 = 15 * 60 * 1000;
-/// Retention in days: default and allowed range (`mcpLogDays`).
-pub const DEFAULT_DAYS: u32 = 7;
+/// Retention in days: default and allowed range (`mcpLogDays`). Default 1 = today only (user 2026-12-03 – the
+/// requests may hold personal data; a stored value of earlier builds stays).
+pub const DEFAULT_DAYS: u32 = 1;
+/// The choices Settings → MCP and the setup wizard offer.
+pub const DAY_CHOICES: [u32; 5] = [1, 3, 7, 14, 30];
 pub const MAX_DAYS: u32 = 365;
 /// Error texts are cut here (a database error may quote the statement).
 pub const MAX_ERROR_CHARS: usize = 2_000;

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use molecp_core::models::DatabaseEngine;
-use molecp_data::registration::{self, Status};
+use molecp_data::registration::{self, Client, Setup, Status};
 use molecp_engine::events::Event;
 use molecp_engine::servers::View;
 use molecp_engine::settings::{DEFAULT_SSHFS_OPTIONS_LINUX, DEFAULT_SSHFS_OPTIONS_MACOS, Settings};
@@ -246,6 +246,62 @@ impl From<Status> for McpRegistration {
     }
 }
 
+/// One AI client in Settings → MCP and the setup wizard (`registration::Client`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpClientRow {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// "command" (copy a command) | "link" (install link) | "file" (the app adds the entry on click)
+    pub setup: &'static str,
+    pub installed: bool,
+    pub status: McpRegistration,
+    /// The command to run for "command" clients.
+    pub command: Option<String>,
+    /// The file that holds the entry (`~` form).
+    pub config: String,
+    /// Outcome of the last "Add to …".
+    pub message: Option<String>,
+    /// Waiting for the client to quit (Claude Desktop).
+    pub pending: bool,
+    /// Our entry for adding it by hand (a file with comments is not rewritten).
+    pub entry: String,
+    pub hint: Option<&'static str>,
+}
+
+fn client_rows(state: &ServersState, binary: &str) -> Vec<McpClientRow> {
+    let messages = locked(&state.client_messages).clone();
+    let desktop = locked(&state.claude_desktop);
+    Client::ALL
+        .into_iter()
+        .map(|c| {
+            let installed = c.installed();
+            let status = if installed { c.status(binary) } else { Status::Missing };
+            McpClientRow {
+                id: c.id(),
+                name: c.name(),
+                setup: match c.setup() {
+                    Setup::Command => "command",
+                    Setup::Link => "link",
+                    Setup::EditFile => "file",
+                },
+                installed,
+                status: status.into(),
+                command: if installed { c.command(binary) } else { None },
+                config: tilde(&c.config()),
+                message: if c == Client::ClaudeDesktop {
+                    desktop.message.clone()
+                } else {
+                    messages.get(c.id()).cloned()
+                },
+                pending: c == Client::ClaudeDesktop && desktop.pending,
+                entry: c.entry_text(binary),
+                hint: (c == Client::OpenCode).then_some(requirements::OPENCODE_HINT),
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalChoice {
@@ -289,22 +345,8 @@ pub struct GlossaryStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpStatus {
-    pub claude_code: McpRegistration,
-    /// The Claude Code CLI was found – its row is shown only then.
-    pub claude_code_installed: bool,
-    pub command: String,
-    pub claude_desktop: Option<McpRegistration>,
-    pub claude_desktop_message: Option<String>,
-    pub claude_desktop_pending: bool,
-    pub cursor: Option<McpRegistration>,
-    /// `None` = OpenCode not found.
-    pub opencode: Option<McpRegistration>,
-    pub opencode_message: Option<String>,
-    /// Our entry for adding it by hand (a config file with comments is not rewritten).
-    pub opencode_entry: String,
-    /// Path of OpenCode's global config file (`~` form).
-    pub opencode_config: String,
-    pub opencode_hint: &'static str,
+    /// Every client of `registration::Client` (installed or not) – the UI shows the installed ones first.
+    pub clients: Vec<McpClientRow>,
     pub name: &'static str,
     /// The command an assistant starts (`molecp-cli --mcp`) and our `mcpServers` entry – for assistants without a
     /// one-click setup.
@@ -319,7 +361,6 @@ pub struct SettingsStatus {
     pub user_error: Option<&'static str>,
     /// All identities with their usage.
     pub identities: Vec<IdentityStatus>,
-    pub available_keys: Vec<String>,
     pub login_item_status: Option<String>,
     pub terminal_apps: Vec<TerminalChoice>,
     pub terminal_app_name: String,
@@ -428,8 +469,13 @@ fn requirements_context(core: &AppCore, state: &ServersState) -> requirements::C
     requirements::Context {
         mcp_binary: mcp_binary(),
         secret_store: !core.auth.is_memory_only(),
-        claude_desktop_message: locked(&state.claude_desktop).message.clone(),
-        opencode_message: locked(&state.opencode_message).clone(),
+        client_messages: {
+            let mut messages = locked(&state.client_messages).clone();
+            if let Some(m) = locked(&state.claude_desktop).message.clone() {
+                messages.insert(Client::ClaudeDesktop.id(), m);
+            }
+            messages
+        },
     }
 }
 
@@ -443,13 +489,6 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         .or_else(molecp_platform::terminal::default_terminal)
         .map_or_else(|| "Terminal".to_owned(), |t| t.name);
     let binary = mcp_binary();
-    let code_entries = registration::Entries::read(&registration::claude_code_config());
-    let code = code_entries.status(&binary);
-    let cursor = registration::cursor_installed()
-        .then(|| registration::status_in(&registration::cursor_config(), &binary).into());
-    let desktop = locked(&state.claude_desktop);
-    let (desktop_message, desktop_pending) = (desktop.message.clone(), desktop.pending);
-    drop(desktop);
     let glossary_paths =
         molecp_data::glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
     let ctx = requirements_context(core, state);
@@ -461,7 +500,6 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             .iter()
             .any(|i| i.security_key && (i.is_default || !i.used_by.is_empty())),
         identities,
-        available_keys: molecp_engine::ssh_state::private_keys(&molecp_platform::paths::ssh_dir()),
         login_item_status: login_item_status(&settings),
         terminal_apps: terminals
             .iter()
@@ -524,19 +562,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
             },
         },
         mcp: McpStatus {
-            claude_code: code.into(),
-            claude_code_installed: registration::claude_code_installed(),
-            command: registration::command(&binary, &code_entries),
-            claude_desktop: registration::claude_desktop_installed()
-                .then(|| registration::status_in(&registration::claude_desktop_config(), &binary).into()),
-            claude_desktop_message: desktop_message,
-            claude_desktop_pending: desktop_pending,
-            cursor,
-            opencode: registration::opencode_installed().then(|| registration::opencode_status(&binary).into()),
-            opencode_message: locked(&state.opencode_message).clone(),
-            opencode_entry: registration::opencode_entry_text(&binary),
-            opencode_config: molecp_platform::paths::tilde(&registration::opencode_config()),
-            opencode_hint: requirements::OPENCODE_HINT,
+            clients: client_rows(state, &binary),
             name: registration::NAME,
             manual_entry: registration::manual_entry_text(&binary),
             binary: binary.clone(),
@@ -709,16 +735,6 @@ pub async fn catalog_update_all(app: AppHandle) -> CmdResult<()> {
     .await
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum McpClient {
-    ClaudeCode,
-    ClaudeDesktop,
-    Cursor,
-    #[serde(rename = "opencode")]
-    OpenCode,
-}
-
 fn write_claude_desktop(state: &ServersState, reopen: &str) {
     let result = registration::add_to_claude_desktop(&registration::claude_desktop_config(), &mcp_binary());
     let mut setup = locked(&state.claude_desktop);
@@ -768,40 +784,43 @@ fn setup_claude_desktop(core: &AppCore, state: &ServersState) -> CmdResult<()> {
     Ok(())
 }
 
-fn setup_client(core: &AppCore, state: &ServersState, client: McpClient) -> CmdResult<()> {
-    match client {
-        McpClient::ClaudeCode => {
-            let binary = mcp_binary();
-            let entries = registration::Entries::read(&registration::claude_code_config());
-            copy_to_clipboard(core, &registration::command(&binary, &entries))
+fn setup_client(core: &AppCore, state: &ServersState, client: Client) -> CmdResult<()> {
+    if !client.installed() {
+        return Err(format!("{} is not installed", client.name()));
+    }
+    let binary = mcp_binary();
+    match client.setup() {
+        Setup::Command => {
+            let command = client
+                .command(&binary)
+                .ok_or_else(|| format!("{} has no setup command", client.name()))?;
+            copy_to_clipboard(core, &command)
         }
-        McpClient::ClaudeDesktop => setup_claude_desktop(core, state),
-        McpClient::Cursor => {
+        Setup::Link => {
             use tauri_plugin_opener::OpenerExt as _;
-            if !registration::cursor_installed() {
-                return Err("Grok Build (Cursor) is not installed".to_owned());
-            }
             core.app
                 .opener()
-                .open_url(registration::cursor_install_url(&mcp_binary()), None::<&str>)
-                .map_err(|e| format!("Could not open Grok Build (Cursor): {e}"))
+                .open_url(registration::cursor_install_url(&binary), None::<&str>)
+                .map_err(|e| format!("Could not open {}: {e}", client.name()))
         }
-        McpClient::OpenCode => {
-            if !registration::opencode_installed() {
-                return Err("OpenCode is not installed".to_owned());
-            }
-            let message = match registration::add_to_opencode(&mcp_binary()) {
-                Ok(()) => "Added – start OpenCode again, and the tools will appear.".to_owned(),
+        Setup::EditFile if client == Client::ClaudeDesktop => setup_claude_desktop(core, state),
+        Setup::EditFile => {
+            let format = client
+                .format()
+                .ok_or_else(|| format!("{} keeps no JSON config", client.name()))?;
+            let message = match registration::add_to_config(&client.config(), &binary, format) {
+                Ok(()) => format!("Added – start {} again, and the tools will appear.", client.name()),
                 Err(e) => format!("Could not add: {e}"),
             };
-            *locked(&state.opencode_message) = Some(message);
+            locked(&state.client_messages).insert(client.id(), message);
             Ok(())
         }
     }
 }
 
 #[tauri::command]
-pub async fn mcp_setup(app: AppHandle, client: McpClient) -> CmdResult<()> {
+pub async fn mcp_setup(app: AppHandle, client: String) -> CmdResult<()> {
+    let client = Client::from_id(&client).ok_or_else(|| format!("Unknown AI client “{client}”"))?;
     blocking(app, move |core, state| {
         if !core.settings().mcp_enabled {
             return Err("Access for AI assistants is off (Settings → MCP)".to_owned());
@@ -829,9 +848,9 @@ pub async fn requirements(app: AppHandle) -> CmdResult<Vec<Requirement>> {
 #[tauri::command]
 pub async fn requirement_action(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(app, move |core, state| match id.as_str() {
-        "claudeDesktop" => setup_client(core, state, McpClient::ClaudeDesktop),
-        "cursor" => setup_client(core, state, McpClient::Cursor),
-        "opencode" => setup_client(core, state, McpClient::OpenCode),
+        id if Client::from_id(id).is_some_and(|c| c.setup() != Setup::Command) => {
+            setup_client(core, state, Client::from_id(id).ok_or("Unknown AI client")?)
+        }
         _ => {
             let list = requirements::all(&core.catalog(), &core.settings(), &requirements_context(core, state));
             let command = list
@@ -929,9 +948,7 @@ mod tests {
     fn path_fields_parse() {
         let f: PathField = serde_json::from_value(json!("mountBase")).unwrap();
         assert_eq!(f, PathField::MountBase);
-        let c: McpClient = serde_json::from_value(json!("claudeDesktop")).unwrap();
-        assert_eq!(c, McpClient::ClaudeDesktop);
-        let c: McpClient = serde_json::from_value(json!("opencode")).unwrap();
-        assert_eq!(c, McpClient::OpenCode);
+        assert_eq!(Client::from_id("claudeDesktop"), Some(Client::ClaudeDesktop));
+        assert_eq!(Client::from_id("opencode"), Some(Client::OpenCode));
     }
 }

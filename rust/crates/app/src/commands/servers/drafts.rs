@@ -717,16 +717,18 @@ impl ConnectionDraft {
         if aliases.is_empty() {
             list.push("Name is required".to_owned());
         }
-        if connection.host.is_empty()
-            && connection
-                .modules
-                .iter()
-                .any(|m| !matches!(m.kind, ModuleKind::Mcp(_) | ModuleKind::Folder(_)))
-        {
+        // without a host only direct MCP servers, local folders and SQLite files on this computer (ADR 0052) – the
+        // editor refused the SQLite case before (2026-12-03), although connections.yaml allows it
+        let local = |m: &Module| match &m.kind {
+            ModuleKind::Mcp(_) | ModuleKind::Folder(_) => true,
+            ModuleKind::Database(db) => db.engine == DatabaseEngine::Sqlite,
+            _ => false,
+        };
+        if connection.host.is_empty() && !connection.modules.iter().all(local) {
             list.push("Host is required".to_owned());
         }
         if connection.host.is_empty() && connection.modules.is_empty() {
-            list.push("Add a host, an MCP server or a local folder".to_owned());
+            list.push("Add a host, an MCP server, a local folder or a SQLite file".to_owned());
         }
         if !aliases.is_empty()
             && let Some(problem) = connection.problem()
@@ -740,6 +742,31 @@ impl ConnectionDraft {
             .collect();
         if let Some(duplicate) = aliases.iter().find(|a| others.contains(*a)) {
             list.push(format!("Name “{duplicate}” is used twice"));
+        } else if let Some(duplicate) = aliases.iter().enumerate().find(|(i, a)| aliases[..*i].contains(*a)) {
+            list.push(format!("Name “{}” is used twice", duplicate.1));
+        }
+        // A mount renders the extra alias `<name>-sftp` into the app's ssh config – a connection of that name would
+        // be shadowed by it (or shadow it).
+        let has_mount =
+            |c: &connections::Connection| c.modules.iter().any(|m| matches!(m.kind, ModuleKind::Mount { .. }));
+        for other in all.iter().filter(|d| d.id != self.id) {
+            let (other_connection, _) = other.to_connection();
+            let Some(other_name) = other.aliases().first().map(|a| (*a).to_owned()) else {
+                continue;
+            };
+            if has_mount(&other_connection) && aliases.contains(&format!("{other_name}-sftp").as_str()) {
+                list.push(format!(
+                    "Name “{other_name}-sftp” is taken by the mount of “{other_name}”"
+                ));
+            }
+            if let Some(own) = aliases.first()
+                && has_mount(&connection)
+                && other.aliases().contains(&format!("{own}-sftp").as_str())
+            {
+                list.push(format!(
+                    "“{own}-sftp” is the name of another connection – the mount needs it"
+                ));
+            }
         }
         let ports: Vec<i64> = connection
             .modules
@@ -929,6 +956,46 @@ mod tests {
         let mut d = drafts();
         d[1].modules[2].open = "file:///etc/passwd".into();
         assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("http")));
+    }
+
+    #[test]
+    fn local_sqlite_needs_no_host() {
+        let mut d = drafts();
+        let mut local = ConnectionDraft {
+            id: "l".into(),
+            alias_list: vec!["budget".into()],
+            port: String::new(),
+            ..ConnectionDraft::default()
+        };
+        local.modules.push(ModuleDraft {
+            kind: ModuleType::Database,
+            name: "sqlite".into(),
+            engine: EngineDraft::Sqlite,
+            target: "~/budget.sqlite".into(),
+            ..ModuleDraft::default()
+        });
+        d.push(local);
+        let p = validate(&d);
+        assert!(
+            !p.get("l")
+                .is_some_and(|l| l.iter().any(|x| x.contains("Host is required"))),
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn every_alias_and_the_mount_alias_are_unique() {
+        let mut d = drafts();
+        d[1].alias_list = vec!["s1".into(), "s1".into()];
+        assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("used twice")));
+        let mut d = drafts();
+        d[2].alias_list = vec!["s1-sftp".into()];
+        let p = validate(&d);
+        assert!(
+            p[&d[2].id].iter().any(|x| x.contains("taken by the mount of “s1”")),
+            "{p:?}"
+        );
+        assert!(p[&d[1].id].iter().any(|x| x.contains("the mount needs it")), "{p:?}");
     }
 
     #[test]

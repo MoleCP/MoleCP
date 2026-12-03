@@ -132,7 +132,7 @@ general rules in `15-coding.md` apply as well.
 - Release profile: `lto = true`, `codegen-units = 1`, `strip = "symbols"`.
 - Version: the UI shows the release stage **Beta** (`RELEASE_STAGE` / `display_version()` in
   `crates/app/src/commands/mod.rs`) plus the build time `MOLECP_BUILD_TIME` set by `rust/build.sh` (UTC, the value ends in " UTC"). The package
-  version stays semver (`0.11.0`) in three places – `rust/Cargo.toml` (`workspace.package.version`),
+  version stays semver (`0.12.0`) in three places – `rust/Cargo.toml` (`workspace.package.version`),
   `rust/crates/app/tauri.conf.json`, `rust/ui/package.json` (+ the `molecp-*` entries in `Cargo.lock` and the root of
   `package-lock.json`). Change stage or version only when the user asks.
 

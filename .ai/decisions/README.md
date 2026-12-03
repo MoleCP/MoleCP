@@ -60,3 +60,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0052 | ClickHouse as a database engine; SQLite prepared |
 | 0053 | Modules can be switched on and off per device, like the Connect selection |
 | 0054 | MongoDB and Redis as database engines: parsed requests / a command allowlist, never evaluated text |
+| 0055 | The user's own setup (`~/.ssh` keys, ssh config) and servers are read only on an explicit click, every time |

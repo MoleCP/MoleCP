@@ -3,7 +3,7 @@
 Build a new version of MoleCP:
 
 1. Change the version only when I say so: the app shows the stage "Beta" (`RELEASE_STAGE` in
-   `rust/crates/app/src/commands/mod.rs`) plus the build time; the package version (`0.11.0`) lives in
+   `rust/crates/app/src/commands/mod.rs`) plus the build time; the package version (`0.12.0`) lives in
    `rust/Cargo.toml` (`workspace.package.version`), `rust/crates/app/tauri.conf.json` and `rust/ui/package.json`.
 2. `CHANGELOG.md`: add or extend a section `### Build <date>` under `## Beta` – user-oriented, short, English.
 3. Check first: `rust/cargo fmt --check`, `rust/cargo clippy --workspace --all-targets --locked -- -D warnings`,
