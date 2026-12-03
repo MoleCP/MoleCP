@@ -1085,6 +1085,27 @@ const handlers: Record<string, (a: Args) => unknown> = {
   connections_export: (a) => `~/Desktop/connections_${str(a, "scope")}${str(a, "suffix") ? `_${str(a, "suffix")}` : ""}.yaml`,
   choose_key_file: () => "~/.ssh/id_ed25519_sk",
   list_ssh_keys: () => ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
+  ssh_config_read: () => ({
+    candidates: [
+      { alias: "web-old", host: "web-old.example.com", port: 2222, user: "deploy", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [[48300, "127.0.0.1:3000"]], notTaken: ["serveraliveinterval"], notes: [], file: "~/.ssh/config", line: 4, looksLikeGit: false, exists: false },
+      { alias: "backup1", host: "192.0.2.40", port: null, user: null, key: null, via: "web-old", forwardAgent: null, forwards: [], notTaken: ["proxycommand"], notes: [], file: "~/.ssh/conf.d/work.conf", line: 1, looksLikeGit: false, exists: false },
+      { alias: "far-away", host: "far.example.com", port: null, user: null, key: null, via: null, forwardAgent: null, forwards: [], notTaken: [], notes: ["ProxyJump “a,b” is not taken over – only the name of one host (add it as a jump host)"], file: "~/.ssh/conf.d/work.conf", line: 6, looksLikeGit: false, exists: false },
+      { alias: "github.com", host: "github.com", port: null, user: "git", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [], notTaken: [], notes: [], file: "~/.ssh/config", line: 12, looksLikeGit: true, exists: false },
+    ],
+    files: ["~/.ssh/config", "~/.ssh/conf.d/work.conf"],
+    matchBlocks: 1,
+    problems: [],
+  }),
+  ssh_config_blocks: (a) => {
+    const cands = (a["candidates"] ?? []) as { alias: string; host: string; via: string | null }[];
+    const choices = (a["choices"] ?? []) as { alias: string; scope: string; teams: string[]; group: string }[];
+    return choices.map((ch) => {
+      const c = cands.find((x) => x.alias === ch.alias);
+      const teams = ch.scope === "team" && ch.teams.length ? `  teams:\n${ch.teams.map((t) => `    - ${t}\n`).join("")}` : "";
+      const scope = ch.scope === "personal" ? "  scope: personal\n" : "";
+      return `- id: ""\n  name: ${ch.alias}\n  group: ${ch.group || "Imported"}\n${teams}${scope}  host: ${c?.host ?? ch.alias}\n${c?.via ? `  via: ${c.via}\n` : ""}  modules:\n    - type: terminal\n    - type: files\n`;
+    });
+  },
   login_test_start: (a) => {
     const d = a["draft"] as ConnectionDraft;
     testResults.set(d.id, { running: "Logging in with ssh…", steps: [], hostKey: null, sftpHostKey: null, pinned: [], sftpPinned: [] });

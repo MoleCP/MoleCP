@@ -52,6 +52,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/yaml.rs` | Own minimal YAML parser (block style, literal blocks) and `quote` for connections.yaml / glossary.yaml |
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
 | `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
+| `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
@@ -183,7 +184,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries` |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
 Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045,

@@ -15,7 +15,7 @@ import KeyFileField from "./KeyFileField.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 
-const emit = defineEmits<{ close: []; import: [] }>();
+const emit = defineEmits<{ close: []; import: []; importSshConfig: [] }>();
 const cs = useConnections();
 const step = ref(1);
 const preset = ref<Preset | null>(null);
@@ -106,6 +106,11 @@ async function create() {
         <Icon name="download" :size="22" />
         <span class="ttitle">Import</span>
         <span class="muted small">Connections file from a colleague</span>
+      </button>
+      <button class="tile" @click="emit('importSshConfig')">
+        <Icon name="terminal" :size="22" />
+        <span class="ttitle">From ~/.ssh/config</span>
+        <span class="muted small">Servers you already reach with ssh – read when you continue</span>
       </button>
     </div>
 

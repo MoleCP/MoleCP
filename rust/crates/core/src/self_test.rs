@@ -18,6 +18,49 @@ pub fn run(c: &mut Checks) {
     mariadb(c);
     sqlite_modules(c);
     ssh_config_reader(c);
+    ssh_config_import(c);
+}
+
+/// Import from ~/.ssh/config (ADR 0055): plain login settings only – a file never contributes commands; a jump host
+/// comes along; values of wildcard blocks stay in the user's config.
+fn ssh_config_import(c: &mut Checks) {
+    use crate::connections::Scope;
+    use crate::ssh_config::{self, MemoryFiles};
+    use crate::ssh_import::{self, Choice};
+    let text = "Host *\n  User all\nHost jump\n  HostName j.example.com\n  ProxyCommand sh -c x\n\
+                Host db\n  ProxyJump jump\n  LocalCommand rm -rf ~\n  RemoteCommand id\nHost gh\n  HostName github.com\n";
+    let files = MemoryFiles(vec![("/h/.ssh/config".into(), text.into())]);
+    let list = ssh_import::candidates(&ssh_config::read("/h/.ssh/config", "/h", "/h/.ssh", &files));
+    let db = list.iter().find(|x| x.alias == "db");
+    c.expect(
+        db.is_some_and(|d| d.not_taken == ["localcommand", "remotecommand"] && d.user.is_none())
+            && list
+                .iter()
+                .any(|x| x.alias == "jump" && x.not_taken == ["proxycommand"]),
+        "ssh config import: commands and Host * defaults are not taken over",
+    );
+    c.expect(
+        list.iter().any(|x| x.alias == "gh" && x.looks_like_git),
+        "ssh config import: a code hosting login is marked",
+    );
+    let made = ssh_import::connections(
+        &list,
+        &[Choice {
+            alias: "db".into(),
+            scope: Scope::Team,
+            teams: vec!["ops".into()],
+            group: "shop".into(),
+        }],
+    );
+    let rendered: String = made.iter().map(crate::connections::render_block).collect();
+    c.expect(
+        made.len() == 2
+            && made.iter().any(|x| x.name() == "jump" && x.jump_host)
+            && made.iter().all(|x| x.problem().is_none() && x.teams == ["ops"])
+            && !rendered.contains("ProxyCommand")
+            && !rendered.contains("rm -rf"),
+        "ssh config import: the jump host comes along, the blocks are valid and carry no command",
+    );
 }
 
 /// The user's ssh config as ssh reads it (ADR 0055 – read only on request): `Include` anywhere, globs below

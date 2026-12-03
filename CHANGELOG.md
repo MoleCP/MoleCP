@@ -13,6 +13,12 @@ entries are sorted by build date, newest first.
 - **SSH Export follows `Include`**: the check for `Host` entries of your own that clash with exported names now reads
   every file your `~/.ssh/config` includes (also outside `~/.ssh/conf.d`, also nested) – and no longer files in
   `conf.d` that nothing includes.
+- **Import from ~/.ssh/config**: Settings → Connections → New… → *From ~/.ssh/config* reads your ssh config (and the
+  files it includes) when you click, lists its hosts and imports the ones you tick – each as Team or Personal, with
+  team tags and a group. Name, host, port, user, key, jump host and port forwards are taken over; commands in the
+  file (ProxyCommand, LocalCommand, …) never. The result goes through the usual import review.
+- **Connection names**: the editor now also refuses the same name twice within one connection and a name like
+  `web-sftp` while the connection `web` has a mount (the mount uses that name internally).
 
 ### Build 2026-12-02
 

@@ -12,6 +12,8 @@ import Modal from "../ui/Modal.vue";
 import Spinner from "../ui/Spinner.vue";
 
 const emit = defineEmits<{ close: [] }>();
+/** Blocks made elsewhere (Import from ~/.ssh/config) – reviewed right away instead of picking a file. */
+const props = defineProps<{ preset?: { fileName: string; blocks: string[] } }>();
 const cs = useConnections();
 const stage = ref<"picking" | "ask" | "review">("picking");
 const fileName = ref("");
@@ -26,6 +28,14 @@ const busy = ref(false);
 
 onMounted(async () => {
   try {
+    if (props.preset) {
+      fileName.value = props.preset.fileName;
+      blocks.value = [...props.preset.blocks];
+      await refresh();
+      decisions.value = review.value.map(defaultDecision);
+      stage.value = "review";
+      return;
+    }
     const r = await api.connectionsImportPick();
     if (r.state === "cancelled") return emit("close");
     fileName.value = r.fileName;

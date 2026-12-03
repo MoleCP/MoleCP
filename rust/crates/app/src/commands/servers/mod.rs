@@ -25,6 +25,7 @@ pub mod reset;
 pub mod secrets;
 pub mod settings;
 pub mod ssh_export;
+pub mod ssh_import;
 
 /// Command names handled by this module (must match `tauri::generate_handler!` below).
 pub const COMMANDS: &[&str] = &[
@@ -59,6 +60,8 @@ pub const COMMANDS: &[&str] = &[
     "reset_quit",
     "choose_key_file",
     "list_ssh_keys",
+    "ssh_config_read",
+    "ssh_config_blocks",
     "choose_folder",
     "choose_database_file",
     "login_test_start",
@@ -124,6 +127,8 @@ pub fn handler() -> Handler {
         reset::reset_quit,
         editor::choose_key_file,
         editor::list_ssh_keys,
+        ssh_import::ssh_config_read,
+        ssh_import::ssh_config_blocks,
         editor::choose_folder,
         editor::choose_database_file,
         editor::login_test_start,

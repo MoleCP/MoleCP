@@ -740,6 +740,31 @@ impl ConnectionDraft {
             .collect();
         if let Some(duplicate) = aliases.iter().find(|a| others.contains(*a)) {
             list.push(format!("Name “{duplicate}” is used twice"));
+        } else if let Some(duplicate) = aliases.iter().enumerate().find(|(i, a)| aliases[..*i].contains(*a)) {
+            list.push(format!("Name “{}” is used twice", duplicate.1));
+        }
+        // A mount renders the extra alias `<name>-sftp` into the app's ssh config – a connection of that name would
+        // be shadowed by it (or shadow it).
+        let has_mount =
+            |c: &connections::Connection| c.modules.iter().any(|m| matches!(m.kind, ModuleKind::Mount { .. }));
+        for other in all.iter().filter(|d| d.id != self.id) {
+            let (other_connection, _) = other.to_connection();
+            let Some(other_name) = other.aliases().first().map(|a| (*a).to_owned()) else {
+                continue;
+            };
+            if has_mount(&other_connection) && aliases.contains(&format!("{other_name}-sftp").as_str()) {
+                list.push(format!(
+                    "Name “{other_name}-sftp” is taken by the mount of “{other_name}”"
+                ));
+            }
+            if let Some(own) = aliases.first()
+                && has_mount(&connection)
+                && other.aliases().contains(&format!("{own}-sftp").as_str())
+            {
+                list.push(format!(
+                    "“{own}-sftp” is the name of another connection – the mount needs it"
+                ));
+            }
         }
         let ports: Vec<i64> = connection
             .modules
@@ -929,6 +954,21 @@ mod tests {
         let mut d = drafts();
         d[1].modules[2].open = "file:///etc/passwd".into();
         assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("http")));
+    }
+
+    #[test]
+    fn every_alias_and_the_mount_alias_are_unique() {
+        let mut d = drafts();
+        d[1].alias_list = vec!["s1".into(), "s1".into()];
+        assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("used twice")));
+        let mut d = drafts();
+        d[2].alias_list = vec!["s1-sftp".into()];
+        let p = validate(&d);
+        assert!(
+            p[&d[2].id].iter().any(|x| x.contains("taken by the mount of “s1”")),
+            "{p:?}"
+        );
+        assert!(p[&d[1].id].iter().any(|x| x.contains("the mount needs it")), "{p:?}");
     }
 
     #[test]

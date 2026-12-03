@@ -67,6 +67,8 @@
 //   connections_import_apply  { drafts, scope, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
 //   connections_export    { ids, scope, suffix }             → string | null  (saved connections; native save panel)
 //   choose_key_file                                  → string | null  (native panel in ~/.ssh, "~/…" path)
+//   ssh_config_read                                  → SshConfigRead  (~/.ssh/config + includes – only on the user's click, ADR 0055)
+//   ssh_config_blocks     { candidates, choices }    → string[]  (connection blocks for the import review)
 //   list_ssh_keys                                    → string[]  ("~/.ssh/<name>" with a .pub next to it – only on the user's click, ADR 0055)
 //   login_test_start      { draft: ConnectionDraft, drafts: ConnectionDraft[] } → void   (progress: Status{server:"login-test:<draftId>"})
 //   login_test_result     { draftId }                → LoginTestResult
@@ -487,6 +489,38 @@ export interface ReviewEntry {
   problems: string[];
 }
 export type ImportDecision = "import" | "skip" | "takeOver";
+/** A host of ~/.ssh/config the user may import (ADR 0055 – read only on the user's click). */
+export interface SshConfigCandidate {
+  alias: string;
+  host: string;
+  port: number | null;
+  user: string | null;
+  key: string | null;
+  via: string | null;
+  forwardAgent: boolean | null;
+  /** [local port, "host:port"] */
+  forwards: [number, string][];
+  /** Keywords not taken over (ProxyCommand, LocalCommand, …), lower case. */
+  notTaken: string[];
+  notes: string[];
+  file: string;
+  line: number;
+  looksLikeGit: boolean;
+  /** A connection with this name exists already (the review would replace it). */
+  exists: boolean;
+}
+export interface SshConfigRead {
+  candidates: SshConfigCandidate[];
+  files: string[];
+  matchBlocks: number;
+  problems: string[];
+}
+export interface SshConfigChoice {
+  alias: string;
+  scope: "team" | "personal";
+  teams: string[];
+  group: string;
+}
 /** Remote MCP servers (ADR 0034) – MCP tab. Tokens never reach the UI ("loggedIn" only). */
 export type ToolAccess = "read" | "write" | "blocked";
 export interface RemoteToolView {
@@ -1065,6 +1099,8 @@ export const api = {
   resetQuit: () => call<void>("reset_quit"),
   chooseKeyFile: () => call<string | null>("choose_key_file"),
   listSshKeys: () => call<string[]>("list_ssh_keys"),
+  sshConfigRead: () => call<SshConfigRead>("ssh_config_read"),
+  sshConfigBlocks: (candidates: SshConfigCandidate[], choices: SshConfigChoice[]) => call<string[]>("ssh_config_blocks", { candidates, choices }),
   loginTestStart: (draft: ConnectionDraft, drafts: ConnectionDraft[]) => call<void>("login_test_start", { draft, drafts }),
   loginTestResult: (draftId: string) => call<LoginTestResult>("login_test_result", { draftId }),
 

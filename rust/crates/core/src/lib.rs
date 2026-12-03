@@ -9,5 +9,6 @@ pub mod reset;
 pub mod self_test;
 pub mod sharing;
 pub mod ssh_config;
+pub mod ssh_import;
 pub mod text;
 pub mod yaml;
