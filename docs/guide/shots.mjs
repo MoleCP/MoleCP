@@ -42,6 +42,15 @@ const SHOTS = {
   // Glossary and Data Catalog are sections of the Data tab (ADR 0045)
   "mcp-glossary": { url: "#/?tab=data&section=glossary", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
   "mcp-catalog": { url: "#/?tab=data&section=catalog", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`, click("shop.orders", "*")] },
+  // README: a connection reached through AWS Session Manager with an RDS database (ADR 0047)
+  "connection-aws": { url: "#/settings/connections/servers", w: 1100, h: 760, steps: [click("billing-aws", "*")] },
+  // README: the Data tab with a table
+  "data-table": {
+    url: "#/?tab=data&section=databases",
+    w: 1100,
+    h: 640,
+    steps: [`new Promise((r) => setTimeout(r, 2500)).then(() => true)`, click("shop", ".d-tree-row"), click("orders", ".d-tree-row")],
+  },
   "mcp-approval": { url: "#/dialog/4", w: 460, h: 176, steps: [] },
   "settings-mcp": { url: "#/settings/mcp/general", w: 980, h: 660, steps: [] },
   "data-mcp-tools": {
