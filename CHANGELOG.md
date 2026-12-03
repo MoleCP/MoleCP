@@ -5,8 +5,9 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
-### Build 2026-12-02 (not yet released)
+### Build 2026-12-02
 
+- **Version 0.11.0** (was 0.10.0) – contains this build and the builds of 2026-12-01 and 2026-11-30 below.
 - **SQLite on a server**: the Data tab showed the file as disconnected, "Connect" and Reload did nothing. A SQLite
   file needs no tunnel – it now counts as connected, and opening it in the Data tab reads its tables right away. The
   Connect tab shows it with a green dot and "No tunnel" instead of a port field and a greyed-out Connect button.
@@ -51,7 +52,7 @@ entries are sorted by build date, newest first.
   window now shows the exit status and waits for Return – most Linux terminals closed it at once, so the error was
   never seen.
 
-### Build 2026-12-01 (not yet released)
+### Build 2026-12-01
 
 - **Several file modules per connection**: a connection can now have more than one **files** module – give each
   further one a name (e.g. `logs` with the path `/var/log/app`). Each gets its own file browser button in Connect and
