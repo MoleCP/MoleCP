@@ -91,6 +91,12 @@ pub fn apply_renames(settings: &mut Settings, renames: &BTreeMap<String, String>
         }
     }
     settings.database_login_assignments = molecp_data::logins::renamed(&settings.database_login_assignments, renames);
+    let plain = settings
+        .sqlite_cache_plain
+        .iter()
+        .map(|id| (id.clone(), String::new()))
+        .collect();
+    settings.sqlite_cache_plain = molecp_data::logins::renamed(&plain, renames).into_keys().collect();
     // your settings of files / mount modules (ADR 0048): `<server>/<module>`
     settings.file_module_settings = std::mem::take(&mut settings.file_module_settings)
         .into_iter()

@@ -196,7 +196,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`$XDG_RUNTIME_DIR`).
 - App runtime folder (ADR 0041, `paths::app_runtime_dir`, 0700): macOS `~/Library/Caches/MoleCP/` (Linux
   `/run/user/<uid>/molecp/`, fallback `/tmp/molecp-<uid>/`): `connections.conf` (app-internal config, written before
-  every ssh start), `cm-*` control sockets, `mongosh-home/` (mongosh's private home: config without telemetry and logs – ADR 0054),
+  every ssh start), `cm-*` control sockets, `sqlite-cache/` (SQLite copies read on this computer – encrypted `*.bin`, or `*.db` + `*.meta` when the user switched the encryption off, ADR 0052), `mongosh-home/` (mongosh's private home: config without telemetry and logs – ADR 0054),
   terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
   `test-login.batch` / `upload-<id>.batch`.
 - Logs (ADR 0041, `paths::log_dir`, 0700, `EnginePaths::log_file`): macOS `~/Library/Logs/MoleCP/` (Linux
@@ -221,7 +221,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), your settings of files / mount modules
-  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
+  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;

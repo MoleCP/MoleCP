@@ -1,9 +1,13 @@
 //! `SQLite` databases (ADR 0052): `sqlite3 -readonly -safe` on the file – on the server over the connection's ssh login,
 //! or on this computer. A copy fetched to this computer is cached encrypted (XChaCha20-Poly1305, `molecp_ssh::sealed`,
 //! key in the secret store) for the module's hours (default 24); for a query it is decrypted into a
-//! `molecp_platform::memfile::MemFile` (Linux: memory only).
+//! `molecp_platform::memfile::MemFile` (Linux: memory only). The user may switch the encryption off per database on
+//! this device (`sqliteCachePlain`, ADR 0052 addendum 2026-12-03): the copy is then a plain 0600 file sqlite3 opens in
+//! place – no decryption of the whole file before every query.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use molecp_sql::sqlite;
@@ -23,6 +27,51 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 pub const DEFAULT_CACHE_HOURS: u32 = 24;
 /// Secret store account of the cache key (one key for every cached copy).
 pub const CACHE_KEY_ACCOUNT: &str = "sqlite cache key";
+
+/// Folder of the cached copies (app runtime folder, ADR 0041).
+pub fn cache_dir() -> PathBuf {
+    molecp_platform::paths::app_runtime_dir().join("sqlite-cache")
+}
+
+/// A running download of a copy: bytes so far and the file's size (when the server reported it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Download {
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+/// Running downloads per database source – the Data tab polls them for its progress bar (big files take a while).
+static DOWNLOADS: Mutex<BTreeMap<String, Download>> = Mutex::new(BTreeMap::new());
+
+/// The running download of `source`, if any.
+pub fn download(source: &str) -> Option<Download> {
+    DOWNLOADS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(source)
+        .copied()
+}
+
+fn set_download(source: &str, value: Option<Download>) {
+    let mut map = DOWNLOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    match value {
+        Some(d) => {
+            map.insert(source.to_owned(), d);
+        }
+        None => {
+            map.remove(source);
+        }
+    }
+}
+
+/// Removes the progress entry when the download ends – also on an error.
+struct DownloadGuard<'a>(&'a str);
+
+impl Drop for DownloadGuard<'_> {
+    fn drop(&mut self) {
+        set_download(self.0, None);
+    }
+}
 
 /// The remote command (`ssh <alias> -- <command>`): the path is the only value reaching the server's shell and goes
 /// through `remote_cmd::quote` (single quotes, control characters refused).
@@ -110,8 +159,10 @@ pub struct SqliteAccess {
     /// Local `sqlite3` (processing on this computer).
     pub client: Option<PathBuf>,
     pub cache: SqliteCache,
-    /// Cache key; `None` = no cache (secret store locked / unavailable, or `cache-hours: 0`).
+    /// Cache key; `None` = no encrypted cache (secret store locked / unavailable, or `cache-hours: 0`).
     pub key: Option<Arc<MasterKey>>,
+    /// The user switched the cache encryption off for this database on this device (`sqliteCachePlain`).
+    pub plain: bool,
     /// Folder for the decrypted copy where no memory file exists (macOS).
     pub temp_dir: PathBuf,
 }
@@ -123,6 +174,7 @@ impl std::fmt::Debug for SqliteAccess {
             .field("path", &self.path)
             .field("file", &self.file)
             .field("cached", &self.key.is_some())
+            .field("plain", &self.plain)
             .finish_non_exhaustive()
     }
 }
@@ -181,18 +233,22 @@ impl SqliteAccess {
                         crate::db::install_hint(molecp_core::models::DatabaseEngine::Sqlite)
                     )
                 })?;
-                let bytes = self.copy(&path)?;
-                let memory = molecp_platform::memfile::MemFile::create("molecp-sqlite", &bytes, &self.temp_dir)
-                    .map_err(|e| format!("Could not prepare the copy: {e}"))?;
-                drop(bytes);
-                run_local(client, LocalDatabase::Copy(memory.path()), statement, max_rows)
+                match self.copy(&path)? {
+                    Copy::File(file) => run_local(client, LocalDatabase::File(&file), statement, max_rows),
+                    Copy::Bytes(bytes) => {
+                        let memory = molecp_platform::memfile::MemFile::create("molecp-sqlite", &bytes, &self.temp_dir)
+                            .map_err(|e| format!("Could not prepare the copy: {e}"))?;
+                        drop(bytes);
+                        run_local(client, LocalDatabase::Copy(memory.path()), statement, max_rows)
+                    }
+                }
             }
         }
     }
 
-    /// The file's bytes: the cached copy while the remote file is unchanged and the hours did not pass, else a fresh
-    /// download (cached encrypted again).
-    fn copy(&self, path: &str) -> Result<Vec<u8>, String> {
+    /// The copy: the cached one while the remote file is unchanged and the hours did not pass, else a fresh
+    /// download (cached again – encrypted, or as a plain file when the user switched the encryption off).
+    fn copy(&self, path: &str) -> Result<Copy, String> {
         let stat = self.files()?.stat(&self.session(), path)?;
         let state = format!(
             "{} {}",
@@ -201,10 +257,16 @@ impl SqliteAccess {
         );
         let now = molecp_platform::time::unix_now();
         let hours = self.file.cache_hours;
-        if let Some(key) = self.key.as_deref().filter(|_| hours > 0)
-            && let Some(bytes) = self.cache.load(key, &self.source, &state, now, hours)
-        {
-            return Ok(bytes);
+        if hours > 0 {
+            if self.plain {
+                if let Some(file) = self.cache.load_plain(&self.source, &state, now, hours) {
+                    return Ok(Copy::File(file));
+                }
+            } else if let Some(key) = self.key.as_deref()
+                && let Some(bytes) = self.cache.load(key, &self.source, &state, now, hours)
+            {
+                return Ok(Copy::Bytes(bytes));
+            }
         }
         if stat
             .size
@@ -217,20 +279,39 @@ impl SqliteAccess {
         }
         let mut bytes = Vec::new();
         let mut too_big = false;
+        let total = stat.size;
+        set_download(&self.source, Some(Download { done: 0, total }));
+        let _guard = DownloadGuard(&self.source);
         self.files()?.read(&self.session(), path, &mut |chunk| {
             bytes.extend_from_slice(chunk);
             too_big = bytes.len() > MAX_COPY;
+            let done = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            set_download(&self.source, Some(Download { done, total }));
             !too_big
         })?;
         if too_big {
             return Err("The file grew beyond the copy limit – read it on the server (process: server)".into());
         }
-        if let Some(key) = self.key.as_deref().filter(|_| hours > 0) {
-            // a cache that cannot be written only costs the next download
-            let _ = self.cache.store(key, &self.source, &state, now, &bytes);
+        // a cache that cannot be written only costs the next download
+        if hours > 0 {
+            if self.plain {
+                if let Ok(file) = self.cache.store_plain(&self.source, &state, now, &bytes) {
+                    return Ok(Copy::File(file));
+                }
+            } else if let Some(key) = self.key.as_deref() {
+                let _ = self.cache.store(key, &self.source, &state, now, &bytes);
+            }
         }
-        Ok(bytes)
+        Ok(Copy::Bytes(bytes))
     }
+}
+
+/// Where a query reads the copy from.
+enum Copy {
+    /// Decrypted (or just downloaded) bytes – handed over through a memory file.
+    Bytes(Vec<u8>),
+    /// The plain cached file (encryption switched off) – sqlite3 opens it read-only in place.
+    File(PathBuf),
 }
 
 /// A local path from the file: `~/` = the user's home folder.
@@ -274,8 +355,72 @@ impl SqliteCache {
         Self { dir }
     }
 
+    fn name(source: &str) -> String {
+        source.replace(['/', '+'], "@")
+    }
+
     fn file(&self, source: &str) -> PathBuf {
-        self.dir.join(format!("{}.bin", source.replace(['/', '+'], "@")))
+        self.dir.join(format!("{}.bin", Self::name(source)))
+    }
+
+    /// The plain copy (encryption switched off) – a database file sqlite3 opens in place.
+    fn plain_file(&self, source: &str) -> PathBuf {
+        self.dir.join(format!("{}.db", Self::name(source)))
+    }
+
+    /// What the plain copy belongs to: magic, remote state, time it was stored.
+    fn meta_file(&self, source: &str) -> PathBuf {
+        self.dir.join(format!("{}.meta", Self::name(source)))
+    }
+
+    /// Removes the cached copy of `source` in both forms ("Fetch fresh", encryption switched on or off).
+    pub fn remove(&self, source: &str) {
+        let plain = self.plain_file(source);
+        for path in [
+            self.file(source),
+            self.meta_file(source),
+            plain.with_extension("db-wal"),
+            plain.with_extension("db-shm"),
+            plain,
+        ] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// When the copy of `source` was stored (seconds) – shown in the Data tab.
+    pub fn stored_at(&self, source: &str) -> Option<i64> {
+        [self.file(source), self.meta_file(source)].iter().find_map(|path| {
+            let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+            i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
+        })
+    }
+
+    /// Stores `data` as a plain database file (0600) – only when the user switched the encryption off.
+    pub fn store_plain(&self, source: &str, state: &str, now: i64, data: &[u8]) -> Result<PathBuf, String> {
+        self.remove(source);
+        molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
+        let file = self.plain_file(source);
+        molecp_platform::fs::write_private(&file, data).map_err(|e| e.to_string())?;
+        let meta = format!("{CACHE_MAGIC}\n{state}\n{now}\n");
+        molecp_platform::fs::write_private(&self.meta_file(source), meta.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+
+    /// The plain copy when it is younger than `hours` and the remote file still has `state`; else it is removed.
+    pub fn load_plain(&self, source: &str, state: &str, now: i64, hours: u32) -> Option<PathBuf> {
+        let file = self.plain_file(source);
+        let fresh = std::fs::read_to_string(self.meta_file(source)).ok().and_then(|meta| {
+            let mut lines = meta.lines();
+            let (magic, saved_state, stored) = (lines.next()?, lines.next()?, lines.next()?);
+            let stored: i64 = stored.parse().ok()?;
+            (magic == CACHE_MAGIC && saved_state == state && now - stored < i64::from(hours) * 3600 && file.is_file())
+                .then_some(())
+        });
+        if fresh.is_none() {
+            self.remove(source);
+            return None;
+        }
+        Some(file)
     }
 
     /// Stores `data` with what identifies the remote file's state (size + modification time) and the time.
@@ -287,6 +432,8 @@ impl SqliteCache {
             .and_then(|b| b.try_into().ok())
             .ok_or("No random bytes for the cache")?;
         let sealed = sealed::seal(key, &nonce, &plain).ok_or("Could not encrypt the cached copy")?;
+        // a plain copy from before the user switched the encryption on goes now
+        self.remove(source);
         molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
         molecp_platform::fs::write_private(&self.file(source), &sealed).map_err(|e| e.to_string())
     }
@@ -358,6 +505,22 @@ mod tests {
                 .is_none(),
             "older than 24 h"
         );
+        // plain copy (encryption switched off): a file sqlite3 opens, the same state/age rules
+        let file = cache.store_plain("srv/app", "100 1700", 1000, b"plain").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"plain");
+        assert!(!dir.join("srv@app.bin").exists(), "the encrypted copy is replaced");
+        assert!(cache.stored_at("srv/app").is_some());
+        assert_eq!(cache.load_plain("srv/app", "100 1700", 2000, 24), Some(file.clone()));
+        assert!(
+            cache.load_plain("srv/app", "100 1800", 2000, 24).is_none(),
+            "remote file changed"
+        );
+        assert!(!file.exists(), "a stale plain copy is removed");
+        cache.store_plain("srv/app", "100 1700", 1000, b"plain").unwrap();
+        cache.store(&key(), "srv/app", "100 1700", 1000, b"x").unwrap();
+        assert!(!file.exists(), "switching the encryption on removes the plain copy");
+        cache.remove("srv/app");
+        assert!(cache.stored_at("srv/app").is_none());
         let other = MasterKey::from_bytes(&[8u8; sealed::KEY_LEN]).unwrap();
         cache.store(&key(), "srv/app", "s", 1000, b"x").unwrap();
         assert!(cache.load(&other, "srv/app", "s", 1000, 24).is_none(), "another key");

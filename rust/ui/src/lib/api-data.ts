@@ -741,6 +741,19 @@ export function queryKey(serverId: string, queryId: string): string {
   return `${serverId}|query:${queryId}`;
 }
 
+/** The copy of a SQLite file read on this computer (ADR 0052): cache state and a running download. */
+export interface SqliteCache {
+  /** Hours a copy is kept (0 = fetched for every query). */
+  hours: number;
+  /** Encryption switched off on this device (Your settings). */
+  plain: boolean;
+  /** When the cached copy was stored (Unix seconds); null = no copy. */
+  storedAt: number | null;
+  /** Bytes fetched so far / file size of a running download. */
+  downloadDone: number | null;
+  downloadTotal: number | null;
+}
+
 // MARK: Commands
 
 export const dataApi = {
@@ -749,6 +762,12 @@ export const dataApi = {
   disconnect: (serverId: string) => call<void>("data_disconnect", { serverId }),
   catalog: (serverId: string, collectIfMissing: boolean) => call<CatalogState>("data_catalog", { serverId, collectIfMissing }),
   reloadCatalog: (serverId: string) => call<void>("data_catalog_reload", { serverId }),
+  /** SQLite copy on this computer: cache state + download progress; null for every other source. */
+  sqliteCache: (serverId: string) => call<SqliteCache | null>("data_sqlite_cache", { serverId }),
+  /** Drops the cached copy – the next read fetches the file again. */
+  sqliteRefresh: (serverId: string) => call<void>("data_sqlite_refresh", { serverId }),
+  /** Your settings: cache the copy without encryption on this device (the existing copy is removed). */
+  sqliteSetPlain: (serverId: string, plain: boolean) => call<void>("data_sqlite_set_plain", { serverId, plain }),
   tablePage: (args: {
     windowId: string;
     serverId: string;

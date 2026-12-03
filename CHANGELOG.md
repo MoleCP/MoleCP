@@ -5,6 +5,20 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-03
+
+- **Menu bar panel**: a click on the **Connections** title opens all groups and keeps them open (pinned); a second
+  click folds them again.
+- **Connect tab**: a web forward's **Open** button now sits next to its port (where databases have the copy menu) –
+  a connection with Open *and* a file browser shifted its icons one column to the left.
+- **SQLite copy read on this computer**: the Data tab shows when the copy was fetched (or that it expired) with
+  **Fetch fresh**; while a copy is downloaded a progress bar shows how much of the file arrived. **Reload** always
+  fetches a fresh copy, and an error (server not reachable, copy missing) offers **Fetch fresh copy**.
+- **SQLite cache encryption** can be switched off per database under **Your settings** (Settings → Connections, the
+  database module; default on, an info button explains the trade-off). Without encryption sqlite3 opens the cached
+  file directly – faster for big files, the data lies readable in MoleCP's private cache folder. The choice stays on
+  this computer and is never part of a shared connections file. The Local port field is gone for SQLite (it has none).
+
 ### Build 2026-12-02
 
 - **Version 0.11.0** (was 0.10.0) – contains this build and the builds of 2026-12-01 and 2026-11-30 below.

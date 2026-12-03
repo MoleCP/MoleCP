@@ -20,6 +20,7 @@ import {
   type SchemaOverview,
   type ServerSchema,
   type SortKey,
+  type SqliteCache,
   type Suggestions,
   type TableStructure,
   type TabularResult,
@@ -118,6 +119,10 @@ export function useDataBrowser(windowId: string) {
     const result = ref<TabularResult | null>(null);
     const error = ref<DataError | null>(null);
     const loading = ref(false);
+    /** SQLite file read as a copy on this computer: cache state and download progress (null for other sources). */
+    const sqliteCopy = ref<SqliteCache | null>(null);
+    /** Reload / "Fetch fresh copy" dropped the copy: open the table again once the table list is read. */
+    let reloadTableAfterCollect = false;
     const sql = ref("");
     const elapsedMs = ref<number | null>(null);
     const total = ref<string | null>(null);
@@ -251,6 +256,33 @@ export function useDataBrowser(windowId: string) {
             if (!serverId.value || !ids.includes(serverId.value)) void setServer(ids[0] ?? null);
           },
         ),
+      );
+      stops.push(
+        // a SQLite copy: its state when the source changes, and progress while something reads (a big file takes a
+        // while to fetch – the sidebar shows a bar instead of a spinner without end)
+        watch(
+          () => [serverId.value, engine.value, collecting.value || loading.value] as const,
+          ([id, eng, busy]) => {
+            if (sqlitePoll) window.clearInterval(sqlitePoll);
+            sqlitePoll = 0;
+            if (!id || eng !== "sqlite") {
+              sqliteCopy.value = null;
+              return;
+            }
+            void readSqliteCopy();
+            if (busy) sqlitePoll = window.setInterval(() => void readSqliteCopy(), 400);
+          },
+          { immediate: true },
+        ),
+        watch(collecting, (now, before) => {
+          if (before && !now && reloadTableAfterCollect) {
+            reloadTableAfterCollect = false;
+            if (tableId.value) loadTable();
+          }
+        }),
+        () => {
+          if (sqlitePoll) window.clearInterval(sqlitePoll);
+        },
       );
       const state = initial ?? (await dataApi.windowState(windowId).catch(() => null));
       const choices = shared.servers;
@@ -463,12 +495,30 @@ export function useDataBrowser(windowId: string) {
       }
     }
 
+    let sqlitePoll = 0;
+    async function readSqliteCopy() {
+      const id = serverId.value;
+      if (!id) return;
+      try {
+        const copy = await dataApi.sqliteCache(id);
+        if (id === serverId.value) sqliteCopy.value = copy;
+      } catch {
+        if (id === serverId.value) sqliteCopy.value = null;
+      }
+    }
+
+    /** Reload: the table list again – for a SQLite copy always from a freshly fetched file (user 2026-12-03). */
     async function collectCatalog() {
       const id = serverId.value;
       if (!id || collecting.value) return;
       catalogError.value = null;
       collecting.value = true;
       try {
+        if (sqliteCopy.value) {
+          await dataApi.sqliteRefresh(id);
+          error.value = null;
+          reloadTableAfterCollect = true;
+        }
         await dataApi.reloadCatalog(id);
       } catch (e) {
         collecting.value = false;
@@ -1108,6 +1158,7 @@ export function useDataBrowser(windowId: string) {
       disconnect,
       loadCatalog,
       collectCatalog,
+      sqliteCopy,
       toggleSchema,
       loadData,
       applyFilter,

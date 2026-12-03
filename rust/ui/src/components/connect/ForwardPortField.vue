@@ -43,6 +43,9 @@ function input() {
     />
     <span v-if="error" class="red" v-tip="error"><Icon name="warning" /></span>
     <CopyMenu v-if="!showReset && forward.engine" :items="forward.copyItems" />
+    <!-- a web forward's "Open" sits where a database forward has its copy menu: next to the port it opens, so the
+         columns after it (☆, log, files, terminal) line up in every row (2026-12-03: Open + files shifted the row) -->
+    <slot v-else-if="!showReset && $slots.default" />
     <!-- keeps the ports of database and other forwards in one column -->
     <span v-else-if="!showReset" class="icon-btn invisible" />
     <button

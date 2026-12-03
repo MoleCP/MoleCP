@@ -63,6 +63,12 @@ function togglePin(name: string) {
   else next.add(name);
   pinned.value = next;
 }
+// Clicking the "Connections" title pins every group (open and staying open); a second click, once all are pinned,
+// folds them again (user 2026-12-03).
+const allPinned = computed(() => serverGroups.value.length > 0 && serverGroups.value.every((g) => pinned.value.has(g.name)));
+function togglePinAll() {
+  pinned.value = allPinned.value ? new Set() : new Set(serverGroups.value.map((g) => g.name));
+}
 function submit() {
   if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
 }
@@ -216,7 +222,15 @@ onMounted(() => {
         <div v-if="d && !d.hasServers" class="muted pad">No connections yet – import them in the app.</div>
         <div v-else-if="team && !serverGroups.length" class="muted pad">No connection of team “{{ team }}” is ticked for Connect.</div>
         <template v-else-if="serverGroups.length">
-          <div class="title section-title">Connections{{ team ? ` · ${team}` : "" }}</div>
+          <button
+            class="title section-title pin-all"
+            :aria-pressed="allPinned"
+            v-tip="allPinned ? 'Fold all groups' : 'Open all groups and keep them open'"
+            @click="togglePinAll"
+          >
+            <span>Connections{{ team ? ` · ${team}` : "" }}</span>
+            <Icon :name="allPinned ? 'pin' : 'chevronRight'" :size="10" :class="{ rot: !allPinned }" />
+          </button>
           <PanelGroup
             v-for="dep in serverGroups"
             :key="dep.name"
@@ -280,6 +294,10 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .team { margin: 0 12px 8px; gap: 6px; }
 .team select { flex: 1; }
 .title { padding: 8px 14px 2px; font-size: 10px; }
+/* the Connections title is a button: pins / folds all groups */
+.pin-all { display: flex; align-items: center; gap: 4px; width: 100%; border: none; background: none; text-align: left; cursor: default; }
+.pin-all:hover { color: var(--fg); }
+.pin-all .rot { transform: rotate(90deg); }
 .indent { padding: 0 14px; }
 .pad { padding: 14px; }
 footer { gap: 6px; padding: 8px 10px; flex: none; }
