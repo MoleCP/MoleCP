@@ -19,6 +19,12 @@ entries are sorted by build date, newest first.
   file (ProxyCommand, LocalCommand, …) never. The result goes through the usual import review.
 - **Connection names**: the editor now also refuses the same name twice within one connection and a name like
   `web-sftp` while the connection `web` has a mount (the mount uses that name internally).
+- **More AI assistants in Settings → MCP**: besides Claude Code, Claude Desktop, Grok Build and OpenCode, MoleCP now
+  sets itself up in **Codex** (copies `codex mcp add …`), **VS Code (GitHub Copilot)**, **GitHub Copilot CLI**,
+  **Antigravity**, **Gemini CLI** and **Windsurf** (adds its entry to their config file on your click). Assistants that
+  are not installed are listed under *Show … more*. Reset removes the entries from all of them.
+- **Activity log files**: kept for **1 day** by default (was 7) – choose 1, 3, 7, 14 or 30 days. Logging stays off
+  until you switch it on; a value you chose before is kept.
 
 ### Build 2026-12-02
 

@@ -98,7 +98,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <tr><td><code>mongosh</code> / <code>redis-cli</code></td><td>a MongoDB / Redis database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
   <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
-  <tr><td>MCP in Claude Code / Claude Desktop / Grok Build / OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
+  <tr><td>MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
 </table>
 
 <h3>Reset and uninstall</h3>
@@ -107,7 +107,7 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <li><b>Clear Cache…</b> – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP
     collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.</li>
   <li><b>Clear Cache &amp; Config…</b> – everything MoleCP wrote on this computer: connections, settings, saved
-    passwords and PINs, logs, the login item, the SSH export and its entries in Claude Desktop, Grok Build (Cursor) and OpenCode. Every
+    passwords and PINs, logs, the login item, the SSH export and its entries in the AI assistants' config files (Claude Desktop, VS Code, Grok Build, OpenCode, …). Every
     connection ends, then MoleCP quits. Export your connections first if you want to keep them (Settings → Connections →
     Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.</li>
 </ul>
@@ -312,7 +312,7 @@ FROM/JOIN (visible in the sent statement).</p>
 </ul>
 
 <h2>9. AI assistants (MCP)</h2>
-<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Grok Build (formerly Cursor) or OpenCode (listed there as
+<p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build (formerly Cursor), Antigravity, Gemini CLI, Windsurf or OpenCode – assistants that are not installed are listed under “Show … more”. For Claude Code and Codex MoleCP copies the command to run in a terminal; for the others it adds its entry to the assistant's config file (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
 catalog</b>) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from
@@ -455,7 +455,7 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
     A Redis key browser call offers <b>Open in Data</b> instead: the key group with the assistant's pattern in the
     filter field, read right away.</li>
   <li>With <b>Write log files</b> on, the calls also go to your computer (log folder (<code>~/Library/Logs/MoleCP</code>, Linux <code>~/.local/state/molecp/log</code>), <code>mcp-&lt;date&gt;.jsonl</code>) and are kept for the
-    days you choose in Settings → MCP (today only, 7, 30 or 90 days); older days can be opened from the <b>Live</b>
+    days you choose in Settings → MCP (today only – the default –, 3, 7, 14 or 30 days); older days can be opened from the <b>Live</b>
     menu. The trash button deletes the files and the calls shown.</li>
 </ul>
 

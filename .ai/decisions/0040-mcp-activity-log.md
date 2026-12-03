@@ -96,3 +96,7 @@ browser did not know the name and silently stayed on its server. A database the 
 with a message. Where it opens: the main window's Data tab when it shows that database or is not open; otherwise an
 extra Data window on that database and the new tab (`DataWindowState::query`, engine-side only) – switching the main
 window would drop its table, results and selection of the other database.
+
+**Addendum 2026-12-03:** default retention 1 day (today only) instead of 7, choices 1 / 3 / 7 / 14 / 30 days in
+Settings → MCP and the setup wizard (user: "default 1 day, still off, adjustable by dropdown"). A value stored by an
+earlier build stays as it is (also one outside the choices – the dropdown then shows it as an extra entry).

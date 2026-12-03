@@ -168,7 +168,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
 | `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
-| `data/src/registration.rs` | MCP registration in Claude Code / Claude Desktop / Grok Build (Cursor) / OpenCode |
+| `data/src/registration.rs` | MCP registration: `Client` = the one table of AI clients (Claude Code, Claude Desktop, Codex, VS Code, Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode – name, config file, format, setup kind, detection); add a client only there |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
@@ -222,7 +222,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 7 – ADR 0040), your settings of files / mount modules
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,

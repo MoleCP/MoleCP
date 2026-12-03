@@ -581,6 +581,27 @@ function remoteUpdate(key: string, change: (s: RemoteServerView) => void): Remot
   change(s);
   return s;
 }
+const MOCK_BIN = "/Applications/MoleCP.app/Contents/MacOS/molecp-cli";
+function mockClients(): import("./api").McpClientRow[] {
+  const row = (id: string, name: string, setup: "command" | "link" | "file", installed: boolean, status: "registered" | "outdated" | "missing", config: string, command: string | null = null) => ({
+    id, name, setup, installed, status, command, config, message: null, pending: false,
+    entry: `{\n  "mcpServers": {\n    "MoleCP": {\n      "command": "${MOCK_BIN}",\n      "args": ["--mcp"]\n    }\n  }\n}`,
+    hint: id === "opencode" ? "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with." : null,
+  });
+  return [
+    row("claudeCode", "Claude Code", "command", true, "registered", "~/.claude.json", `claude mcp add --scope user MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("claudeDesktop", "Claude Desktop", "file", true, "missing", "~/Library/Application Support/Claude/claude_desktop_config.json"),
+    row("codex", "Codex", "command", true, "missing", "~/.codex/config.toml", `codex mcp add MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("vscode", "VS Code (GitHub Copilot)", "file", true, "missing", "~/Library/Application Support/Code/User/mcp.json"),
+    row("copilotCli", "GitHub Copilot CLI", "file", false, "missing", "~/.copilot/mcp-config.json"),
+    row("cursor", "Grok Build (Cursor)", "link", false, "missing", "~/.cursor/mcp.json"),
+    row("antigravity", "Antigravity", "file", false, "missing", "~/.gemini/config/mcp_config.json"),
+    row("geminiCli", "Gemini CLI", "file", false, "missing", "~/.gemini/settings.json"),
+    row("windsurf", "Windsurf", "file", false, "missing", "~/.codeium/windsurf/mcp_config.json"),
+    row("opencode", "OpenCode", "file", true, "missing", "~/.config/opencode/opencode.json"),
+  ];
+}
+
 const importBlocks = [
   "- id: 7B1E-NEW\n  name: newsletter1\n  group: marketing\n  teams:\n    - marketing\n  host: newsletter1.example.com\n  via: SalesJump\n  modules:\n    - type: terminal\n    - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33301\n      target: /var/run/mysqld/mysqld.sock\n    - type: forward\n      name: admin\n      local-port: 48301\n      target: 127.0.0.1:8080\n      open: http://127.0.0.1:48301/\n",
   "- id: S4\n  name: stats1\n  group: sales\n  host: stats1.example.com\n  via: SalesJump\n  modules:\n    - type: forward\n      name: jupyter\n      scope: personal\n      local-port: 48888\n      target: 127.0.0.1:8888\n",
@@ -800,14 +821,7 @@ function settingsStatus(): SettingsStatus {
     catalog: { summary: "6 servers, 412 tables – updated today 09:41", running: 0 },
     glossary: { count: 23, path: "~/Library/Application Support/MoleCP/glossary.yaml" },
     mcp: {
-      claudeCode: "registered",
-      claudeCodeInstalled: true,
-      command: "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp",
-      claudeDesktop: "missing", claudeDesktopMessage: null, claudeDesktopPending: false, cursor: null,
-      opencode: "missing", opencodeMessage: null,
-      opencodeEntry: '{\n  "mcp": {\n    "MoleCP": {\n      "command": [\n        "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",\n        "--mcp"\n      ],\n      "enabled": true,\n      "type": "local"\n    }\n  }\n}',
-      opencodeConfig: "~/.config/opencode/opencode.json",
-      opencodeHint: "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with.",
+      clients: mockClients(),
       name: "MoleCP",
       binary: "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",
       manualEntry: '{\n  "mcpServers": {\n    "MoleCP": {\n      "args": [\n        "--mcp"\n      ],\n      "command": "/Applications/MoleCP.app/Contents/MacOS/molecp-cli"\n    }\n  }\n}',
@@ -822,9 +836,9 @@ function requirements(): Requirement[] {
     { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
     { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
     { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, command: "brew install libpq", detail: null, actionTitle: null, note: null },
-    { id: "mcp", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.command, detail: null, actionTitle: null, note: null },
+    { id: "claudeCode", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.clients[0]?.command ?? null, detail: null, actionTitle: null, note: null },
     { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
-    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.opencodeHint },
+    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.clients.find((c) => c.id === "opencode")?.hint ?? null },
   ];
 }
 

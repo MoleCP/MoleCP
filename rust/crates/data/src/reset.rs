@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::registration::ConfigFormat;
+use crate::registration::{Client, ConfigFormat, Setup};
 use molecp_core::reset::{self as pure, Level};
 
 /// Every path the reset looks at – from the platform for the real run, below a temp home in tests.
@@ -31,10 +31,8 @@ pub struct Paths {
     /// AppImage desktop entry and its icon (Linux).
     pub desktop_entry: PathBuf,
     pub desktop_icon: PathBuf,
-    pub claude_desktop: PathBuf,
-    pub cursor: PathBuf,
-    pub opencode: PathBuf,
-    pub claude_code: PathBuf,
+    /// AI clients and the file that holds our entry (`registration::Client` – the one list of clients).
+    pub clients: Vec<(Client, PathBuf)>,
 }
 
 impl Paths {
@@ -60,10 +58,7 @@ impl Paths {
             autostart: molecp_platform::autostart::entry_path().ok(),
             desktop_entry: molecp_platform::desktop::entry_path(),
             desktop_icon: molecp_platform::desktop::icon_path(256),
-            claude_desktop: crate::registration::claude_desktop_config(),
-            cursor: crate::registration::cursor_config(),
-            opencode: crate::registration::opencode_config(),
-            claude_code: crate::registration::claude_code_config(),
+            clients: Client::ALL.into_iter().map(|c| (c, c.config())).collect(),
         }
         .only_linux_desktop(linux)
     }
@@ -109,7 +104,7 @@ enum Action {
         config: PathBuf,
         conf_d: PathBuf,
     },
-    McpEntry(PathBuf, ConfigFormat),
+    McpEntry(Client, PathBuf, ConfigFormat),
 }
 
 /// One line of the confirmation dialog.
@@ -315,39 +310,37 @@ fn is_log(name: &str) -> bool {
 
 fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
     let p = &ctx.paths;
-    for (title, path, format) in [
-        (
-            "MCP entry in Claude Desktop",
-            &p.claude_desktop,
-            ConfigFormat::McpServers,
-        ),
-        ("MCP entry in Grok Build (Cursor)", &p.cursor, ConfigFormat::McpServers),
-        ("MCP entry in OpenCode", &p.opencode, ConfigFormat::OpenCode),
-    ] {
-        let entries = crate::registration::Entries::read_as(path, format);
-        let ours = entries
-            .current
-            .as_deref()
-            .is_some_and(|command| crate::registration::is_our_command(command, &ctx.cli_binary));
-        if ours {
-            let busy = ctx.claude_desktop_running && path == &p.claude_desktop;
-            steps.push(Step {
-                title: title.into(),
-                detail: if busy {
-                    format!("{} – quit Claude Desktop first, it rewrites the file", tilde(path))
-                } else {
-                    tilde(path)
-                },
-                bytes: 0,
-                action: Action::McpEntry(path.clone(), format),
-            });
+    for (client, path) in &p.clients {
+        let entries = client.entries_at(path);
+        let Some(command) = entries.current.as_deref() else {
+            continue;
+        };
+        match (client.setup(), client.format()) {
+            (Setup::Command, _) | (_, None) => {
+                if let Some(remove) = client.remove_command() {
+                    manual.push(Manual {
+                        title: format!("{} keeps its own list – remove MoleCP there", client.name()),
+                        command: remove,
+                    });
+                }
+            }
+            (_, Some(format)) => {
+                if !crate::registration::is_our_command(command, &ctx.cli_binary) {
+                    continue;
+                }
+                let busy = ctx.claude_desktop_running && *client == Client::ClaudeDesktop;
+                steps.push(Step {
+                    title: format!("MCP entry in {}", client.name()),
+                    detail: if busy {
+                        format!("{} – quit Claude Desktop first, it rewrites the file", tilde(path))
+                    } else {
+                        tilde(path)
+                    },
+                    bytes: 0,
+                    action: Action::McpEntry(*client, path.clone(), format),
+                });
+            }
         }
-    }
-    if crate::registration::Entries::read(&p.claude_code).current.is_some() {
-        manual.push(Manual {
-            title: "Claude Code keeps its own list – remove MoleCP there".into(),
-            command: format!("claude mcp remove --scope user {}", crate::registration::NAME),
-        });
     }
     if let Some(autostart) = p.autostart.as_ref().filter(|a| exists(a)) {
         steps.push(Step {
@@ -465,8 +458,8 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
             Ok(())
         }
         Action::SshExport { output, config, conf_d } => ssh_export(output, config, conf_d, &ctx.paths.ssh_dir),
-        Action::McpEntry(path, format) => {
-            if ctx.claude_desktop_running && path == &ctx.paths.claude_desktop {
+        Action::McpEntry(client, path, format) => {
+            if ctx.claude_desktop_running && *client == Client::ClaudeDesktop {
                 return Err("Claude Desktop is running – quit it and remove the MoleCP entry in its settings".into());
             }
             crate::registration::remove_from_config(path, &ctx.cli_binary, *format).map(|_| ())
@@ -526,10 +519,16 @@ mod tests {
                 autostart: Some(h.join("config/autostart/molecp.desktop")),
                 desktop_entry: h.join("data/applications/molecp.desktop"),
                 desktop_icon: h.join("data/icons/molecp.png"),
-                claude_desktop: h.join("config/Claude/claude_desktop_config.json"),
-                cursor: h.join(".cursor/mcp.json"),
-                opencode: h.join("config/opencode/opencode.json"),
-                claude_code: h.join(".claude.json"),
+                clients: vec![
+                    (
+                        Client::ClaudeDesktop,
+                        h.join("config/Claude/claude_desktop_config.json"),
+                    ),
+                    (Client::Cursor, h.join(".cursor/mcp.json")),
+                    (Client::OpenCode, h.join("config/opencode/opencode.json")),
+                    (Client::ClaudeCode, h.join(".claude.json")),
+                    (Client::Codex, h.join(".codex/config.toml")),
+                ],
             },
             cli_binary: "/opt/MoleCP/molecp-cli".into(),
             own_pid: 1,

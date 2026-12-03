@@ -9,6 +9,11 @@
 //!   format: `mcp` → `{"type": "local", "command": [binary, "--mcp"]}`). OpenCode accepts comments and trailing
 //!   commas (JSONC): such a file is read for the status but never rewritten (the comments would be lost).
 //!
+//! - Codex, Gemini CLI … : [`Client`] is the one table of every client (name, config file, format, how it is set up,
+//!   detection) – Settings → MCP, the setup wizard, Requirements and Reset read it (user 2026-12-03). Codex keeps
+//!   TOML: its CLI (`codex mcp add`) is copied like Claude Code's, the status is read line by line. VS Code's user
+//!   `mcp.json` lists servers under `servers`; a JSONC file (comments) is read for the status but never rewritten.
+//!
 //! "Registered" means the entry's `command` is the current binary; another path is "outdated" (app moved) – setting
 //! up replaces it.
 
@@ -41,13 +46,19 @@ pub enum ConfigFormat {
     McpServers,
     /// `{"mcp": {"MoleCP": {"type": "local", "command": ["<binary>", "--mcp"], "enabled": true}}}` – OpenCode.
     OpenCode,
+    /// `{"servers": {"MoleCP": {"type": "stdio", "command": "<binary>", "args": ["--mcp"]}}}` – VS Code's user
+    /// `mcp.json` (GitHub Copilot in VS Code).
+    VsCode,
+    /// `mcpServers` with `"type": "local"` and `"tools": ["*"]` – GitHub Copilot CLI.
+    Copilot,
 }
 
 impl ConfigFormat {
     fn key(self) -> &'static str {
         match self {
-            Self::McpServers => "mcpServers",
+            Self::McpServers | Self::Copilot => "mcpServers",
             Self::OpenCode => "mcp",
+            Self::VsCode => "servers",
         }
     }
 
@@ -55,6 +66,8 @@ impl ConfigFormat {
         match self {
             Self::McpServers => json!({"command": binary, "args": ["--mcp"]}),
             Self::OpenCode => json!({"type": "local", "command": [binary, "--mcp"], "enabled": true}),
+            Self::VsCode => json!({"type": "stdio", "command": binary, "args": ["--mcp"]}),
+            Self::Copilot => json!({"type": "local", "command": binary, "args": ["--mcp"], "tools": ["*"]}),
         }
     }
 
@@ -62,7 +75,7 @@ impl ConfigFormat {
     fn program(self, entry: &Value) -> String {
         let command = entry.get("command");
         match self {
-            Self::McpServers => command.and_then(Value::as_str),
+            Self::McpServers | Self::VsCode | Self::Copilot => command.and_then(Value::as_str),
             Self::OpenCode => command.and_then(|c| c.get(0)).and_then(Value::as_str),
         }
         .unwrap_or_default()
@@ -83,14 +96,13 @@ impl Entries {
         Self::read_as(path, ConfigFormat::McpServers)
     }
 
-    /// Reads a config file of the given format. OpenCode's JSONC (comments, trailing commas) is read leniently – only
-    /// for the status, never to write it back.
+    /// Reads a config file of the given format. JSONC (comments, trailing commas – OpenCode, VS Code, Gemini) is read
+    /// leniently – only for the status, never to write it back.
     pub fn read_as(path: &Path, format: ConfigFormat) -> Self {
-        let json = std::fs::read(path).ok().and_then(|data| match format {
-            ConfigFormat::McpServers => serde_json::from_slice::<Value>(&data).ok(),
-            ConfigFormat::OpenCode => {
-                serde_json::from_str::<Value>(&jsonc_to_json(&String::from_utf8_lossy(&data))).ok()
-            }
+        let json = std::fs::read(path).ok().and_then(|data| {
+            serde_json::from_slice::<Value>(&data)
+                .ok()
+                .or_else(|| serde_json::from_str::<Value>(&jsonc_to_json(&String::from_utf8_lossy(&data))).ok())
         });
         let entry = json
             .as_ref()
@@ -180,11 +192,6 @@ pub fn claude_desktop_running() -> bool {
 /// Status of our entry in a config file with `mcpServers` at the top level.
 pub fn status_in(path: &Path, binary: &str) -> Status {
     Entries::read(path).status(binary)
-}
-
-/// Status of our entry in OpenCode's global config.
-pub fn opencode_status(binary: &str) -> Status {
-    Entries::read_as(&opencode_config(), ConfigFormat::OpenCode).status(binary)
 }
 
 /// OpenCode's global config folder: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` – on macOS too (OpenCode
@@ -375,12 +382,6 @@ pub fn add_to_claude_desktop(path: &Path, binary: &str) -> Result<(), String> {
     add_to_config(path, binary, ConfigFormat::McpServers)
 }
 
-/// Adds (or replaces) our entry in OpenCode's global config, keeping everything else. A file with comments or
-/// trailing commas is refused (rewriting it would drop the comments) – the user adds [`opencode_entry_text`] by hand.
-pub fn add_to_opencode(binary: &str) -> Result<(), String> {
-    add_to_config(&opencode_config(), binary, ConfigFormat::OpenCode)
-}
-
 /// Adds (or replaces) our entry, keeping every other key; the previous content is kept as a backup. An unparsable
 /// file is never written.
 pub fn add_to_config(path: &Path, binary: &str, format: ConfigFormat) -> Result<(), String> {
@@ -391,9 +392,9 @@ pub fn add_to_config(path: &Path, binary: &str, format: ConfigFormat) -> Result<
     match std::fs::read(path) {
         Ok(data) if !data.is_empty() => {
             let Ok(Value::Object(parsed)) = serde_json::from_slice::<Value>(&data) else {
-                if format == ConfigFormat::OpenCode {
+                if serde_json::from_str::<Value>(&jsonc_to_json(&String::from_utf8_lossy(&data))).is_ok() {
                     return Err(format!(
-                        "{file_name} has comments or is not plain JSON – add the entry by hand (shown below)"
+                        "{file_name} has comments – add the entry by hand (shown below), MoleCP does not rewrite it"
                     ));
                 }
                 return Err(format!("{file_name} is not valid JSON – fix or remove it first"));
@@ -419,10 +420,305 @@ pub fn add_to_config(path: &Path, binary: &str, format: ConfigFormat) -> Result<
     molecp_platform::fs::write_private(path, text.as_bytes()).map_err(|e| format!("{file_name}: {e}"))
 }
 
+/// How MoleCP gets into a client (ADR 0015 addenda): never by running a program of the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    /// The client has a CLI that writes its config – the app copies the command, the user runs it.
+    Command,
+    /// The client opens an install link and asks the user to confirm.
+    Link,
+    /// The app adds the entry to the client's JSON file, only on the user's click (backup kept; JSONC never rewritten).
+    EditFile,
+}
+
+/// Every AI client MoleCP can be set up in – the one list Settings → MCP, the setup wizard, Requirements and Reset
+/// read (user 2026-12-03: "maintain the coding agents in one place"). Add a client here and nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    ClaudeCode,
+    ClaudeDesktop,
+    Codex,
+    VsCode,
+    CopilotCli,
+    Cursor,
+    Antigravity,
+    GeminiCli,
+    Windsurf,
+    OpenCode,
+}
+
+impl Client {
+    pub const ALL: [Self; 10] = [
+        Self::ClaudeCode,
+        Self::ClaudeDesktop,
+        Self::Codex,
+        Self::VsCode,
+        Self::CopilotCli,
+        Self::Cursor,
+        Self::Antigravity,
+        Self::GeminiCli,
+        Self::Windsurf,
+        Self::OpenCode,
+    ];
+
+    /// Stable id of the UI and the commands (`mcp_setup`, requirement ids).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claudeCode",
+            Self::ClaudeDesktop => "claudeDesktop",
+            Self::Codex => "codex",
+            Self::VsCode => "vscode",
+            Self::CopilotCli => "copilotCli",
+            Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
+            Self::GeminiCli => "geminiCli",
+            Self::Windsurf => "windsurf",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::ClaudeDesktop => "Claude Desktop",
+            Self::Codex => "Codex",
+            Self::VsCode => "VS Code (GitHub Copilot)",
+            Self::CopilotCli => "GitHub Copilot CLI",
+            Self::Cursor => "Grok Build (Cursor)",
+            Self::Antigravity => "Antigravity",
+            Self::GeminiCli => "Gemini CLI",
+            Self::Windsurf => "Windsurf",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    pub fn setup(self) -> Setup {
+        match self {
+            Self::ClaudeCode | Self::Codex => Setup::Command,
+            Self::Cursor => Setup::Link,
+            _ => Setup::EditFile,
+        }
+    }
+
+    /// `None` = not JSON (Codex keeps TOML – status by [`toml_mcp_command`], setup by its CLI).
+    pub fn format(self) -> Option<ConfigFormat> {
+        match self {
+            Self::Codex => None,
+            Self::OpenCode => Some(ConfigFormat::OpenCode),
+            Self::VsCode => Some(ConfigFormat::VsCode),
+            Self::CopilotCli => Some(ConfigFormat::Copilot),
+            _ => Some(ConfigFormat::McpServers),
+        }
+    }
+
+    /// The file that holds our entry (status, setup, reset).
+    pub fn config(self) -> PathBuf {
+        let home = molecp_platform::paths::home();
+        match self {
+            Self::ClaudeCode => claude_code_config(),
+            Self::ClaudeDesktop => claude_desktop_config(),
+            Self::Codex => env_dir("CODEX_HOME")
+                .unwrap_or_else(|| home.join(".codex"))
+                .join("config.toml"),
+            Self::VsCode => {
+                if std::env::consts::OS == "macos" {
+                    home.join("Library/Application Support/Code/User/mcp.json")
+                } else {
+                    xdg_config().join("Code/User/mcp.json")
+                }
+            }
+            Self::CopilotCli => env_dir("COPILOT_HOME")
+                .unwrap_or_else(|| home.join(".copilot"))
+                .join("mcp-config.json"),
+            Self::Cursor => cursor_config(),
+            // current builds read `~/.gemini/config`, earlier ones `~/.gemini/antigravity`
+            Self::Antigravity => {
+                let current = home.join(".gemini/config/mcp_config.json");
+                let former = home.join(".gemini/antigravity/mcp_config.json");
+                if !current.exists() && former.exists() {
+                    former
+                } else {
+                    current
+                }
+            }
+            Self::GeminiCli => home.join(".gemini/settings.json"),
+            Self::Windsurf => home.join(".codeium/windsurf/mcp_config.json"),
+            Self::OpenCode => opencode_config(),
+        }
+    }
+
+    /// Installed on this computer (or used before: its config folder exists).
+    pub fn installed(self) -> bool {
+        let home = molecp_platform::paths::home();
+        match self {
+            Self::ClaudeCode => claude_code_installed(),
+            Self::ClaudeDesktop => claude_desktop_installed(),
+            Self::Codex => bin_exists("codex") || app_installed("Codex", &[]) || home.join(".codex").is_dir(),
+            Self::VsCode => {
+                app_installed(
+                    "Visual Studio Code",
+                    &["/usr/bin/code", "/usr/share/code/code", "/snap/bin/code"],
+                ) || bin_exists("code")
+            }
+            Self::CopilotCli => bin_exists("copilot") || home.join(".copilot").is_dir(),
+            Self::Cursor => cursor_installed(),
+            Self::Antigravity => {
+                app_installed("Antigravity", &["/usr/bin/antigravity", "/opt/Antigravity/antigravity"])
+                    || home.join(".gemini/antigravity").is_dir()
+            }
+            Self::GeminiCli => bin_exists("gemini"),
+            Self::Windsurf => {
+                app_installed("Windsurf", &["/usr/bin/windsurf", "/opt/Windsurf/windsurf"])
+                    || home.join(".codeium/windsurf").is_dir()
+            }
+            Self::OpenCode => opencode_installed(),
+        }
+    }
+
+    /// What the client's config holds for us.
+    pub fn entries(self) -> Entries {
+        self.entries_at(&self.config())
+    }
+
+    /// [`Self::entries`] of a given file (Reset reads the paths it was handed).
+    pub fn entries_at(self, path: &Path) -> Entries {
+        match self.format() {
+            Some(format) => Entries::read_as(path, format),
+            None => Entries {
+                current: std::fs::read_to_string(path).ok().and_then(|t| toml_mcp_command(&t)),
+            },
+        }
+    }
+
+    pub fn status(self, binary: &str) -> Status {
+        self.entries().status(binary)
+    }
+
+    /// The command the user runs ([`Setup::Command`] clients): removes an outdated entry first (both CLIs refuse an
+    /// existing name).
+    pub fn command(self, binary: &str) -> Option<String> {
+        let (add, remove) = match self {
+            Self::ClaudeCode => return Some(command(binary, &self.entries())),
+            Self::Codex => (
+                format!("codex mcp add {NAME} -- {} --mcp", shell_quote(binary)),
+                format!("codex mcp remove {NAME}"),
+            ),
+            _ => return None,
+        };
+        Some(match self.entries().current.as_deref() {
+            Some(current) if current != binary => format!("{remove}; {add}"),
+            _ => add,
+        })
+    }
+
+    /// Reset: the command that removes our entry where the app does not edit the file itself.
+    pub fn remove_command(self) -> Option<String> {
+        match self {
+            Self::ClaudeCode => Some(format!("claude mcp remove --scope user {NAME}")),
+            Self::Codex => Some(format!("codex mcp remove {NAME}")),
+            _ => None,
+        }
+    }
+
+    /// Our entry as text for adding it by hand (a JSONC file is never rewritten).
+    pub fn entry_text(self, binary: &str) -> String {
+        let format = self.format().unwrap_or(ConfigFormat::McpServers);
+        let entry = json!({format.key(): {NAME: format.entry(binary)}});
+        serde_json::to_string_pretty(&entry).unwrap_or_default()
+    }
+
+    /// The app may edit this client's file now. Claude Desktop rewrites its file from memory while it runs.
+    pub fn busy(self) -> bool {
+        self == Self::ClaudeDesktop && claude_desktop_running()
+    }
+}
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
+fn xdg_config() -> PathBuf {
+    env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| molecp_platform::paths::home().join(".config"))
+}
+
+/// A CLI in the usual install folders (Homebrew, distro, `~/.local/bin`, npm/bun/volta globals).
+fn bin_exists(name: &str) -> bool {
+    let home = molecp_platform::paths::home();
+    let dirs = [
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        home.join(".local/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".bun/bin"),
+        home.join(".volta/bin"),
+    ];
+    dirs.iter().any(|d| d.join(name).exists())
+}
+
+/// `command` of `[mcp_servers.MoleCP]` in a Codex `config.toml` – a line reader for the status only (no TOML
+/// library, ADR 0001; the file is never written, Codex's CLI does that).
+pub fn toml_mcp_command(text: &str) -> Option<String> {
+    let header = |l: &str| {
+        let inner = l.strip_prefix('[')?.strip_suffix(']')?.trim();
+        let name = inner.strip_prefix("mcp_servers.")?.trim();
+        Some(name.trim_matches('"') == NAME)
+    };
+    let mut inside = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') {
+            inside = header(line) == Some(true);
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() == "command" {
+            let value = value.trim();
+            let text = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .map(|v| v.replace("\\\\", "\\").replace("\\\"", "\""))
+                .or_else(|| {
+                    value
+                        .strip_prefix('\'')
+                        .and_then(|v| v.strip_suffix('\''))
+                        .map(str::to_owned)
+                })?;
+            return Some(text);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_table() {
+        for c in Client::ALL {
+            assert_eq!(Client::from_id(c.id()), Some(c));
+        }
+        let toml = "[model]\nx = 1\n[mcp_servers.MoleCP]\ncommand = \"/a/molecp-cli\"\nargs = [\"--mcp\"]\n[mcp_servers.other]\ncommand = \"/b\"\n";
+        assert_eq!(toml_mcp_command(toml).as_deref(), Some("/a/molecp-cli"));
+        assert_eq!(toml_mcp_command("[mcp_servers.other]\ncommand = \"/b\"\n"), None);
+        assert_eq!(
+            toml_mcp_command("[mcp_servers.\"MoleCP\"]\ncommand = '/c'\n").as_deref(),
+            Some("/c")
+        );
+        let vs = Client::VsCode.entry_text("/x");
+        assert!(vs.contains("\"servers\"") && vs.contains("\"stdio\""));
+    }
 
     #[test]
     fn commands_and_link() {

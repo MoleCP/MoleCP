@@ -122,7 +122,7 @@
 //   settings_choose_path  { field: PathField }       → Settings  (native panel, sets the field)
 //   open_login_items                                 → void   (macOS System Settings → Login Items)
 //   catalog_update_all                               → void
-//   mcp_setup             { client: "claudeDesktop" | "cursor" | "opencode" } → void
+//   mcp_setup             { client: McpClientRow.id }  → void  (copies the command / opens the link / adds the entry)
 //   requirements                                     → Requirement[]
 //   requirement_action    { id }                     → void
 //   requirement_terminal  {}                         → void   (empty terminal window with the login shell)
@@ -791,6 +791,22 @@ export interface UiState {
 }
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
+/** One AI client (Settings → MCP, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
+export interface McpClientRow {
+  id: string;
+  name: string;
+  setup: "command" | "link" | "file";
+  installed: boolean;
+  status: McpRegistration;
+  command: string | null;
+  /** File that holds the entry ("~/…"). */
+  config: string;
+  message: string | null;
+  pending: boolean;
+  /** Our entry for adding it by hand (a file with comments is not rewritten). */
+  entry: string;
+  hint: string | null;
+}
 /** An identity in Settings → SSH with its usage. */
 export interface IdentityStatus extends SshIdentity {
   isDefault: boolean;
@@ -828,21 +844,8 @@ export interface SettingsStatus {
   catalog: { summary: string; running: number };
   glossary: { count: number; path: string };
   mcp: {
-    claudeCode: McpRegistration;
-    /** The Claude Code CLI was found – its row is shown only then. */
-    claudeCodeInstalled: boolean;
-    command: string;
-    claudeDesktop: McpRegistration | null;
-    claudeDesktopMessage: string | null;
-    claudeDesktopPending: boolean;
-    cursor: McpRegistration | null;
-    /** null = OpenCode not found. */
-    opencode: McpRegistration | null;
-    opencodeMessage: string | null;
-    /** Our entry for adding it by hand (a config file with comments is not rewritten). */
-    opencodeEntry: string;
-    opencodeConfig: string;
-    opencodeHint: string;
+    /** Every AI client of the one table in Rust (`registration::Client`), installed or not. */
+    clients: McpClientRow[];
     name: string;
     /** `molecp-cli` an assistant starts with `--mcp`, and our `mcpServers` entry to add by hand. */
     binary: string;
@@ -1123,7 +1126,7 @@ export const api = {
   settingsChoosePath: (field: PathField) => call<Settings>("settings_choose_path", { field }),
   openLoginItems: () => call<void>("open_login_items"),
   catalogUpdateAll: () => call<void>("catalog_update_all"),
-  mcpSetup: (client: "claudeDesktop" | "cursor" | "opencode") => call<void>("mcp_setup", { client }),
+  mcpSetup: (client: string) => call<void>("mcp_setup", { client }),
   requirements: () => call<Requirement[]>("requirements"),
   requirementAction: (id: string) => call<void>("requirement_action", { id }),
   requirementTerminal: () => call<void>("requirement_terminal"),
