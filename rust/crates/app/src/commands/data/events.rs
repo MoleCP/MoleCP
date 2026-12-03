@@ -66,7 +66,7 @@ fn relay_tunnels(state: &DataState) {
         .servers()
         .selectable()
         .flat_map(molecp_core::models::ServerEntry::database_sources)
-        .map(|s| (s.id, info.tunnel_state(&s.tunnel)))
+        .map(|s| (s.id.clone(), molecp_data::db::source_state(info, &s)))
         // remote MCP servers: tunnel, Connect progress and session (ADR 0036 addendum 2026-11-27)
         .chain(molecp_data::remote::endpoints(&info.servers()).into_iter().map(|ep| {
             let status = molecp_data::mcp_data::endpoint_state(info, &state.data.remote, &ep);

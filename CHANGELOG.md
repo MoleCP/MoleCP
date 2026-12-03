@@ -7,6 +7,9 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-02 (not yet released)
 
+- **SQLite on a server**: the Data tab showed the file as disconnected, "Connect" and Reload did nothing. A SQLite
+  file needs no tunnel – it now counts as connected, and opening it in the Data tab reads its tables right away. The
+  Connect tab shows it with a green dot and "No tunnel" instead of a port field and a greyed-out Connect button.
 - **Activity → Open in Query**: the query tab now gets the caret right away – before, the first keystroke went
   nowhere. Nothing runs until you run it. For a **Redis** key browser call the button is **Open in Data**: the key
   group with the assistant's pattern in the filter field, read right away (before, it copied the log's

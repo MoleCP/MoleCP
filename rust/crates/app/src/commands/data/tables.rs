@@ -68,7 +68,9 @@ pub async fn data_servers(data: State<'_, Data>) -> CmdResult<Vec<DataServerDto>
                 DataServerDto {
                     kind: engine,
                     engine: Some(engine),
-                    tunnel: TunnelDto::new(info.tunnel_state(&s.db.tunnel), || blocker.clone()),
+                    // a SQLite file has no tunnel and counts as connected (ADR 0052) – asking the tunnel showed it
+                    // as disconnected and "Connect" had nothing to start (Linux test 2026-12-03)
+                    tunnel: TunnelDto::new(molecp_data::db::source_state(info, &s.db), || blocker.clone()),
                     title: s.db.title(),
                     server: s.server.id,
                     id: s.db.id,
