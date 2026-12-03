@@ -12,6 +12,8 @@ pub enum DataSourceKind {
     Postgresql,
     Clickhouse,
     Sqlite,
+    Mongodb,
+    Redis,
     Sql,
     Mcp,
 }
@@ -23,6 +25,8 @@ impl DataSourceKind {
             Some(DatabaseEngine::Postgresql) => Self::Postgresql,
             Some(DatabaseEngine::Clickhouse) => Self::Clickhouse,
             Some(DatabaseEngine::Sqlite) => Self::Sqlite,
+            Some(DatabaseEngine::Mongodb) => Self::Mongodb,
+            Some(DatabaseEngine::Redis) => Self::Redis,
             None => Self::Sql,
         }
     }
@@ -43,6 +47,8 @@ impl DataSourceKind {
             Self::Postgresql => "PG",
             Self::Clickhouse => "CH",
             Self::Sqlite => "SQ",
+            Self::Mongodb => "MG",
+            Self::Redis => "RD",
             Self::Sql => "SQL",
             Self::Mcp => "MCP",
         }
@@ -54,6 +60,8 @@ impl DataSourceKind {
             Self::Postgresql => "PostgreSQL",
             Self::Clickhouse => "ClickHouse",
             Self::Sqlite => "SQLite",
+            Self::Mongodb => "MongoDB",
+            Self::Redis => "Redis",
             Self::Sql => "SQL database",
             Self::Mcp => "MCP server",
         }

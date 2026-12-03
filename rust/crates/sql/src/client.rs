@@ -314,6 +314,8 @@ pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
             .any(|code| error.contains(code)),
         // a file has no login – an unreadable file is "unable to open", not a denied login
         DatabaseEngine::Sqlite => false,
+        DatabaseEngine::Mongodb => crate::mongo::is_access_denied(error),
+        DatabaseEngine::Redis => crate::redis::is_access_denied(error),
     }
 }
 
@@ -325,6 +327,8 @@ pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
         // UNKNOWN_TABLE, UNKNOWN_DATABASE
         DatabaseEngine::Clickhouse => error.contains("Code: 60.") || error.contains("Code: 81."),
         DatabaseEngine::Sqlite => error.contains("no such table"),
+        // a missing collection is simply empty; Redis has no tables
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => false,
     }
 }
 

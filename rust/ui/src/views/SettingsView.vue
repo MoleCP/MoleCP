@@ -38,7 +38,7 @@ const tabs = computed<{ id: SettingsTab; title: string; icon: IconName }[]>(() =
   { id: "ssh", title: "SSH", icon: "key" },
   { id: "secrets", title: storeTab(), icon: "lock" },
   ...(st.status?.hasMounts || current.value === "sftp" ? [{ id: "sftp" as const, title: "Mounts", icon: "drive" as const }] : []),
-  ...(st.status?.hasMysqlServers || st.status?.hasPostgresServers || st.status?.hasClickhouseServers || st.status?.hasLocalSqlite || st.settings?.databaseLogins.length || current.value === "databases"
+  ...(st.status?.hasMysqlServers || st.status?.hasPostgresServers || st.status?.hasClickhouseServers || st.status?.hasMongodbServers || st.status?.hasRedisServers || st.status?.hasLocalSqlite || st.settings?.databaseLogins.length || current.value === "databases"
     ? [{ id: "databases" as const, title: "Databases", icon: "database" as const }]
     : []),
   { id: "connections", title: "Connections", icon: "rack" },

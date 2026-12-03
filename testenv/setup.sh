@@ -38,41 +38,68 @@ BIND_ADDR=""
 KEEP_DATA=no
 START=yes
 ONLY_CHECK=no
+ONLY_CREDENTIALS=no
 
-# Test logins – they are test values (.env), printed so nobody has to guess what to enter in the app.
+# Test logins – they are test values (.env), printed so nobody has to guess what to enter in the app. One block per
+# connection: where the app asks (dialog or settings field) → what to enter. Runs after the helpers below are defined.
 credentials() {
     if [ ! -f .env ]; then
         echo "No .env yet – run testenv/setup.sh first."
         return 1
     fi
-    local v
     v() { grep "^$1=" .env | cut -d= -f2-; }
+    local direct_url
+    direct_url=$(grep -m1 -o 'http://[^ ]*:42180/mcp' dev-connections.yaml 2>/dev/null || mcp_direct_url 42180)
+    local db_login="Settings → Connections → <connection> → module <name> → Your settings → Login → New Login…"
     cat <<EOF2
 
 Test logins (values from testenv/.env – test values only)
-  1. Connections tab → Import… → testenv/dev-connections.yaml → "My file – import".
-  2. SSH – what the dialogs ask for:
-    *-key connections, dev-sftp-only, dev-scp-only, dev-web-forward, dev-web-noforward, dev-web-nologin
-                          nothing (key testenv/keys/id_ed25519_dev is set in dev-connections.yaml)
-    dev-otp-code          one-time code ("Verification code"): testenv/setup.sh --otp-code prints the current one;
-                          or add the TOTP secret  $(v DEV_OTP_SECRET)  to an authenticator app
-    dev-multidb-password  user pwuser, password  $(v DEV_SSH_PASSWORD)
-    dev-mysql-passphrase  passphrase of testenv/keys/id_ed25519_dev_pass:  $(v DEV_KEY_PASSPHRASE)
-    *-yubikey connections your security key (identity in Settings → SSH, e.g. ~/.ssh/id_ed25519_sk)
-  3. Databases (Data tab / MCP):
-    dev-mysql-yubikey, dev-mysql-key, dev-postgres-key, dev-mysql-passphrase
-                          nothing – the database user dev has no password
-    dev-multidb-password · mysql / postgres   database login (tests the login feature): Settings → Databases →
-                          Add Login, user pwuser, password  $(v DEV_DB_PASSWORD)  – assign it in the Connections tab →
-                          dev-multidb-password → module mysql / postgres → Your settings → Login
-    dev-multidb-password · mysql-socket       nothing (auth_socket: the SSH user pwuser is the database user)
-  4. MCP: common MCP (OAuth page in the browser): user dev, password  $(v DEV_MCP_PASSWORD)
-     – same login for dev-mcp-oauth-direct ($(mcp_direct_url 42180)); dev-mcp-open-direct needs no login
-  5. AI file access: turned on in the modules of dev-mysql-key, dev-postgres-key, dev-sftp-only, dev-scp-only and
-     dev-local-folder – MCP tab → File Sources.
 
-  Still asked again or "Permission denied"? A value saved by an earlier setup run (other .env) may be in the app's
-  secret store: Settings → Secrets → remove the entries of pwuser / the test database login, then connect again.
+Import first: Settings → Connections → Import… → testenv/dev-connections.yaml → "My file – import".
+Database logins: $db_login
+  (one login can be assigned to several modules – create it once, then pick it in the other modules).
+
+  WHERE                                   ENTER
+  ─────────────────────────────────────── ──────────────────────────────────────────────────────────
+  dev-mysql-key, dev-jump-key, dev-sftp-only, dev-scp-only, dev-web-*
+    SSH login                             nothing (test key is set in the file)
+    database mysql                        nothing (database user dev has no password)
+    MCP module common (browser page)      user dev   password $(v DEV_MCP_PASSWORD)
+
+  dev-postgres-key
+    SSH login                             nothing (test key is set in the file)
+    database postgres, shop-sqlite*       nothing
+    database clickhouse                   database login: user dev   password $(v DEV_DB_PASSWORD)
+    database mongodb                      database login: user dev   password $(v DEV_DB_PASSWORD)
+    database redis                        database login: user dev   password $(v DEV_DB_PASSWORD)
+
+  dev-mysql-yubikey, dev-jump-yubikey
+    SSH login                             PIN + touch of your security key
+                                          (identity: Settings → SSH, e.g. ~/.ssh/id_ed25519_sk)
+    database mysql                        nothing
+    MCP module common (browser page)      user dev   password $(v DEV_MCP_PASSWORD)
+
+  dev-mysql-passphrase
+    SSH dialog "passphrase"               $(v DEV_KEY_PASSPHRASE)
+    database mysql                        nothing
+
+  dev-multidb-password
+    SSH dialog "password"                 $(v DEV_SSH_PASSWORD)   (user pwuser is set in the file)
+    database mysql, postgres              database login: user pwuser   password $(v DEV_DB_PASSWORD)
+    database mysql-socket                 nothing (auth_socket: the SSH user is the database user)
+
+  dev-otp-code
+    SSH dialog "Verification code"        testenv/setup.sh --otp-code prints the current code
+                                          (or add the TOTP secret $(v DEV_OTP_SECRET) to an authenticator app)
+
+  dev-mcp-oauth-direct ($direct_url)
+    MCP login (browser page)              user dev   password $(v DEV_MCP_PASSWORD)
+  dev-mcp-open-direct                     nothing
+
+  dev-local-folder, AI file access        nothing – Settings → MCP → File Sources
+
+Still asked again or "Permission denied"? A value saved by an earlier setup run (other .env) may be in the app's
+secret store: Settings → Keychain (Linux: Secrets) → remove the entries of pwuser / the database login, then connect again.
 EOF2
 }
 
@@ -83,7 +110,7 @@ otp_code() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --credentials) credentials; exit $? ;;
+        --credentials) ONLY_CREDENTIALS=yes; shift ;;
         --check) ONLY_CHECK=yes; shift ;;
         --otp-code) otp_code; exit $? ;;
         --keep-data) KEEP_DATA=yes; shift ;;
@@ -114,6 +141,8 @@ mcp_direct_host() {
 mcp_direct_url() { echo "http://$(mcp_direct_host "$HOST_ADDR"):$1/mcp"; }
 MCP_OAUTH_URL=$(mcp_direct_url 42180)
 MCP_OPEN_URL=$(mcp_direct_url 42181)
+
+if [ "$ONLY_CREDENTIALS" = yes ]; then credentials; exit $?; fi
 
 # Checks every test login against the running containers, like the app logs in (pinned host keys, keys, password and
 # passphrase through SSH_ASKPASS – secrets via environment, never argv). Returns 1 when one failed.
@@ -211,6 +240,12 @@ check_all() {
     retry 30 docker compose exec -T db-clickhouse clickhouse client --user dev --password "$(env_value DEV_DB_PASSWORD)" \
         -q 'SELECT 1'
     result $? "ClickHouse: database login dev (password)" "database volume older than .env – rerun setup.sh without --keep-data"
+    retry 120 docker compose exec -T db-mongo mongosh --quiet -u dev -p "$(env_value DEV_DB_PASSWORD)" \
+        --authenticationDatabase admin --eval 'db.getSiblingDB("shop").orders.countDocuments()'
+    result $? "MongoDB: login dev (password), dummy data loaded" "database volume older than .env – rerun setup.sh without --keep-data"
+    REDISCLI_AUTH=$(env_value DEV_DB_PASSWORD) retry 60 docker compose exec -T -e REDISCLI_AUTH db-redis \
+        redis-cli --user dev --no-auth-warning hget customer:1 name
+    result $? "Redis: login dev (password), dummy keys loaded"
     retry 60 docker compose exec -T mcp-oauth python -c \
         "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/.well-known/oauth-protected-resource')"
     result $? "common MCP server answers"
@@ -467,6 +502,16 @@ connections:
         engine: clickhouse
         local-port: 48902
         target: db-clickhouse.molecp.test:9000
+      - type: database
+        name: mongodb
+        engine: mongodb
+        local-port: 48903
+        target: db-mongo.molecp.test:27017
+      - type: database
+        name: redis
+        engine: redis
+        local-port: 48904
+        target: db-redis.molecp.test:6379
       - type: database
         name: shop-sqlite
         engine: sqlite

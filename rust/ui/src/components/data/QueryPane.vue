@@ -5,8 +5,8 @@
 // name – e.g. from MCP activity → "Open in Query") are not saved and gone when the app quits; "Keep" saves one. After a
 // run the editor frames what was sent (SET statements used + the query). "Format" (⇧⌘F) lays out the selection or the
 // whole tab readably – MCP queries arrive as one line.
-import { computed, nextTick, ref } from "vue";
-import { copyText } from "../../lib/api-data";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { copyText, isNoSql } from "../../lib/api-data";
 import { keys } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
@@ -24,13 +24,31 @@ import SqlText from "./SqlText.vue";
 const browser = useBrowser();
 const shared = useDataShared();
 const editorHeight = ref(180);
+const editor = ref<InstanceType<typeof SqlEditor> | null>(null);
 const renaming = ref<string | null>(null);
 const renameText = ref("");
 const renameInput = ref<HTMLInputElement[] | HTMLInputElement | null>(null);
 
 const query = computed(() => browser.currentQuery);
+// a tab opened for the user ("Open in Query"): caret into the editor – only the caret, nothing runs. Also on mount:
+// the pane often appears together with the request, when the flag no longer changes.
+function focusRequested() {
+  if (!browser.focusEditor || !editor.value) return;
+  browser.focusEditor = false;
+  requestAnimationFrame(() => editor.value?.focus());
+}
+watch(() => [browser.focusEditor, query.value?.id] as const, focusRequested, { flush: "post" });
+onMounted(focusRequested);
 const outcome = computed(() => browser.currentOutcome);
 const hidden = computed(() => browser.hidden(browser.queryHiddenKey));
+/** MongoDB: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
+const queryPlaceholder = computed(() =>
+  browser.engine === "mongodb"
+    ? `db.orders.find({status: "paid"}).sort({_id: -1}).limit(20) – ${keys("⌘↩")} runs the request under the cursor (blank lines separate requests)`
+    : browser.engine === "redis"
+      ? `HGETALL user:1 – one read command per line, ${keys("⌘↩")} runs the line under the cursor`
+      : `SELECT … FROM … – ${keys("⌘↩")} runs the statement under the cursor`,
+);
 const complete = browser.completer(
   () => browser.currentQuery?.database ?? null,
   () => null,
@@ -132,7 +150,7 @@ function setDatabase(value: string) {
       <button
         v-dtip="`Format the selection, or the whole tab (${keys('⇧⌘F')}) – line breaks and indentation only, the SQL stays the same`"
         class="d-btn"
-        :disabled="!query?.sql.trim()"
+        :disabled="!query?.sql.trim() || isNoSql(browser.engine)"
         @click="browser.formatQuery()"
       >
         <DIcon name="format" :size="11" />
@@ -158,13 +176,14 @@ function setDatabase(value: string) {
     <div class="d-col" :style="{ height: `${editorHeight}px`, flex: 'none' }">
       <SqlEditor
         v-if="query"
+        ref="editor"
         class="d-grow"
         :model-value="query.sql"
         :doc-id="`${browser.serverId}|${query.id}`"
         :engine="browser.engine ?? 'mysql'"
         :complete="complete"
         :ran="outcome?.ran ?? null"
-        :placeholder="`SELECT … FROM … – ${keys('⌘↩')} runs the statement under the cursor`"
+        :placeholder="queryPlaceholder"
         @update:model-value="browser.updateSql(query.id, $event)"
         @selection="browser.editorSelection = $event"
         @run="browser.runQuery()"

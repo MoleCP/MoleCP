@@ -78,3 +78,12 @@ export const route = ref<Route>(parse(window.location.hash));
 window.addEventListener("hashchange", () => {
   route.value = parse(window.location.hash);
 });
+
+/** The main window's `?tab=…&section=…` is a one-time request (panel buttons, "Open in Query", "Show…" in Settings):
+ *  once applied it leaves the URL. It stayed before, and a reload (right click → Reload) switched back to that tab –
+ *  e.g. from Activity to Data (user 2026-12-02). Without it the next request for the same tab is a hash change again. */
+export function consumeMainQuery() {
+  if (route.value.name !== "main" || !window.location.hash.includes("?")) return;
+  history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}#/`);
+  route.value = { name: "main", tab: null, section: null };
+}

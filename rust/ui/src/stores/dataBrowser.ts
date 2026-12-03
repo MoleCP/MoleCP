@@ -14,6 +14,7 @@ import {
   type ColumnKind,
   type DataError,
   type DataPaneKind,
+  type DataWindowState,
   type FunctionHint,
   type RanStatements,
   type SchemaOverview,
@@ -143,6 +144,13 @@ export function useDataBrowser(windowId: string) {
     let pendingQuery = false;
 
     const queryId = ref<string | null>(null);
+    /** Set when a tab was opened for the user (MCP activity → "Open in Query", "Open in Query" of the Data pane): the
+     *  Query pane puts the caret into the editor once it shows it – the pane is often mounted only now, so the
+     *  editor's own focus on a tab switch never fired and the first keystroke went nowhere (user 2026-12-02).
+     *  Never runs anything. */
+    const focusEditor = ref(false);
+    /** Same for the Data pane's filter field (MCP activity → "Open in Data" of a Redis key group – to refine the pattern). */
+    const focusFilter = ref(false);
     const outcomes = reactive<Record<string, QueryOutcome>>({});
     const editorSelection = ref({ from: 0, to: 0 });
 
@@ -168,6 +176,9 @@ export function useDataBrowser(windowId: string) {
       return !!mcp && mcp.fetched !== "" && mcp.query === null;
     });
     const engine = computed(() => server.value?.engine ?? null);
+    /** Redis has no Query pane (ADR 0054 addendum 2026-12-02, user: the key browser is enough): one command per line
+     *  of an allowlist is what an expert types into redis-cli – the browser covers what the Data tab is for. */
+    const hasQueryPane = computed(() => engine.value !== "redis");
     const tunnelConnected = computed(() => server.value?.tunnel.state === "connected");
     const table = computed(() => (tableId.value ? (catalog.value?.tables.find((t) => t.qualifiedName === tableId.value) ?? null) : null));
     const schemas = computed(() => grouped(catalog.value, search.value));
@@ -206,7 +217,7 @@ export function useDataBrowser(windowId: string) {
 
     // MARK: Lifecycle
 
-    async function start(initial?: { serverId: string | null; table: string | null; pane: DataPaneKind }) {
+    async function start(initial?: DataWindowState) {
       if (started) return;
       started = true;
       await shared.start();
@@ -247,7 +258,13 @@ export function useDataBrowser(windowId: string) {
       await setServer(wanted);
       if (state?.table && catalog.value?.tables.some((t) => t.qualifiedName === state.table)) selectTable(state.table);
       if (state?.pane) setPane(state.pane);
-      if (windowId === "main") stops.push(watch(() => shared.openRequest, () => void showRequestedQuery(), { immediate: true }));
+      if (state?.openTable) showTable(state.openTable.table, state.openTable.filter);
+      if (windowId === "main") {
+        stops.push(
+          watch(() => shared.openRequest, () => void showRequestedQuery(), { immediate: true }),
+          watch(() => shared.openTableRequest, () => void showRequestedTable(), { immediate: true }),
+        );
+      }
     }
 
     function stop() {
@@ -274,6 +291,7 @@ export function useDataBrowser(windowId: string) {
       for (const key of Object.keys(outcomes)) delete outcomes[key];
       // the Tools pane exists only for remote MCP servers (ADR 0036)
       if (pane.value === "tools" && server.value?.kind !== "mcp") pane.value = "data";
+      if (pane.value === "query" && !hasQueryPane.value) pane.value = "data";
       rememberWindow();
       if (!id) return;
       await Promise.all([loadCatalog(true), loadQueries()]);
@@ -281,6 +299,7 @@ export function useDataBrowser(windowId: string) {
 
     function setPane(next: DataPaneKind) {
       if (next === "tools" && server.value?.kind !== "mcp") return;
+      if (next === "query" && !hasQueryPane.value) return;
       pane.value = next;
       if (next === "structure" && !structure.value && !structureError.value) void loadStructure(true);
       // rows skipped while the MCP server had no query tool (confirmed in the Tools pane meanwhile)
@@ -761,6 +780,50 @@ export function useDataBrowser(windowId: string) {
       shared.insert(request.serverId, request.query);
       queryId.value = request.query.id;
       setPane("query");
+      focusEditor.value = true;
+    }
+
+    /** MCP activity → "Open in Data" (main window or a new Data window): a Redis key group with the pattern the AI
+     *  assistant used in the filter field, read right away – a key browser page is the same read as a click on the
+     *  group (ADR 0054 addendum, user 2026-12-03). A pattern that is no group of the catalog opens the group of its
+     *  prefix (the part before the first ":"); with no such group nothing is read and the filter field keeps the
+     *  pattern. */
+    function showTable(table: string, pattern: string) {
+      const tables = catalog.value?.tables ?? [];
+      let id = tables.some((t) => t.qualifiedName === table) ? table : null;
+      if (!id) {
+        const dot = table.indexOf(".");
+        const database = dot > 0 ? table.slice(0, dot) : "";
+        const colon = pattern.indexOf(":");
+        const group = `${database}.${colon >= 0 ? pattern.slice(0, colon + 1) : ""}*`;
+        id = tables.some((t) => t.qualifiedName === group) ? group : null;
+      }
+      tableId.value = id;
+      schemaId.value = null;
+      reset();
+      const groupPattern = id ? id.slice(id.indexOf(".") + 1) : "";
+      filter.value = pattern === groupPattern ? "" : pattern;
+      pane.value = "data";
+      rememberWindow();
+      if (!id) return;
+      loadTable();
+      focusFilter.value = true;
+    }
+
+    /** MCP activity → "Open in Data" in the main window (event data-open-table, taken once the browser runs). */
+    async function showRequestedTable() {
+      const request = shared.openTableRequest;
+      if (windowId !== "main" || !request) return;
+      if (!shared.server(request.serverId)) await shared.loadServers();
+      if (shared.openTableRequest !== request) return;
+      shared.openTableRequest = null;
+      if (!shared.server(request.serverId)) {
+        message.value = `“${request.serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open it.`;
+        return;
+      }
+      if (serverId.value !== request.serverId) await setServer(request.serverId);
+      if (serverId.value !== request.serverId) return;
+      showTable(request.table, request.filter);
     }
 
     /** "Open in Query": shown data (visible columns, filter, sort, limit, page) – or selected rows by primary key. */
@@ -777,6 +840,7 @@ export function useDataBrowser(windowId: string) {
         shared.insert(id, query);
         queryId.value = query.id;
         setPane("query");
+        focusEditor.value = true;
       } catch (e) {
         message.value = errorText(e);
       }
@@ -1069,6 +1133,9 @@ export function useDataBrowser(windowId: string) {
       setQueryTemporary,
       formatQuery,
       openDataInQuery,
+      focusEditor,
+      focusFilter,
+      hasQueryPane,
       runQuery,
       sortQueryResult,
       hidden,

@@ -7,6 +7,34 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-02 (not yet released)
 
+- **SQLite on a server**: the Data tab showed the file as disconnected, "Connect" and Reload did nothing. A SQLite
+  file needs no tunnel – it now counts as connected, and opening it in the Data tab reads its tables right away. The
+  Connect tab shows it with a green dot and "No tunnel" instead of a port field and a greyed-out Connect button.
+- **Activity → Open in Query**: the query tab now gets the caret right away – before, the first keystroke went
+  nowhere. Nothing runs until you run it. For a **Redis** key browser call the button is **Open in Data**: the key
+  group with the assistant's pattern in the filter field, read right away (before, it copied the log's
+  shortened `SCAN … MATCH` line into a query tab, which Redis refused with "invalid cursor").
+- **Redis has no Query pane** any more – the key browser covers it. AI assistants can still send single read commands.
+- **Reload keeps the tab**: reloading the main window (right click → Reload) sometimes switched to another tab – the
+  tab of the last "open on this tab" request (menu bar panel, Open in Query, "Show…" in Settings).
+- **Requirements**: a missing tool's install command is shown like in a terminal, with a copy button and **Open
+  Terminal** (an empty terminal window to paste it into – MoleCP still never runs it). Remarks are shown below the
+  block, no longer inside the command. mongosh no longer needs npm (Arch/CachyOS: `mongosh-bin` from the AUR; Debian/Ubuntu/Fedora: MongoDB's
+  `mongodb-mongosh` package). MoleCP finds `clickhouse` and `mongosh` in `~/.local/bin` too – ClickHouse's installer
+  downloads its single binary into the current folder, so it showed as missing although it was there.
+
+- **MongoDB and Redis**: a database module can now be **MongoDB** (`engine: mongodb`) or **Redis** (`engine: redis`),
+  through its own tunnel like the other databases. In the **Data tab** MongoDB collections are tables – filter with a
+  document like `{status: "paid"}`, sort, page, count, Structure shows the fields of sampled documents and the
+  indexes; the Query tab takes requests like `db.orders.find({…})` or `db.orders.aggregate([…])`. Redis keys are
+  grouped by prefix (`user:*`) – the key browser shows type, TTL, size and a preview of the value, the filter is a
+  key pattern. **AI assistants** get the same (plus single Redis read commands like `HGETALL user:1`), and the data
+  catalog lists collections with their fields and Redis key groups (never values). Everything is read-only: MoleCP
+  checks every request itself – writes, `$where`/JavaScript, `KEYS` and scripts are refused before anything is sent.
+  Needs **mongosh** / **redis-cli** on this computer (Settings → Requirements shows the install command). MoleCP
+  keeps mongosh running while the database's tunnel is connected, so requests answer in milliseconds instead of
+  about a second; it gets the password only through its input (never the command line or environment) and writes no
+  log files and sends no telemetry.
 - **Terminal on a login without a shell**: when a server allows no shell for your login (`/sbin/nologin`, `/bin/false`
   or `ForceCommand internal-sftp` – tunnels and files still work), MoleCP now checks this before it opens the terminal
   window: no window opens, and the connection's row says "The server allows no shell for this login" with the

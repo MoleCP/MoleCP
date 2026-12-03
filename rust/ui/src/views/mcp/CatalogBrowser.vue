@@ -5,7 +5,7 @@
 // "Connect" right here: before, Update Now was only disabled while the tunnel was down (2026-11-26).
 import { onMounted, ref } from "vue";
 import { openMenuBelow } from "../../components/data/menu";
-import { dateText } from "../../components/data/dataFormat";
+import { dateText, engineTitle } from "../../components/data/dataFormat";
 import { vDtip } from "../../components/data/tooltip";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { useSettings } from "../../stores/settings";
@@ -141,7 +141,7 @@ function addToGlossary(table: string) {
           <button class="d-link" v-dtip="'Settings → MCP → Remote Servers'" @click="api.openSettings('mcp', 'remote')">Remote Servers…</button>
         </div>
         <div v-else class="d-row">
-          <span class="d-muted">{{ store.server.engine === "postgresql" ? "PostgreSQL" : "MySQL" }} login:</span>
+          <span class="d-muted">{{ engineTitle(store.server.engine) }} login:</span>
           <DatabaseLoginPicker :server-id="store.server.id" :engine="store.server.engine" :ssh-user="store.server.sshUser" />
         </div>
         <span v-if="store.server.aiNamed" class="d-muted d-row" style="gap: 5px">

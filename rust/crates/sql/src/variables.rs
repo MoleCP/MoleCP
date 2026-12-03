@@ -36,6 +36,9 @@ pub fn prepare(
     engine: DatabaseEngine,
 ) -> Result<Prepared, Rejection> {
     let u = utf16(script);
+    if engine.is_nosql() {
+        return prepare_nosql(&u, selection, cursor, engine);
+    }
     let text_of = |r: Utf16Range| substring(&u, r.location, r.length);
     let all = lexer::statements_utf16(&u, engine);
     let sets: Vec<Utf16Range>;
@@ -99,11 +102,68 @@ pub fn prepare(
     })
 }
 
+/// `MongoDB` / `Redis` (ADR 0054): no variables. The selection, else the block under the cursor – `Redis` one line
+/// (one command per line), `MongoDB` the lines between blank lines (a request may span lines). Trimmed.
+fn prepare_nosql(
+    u: &[u16],
+    selection: Utf16Range,
+    cursor: usize,
+    engine: DatabaseEngine,
+) -> Result<Prepared, Rejection> {
+    const LF: u16 = b'\n' as u16;
+    let range = if selection.length > 0 && selection.end() <= u.len() {
+        selection
+    } else {
+        let cursor = cursor.min(u.len());
+        let line_start = |at: usize| u[..at].iter().rposition(|c| *c == LF).map_or(0, |i| i + 1);
+        let line_end = |at: usize| u[at..].iter().position(|c| *c == LF).map_or(u.len(), |i| at + i);
+        let blank = |start: usize, end: usize| substring(u, start, end - start).trim().is_empty();
+        let (mut start, mut end) = (line_start(cursor), line_end(cursor));
+        if engine == DatabaseEngine::Mongodb && !blank(start, end) {
+            while start > 0 {
+                let previous = line_start(start - 1);
+                if blank(previous, start - 1) {
+                    break;
+                }
+                start = previous;
+            }
+            while end < u.len() {
+                let next = line_end(end + 1);
+                if blank(end + 1, next) {
+                    break;
+                }
+                end = next;
+            }
+        }
+        Utf16Range::new(start, end - start)
+    };
+    // trim the range (UTF-16 offsets of the first / last non-blank unit)
+    let is_blank = |c: &u16| char::from_u32(u32::from(*c)).is_some_and(char::is_whitespace);
+    let slice = &u[range.location..range.end()];
+    let Some(first) = slice.iter().position(|c| !is_blank(c)) else {
+        return Err(Rejection::new(if engine == DatabaseEngine::Redis {
+            "nothing to run – write a command like HGETALL user:1"
+        } else {
+            "nothing to run – write a request like db.orders.find({})"
+        }));
+    };
+    let last = slice.iter().rposition(|c| !is_blank(c)).unwrap_or(first);
+    let trimmed = Utf16Range::new(range.location + first, last - first + 1);
+    Ok(Prepared {
+        statement: substring(u, trimmed.location, trimmed.length),
+        variables: Vec::new(),
+        ranges: vec![trimmed],
+    })
+}
+
 /// MCP `query` (backlog 2026-11-29): a script of `SET @var = …;` statements and one query becomes that query with the
 /// values put in – the same rules as the Query tab with the whole script selected. A script without a SET statement
 /// comes back unchanged (one plain statement, or several that the read-only check refuses). The caller runs the
 /// read-only check on the result as the last step.
 pub fn prepare_script(script: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
+    if engine.is_nosql() {
+        return Ok(script.to_owned());
+    }
     let u = utf16(script);
     let has_set = lexer::statements_utf16(&u, engine)
         .iter()
@@ -295,5 +355,32 @@ pub fn is_literal(value: &str, engine: DatabaseEngine) -> bool {
                 || ["null", "true", "false"].contains(&value.to_lowercase().as_str())
         }
         _ => is_plain_number(value),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nosql_blocks_under_the_cursor() {
+        let text = "db.a.find({\n  x: 1\n})\n\ndb.b.find()\n";
+        let at = |needle: &str| utf16(&text[..text.find(needle).unwrap()]).len();
+        let none = Utf16Range::new(0, 0);
+        let p = prepare(text, none, at("x: 1"), DatabaseEngine::Mongodb).unwrap();
+        assert_eq!(p.statement, "db.a.find({\n  x: 1\n})");
+        let p = prepare(text, none, at("db.b"), DatabaseEngine::Mongodb).unwrap();
+        assert_eq!(p.statement, "db.b.find()");
+        let redis = "GET a\n  HGETALL b  \n";
+        let p = prepare(redis, none, 8, DatabaseEngine::Redis).unwrap();
+        assert_eq!(
+            (p.statement.as_str(), p.ranges[0]),
+            ("HGETALL b", Utf16Range::new(8, 9))
+        );
+        assert!(prepare("\n\n", none, 1, DatabaseEngine::Redis).is_err());
+        let p = prepare(redis, Utf16Range::new(0, 5), 0, DatabaseEngine::Redis).unwrap();
+        assert_eq!(p.statement, "GET a");
+        assert_eq!(prepare_script("GET a", DatabaseEngine::Redis).unwrap(), "GET a");
     }
 }

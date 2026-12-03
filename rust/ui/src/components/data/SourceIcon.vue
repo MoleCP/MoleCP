@@ -1,14 +1,14 @@
 <script setup lang="ts">
 // Tunnel status dot + data source badge (SourceIcon): green connected, orange connecting, red failed, grey ring off;
-// MY = MySQL / MariaDB, PG = PostgreSQL, CH = ClickHouse, SQL = not recognized, MCP = remote MCP server (ADR 0036). Letter badges, no vendor
+// MY = MySQL / MariaDB, PG = PostgreSQL, CH = ClickHouse, SQ = SQLite, MG = MongoDB, RD = Redis (ADR 0054), SQL = not recognized, MCP = remote MCP server (ADR 0036). Letter badges, no vendor
 // logos (ADR 0027).
 import { computed } from "vue";
 import type { SourceKind, TunnelStatus } from "../../lib/api-data";
 
 const props = defineProps<{ kind: SourceKind; tunnel: TunnelStatus["state"] }>();
-const badge = computed(() => ({ mysql: "MY", postgresql: "PG", clickhouse: "CH", sqlite: "SQ", sql: "SQL", mcp: "MCP" })[props.kind]);
+const badge = computed(() => ({ mysql: "MY", postgresql: "PG", clickhouse: "CH", sqlite: "SQ", mongodb: "MG", redis: "RD", sql: "SQL", mcp: "MCP" })[props.kind]);
 const badgeColor = computed(
-  () => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", clickhouse: "var(--d-badge-ch)", sqlite: "var(--d-badge-lite)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind],
+  () => ({ mysql: "var(--d-badge-mysql)", postgresql: "var(--d-badge-pg)", clickhouse: "var(--d-badge-ch)", sqlite: "var(--d-badge-lite)", mongodb: "var(--d-badge-mongo)", redis: "var(--d-badge-redis)", sql: "var(--d-badge-sql)", mcp: "var(--d-badge-mcp)" })[props.kind],
 );
 const dot = computed(() => ({ connected: "var(--d-ok)", connecting: "var(--d-orange)", failed: "var(--d-error)", disconnected: "" })[props.tunnel]);
 </script>

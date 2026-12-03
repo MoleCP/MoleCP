@@ -75,7 +75,7 @@ function tableMenu(event: MouseEvent, table: string) {
       <template v-if="browser.server">
         <div v-if="browser.server.tunnel.state === 'connected'" class="d-row d-caption" style="gap: 4px">
           <span class="d-row" style="color: var(--d-ok); gap: 4px">
-            <DIcon name="dot" :size="9" fill /> {{ isMcp ? (browser.server.mcp?.direct ? "Connected" : "Connected via tunnel") : "Tunnel connected" }}
+            <DIcon name="dot" :size="9" fill /> {{ isMcp ? (browser.server.mcp?.direct ? "Connected" : "Connected via tunnel") : browser.engine === "sqlite" ? "File – no tunnel needed" : "Tunnel connected" }}
           </span>
           <button v-if="isMcp" v-dtip="'Ends the session with the MCP server; its tunnel stays open (Connect tab)'" class="d-link" @click="browser.disconnect()">Disconnect</button>
         </div>

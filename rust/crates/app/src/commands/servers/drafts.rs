@@ -85,6 +85,8 @@ pub enum EngineDraft {
     Postgresql,
     Clickhouse,
     Sqlite,
+    Mongodb,
+    Redis,
 }
 
 /// `tls:` of a database module (ADR 0047).
@@ -351,6 +353,8 @@ impl ModuleDraft {
                     DatabaseEngine::Clickhouse => EngineDraft::Clickhouse,
                     DatabaseEngine::Sqlite => EngineDraft::Sqlite,
                     DatabaseEngine::Postgresql => EngineDraft::Postgresql,
+                    DatabaseEngine::Mongodb => EngineDraft::Mongodb,
+                    DatabaseEngine::Redis => EngineDraft::Redis,
                 };
                 d.local_port = port_text(db.local_port);
                 d.target.clone_from(&db.target);
@@ -508,6 +512,8 @@ impl ModuleDraft {
                     EngineDraft::Clickhouse => DatabaseEngine::Clickhouse,
                     EngineDraft::Sqlite => DatabaseEngine::Sqlite,
                     EngineDraft::Postgresql => DatabaseEngine::Postgresql,
+                    EngineDraft::Mongodb => DatabaseEngine::Mongodb,
+                    EngineDraft::Redis => DatabaseEngine::Redis,
                 };
                 ModuleKind::Database(DatabaseModule {
                     name: if name.is_empty() {

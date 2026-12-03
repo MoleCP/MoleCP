@@ -21,9 +21,11 @@ fn collect(state: &DataState, source: &str) -> bool {
         Ok(validate::AnySource::Mcp(mcp)) => {
             mcp_data::connection_state(info, &state.data.remote, &mcp) == TunnelStatus::Connected
         }
-        Ok(found) => found
-            .tunnel()
-            .is_none_or(|tunnel| info.tunnel_state(tunnel) == TunnelStatus::Connected),
+        // a SQLite file has no tunnel (ADR 0052): its ssh login runs with the read – Reload and opening it in the Data
+        // tab read the table list (user 2026-12-03: "read the files automatically", translated)
+        Ok(validate::AnySource::Database(found)) => {
+            molecp_data::db::source_state(info, &found.db) == TunnelStatus::Connected
+        }
         Err(_) => info.tunnel_state(source_server_id(source)) == TunnelStatus::Connected,
     };
     if connected && !state.data.updater.is_running(source) {
@@ -126,11 +128,15 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                     module: source.label.clone(),
                     engine: source.engine.dialect_name(),
                     tunnel: TunnelDto::new(
-                        info.tunnel_state(if source.tunnel.is_empty() {
-                            &server.id
+                        if source.sqlite.is_some() {
+                            molecp_data::db::source_state(info, &source)
                         } else {
-                            &source.tunnel
-                        }),
+                            info.tunnel_state(if source.tunnel.is_empty() {
+                                &server.id
+                            } else {
+                                &source.tunnel
+                            })
+                        },
                         || blocker.clone(),
                     ),
                     ai_named: source.ai != AiAccess::Auto,

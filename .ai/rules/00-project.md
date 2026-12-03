@@ -88,6 +88,9 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/source.rs` | Server picker icons of the Data tab |
 | `sql/src/catalog.rs` | Catalog tables as the completion needs them |
 | `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
+| `sql/src/sqlite.rs` | `SQLite` scripts and output (ADR 0052): row limit, `-readonly -safe` arguments, ascii-mode parser, batch text |
+| `sql/src/mongo.rs` | `MongoDB` requests (ADR 0054): shell-syntax parser, the read-only check (no JavaScript, `$where`/`$out`/…), ordered documents (`Doc`), the fixed mongosh script, documents → rows, sampled fields, indexes |
+| `sql/src/redis.rs` | `Redis` commands (ADR 0054): redis-cli word splitting + re-quoting, the read command allowlist, replies → rows, key browser helpers (SCAN, groups, previews) |
 | `sql/src/text.rs` | String helpers of the crate |
 | `sql/src/self_test.rs` | Self-test cases: Data tab queries, read-only check, formats |
 | `catalog/src/lib.rs` | Pure logic of the MCP data features root |
@@ -105,6 +108,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
+| `platform/src/memfile.rs` | Memory file for a decrypted `SQLite` copy (Linux memfd, macOS 0600 temp file – ADR 0052) |
 | `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
 | `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
@@ -152,7 +156,10 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
 | `engine/src/hooks.rs` | What the managers need from `molecp-auth` |
 | `data/src/lib.rs` | Database and MCP parts root |
-| `data/src/db.rs` | Database connection of a server, MySQL/PostgreSQL client processes (read-only transaction) |
+| `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, mongosh script, redis-cli) |
+| `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy, local files |
+| `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
+| `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
@@ -189,7 +196,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`$XDG_RUNTIME_DIR`).
 - App runtime folder (ADR 0041, `paths::app_runtime_dir`, 0700): macOS `~/Library/Caches/MoleCP/` (Linux
   `/run/user/<uid>/molecp/`, fallback `/tmp/molecp-<uid>/`): `connections.conf` (app-internal config, written before
-  every ssh start), `cm-*` control sockets, terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
+  every ssh start), `cm-*` control sockets, `mongosh-home/` (mongosh's private home: config without telemetry and logs – ADR 0054),
+  terminal scripts (`*.command` / `*.sh`), short-lived `test-login.conf` /
   `test-login.batch` / `upload-<id>.batch`.
 - Logs (ADR 0041, `paths::log_dir`, 0700, `EnginePaths::log_file`): macOS `~/Library/Logs/MoleCP/` (Linux
   `~/.local/state/molecp/log/`): `session-*.log`, `mount-*.log`, `tunnel-*.log` (all attempts appended,

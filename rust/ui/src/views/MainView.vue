@@ -5,6 +5,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
 import { api, type DataSection, type MainTab } from "../lib/api";
 import { onDataEvent } from "../lib/api-data";
+import { consumeMainQuery } from "../lib/route";
 import { useDataShared } from "../stores/dataShared";
 import { primaryMod, shortcut } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
@@ -96,8 +97,17 @@ const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
   select("data");
 });
 onBeforeUnmount(stopOpenQuery);
+// MCP activity → "Open in Data" (Redis key group – Redis has no Query pane, ADR 0054 addendum 2026-12-02)
+const stopOpenTable = onDataEvent("data-open-table", (payload) => {
+  dataShared.openTableRequest = payload;
+  if (!st.settings) return;
+  st.setUi("dataSection", "databases");
+  select("data");
+});
+onBeforeUnmount(stopOpenTable);
 // Opened with #/?tab=… (panel buttons, "Show…" in Settings)
-// The route's tab applies once, when the settings are loaded (later reloads must not reset the user's choice).
+// The route's tab applies once, when the settings are loaded, and then leaves the URL (consumeMainQuery) – a page
+// reload must not reset the user's choice to the tab of an earlier request.
 let routeTabApplied = false;
 watch(
   () => st.settings !== null,
@@ -106,12 +116,15 @@ watch(
     routeTabApplied = true;
     if (props.tab) select(props.tab);
     applySection();
+    consumeMainQuery();
   },
   { immediate: true },
 );
 watch(() => [props.tab, props.section] as const, ([t]) => {
-  if (t && st.settings) select(t);
+  if (!t || !st.settings) return;
+  select(t);
   applySection();
+  consumeMainQuery();
 });
 
 function key(e: KeyboardEvent) {

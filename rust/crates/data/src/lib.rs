@@ -22,6 +22,8 @@ pub mod mcp_data;
 pub mod mcp_log;
 pub mod mcp_sessions;
 pub mod mcp_stdio;
+pub mod mongo_session;
+pub mod nosql;
 pub mod registration;
 pub mod remote;
 pub mod reset;

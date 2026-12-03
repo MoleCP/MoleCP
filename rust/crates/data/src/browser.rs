@@ -382,6 +382,9 @@ impl DataContext {
             Ok(s) => s,
             Err(e) => return done(String::new(), Err(e), false),
         };
+        if source.db.engine.is_nosql() {
+            return self.nosql_load_page(&source, request, started);
+        }
         let (query, binary) = Self::page_query(&source, request);
         let statement = query.select();
         if let Err(e) = self.require_tunnel(&source) {
@@ -430,6 +433,9 @@ impl DataContext {
             return self.mcp_count_rows(&self.mcp_source(&request.server)?, request);
         }
         let source = self.source(&request.server)?;
+        if source.db.engine.is_nosql() {
+            return self.nosql_count(&source, request);
+        }
         let (query, _) = Self::page_query(&source, request);
         self.require_tunnel(&source)?;
         let checked = query
@@ -453,8 +459,16 @@ impl DataContext {
             return self.mcp_structure(&self.mcp_source(server)?, table);
         }
         let source = self.source(server)?;
+        if source.db.engine == DatabaseEngine::Redis {
+            return Ok(crate::nosql::redis_structure());
+        }
         let reference = Self::table_ref(&source, table);
         self.require_tunnel(&source)?;
+        if source.db.engine == DatabaseEngine::Mongodb {
+            let connection = self.connection(&source)?;
+            return crate::nosql::mongo_structure(&connection, &table.schema, &table.name)
+                .map_err(|e| self.query_error(&source, &connection, e));
+        }
         let (Some(columns), Some(keys), Some(foreign)) = (
             TableStructure::columns_query(&reference),
             TableStructure::keys_query(&reference),
@@ -477,6 +491,17 @@ impl DataContext {
             ));
         }
         let source = self.source(server)?;
+        if source.db.engine.is_nosql() {
+            return Err(DataError::Unavailable(format!(
+                "The schema overview is for SQL databases – {} lists its {} in the sidebar.",
+                source.db.engine.title(),
+                if source.db.engine == DatabaseEngine::Redis {
+                    "key groups"
+                } else {
+                    "collections"
+                }
+            )));
+        }
         let reference = TableRef::new(source.db.engine, schema, "");
         self.require_tunnel(&source)?;
         let engine = reference.engine;
@@ -588,6 +613,12 @@ impl DataContext {
         }
         let (statement, database, binary) = match export {
             ExportSource::Table {
+                table, filter, order, ..
+            } if engine.is_nosql() => {
+                let connection = self.connection(&source)?;
+                return self.nosql_export(&source, &connection, table, filter, order);
+            }
+            ExportSource::Table {
                 table,
                 structure,
                 filter,
@@ -630,6 +661,166 @@ impl DataContext {
             .map_err(|e| self.query_error(&source, &connection, e))?;
         let (rows, capped) = binary::format(&table, &binary).limited(usize::try_from(EXPORT_MAX_ROWS).unwrap_or(0));
         Ok((rows, capped))
+    }
+}
+
+// MARK: MongoDB / Redis (ADR 0054)
+
+impl DataContext {
+    fn order_pairs(order: &[SortKey]) -> Vec<(String, bool)> {
+        order.iter().map(|k| (k.column.clone(), k.descending)).collect()
+    }
+
+    /// A page of a collection (`find` with the filter document) or of a key group (the key browser – a filter is a
+    /// glob pattern that replaces the group's).
+    fn nosql_load_page(&self, source: &Source, request: &PageRequest, started: Instant) -> Page {
+        let limit = request.limit.clamp(1, TableQuery::MAX_LIMIT);
+        let offset = request.offset.max(0);
+        let done = |sql: String, result: Result<TabularResult, DataError>, has_next: bool| Page {
+            sql,
+            result,
+            elapsed: started.elapsed(),
+            has_next,
+        };
+        let table = &request.table;
+        if source.db.engine == DatabaseEngine::Redis {
+            let pattern = redis_pattern(table, &request.filter);
+            let descending = request.order.first().is_some_and(|k| k.column == "key" && k.descending);
+            let statement = format!(
+                "SCAN … MATCH {} (keys {}–{})",
+                molecp_sql::redis::quote(pattern.as_bytes()),
+                offset + 1,
+                offset + limit
+            );
+            if let Err(e) = self.require_tunnel(source) {
+                return done(statement, Err(e), false);
+            }
+            let connection = match self.connection(source) {
+                Ok(c) => c,
+                Err(e) => return done(statement, Err(e), false),
+            };
+            let limit = usize::try_from(limit).unwrap_or(100).min(REDIS_PAGE_MAX);
+            let offset = usize::try_from(offset).unwrap_or(0);
+            return match crate::nosql::redis_page(&connection, &table.schema, &pattern, descending, offset, limit) {
+                Ok((mut rows, more)) => {
+                    // other columns sort the page only (SCAN has no order)
+                    if let Some(key) = request.order.first().filter(|k| k.column != "key")
+                        && let Some(index) = rows.columns.iter().position(|c| *c == key.column)
+                    {
+                        rows = rows.sorted(index, key.descending);
+                    }
+                    self.remember_filter(source, request);
+                    done(statement, Ok(rows), more)
+                }
+                Err(e) => done(statement, Err(self.query_error(source, &connection, e)), false),
+            };
+        }
+        let built = molecp_sql::mongo::page_request(
+            &table.name,
+            &request.filter,
+            &Self::order_pairs(&request.order),
+            offset,
+            Some(limit),
+        );
+        let statement = match built {
+            Ok(request) => request.shell(),
+            Err(rejection) => {
+                return done(
+                    String::new(),
+                    Err(DataError::Refused(format!("Filter refused: {rejection}"))),
+                    false,
+                );
+            }
+        };
+        if let Err(e) = self.require_tunnel(source) {
+            return done(statement, Err(e), false);
+        }
+        let connection = match self.connection(source) {
+            Ok(c) => c,
+            Err(e) => return done(statement, Err(e), false),
+        };
+        match connection.run_table(&statement, Some(&table.schema), limit) {
+            Ok(rows) => {
+                let more = i64::try_from(rows.rows.len()).unwrap_or(i64::MAX) >= limit;
+                self.remember_filter(source, request);
+                done(statement, Ok(rows), more)
+            }
+            Err(error) => done(statement, Err(self.query_error(source, &connection, error)), false),
+        }
+    }
+
+    fn remember_filter(&self, source: &Source, request: &PageRequest) {
+        let key = table_key(&source.db.id, &request.table);
+        let filter = request.filter.clone();
+        self.app.update_settings(&mut |s| {
+            store::remember_filter(&mut s.ui, &key, &filter);
+        });
+    }
+
+    fn nosql_count(&self, source: &Source, request: &PageRequest) -> Result<String, DataError> {
+        self.require_tunnel(source)?;
+        let table = &request.table;
+        if source.db.engine == DatabaseEngine::Redis {
+            let connection = self.connection(source)?;
+            return crate::nosql::redis_count(&connection, &table.schema, &redis_pattern(table, &request.filter))
+                .map_err(|e| self.query_error(source, &connection, e));
+        }
+        let statement = molecp_sql::mongo::count_request(&table.name, &request.filter)
+            .map_err(|r| DataError::Refused(format!("Filter refused: {r}")))?
+            .shell();
+        let connection = self.connection(source)?;
+        let result = connection
+            .run_table(&statement, Some(&table.schema), 2)
+            .map_err(|e| self.query_error(source, &connection, e))?;
+        Ok(result
+            .rows
+            .first()
+            .and_then(|r| r.first().cloned().flatten())
+            .unwrap_or_else(|| "count failed".into()))
+    }
+
+    fn nosql_export(
+        &self,
+        source: &Source,
+        connection: &DatabaseConnection,
+        table: &CatalogTable,
+        filter: &str,
+        order: &[SortKey],
+    ) -> Result<(TabularResult, bool), DataError> {
+        if source.db.engine == DatabaseEngine::Redis {
+            let descending = order.first().is_some_and(|k| k.column == "key" && k.descending);
+            let max = molecp_sql::redis::BROWSE_MAX_KEYS;
+            let (rows, more) = crate::nosql::redis_page(
+                connection,
+                &table.schema,
+                &redis_pattern(table, filter),
+                descending,
+                0,
+                max,
+            )
+            .map_err(|e| self.query_error(source, connection, e))?;
+            return Ok((rows, more));
+        }
+        let statement = molecp_sql::mongo::page_request(&table.name, filter, &Self::order_pairs(order), 0, None)
+            .map_err(|r| DataError::Refused(r.message))?
+            .shell();
+        let rows = connection
+            .run_table(&statement, Some(&table.schema), EXPORT_MAX_ROWS + 1)
+            .map_err(|e| self.query_error(source, connection, e))?;
+        Ok(rows.limited(usize::try_from(EXPORT_MAX_ROWS).unwrap_or(0)))
+    }
+}
+
+/// Keys of one page of the Redis key browser at most (each key costs a few commands).
+const REDIS_PAGE_MAX: usize = 1000;
+
+/// The key pattern of a Redis page: the filter (a glob) or the group (`user:*`).
+fn redis_pattern(table: &CatalogTable, filter: &str) -> String {
+    let filter = filter.trim();
+    if filter.is_empty() {
+        table.name.clone()
+    } else {
+        filter.to_owned()
     }
 }
 

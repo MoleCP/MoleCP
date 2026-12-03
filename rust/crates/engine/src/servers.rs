@@ -661,6 +661,43 @@ impl<'a> View<'a> {
             }
             // no forward, no port – never reached (`forward_port` is None)
             DatabaseEngine::Sqlite => Vec::new(),
+            // ADR 0054: the login's database is the authentication database (MongoDB URI semantics)
+            DatabaseEngine::Mongodb => {
+                let mut command = format!("{exe} --host 127.0.0.1 --port {port}");
+                if login.is_some() {
+                    let _ = write!(command, " --username {user}");
+                    if !database.is_empty() {
+                        let _ = write!(command, " --authenticationDatabase {database}");
+                    }
+                }
+                vec![
+                    ("mongosh Command".into(), command),
+                    (
+                        "Connection URL".into(),
+                        if login.is_some() {
+                            format!("mongodb://{encoded}@127.0.0.1:{port}/{database}?directConnection=true")
+                        } else {
+                            format!("mongodb://127.0.0.1:{port}/?directConnection=true")
+                        },
+                    ),
+                ]
+            }
+            DatabaseEngine::Redis => {
+                let mut command = format!("{exe} -h 127.0.0.1 -p {port}");
+                if login.is_some() && !user.is_empty() && user != "default" {
+                    let _ = write!(command, " --user {user}");
+                }
+                if login.is_some() && has_saved_secrets {
+                    command += " --askpass";
+                }
+                if !database.is_empty() {
+                    let _ = write!(command, " -n {database}");
+                }
+                vec![
+                    ("redis-cli Command".into(), command),
+                    ("Connection URL".into(), format!("redis://127.0.0.1:{port}/{database}")),
+                ]
+            }
         })
     }
 }

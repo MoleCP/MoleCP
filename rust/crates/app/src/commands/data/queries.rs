@@ -18,8 +18,8 @@ use tauri::{Manager as _, State};
 
 use super::cache::KeptResult;
 use super::dto::{
-    self, CompletionItemDto, DataErrorDto, DataWindowState, FunctionHintDto, OpenQueryEvent, Pane, QueryRunDto,
-    QueryTabsDto, SavedQueryDto, SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
+    self, CompletionItemDto, DataErrorDto, DataWindowState, FunctionHintDto, OpenQueryEvent, OpenTableEvent, Pane,
+    QueryRunDto, QueryTabsDto, SavedQueryDto, SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
 };
 use super::tables::{sort_keys, table_key};
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
@@ -282,6 +282,81 @@ pub fn data_query_duplicate(
     Ok(SavedQueryDto::from(&copy))
 }
 
+/// The Data tab's source id of a name from the MCP activity log: the log keeps the name the AI assistant passed (any
+/// alias, any case) – tab, event and the main window's server need the source id, or the Data tab cannot find the
+/// server and stays on the one shown before. A database the Data tab does not list would open on another one (main
+/// window) or not at all – say why instead.
+fn logged_source(data: &State<'_, Data>, server_id: String, what: &str) -> CmdResult<String> {
+    let server_id = match validate::data_source(&data.0.data, &server_id) {
+        Ok(validate::AnySource::Database(source)) => source.db.id,
+        Ok(validate::AnySource::Mcp(_)) => server_id,
+        Err(error) => molecp_data::db::find_source_by_name(data.0.data.app.as_ref(), &server_id)
+            .map(|(_, source)| source.id)
+            .ok_or(error)?,
+    };
+    if !molecp_data::mcp_data::is_mcp(&server_id) && !data.0.data.sources().iter().any(|s| s.db.id == server_id) {
+        return Err(CommandError::input(format!(
+            "“{server_id}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open {what}."
+        )));
+    }
+    Ok(server_id)
+}
+
+/// MCP activity → "Open in Data" of a Redis `browse_table` (ADR 0054 addendum 2026-12-02 – Redis has no Query pane):
+/// the key group with the pattern the AI assistant used in the filter field, read by the Data tab like a click on the
+/// group (user 2026-12-03). Where it opens follows `data_query_open`: the main
+/// window when it shows that database already or is not open, otherwise an extra Data window.
+#[tauri::command]
+pub async fn data_table_open(
+    app: tauri::AppHandle,
+    data: State<'_, Data>,
+    server_id: String,
+    table: String,
+    filter: String,
+) -> CmdResult<()> {
+    let server_id = logged_source(&data, server_id, "the key group")?;
+    if !data
+        .0
+        .data
+        .sources()
+        .iter()
+        .any(|s| s.db.id == server_id && s.db.engine == DatabaseEngine::Redis)
+    {
+        return Err(CommandError::input(
+            "“Open in Data” is for Redis key groups – use “Open in Query”.",
+        ));
+    }
+    validate::text("Table", &table, validate::MAX_NAME, false)?;
+    validate::text("Filter", &filter, validate::MAX_FILTER, false)?;
+    let open = OpenTableEvent {
+        server_id: server_id.clone(),
+        table,
+        filter,
+    };
+    let info = data.0.tunnel_info();
+    let main_open = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    let main_server = store::data_server(&info.settings().ui);
+    if main_open && main_server.is_some_and(|s| s != server_id) {
+        let initial = DataWindowState {
+            server_id: Some(server_id),
+            table: None,
+            pane: Pane::Data,
+            query: None,
+            open_table: Some(open),
+        };
+        super::windows::open_window(&data.0, initial)?;
+        return Ok(());
+    }
+    if store::data_server(&info.settings().ui).as_deref() != Some(server_id.as_str()) {
+        info.update_settings(&mut |s| store::set_data_server(&mut s.ui, Some(&server_id)));
+    }
+    data.0.emit("data-open-table", open);
+    crate::commands::open_main_window(app, Some("data".to_owned()), None);
+    Ok(())
+}
+
 /// A statement from elsewhere (MCP activity log → "Open in Query") as a temporary query tab of its database. Only the
 /// editor gets the text – running it passes the Query tab's checks like anything typed.
 /// Where it opens (user 2026-12-01, translated: "otherwise we shift the scope of connection a in the main window"):
@@ -297,20 +372,18 @@ pub async fn data_query_open(
     database: Option<String>,
     name: Option<String>,
 ) -> CmdResult<SavedQueryDto> {
-    // the log keeps the name the AI assistant passed (any alias, any case) – tab, event and the main window's server
-    // need the source id, or the Data tab cannot find the server and stays on the one shown before
-    let server_id = match validate::data_source(&data.0.data, &server_id) {
-        Ok(validate::AnySource::Database(source)) => source.db.id,
-        Ok(validate::AnySource::Mcp(_)) => server_id,
-        Err(error) => molecp_data::db::find_source_by_name(data.0.data.app.as_ref(), &server_id)
-            .map(|(_, source)| source.id)
-            .ok_or(error)?,
-    };
-    // a database the Data tab does not list would open on another one (main window) or not at all – say why instead
-    if !molecp_data::mcp_data::is_mcp(&server_id) && !data.0.data.sources().iter().any(|s| s.db.id == server_id) {
-        return Err(CommandError::input(format!(
-            "“{server_id}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open the query."
-        )));
+    let server_id = logged_source(&data, server_id, "the query")?;
+    // Redis has no Query pane (ADR 0054 addendum 2026-12-02) – the activity offers "Open in Data" for its key browser
+    if data
+        .0
+        .data
+        .sources()
+        .iter()
+        .any(|s| s.db.id == server_id && s.db.engine == DatabaseEngine::Redis)
+    {
+        return Err(CommandError::input(
+            "Redis has no Query tab – copy the command, or open a key group in the Data tab.",
+        ));
     }
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
     let database = database_arg(database)?;
@@ -333,6 +406,7 @@ pub async fn data_query_open(
             table: None,
             pane: Pane::Query,
             query: Some(tab.id.clone()),
+            open_table: None,
         };
         super::windows::open_window(&data.0, initial)?;
         return Ok(SavedQueryDto::from(&tab));
@@ -475,6 +549,10 @@ pub async fn data_completions(
     if let Some(table) = &context_table {
         validate::text("Table", table, validate::MAX_NAME, false)?;
     }
+    // MongoDB requests and Redis commands are no SQL – no SQL completion (ADR 0054)
+    if engine.is_nosql() {
+        return Ok(None);
+    }
     blocking(move || {
         let catalog = state.catalog(&server_id)?;
         let tables: Vec<molecp_sql::catalog::CatalogTable> = catalog.tables.iter().map(dto::sql_table).collect();
@@ -507,6 +585,7 @@ pub async fn data_completions(
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
                 (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
             }
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
         };
         let context_tables: Vec<molecp_sql::catalog::CatalogTable> = context.into_iter().collect();
         let ctx = Context {

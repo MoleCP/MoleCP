@@ -37,6 +37,10 @@
 //   data_query_open            { serverId, sql, database?, name? }             → SavedQuery (temporary tab, main window
 //                                                                                to the front on Data → Query; event
 //                                                                                data-open-query)
+//   data_table_open            { serverId, table, filter }                     → void (MCP activity → "Open in Data" of a
+//                                                                                Redis key group: main window or a new Data
+//                                                                                window shows it, filter applied; event
+//                                                                                data-open-table)
 //   data_query_duplicate       { windowId, serverId, id }                      → SavedQuery
 //   data_query_close           { serverId, id }                                → SavedQuery[] (never empty)
 //   data_query_select          { windowId, serverId, id }                      → void   (main window remembers it)
@@ -98,6 +102,8 @@
 //   data-catalog-changed       { serverId }                         catalog collected / failed / deleted
 //   data-store-changed         { what: "queries"|"hidden"|"filters", serverId }  shared state changed in another window
 //   data-open-query            { serverId, query }                  main window's Data tab shows this tab (data_query_open)
+//   data-open-table            { serverId, table, filter }          main window's Data tab shows this key group with the
+//                                                                   pattern in the filter field (data_table_open)
 //   catalog-overview-changed   {}                                   MCP catalog list (updated, running, failures)
 //   glossary-file-changed      {}                                   glossary.yaml changed on disk (git pull, sync)
 //   db-logins-changed          {}
@@ -107,10 +113,13 @@
 
 import type { McpLogEntry } from "./api";
 
-/** SQL dialect of a Data source – MariaDB is "mysql" (ADR 0051), ClickHouse its own (ADR 0052). */
-export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite";
+/** SQL dialect of a Data source – MariaDB is "mysql" (ADR 0051), ClickHouse its own (ADR 0052); MongoDB requests and
+ *  Redis commands are no SQL (ADR 0054). */
+export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis";
+/** MongoDB / Redis: no SQL editor features (completion, function help, Format, WHERE quick filters). */
+export const isNoSql = (engine: Engine | null | undefined) => engine === "mongodb" || engine === "redis";
 /** Badge of a Data server: MY / PG / SQL (engine of the forward, ADR 0027) */
-export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "sql" | "mcp";
+export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "sql" | "mcp";
 export type ColumnKind = "integer" | "decimal" | "text" | "date" | "json" | "binary" | "enumeration" | "bool" | "other";
 
 export type TunnelStatus =
@@ -533,6 +542,9 @@ export interface DataWindowState {
   serverId: string | null;
   table: string | null;
   pane: DataPaneKind;
+  /** A Data window opened by MCP activity → "Open in Data" (Redis key group + pattern) – sent by the
+   *  engine only, ignored when the frontend sends it */
+  openTable?: { table: string; filter: string } | null;
 }
 
 // MARK: MCP types
@@ -681,6 +693,7 @@ export type DataEvent =
   | { name: "data-catalog-changed"; payload: { serverId: string } }
   | { name: "data-store-changed"; payload: { what: "queries" | "hidden" | "filters"; serverId: string } }
   | { name: "data-open-query"; payload: { serverId: string; query: SavedQuery } }
+  | { name: "data-open-table"; payload: { serverId: string; table: string; filter: string } }
   | { name: "catalog-overview-changed"; payload: Record<string, never> }
   | { name: "glossary-file-changed"; payload: Record<string, never> }
   | { name: "db-logins-changed"; payload: Record<string, never> }
@@ -767,6 +780,7 @@ export const dataApi = {
   updateQuery: (args: { serverId: string; id: string; sql?: string; name?: string; database?: string | null; temporary?: boolean }) =>
     call<void>("data_query_update", args),
   openQuery: (args: { serverId: string; sql: string; database?: string | null; name?: string }) => call<SavedQuery>("data_query_open", args),
+  openTable: (args: { serverId: string; table: string; filter: string }) => call<void>("data_table_open", args),
   duplicateQuery: (windowId: string, serverId: string, id: string) => call<SavedQuery>("data_query_duplicate", { windowId, serverId, id }),
   closeQuery: (serverId: string, id: string) => call<SavedQuery[]>("data_query_close", { serverId, id }),
   selectQuery: (windowId: string, serverId: string, id: string) => call<void>("data_query_select", { windowId, serverId, id }),

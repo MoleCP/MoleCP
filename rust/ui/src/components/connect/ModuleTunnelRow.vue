@@ -14,8 +14,13 @@ const o = useOverview();
 const f = computed(() => props.forward);
 const t = computed(() => f.value.tunnel);
 const active = computed(() => t.value.state === "connecting" || t.value.state === "connected");
-const dot = computed(() => ({ disconnected: "", connecting: "orange", connected: "green", failed: "red" })[t.value.state]);
+// a SQLite file is always readable (no tunnel) – green like a connected module (user 2026-12-03)
+const dot = computed(() =>
+  noTunnel.value ? "green" : ({ disconnected: "", connecting: "orange", connected: "green", failed: "red" })[t.value.state],
+);
 const statusText = computed(() => (t.value.state === "connected" ? "Connected" : t.value.state === "disconnected" ? null : t.value.message ?? null));
+/** A SQLite file (ADR 0052) is read in the Data tab with the query – no tunnel, no port, nothing to connect. */
+const noTunnel = computed(() => f.value.engine === "sqlite");
 const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.kind === "mcp" ? "sparkles" : "transfer"));
 </script>
 
@@ -27,8 +32,10 @@ const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.
       <span class="ellipsis">{{ f.label }} <span class="muted small">→ {{ f.target }}</span></span>
       <span v-if="statusText" class="small selectable two" :class="t.state === 'failed' ? 'red' : 'muted'">{{ statusText }}</span>
     </div>
-    <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label />
-    <FavoriteMenu :server="server" :entry="f.key" @new-group="emit('newGroup', $event)" />
+    <template v-if="!noTunnel">
+      <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label />
+      <FavoriteMenu :server="server" :entry="f.key" @new-group="emit('newGroup', $event)" />
+    </template>
     <button class="icon-btn" :class="{ invisible: !f.hasLog }" :disabled="!f.hasLog" v-tip="'Show the ssh log of this module'" @click="emit('log', f.key)">
       <Icon name="log" />
     </button>
@@ -42,7 +49,8 @@ const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.
     <span v-else class="icon-btn invisible" />
     <span class="icon-btn invisible" />
     <div class="action">
-      <button v-if="active" class="btn" @click="o.run(() => api.disconnect(f.key))">Disconnect</button>
+      <span v-if="noTunnel" class="muted small" v-tip="'A SQLite file needs no tunnel – open it in the Data tab'">No tunnel</span>
+      <button v-else-if="active" class="btn" @click="o.run(() => api.disconnect(f.key))">Disconnect</button>
       <button v-else class="btn" :disabled="!!o.blocker || !f.portText" v-tip="f.portText ? `Connect ${f.label} only` : 'Turned off – set a local port'" @click="o.run(() => api.connect(f.key))">Connect</button>
     </div>
   </div>

@@ -687,6 +687,7 @@ impl ControlHandler {
         let database = request.get("database").and_then(Value::as_str);
         self.log_update(request, |e| {
             e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
             if let Some(database) = database.or(connection.database.as_deref()).filter(|d| !d.is_empty()) {
                 e.detail("database", database);
             }
@@ -730,6 +731,9 @@ impl ControlHandler {
     fn browse(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
         let id = &source.id;
         self.log_update(request, |e| e.set_target(id));
+        if source.engine.is_nosql() {
+            return self.nosql_browse(server, source, request);
+        }
         let rejected = |rejection: String| {
             self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
             error(rejection)
@@ -762,10 +766,90 @@ impl ControlHandler {
         let database = query.table.connection_database().to_owned();
         self.log_update(request, |e| {
             e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
             e.detail("database", &database);
             e.detail("user", &connection.user);
         });
         let output = connection.run(&statement, Some(&database), query.limit, Some(client::MAX_OUTPUT));
+        self.answer(source, &connection, &output)
+    }
+
+    /// `browse_table` of a `MongoDB` collection (`find` with the filter document) or a `Redis` key group (the key
+    /// browser; the filter is a glob pattern). The same order as SQL: build and check first, then tunnel and login.
+    fn nosql_browse(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value) -> Value {
+        let id = &source.id;
+        let rejected = |rejection: String| {
+            self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
+            error(rejection)
+        };
+        let name = request.get("table").and_then(Value::as_str).unwrap_or_default();
+        let Some((schema, table)) = Self::nosql_name(name) else {
+            return rejected(format!(
+                "Table “{name}” – name it as in the catalog: database.collection (Redis: db0.prefix:*)."
+            ));
+        };
+        let filter = request.get("filter").and_then(Value::as_str).unwrap_or_default();
+        let order = match table::parse_order(request.get("order").and_then(Value::as_str).unwrap_or_default()) {
+            Ok(order) => order,
+            Err(r) => return rejected(format!("Rejected: {r}")),
+        };
+        let limit = client::clamp_max_rows(Some(
+            json_int(request.get("limit")).unwrap_or(TableQuery::DEFAULT_LIMIT),
+        ));
+        let offset = json_int(request.get("offset")).unwrap_or(0).max(0);
+        let mongo = source.engine == DatabaseEngine::Mongodb;
+        let statement = if mongo {
+            let pairs: Vec<(String, bool)> = order.iter().map(|k| (k.column.clone(), k.descending)).collect();
+            match molecp_sql::mongo::page_request(table, filter, &pairs, offset, Some(limit)) {
+                Ok(r) => r.shell(),
+                Err(r) => return rejected(format!("Rejected: {r}")),
+            }
+        } else {
+            let pattern = if filter.trim().is_empty() { table } else { filter.trim() };
+            format!("SCAN … MATCH {}", molecp_sql::redis::quote(pattern.as_bytes()))
+        };
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
+            return error(format!(
+                "{id} is not connected – call connect_server first (the user has to approve it)."
+            ));
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, true) {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        // Redis: the request is the key browser's `SCAN … MATCH` (many rounds) – table and pattern let the activity
+        // open the key group in the Data tab ("Open in Data", ADR 0054 addendum 2026-12-02); Redis has no Query pane
+        self.log_update(request, |e| {
+            e.set_request(&statement);
+            e.detail("engine", connection.engine.as_str());
+            e.detail("database", schema);
+            if !mongo {
+                e.detail("table", name);
+                let pattern = if filter.trim().is_empty() { table } else { filter.trim() };
+                e.detail("pattern", pattern);
+            }
+            e.detail("user", &connection.user);
+        });
+        let output = if mongo {
+            connection.run(&statement, Some(schema), limit, Some(client::MAX_OUTPUT))
+        } else {
+            let pattern = if filter.trim().is_empty() { table } else { filter.trim() };
+            let descending = order.first().is_some_and(|k| k.column == "key" && k.descending);
+            let limit = usize::try_from(limit).unwrap_or(100).min(1000);
+            let offset = usize::try_from(offset).unwrap_or(0);
+            match crate::nosql::redis_page(&connection, schema, pattern, descending, offset, limit) {
+                Ok((rows, _)) => molecp_catalog::catalog::RunOutput {
+                    text: client::finish_output(
+                        &molecp_sql::sqlite::batch_text(&rows),
+                        i64::try_from(limit).unwrap_or(i64::MAX),
+                        Some(client::MAX_OUTPUT),
+                        true,
+                    ),
+                    failed: false,
+                },
+                Err(text) => molecp_catalog::catalog::RunOutput { text, failed: true },
+            }
+        };
         self.answer(source, &connection, &output)
     }
 
@@ -777,6 +861,24 @@ impl ControlHandler {
         let name = request.get("table").and_then(Value::as_str).unwrap_or_default();
         if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
             return error(format!("{id} is not connected"));
+        }
+        // ADR 0054: MongoDB indexes are read live; a Redis key group has no keys
+        if source.engine == DatabaseEngine::Redis {
+            return json!({"ok": true, "text": "Keys:\nnone (Redis key group)\nForeign keys:\nnone"});
+        }
+        if source.engine == DatabaseEngine::Mongodb {
+            let Some((database, collection)) = Self::nosql_name(name) else {
+                return error(format!("“{name}” is not database.collection"));
+            };
+            let connection =
+                match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, false) {
+                    Ok(c) => c,
+                    Err(e) => return error(e.message),
+                };
+            return match crate::nosql::mongo_structure(&connection, database, collection) {
+                Ok(structure) => json!({"ok": true, "text": structure.keys_text()}),
+                Err(e) => error(e),
+            };
         }
         let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, false)
         {
@@ -836,6 +938,13 @@ impl ControlHandler {
             return json!({"ok": true, "failed": true, "text": format!("{}\n({hint})", output.text)});
         }
         json!({"ok": true, "failed": output.failed, "text": output.text})
+    }
+
+    /// `MongoDB` `database.collection` / `Redis` `db0.prefix:*` (ADR 0054): split at the **first** dot – database names
+    /// never contain one, collection names and key patterns may.
+    fn nosql_name(name: &str) -> Option<(&str, &str)> {
+        let (schema, table) = name.trim().split_once('.')?;
+        (!schema.is_empty() && !table.is_empty()).then_some((schema, table))
     }
 
     /// `all: false` (old MCP processes) leaves out servers not selected for Connect.

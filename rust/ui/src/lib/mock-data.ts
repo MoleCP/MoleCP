@@ -2109,6 +2109,15 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (!location.hash.startsWith("#/data/")) location.hash = "#/?tab=data";
       return query;
     }
+    case "data_table_open": {
+      // MCP activity → "Open in Data" (Redis key group): the main window's Data tab
+      const serverId = str(args, "serverId");
+      if (!server(serverId)) throw { kind: "input", message: `Unknown server: ${serverId}` };
+      store.windows["main"] = { serverId, table: null, pane: "data" };
+      emit("data-open-table", { serverId, table: str(args, "table"), filter: str(args, "filter") }, true);
+      if (!location.hash.startsWith("#/data/")) location.hash = "#/?tab=data";
+      return null;
+    }
     case "data_query_duplicate": {
       const serverId = str(args, "serverId");
       const list = queriesOf(serverId);

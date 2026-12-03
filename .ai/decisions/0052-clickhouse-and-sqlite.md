@@ -51,3 +51,11 @@ WAL mode may have recent data only in `-wal` (not copied) – read such files on
 - **Changes noticed automatically** (user's wish): `CatalogUpdater::update_local_files` – whenever the Data tab lists its
   sources – collects a local file's catalog when it is missing or the file changed after it (modification time).
   A SQLite file on a server gets its catalog through Reload / `refresh_catalog` (no automatic ssh login).
+
+**Addendum 2026-12-03 – a SQLite file on a server is read when it is opened** (user, translated: "I would like the
+files to be read automatically"): a SQLite module has no tunnel, so every "can it be read now?" check goes through
+`molecp_data::db::source_state` (always connected). The Data tab's server list, its status events, the catalog
+collection behind Reload / opening a source and the MCP tab's list asked the tunnel directly – the file showed as
+disconnected, "Connect" did nothing and Reload never started. Opening the source in the Data tab now reads a missing
+table list (a user action – the ssh login over the session master may ask for a PIN/passphrase); the automatic
+updater on connect still does not log in for it. The Connect tab shows "No tunnel" instead of port and Connect.

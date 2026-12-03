@@ -85,6 +85,11 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   (dummy values for the other `.env` variables), copy the client out (`docker cp <container>:/usr/bin/clickhouse`) and
   forward the port with `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork TCP:<container ip>:9000` (no `ulimits` in compose
   – the sandbox refuses `nofile`).
+- MongoDB / Redis (ADR 0054): `crates/data/tests/mongo_e2e.rs` (`MOLECP_TEST_MONGO_PORT` / `_PASSWORD`,
+  `MOLECP_TEST_MONGOSH`) and `redis_e2e.rs` (`MOLECP_TEST_REDIS_PORT` / `_PASSWORD` / `_CLI`) against `testenv`'s
+  `db-mongo` / `db-redis` (user `dev`, `DEV_DB_PASSWORD`). Cloud session: `docker compose up -d --wait db-mongo db-redis`
+  (dummy values for the other variables, exported in the same command), `npm i mongosh@2` into the scratchpad,
+  `apt-get install socat redis-tools` and forward `127.0.0.1:<port>` to the container IP like ClickHouse.
 - **Docker test environment `testenv/`** (README there; names say what a thing is – containers `ssh-*`, `sftp-only`,
   `scp-only`, `db-*`, `mcp-*`, `web-internal`, connections `dev-<target>-<login>`): jump host, MySQL host (socket
   forward), PostgreSQL host, multi-database host with password + passphrase logins (MySQL, PostgreSQL, a second MySQL

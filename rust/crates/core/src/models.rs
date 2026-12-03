@@ -45,6 +45,11 @@ pub enum DatabaseEngine {
     /// `SQLite` (ADR 0052): a database file – read with `sqlite3 -readonly -safe` on the server (over ssh) or on this
     /// computer (a downloaded copy, or a local file).
     Sqlite,
+    /// `MongoDB` (ADR 0054): through a tunnel, `mongosh` runs a fixed script; requests are checked documents
+    /// (`molecp_sql::mongo`), never JavaScript from the user.
+    Mongodb,
+    /// `Redis` (ADR 0054): through a tunnel, `redis-cli` runs read commands of an allowlist (`molecp_sql::redis`).
+    Redis,
 }
 
 impl DatabaseEngine {
@@ -55,6 +60,8 @@ impl DatabaseEngine {
             Self::Postgresql => "postgresql",
             Self::Clickhouse => "clickhouse",
             Self::Sqlite => "sqlite",
+            Self::Mongodb => "mongodb",
+            Self::Redis => "redis",
         }
     }
 
@@ -65,6 +72,8 @@ impl DatabaseEngine {
             Self::Postgresql => "PostgreSQL",
             Self::Clickhouse => "ClickHouse",
             Self::Sqlite => "SQLite",
+            Self::Mongodb => "MongoDB",
+            Self::Redis => "Redis",
         }
     }
 
@@ -75,6 +84,8 @@ impl DatabaseEngine {
             "postgresql" => Some(Self::Postgresql),
             "clickhouse" => Some(Self::Clickhouse),
             "sqlite" => Some(Self::Sqlite),
+            "mongodb" => Some(Self::Mongodb),
+            "redis" => Some(Self::Redis),
             _ => None,
         }
     }
@@ -87,6 +98,8 @@ impl DatabaseEngine {
             Self::Postgresql => "postgresql",
             Self::Clickhouse => "clickhouse",
             Self::Sqlite => "sqlite",
+            Self::Mongodb => "mongodb",
+            Self::Redis => "redis",
         }
     }
 
@@ -97,6 +110,8 @@ impl DatabaseEngine {
             "postgresql" => Some(Self::Postgresql),
             "clickhouse" => Some(Self::Clickhouse),
             "sqlite" => Some(Self::Sqlite),
+            "mongodb" => Some(Self::Mongodb),
+            "redis" => Some(Self::Redis),
             _ => None,
         }
     }
@@ -108,12 +123,20 @@ impl DatabaseEngine {
             Self::Postgresql => "psql",
             Self::Clickhouse => "clickhouse-client",
             Self::Sqlite => "sqlite3",
+            Self::Mongodb => "mongosh",
+            Self::Redis => "redis-cli",
         }
     }
 
     /// MySQL or `MariaDB`: the same SQL dialect, client (`mysql` / `mariadb`) and read-only rules (ADR 0051).
     pub fn is_mysql(self) -> bool {
         matches!(self, Self::Mysql | Self::Mariadb)
+    }
+
+    /// Not SQL (ADR 0054): `MongoDB` requests and `Redis` commands – the SQL lexer, completion, `TableQuery` WHERE
+    /// filters and the SQL read-only scanner do not apply; `molecp_sql::mongo` / `molecp_sql::redis` check instead.
+    pub fn is_nosql(self) -> bool {
+        matches!(self, Self::Mongodb | Self::Redis)
     }
 }
 

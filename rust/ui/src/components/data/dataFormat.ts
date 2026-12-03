@@ -122,7 +122,7 @@ export function dateText(iso: string): string {
 }
 
 export const engineTitle = (engine: Engine | null) =>
-  engine === "postgresql" ? "PostgreSQL" : engine === "mysql" ? "MySQL" : engine === "clickhouse" ? "ClickHouse" : engine === "sqlite" ? "SQLite" : "SQL database";
+  engine === "postgresql" ? "PostgreSQL" : engine === "mysql" ? "MySQL" : engine === "clickhouse" ? "ClickHouse" : engine === "sqlite" ? "SQLite" : engine === "mongodb" ? "MongoDB" : engine === "redis" ? "Redis" : "SQL database";
 
 /** One grid line: first 300 characters, line breaks / tabs as symbols (the tooltip shows the full value) */
 export function flatValue(value: string): string {
