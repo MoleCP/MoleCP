@@ -3,13 +3,13 @@
 // first start and from Settings → General → "Run Setup Again". Every step writes through the usual settings commands
 // at once (settings apply immediately) – "Skip" keeps what is there. Nothing of the user's computer is read without a
 // click (ADR 0055): keys only via "Show Keys in ~/.ssh", the ssh config only via its import.
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api, type Appearance, type McpClientRow, type Requirement } from "../lib/api";
 import { closeCurrentWindow } from "../lib/backend";
 import { useConnections } from "../stores/connections";
 import { useSettings } from "../stores/settings";
 import ImportDialog from "../components/servers/ImportDialog.vue";
-import KeyFileField from "../components/servers/KeyFileField.vue";
+import IdentitiesEditor from "../components/settings/IdentitiesEditor.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
@@ -34,7 +34,6 @@ const STEPS: { id: string; title: string; icon: IconName; optional?: boolean }[]
 const step = ref(0);
 const current = computed(() => STEPS[step.value]?.id ?? "welcome");
 function go(i: number) {
-  if (current.value === "identity") saveIdentity();
   step.value = Math.max(0, Math.min(STEPS.length - 1, i));
   if (current.value === "requirements" || current.value === "ai") void loadRequirements();
 }
@@ -51,44 +50,14 @@ async function loadRequirements() {
 /** Tools only – the AI clients have their own step. */
 const tools = computed(() => requirements.value.filter((r) => !clientIds.value.has(r.id)));
 
-// SSH identity: the default identity (created when there is none)
-const userName = ref("");
-const keyMode = ref<"ssh" | "file">("ssh");
-const keyFile = ref("");
-/** Fills the fields once from the saved default identity (the settings load after the window opened). */
-let initialized = false;
-watch(
-  () => s.value,
-  (set) => {
-    if (initialized || !set) return;
-    initialized = true;
-    const id = set.sshIdentities.find((i) => i.id === set.defaultIdentity);
-    if (id) {
-      userName.value = id.user;
-      keyFile.value = id.key;
-      keyMode.value = id.key ? "file" : "ssh";
-    }
-  },
-  { immediate: true },
-);
-let identityTimer: number | undefined;
-watch([keyMode, keyFile], () => {
-  window.clearTimeout(identityTimer);
-  identityTimer = window.setTimeout(saveIdentity, 400);
+// SSH identities: the full editor of Settings → SSH (name, key or password, several identities, default)
+const identitySummary = computed(() => {
+  const list = st.status?.identities ?? [];
+  const def = list.find((i) => i.isDefault);
+  if (!list.length) return "No identity – ssh uses your login name and its default keys";
+  const login = def ? `${def.user || "your login name"} · ${def.auth === "password" ? "password" : def.key || "ssh's default keys"}` : "no default";
+  return `${list.length} identit${list.length === 1 ? "y" : "ies"} · default: ${login}`;
 });
-function saveIdentity() {
-  const set = s.value;
-  if (!set) return;
-  const key = keyMode.value === "file" ? keyFile.value.trim() : "";
-  const user = userName.value.trim();
-  const existing = set.sshIdentities.find((i) => i.id === set.defaultIdentity);
-  if (!existing && !user && !key) return; // nothing chosen: ssh's own user name and default keys
-  const identity = existing
-    ? { ...existing, user, key, auth: "key" as const }
-    : { id: crypto.randomUUID(), name: "Default", user, auth: "key" as const, key };
-  const list = existing ? set.sshIdentities.map((i) => (i.id === identity.id ? identity : i)) : [...set.sshIdentities, identity];
-  void st.patch({ sshIdentities: list, defaultIdentity: identity.id });
-}
 
 // Connections
 const showImport = ref(false);
@@ -138,7 +107,6 @@ async function setupClient(c: McpClientRow) {
 }
 
 async function finish() {
-  saveIdentity();
   await api.openMainWindow("connect").catch(() => undefined);
   await closeCurrentWindow();
 }
@@ -191,18 +159,16 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
         <!-- SSH identity -->
         <template v-else-if="current === 'identity'">
           <h2>How do you log in?</h2>
-          <p class="lead">Your default login for every connection that does not bring its own user or key.</p>
-          <div class="box">
-            <div class="r">
-              <span class="lbl">User name <Icon name="info" class="info" v-tip="'The user name on the servers. Empty = the same name as on this computer – that is what ssh does without a setting.'" /></span>
-              <input v-model="userName" class="grow" placeholder="empty = your login name on this computer" @change="saveIdentity" />
+          <p class="lead">Your SSH identities: a user name with a key or a password. The <b>default</b> identity is used by
+            every connection that brings no login of its own.</p>
+          <IdentitiesEditor />
+          <div class="callout row top">
+            <Icon name="info" class="accent" />
+            <div class="col">
+              <span>Several logins? Add one identity each – e.g. your personal user and a shared admin user, or a password login.</span>
+              <span class="muted small">Which identity a connection uses: Settings → Connections → the connection → Personal settings. Nothing here
+                needs a key file: without one, ssh tries your usual keys itself.</span>
             </div>
-          </div>
-          <div class="section-title">Key</div>
-          <div class="box">
-            <label class="r" :class="{ sel: keyMode === 'ssh' }"><input v-model="keyMode" type="radio" value="ssh" /><Icon name="terminal" /><div class="col grow"><span>Let ssh decide</span><span class="muted small">ssh tries your usual keys itself – fine if you never set up anything special.</span></div></label>
-            <label class="r" :class="{ sel: keyMode === 'file' }"><input v-model="keyMode" type="radio" value="file" /><Icon name="key" /><div class="col grow"><span>A key file</span><span class="muted small">“Keys” → Choose File… or Show Keys in ~/.ssh (reads only the file names, on that click).</span></div></label>
-            <div v-if="keyMode === 'file'" class="r"><span class="lbl">Key file</span><KeyFileField v-model="keyFile" placeholder="~/.ssh/id_ed25519" /></div>
           </div>
           <div class="box">
             <div class="r top">
@@ -312,7 +278,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <span class="muted">Everything can be changed in Settings – or run this setup again from Settings → General.</span>
           </div>
           <div class="box">
-            <div class="r"><Icon name="key" /><span class="grow">Login as <b>{{ userName || "your login name" }}</b> · {{ keyMode === "file" && keyFile ? keyFile : "ssh decides the key" }}</span><button class="link small" @click="go(2)">Change</button></div>
+            <div class="r"><Icon name="key" /><span class="grow">{{ identitySummary }}</span><button class="link small" @click="go(2)">Change</button></div>
             <div class="r"><Icon name="server" /><span class="grow">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }} · {{ s.connectServers.length }} shown in Connect</span><button class="link small" @click="go(3)">Change</button></div>
             <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}</span><button class="link small" @click="go(4)">Change</button></div>
             <div class="r"><Icon name="window" /><span class="grow">{{ s.menuBarEnabled ? "Menu bar / tray icon" : "No menu bar icon" }} · {{ s.launchAtLogin ? "open at login" : "not at login" }}</span><button class="link small" @click="go(5)">Change</button></div>

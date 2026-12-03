@@ -66,6 +66,21 @@ const defaultDecision = (r: ReviewEntry): ImportDecision =>
   r.action === "invalid" || r.action === "unchanged" ? "skip" : r.action === "missingParent" ? "takeOver" : "import";
 const hasProblems = computed(() => review.value.some((r, i) => decisions.value[i] !== "skip" && r.problems.length > 0));
 const importing = computed(() => decisions.value.filter((d) => d !== "skip").length);
+
+/** "Replace all": connections that are not in the file are removed – team ones always, personal ones only when ticked
+ *  (user 2026-12-04: list them, nothing ticked by default, "select all"). A connection counts as in the file when an
+ *  entry names it or replaces it – also an entry that is skipped. */
+const replaceAll = ref(false);
+const inFile = computed(() => new Set(review.value.filter((r) => r.action !== "invalid").flatMap((r) => [r.name, r.local ?? ""]).filter(Boolean)));
+const nameOf = (d: { aliasList: string[] }) => (d.aliasList[0] ?? "").trim();
+const missing = computed(() => cs.drafts.filter((d) => nameOf(d) && !inFile.value.has(nameOf(d))));
+const missingTeam = computed(() => missing.value.filter((d) => d.scope !== "personal").map(nameOf));
+const missingPersonal = computed(() => missing.value.filter((d) => d.scope === "personal").map(nameOf));
+const removePersonal = ref<string[]>([]);
+const removing = computed(() => (replaceAll.value ? [...missingTeam.value, ...removePersonal.value] : []));
+function togglePersonal(name: string) {
+  removePersonal.value = removePersonal.value.includes(name) ? removePersonal.value.filter((n) => n !== name) : [...removePersonal.value, name];
+}
 const ACTION: Record<ReviewEntry["action"], { icon: IconName; text: string; cls: string }> = {
   new: { icon: "plus", text: "new", cls: "green" },
   update: { icon: "refresh", text: "changes", cls: "accent" },
@@ -75,8 +90,8 @@ const ACTION: Record<ReviewEntry["action"], { icon: IconName; text: string; cls:
 };
 
 async function mine() {
-  // own file: nothing to review – unless something blocks it
-  if (hasProblems.value) {
+  // own file: nothing to review – unless something blocks it, or "Replace all" has to show what goes
+  if (hasProblems.value || replaceAll.value) {
     stage.value = "review";
     return;
   }
@@ -87,7 +102,8 @@ async function apply() {
   error.value = null;
   try {
     const merged = await api.connectionsImportApply(cs.drafts, scope.value, blocks.value, decisions.value);
-    await cs.applyImport(merged);
+    const gone = new Set(removing.value);
+    await cs.applyImport(gone.size ? merged.filter((d) => !gone.has(nameOf(d))) : merged);
     emit("close");
   } catch (e) {
     error.value = String(e);
@@ -121,12 +137,37 @@ const scopeText = computed(() =>
             <span class="muted small">From a colleague or a chat. Shows what changes and what to check; you can edit it before importing.</span>
           </button>
         </div>
+        <label v-if="cs.drafts.length" class="check ask-replace">
+          <input v-model="replaceAll" type="checkbox" />
+          Replace all connections <span class="muted small">– remove the ones that are not in this file (you see the list first)</span>
+        </label>
       </template>
     </template>
 
     <div v-else class="review scroll">
       <p class="muted small">{{ scopeText }}. Your personal modules are kept; team parts follow the file. Passwords are never part of a file.</p>
       <p v-if="error" class="red selectable">{{ error }}</p>
+      <div v-if="cs.drafts.length" class="replace">
+        <label class="check">
+          <input v-model="replaceAll" type="checkbox" />
+          <b>Replace all connections</b>
+          <span class="muted small">– connections that are not in this file are removed</span>
+        </label>
+        <template v-if="replaceAll">
+          <div v-if="!missing.length" class="muted small">Every connection you have is in this file – nothing is removed.</div>
+          <div v-if="missingTeam.length" class="small orange row top"><Icon name="trash" :size="12" /><span>Removed (team, not in the file): {{ missingTeam.join(", ") }}</span></div>
+          <template v-if="missingPersonal.length">
+            <div class="row small">
+              <span class="muted grow">Your personal connections are not in this file. Tick the ones to remove – the others stay:</span>
+              <button class="link small" @click="removePersonal = [...missingPersonal]">Select all</button>
+              <button class="link small" @click="removePersonal = []">None</button>
+            </div>
+            <label v-for="n in missingPersonal" :key="n" class="check personal">
+              <input type="checkbox" :checked="removePersonal.includes(n)" @change="togglePersonal(n)" /><Icon name="person" :size="12" />{{ n }}
+            </label>
+          </template>
+        </template>
+      </div>
       <div v-for="(r, i) in review" :key="i" class="entry" :class="{ skipped: decisions[i] === 'skip' }">
         <div class="row ehead">
           <span class="row" :class="ACTION[r.action].cls"><Icon :name="ACTION[r.action].icon" />{{ ACTION[r.action].text }}</span>
@@ -157,7 +198,7 @@ const scopeText = computed(() =>
         :disabled="busy || importing === 0 || hasProblems"
         v-tip="hasProblems ? 'Fix or skip the connections with problems first' : ''"
         @click="apply"
-      ><Icon name="download" />Import {{ importing }}</button>
+      ><Icon name="download" />Import {{ importing }}<template v-if="removing.length">, remove {{ removing.length }}</template></button>
     </template>
   </Modal>
 </template>
@@ -178,4 +219,8 @@ const scopeText = computed(() =>
 .risk { color: var(--orange, #c77700); gap: 4px; }
 .block { width: 100%; font-size: 11px; margin-top: 4px; }
 .accent { color: var(--accent); }
+.ask-replace { margin-top: 10px; gap: 6px; }
+.replace { border: 0.5px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; margin: 6px 0; display: flex; flex-direction: column; gap: 5px; }
+.replace .personal { padding-left: 20px; gap: 5px; }
+.row.top { align-items: flex-start; gap: 5px; }
 </style>
