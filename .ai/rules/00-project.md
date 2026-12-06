@@ -55,7 +55,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
 | `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
-| `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
+| `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them); the one base64 (standard, URL-safe, strict decoder) |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
 | `ssh/src/lib.rs` | Pure SSH logic root – no I/O |

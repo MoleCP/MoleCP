@@ -753,8 +753,8 @@ impl Remote {
             .ok_or_else(|| format!("Registering MoleCP with the login server failed (HTTP {})", reg.status))?;
         // 3. browser with PKCE
         let random = |n| molecp_platform::ids::random_bytes(n).map_err(|e| format!("No random numbers: {e}"));
-        let verifier = pure::base64url(&random(32)?);
-        let state = pure::base64url(&random(16)?);
+        let verifier = molecp_core::text::base64url(&random(32)?);
+        let state = molecp_core::text::base64url(&random(16)?);
         let challenge = pure::pkce_challenge(&verifier);
         let mut params = vec![
             ("response_type", "code"),

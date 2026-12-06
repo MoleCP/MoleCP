@@ -80,26 +80,71 @@ pub fn lower(s: &str) -> String {
     s.to_lowercase()
 }
 
-/// Standard base64 with padding (RFC 4648 §4) – MCP image / resource blobs, Cursor's install link.
-pub fn base64(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The one base64 encoder (RFC 4648): 3 bytes → 4 characters, the last group padded with `=` or cut short.
+fn encode_base64_with(data: &[u8], alphabet: &[u8; 64], padding: bool) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
         for i in 0..4 {
             if i <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
-            } else {
+                out.push(char::from(alphabet[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else if padding {
                 out.push('=');
             }
         }
     }
     out
+}
+
+/// Standard base64 with padding (RFC 4648 §4) – askpass protocol, host key fingerprints, hashed `known_hosts` names,
+/// MCP image / resource blobs, Cursor's install link.
+pub fn base64(data: &[u8]) -> String {
+    encode_base64_with(data, BASE64_STANDARD, true)
+}
+
+/// URL-safe base64 without padding (RFC 4648 §5) – OAuth PKCE verifier/challenge, state, short name hashes.
+pub fn base64url(data: &[u8]) -> String {
+    encode_base64_with(data, BASE64_URL, false)
+}
+
+/// Strict decoder of standard base64 (`None` = invalid): the askpass socket protocol and `known_hosts` read it.
+/// Padding is required and must be canonical (length a multiple of 4, `=` only as the last one or two characters
+/// and exactly as many as the group needs); no whitespace, no URL-safe characters. Unused low bits of the last
+/// character are ignored, like OpenSSH and the former `base64` crate setup (`decode_allow_trailing_bits`) did.
+pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let groups = bytes.len() / 4;
+    for (index, group) in bytes.chunks(4).enumerate() {
+        let pad = group.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || (pad > 0 && index + 1 != groups) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &b in &group[..4 - pad] {
+            let value = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            n = (n << 6) | u32::from(value);
+        }
+        n <<= 6 * pad;
+        let [_, b0, b1, b2] = n.to_be_bytes();
+        out.extend_from_slice(&[b0, b1, b2][..3 - pad]);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -130,5 +175,40 @@ mod tests {
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
         assert_eq!(base64(&[0xff, 0xfe]), "//4=");
+        assert_eq!(base64url(&[0xff, 0xfe]), "__4");
+        assert_eq!(base64url(b"ab"), "YWI");
+    }
+
+    #[test]
+    fn base64_round_trip() {
+        for len in 0..=40usize {
+            let data: Vec<u8> = (0..len).map(|i| u8::try_from(i * 37 % 256).unwrap_or(0)).collect();
+            assert_eq!(decode_base64(&base64(&data)), Some(data));
+        }
+    }
+
+    #[test]
+    fn base64_decode_is_strict() {
+        assert_eq!(decode_base64(""), Some(Vec::new()));
+        assert_eq!(decode_base64("TWFu"), Some(b"Man".to_vec()));
+        assert_eq!(decode_base64("TQ=="), Some(b"M".to_vec()));
+        assert_eq!(decode_base64("TR=="), Some(b"M".to_vec())); // unused low bits ignored
+        assert_eq!(decode_base64("eB=="), Some(b"x".to_vec()));
+        for bad in [
+            "TQ",
+            "TWE",
+            "TQ=",
+            "T===",
+            "====",
+            "TQ==TQ==",
+            "TW=u",
+            "TW E",
+            "TQ==\n",
+            "__4=",
+            "TWFu\n",
+            "ssh-ed25519",
+        ] {
+            assert_eq!(decode_base64(bad), None, "{bad:?}");
+        }
     }
 }
