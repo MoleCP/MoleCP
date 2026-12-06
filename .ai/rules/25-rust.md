@@ -141,6 +141,9 @@ general rules in `15-coding.md` apply as well.
   C builds – cross builds). Async (tokio, which Tauri brings) only in `molecp-app`/`molecp-engine`; `molecp-core` stays
   sync and dependency-light, `molecp-askpass` std only.
 - `cargo audit` / `cargo deny check` before releases (the `security-check` skill covers cargo and npm).
+- Removing a dependency only counts when it leaves the build: a crate Tauri pulls in anyway stays (check
+  `rust/cargo tree -i <crate> --target all`; ADR 0001 addendum 2026-12-06). Never own code for cryptography or OS
+  bindings.
 - **MSRV-aware resolver holds back security fixes:** a plain `cargo update` keeps every crate whose newer version
   needs a newer Rust than the workspace `rust-version` (seen 2026-11-27 with 1.85: fixes in `time`,
   `plist`/`quick-xml`, `serde_with` stayed behind although Tauri itself already needed 1.90). `rust-version` is
