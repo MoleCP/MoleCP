@@ -5,8 +5,8 @@
 //! app, which shows the dialog (ADR 0004). Request format: `<kind> <ssh pid> <base64 prompt>`.
 
 use crate::secrets::Secret;
-use crate::text::{contains_ignoring_case, split_max};
-use molecp_core::text::{base64, decode_base64, last_path_component, trim_blank};
+use crate::text::{contains_ignoring_case, decode_base64, encode_base64, split_max};
+use molecp_core::text::{last_path_component, trim_blank};
 use std::collections::HashSet;
 
 /// Environment variable marking the app binary as askpass helper (`MOLECP_ASKPASS=1`).
@@ -238,7 +238,7 @@ impl Request {
             "{} {} {}\n",
             self.kind.as_str(),
             self.pid,
-            base64(self.prompt.as_bytes())
+            encode_base64(self.prompt.as_bytes())
         )
     }
 
@@ -261,7 +261,7 @@ impl Request {
 /// The line the app answers with: `OK`, `OK <base64 value>` or `CANCEL` (with the trailing newline).
 pub fn encode_answer(answer: &Answer) -> String {
     match answer {
-        Answer::Ok(Some(value)) => format!("OK {}\n", base64(value.expose().as_bytes())),
+        Answer::Ok(Some(value)) => format!("OK {}\n", encode_base64(value.expose().as_bytes())),
         Answer::Ok(None) => "OK\n".to_owned(),
         Answer::Cancel => "CANCEL\n".to_owned(),
     }

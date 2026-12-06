@@ -21,10 +21,3 @@ A new dependency, tool or language needs the user's OK and an ADR.
 **Rejected:** a macOS-only native UI toolkit (no way to other platforms); Electron (too heavy for an always-running
 tray app); Go + Wails (less mature tray/multi-window support, weaker compile-time guarantees); an embedded SSH library
 (no FIDO security keys); a YAML library (dependency for a small, fixed subset).
-
-**Addendum (2026-12-06):** Code instead of a crate where we use only a small, stable part and the result is easy to
-check: the `base64` crate (in `molecp-ssh` for two functions) was replaced by the one implementation in
-`molecp_core::text` (`base64`, `base64url`, strict `decode_base64` – padding required and canonical, fixed by
-self-test cases). It removed the third base64 variant too (an own encoder already existed in `molecp-core` and
-`molecp-catalog`). The pure crates, the CLI and the askpass helper no longer pull it in; the app still has it through
-Tauri. Cryptography (`sha2`, `chacha20poly1305`) and OS bindings stay crates – never copy or rewrite those.

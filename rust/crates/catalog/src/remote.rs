@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use molecp_core::text::base64url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -248,6 +247,22 @@ pub fn login_endpoint_allowed(endpoint: &str, mcp_url: &str) -> bool {
 /// otherwise a server could make MoleCP fetch any URL, also inside the local network (audit 2026-11-30, ADR 0046).
 pub fn same_origin(a: &str, b: &str) -> bool {
     origin(a).is_some_and(|o| Some(o.to_ascii_lowercase()) == origin(b).map(|x| x.to_ascii_lowercase()))
+}
+
+/// URL-safe base64 without padding (PKCE, state).
+pub fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
+        let count = chunk.len() + 1;
+        for i in 0..count {
+            out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+        }
+    }
+    out
 }
 
 /// PKCE S256 challenge of a verifier.
@@ -547,6 +562,7 @@ mod tests {
             pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+        assert_eq!(base64url(b"ab"), "YWI");
         assert_eq!(percent_encode("a b/c"), "a%20b%2Fc");
         assert_eq!(percent_decode("a%20b+c"), "a b c");
         // login endpoints: no downgrade to http (ADR 0046)

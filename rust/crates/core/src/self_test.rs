@@ -19,27 +19,6 @@ pub fn run(c: &mut Checks) {
     sqlite_modules(c);
     ssh_config_reader(c);
     ssh_config_import(c);
-    base64_cases(c);
-}
-
-/// The own base64 (the askpass socket protocol and `known_hosts` read it): padding required and canonical, nothing
-/// but the standard alphabet – a sloppy decoder would accept lines the helper never writes.
-fn base64_cases(c: &mut Checks) {
-    use crate::text::{base64, base64url, decode_base64};
-    c.expect(
-        base64(b"Ma") == "TWE=" && base64url(&[0xfb, 0xff]) == "-_8",
-        "base64: standard with padding, URL-safe without",
-    );
-    c.expect(
-        decode_base64(&base64(b"secret\0value")).as_deref() == Some(&b"secret\0value"[..]),
-        "base64: round trip",
-    );
-    c.expect(
-        ["eA", "eA=", "e===", "eA==eA==", "eA= =", "-_8=", "eA==\n"]
-            .iter()
-            .all(|bad| decode_base64(bad).is_none()),
-        "base64: missing/misplaced padding, whitespace and URL-safe characters are invalid",
-    );
 }
 
 /// Import from ~/.ssh/config (ADR 0055): plain login settings only – a file never contributes commands; a jump host

@@ -6,9 +6,9 @@
 
 use crate::sha1::hmac_sha1;
 use crate::ssh_output::lines;
-use crate::text::split_nonempty;
+use crate::text::{decode_base64, encode_base64, split_nonempty};
 use molecp_core::models::ServerEntry;
-use molecp_core::text::{base64, decode_base64, trim_blank};
+use molecp_core::text::trim_blank;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -32,7 +32,7 @@ pub fn fingerprint(value: &str) -> Option<String> {
         .iter()
         .position(|p| p.starts_with("ssh-") || p.starts_with("ecdsa-") || p.starts_with("sk-"))?;
     let blob = decode_base64(parts.get(index + 1)?)?;
-    let hash = base64(&Sha256::digest(&blob));
+    let hash = encode_base64(&Sha256::digest(&blob));
     Some(format!("SHA256:{}", hash.trim_matches('=')))
 }
 
@@ -244,7 +244,11 @@ fn match_host_patterns(host: &str, patterns: &str) -> bool {
 
 /// "|1|salt|hash" with salt and hash in base64; hash = HMAC-SHA1(salt, name) – OpenSSH's `HashKnownHosts`.
 pub fn hashed_host_name(name: &str, salt: &[u8; 20]) -> String {
-    format!("|1|{}|{}", base64(salt), base64(&hmac_sha1(salt, name.as_bytes())))
+    format!(
+        "|1|{}|{}",
+        encode_base64(salt),
+        encode_base64(&hmac_sha1(salt, name.as_bytes()))
+    )
 }
 
 /// `match_maybe_hashed`: a hashed field is compared by recomputing the HMAC with its salt.
