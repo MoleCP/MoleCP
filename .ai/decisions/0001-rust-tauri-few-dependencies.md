@@ -21,3 +21,10 @@ A new dependency, tool or language needs the user's OK and an ADR.
 **Rejected:** a macOS-only native UI toolkit (no way to other platforms); Electron (too heavy for an always-running
 tray app); Go + Wails (less mature tray/multi-window support, weaker compile-time guarantees); an embedded SSH library
 (no FIDO security keys); a YAML library (dependency for a small, fixed subset).
+
+**Addendum (2026-12-06):** Replace a small library with own code only when the library then really leaves the build –
+check `cargo tree -i <crate> --target all` / `npm ls <package>` first. A crate that Tauri or another library pulls in
+anyway stays (own code would add maintenance without removing external code; tried and reverted with `base64`, which
+Tauri brings through `reqwest` and `plist`). Never replace cryptography or OS bindings. Done: `@tanstack/vue-virtual`
+(one list with fixed rows) → the file browser's `FileTable.vue` renders the visible rows itself, like the Data tab's
+`ResultGrid.vue`.

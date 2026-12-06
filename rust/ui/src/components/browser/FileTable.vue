@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Remote file list: virtualized rows, sortable columns, multi-selection, context menu,
+// Remote file list: fixed rows of 22 px, only the visible rows are rendered (like the Data tab's ResultGrid – no
+// virtualization library for one list), sortable columns, multi-selection, context menu,
 // double-click/Return opens. Rows can be dragged to another file browser (server to server copy) – never to the Finder: nothing is
 // downloaded while dragging.
-import { useVirtualizer } from "@tanstack/vue-virtual";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { RemoteFile } from "../../lib/api";
 import { bytes, date } from "../../lib/format";
 import { primaryMod } from "../../lib/platform";
@@ -27,15 +27,44 @@ const emit = defineEmits<{
 
 const scroller = ref<HTMLElement | null>(null);
 const anchor = ref<string | null>(null);
-const virtualizer = useVirtualizer(
-  computed(() => ({
-    count: props.entries.length,
-    getScrollElement: () => scroller.value,
-    estimateSize: () => 22,
-    overscan: 12,
-  })),
-);
-const rows = computed(() => virtualizer.value.getVirtualItems());
+const ROW = 22;
+const OVERSCAN = 12;
+const scrollTop = ref(0);
+const viewport = ref(400);
+/** Indexes of the rendered rows: the visible ones plus `OVERSCAN` above and below. */
+const rows = computed(() => {
+  const start = Math.max(0, Math.floor(scrollTop.value / ROW) - OVERSCAN);
+  const end = Math.min(props.entries.length, Math.ceil((scrollTop.value + viewport.value) / ROW) + OVERSCAN);
+  const list: number[] = [];
+  for (let i = start; i < end; i++) list.push(i);
+  return list;
+});
+let frame = 0;
+function onScroll() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    if (scroller.value) scrollTop.value = scroller.value.scrollTop;
+  });
+}
+let observer: ResizeObserver | null = null;
+onMounted(() => {
+  if (!scroller.value) return;
+  observer = new ResizeObserver(() => (viewport.value = scroller.value?.clientHeight ?? 400));
+  observer.observe(scroller.value);
+  viewport.value = scroller.value.clientHeight;
+});
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  cancelAnimationFrame(frame);
+});
+function scrollRowIntoView(index: number) {
+  const el = scroller.value;
+  if (!el) return;
+  const top = index * ROW;
+  if (top < el.scrollTop) el.scrollTop = top;
+  else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW - el.clientHeight;
+}
 const icon = (f: RemoteFile): IconName => (f.kind === "directory" ? "folder" : f.kind === "symlink" ? "arrowRight" : "log");
 
 function click(e: MouseEvent, f: RemoteFile, index: number) {
@@ -78,7 +107,7 @@ function key(e: KeyboardEvent) {
     const name = props.entries[n]!.name;
     anchor.value = name;
     emit("select", new Set([name]));
-    virtualizer.value.scrollToIndex(n);
+    scrollRowIntoView(n);
   } else if (e.key === "Enter" && props.selection.size === 1) {
     emit("open", [...props.selection][0]!);
   } else if (primaryMod(e) && e.key.toLowerCase() === "a") {
@@ -97,26 +126,26 @@ const arrow = (k: SortKey) => (props.sort.key === k ? (props.sort.asc ? "▲" : 
       <span class="c-date" @click="emit('sort', 'modified')">Modified <i>{{ arrow("modified") }}</i></span>
       <span class="c-perm">Permissions</span>
     </div>
-    <div ref="scroller" class="tbody" @contextmenu="context($event, null)" @click.self="emit('select', new Set())">
-      <div :style="{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }">
+    <div ref="scroller" class="tbody" @scroll="onScroll" @contextmenu="context($event, null)" @click.self="emit('select', new Set())">
+      <div :style="{ height: `${entries.length * ROW}px`, position: 'relative' }">
         <div
-          v-for="r in rows"
-          :key="entries[r.index]!.name"
+          v-for="i in rows"
+          :key="entries[i]!.name"
           class="trow"
-          :class="{ sel: selection.has(entries[r.index]!.name), odd: r.index % 2 === 1, drop: dropDir === entries[r.index]!.name }"
-          :style="{ transform: `translateY(${r.start}px)` }"
-          :data-dir="entries[r.index]!.kind === 'directory' ? entries[r.index]!.name : undefined"
+          :class="{ sel: selection.has(entries[i]!.name), odd: i % 2 === 1, drop: dropDir === entries[i]!.name }"
+          :style="{ transform: `translateY(${i * ROW}px)` }"
+          :data-dir="entries[i]!.kind === 'directory' ? entries[i]!.name : undefined"
           draggable="true"
-          @click="click($event, entries[r.index]!, r.index)"
-          @dblclick="emit('open', entries[r.index]!.name)"
-          @contextmenu.stop="context($event, entries[r.index]!)"
-          @dragstart="dragStart($event, entries[r.index]!)"
+          @click="click($event, entries[i]!, i)"
+          @dblclick="emit('open', entries[i]!.name)"
+          @contextmenu.stop="context($event, entries[i]!)"
+          @dragstart="dragStart($event, entries[i]!)"
           @dragend="emit('dragEnd')"
         >
-          <span class="c-name ellipsis"><Icon :name="icon(entries[r.index]!)" :class="entries[r.index]!.kind === 'directory' ? 'accent' : 'muted'" /> {{ entries[r.index]!.name }}</span>
-          <span class="c-size muted">{{ entries[r.index]!.kind === "directory" ? "–" : bytes(entries[r.index]!.size) }}</span>
-          <span class="c-date muted">{{ date(entries[r.index]!.modified) }}</span>
-          <span class="c-perm muted mono">{{ entries[r.index]!.permissions ?? "" }}</span>
+          <span class="c-name ellipsis"><Icon :name="icon(entries[i]!)" :class="entries[i]!.kind === 'directory' ? 'accent' : 'muted'" /> {{ entries[i]!.name }}</span>
+          <span class="c-size muted">{{ entries[i]!.kind === "directory" ? "–" : bytes(entries[i]!.size) }}</span>
+          <span class="c-date muted">{{ date(entries[i]!.modified) }}</span>
+          <span class="c-perm muted mono">{{ entries[i]!.permissions ?? "" }}</span>
         </div>
       </div>
     </div>
