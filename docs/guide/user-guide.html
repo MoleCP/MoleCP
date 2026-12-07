@@ -174,6 +174,22 @@ to the mount stops it).</p>
 <p>Jump hosts have their own row: open a terminal or the file browser on them directly.</p>
 </div>
 </div>
+<h3>Map: which way a login takes</h3>
+<figure><img src="img/connect-map.png" alt="Connect tab, Map view">
+<figcaption>Map: this computer on the left, then jump hosts, servers and their databases, forwards, MCP servers and
+mounts. A selected node shows its path at the bottom and the actions of its row.</figcaption></figure>
+<ul>
+  <li><b>List | Map</b> next to the search field switches the view (remembered). The map shows the connections ticked
+    for Connect and every jump host on their way; <b>All connections</b> shows the others too, <b>Only active</b> only
+    what is connecting or connected.</li>
+  <li>Colors are the list's states: grey not connected, blue connecting, orange waiting for your security key, green
+    connected, red failed. A jump host is green while anything behind it is connected. Dashed lines are a mount's own
+    SFTP login, MCP servers reached directly and folders on this computer.</li>
+  <li><b>Hover</b> a node: its path (<i>This computer → jump host → server</i>) and everything that depends on it light
+    up – handy when several tunnels dropped at once (they usually share a jump host). <b>Click</b> it for the same
+    actions as its row: Connect / Disconnect, Open, Mount, Terminal, Files, Log.</li>
+  <li>⌘/Ctrl + scroll zooms, <b>Fit</b> shows everything. The search field dims what does not match.</li>
+</ul>
 
 <h2 class="page-break">5. Connections and modules</h2>
 <p>Connections are configuration: they live in <b>Settings → Connections</b>. The editor saves with <b>Save</b>

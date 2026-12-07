@@ -32,6 +32,8 @@ import type {
   SessionStatus,
   Settings,
   SettingsStatus,
+  TopologyNode,
+  TopologyView,
   TunnelStatus,
   UploadStatus,
 } from "./api";
@@ -335,6 +337,49 @@ function serverView(s: MockServer): ServerView {
       mount: !!s.sftp && !moduleOff(s.id, ":mount"),
     },
   };
+}
+
+/** Connection map of the mock (like `molecp_core::topology::build`): FinanceJump (alias SalesJump) → servers;
+ *  PartnerJump sits behind FinanceJump here so the map shows a chain of two jump hosts. */
+function topology(): TopologyView {
+  const sc = 3;
+  const node = (n: Partial<TopologyNode> & Pick<TopologyNode, "key" | "kind" | "label">): TopologyNode => ({
+    detail: "", parent: "@this", edge: "ssh", column: sc, group: "", server: null, port: null, ...n,
+  });
+  const nodes: TopologyNode[] = [
+    node({ key: "@this", kind: "this", label: "This computer", parent: null, column: 0 }),
+    node({ key: "FinanceJump", kind: "jump", label: "FinanceJump", detail: "jump.example.com:2222", column: 1, group: "Jump hosts", server: "FinanceJump" }),
+    node({ key: "PartnerJump", kind: "jump", label: "PartnerJump", detail: "proxy.partner.example.net", parent: "FinanceJump", column: 2, group: "Jump hosts", server: "PartnerJump" }),
+  ];
+  const direct: TopologyNode[] = [];
+  const order = [...new Set(servers.map((s) => s.group))];
+  for (const group of order) {
+    for (const s of servers.filter((x) => x.group === group)) {
+      const via = s.id === "partner-sftp1" ? "PartnerJump" : s.proxy ? "FinanceJump" : "@this";
+      nodes.push(node({ key: s.id, kind: "server", label: s.id, detail: `${s.host}:${s.port}`, parent: via, group, server: s.id }));
+      s.forwards.forEach((f) => {
+        const db = engineOf(f);
+        nodes.push(node({
+          key: `${s.id}+${f.name}`, kind: db ? "database" : "forward", label: f.name, detail: `→ ${f.target}${db ? ` · ${db}` : ""}`,
+          parent: s.id, edge: "forward", column: sc + 1, group, server: s.id, port: f.port,
+        }));
+      });
+      if (s.sftp) {
+        let parent = s.id;
+        if (s.sftp.host) {
+          parent = `${s.id}-sftp`;
+          nodes.push(node({
+            key: parent, kind: "endpoint", label: parent, detail: `mount endpoint of ${s.id} · ${s.sftp.host}:${s.sftp.port ?? 22}`,
+            parent: via, edge: "sftp", group, server: s.id,
+          }));
+        }
+        nodes.push(node({ key: `${s.id}:mount`, kind: "mount", label: "mount", detail: `${s.sftp.path} → ${s.sftp.mount}`, parent, edge: "sftp", column: sc + 1, group, server: s.id }));
+      }
+    }
+  }
+  direct.push(node({ key: "team-mcp+common", kind: "mcp", label: "common", detail: "https://mcp.example.com/mcp", edge: "url", column: sc + 1, server: "team-mcp" }));
+  direct.push(node({ key: "shared-docs+handbook", kind: "folder", label: "handbook", detail: "~/Documents/shop-handbook", edge: "local", column: sc + 1, server: "shared-docs" }));
+  return { nodes: [...nodes, ...direct], serversColumn: sc };
 }
 
 function overview(): Overview {
@@ -890,6 +935,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   open_project_page: () => window.open("https://github.com/MoleCP/MoleCP", "_blank"),
 
   overview: () => overview(),
+  connect_topology: () => topology(),
   tunnel_connect: (a) => connect(str(a, "server")),
   tunnel_disconnect: (a) => disconnect(str(a, "server")),
   tunnels_connect: (a) => (a["servers"] as string[]).forEach(connect),

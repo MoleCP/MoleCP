@@ -977,7 +977,8 @@ impl ConnectionsFile {
             .collect()
     }
 
-    /// Problems across connections: unique names / ids, `via` names a jump host connection.
+    /// Problems across connections: unique names / ids, `via` names a jump host connection, jump host chains end (no
+    /// loop – `topology::chain_problem`).
     pub fn problem(&self) -> Option<String> {
         let mut names = HashSet::new();
         let mut ids = HashSet::new();
@@ -1019,7 +1020,7 @@ impl ConnectionsFile {
                 return Some(format!("{}: a jump host needs an SSH host", c.name()));
             }
         }
-        None
+        crate::topology::chain_problem(self)
     }
 }
 

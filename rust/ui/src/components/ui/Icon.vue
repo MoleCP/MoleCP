@@ -69,6 +69,11 @@ const paths = {
   // MCP activity tab (ADR 0040): a pulse line
   pulse: "M1 8.5h3l2-5 4 9 2-4h3",
   stop: "M4 4h8v8H4z",
+  // connection map (plan 2026-12-connection-map.md): this computer, a cloud entry, the view switch
+  laptop: "M3 3.5h10v7H3zM1 12.5h14",
+  cloud: "M4.5 12.5a3 3 0 0 1-.4-6A4.5 4.5 0 0 1 12.6 6a3.25 3.25 0 0 1-.1 6.5z",
+  map: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
+  list: "M2 3.5h.01M2 8h.01M2 12.5h.01M5 3.5h9M5 8h9M5 12.5h9",
 } as const;
 
 const props = defineProps<{ name: IconName; size?: number; filled?: boolean }>();

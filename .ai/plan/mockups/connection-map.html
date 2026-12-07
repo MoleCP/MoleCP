@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connection Map – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-connection-map.md: Connect tab → "Map" view of server chains and
+     dependencies with live status. Styling copies the tokens of rust/ui/src/style.css and the icon paths of
+     components/ui/Icon.vue. Neutral sample data (subscription shop, example.com / .test).
+     Open in a browser; the page toolbar switches scenario, theme and OS. Hover a node = its chain + dependants,
+     click = the row's quick actions. -->
+<style>
+:root {
+  --bg: #ececec; --pane: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
+  --accent: #0a66d9; --accent-soft: rgba(10,102,217,.12); --line: #dcdcde; --line-strong: #c7c7cc;
+  --row-hover: rgba(0,0,0,.04); --row-select: #d3e3fb; --field: #fff; --field-line: #c9c9cd;
+  --button: #fff; --button-line: #c9c9cd; --green: #28a745; --orange: #e8890c; --red: #d70015; --blue: #0a66d9;
+  --grey-dot: #b8b8bd; --edge: #c2c2c8; --band: rgba(0,0,0,.025); --shadow: 0 8px 28px rgba(0,0,0,.18), 0 0 0 .5px rgba(0,0,0,.15);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --page: #d9dbe0; --note: #fff8dc; --note-line: #e8d9a0;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Ubuntu, sans-serif;
+  font-size: 13px; line-height: 1.35; color: var(--fg); color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e; --pane: #262626; --fg: #ececec; --muted: #9a9a9f; --faint: #6a6a6f;
+  --accent: #3d8bff; --accent-soft: rgba(61,139,255,.18); --line: #383838; --line-strong: #4a4a4c;
+  --row-hover: rgba(255,255,255,.05); --row-select: #1f3f6e; --field: #1c1c1e; --field-line: #4a4a4c;
+  --button: #3a3a3c; --button-line: #4a4a4c; --green: #32d74b; --orange: #ff9f0a; --red: #ff453a; --blue: #3d8bff;
+  --grey-dot: #636366; --edge: #4e4e52; --band: rgba(255,255,255,.025); --shadow: 0 8px 28px rgba(0,0,0,.5), 0 0 0 .5px rgba(255,255,255,.12);
+  --page: #121214; --note: #2c2814; --note-line: #574d22;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); min-height: 100vh; color: var(--fg); }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: 11px; }
+.mono { font-family: var(--mono); font-size: 11px; }
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.spacer { flex: 1; }
+svg.i { flex: none; vertical-align: -2px; }
+button { font: inherit; color: inherit; }
+.btn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: .5px solid var(--button-line); background: var(--button); color: var(--fg); white-space: nowrap;
+  box-shadow: 0 .5px 1px rgba(0,0,0,.08); cursor: default; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.icon { padding: 0 5px; }
+.link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; white-space: nowrap; }
+input[type=text], select { font: inherit; color: var(--fg); background: var(--field); border: .5px solid var(--field-line);
+  border-radius: 5px; height: 22px; padding: 0 6px; min-width: 0; }
+html[data-os="linux"] select { appearance: none; padding-right: 20px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+input[type=checkbox] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+
+/* page toolbar (not part of the mockup) */
+.toolbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  padding: 10px 16px; background: var(--pane); border-bottom: .5px solid var(--line-strong); }
+.toolbar h1 { font-size: 14px; margin: 0; }
+.seg { display: inline-flex; border: .5px solid var(--button-line); border-radius: 6px; overflow: hidden; background: var(--button); flex: none; }
+.seg button { border: none; background: none; padding: 2px 10px; height: 22px; border-left: .5px solid var(--button-line); display: inline-flex; align-items: center; gap: 4px; }
+.seg button:first-child { border-left: none; }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg.small button { height: 20px; padding: 0 8px; font-size: 11.5px; }
+
+.stage { display: flex; flex-direction: column; gap: 22px; align-items: center; padding: 24px 16px 48px; }
+
+/* window chrome */
+.win { width: 1100px; max-width: 100%; background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden;
+  display: flex; flex-direction: column; }
+html[data-os="linux"] .win { border-radius: 8px; }
+.titlebar { height: 30px; flex: none; display: flex; align-items: center; justify-content: center; position: relative;
+  font-weight: 600; font-size: 12.5px; color: var(--muted); background: var(--bg); }
+.lights { position: absolute; left: 11px; display: flex; gap: 7px; }
+.lights span { width: 12px; height: 12px; border-radius: 50%; }
+.lights span:nth-child(1) { background: #ff5f57; } .lights span:nth-child(2) { background: #febc2e; } .lights span:nth-child(3) { background: #28c840; }
+.lxbtns { position: absolute; right: 8px; display: flex; gap: 6px; }
+.lxbtns span { width: 18px; height: 18px; border-radius: 50%; background: var(--row-hover); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+html[data-os="linux"] .lights { display: none; }
+html[data-os="macos"] .lxbtns { display: none; }
+.tabs { display: flex; justify-content: center; gap: 4px; padding: 2px 0 8px; border-bottom: .5px solid var(--line); }
+.tabs .t { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 12px; border-radius: 6px; color: var(--muted); font-size: 11px; }
+.tabs .t.on { background: var(--row-hover); color: var(--accent); }
+.tabs .gear { position: absolute; right: 14px; }
+
+/* connect header */
+.chead { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: .5px solid var(--line); background: var(--bg); }
+.chead input[type=text] { width: 220px; }
+.counts { color: var(--muted); font-size: 11.5px; }
+.banner { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--orange) 16%, var(--pane));
+  border-bottom: .5px solid var(--line); font-size: 12px; }
+.banner svg { color: var(--orange); }
+
+/* the map */
+.mapwrap { position: relative; background: var(--pane); overflow: auto; height: 700px; }
+.map { position: relative; transform-origin: 0 0; }
+.colhead { position: absolute; top: 8px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; color: var(--faint); letter-spacing: .03em; }
+.bandrect { position: absolute; left: 0; right: 0; background: var(--band); border-top: .5px dashed var(--line); }
+.bandlbl { position: absolute; left: 10px; top: 3px; font-size: 10.5px; color: var(--faint); display: inline-flex; gap: 4px; align-items: center; }
+svg.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.e { fill: none; stroke: var(--edge); stroke-width: 1.5; transition: opacity .15s, stroke .2s; }
+.e.ssh { }
+.e.cloud { stroke-dasharray: 2 3; }
+.e.sftp, .e.url, .e.local { stroke-dasharray: 5 4; }
+.e.url.s-connected, .e.local.s-connected { stroke-width: 1.5; opacity: .7; }
+.e.s-connected { stroke: var(--green); stroke-width: 2.2; }
+.e.s-connecting { stroke: var(--blue); stroke-width: 2.2; stroke-dasharray: 6 5; animation: flow 0.9s linear infinite; }
+.e.s-key { stroke: var(--orange); stroke-width: 2.2; stroke-dasharray: 6 5; animation: flow 1.6s linear infinite; }
+.e.s-failed { stroke: var(--red); stroke-width: 2.2; }
+.e.warn { stroke: var(--orange); }
+@keyframes flow { to { stroke-dashoffset: -22; } }
+@media (prefers-reduced-motion: reduce) { .e { animation: none !important; } }
+.elbl { position: absolute; font-family: var(--mono); font-size: 10px; color: var(--muted); background: var(--pane); padding: 0 3px;
+  border-radius: 3px; white-space: nowrap; transform: translate(-50%, -50%); pointer-events: none; transition: opacity .15s; }
+
+.node { position: absolute; height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 7px; border-radius: 7px;
+  background: var(--pane); border: .5px solid var(--line-strong); box-shadow: 0 1px 2px rgba(0,0,0,.06); cursor: pointer;
+  transition: opacity .15s, box-shadow .15s; }
+.node:hover, .node.sel { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.node .ic { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--row-hover); color: var(--muted); flex: none; position: relative; }
+.node .ic .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot);
+  border: 1.5px solid var(--pane); }
+.node .tx { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.node .nm { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .sb { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .chips { display: flex; gap: 2px; color: var(--muted); }
+.node .chips span { width: 17px; height: 17px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; background: var(--row-hover); }
+.node .chips span.on { color: var(--green); }
+.node.k-pc { background: var(--accent); border-color: var(--accent); color: #fff; }
+.node.k-pc .ic { background: rgba(255,255,255,.2); color: #fff; } .node.k-pc .sb { color: rgba(255,255,255,.8); }
+.node.k-group { border-style: dashed; background: var(--bg); }
+.node.st-connected .dot { background: var(--green); }
+.node.st-connecting .dot { background: var(--blue); }
+.node.st-key .dot { background: var(--orange); }
+.node.st-failed .dot { background: var(--red); }
+.node.st-connected .ic { color: var(--green); }
+.node.st-key .ic { color: var(--orange); }
+.node.st-failed { border-color: var(--red); }
+.node.st-failed .ic { color: var(--red); }
+.dim { opacity: .18; }
+.hl { stroke-width: 3 !important; }
+
+/* info bar under the map */
+.info { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 12px; border-top: .5px solid var(--line); background: var(--bg); font-size: 12px; }
+.info .chain { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.info .chain b { font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px 8px; background: var(--bg); color: var(--muted); font-size: 11px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--edge); }
+.legend i.g { border-color: var(--green); } .legend i.b { border-color: var(--blue); border-top-style: dashed; }
+.legend i.o { border-color: var(--orange); border-top-style: dashed; } .legend i.r { border-color: var(--red); }
+.legend i.d { border-top-style: dashed; } .legend i.c { border-top-style: dotted; }
+
+/* popover with the row's quick actions */
+.pop { position: absolute; z-index: 10; width: 250px; background: var(--pane); border-radius: 9px; box-shadow: var(--shadow); padding: 10px;
+  display: flex; flex-direction: column; gap: 8px; }
+.pop h4 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.pop .acts { display: flex; flex-wrap: wrap; gap: 5px; }
+.pop .st { font-size: 11.5px; }
+.pop .x { position: absolute; right: 8px; top: 8px; border: none; background: none; color: var(--muted); cursor: pointer; }
+
+/* list placeholder */
+.listph { height: 700px; display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--pane); }
+
+/* editor window */
+.win.small { width: 720px; }
+.form { padding: 14px 18px; display: flex; flex-direction: column; gap: 9px; background: var(--pane); }
+.form .r { display: flex; align-items: center; gap: 10px; }
+.form .r .lbl { width: 110px; color: var(--muted); text-align: right; flex: none; }
+.pathline { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.pathline .hop { padding: 1px 6px; border-radius: 4px; background: var(--row-hover); }
+.err { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 7px; background: color-mix(in srgb, var(--red) 12%, var(--pane)); }
+.err svg { color: var(--red); margin-top: 1px; }
+
+/* notes */
+.notes { width: 1100px; max-width: 100%; background: var(--note); border: .5px solid var(--note-line); border-radius: 8px; padding: 12px 16px; }
+.notes h3 { margin: 0 0 6px; font-size: 13px; }
+.notes ul { margin: 0; padding-left: 18px; } .notes li { margin: 3px 0; }
+.caption { width: 1100px; max-width: 100%; font-size: 12px; color: var(--muted); margin-bottom: -14px; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <h1>Connection Map – Mockup</h1>
+  <span class="muted small">Scenario</span>
+  <div class="seg small" id="scen"></div>
+  <span class="muted small">Theme</span>
+  <div class="seg small" id="theme"><button data-v="light" class="on">Light</button><button data-v="dark">Dark</button></div>
+  <span class="muted small">OS</span>
+  <div class="seg small" id="os"><button data-v="macos" class="on">macOS</button><button data-v="linux">Linux</button></div>
+</div>
+
+<div class="stage">
+  <div class="caption">Main window → Connect tab, view switch <b>List | Map</b>. Hover a node: its path + everything that depends on it. Click: the row's quick actions.</div>
+  <div class="win" id="main">
+    <div class="titlebar"><div class="lights"><span></span><span></span><span></span></div>MoleCP
+      <div class="lxbtns"><span>–</span><span>□</span><span>×</span></div></div>
+    <div class="tabs" style="position:relative">
+      <div class="t on" data-i="boltHorizontal"></div><div class="t" data-i="rack"></div><div class="t" data-i="pulse"></div>
+      <span class="gear muted" data-i="gear"></span>
+    </div>
+    <div class="chead">
+      <span data-i="search" class="muted"></span>
+      <input type="text" id="q" placeholder="Filter connections">
+      <div class="seg small" id="view"><button data-v="list"></button><button data-v="map" class="on"></button></div>
+      <label class="check small"><input type="checkbox" id="onlyActive"> Only active chains</label>
+      <span class="spacer"></span>
+      <span class="counts" id="counts"></span>
+      <button class="btn small icon" title="Zoom out" aria-label="Zoom out" id="zo">−</button>
+      <button class="btn small icon" title="Zoom in" aria-label="Zoom in" id="zi">+</button>
+      <button class="btn small" id="fit">Fit</button>
+    </div>
+    <div id="banner"></div>
+    <div id="body"></div>
+    <div class="info" id="info"></div>
+    <div class="legend">
+      <span><i></i>idle</span><span><i class="b"></i>connecting</span><span><i class="g"></i>connected / master ready</span>
+      <span><i class="o"></i>waiting for security key</span><span><i class="r"></i>failed / dropped</span>
+      <span class="faint">|</span>
+      <span><i></i>SSH hop (via)</span><span><i class="c"></i>cloud entry (SSM)</span><span><i class="d"></i>own SFTP login / direct URL / local</span>
+      <span class="mono">:33238</span><span>= local port of a forward</span>
+    </div>
+  </div>
+
+  <div class="caption">Settings → Connections → editor: the path of a connection as one line under “Jump host” – the map’s chain, where <span class="mono">via</span> is edited.</div>
+  <div class="win small">
+    <div class="titlebar"><div class="lights"><span></span><span></span><span></span></div>Settings
+      <div class="lxbtns"><span>–</span><span>□</span><span>×</span></div></div>
+    <div class="form" id="editor"></div>
+  </div>
+
+  <div class="notes">
+    <h3>Mockup notes</h3>
+    <ul>
+      <li>Columns = hop depth: this computer → 1st hop (jump host, cloud entry or the server itself) → 2nd hop → servers → targets. Servers are always in one column so chains of different length line up.</li>
+      <li>Terminal and files are chips on the server node (green = terminal master ready), not own nodes. Database, forward and tunnelled MCP modules are target nodes; the edge carries <span class="mono">local port → target</span>.</li>
+      <li>A mount whose files live on another host shows that endpoint as an own node (own login, dashed edge) – here <b>sftp-reports</b> for <b>reports1</b>.</li>
+      <li>Direct MCP URLs, local folders and local SQLite hang off “This computer” (band “Direct &amp; local”). An unencrypted <span class="mono">http://</span> URL to another machine would draw its edge in orange.</li>
+      <li>Status comes from the same overview events as the list – no extra polling. A hop is green while anything behind it is connected.</li>
+      <li>Scenario “Jump host dropped”: everything behind <b>finance-jump</b> turns red at once – the info bar names the dependants (the case “everything dropped together”).</li>
+      <li>Big files: groups not on an active path collapse to one dashed node (“legacy · 14 connections”), click expands.</li>
+      <li>No export of the picture in the first version (it shows hostnames) – open point.</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+const P = {
+  search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
+  gear: "M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6.95 1h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28L1 9.05v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12 1.28-.53z",
+  terminal: "M1.5 2.5h13v11h-13zM4 6l2.5 2L4 10M8 10.5h4",
+  folder: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  folderLocal: "M3 3.5h3.5l1.2 1.2h5.3v6.3H3zM1 12.5h14",
+  drive: "M2 7h12l-1.5-4.5h-9zM2 7v4h12V7M4.5 9h.01M8 11v2.5M3 13.5h10",
+  link: "M6.5 9.5l3-3M7 4.5l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5 7.5 13a2.5 2.5 0 0 1-3.5-3.5L5.5 8",
+  server: "M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  branch: "M4.5 2v12M4.5 9c0-3 7-2 7-5.5M11.5 2v1.5",
+  database: "M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  boltHorizontal: "M1.5 7 9 12.5V8.5l5.5.5L7 3.5v4z",
+  rack: "M2 1.5h12v13H2zM2 5.83h12M2 10.17h12M4.5 3.67h.01M4.5 8h.01M4.5 12.33h.01",
+  pulse: "M1 8.5h3l2-5 4 9 2-4h3",
+  hand: "M5.5 8V3a1 1 0 0 1 2 0v4.5M7.5 7V2a1 1 0 0 1 2 0v5M9.5 7V3a1 1 0 0 1 2 0v6c0 3-1.8 5.5-4.5 5.5-2 0-3-1-4.2-3L1.6 9a1 1 0 0 1 1.7-1l2.2 2",
+  arrowRight: "M2.5 8h11M9 3.5 13.5 8 9 12.5",
+  chevronRight: "M6 3.5 10.5 8 6 12.5",
+  openExternal: "M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v4h-9v-9h4",
+  log: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M9.5 12.5l1.5 1.5M8 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
+  power: "M8 1.5v6M4.6 3.6a5.5 5.5 0 1 0 6.8 0",
+  stop: "M4 4h8v8H4z",
+  table: "M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.75h13M6 6v7.5",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  xOctagon: "M5.1 1.5h5.8l3.6 3.6v5.8l-3.6 3.6H5.1l-3.6-3.6V5.1zM6 6l4 4M10 6l-4 4",
+  checkCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  list: "M2 3.5h.01M2 8h.01M2 12.5h.01M5 3.5h9M5 8h9M5 12.5h9",
+  // mockup-only icons (would be added to Icon.vue): this computer, cloud entry, map view, collapsed group
+  laptop: "M3 3.5h10v7H3zM1 12.5h14",
+  cloud: "M4.5 12.5a3 3 0 0 1-.4-6A4.5 4.5 0 0 1 12.6 6a3.25 3.25 0 0 1-.1 6.5z",
+  map: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
+  stack: "M8 1.5 14.5 5 8 8.5 1.5 5zM1.5 8 8 11.5 14.5 8M1.5 11 8 14.5 14.5 11",
+};
+const ic = (n, s = 14) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`;
+document.querySelectorAll("[data-i]").forEach((el) => {
+  const n = el.dataset.i;
+  el.innerHTML = el.classList.contains("t") ? ic(n, 18) + `<span>${{ boltHorizontal: "Connect", rack: "Data", pulse: "Activity" }[n]}</span>` : ic(n);
+});
+document.querySelector('#view [data-v="list"]').innerHTML = ic("list", 12) + "List";
+document.querySelector('#view [data-v="map"]').innerHTML = ic("map", 12) + "Map";
+
+// ---- sample data (neutral: subscription shop, example.com / .test) ----
+// kind: pc | cloud | jump | server | endpoint | group | target ; col = column; parent = previous hop
+const NODES = [
+  { id: "pc", kind: "pc", col: 0, label: "This computer", sub: "MacBook", icon: "laptop" },
+  { id: "edge-jump", kind: "jump", col: 1, parent: "pc", edge: "ssh", label: "edge-jump", sub: "jump.example.com:2222", icon: "branch", group: "Jump hosts" },
+  { id: "ssm", kind: "cloud", col: 1, parent: "pc", edge: "cloud", label: "AWS SSM", sub: "eu-central-1 · profile shop", icon: "cloud" },
+  { id: "finance-jump", kind: "jump", col: 2, parent: "edge-jump", edge: "ssh", label: "finance-jump", sub: "fjump.example.com", icon: "branch", group: "Jump hosts" },
+
+  { id: "shop-web1", kind: "server", col: 3, parent: "edge-jump", edge: "ssh", label: "shop-web1", sub: "web1.shop.example.com", icon: "server", chips: ["terminal", "folder"], band: "shop" },
+  { id: "shop-db", kind: "server", col: 3, parent: "edge-jump", edge: "ssh", label: "shop-db", sub: "db.shop.example.com", icon: "server", chips: ["terminal"], band: "shop" },
+  { id: "shop-batch", kind: "server", col: 3, parent: "ssm", edge: "cloud", label: "shop-batch", sub: "i-0a1b2c3d4e5f60718", icon: "server", chips: ["terminal"], band: "shop" },
+  { id: "reports1", kind: "server", col: 3, parent: "finance-jump", edge: "ssh", label: "reports1", sub: "reports1.example.com", icon: "server", chips: ["terminal", "folder"], band: "finance" },
+  { id: "sftp-reports", kind: "endpoint", col: 3, parent: "finance-jump", edge: "sftp", label: "sftp-reports", sub: "mount endpoint of reports1 · :2221", icon: "drive", band: "finance" },
+  { id: "billing", kind: "server", col: 3, parent: "finance-jump", edge: "ssh", label: "billing", sub: "billing.example.com", icon: "server", chips: ["terminal"], band: "finance" },
+  { id: "backup", kind: "server", col: 3, parent: "pc", edge: "ssh", label: "backup", sub: "backup.example.com · SFTP account", icon: "server", chips: ["folder"], band: "backup" },
+  { id: "legacy", kind: "group", col: 3, parent: "edge-jump", edge: "ssh", label: "legacy", sub: "14 connections · collapsed", icon: "stack", band: "legacy" },
+
+  { id: "t-grafana", kind: "target", col: 4, parent: "shop-web1", edge: "fwd", label: "grafana", sub: "→ 127.0.0.1:3000 · forward", port: ":48300", full: ":48300 → 127.0.0.1:3000", icon: "link", band: "shop", act: "url" },
+  { id: "t-mysql", kind: "target", col: 4, parent: "shop-db", edge: "fwd", label: "mysql", sub: "→ mysqld.sock · MySQL", port: ":33238", full: ":33238 → mysqld.sock", icon: "database", band: "shop", act: "data" },
+  { id: "t-pg", kind: "target", col: 4, parent: "shop-db", edge: "fwd", label: "postgresql", sub: "→ 127.0.0.1:5432 · PostgreSQL", port: ":48432", full: ":48432 → 127.0.0.1:5432", icon: "database", band: "shop", act: "data" },
+  { id: "t-redis", kind: "target", col: 4, parent: "shop-batch", edge: "fwd", label: "redis", sub: "→ 127.0.0.1:6379 · Redis", port: ":48379", full: ":48379 → 127.0.0.1:6379", icon: "database", band: "shop", act: "data" },
+  { id: "t-ch", kind: "target", col: 4, parent: "reports1", edge: "fwd", label: "clickhouse", sub: "→ 127.0.0.1:9000 · ClickHouse", port: ":48123", full: ":48123 → 127.0.0.1:9000", icon: "database", band: "finance", act: "data" },
+  { id: "t-mount", kind: "target", col: 4, parent: "sftp-reports", edge: "sftp", label: "reports (mount)", sub: "/mnt/reports → ~/Mounts/reports", icon: "drive", band: "finance", act: "mount" },
+  { id: "t-mcp", kind: "target", col: 4, parent: "billing", edge: "fwd", label: "common", sub: "→ mcp.billing.test:8080 · remote MCP", port: ":48980", full: ":48980 → mcp.billing.test:8080", icon: "sparkles", band: "finance", act: "mcp" },
+  { id: "t-bmount", kind: "target", col: 4, parent: "backup", edge: "sftp", label: "backup (mount)", sub: "/srv/backup → ~/Mounts/backup", icon: "drive", band: "backup", act: "mount" },
+
+  { id: "t-docs", kind: "target", col: 4, parent: "pc", edge: "url", label: "docs-mcp", sub: "https://mcp.example.test/mcp", icon: "sparkles", band: "direct", act: "mcp" },
+  { id: "t-notes", kind: "target", col: 4, parent: "pc", edge: "local", label: "notes", sub: "folder · ~/Notes · AI: named", icon: "folderLocal", band: "direct", act: "folder", fixed: "connected" },
+  { id: "t-sqlite", kind: "target", col: 4, parent: "pc", edge: "local", label: "orders.db", sub: "SQLite · on this computer", icon: "database", band: "direct", act: "data", fixed: "connected" },
+];
+const BANDS = { shop: "shop", finance: "finance", backup: "backup", legacy: "legacy (collapsed group)", direct: "Direct & local" };
+const BAND_ORDER = ["shop", "finance", "backup", "legacy", "direct"];
+const byId = Object.fromEntries(NODES.map((n) => [n.id, n]));
+const children = (id) => NODES.filter((n) => n.parent === id);
+
+const SCENARIOS = {
+  idle: { title: "Idle", targets: {}, hops: {}, terminals: [] },
+  day: { title: "Working day", targets: { "t-grafana": "connected", "t-mysql": "connected", "t-pg": "connecting", "t-ch": "connected", "t-mount": "connected", "t-mcp": "connected", "t-docs": "connected" }, hops: {}, terminals: ["shop-web1", "reports1"] },
+  key: { title: "Security key", targets: { "t-mysql": "key", "t-pg": "key", "t-redis": "connected" }, hops: { "edge-jump": "key" }, terminals: [],
+    banner: "Touch your security key – 1/2 Jump host <b>edge-jump</b> for <b>shop-db+mysql</b>" },
+  drop: { title: "Jump host dropped", targets: { "t-grafana": "connected", "t-mysql": "connected", "t-ch": "failed", "t-mount": "failed", "t-mcp": "failed", "t-redis": "connected" }, hops: { "finance-jump": "failed" }, terminals: ["shop-web1"],
+    banner: "<b>finance-jump</b> dropped – 2 tunnels and 1 mount behind it are down. <button class='link'>Reconnect all</button>" },
+};
+let scen = "day";
+let state = {}; // target id → state (mutable via the popover)
+let hopOverride = {};
+let terminals = new Set();
+function loadScenario(k) {
+  scen = k; const s = SCENARIOS[k];
+  state = { ...s.targets }; hopOverride = { ...s.hops }; terminals = new Set(s.terminals);
+}
+const RANK = { connected: 5, key: 4, connecting: 3, failed: 2, idle: 1 };
+function stateOf(id) {
+  const n = byId[id];
+  if (n.kind === "pc") return "connected";
+  if (n.fixed) return n.fixed;
+  if (n.kind === "target") return state[id] || "idle";
+  if (hopOverride[id]) return hopOverride[id];
+  let best = terminals.has(id) ? "connected" : "idle";
+  for (const c of children(id)) { const s = stateOf(c.id); if (RANK[s] > RANK[best]) best = s; }
+  return best;
+}
+const ancestors = (id) => { const a = []; let n = byId[id]; while (n && n.parent) { a.push(n.parent); n = byId[n.parent]; } return a; };
+const descendants = (id) => children(id).flatMap((c) => [c.id, ...descendants(c.id)]);
+
+// ---- layout: targets / leaf servers stacked by band, parents at the mean of their children ----
+const COL_X = [16, 192, 368, 560, 830];
+const COL_W = [150, 150, 160, 200, 230];
+const ROW = 50, TOP = 52, BAND_GAP = 30;
+const pos = {};
+const bandSpan = {};
+function layout() {
+  let y = TOP;
+  for (const b of BAND_ORDER) {
+    const start = y;
+    // servers / endpoints of this band in order, each followed by its targets
+    const servers = NODES.filter((n) => n.col === 3 && n.band === b);
+    const direct = NODES.filter((n) => n.col === 4 && n.band === b && byId[n.parent].col < 3);
+    for (const s of servers) {
+      const ts = children(s.id);
+      if (!ts.length) { pos[s.id] = { x: COL_X[3], y }; y += ROW; continue; }
+      const y0 = y;
+      for (const t of ts) { pos[t.id] = { x: COL_X[4], y }; y += ROW; }
+      pos[s.id] = { x: COL_X[3], y: (y0 + y - ROW) / 2 };
+    }
+    for (const t of direct) { pos[t.id] = { x: COL_X[4], y }; y += ROW; }
+    bandSpan[b] = { top: start - 20, bottom: y - ROW + 48 };
+    y += BAND_GAP;
+  }
+  // hops: mean of children (servers in col 3 or deeper hops), columns 2 then 1
+  for (const col of [2, 1]) {
+    const hops = NODES.filter((n) => n.col === col);
+    for (const h of hops) {
+      const ys = children(h.id).filter((c) => c.col > col).map((c) => pos[c.id].y);
+      pos[h.id] = { x: COL_X[col], y: ys.reduce((a, b) => a + b, 0) / ys.length };
+    }
+    // push apart overlapping nodes in the column
+    hops.sort((a, b) => pos[a.id].y - pos[b.id].y);
+    for (let i = 1; i < hops.length; i++) {
+      const prev = pos[hops[i - 1].id].y;
+      if (pos[hops[i].id].y < prev + ROW) pos[hops[i].id].y = prev + ROW;
+    }
+  }
+  const all = Object.values(pos).map((p) => p.y);
+  pos.pc = { x: COL_X[0], y: (Math.min(...all) + Math.max(...all)) / 2 - 60 };
+  return y;
+}
+const HEIGHT = layout() + 10;
+const WIDTH = COL_X[4] + COL_W[4] + 24;
+
+// ---- render ----
+let hover = null, selected = null, zoom = 1, view = "map";
+const body = document.getElementById("body");
+function nodeW(n) { return COL_W[n.col]; }
+function edgePath(a, b) {
+  const pa = pos[a.id], pb = pos[b.id];
+  const x1 = pa.x + nodeW(a), y1 = pa.y + 20, x2 = pb.x, y2 = pb.y + 20;
+  const dx = Math.max(40, (x2 - x1) * 0.5);
+  return { d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`, mx: x2 - 26, my: y2 };
+}
+function matches(n, q) { return !q || (n.label + " " + (n.sub || "")).toLowerCase().includes(q); }
+function focusSet() {
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const onlyActive = document.getElementById("onlyActive").checked;
+  const f = hover || selected;
+  let keep = null;
+  if (f) keep = new Set([f, ...ancestors(f), ...descendants(f)]);
+  else if (q) {
+    keep = new Set();
+    NODES.filter((n) => n.kind !== "pc" && matches(n, q)).forEach((n) => { keep.add(n.id); ancestors(n.id).forEach((a) => keep.add(a)); descendants(n.id).forEach((d) => keep.add(d)); });
+  }
+  if (onlyActive) {
+    const act = new Set(NODES.filter((n) => stateOf(n.id) !== "idle").map((n) => n.id));
+    keep = keep ? new Set([...keep].filter((k) => act.has(k))) : act;
+  }
+  return keep;
+}
+function render() {
+  const s = SCENARIOS[scen];
+  document.getElementById("banner").innerHTML = s.banner && view === "map"
+    ? `<div class="banner">${ic(scen === "key" ? "hand" : "warning")}<span>${s.banner}</span></div>` : "";
+  const tun = NODES.filter((n) => n.kind === "target" && !n.fixed && n.edge !== "url");
+  const up = tun.filter((n) => stateOf(n.id) === "connected").length;
+  document.getElementById("counts").textContent = `${up}/${tun.length} tunnels & mounts · ${terminals.size} terminals`;
+  ["zo", "zi", "fit"].forEach((id) => (document.getElementById(id).style.visibility = view === "map" ? "" : "hidden"));
+  if (view === "list") {
+    body.innerHTML = `<div class="listph">The existing list – unchanged. The switch is remembered (<span class="mono">ui.connectView</span>).</div>`;
+    document.getElementById("info").innerHTML = "";
+    return;
+  }
+  const keep = focusSet();
+  const dim = (id) => (keep && !keep.has(id) ? " dim" : "");
+  let h = `<div class="mapwrap" id="wrap"><div class="map" style="width:${WIDTH}px;height:${HEIGHT}px;transform:scale(${zoom})">`;
+  for (const b of BAND_ORDER) {
+    const sp = bandSpan[b];
+    h += `<div class="bandrect" style="top:${sp.top}px;height:${sp.bottom - sp.top}px;left:${COL_X[3] - 14}px"><span class="bandlbl">${b === "direct" ? ic("laptop", 11) : ""}${BANDS[b]}</span></div>`;
+  }
+  ["This computer", "Hop 1", "Hop 2", "Servers", "Tunnels & targets"].forEach((t, i) => (h += `<div class="colhead" style="left:${COL_X[i] + 2}px">${t}</div>`));
+  h += `<svg class="edges" width="${WIDTH}" height="${HEIGHT}">`;
+  const labels = [];
+  for (const n of NODES) {
+    if (!n.parent) continue;
+    const p = byId[n.parent], st = stateOf(n.id);
+    const { d, mx, my } = edgePath(p, n);
+    const focused = (hover || selected) && keep && keep.has(n.id) && keep.has(p.id);
+    h += `<path class="e ${n.edge} s-${st}${dim(n.id)}${focused ? " hl" : ""}" d="${d}"/>`;
+    if (n.port) labels.push(`<div class="elbl${dim(n.id)}" style="left:${mx}px;top:${my}px">${n.port}</div>`);
+  }
+  h += `</svg>` + labels.join("");
+  for (const n of NODES) {
+    const p = pos[n.id], st = stateOf(n.id);
+    const chips = (n.chips || []).map((c) => `<span class="${c === "terminal" && terminals.has(n.id) ? "on" : ""}" title="${c === "terminal" ? "Terminal" : "Files"}">${ic(c, 11)}</span>`).join("");
+    const dot = n.kind === "pc" || n.kind === "group" ? "" : `<span class="dot"></span>`;
+    h += `<div class="node k-${n.kind} st-${st}${dim(n.id)}${selected === n.id ? " sel" : ""}" data-id="${n.id}" style="left:${p.x}px;top:${p.y}px;width:${nodeW(n)}px" title="${n.label}">
+      <span class="ic">${ic(n.icon, 14)}${dot}</span>
+      <span class="tx"><span class="nm">${n.label}</span><span class="sb">${n.sub || ""}</span></span>
+      ${chips ? `<span class="chips">${chips}</span>` : ""}${n.kind === "group" ? `<span class="muted">${ic("chevronRight", 12)}</span>` : ""}</div>`;
+  }
+  if (selected) h += popover(byId[selected]);
+  h += `</div></div>`;
+  const prevScroll = document.getElementById("wrap");
+  const sx = prevScroll ? prevScroll.scrollLeft : 0, sy = prevScroll ? prevScroll.scrollTop : 0;
+  body.innerHTML = h;
+  const w = document.getElementById("wrap"); w.scrollLeft = sx; w.scrollTop = sy;
+  renderInfo();
+}
+const STATE_TEXT = { idle: "not connected", connecting: "connecting…", connected: "connected", key: "waiting for the security key (touch)", failed: "dropped – reconnect" };
+function dependantsText(id) {
+  const ds = descendants(id).map((d) => byId[d]);
+  const t = ds.filter((d) => d.kind === "target" && d.edge === "fwd").length;
+  const m = ds.filter((d) => d.act === "mount").length;
+  const s = ds.filter((d) => d.kind === "server").length;
+  const parts = [];
+  if (s) parts.push(`${s} connection${s > 1 ? "s" : ""}`);
+  if (t) parts.push(`${t} tunnel${t > 1 ? "s" : ""}`);
+  if (m) parts.push(`${m} mount${m > 1 ? "s" : ""}`);
+  return parts.join(", ");
+}
+function renderInfo() {
+  const f = hover || selected;
+  const el = document.getElementById("info");
+  if (!f) { el.innerHTML = `<span class="muted">Hover a node to see its path and what depends on it · click for actions · ⌘/Ctrl + scroll zooms</span>`; return; }
+  const n = byId[f];
+  const chain = [...ancestors(f).reverse(), f].map((id) => `<b>${byId[id].label}</b>`).join(ic("chevronRight", 10));
+  const dep = dependantsText(f);
+  el.innerHTML = `<span class="chain">${chain}</span><span class="spacer"></span>${dep ? `<span class="muted">Depends on it: ${dep}</span>` : ""}<span class="muted">· ${STATE_TEXT[stateOf(f)]}</span>`;
+}
+function popover(n) {
+  const p = pos[n.id];
+  const st = stateOf(n.id);
+  const left = Math.min(p.x + 20, WIDTH - 260), top = p.y + 46;
+  let acts = "";
+  if (n.kind === "target" && !n.fixed) {
+    const on = st === "connected" || st === "connecting" || st === "key";
+    acts += `<button class="btn small" data-a="toggle">${ic(on ? "stop" : "power", 11)}${on ? "Disconnect" : n.act === "mount" ? "Mount" : "Connect"}</button>`;
+    if (n.act === "data") acts += `<button class="btn small">${ic("table", 11)}Open in Data</button>`;
+    if (n.act === "url") acts += `<button class="btn small">${ic("openExternal", 11)}Open</button>`;
+    if (n.act === "mount") acts += `<button class="btn small">${ic("folder", 11)}Show</button>`;
+  } else if (n.kind === "target") {
+    acts += n.act === "data" ? `<button class="btn small">${ic("table", 11)}Open in Data</button>` : `<button class="btn small">${ic("folder", 11)}Show</button>`;
+  } else if (n.kind === "server") {
+    if ((n.chips || []).includes("terminal")) acts += `<button class="btn small" data-a="term">${ic("terminal", 11)}Terminal</button>`;
+    if ((n.chips || []).includes("folder")) acts += `<button class="btn small">${ic("folder", 11)}Files</button>`;
+    if (children(n.id).length) acts += `<button class="btn small" data-a="all">${ic("power", 11)}Connect all</button>`;
+  } else if (n.kind === "jump") {
+    acts += `<button class="btn small" data-a="all">${ic("power", 11)}Connect everything behind it</button>`;
+    acts += `<button class="btn small">${ic("terminal", 11)}Terminal</button>`;
+    if (st !== "idle") acts += `<button class="btn small">${ic("stop", 11)}End jump master</button>`;
+  } else if (n.kind === "group") {
+    acts += `<button class="btn small">${ic("chevronRight", 11)}Expand group</button>`;
+  }
+  if (n.kind !== "pc" && n.kind !== "group" && !n.fixed) acts += `<button class="btn small">${ic("log", 11)}Log</button>`;
+  const dep = dependantsText(n.id);
+  return `<div class="pop" style="left:${left}px;top:${top}px">
+    <button class="x" data-a="close" aria-label="Close">✕</button>
+    <h4>${ic(n.icon)}${n.label}</h4>
+    <div class="st muted">${n.sub || ""}${n.full ? `<br><span class="mono">${n.full}</span>` : ""}</div>
+    <div class="st">${STATE_TEXT[st]}${dep ? ` · behind it: ${dep}` : ""}</div>
+    ${acts ? `<div class="acts">${acts}</div>` : ""}</div>`;
+}
+function toggleTarget(id) {
+  const st = stateOf(id);
+  state[id] = st === "idle" || st === "failed" ? "connected" : "idle";
+  if (state[id] === "connected") ancestors(id).forEach((a) => { if (hopOverride[a] === "failed") delete hopOverride[a]; });
+}
+body.addEventListener("mouseover", (e) => {
+  const n = e.target.closest(".node");
+  const id = n ? n.dataset.id : null;
+  if (id !== hover && !e.target.closest(".pop")) { hover = id === "pc" ? null : id; render(); }
+});
+body.addEventListener("mouseleave", () => { if (hover) { hover = null; render(); } });
+body.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-a]");
+  if (a) {
+    const n = byId[selected];
+    if (a.dataset.a === "toggle") toggleTarget(n.id);
+    if (a.dataset.a === "term") terminals.has(n.id) ? terminals.delete(n.id) : terminals.add(n.id);
+    if (a.dataset.a === "all") descendants(n.id).filter((d) => byId[d].kind === "target" && !byId[d].fixed).forEach((d) => { state[d] = "connected"; });
+    if (a.dataset.a === "all") delete hopOverride[n.id];
+    if (a.dataset.a === "close") selected = null;
+    render(); return;
+  }
+  if (e.target.closest(".pop")) return;
+  const n = e.target.closest(".node");
+  selected = n && n.dataset.id !== "pc" ? (selected === n.dataset.id ? null : n.dataset.id) : null;
+  hover = null; render();
+});
+body.addEventListener("wheel", (e) => {
+  if (!(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault(); zoom = Math.min(1.6, Math.max(0.5, zoom - Math.sign(e.deltaY) * 0.1)); render();
+}, { passive: false });
+document.getElementById("zi").onclick = () => { zoom = Math.min(1.6, zoom + 0.1); render(); };
+document.getElementById("zo").onclick = () => { zoom = Math.max(0.5, zoom - 0.1); render(); };
+document.getElementById("fit").onclick = () => { zoom = Math.min(1, (document.getElementById("main").clientWidth - 4) / WIDTH, 696 / HEIGHT); render(); };
+document.getElementById("q").oninput = render;
+document.getElementById("onlyActive").onchange = render;
+
+// ---- toolbar ----
+function seg(id, cb) {
+  const el = document.getElementById(id);
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    el.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); cb(b.dataset.v);
+  });
+}
+document.getElementById("scen").innerHTML = Object.entries(SCENARIOS).map(([k, s]) => `<button data-v="${k}" class="${k === scen ? "on" : ""}">${s.title}</button>`).join("");
+seg("scen", (v) => { loadScenario(v); selected = null; render(); renderEditor(); });
+seg("theme", (v) => (document.documentElement.dataset.theme = v));
+seg("os", (v) => (document.documentElement.dataset.os = v));
+seg("view", (v) => { view = v; selected = null; hover = null; render(); });
+
+// ---- editor snippet ----
+function renderEditor() {
+  const chain = ["pc", ...ancestors("reports1").reverse().filter((x) => x !== "pc"), "reports1"].map((id) => `<span class="hop">${byId[id].label}</span>`).join(ic("arrowRight", 11));
+  document.getElementById("editor").innerHTML = `
+    <div class="r"><span class="lbl">Name</span><input type="text" value="reports1" style="width:240px"></div>
+    <div class="r"><span class="lbl">Host</span><input type="text" value="reports1.example.com" style="width:240px"></div>
+    <div class="r"><span class="lbl">Jump host</span><select style="width:240px"><option>finance-jump</option><option>edge-jump</option><option>– direct –</option></select></div>
+    <div class="r"><span class="lbl">Path</span><span class="pathline">${chain}</span><button class="link small">Show in Map</button></div>
+    <div class="r"><span class="lbl"></span><span class="muted small">Mount endpoint: ${["pc", "edge-jump", "finance-jump", "sftp-reports"].map((id) => byId[id].label).join(" → ")} (own login)</span></div>
+    <div class="r" style="align-items:flex-start"><span class="lbl">Import / save</span>
+      <div class="err">${ic("xOctagon")}<div><b>Jump host chain loops: finance-jump → edge-jump → finance-jump</b><br>
+      <span class="muted small">New check (today only “a connection cannot be its own jump host” is caught) – shown in the import review, the editor and <span class="mono">molecp-cli --render-yaml</span>.</span></div></div></div>`;
+}
+
+loadScenario(scen);
+render();
+renderEditor();
+</script>
+</body>
+</html>

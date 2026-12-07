@@ -66,7 +66,31 @@ const loginText = computed(() => {
 });
 const routeText = computed(() => {
   if (d.value.cloud === "awsSsm") return `AWS Session Manager${d.value.cloudRegion ? ` (${d.value.cloudRegion})` : ""}`;
+  // the whole chain when the jump host has a jump host itself (connection map plan)
+  if (path.value.hops.length > 1 && !path.value.loops) return `via ${path.value.hops.join(" → ")}`;
   return d.value.via ? `via ${d.value.via}` : "direct";
+});
+/** The way the login takes (connection map, plan 2026-12-connection-map.md): this computer → jump hosts → this one.
+ *  Display only – saving checks the chain again (`topology::chain_problem`), a loop is refused there. */
+const path = computed<{ hops: string[]; loops: boolean }>(() => {
+  const hops: string[] = [];
+  let via = d.value.cloud === "awsSsm" ? "" : d.value.via;
+  let loops = false;
+  const seen = new Set<string>([d.value.id]);
+  while (via) {
+    const next = cs.drafts.find((x) => x.aliasList.includes(via));
+    if (!next) break;
+    if (seen.has(next.id)) {
+      loops = true;
+      break;
+    }
+    seen.add(next.id);
+    hops.unshift(next.aliasList[0] ?? via);
+    via = next.cloud === "awsSsm" ? "" : next.via;
+    if (next.cloud === "awsSsm") hops.unshift(`AWS SSM${next.cloudRegion ? ` (${next.cloudRegion})` : ""}`);
+  }
+  if (d.value.cloud === "awsSsm") hops.unshift(`AWS SSM${d.value.cloudRegion ? ` (${d.value.cloudRegion})` : ""}`);
+  return { hops, loops };
 });
 const cloudTip =
   "AWS Session Manager: no open SSH port or bastion needed – your AWS CLI starts the session (aws ssm start-session). Needs the AWS CLI, the Session Manager plugin and a login (aws sso login). Host = the instance id.";
@@ -245,6 +269,14 @@ function scope(v: "team" | "personal") {
             <option v-if="d.via && !jumpChoices.includes(d.via)" :value="d.via">{{ d.via }} (missing)</option>
           </select>
         </FormRow>
+        <FormRow v-if="d.host.trim() && (path.hops.length || path.loops)" label="Path">
+          <span class="row small path selectable">
+            <span>This computer</span>
+            <template v-for="(h, i) in path.hops" :key="i"><Icon name="chevronRight" :size="10" class="muted" /><span>{{ h }}</span></template>
+            <Icon name="chevronRight" :size="10" class="muted" /><b>{{ d.aliasList[0] || "this connection" }}</b>
+            <span v-if="path.loops" class="red">– the jump host chain loops; it cannot be saved</span>
+          </span>
+        </FormRow>
         <FormRow label="Host key">
           <input ref="hostKeyField" v-model="d.hostKey" :class="{ attention: mark === 'hostKey' }" :placeholder="hostKeyPlaceholder" v-tip="hostKeyTip" @input="unmark" />
         </FormRow>
@@ -332,6 +364,7 @@ function scope(v: "team" | "personal") {
 <style scoped>
 .form { height: 100%; padding: 14px 18px; }
 .short { max-width: 120px; flex: 0 0 120px !important; }
+.path { gap: 4px; flex-wrap: wrap; }
 .card { border: 0.5px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
 .chead { gap: 10px; }
 .cname { gap: 6px; font-size: 15px; font-weight: 600; min-width: 0; }

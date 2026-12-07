@@ -5,7 +5,7 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
-### Unreleased
+### Build 2026-12-07
 
 - **Mounts after a server restart**: when the server of a mount restarts or the connection breaks, MoleCP no longer
   asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
@@ -16,6 +16,17 @@ entries are sorted by build date, newest first.
   cancelled login stops it at once, and *Cancel* next to the mount stops it.
   **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
   *mounted*.
+- **Connection map**: Connect has a **List | Map** switch. The map shows the way every login takes – this computer →
+  jump hosts (also chains of several) or AWS Session Manager → servers → their databases, forwards, MCP servers and
+  mounts (a mount on another host as its own node), plus MCP servers reached directly and local folders. It shows the
+  same live state as the list: grey not connected, blue connecting, orange waiting for the security key, green
+  connected, red failed. Hover a node to see its path and everything that depends on it ("4 tunnels, 1 mount use this
+  jump host"); click it for the same actions as its row (Connect / Disconnect, Open, Mount, Terminal, Files, Log).
+  *All connections* also shows the ones not ticked for Connect, *Only active* hides the rest; ⌘/Ctrl + scroll zooms.
+- **Jump host loops are refused**: a file where jump hosts lead back to each other (`a` via `b`, `b` via `a`) is no
+  longer accepted on import or save – ssh would go round in circles.
+- **Connection editor**: a connection behind a jump host shows its whole path (*This computer → … → server*), also in
+  the summary when the jump host itself goes through another one.
 
 ### Build 2026-12-03
 

@@ -23,6 +23,7 @@
 //
 // Overview (Connect tab, panel) – full state; refetch on `stateChanged` / `status` events
 //   overview                                         → Overview
+//   connect_topology                                 → TopologyView (connection map; status joined from overview)
 //   tunnel_connect        { server }                 → void
 //   tunnel_disconnect     { server }                 → void
 //   tunnels_connect       { servers: string[] }      → void   ("Connect all" of a group)
@@ -199,6 +200,32 @@ export interface AppInfo {
   /** Build time for Settings → Version ("7.0 (2026-11-21 14:03)"), may be empty in dev builds. */
   buildTime?: string;
   appearance?: Appearance;
+}
+
+// ---------- Connection map (plan 2026-12-connection-map.md; molecp_core::topology) ----------
+export type TopologyKind = "this" | "cloud" | "jump" | "server" | "endpoint" | "database" | "forward" | "mcp" | "mount" | "folder";
+export type TopologyEdge = "ssh" | "cloud" | "sftp" | "forward" | "url" | "local";
+/** One node of the map – a tree: every node has one parent (null only for "@this"). */
+export interface TopologyNode {
+  /** Connection name, tunnel key `<server>+<module>`, `<server>:mount`, `<server>-sftp`, `@cloud:…`, `@this`. */
+  key: string;
+  kind: TopologyKind;
+  label: string;
+  /** Host, `→ target`, URL or path. */
+  detail: string;
+  parent: string | null;
+  edge: TopologyEdge;
+  /** Hop depth; servers in `serversColumn`, targets in the column after it. */
+  column: number;
+  group: string;
+  /** Server id (overview) the node belongs to. */
+  server: string | null;
+  /** Local port of a forward. */
+  port: number | null;
+}
+export interface TopologyView {
+  nodes: TopologyNode[];
+  serversColumn: number;
 }
 
 // ---------- Overview ----------
@@ -798,7 +825,12 @@ export interface UiState {
   sftpBrowserShowHidden?: boolean;
   /** Team filter of the menu bar panel ("" / absent = all teams). */
   panelTeam?: string;
+  /** Connect tab: list or connection map (plan 2026-12-connection-map.md). */
+  connectView?: ConnectView;
+  /** Connection map: also the connections not ticked for Connect. */
+  connectMapAll?: boolean;
 }
+export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
 /** One AI client (Settings → MCP, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
@@ -1036,6 +1068,7 @@ export const api = {
 
   // overview
   overview: () => call<Overview>("overview"),
+  connectTopology: () => call<TopologyView>("connect_topology"),
   connect: (server: string) => call<void>("tunnel_connect", { server }),
   disconnect: (server: string) => call<void>("tunnel_disconnect", { server }),
   connectMany: (servers: string[]) => call<void>("tunnels_connect", { servers }),
