@@ -10,6 +10,12 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   osascript -e 'with timeout of 10 seconds' -e 'quit app "MoleCP"' -e 'end timeout'
   rm -rf ~/Applications/MoleCP.app && ditto rust/dist/MoleCP.app ~/Applications/MoleCP.app && open -g ~/Applications/MoleCP.app
   ```
+- Linux dev machine (AppImage in `~/Applications/MoleCP.AppImage`): `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --linux`,
+  quit the app by sending SIGTERM to the **`molecp` process** (`ps -eo pid,args | grep -x '.* molecp'`) – the process
+  whose argv is the AppImage path is only the AppImage runtime; killing it left the app running (seen 2026-12-07: the
+  new start was a second instance without sockets). Replace the file atomically (copy to a temp name in the same
+  folder + `mv`; running `--mcp` processes keep the old inode), start it detached (`setsid … &`) and check with
+  `ss -xlp | grep molecp-` that the new pid serves both sockets.
 - Release builds for sharing: `rust/build.sh` = full build of every platform this machine can build (Mac: macOS
   universal ZIP + Linux amd64/arm64; Linux host: Linux amd64/arm64 – a foreign architecture is emulated and skipped
   when Docker cannot run it), plus the user guide PDF and `SHA256SUMS` in `rust/release/` (emptied first). One

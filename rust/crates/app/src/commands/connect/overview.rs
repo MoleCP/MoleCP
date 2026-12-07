@@ -39,6 +39,8 @@ pub struct MountView {
     pub state: &'static str,
     pub message: Option<String>,
     pub waiting_for_key: bool,
+    /// Being mounted again after a lost connection (button shows "Cancel").
+    pub reconnecting: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -313,8 +315,9 @@ pub fn tunnel_view(status: &TunnelStatus) -> TunnelView {
     TunnelView { state, message }
 }
 
-/// `None` = the server has no mount module (shown as unmounted).
-pub fn mount_view(status: Option<&MountStatus>) -> MountView {
+/// `None` = the server has no mount module (shown as unmounted). `reconnecting`: the automatic remount after a lost
+/// connection runs (ADR 0020 addendum 2026-12-07).
+pub fn mount_view(status: Option<&MountStatus>, reconnecting: bool) -> MountView {
     let (state, message, waiting_for_key) = match status {
         None | Some(MountStatus::Unmounted) => ("unmounted", None, false),
         Some(MountStatus::WaitingForKey) => ("busy", Some(WAITING_FOR_KEY.to_owned()), true),
@@ -328,6 +331,7 @@ pub fn mount_view(status: Option<&MountStatus>) -> MountView {
         state,
         message,
         waiting_for_key,
+        reconnecting: reconnecting && status.is_some(),
     }
 }
 
@@ -633,7 +637,10 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 ssh_user: view.ssh_user(server),
                 sftp: sftp_view(&view, server, status.and_then(|s| s.mount_path.as_ref())),
                 tunnel: tunnel_view(&tunnel),
-                mount: mount_view(status.and_then(|s| s.mount.as_ref())),
+                mount: mount_view(
+                    status.and_then(|s| s.mount.as_ref()),
+                    status.is_some_and(|s| s.mount_reconnecting),
+                ),
                 session,
                 browser: BrowserStates {
                     ssh: status.and_then(|s| s.browser.as_ref()).map(browser_state_name),
@@ -764,12 +771,22 @@ mod tests {
                 message: Some("Permission denied – ask for access".into())
             }
         );
-        assert_eq!(mount_view(None).state, "unmounted");
-        let waiting = mount_view(Some(&MountStatus::WaitingForKey));
-        assert!(waiting.waiting_for_key && waiting.state == "busy");
-        let unmounting = mount_view(Some(&MountStatus::Unmounting {
-            phase: "Unmounting…".into(),
-        }));
+        assert_eq!(mount_view(None, false).state, "unmounted");
+        let waiting = mount_view(Some(&MountStatus::WaitingForKey), false);
+        assert!(waiting.waiting_for_key && waiting.state == "busy" && !waiting.reconnecting);
+        let reconnecting = mount_view(
+            Some(&MountStatus::Mounting {
+                phase: "Server not reachable – trying again (2)…".into(),
+            }),
+            true,
+        );
+        assert!(reconnecting.reconnecting && reconnecting.state == "busy");
+        let unmounting = mount_view(
+            Some(&MountStatus::Unmounting {
+                phase: "Unmounting…".into(),
+            }),
+            false,
+        );
         assert_eq!(unmounting.message.as_deref(), Some("Unmounting…"));
         let s = session_view(&SessionStatus::Ready, true, true);
         assert_eq!((s.state, s.terminal_ready), ("ready", true));

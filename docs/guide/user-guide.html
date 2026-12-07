@@ -166,7 +166,10 @@ team or all.</figcaption></figure>
 <div>
 <h3>Security key</h3>
 <p>While ssh waits for your key, MoleCP shows “Touch your security key” with the step (“1/2 Jump host …”). Pull the key
-and MoleCP ends its connections (Settings → SSH). Network changes (LAN ↔ Wi-Fi) reconnect the tunnels that ran.</p>
+and MoleCP ends its connections (Settings → SSH). Network changes (LAN ↔ Wi-Fi) reconnect the tunnels that ran.
+When the server of a mount restarts, MoleCP mounts it again with one login once the server answers – how many attempts
+and how far apart is set in Settings → SSH → Lost mount (default 10 attempts, 10 seconds apart; <em>Cancel</em> next
+to the mount stops it).</p>
 <h3>Jump hosts</h3>
 <p>Jump hosts have their own row: open a terminal or the file browser on them directly.</p>
 </div>

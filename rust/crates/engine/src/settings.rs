@@ -196,6 +196,12 @@ fn default_file_age() -> u32 {
     24
 }
 
+fn default_remount_attempts() -> u32 {
+    crate::mounts::DEFAULT_REMOUNT_ATTEMPTS
+}
+fn default_remount_pause() -> u32 {
+    crate::mounts::DEFAULT_REMOUNT_PAUSE_SECONDS
+}
 fn default_file_read_mb() -> u32 {
     molecp_catalog::files::DEFAULT_READ_MAX_MB
 }
@@ -323,6 +329,15 @@ pub struct Settings {
     pub notify_tunnel_drop: bool,
     #[serde(default = "yes")]
     pub auto_reconnect_tunnels: bool,
+    /// Mount again automatically after the connection of a mount was lost (ADR 0020 addendum 2026-12-07).
+    #[serde(default = "yes")]
+    pub auto_remount: bool,
+    /// Attempts of one automatic remount while the server is down (1–1000).
+    #[serde(default = "default_remount_attempts")]
+    pub remount_attempts: u32,
+    /// Seconds before each remount attempt (1–3600).
+    #[serde(default = "default_remount_pause")]
+    pub remount_pause_seconds: u32,
     #[serde(default = "yes")]
     pub key_removal_watch: bool,
     #[serde(default = "yes")]
@@ -401,6 +416,9 @@ fn unreachable_defaults() -> Settings {
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
         auto_reconnect_tunnels: true,
+        auto_remount: true,
+        remount_attempts: default_remount_attempts(),
+        remount_pause_seconds: default_remount_pause(),
         key_removal_watch: true,
         key_removal_disconnect: true,
         key_removal_lock: true,

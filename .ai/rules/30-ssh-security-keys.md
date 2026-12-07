@@ -152,7 +152,20 @@
 - Close masters with a mount on them only **after** the mount is torn down (network change, key removal): when the
   master dies, sshfs reconnects at once with an own login → PIN request. UI "Close terminal" uses `-O stop` then.
 - Never put tunnels on a master: forwards of a mux client stay in the master after the client ended. Tunnels run with
-  `-o ControlMaster=no -o ControlPath=none`.
+  `-o ControlMaster=no -o ControlPath=none`.- sshfs' ssh is **mux-only** (`MUX_ONLY`: `-o ProxyCommand=false -o BatchMode=yes` after the mux options): without
+  it a dead master (server restart, connection lost) made sshfs' `reconnect` log in on its own again and again –
+  endless passphrase/PIN dialogs and touches, a stuck key and the server's `PerSourcePenalties` ("Not allowed at this
+  time"). The mux client is tried before any proxy, a command-line `ProxyCommand` wins over `ProxyJump` / a configured
+  one. `poll_masters` treats a master whose socket vanished while a mount uses it (and not in `Sessions::closing`, the
+  app's own `-O exit/stop`) as lost → `mounts_master_lost` tears the mount down, then `mounts_remount` mounts it again
+  with the app's own login (`mount()`: saved values, unlock prompt, dialogs, touch – also with a security key, user
+  2026-12-07): Settings → SSH → Lost mount (`autoRemount` default on, `remountAttempts` 1–1000 default 10,
+  `remountPauseSeconds` 1–3600 default 10 – slow by default so firewalls limiting new connections don't lock the user
+  out); a new attempt only while `ssh_output::login_failed_server_down` (refused / unreachable / reset, nothing
+  answered the login) – that attempt's error is not shown (`remount_down`, no flicker), at most 3 runs per 10 minutes; a rejected or cancelled login, a
+  wrong PIN, "Not allowed at this time" or a missing key end the run at once (never a retry that costs dialogs,
+  touches or server penalties). Unmount/Cancel, a network change or key removal stop it. ADR 0020 addendum 2.
+
 - **One tunnel per forward module** (ADR 0033): key and host alias `<server>+<module>` (rendered only into the
   app-internal `connections.conf`, one `LocalForward` each). Each module connects and drops on its own – one login
   (security key: one touch) per module. A server id in engine calls means all its module tunnels (connect, disconnect,
