@@ -210,6 +210,19 @@ setup, states and recent logs without secrets.
   Fix the file (no `|` blocks for values, names without spaces/shell characters). If a user's
   file suddenly contains such values, ask where it came from.
 
+### Passphrase / PIN / touch dialogs keep coming back after a server restart, "Cancel" does not stop them (only mounts)
+- **Cause (builds before 2026-12-07):** the server restarted or the connection broke → the mount's session master
+  died → sshfs' `reconnect` started its ssh again and again, and that ssh fell back to an **own login** (socket
+  gone): one passphrase/PIN dialog and touch per attempt, "Cancel" ended only that one ssh. A colleague's mount log
+  had 573 attempts; 449 ended with `kex_exchange_identification: banner line 0: Not allowed at this time` – the
+  server's `PerSourcePenalties` (OpenSSH ≥ 9.8) blocking the client IP because of the many failed logins (other users
+  behind the same NAT address are blocked too). Aborted FIDO requests left the key stuck (no blinking).
+- **Fix:** sshfs' ssh now only uses the master (`MUX_ONLY` in `molecp_engine::mounts`: `ProxyCommand=false`,
+  `BatchMode=yes`); a lost master ends the mount with "Connection to the server lost – unmounted"
+  (`mounts_master_lost`). Mount again when the server is back (one login). Old build: unmount, re-plug the key, wait
+  until the server lets you in again (penalty ends after a while), mount.
+- Log signs (mount log): the line pair `Control socket "…/cm-…" does not exist` → `Connecting to …` repeated many times.
+
 ### Mount asks for PIN although a terminal to the server is open
 - The mount uses the terminal's connection only when the SFTP endpoint is the server itself with the same login
   (no own `sftp.host`, user, key or auth); otherwise it logs in over its own `<id>-sftp` connection.

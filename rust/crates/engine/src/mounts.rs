@@ -20,6 +20,8 @@ use crate::process::{self, LogBuffer, Proc, spawn_thread};
 use crate::tunnels::split_hint;
 
 const UNMOUNT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Reason in the mount log and status when the session master of a mount ended on its own.
+const MASTER_LOST: &str = "Connection to the server lost";
 
 /// Status of a server's SFTP mount.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -39,8 +41,18 @@ impl MountStatus {
     }
 }
 
+/// Appended to sshfs' ssh when it runs over a master: **only** the master's socket, never an own login. When the
+/// master is gone (server restarted, connection lost), ssh would fall back to a direct connection and sshfs'
+/// `reconnect` would start one login after another – each with passphrase/PIN dialog and touch, hundreds of attempts
+/// that end in the server's `PerSourcePenalties` ("Not allowed at this time") and a security key stuck with an aborted
+/// request. `ProxyCommand=false` makes that fallback fail at once and locally (the mux client is tried before any
+/// proxy, and a command-line `ProxyCommand` beats `ProxyJump` / a configured `ProxyCommand`); `BatchMode=yes` keeps
+/// askpass out in any case. The app notices the lost master and ends the mount (`mounts_master_lost`).
+pub const MUX_ONLY: [&str; 4] = ["-o", "ProxyCommand=false", "-o", "BatchMode=yes"];
+
 /// sshfs arguments. sshfs splits `ssh_command` at spaces (quotes allowed) and the `-o` list at commas.
-/// `volname` exists only for macFUSE / FUSE-T (macOS); Linux FUSE rejects it.
+/// `volname` exists only for macFUSE / FUSE-T (macOS); Linux FUSE rejects it. With `mux` (over a master) sshfs' ssh
+/// gets [`MUX_ONLY`]; without (no master, `SessionStrategy::Direct`) it logs in itself.
 pub fn sshfs_args(
     config: &Path,
     remote: &str,
@@ -50,9 +62,18 @@ pub fn sshfs_args(
     extra: &str,
     volname: bool,
 ) -> Vec<String> {
+    let mux_only = if mux.is_empty() { &[][..] } else { &MUX_ONLY[..] };
     let quoted: Vec<String> = mux
         .iter()
-        .map(|o| if o.contains(' ') { format!("\"{o}\"") } else { o.clone() })
+        .map(String::as_str)
+        .chain(mux_only.iter().copied())
+        .map(|o| {
+            if o.contains(' ') {
+                format!("\"{o}\"")
+            } else {
+                o.to_owned()
+            }
+        })
         .collect();
     let mut ssh_command = format!("ssh_command={} -v", ssh.display());
     if !quoted.is_empty() {
@@ -616,6 +637,58 @@ impl Engine {
         }
     }
 
+    /// The session master of mounts ended on its own – server restarted, connection lost (`poll_masters`). sshfs'
+    /// ssh only uses the master ([`MUX_ONLY`]), so the mount stays dead: end it (sshfs with its children, mount
+    /// table) and say why. Mounting again is one login (passphrase/PIN, one touch) when the user decides the server is
+    /// back – never automatic logins while it may still be starting. A network change or key removal in between
+    /// (generation counter) handles the mounts itself.
+    pub(crate) fn mounts_master_lost(&self, master: &str) {
+        let ids: Vec<String> = {
+            let st = self.lock();
+            st.mounts
+                .masters
+                .iter()
+                .filter(|(id, m)| {
+                    m.as_str() == master
+                        && !st.mounts.busy.contains(*id)
+                        && !st.mounts.restarting.contains(*id)
+                        && (st.mounts.status(id) == MountStatus::Mounted || st.mounts.procs.contains_key(*id))
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let Some(me) = self.arc() else { return };
+        let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
+        spawn_thread("molecp-mount-master-lost", move || {
+            for id in ids {
+                if me.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                    return;
+                }
+                if !me.mounts_tear_down(&id, MASTER_LOST) {
+                    continue; // tear-down reported why it could not unmount
+                }
+                me.update(|st, fx| {
+                    if st.mounts.status(&id) == MountStatus::Unmounted {
+                        st.mounts.set(
+                            fx,
+                            &id,
+                            MountStatus::Failed {
+                                message: format!("{MASTER_LOST} – unmounted"),
+                                hint: Some(
+                                    "the server restarted or is unreachable; mount again when it is back".into(),
+                                ),
+                            },
+                        );
+                        fx.log(&id, "mount");
+                    }
+                });
+            }
+        });
+    }
+
     /// Waits until a mount attempt is finished (mounted, failed or given up).
     pub(crate) fn mounts_wait_until_settled(&self, id: &str, timeout: Duration) {
         let end = Instant::now() + timeout;
@@ -783,7 +856,8 @@ mod tests {
                 "s1-sftp:/mnt/reports",
                 "/Users/me/mnt/reports",
                 "-o",
-                "ssh_command=/opt/homebrew/bin/ssh -v -o ControlMaster=no -o ControlPath=/d/cm-s1,volname=reports,\
+                "ssh_command=/opt/homebrew/bin/ssh -v -o ControlMaster=no -o ControlPath=/d/cm-s1 \
+                 -o ProxyCommand=false -o BatchMode=yes,volname=reports,\
                  ServerAliveInterval=15,ServerAliveCountMax=3,reconnect,umask=0000",
             ]
         );
@@ -809,6 +883,10 @@ mod tests {
             "",
             false,
         );
-        assert!(spaced[6].starts_with("ssh_command=/ssh -v \"ControlPath=/a b\","));
+        assert!(
+            spaced[6].starts_with("ssh_command=/ssh -v \"ControlPath=/a b\" -o ProxyCommand=false -o BatchMode=yes,")
+        );
+        // no option of the mux-only part may contain a comma (sshfs splits its -o list there)
+        assert!(MUX_ONLY.iter().all(|o| !o.contains(',') && !o.contains(' ')));
     }
 }

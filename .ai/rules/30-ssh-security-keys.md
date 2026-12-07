@@ -152,7 +152,14 @@
 - Close masters with a mount on them only **after** the mount is torn down (network change, key removal): when the
   master dies, sshfs reconnects at once with an own login → PIN request. UI "Close terminal" uses `-O stop` then.
 - Never put tunnels on a master: forwards of a mux client stay in the master after the client ended. Tunnels run with
-  `-o ControlMaster=no -o ControlPath=none`.
+  `-o ControlMaster=no -o ControlPath=none`.- sshfs' ssh is **mux-only** (`MUX_ONLY`: `-o ProxyCommand=false -o BatchMode=yes` after the mux options): without
+  it a dead master (server restart, connection lost) made sshfs' `reconnect` log in on its own again and again –
+  endless passphrase/PIN dialogs and touches, a stuck key and the server's `PerSourcePenalties` ("Not allowed at this
+  time"). The mux client is tried before any proxy, a command-line `ProxyCommand` wins over `ProxyJump` / a configured
+  one. `poll_masters` treats a master whose socket vanished while a mount uses it (and not in `Sessions::closing`, the
+  app's own `-O exit/stop`) as lost → `mounts_master_lost` tears the mount down with a clear status; never an automatic
+  re-login (the server may still be starting, a security key would need touches nobody expects).
+
 - **One tunnel per forward module** (ADR 0033): key and host alias `<server>+<module>` (rendered only into the
   app-internal `connections.conf`, one `LocalForward` each). Each module connects and drops on its own – one login
   (security key: one touch) per module. A server id in engine calls means all its module tunnels (connect, disconnect,

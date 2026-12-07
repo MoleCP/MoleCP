@@ -5,6 +5,13 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Unreleased
+
+- **Mounts after a server restart**: when the server of a mount restarts or the connection breaks, MoleCP no longer
+  asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
+  key could get stuck, and the server could block your address for a while). The mount is now ended with
+  *Connection to the server lost – unmounted*; mount it again when the server is back – that is one login.
+
 ### Build 2026-12-03
 
 - **Version 0.12.0** (was 0.11.0).

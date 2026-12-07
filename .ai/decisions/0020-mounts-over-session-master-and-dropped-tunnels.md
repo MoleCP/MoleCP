@@ -20,3 +20,11 @@ again even behind a living jump master), so it never starts unasked. Tunnel logs
 installed on the dev Mac); the drop detection and log file were tested against a local sshd.
 **Rejected:** tunnels over the master (see above); automatic reconnect with a security key (unexpected touch/PIN
 prompts, e.g. while away).
+
+**Addendum (2026-12-07):** The fallback of sshfs' ssh to an own login is gone. After a server restart the master died
+and sshfs' `reconnect` logged in by itself hundreds of times (dialogs after every "Cancel", stuck security key,
+server `PerSourcePenalties`). sshfs' ssh now gets `-o ProxyCommand=false -o BatchMode=yes` (mux only); a master that
+vanishes while a mount uses it ends the mount with "Connection to the server lost – unmounted" (`mounts_master_lost`,
+not for the app's own closes – `Sessions::closing`). Mounting again is the user's click (one login). Rejected: sshfs
+without `reconnect` (the user's sshfs options; a short master hiccup is survived when the master comes back), an
+automatic remount (logins while the server still starts, unexpected touches).
