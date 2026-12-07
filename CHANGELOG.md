@@ -5,6 +5,14 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-07
+
+- **SSH options per connection**: the connection editor has a new section **SSH Options** (and connections.yaml an
+  `ssh:` block): IP version (*IPv4 only* helps with `.local` names), compression, connect timeout, keepalive, and
+  older algorithms for servers that offer nothing newer (host key, key, key exchange, ciphers – always added to ssh's
+  defaults, never replacing them). Only these options are possible – a shared file can never add a command. The import
+  review points out older algorithms; *Import from ~/.ssh/config* takes these options over.
+
 ### Build 2026-12-03
 
 - **Version 0.12.0** (was 0.11.0).

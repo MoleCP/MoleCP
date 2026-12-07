@@ -33,6 +33,116 @@ impl LoginAuth {
     }
 }
 
+/// `ssh: address-family:` – which IP version ssh uses (`AddressFamily`). `inet` helps with `.local` (mDNS) names that
+/// resolve to an IPv6 link-local address first, and with networks that announce IPv6 without routing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AddressFamily {
+    Any,
+    Inet,
+    Inet6,
+}
+
+impl AddressFamily {
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "any" => Some(Self::Any),
+            "inet" | "ipv4" => Some(Self::Inet),
+            "inet6" | "ipv6" => Some(Self::Inet6),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Inet => "inet",
+            Self::Inet6 => "inet6",
+        }
+    }
+}
+
+/// Seconds a connection's `connect-timeout` may take (ADR 0056).
+pub const SSH_TIMEOUT_RANGE: std::ops::RangeInclusive<u32> = 1..=300;
+/// Seconds of a connection's `keepalive` (`ServerAliveInterval`, ADR 0056) – the app detects a dead connection after
+/// three missed answers, so a long interval delays reconnects.
+pub const SSH_KEEPALIVE_RANGE: std::ops::RangeInclusive<u32> = 5..=300;
+
+/// `ssh:` block of a connection (ADR 0056): a fixed allowlist of plain ssh options – never commands, never host key
+/// checking or file paths. Algorithm lists only *add* to ssh's defaults (`+name`), so a shared file cannot switch off
+/// the strong ones; adding is shown as a risk in the import review.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct SshOptions {
+    pub address_family: Option<AddressFamily>,
+    /// `Compression` – helps on slow links, costs CPU on fast ones.
+    pub compression: Option<bool>,
+    /// `ConnectTimeout` in seconds; the app's own config uses 10 s for hosts without a jump host otherwise.
+    pub connect_timeout: Option<u32>,
+    /// `ServerAliveInterval` in seconds; the app's own config uses 15 s otherwise.
+    pub keepalive: Option<u32>,
+    /// `HostKeyAlgorithms +…` – older servers that only offer e.g. `ssh-rsa`.
+    pub host_key_algorithms: Vec<String>,
+    /// `PubkeyAcceptedAlgorithms +…` – an `ssh-rsa` key against an older server.
+    pub pubkey_algorithms: Vec<String>,
+    /// `KexAlgorithms +…`
+    pub kex_algorithms: Vec<String>,
+    /// `Ciphers +…`
+    pub ciphers: Vec<String>,
+}
+
+impl SshOptions {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The algorithm lists with their ssh keyword and their `ssh:` key.
+    pub fn algorithms(&self) -> [(&'static str, &'static str, &[String]); 4] {
+        [
+            ("HostKeyAlgorithms", "host-key-algorithms", &self.host_key_algorithms),
+            ("PubkeyAcceptedAlgorithms", "pubkey-algorithms", &self.pubkey_algorithms),
+            ("KexAlgorithms", "kex-algorithms", &self.kex_algorithms),
+            ("Ciphers", "ciphers", &self.ciphers),
+        ]
+    }
+
+    /// Why the options must not be used (`None` = fine).
+    pub fn problem(&self) -> Option<String> {
+        if let Some(t) = self.connect_timeout.filter(|t| !SSH_TIMEOUT_RANGE.contains(t)) {
+            return Some(format!(
+                "connect-timeout {t} must be {}–{} seconds",
+                SSH_TIMEOUT_RANGE.start(),
+                SSH_TIMEOUT_RANGE.end()
+            ));
+        }
+        if let Some(k) = self.keepalive.filter(|k| !SSH_KEEPALIVE_RANGE.contains(k)) {
+            return Some(format!(
+                "keepalive {k} must be {}–{} seconds",
+                SSH_KEEPALIVE_RANGE.start(),
+                SSH_KEEPALIVE_RANGE.end()
+            ));
+        }
+        for (_, key, names) in self.algorithms() {
+            if let Some(bad) = names.iter().find(|n| !is_algorithm_name(n)) {
+                return Some(format!(
+                    "{key}: “{bad}” is not an algorithm name (letters, digits, “@”, “.”, “-”; no “+”, “^” or “,”)"
+                ));
+            }
+        }
+        None
+    }
+}
+
+/// An ssh algorithm name like `ssh-rsa`, `diffie-hellman-group14-sha1`, `aes128-cbc` or
+/// `ssh-rsa-cert-v01@openssh.com`. Lists are joined by the config writer, so `,` and ssh's list operators (`+-^`
+/// at the start) never come from the file – the writer always appends.
+pub fn is_algorithm_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '@' | '.' | '-'))
+}
+
 /// Database behind a forward (MCP queries, data catalog, Data tab).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DatabaseEngine {
@@ -562,6 +672,8 @@ pub struct ServerEntry {
     pub control_master: Option<String>,
     pub control_path: Option<String>,
     pub control_persist: Option<String>,
+    /// `ssh:` options of the connection (ADR 0056).
+    pub ssh: SshOptions,
     pub sftp: Option<SftpEntry>,
     /// Offered as jump host (`jump-host: yes`).
     pub jump_host: bool,

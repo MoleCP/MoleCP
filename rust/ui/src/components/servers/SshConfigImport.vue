@@ -41,6 +41,19 @@ async function readConfig() {
   }
 }
 
+/** The `ssh:` options taken over (ADR 0056), as ssh's keywords. */
+function sshSummary(c: SshConfigCandidate): string {
+  const o = c.ssh;
+  const parts: string[] = [];
+  if (o.addressFamily) parts.push(`AddressFamily ${o.addressFamily}`);
+  if (o.compression !== null) parts.push(`Compression ${o.compression ? "yes" : "no"}`);
+  if (o.connectTimeout !== null) parts.push(`ConnectTimeout ${o.connectTimeout}`);
+  if (o.keepalive !== null) parts.push(`ServerAliveInterval ${o.keepalive}`);
+  const lists: [string, string[]][] = [["HostKeyAlgorithms", o.hostKeyAlgorithms], ["PubkeyAcceptedAlgorithms", o.pubkeyAlgorithms], ["KexAlgorithms", o.kexAlgorithms], ["Ciphers", o.ciphers]];
+  for (const [k, v] of lists) if (v.length) parts.push(`${k} +${v.join(",")}`);
+  return parts.join(", ");
+}
+
 /** Ticking a host that logs in through another host of the file ticks that one too – the import brings it along. */
 function toggle(r: Row) {
   r.on = !r.on;
@@ -119,6 +132,7 @@ async function next() {
             <div v-if="r.c.looksLikeGit" class="muted small">Looks like a code hosting login, not a server – not ticked.</div>
             <div v-if="r.c.exists" class="orange small">A connection with this name exists – the review shows what would change.</div>
             <div v-if="r.c.forwards.length" class="muted small">Port forwards: {{ r.c.forwards.map(([p, t]) => `${p} → ${t}`).join(", ") }}</div>
+            <div v-if="sshSummary(r.c)" class="muted small">SSH options: {{ sshSummary(r.c) }}</div>
             <div v-for="n in r.c.notes" :key="n" class="orange small">{{ n }}</div>
             <div v-if="r.c.notTaken.length" class="faint small">Not taken over: {{ r.c.notTaken.join(", ") }}</div>
           </div>

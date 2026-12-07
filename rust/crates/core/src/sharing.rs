@@ -203,6 +203,18 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
     if c.forward_agent == Some(true) {
         list.push("Forwards your ssh-agent to the server".to_owned());
     }
+    let legacy: Vec<&str> = c
+        .ssh
+        .algorithms()
+        .into_iter()
+        .flat_map(|(_, _, names)| names.iter().map(String::as_str))
+        .collect();
+    if !legacy.is_empty() {
+        list.push(format!(
+            "Allows older ssh algorithms for this server ({}) – meant for servers that offer nothing newer",
+            legacy.join(", ")
+        ));
+    }
     if let Some(path) = c
         .control_path
         .as_deref()
@@ -269,6 +281,7 @@ pub fn changes(old: &Connection, new: &Connection) -> Vec<String> {
     field("host keys", old.host_keys != new.host_keys);
     field("offered as jump host", old.jump_host != new.jump_host);
     field("agent forwarding", old.forward_agent != new.forward_agent);
+    field("ssh options", old.ssh != new.ssh);
     field(
         "control master",
         old.control_master != new.control_master

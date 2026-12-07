@@ -13,8 +13,9 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::models::{
-    AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files, ForwardEntry, ForwardKind,
-    LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, is_host_name, is_valid_alias, target_host,
+    AddressFamily, AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files,
+    ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, SshOptions, is_host_name,
+    is_valid_alias, target_host,
 };
 use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
 use crate::yaml::{self, Value, quote};
@@ -355,6 +356,8 @@ pub struct Connection {
     pub control_master: Option<String>,
     pub control_path: Option<String>,
     pub control_persist: Option<String>,
+    /// `ssh:` – plain ssh options from a fixed allowlist (ADR 0056).
+    pub ssh: SshOptions,
     pub modules: Vec<Module>,
 }
 
@@ -459,6 +462,12 @@ impl Connection {
                     "{label}: team “{team}” may only contain letters, digits, “.”, “_” and “-” (not at the start)"
                 ));
             }
+        }
+        if let Some(problem) = self.ssh.problem() {
+            return Some(format!("{label}: {problem}"));
+        }
+        if !self.ssh.is_empty() && !self.has_ssh() {
+            return Some(format!("{label}: “ssh” options need a host"));
         }
         if let Some(cloud) = &self.cloud {
             if !self.has_ssh() {
@@ -836,6 +845,7 @@ impl Connection {
             control_master: self.control_master.clone(),
             control_path: self.control_path.clone(),
             control_persist: self.control_persist.clone(),
+            ssh: self.ssh.clone(),
             sftp,
             files,
             file_modules,
@@ -1134,6 +1144,11 @@ fn connection(item: &Value) -> Result<Connection, String> {
         Some(a) => Some(LoginAuth::from_yaml(&a).ok_or("auth must be “key” or “password”")?),
     };
     let control = item.get("control");
+    let ssh = match item.get("ssh") {
+        None | Some(Value::Null) => SshOptions::default(),
+        Some(s) if s.is_map() => ssh_options_of(s)?,
+        Some(_) => return Err("“ssh” must be a map".into()),
+    };
     let cloud = match item.get("cloud") {
         None | Some(Value::Null) => None,
         Some(c) if c.is_map() => Some(cloud_of(c)?),
@@ -1168,7 +1183,53 @@ fn connection(item: &Value) -> Result<Connection, String> {
         control_master: control.and_then(|c| str_of(c, "master")),
         control_path: control.and_then(|c| str_of(c, "path")),
         control_persist: control.and_then(|c| str_of(c, "persist")),
+        ssh,
         modules,
+    })
+}
+
+/// Keys of the `ssh:` block (ADR 0056) – anything else is refused, so a file cannot slip in an option the app does not
+/// know (and an older app does not silently drop one a newer app wrote).
+const SSH_KEYS: [&str; 8] = [
+    "address-family",
+    "compression",
+    "connect-timeout",
+    "keepalive",
+    "host-key-algorithms",
+    "pubkey-algorithms",
+    "kex-algorithms",
+    "ciphers",
+];
+
+/// `ssh:` block of a connection (ADR 0056).
+fn ssh_options_of(item: &Value) -> Result<SshOptions, String> {
+    if let Value::Map(entries) = item
+        && let Some((key, _)) = entries.iter().find(|(k, _)| !SSH_KEYS.contains(&k.as_str()))
+    {
+        return Err(format!("unknown ssh option “{key}” ({})", SSH_KEYS.join(", ")));
+    }
+    let seconds = |key: &str| -> Result<Option<u32>, String> {
+        match port_of(item, key)? {
+            None => Ok(None),
+            Some(n) => u32::try_from(n)
+                .map(Some)
+                .map_err(|_| format!("“{key}” must be a number of seconds")),
+        }
+    };
+    Ok(SshOptions {
+        address_family: match str_of(item, "address-family") {
+            None => None,
+            Some(a) => Some(
+                AddressFamily::parse(&a).ok_or_else(|| format!("unknown address-family “{a}” (any, inet, inet6)"))?,
+            ),
+        },
+        compression: bool_of(item, "compression")?,
+        connect_timeout: seconds("connect-timeout")?,
+        keepalive: seconds("keepalive")?,
+        host_key_algorithms: string_list(item.get("host-key-algorithms")),
+        pubkey_algorithms: string_list(item.get("pubkey-algorithms")),
+        kex_algorithms: string_list(item.get("kex-algorithms")),
+        ciphers: string_list(item.get("ciphers")),
     })
 }
 
@@ -1443,6 +1504,36 @@ fn render_connection(out: &mut String, c: &Connection) {
         ] {
             if let Some(v) = value {
                 let _ = writeln!(out, "      {key}: {}", quote(v));
+            }
+        }
+    }
+    if !c.ssh.is_empty() {
+        let o = &c.ssh;
+        out.push_str("    ssh:\n");
+        if let Some(family) = o.address_family {
+            let _ = writeln!(out, "      address-family: {}", family.as_str());
+        }
+        if let Some(compression) = o.compression {
+            let _ = writeln!(out, "      compression: {}", yes_no(compression));
+        }
+        if let Some(t) = o.connect_timeout {
+            let _ = writeln!(out, "      connect-timeout: {t}");
+        }
+        if let Some(k) = o.keepalive {
+            let _ = writeln!(out, "      keepalive: {k}");
+        }
+        for (_, key, names) in o.algorithms() {
+            match names {
+                [] => {}
+                [one] => {
+                    let _ = writeln!(out, "      {key}: {}", quote(one));
+                }
+                many => {
+                    let _ = writeln!(out, "      {key}:");
+                    for n in many {
+                        let _ = writeln!(out, "        - {}", quote(n));
+                    }
+                }
             }
         }
     }

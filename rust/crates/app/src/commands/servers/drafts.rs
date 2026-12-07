@@ -10,8 +10,8 @@ use molecp_core::connections::{
     FolderModule, ForwardModule, McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
 };
 use molecp_core::models::{
-    AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile, SqliteProcess,
-    is_valid_alias,
+    AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile,
+    SqliteProcess, SshOptions, is_valid_alias,
 };
 use molecp_core::text::{last_path_component, trim_blank};
 use serde::{Deserialize, Serialize};
@@ -247,7 +247,93 @@ pub struct ConnectionDraft {
     pub control_master: String,
     pub control_path: String,
     pub control_persist: String,
+    /// `ssh:` options (ADR 0056).
+    pub ssh: SshDraft,
     pub modules: Vec<ModuleDraft>,
+}
+
+/// `SshDraft` in ui/src/lib/api.ts: the `ssh:` options as the editor's fields; empty text = not set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshDraft {
+    /// "" | "any" | "inet" | "inet6"
+    pub address_family: String,
+    pub compression: Agent,
+    pub connect_timeout: String,
+    pub keepalive: String,
+    /// Algorithm names, comma separated – always added to ssh's defaults.
+    pub host_key_algorithms: String,
+    pub pubkey_algorithms: String,
+    pub kex_algorithms: String,
+    pub ciphers: String,
+}
+
+impl SshDraft {
+    fn from_options(o: &SshOptions) -> Self {
+        let seconds = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_default();
+        Self {
+            address_family: o.address_family.map(|f| f.as_str().to_owned()).unwrap_or_default(),
+            compression: tri_state(o.compression),
+            connect_timeout: seconds(o.connect_timeout),
+            keepalive: seconds(o.keepalive),
+            host_key_algorithms: o.host_key_algorithms.join(", "),
+            pubkey_algorithms: o.pubkey_algorithms.join(", "),
+            kex_algorithms: o.kex_algorithms.join(", "),
+            ciphers: o.ciphers.join(", "),
+        }
+    }
+
+    /// The options; the ranges and names are checked by `Connection::problem` (one rule, ADR 0056).
+    fn to_options(&self, problems: &mut Vec<String>) -> SshOptions {
+        let mut seconds = |value: &str, label: &str| {
+            let value = trim_blank(value);
+            if value.is_empty() {
+                return None;
+            }
+            let parsed = value.parse::<u32>().ok();
+            if parsed.is_none() {
+                problems.push(format!("{label} must be a number of seconds"));
+            }
+            parsed
+        };
+        let connect_timeout = seconds(&self.connect_timeout, "Connect timeout");
+        let keepalive = seconds(&self.keepalive, "Keepalive");
+        let family = trim_blank(&self.address_family);
+        SshOptions {
+            address_family: if family.is_empty() {
+                None
+            } else {
+                let parsed = AddressFamily::parse(family);
+                if parsed.is_none() {
+                    problems.push(format!("Unknown address family “{family}”"));
+                }
+                parsed
+            },
+            compression: from_tri_state(self.compression),
+            connect_timeout,
+            keepalive,
+            host_key_algorithms: key_list(&self.host_key_algorithms),
+            pubkey_algorithms: key_list(&self.pubkey_algorithms),
+            kex_algorithms: key_list(&self.kex_algorithms),
+            ciphers: key_list(&self.ciphers),
+        }
+    }
+}
+
+fn tri_state(value: Option<bool>) -> Agent {
+    match value {
+        None => Agent::Unset,
+        Some(true) => Agent::Yes,
+        Some(false) => Agent::No,
+    }
+}
+
+fn from_tri_state(value: Agent) -> Option<bool> {
+    match value {
+        Agent::Unset => None,
+        Agent::Yes => Some(true),
+        Agent::No => Some(false),
+    }
 }
 
 /// Fresh ids for drafts and modules (the UI only needs them unique within a session).
@@ -632,14 +718,11 @@ impl ConnectionDraft {
             },
             host_key: c.host_keys.join(", "),
             jump_host: c.jump_host,
-            forward_agent: match c.forward_agent {
-                None => Agent::Unset,
-                Some(true) => Agent::Yes,
-                Some(false) => Agent::No,
-            },
+            forward_agent: tri_state(c.forward_agent),
             control_master: c.control_master.clone().unwrap_or_default(),
             control_path: c.control_path.clone().unwrap_or_default(),
             control_persist: c.control_persist.clone().unwrap_or_default(),
+            ssh: SshDraft::from_options(&c.ssh),
             modules: c.modules.iter().map(ModuleDraft::from_module).collect(),
         }
     }
@@ -692,14 +775,11 @@ impl ConnectionDraft {
             auth: password.then_some(LoginAuth::Password),
             host_keys: key_list(&self.host_key),
             jump_host: self.jump_host,
-            forward_agent: match self.forward_agent {
-                Agent::Unset => None,
-                Agent::Yes => Some(true),
-                Agent::No => Some(false),
-            },
+            forward_agent: from_tri_state(self.forward_agent),
             control_master: text(&self.control_master),
             control_path: text(&self.control_path),
             control_persist: text(&self.control_persist),
+            ssh: self.ssh.to_options(&mut problems),
             modules,
         };
         (connection, problems)

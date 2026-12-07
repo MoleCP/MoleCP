@@ -2,7 +2,7 @@
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType } from "../lib/api";
+import { api, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { useOverview } from "./overview";
 import { useSettings } from "./settings";
@@ -100,8 +100,13 @@ export function emptyConnection(): ConnectionDraft {
   return {
     id: draftId(), uid: "", originalName: null, aliasList: [""], group: "", teams: [], scope: "team", host: "", port: "22",
     via: "", cloud: "none", cloudRegion: "", cloudProfile: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
-    controlPath: "", controlPersist: "", modules: [],
+    controlPath: "", controlPersist: "", ssh: emptySsh(), modules: [],
   };
+}
+
+/** No `ssh:` options set (ADR 0056). */
+export function emptySsh(): SshDraft {
+  return { addressFamily: "", compression: "unset", connectTimeout: "", keepalive: "", hostKeyAlgorithms: "", pubkeyAlgorithms: "", kexAlgorithms: "", ciphers: "" };
 }
 
 /** Wizard presets (step 1): what is preselected – everything stays editable afterwards. */

@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use molecp_core::connections::{self, Scope};
+use molecp_core::models::{AddressFamily, SshOptions};
 use molecp_core::ssh_config::{self, ConfigProblem};
 use molecp_core::ssh_import::{self, Candidate, Choice};
 use molecp_engine::ssh_state::UserConfigFiles;
@@ -25,6 +26,8 @@ pub struct CandidateView {
     pub via: Option<String>,
     pub forward_agent: Option<bool>,
     pub forwards: Vec<(i64, String)>,
+    #[serde(default)]
+    pub ssh: SshOptionsView,
     pub not_taken: Vec<String>,
     pub notes: Vec<String>,
     /// `~/…` file and line of the first block.
@@ -33,6 +36,54 @@ pub struct CandidateView {
     pub looks_like_git: bool,
     /// The user already has a connection with this name (the review would replace it).
     pub exists: bool,
+}
+
+/// `SshOptionsView` in ui/src/lib/api.ts – the `ssh:` options taken over (ADR 0056).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshOptionsView {
+    pub address_family: Option<String>,
+    pub compression: Option<bool>,
+    pub connect_timeout: Option<u32>,
+    pub keepalive: Option<u32>,
+    pub host_key_algorithms: Vec<String>,
+    pub pubkey_algorithms: Vec<String>,
+    pub kex_algorithms: Vec<String>,
+    pub ciphers: Vec<String>,
+}
+
+impl SshOptionsView {
+    fn from_options(o: SshOptions) -> Self {
+        Self {
+            address_family: o.address_family.map(|f| f.as_str().to_owned()),
+            compression: o.compression,
+            connect_timeout: o.connect_timeout,
+            keepalive: o.keepalive,
+            host_key_algorithms: o.host_key_algorithms,
+            pubkey_algorithms: o.pubkey_algorithms,
+            kex_algorithms: o.kex_algorithms,
+            ciphers: o.ciphers,
+        }
+    }
+
+    /// Back from the dialog – checked again by the import review (`Connection::problem`).
+    fn into_options(self, alias: &str) -> CmdResult<SshOptions> {
+        Ok(SshOptions {
+            address_family: match self.address_family {
+                None => None,
+                Some(f) => {
+                    Some(AddressFamily::parse(&f).ok_or_else(|| format!("{alias}: unknown address family “{f}”"))?)
+                }
+            },
+            compression: self.compression,
+            connect_timeout: self.connect_timeout,
+            keepalive: self.keepalive,
+            host_key_algorithms: self.host_key_algorithms,
+            pubkey_algorithms: self.pubkey_algorithms,
+            kex_algorithms: self.kex_algorithms,
+            ciphers: self.ciphers,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +141,7 @@ pub async fn ssh_config_read(app: AppHandle) -> CmdResult<SshConfigRead> {
                     via: c.via,
                     forward_agent: c.forward_agent,
                     forwards: c.forwards,
+                    ssh: SshOptionsView::from_options(c.ssh),
                     not_taken: c.not_taken,
                     notes: c.notes,
                     line: c.line,
@@ -119,22 +171,25 @@ pub async fn ssh_config_read(app: AppHandle) -> CmdResult<SshConfigRead> {
 pub async fn ssh_config_blocks(candidates: Vec<CandidateView>, choices: Vec<ChoiceView>) -> CmdResult<Vec<String>> {
     let candidates: Vec<Candidate> = candidates
         .into_iter()
-        .map(|c| Candidate {
-            alias: c.alias,
-            host: c.host,
-            port: c.port,
-            user: c.user,
-            key: c.key,
-            via: c.via,
-            forward_agent: c.forward_agent,
-            forwards: c.forwards,
-            not_taken: c.not_taken,
-            notes: c.notes,
-            file: c.file,
-            line: c.line,
-            looks_like_git: c.looks_like_git,
+        .map(|c| {
+            Ok(Candidate {
+                ssh: c.ssh.into_options(&c.alias)?,
+                alias: c.alias,
+                host: c.host,
+                port: c.port,
+                user: c.user,
+                key: c.key,
+                via: c.via,
+                forward_agent: c.forward_agent,
+                forwards: c.forwards,
+                not_taken: c.not_taken,
+                notes: c.notes,
+                file: c.file,
+                line: c.line,
+                looks_like_git: c.looks_like_git,
+            })
         })
-        .collect();
+        .collect::<CmdResult<Vec<Candidate>>>()?;
     let choices = choices
         .into_iter()
         .map(|c| {

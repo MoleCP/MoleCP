@@ -19,6 +19,76 @@ pub fn run(c: &mut Checks) {
     sqlite_modules(c);
     ssh_config_reader(c);
     ssh_config_import(c);
+    ssh_options(c);
+}
+
+/// `ssh:` options of a connection (ADR 0056): a fixed allowlist, typed values, algorithm lists only add to ssh's
+/// defaults – a shared file can neither start a command nor switch off the strong algorithms.
+fn ssh_options(c: &mut Checks) {
+    let file = |body: &str| format!("format: molecp-connections\nversion: 1\nconnections:\n{body}");
+    let with = |options: &str| format!("- name: a\n  host: h.example.com\n  ssh:\n{options}");
+    let rejected = |options: &str| connections::load(&file(&with(options))).is_err();
+    c.expect(
+        !rejected("    address-family: inet\n    compression: yes\n    connect-timeout: 30\n    keepalive: 20\n")
+            && !rejected("    host-key-algorithms:\n      - ssh-rsa\n      - ssh-rsa-cert-v01@openssh.com\n"),
+        "ssh options: address family, compression, timeouts and algorithm names are read",
+    );
+    c.expect(
+        rejected("    proxy-command: nc %h %p\n")
+            && rejected("    StrictHostKeyChecking: no\n")
+            && rejected("    address-family: inet4\n")
+            && rejected("    connect-timeout: 0\n")
+            && rejected("    keepalive: 3600\n")
+            && rejected("    ciphers: \"aes128-cbc,3des-cbc\"\n")
+            && rejected("    kex-algorithms: \"-curve25519-sha256\"\n")
+            && rejected("    host-key-algorithms: \"^ssh-rsa\"\n")
+            && rejected("    ciphers: \"x\\nProxyCommand y\"\n")
+            && connections::load(&file(
+                "- name: a\n  modules:\n    - type: folder\n      name: f\n      path: /x\n  \
+                ssh:\n    compression: yes\n",
+            ))
+            .is_err(),
+        "ssh options: unknown keys, out-of-range values, list operators and options without host are refused",
+    );
+    let servers = connections::servers_of(&format!(
+        "{}  group: g\n  modules:\n    - type: terminal\n    - type: mount\n      path: /srv\n      mount: srv\n",
+        with("    address-family: inet\n    keepalive: 30\n    kex-algorithms: diffie-hellman-group14-sha1\n")
+    ))
+    .unwrap_or_default();
+    let rendered = |app_internal: bool| {
+        servers.first().map_or_else(String::new, |s| {
+            let global = GlobalOptions {
+                app_internal,
+                ..GlobalOptions::default()
+            };
+            let selected = [config::SelectedServer {
+                server: s,
+                forward_ports: Vec::new(),
+            }];
+            config::render(&[], &selected, &global, "~/x", "t")
+        })
+    };
+    let (user, app) = (rendered(false), rendered(true));
+    c.expect(
+        user.matches("    AddressFamily inet\n").count() == 2
+            && user.contains("    KexAlgorithms +diffie-hellman-group14-sha1\n")
+            && user.contains("    ServerAliveInterval 30\n")
+            && !user.contains("ConnectTimeout")
+            && app.matches("    ServerAliveInterval 30\n").count() == 2
+            && app.contains("    ConnectTimeout 10\n")
+            && !app.contains("ServerAliveInterval 15"),
+        "ssh options: written for the host and its SFTP alias, keepalive replaces the app's default",
+    );
+    let legacy = connections::load(&file(&with("    ciphers: aes128-cbc\n")))
+        .ok()
+        .and_then(|f| f.connections.first().map(|x| crate::sharing::risks(x, None)))
+        .unwrap_or_default();
+    c.expect(
+        legacy
+            .iter()
+            .any(|r| r.contains("older ssh algorithms for this server (aes128-cbc)")),
+        "ssh options: older algorithms are a risk in the import review",
+    );
 }
 
 /// Import from ~/.ssh/config (ADR 0055): plain login settings only – a file never contributes commands; a jump host
