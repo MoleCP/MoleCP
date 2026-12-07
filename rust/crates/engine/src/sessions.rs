@@ -99,6 +99,9 @@ pub(crate) struct Sessions {
     /// logged in: `release` ends the others when nothing uses them any more.
     terminals: BTreeSet<String>,
     failed_terminals: BTreeSet<String>,
+    /// Masters the app is closing itself (`-O exit` / `-O stop` running): their socket disappearing is expected –
+    /// `-O stop` removes it while a mount keeps using the master, which must not count as a lost master.
+    closing: HashSet<String>,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -166,7 +169,7 @@ impl Engine {
         self.cfg.paths.control_path(alias)
     }
 
-    fn socket_exists(&self, alias: &str) -> bool {
+    pub(crate) fn socket_exists(&self, alias: &str) -> bool {
         self.control_path(alias).exists()
     }
 
@@ -474,6 +477,7 @@ impl Engine {
             if !stop {
                 st.sessions.terminals.remove(alias);
             }
+            st.sessions.closing.insert(alias.to_owned());
             stop
         };
         let Some(me) = self.arc() else { return };
@@ -487,7 +491,10 @@ impl Engine {
                 cp,
                 alias.clone(),
             ]);
-            me.update(|st, fx| st.sessions.set(fx, &alias, SessionStatus::Idle));
+            me.update(|st, fx| {
+                st.sessions.closing.remove(&alias);
+                st.sessions.set(fx, &alias, SessionStatus::Idle);
+            });
         });
     }
 
@@ -578,14 +585,17 @@ impl Engine {
         }
     }
 
-    /// Masters end on their own (idle timeout, network loss): keep the status in sync with the socket.
+    /// Masters end on their own (idle timeout, network loss, server restart): keep the status in sync with the
+    /// socket. A master that ends while a mount runs over it was lost (idle timeout cannot happen while sshfs has a
+    /// session on it; the app's own closes are in `closing`, network change and key removal tear the mounts down
+    /// first): those mounts are ended with a clear status instead of hanging (`mounts_master_lost`).
     pub(crate) fn poll_masters(&self) {
         let ready: Vec<String> = {
             let st = self.lock();
             st.sessions
                 .statuses
                 .iter()
-                .filter(|(_, s)| **s == SessionStatus::Ready)
+                .filter(|(a, s)| **s == SessionStatus::Ready && !st.sessions.closing.contains(*a))
                 .map(|(a, _)| a.clone())
                 .collect()
         };
@@ -593,14 +603,22 @@ impl Engine {
         if gone.is_empty() || self.strategy() == SessionStrategy::Direct {
             return;
         }
-        self.update(|st, fx| {
+        let lost = self.update(|st, fx| {
+            let mut lost = Vec::new();
             for alias in gone {
-                if st.sessions.status(&alias) == SessionStatus::Ready {
+                if st.sessions.status(&alias) == SessionStatus::Ready && !st.sessions.closing.contains(&alias) {
                     st.sessions.set(fx, &alias, SessionStatus::Idle);
                     st.sessions.terminals.remove(&alias);
+                    if st.mounts.uses_master(&alias) {
+                        lost.push(alias);
+                    }
                 }
             }
+            lost
         });
+        for alias in lost {
+            self.mounts_master_lost(&alias);
+        }
     }
 
     /// Opens an ssh session in the terminal app. The app logs in first (master), so the terminal is logged in at

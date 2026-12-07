@@ -106,7 +106,7 @@ const conflicts = computed(() => (sftp.value.ownHost ? props.server.knownHostCon
     </button>
     <div class="action">
       <button v-if="mounted" class="btn" @click="o.run(() => api.unmount(server.id))">Unmount</button>
-      <button v-else-if="m.waitingForKey" class="btn" @click="o.run(() => api.unmount(server.id))">Cancel</button>
+      <button v-else-if="m.waitingForKey || m.reconnecting" class="btn" @click="o.run(() => api.unmount(server.id))">Cancel</button>
       <button
         v-else
         class="btn"

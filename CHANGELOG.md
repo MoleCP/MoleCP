@@ -7,6 +7,15 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-07
 
+- **Mounts after a server restart**: when the server of a mount restarts or the connection breaks, MoleCP no longer
+  asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
+  key could get stuck, and the server could block your address for a while). The mount is now ended with
+  *Connection to the server lost* and mounted again by MoleCP itself with one fresh login (saved passphrase, PIN or
+  password; a security key needs one touch). While the server is still restarting it tries again – by default 10
+  attempts, 10 seconds apart; both and switching it off are in **Settings → SSH → Lost mount**. A rejected or
+  cancelled login stops it at once, and *Cancel* next to the mount stops it.
+  **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
+  *mounted*.
 - **Connection map**: Connect has a **List | Map** switch. The map shows the way every login takes – this computer →
   jump hosts (also chains of several) or AWS Session Manager → servers → their databases, forwards, MCP servers and
   mounts (a mount on another host as its own node), plus MCP servers reached directly and local folders. It shows the

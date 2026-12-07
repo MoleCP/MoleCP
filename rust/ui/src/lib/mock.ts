@@ -151,6 +151,9 @@ const settings: Settings = {
   reconnectOnNetworkChange: true,
   notifyTunnelDrop: true,
   autoReconnectTunnels: true,
+  autoRemount: true,
+  remountAttempts: 10,
+  remountPauseSeconds: 10,
   keyRemovalWatch: true,
   keyRemovalDisconnect: true,
   keyRemovalLock: true,
@@ -158,7 +161,7 @@ const settings: Settings = {
 };
 
 const tunnels = new Map<string, TunnelStatus>([["shop-db1", { state: "connected" }]]);
-const mounts = new Map<string, MountStatus>([["reports-sftp1", { state: "mounted", waitingForKey: false }]]);
+const mounts = new Map<string, MountStatus>([["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }]]);
 const sessions = new Map<string, SessionStatus>([
   ["ml-tracking1", { state: "ready", terminalReady: true, terminalRequested: true }],
 ]);
@@ -310,7 +313,7 @@ function serverView(s: MockServer): ServerView {
         }
       : null,
     tunnel: tunnels.get(s.id) ?? [...tunnels.entries()].find(([k]) => k.startsWith(`${s.id}+`))?.[1] ?? { state: "disconnected" },
-    mount: mounts.get(s.id) ?? { state: "unmounted", waitingForKey: false },
+    mount: mounts.get(s.id) ?? { state: "unmounted", waitingForKey: false, reconnecting: false },
     session: sessions.get(s.id) ?? { state: "idle", terminalReady: false, terminalRequested: false },
     browser: {
       ssh: browsers.get(s.id)?.state.state ?? null,
@@ -451,16 +454,16 @@ function disconnect(id: string) {
 }
 function mount(id: string) {
   logs.add(`${id}/mount`);
-  mounts.set(id, { state: "busy", message: "Mounting…", waitingForKey: false });
+  mounts.set(id, { state: "busy", message: "Mounting…", waitingForKey: false, reconnecting: false });
   changed();
   later(1800, () => {
     if (mounts.get(id)?.state !== "busy") return;
-    mounts.set(id, { state: "mounted", waitingForKey: false });
+    mounts.set(id, { state: "mounted", waitingForKey: false, reconnecting: false });
     changed();
   });
 }
 function unmount(id: string) {
-  mounts.set(id, { state: "busy", message: "Unmounting…", waitingForKey: false });
+  mounts.set(id, { state: "busy", message: "Unmounting…", waitingForKey: false, reconnecting: false });
   changed();
   later(600, () => {
     mounts.delete(id);

@@ -159,11 +159,15 @@ fn setup(core: &AppCore, lines: &mut Vec<String>) {
             }
         ),
         format!(
-            "settings: reconnect after network change {}, notify on drop {}, auto-reconnect {}, key watch {} \
-             (disconnect {}, lock {}), auto-fill {}, lock after {lock}, menu bar {}, MCP {}",
+            "settings: reconnect after network change {}, notify on drop {}, auto-reconnect {}, auto-remount {} \
+             ({} attempts, {}s apart), key watch {} (disconnect {}, lock {}), auto-fill {}, lock after {lock}, \
+             menu bar {}, MCP {}",
             on_off(settings.reconnect_on_network_change),
             on_off(settings.notify_tunnel_drop),
             on_off(settings.auto_reconnect_tunnels),
+            on_off(settings.auto_remount),
+            settings.remount_attempts,
+            settings.remount_pause_seconds,
             on_off(settings.key_removal_watch),
             on_off(settings.key_removal_disconnect),
             on_off(settings.key_removal_lock),

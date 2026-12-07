@@ -97,7 +97,7 @@ function context(e: MouseEvent) {
       :class="mounted ? 'on' : 'grey'"
       :disabled="!mounted && !!o.mountBlocker"
       v-tip="mounted ? 'Unmount' : o.mountBlocker ?? 'Mount'"
-      @click="toggleMount(!(mounted || server.mount.waitingForKey))"
+      @click="toggleMount(!(mounted || server.mount.waitingForKey || server.mount.reconnecting))"
     ><Icon :name="mounted ? 'eject' : 'drive'" /></button>
     <button
       v-for="f in modular ? [] : server.forwards.filter((x) => x.open)"

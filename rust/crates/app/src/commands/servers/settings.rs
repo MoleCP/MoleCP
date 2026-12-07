@@ -84,6 +84,12 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         serde_json::from_value(Value::Object(merged)).map_err(|e| format!("Invalid settings: {e}"))?;
     settings.secret_lock_minutes = settings.secret_lock_minutes.clamp(1, 240);
     settings.mcp_log_days = molecp_catalog::mcp_log::retention_days(settings.mcp_log_days);
+    settings.remount_attempts = settings
+        .remount_attempts
+        .clamp(1, molecp_engine::mounts::MAX_REMOUNT_ATTEMPTS);
+    settings.remount_pause_seconds = settings
+        .remount_pause_seconds
+        .clamp(1, molecp_engine::mounts::MAX_REMOUNT_PAUSE_SECONDS);
     settings.file_read_max_mb = settings
         .file_read_max_mb
         .clamp(1, molecp_core::connections::MAX_FILE_SIZE_MB);
@@ -942,6 +948,19 @@ mod tests {
         assert!(merge_patch(&current, &json!({"menuBarEnabled": "yes"})).is_err());
         assert!(merge_patch(&current, &json!(["not", "an", "object"])).is_err());
         assert!(merge_patch(&current, &json!({"ui": 5})).is_err());
+    }
+
+    #[test]
+    fn remount_settings_are_clamped() {
+        let current = Settings::default();
+        assert!(current.auto_remount);
+        assert_eq!((current.remount_attempts, current.remount_pause_seconds), (10, 10));
+        let next = merge_patch(&current, &json!({"remountAttempts": 0, "remountPauseSeconds": 99_999})).unwrap();
+        assert_eq!((next.remount_attempts, next.remount_pause_seconds), (1, 3600));
+        let next = merge_patch(&current, &json!({"remountAttempts": 5000, "remountPauseSeconds": 3})).unwrap();
+        assert_eq!((next.remount_attempts, next.remount_pause_seconds), (1000, 3));
+        assert!(merge_patch(&current, &json!({"remountAttempts": -1})).is_err());
+        assert!(merge_patch(&current, &json!({"remountAttempts": 2.5})).is_err());
     }
 
     #[test]

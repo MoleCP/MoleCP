@@ -115,6 +115,41 @@ pub fn is_unreachable(line: &str) -> bool {
         || line.contains("Could not resolve hostname")
 }
 
+/// The server is not (yet) accepting ssh – down, restarting, or its sshd not listening: the reason a login after a
+/// lost connection may be tried again a moment later (automatic remount, ADR 0020 addendum 2026-12-07). Behind a jump
+/// host the target's refusal arrives as a failed channel of the jump connection.
+pub fn is_server_down(line: &str) -> bool {
+    if line.starts_with("debug") {
+        return false;
+    }
+    is_unreachable(line)
+        || (line.starts_with("ssh: connect to host")
+            && (line.contains("Connection refused") || line.contains("No route to host")))
+        || (line.starts_with("channel ")
+            && line.contains("open failed: connect failed:")
+            && ["Connection refused", "No route to host", "timed out", "unreachable"]
+                .iter()
+                .any(|n| line.contains(n)))
+        || line.starts_with("kex_exchange_identification:")
+        || line.contains("Connection reset by peer")
+}
+
+/// A failed login's output says the server is not up ([`is_server_down`]) and nothing says it answered the login:
+/// a rejection (`Permission denied`, a wrong PIN, `PerSourcePenalties`' "Not allowed at this time") is never retried
+/// automatically – it would only cost dialogs, touches and penalties.
+pub fn login_failed_server_down(output: &str) -> bool {
+    let all = lines(output);
+    let answered = all.iter().any(|l| {
+        !l.starts_with("debug")
+            && (l.contains("Permission denied")
+                || l.contains("Not allowed at this time")
+                || l.contains("Too many authentication failures")
+                || is_pin_error(l)
+                || is_key_error(l))
+    });
+    !answered && all.iter().any(|l| is_server_down(l))
+}
+
 /// A failure of the AWS CLI that starts a `cloud: aws-ssm` session (ADR 0047) – its stderr reaches ssh's log,
 /// followed only by ssh's generic "Connection closed by UNKNOWN port 65535". Returns the next step for the user.
 pub fn cloud_session_problem(line: &str) -> Option<&'static str> {
