@@ -5,6 +5,7 @@
 //! molecp-cli --render-yaml connections.yaml    (prints the file as Settings → Connections would save it; connections
 //!       without id get new ids)
 //! molecp-cli --render-glossary glossary.yaml   (prints the file as the Glossary tab would save it)
+//! molecp-cli --print-topology connections.yaml (the connection map: one line per node, column and route)
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)
 //! molecp-cli --mcp                             (MCP server on stdin/stdout for Claude Code / Claude Desktop / Cursor;
 //!                                          talks to the running app over its control socket)
@@ -32,6 +33,7 @@ const OPTIONS: &[&str] = &[
     "--print",
     "--render-yaml",
     "--render-glossary",
+    "--print-topology",
     "--collect-catalog",
     "--self-test",
     "--servers",
@@ -93,12 +95,17 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         output::out(&molecp_catalog::glossary::render(&glossary));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Some(path) = value_of("--print-topology", args) {
+        let file = load_file(Path::new(path))?;
+        output::out(&molecp_core::topology::build(&file).render());
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(names) = value_of("--print", args) {
         return print_config(names, args);
     }
     output::err(
         "Usage: molecp-cli --print <ids> [--servers f] [--user u] [--app-internal] | --render-yaml <f> | \
-         --render-glossary <f> | --self-test | --mcp | --collect-catalog <server> --port <p> --user <u> | \
+         --render-glossary <f> | --print-topology <f> | --self-test | --mcp | --collect-catalog <server> --port <p> --user <u> | \
          --reset cache|all [--dry-run]",
     );
     Ok(ExitCode::from(2))

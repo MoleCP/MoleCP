@@ -28,6 +28,8 @@ const click = (text, selector = "button, a, [role=button], .row, .d-tree-row, li
 
 const SHOTS = {
   connect: { url: "#/?tab=connect", w: 1100, h: 760, steps: [] },
+  // connection map (plan 2026-12-connection-map.md): a server selected – its path, popover, the rest dimmed
+  "connect-map": { url: "#/?tab=connect", w: 1100, h: 760, steps: [click("Map", "button"), click("shop-db1", "button.node")] },
   // Connections and the MCP configuration are Settings tabs (ADR 0045)
   connections: { url: "#/settings/connections/servers", w: 1100, h: 760, steps: [] },
   export: { url: "#/settings/connections/servers", w: 1100, h: 680, steps: [click("Export…", "button")] },

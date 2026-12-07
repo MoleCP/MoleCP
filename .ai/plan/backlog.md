@@ -37,6 +37,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   access" / "Disconnect" / quit), HTTP DELETE of the MCP session on Disconnect.
 
 ## App
+- Connection map (`2026-12-connection-map.md`): collapse big groups that are not on an active path into one node
+  ("legacy · 14 connections", click expands); export of the map (SVG / Mermaid) only with a "contains hostnames" note
+  – both left out of the first version.
 - Cascading submenus (popover) for groups in the menu bar panel, if the hover accordion is not enough.
 - Fewer touches: mounts now share the session master (ADR 0020), tunnels still log in on their own – a tunnel on
   the master would need `ssh -O cancel` on disconnect (forwards stay in the master); worth it only if colleagues still

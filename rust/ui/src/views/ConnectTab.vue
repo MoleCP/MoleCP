@@ -5,6 +5,8 @@ import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../li
 import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
 import { useOverview } from "../stores/overview";
+import { useSettings } from "../stores/settings";
+import ConnectionMap from "../components/connect/ConnectionMap.vue";
 import ConnectionRow from "../components/connect/ConnectionRow.vue";
 import FavoriteGroupRow from "../components/connect/FavoriteGroupRow.vue";
 import GroupNameModal from "../components/connect/GroupNameModal.vue";
@@ -19,6 +21,12 @@ const emit = defineEmits<{ openServers: [] }>();
 /** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
 const mountOnly = (s: ServerView) => s.modules.mount && s.sftp !== null && !s.canForward && !s.modules.terminal;
 const o = useOverview();
+const st = useSettings();
+/** List or connection map (plan 2026-12-connection-map.md) – remembered in `ui.connectView`. */
+const view = computed({
+  get: () => st.ui("connectView") ?? "list",
+  set: (v: "list" | "map") => st.setUi("connectView", v),
+});
 const filter = ref("");
 const log = ref<{ server: string; channel: LogChannel } | null>(null);
 const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
@@ -84,6 +92,18 @@ onBeforeUnmount(() => unlisten?.());
         <Icon name="search" class="muted" />
         <input v-model="filter" type="search" placeholder="Filter connections" />
       </label>
+      <div class="viewsw" role="group" aria-label="View">
+        <button type="button" :class="{ active: view === 'list' }" :aria-pressed="view === 'list'" v-tip="'List'" @click="view = 'list'">
+          <Icon name="list" :size="12" />List
+        </button>
+        <button
+          type="button"
+          :class="{ active: view === 'map' }"
+          :aria-pressed="view === 'map'"
+          v-tip="'Map: which way every login takes and what depends on what'"
+          @click="view = 'map'"
+        ><Icon name="map" :size="12" />Map</button>
+      </div>
       <span class="muted">{{ counts.activeTunnels }} active</span>
       <button class="btn" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">
         <Icon name="stop" :size="11" filled />Disconnect all
@@ -112,12 +132,13 @@ onBeforeUnmount(() => unlisten?.());
     <Empty v-else-if="!o.data.hasServers" icon="server" title="No connections yet" description="Import your team's connections file or create connections in Settings → Connections.">
       <button class="btn" @click="emit('openServers')"><Icon name="rack" />Open Connections…</button>
     </Empty>
-    <template v-else-if="!serverGroups.length && !groups.length">
+    <template v-else-if="view === 'list' && !serverGroups.length && !groups.length">
       <Empty v-if="!filter.trim()" icon="server" title="No connections selected" description="In Settings → Connections, tick “Connect” next to the connections you use.">
         <button class="btn" @click="emit('openServers')">Choose Connections…</button>
       </Empty>
       <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
     </template>
+    <ConnectionMap v-else-if="view === 'map'" :filter="filter" @log="(server, channel) => (log = { server, channel })" />
     <div v-else class="list scroll">
       <section v-if="groups.length">
         <div class="head"><span class="section-title">Favorites</span></div>
@@ -187,4 +208,9 @@ onBeforeUnmount(() => unlisten?.());
 .head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
 .item { border-bottom: 0.5px solid var(--line); }
 .footer { padding: 7px 12px; flex: none; }
+.viewsw { display: inline-flex; background: rgba(128, 128, 128, 0.2); border-radius: 6px; padding: 1px; flex: none; }
+.viewsw button { display: inline-flex; align-items: center; gap: 4px; border: none; background: none; height: 22px; padding: 0 9px;
+  border-radius: 5px; color: var(--fg); }
+.viewsw button.active { background: var(--button); box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.2); }
+:root[data-theme="dark"] .viewsw button.active { background: #636366; }
 </style>

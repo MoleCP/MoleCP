@@ -54,3 +54,9 @@ types ("jump host only", "SFTP only") instead of modules; a converter that silen
 **Update 2026-11-28:** the former servers.yaml format is no longer read on import or by the CLI – only one team ever
 used it and all of it was converted. Its compact reader stays as the format of inline test fixtures (jump hosts there
 carry `jump-host: yes`; the group name `JumpProxy` has no meaning any more).
+
+**Addendum 2026-12-07 (connection map, plan `2026-12-connection-map.md`):** `via` chains must end at this computer.
+`ConnectionsFile::problem` refused a connection that is its own jump host, but not a loop over several connections
+(`a via b`, `b via a`) – ssh's `ProxyJump` would go round. `molecp_core::topology::chain_problem` now refuses every
+loop ("Jump host chain loops: a → b → a") on import, save and in the CLI; the same module builds the connection map
+(a tree: every login has exactly one route). Self-test cases in `core/src/self_test.rs`.
