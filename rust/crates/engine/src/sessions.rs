@@ -169,7 +169,7 @@ impl Engine {
         self.cfg.paths.control_path(alias)
     }
 
-    fn socket_exists(&self, alias: &str) -> bool {
+    pub(crate) fn socket_exists(&self, alias: &str) -> bool {
         self.control_path(alias).exists()
     }
 

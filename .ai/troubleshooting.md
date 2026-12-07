@@ -187,7 +187,9 @@ setup, states and recent logs without secrets.
 
 ### Stuck on "Unmounting…"
 - With a dead connection the app ends sshfs after 10 s and forces the unmount; "Resource busy" (a file is still open
-  on the mount) is reported and never forced.
+  on the mount) is reported and never forced – unless the mount's session master is gone (connection lost, builds
+  from 2026-12-07): then sshfs is ended and the unmount forced too. Before, the mount jumped back to "mounted" and
+  sshfs kept reconnecting (Linux: `fusermount: failed to unmount …: Device or resource busy`).
 
 ### Stuck on "Mounting…", log shows `fuse: daemonize requested after mount started; continuing in foreground`
 - Expected text: FUSE-T / newer macFUSE keep sshfs in the foreground; the app runs sshfs with `-f` and detects the

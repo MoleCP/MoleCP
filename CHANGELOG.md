@@ -11,6 +11,8 @@ entries are sorted by build date, newest first.
   asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
   key could get stuck, and the server could block your address for a while). The mount is now ended with
   *Connection to the server lost – unmounted*; mount it again when the server is back – that is one login.
+  **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
+  *mounted*.
 
 ### Build 2026-12-03
 

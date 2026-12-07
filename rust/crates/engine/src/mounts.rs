@@ -536,13 +536,30 @@ impl Engine {
                     phase: "Unmounting…".into(),
                 },
             );
-            Some((path, st.mounts.procs.get(id).map(|p| p.pid()), st.mounts.log(id)))
+            Some((
+                path,
+                st.mounts.procs.get(id).map(|p| p.pid()),
+                st.mounts.log(id),
+                st.mounts.masters.get(id).cloned(),
+            ))
         });
-        let Some((path, pid, log)) = job else { return };
+        let Some((path, pid, log, master)) = job else { return };
         let Some(me) = self.arc() else { return };
         let id = id.to_owned();
         spawn_thread("molecp-unmount", move || {
-            let failure = unmount_with_timeout(&path, pid, &log);
+            let mut failure = unmount_with_timeout(&path, pid, &log);
+            // Refused ("Device or resource busy") although the connection is gone (no master socket): nothing can be
+            // written over it any more, and sshfs keeps reconnecting on every access – end sshfs and force it, like
+            // a dead connection. With a living connection a refusal stays a refusal (an open file is protected).
+            if failure.is_some()
+                && master.as_deref().is_some_and(|m| !me.socket_exists(m))
+                && mount_table::is_mounted(&path)
+            {
+                log.append("The connection of the mount is gone – ending sshfs and forcing the unmount\n");
+                force_unmount(&path, pid, &log);
+                failure =
+                    mount_table::is_mounted(&path).then(|| "Unmount failed – the mount does not respond".to_owned());
+            }
             let release = me.update(|st, fx| {
                 st.mounts.busy.remove(&id);
                 let unmounted = failure.is_none();
