@@ -10,7 +10,10 @@ entries are sorted by build date, newest first.
 - **Mounts after a server restart**: when the server of a mount restarts or the connection breaks, MoleCP no longer
   asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
   key could get stuck, and the server could block your address for a while). The mount is now ended with
-  *Connection to the server lost – unmounted*; mount it again when the server is back – that is one login.
+  *Connection to the server lost* and mounted again by MoleCP itself with one fresh login (saved passphrase, PIN or
+  password; a security key needs one touch). While the server is still restarting it tries again – by default 10
+  attempts, 10 seconds apart; both and switching it off are in **Settings → SSH → Lost mount**. A rejected or
+  cancelled login stops it at once, and *Cancel* next to the mount stops it.
   **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
   *mounted*.
 

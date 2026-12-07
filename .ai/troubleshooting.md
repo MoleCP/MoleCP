@@ -221,7 +221,8 @@ setup, states and recent logs without secrets.
   behind the same NAT address are blocked too). Aborted FIDO requests left the key stuck (no blinking).
 - **Fix:** sshfs' ssh now only uses the master (`MUX_ONLY` in `molecp_engine::mounts`: `ProxyCommand=false`,
   `BatchMode=yes`); a lost master ends the mount with "Connection to the server lost – unmounted"
-  (`mounts_master_lost`). Mount again when the server is back (one login). Old build: unmount, re-plug the key, wait
+  (`mounts_master_lost`); since the second build of 2026-12-07 the app mounts it again by itself with one own login
+  (new attempts only while the server refuses / is unreachable – Settings → SSH → Lost mount, `mounts_remount`). Old build: unmount, re-plug the key, wait
   until the server lets you in again (penalty ends after a while), mount.
 - Log signs (mount log): the line pair `Control socket "…/cm-…" does not exist` → `Connecting to …` repeated many times.
 

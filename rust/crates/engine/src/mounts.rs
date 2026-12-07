@@ -15,6 +15,7 @@ use molecp_ssh::ssh_output::{self, LoginPhase};
 use serde::Serialize;
 
 use crate::config::Tools;
+use crate::drops::ReconnectLimiter;
 use crate::engine::{Engine, Fx, State};
 use crate::process::{self, LogBuffer, Proc, spawn_thread};
 use crate::tunnels::split_hint;
@@ -22,6 +23,39 @@ use crate::tunnels::split_hint;
 const UNMOUNT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Reason in the mount log and status when the session master of a mount ended on its own.
 const MASTER_LOST: &str = "Connection to the server lost";
+/// Automatic remount after a lost connection (ADR 0020 addendum 2026-12-07; Settings → SSH, `autoRemount`,
+/// `remountAttempts`, `remountPauseSeconds`): defaults and the accepted range. Few, slow attempts by default – a
+/// firewall that limits new ssh connections per minute (iptables `recent`, fail2ban-like rules) must not lock the user
+/// out while the server restarts.
+pub const DEFAULT_REMOUNT_ATTEMPTS: u32 = 10;
+pub const MAX_REMOUNT_ATTEMPTS: u32 = 1000;
+pub const DEFAULT_REMOUNT_PAUSE_SECONDS: u32 = 10;
+pub const MAX_REMOUNT_PAUSE_SECONDS: u32 = 3600;
+
+/// What the automatic remount does after an attempt settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemountStep {
+    /// Mounted again.
+    Done,
+    /// The server is still down – try again after the pause.
+    Retry,
+    /// Still down after the last allowed attempt.
+    GiveUp,
+    /// Anything else – a rejected or cancelled login, sshfs failed, waiting for the security key, a blocker: never
+    /// retried automatically (dialogs, touches, server penalties); the attempt's own status stays.
+    Stop,
+}
+
+/// `server_down`: the attempt's login output says the server did not answer (`ssh_output::login_failed_server_down`);
+/// `attempt` of `max` attempts are done.
+pub(crate) fn remount_step(status: &MountStatus, server_down: bool, attempt: u32, max: u32) -> RemountStep {
+    match status {
+        MountStatus::Mounted => RemountStep::Done,
+        _ if server_down && attempt < max => RemountStep::Retry,
+        _ if server_down => RemountStep::GiveUp,
+        _ => RemountStep::Stop,
+    }
+}
 
 /// Status of a server's SFTP mount.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -124,6 +158,15 @@ pub(crate) struct Mounts {
     waiting_for_key: Vec<(String, String)>,
     starting_waiting: bool,
     procs: HashMap<String, Arc<Proc>>,
+    /// Mounts being mounted again after a lost connection – value: the run's id. Unmount/Cancel removes the entry,
+    /// which stops the run.
+    remounting: HashMap<String, u64>,
+    /// The current remount attempt failed because the server is down: its error is not shown (the row would flip
+    /// between the waiting text and "Connection refused" every attempt) – the run decides what comes next.
+    remount_down: HashSet<String>,
+    remount_runs: u64,
+    /// At most 3 automatic remounts per mount in 10 minutes (a connection that keeps dropping is reported instead).
+    remount_limiter: ReconnectLimiter,
 }
 
 impl Mounts {
@@ -152,6 +195,11 @@ impl Mounts {
 
     pub fn master_of(&self, id: &str) -> Option<String> {
         self.masters.get(id).cloned()
+    }
+
+    /// The mount is being mounted again after a lost connection (the UI offers Cancel).
+    pub fn is_remounting(&self, id: &str) -> bool {
+        self.remounting.contains_key(id)
     }
 
     fn is_waiting_for_key(&self, id: &str) -> bool {
@@ -245,19 +293,29 @@ impl Engine {
             st.mounts.logging_in.insert(id.to_owned(), attempt);
             st.mounts.masters.insert(id.to_owned(), master.clone());
             st.mounts.busy.insert(id.to_owned());
-            st.mounts.set(
-                fx,
-                id,
-                MountStatus::Mounting {
-                    phase: "Connecting…".into(),
-                },
-            );
+            // an automatic remount keeps its waiting text (no flicker between the attempts)
+            if !st.mounts.is_remounting(id) {
+                st.mounts.set(
+                    fx,
+                    id,
+                    MountStatus::Mounting {
+                        phase: "Connecting…".into(),
+                    },
+                );
+            }
             self.follow_master_progress(id, &master, attempt);
             let mount_id = id.to_owned();
+            let login = master.clone();
             fx.later(move |e| {
                 e.with_session(
                     &master,
                     Box::new(move |e, result| {
+                        let remounting = e.lock().mounts.is_remounting(&mount_id);
+                        let server_down = remounting
+                            && matches!(result, Err(Some(_)))
+                            && ssh_output::login_failed_server_down(&process::read_text(
+                                &e.cfg.paths.session_log(&login),
+                            ));
                         e.update(|st, fx| {
                             if st.mounts.logging_in.get(&mount_id) != Some(&attempt) {
                                 return; // cancelled meanwhile (the login may go on for a terminal)
@@ -266,6 +324,9 @@ impl Engine {
                             st.mounts.busy.remove(&mount_id);
                             match result {
                                 Ok(()) => e.start_sshfs(st, fx, &mount_id),
+                                Err(Some(_)) if server_down && st.mounts.is_remounting(&mount_id) => {
+                                    st.mounts.remount_down.insert(mount_id.clone());
+                                }
                                 Err(Some(message)) => {
                                     st.mounts
                                         .set(fx, &mount_id, MountStatus::Failed { message, hint: None });
@@ -292,7 +353,11 @@ impl Engine {
                         return false;
                     }
                     if let crate::sessions::SessionStatus::Connecting { phase } = st.sessions.status(&master) {
-                        st.mounts.set(fx, &id, MountStatus::Mounting { phase });
+                        // a remount shows its waiting text until the server answers (login, touch, …)
+                        let connecting = phase.starts_with("Connecting") || phase.starts_with("Checking connection");
+                        if !(connecting && st.mounts.is_remounting(&id)) {
+                            st.mounts.set(fx, &id, MountStatus::Mounting { phase });
+                        }
                     }
                     true
                 });
@@ -513,6 +578,7 @@ impl Engine {
     /// Unmounts (or cancels a mount waiting for the key / its login). Off the calling thread.
     pub fn unmount(&self, id: &str) {
         let job = self.update(|st, fx| {
+            let was_remounting = st.mounts.remounting.remove(id).is_some();
             if let Some(index) = st.mounts.waiting_for_key.iter().position(|(i, _)| i == id) {
                 st.mounts.waiting_for_key.remove(index);
                 st.mounts.busy.remove(id);
@@ -521,6 +587,15 @@ impl Engine {
             }
             if st.mounts.logging_in.remove(id).is_some() {
                 st.mounts.busy.remove(id);
+                st.mounts.set(fx, id, MountStatus::Unmounted);
+                return None;
+            }
+            // Cancel during the pause between two remount attempts: nothing runs, nothing is mounted
+            if was_remounting
+                && !st.mounts.busy.contains(id)
+                && !st.mounts.procs.contains_key(id)
+                && st.mounts.status(id) != MountStatus::Mounted
+            {
                 st.mounts.set(fx, id, MountStatus::Unmounted);
                 return None;
             }
@@ -656,9 +731,9 @@ impl Engine {
 
     /// The session master of mounts ended on its own – server restarted, connection lost (`poll_masters`). sshfs'
     /// ssh only uses the master ([`MUX_ONLY`]), so the mount stays dead: end it (sshfs with its children, mount
-    /// table) and say why. Mounting again is one login (passphrase/PIN, one touch) when the user decides the server is
-    /// back – never automatic logins while it may still be starting. A network change or key removal in between
-    /// (generation counter) handles the mounts itself.
+    /// table), then mount it again with a fresh login of the app – saved passphrase/PIN/password, unlock prompt,
+    /// dialogs, touch, exactly like a click on Mount (ADR 0020 addendum 2026-12-07, [`Self::mounts_remount`]). A
+    /// network change or key removal in between (generation counter) handles the mounts itself.
     pub(crate) fn mounts_master_lost(&self, master: &str) {
         let ids: Vec<String> = {
             let st = self.lock();
@@ -687,21 +762,180 @@ impl Engine {
                 if !me.mounts_tear_down(&id, MASTER_LOST) {
                     continue; // tear-down reported why it could not unmount
                 }
-                me.update(|st, fx| {
-                    if st.mounts.status(&id) == MountStatus::Unmounted {
+                let run = me.update(|st, fx| {
+                    if st.mounts.status(&id) != MountStatus::Unmounted {
+                        return None;
+                    }
+                    if !st.settings.auto_remount {
                         st.mounts.set(
                             fx,
                             &id,
-                            MountStatus::Failed {
-                                message: format!("{MASTER_LOST} – unmounted"),
-                                hint: Some(
-                                    "the server restarted or is unreachable; mount again when it is back".into(),
-                                ),
-                            },
+                            Self::master_lost_status("the server restarted or is unreachable"),
                         );
                         fx.log(&id, "mount");
+                        return None;
                     }
+                    if st.mounts.remount_limiter.allow(&id, Instant::now()) {
+                        st.mounts.remount_runs += 1;
+                        let run = st.mounts.remount_runs;
+                        st.mounts.remounting.insert(id.clone(), run);
+                        return Some(run);
+                    }
+                    st.mounts
+                        .set(fx, &id, Self::master_lost_status("the connection keeps dropping"));
+                    fx.log(&id, "mount");
+                    None
                 });
+                if let Some(run) = run {
+                    let (me, id) = (Arc::clone(&me), id.clone());
+                    spawn_thread("molecp-mount-remount", move || me.mounts_remount(&id, run, generation));
+                }
+            }
+        });
+    }
+
+    fn master_lost_status(why: &str) -> MountStatus {
+        MountStatus::Failed {
+            message: format!("{MASTER_LOST} – unmounted"),
+            hint: Some(format!("{why}; mount again when the server is back")),
+        }
+    }
+
+    /// Mounts again after a lost connection: after a pause (`remountPauseSeconds`) an attempt, again while the login
+    /// fails because the server is not up yet (refused, unreachable, reset – `ssh_output::login_failed_server_down`),
+    /// at most `remountAttempts` attempts. Each attempt is `mount()` – the app's own login over the session master.
+    /// A rejected or cancelled login, a wrong PIN, server penalties or a missing security key end the run with that
+    /// attempt's status; Unmount/Cancel, a network change or key removal stop it. Blocking (runs on its own thread).
+    fn mounts_remount(&self, id: &str, run: u64, generation: u64) {
+        let (max, pause) = {
+            let st = self.lock();
+            (
+                st.settings.remount_attempts.clamp(1, MAX_REMOUNT_ATTEMPTS),
+                st.settings.remount_pause_seconds.clamp(1, MAX_REMOUNT_PAUSE_SECONDS),
+            )
+        };
+        let started = Instant::now();
+        let mut attempt = 0u32;
+        loop {
+            let phase = if attempt == 0 {
+                format!("{MASTER_LOST} – mounting again in {pause}s…")
+            } else {
+                format!("Server not reachable – attempt {} of {max} in {pause}s…", attempt + 1)
+            };
+            let current = self.update(|st, fx| {
+                let current = self.remount_current(st, id, run, generation);
+                if current {
+                    st.mounts.set(fx, id, MountStatus::Mounting { phase });
+                }
+                current
+            });
+            if !current {
+                return self.remount_stopped(id, run);
+            }
+            std::thread::sleep(Duration::from_secs(u64::from(pause)));
+            let current = self.update(|st, fx| {
+                let current = self.remount_current(st, id, run, generation);
+                if current {
+                    let phase = format!("Mounting again – attempt {} of {max}…", attempt + 1);
+                    st.mounts.set(fx, id, MountStatus::Mounting { phase });
+                }
+                current
+            });
+            if !current {
+                return self.remount_stopped(id, run);
+            }
+            attempt += 1;
+            self.mount(id);
+            let started_attempt = {
+                let st = self.lock();
+                st.mounts.busy.contains(id)
+                    || st.mounts.remount_down.contains(id)
+                    || !st.mounts.status(id).is_mounting()
+            };
+            if started_attempt {
+                self.mounts_wait_until_settled(id, Duration::from_secs(120));
+            }
+            let (status, marked_down, master) = {
+                let mut st = self.lock();
+                if !self.remount_current(&st, id, run, generation) {
+                    drop(st);
+                    return self.remount_stopped(id, run);
+                }
+                let marked = st.mounts.remount_down.remove(id);
+                (st.mounts.status(id), marked, st.mounts.master_of(id))
+            };
+            // mount() did not start (blocker, module switched off): our waiting text is still there
+            let status = if started_attempt {
+                status
+            } else {
+                MountStatus::Unmounted
+            };
+            let down = marked_down
+                || (matches!(status, MountStatus::Failed { .. })
+                    && master.is_some_and(|m| {
+                        ssh_output::login_failed_server_down(&process::read_text(&self.cfg.paths.session_log(&m)))
+                    }));
+            let step = remount_step(&status, down, attempt, max);
+            if step == RemountStep::Retry {
+                continue;
+            }
+            let waited = started.elapsed().as_secs();
+            self.update(|st, fx| {
+                if st.mounts.remounting.get(id) != Some(&run) {
+                    return;
+                }
+                st.mounts.remounting.remove(id);
+                let log = st.mounts.log(id);
+                match step {
+                    RemountStep::Done => {
+                        log.append(&format!(
+                            "Mounted again after a lost connection ({attempt} attempt(s), {waited}s)\n"
+                        ));
+                    }
+                    RemountStep::GiveUp => {
+                        log.append(&format!(
+                            "The server did not come back – {attempt} attempt(s) in {waited}s, giving up\n"
+                        ));
+                        let why = format!("the server did not come back ({attempt} attempts)");
+                        st.mounts.set(fx, id, Self::master_lost_status(&why));
+                    }
+                    RemountStep::Stop | RemountStep::Retry => {
+                        log.append("Mounting again stopped – see the status\n");
+                        if !matches!(
+                            st.mounts.status(id),
+                            MountStatus::Failed { .. } | MountStatus::Mounted | MountStatus::WaitingForKey
+                        ) && !st.mounts.busy.contains(id)
+                        {
+                            let why = self
+                                .mount_blocker(st)
+                                .unwrap_or_else(|| "the server restarted or is unreachable".to_owned());
+                            st.mounts.set(fx, id, Self::master_lost_status(&why));
+                        }
+                    }
+                }
+                fx.log(id, "mount");
+            });
+            return;
+        }
+    }
+
+    /// The remount run is still wanted: not cancelled (Unmount), no network change / key removal since it started.
+    fn remount_current(&self, st: &State, id: &str, run: u64, generation: u64) -> bool {
+        st.mounts.remounting.get(id) == Some(&run)
+            && self.generation.load(std::sync::atomic::Ordering::SeqCst) == generation
+    }
+
+    /// The run was stopped from outside: forget it and leave no remount phase behind (a network change or key
+    /// removal ended it; an Unmount already set its status).
+    fn remount_stopped(&self, id: &str, run: u64) {
+        self.update(|st, fx| {
+            if st.mounts.remounting.get(id) == Some(&run) {
+                st.mounts.remounting.remove(id);
+            }
+            st.mounts.remount_down.remove(id);
+            let idle = !st.mounts.busy.contains(id) && !st.mounts.procs.contains_key(id);
+            if idle && st.mounts.status(id).is_mounting() {
+                st.mounts.set(fx, id, MountStatus::Unmounted);
             }
         });
     }
@@ -713,7 +947,9 @@ impl Engine {
             let settled = {
                 let st = self.lock();
                 let s = st.mounts.status(id);
-                !(s.is_mounting() || matches!(s, MountStatus::Unmounting { .. })) || st.mounts.is_waiting_for_key(id)
+                !(s.is_mounting() || matches!(s, MountStatus::Unmounting { .. }))
+                    || st.mounts.is_waiting_for_key(id)
+                    || st.mounts.remount_down.contains(id)
             };
             if settled {
                 return;
@@ -851,6 +1087,29 @@ fn force_unmount(path: &Path, known_pid: Option<u32>, log: &LogBuffer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remount_steps() {
+        let failed = MountStatus::Failed {
+            message: "x".into(),
+            hint: None,
+        };
+        let mounting = MountStatus::Mounting { phase: "x".into() };
+        assert_eq!(remount_step(&MountStatus::Mounted, false, 1, 10), RemountStep::Done);
+        assert_eq!(remount_step(&failed, true, 1, 10), RemountStep::Retry);
+        // a down attempt whose error was not shown (status still the waiting text)
+        assert_eq!(remount_step(&mounting, true, 9, 10), RemountStep::Retry);
+        assert_eq!(remount_step(&failed, true, 10, 10), RemountStep::GiveUp);
+        assert_eq!(remount_step(&mounting, true, 1, 1), RemountStep::GiveUp);
+        // a rejected / cancelled login, sshfs failing, waiting for the key, a blocker: never again on its own
+        assert_eq!(remount_step(&failed, false, 1, 10), RemountStep::Stop);
+        assert_eq!(
+            remount_step(&MountStatus::WaitingForKey, false, 1, 10),
+            RemountStep::Stop
+        );
+        assert_eq!(remount_step(&MountStatus::Unmounted, false, 1, 10), RemountStep::Stop);
+        assert_eq!(remount_step(&mounting, false, 1, 10), RemountStep::Stop);
+    }
 
     #[test]
     fn sshfs_argv() {

@@ -157,8 +157,14 @@
   endless passphrase/PIN dialogs and touches, a stuck key and the server's `PerSourcePenalties` ("Not allowed at this
   time"). The mux client is tried before any proxy, a command-line `ProxyCommand` wins over `ProxyJump` / a configured
   one. `poll_masters` treats a master whose socket vanished while a mount uses it (and not in `Sessions::closing`, the
-  app's own `-O exit/stop`) as lost → `mounts_master_lost` tears the mount down with a clear status; never an automatic
-  re-login (the server may still be starting, a security key would need touches nobody expects).
+  app's own `-O exit/stop`) as lost → `mounts_master_lost` tears the mount down, then `mounts_remount` mounts it again
+  with the app's own login (`mount()`: saved values, unlock prompt, dialogs, touch – also with a security key, user
+  2026-12-07): Settings → SSH → Lost mount (`autoRemount` default on, `remountAttempts` 1–1000 default 10,
+  `remountPauseSeconds` 1–3600 default 10 – slow by default so firewalls limiting new connections don't lock the user
+  out); a new attempt only while `ssh_output::login_failed_server_down` (refused / unreachable / reset, nothing
+  answered the login) – that attempt's error is not shown (`remount_down`, no flicker), at most 3 runs per 10 minutes; a rejected or cancelled login, a
+  wrong PIN, "Not allowed at this time" or a missing key end the run at once (never a retry that costs dialogs,
+  touches or server penalties). Unmount/Cancel, a network change or key removal stop it. ADR 0020 addendum 2.
 
 - **One tunnel per forward module** (ADR 0033): key and host alias `<server>+<module>` (rendered only into the
   app-internal `connections.conf`, one `LocalForward` each). Each module connects and drops on its own – one login

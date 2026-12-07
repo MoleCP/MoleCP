@@ -212,6 +212,8 @@ export interface MountStatus {
   message?: string;
   /** Waiting for the security key to be plugged in (button shows "Cancel"). */
   waitingForKey: boolean;
+  /** Being mounted again after a lost connection (button shows "Cancel"). */
+  reconnecting: boolean;
 }
 export interface SessionStatus {
   state: "idle" | "connecting" | "ready" | "failed";
@@ -774,6 +776,12 @@ export interface Settings {
   reconnectOnNetworkChange: boolean;
   notifyTunnelDrop: boolean;
   autoReconnectTunnels: boolean;
+  /** Mount again automatically after a lost connection (ADR 0020 addendum 2026-12-07) */
+  autoRemount: boolean;
+  /** Attempts while the server is down (1–1000) */
+  remountAttempts: number;
+  /** Seconds before each attempt (1–3600) */
+  remountPauseSeconds: number;
   keyRemovalWatch: boolean;
   keyRemovalDisconnect: boolean;
   keyRemovalLock: boolean;
