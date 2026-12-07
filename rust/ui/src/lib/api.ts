@@ -241,6 +241,8 @@ export interface MountStatus {
   waitingForKey: boolean;
   /** Being mounted again after a lost connection (button shows "Cancel"). */
   reconnecting: boolean;
+  /** Unix seconds of the next automatic attempt while the remount waits – shown as a countdown after `message`. */
+  retryAt?: number | null;
 }
 export interface SessionStatus {
   state: "idle" | "connecting" | "ready" | "failed";

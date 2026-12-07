@@ -161,7 +161,11 @@ const settings: Settings = {
 };
 
 const tunnels = new Map<string, TunnelStatus>([["shop-db1", { state: "connected" }]]);
-const mounts = new Map<string, MountStatus>([["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }]]);
+const mounts = new Map<string, MountStatus>([
+  ["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }],
+  // a lost connection waiting for its next automatic attempt (countdown in the row)
+  ["partner-sftp1", { state: "busy", message: "Server not reachable – attempt 3 of 10", waitingForKey: false, reconnecting: true, retryAt: Math.floor(Date.now() / 1000) + 40 }],
+]);
 const sessions = new Map<string, SessionStatus>([
   ["ml-tracking1", { state: "ready", terminalReady: true, terminalRequested: true }],
 ]);

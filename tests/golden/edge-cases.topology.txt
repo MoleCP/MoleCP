@@ -15,5 +15,7 @@ servers column 2
 3 database edge-ssm1+billing <- forward edge-ssm1 :48543 | → billing.example.invalid:5432 · postgresql [cloud]
 3 database edge-ssm1+orders <- forward edge-ssm1 :33997 | → orders.example.invalid:3306 · mysql [cloud]
 3 mount edge-ssm1:mount <- sftp edge-ssm1 | /srv/export → edge-ssm-export [cloud]
+2 server edge-mdns <- ssh @this | analytics-box.local [mdns]
+3 mount edge-mdns:mount <- sftp edge-mdns | /srv/data → mdns-data [mdns]
 3 folder edge-folders+team-drive <- local @this | ~/Library/CloudStorage/Example/Team
 3 folder edge-folders+archive <- local @this | /Volumes/Archive # not a comment

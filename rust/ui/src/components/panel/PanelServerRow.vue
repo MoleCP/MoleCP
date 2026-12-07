@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { api, type ServerView } from "../../lib/api";
 import type { MenuItem } from "../ui/MenuButton.vue";
 import { showContextMenu } from "../../lib/contextMenu";
+import { useSecondsUntil, withCountdown } from "../../lib/countdown";
 import { basename, portsText } from "../../lib/format";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
@@ -27,6 +28,7 @@ const dot = computed(() => {
   if (v.tunnel.state === "connected" || mounted.value || v.session.state === "ready") return "green";
   return "";
 });
+const retryIn = useSecondsUntil(() => s.value.mount.retryAt);
 const help = computed(() => {
   const v = s.value;
   const lines: string[] = [];
@@ -34,7 +36,7 @@ const help = computed(() => {
   else if (v.tunnel.state === "connecting") lines.push(`Tunnel: ${v.tunnel.message ?? ""}`);
   else if (v.tunnel.state === "failed") lines.push(`Tunnel failed: ${v.tunnel.message ?? ""}`);
   if (mounted.value) lines.push(`Mounted at ${v.sftp?.mountPath ?? ""}`);
-  else if (v.mount.state === "busy") lines.push(v.mount.message ?? "");
+  else if (v.mount.state === "busy") lines.push(withCountdown(v.mount.message ?? "", retryIn.value));
   else if (v.mount.state === "failed") lines.push(`Mount failed: ${v.mount.message ?? ""}`);
   if (v.session.state === "ready") lines.push("Terminal connection open");
   if (v.upload) lines.push(v.upload.message);

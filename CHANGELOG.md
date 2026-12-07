@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-07
 
+- **Version 0.13.0** (was 0.12.0).
 - **SSH options per connection**: the connection editor has a new section **SSH Options** (and connections.yaml an
   `ssh:` block): IP version (*IPv4 only* helps with `.local` names), compression, connect timeout, keepalive, and
   older algorithms for servers that offer nothing newer (host key, key, key exchange, ciphers – always added to ssh's
@@ -18,7 +19,8 @@ entries are sorted by build date, newest first.
   *Connection to the server lost* and mounted again by MoleCP itself with one fresh login (saved passphrase, PIN or
   password; a security key needs one touch). While the server is still restarting it tries again – by default 10
   attempts, 10 seconds apart; both and switching it off are in **Settings → SSH → Lost mount**. A rejected or
-  cancelled login stops it at once, and *Cancel* next to the mount stops it.
+  cancelled login stops it at once, and *Cancel* next to the mount stops it. While it waits, the row (and the menu
+  bar tooltip) counts down to the next attempt (*Server not reachable – attempt 3 of 10 in 7 s*).
   **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
   *mounted*.
 - **Connection map**: Connect has a **List | Map** switch. The map shows the way every login takes – this computer →

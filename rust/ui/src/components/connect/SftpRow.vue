@@ -4,6 +4,7 @@
 // plus this row (ADR 0033).
 import { computed, ref, watch } from "vue";
 import { api, type ServerView } from "../../lib/api";
+import { useSecondsUntil, withCountdown } from "../../lib/countdown";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import KnownHostConflicts from "../KnownHostConflicts.vue";
@@ -18,6 +19,9 @@ const sftp = computed(() => props.server.sftp!);
 const m = computed(() => props.server.mount);
 const mounted = computed(() => m.value.state === "mounted");
 const busy = computed(() => m.value.state === "busy");
+/** Waiting for the next automatic mount attempt after a lost connection: the status text plus a countdown. */
+const retryIn = useSecondsUntil(() => m.value.retryAt);
+const busyText = computed(() => withCountdown(m.value.message ?? "", retryIn.value));
 const color = computed(() => ({ unmounted: "muted", busy: "orange", mounted: "green", failed: "red" })[m.value.state]);
 const endpoint = computed(() => {
   const s = sftp.value;
@@ -54,7 +58,7 @@ const conflicts = computed(() => (sftp.value.ownHost ? props.server.knownHostCon
         <span class="muted small ellipsis" v-tip="title">{{ endpoint }}</span>
       </template>
       <span v-else class="muted small ellipsis">{{ title }}</span>
-      <span v-if="m.state === 'busy'" class="muted small">{{ m.message }}</span>
+      <span v-if="m.state === 'busy'" class="muted small">{{ busyText }}</span>
       <span v-if="m.state === 'failed'" class="red small selectable">{{ m.message }}</span>
       <span v-if="upload" class="small row up" :class="{ muted: upload.state === 'uploading', green: upload.state === 'done', red: upload.state === 'failed' }">
         <Icon :name="upload.state === 'uploading' ? 'upload' : upload.state === 'done' ? 'checkCircle' : 'xOctagon'" />
