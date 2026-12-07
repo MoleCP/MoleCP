@@ -12,6 +12,26 @@ entries are sorted by build date, newest first.
   older algorithms for servers that offer nothing newer (host key, key, key exchange, ciphers – always added to ssh's
   defaults, never replacing them). Only these options are possible – a shared file can never add a command. The import
   review points out older algorithms; *Import from ~/.ssh/config* takes these options over.
+- **Mounts after a server restart**: when the server of a mount restarts or the connection breaks, MoleCP no longer
+  asks for the passphrase, PIN and a touch again and again (the dialogs came back after every *Cancel*, the security
+  key could get stuck, and the server could block your address for a while). The mount is now ended with
+  *Connection to the server lost* and mounted again by MoleCP itself with one fresh login (saved passphrase, PIN or
+  password; a security key needs one touch). While the server is still restarting it tries again – by default 10
+  attempts, 10 seconds apart; both and switching it off are in **Settings → SSH → Lost mount**. A rejected or
+  cancelled login stops it at once, and *Cancel* next to the mount stops it.
+  **Unmount** of a mount whose connection is gone no longer fails with "Device or resource busy" and jumps back to
+  *mounted*.
+- **Connection map**: Connect has a **List | Map** switch. The map shows the way every login takes – this computer →
+  jump hosts (also chains of several) or AWS Session Manager → servers → their databases, forwards, MCP servers and
+  mounts (a mount on another host as its own node), plus MCP servers reached directly and local folders. It shows the
+  same live state as the list: grey not connected, blue connecting, orange waiting for the security key, green
+  connected, red failed. Hover a node to see its path and everything that depends on it ("4 tunnels, 1 mount use this
+  jump host"); click it for the same actions as its row (Connect / Disconnect, Open, Mount, Terminal, Files, Log).
+  *All connections* also shows the ones not ticked for Connect, *Only active* hides the rest; ⌘/Ctrl + scroll zooms.
+- **Jump host loops are refused**: a file where jump hosts lead back to each other (`a` via `b`, `b` via `a`) is no
+  longer accepted on import or save – ssh would go round in circles.
+- **Connection editor**: a connection behind a jump host shows its whole path (*This computer → … → server*), also in
+  the summary when the jump host itself goes through another one.
 
 ### Build 2026-12-03
 

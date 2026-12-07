@@ -1,0 +1,19 @@
+servers column 2
+0 this @this
+1 cloud @cloud:aws-ssm:eu-central-1:edge-profile <- cloud @this | eu-central-1 · profile edge-profile
+1 jump EdgeJump <- ssh @this | jump.example.invalid:2222 [Jump hosts]
+2 server edge-password1 <- ssh EdgeJump | pw.example.invalid:2222 [edge]
+3 database edge-password1+postgres <- forward edge-password1 :48999 | → 127.0.0.1:5432 · postgresql [edge]
+3 database edge-password1+mysql <- forward edge-password1 :33999 | → /var/run/mysqld/mysqld.sock · mysql [edge]
+3 mount edge-password1:mount <- sftp edge-password1 | /home/upload → edge [edge]
+2 server edge-sftp-own <- ssh EdgeJump | own.example.invalid [edge]
+2 endpoint edge-sftp-own-sftp <- sftp EdgeJump | mount endpoint of edge-sftp-own · files.example.invalid:2022 [edge]
+3 mount edge-sftp-own:mount <- sftp edge-sftp-own-sftp | /data # not a comment → ~/mnt/files [edge]
+2 server edge-legacy1 <- ssh @this | legacy.example.invalid:22 [legacy]
+3 database edge-legacy1+mysql <- forward edge-legacy1 :33998 | → /var/run/mysqld/mysqld.sock · mysql [legacy]
+2 server edge-ssm1 <- cloud @cloud:aws-ssm:eu-central-1:edge-profile | i-0123456789abcdef0 [cloud]
+3 database edge-ssm1+billing <- forward edge-ssm1 :48543 | → billing.example.invalid:5432 · postgresql [cloud]
+3 database edge-ssm1+orders <- forward edge-ssm1 :33997 | → orders.example.invalid:3306 · mysql [cloud]
+3 mount edge-ssm1:mount <- sftp edge-ssm1 | /srv/export → edge-ssm-export [cloud]
+3 folder edge-folders+team-drive <- local @this | ~/Library/CloudStorage/Example/Team
+3 folder edge-folders+archive <- local @this | /Volumes/Archive # not a comment

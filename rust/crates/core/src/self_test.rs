@@ -660,6 +660,21 @@ fn connections_file(c: &mut Checks) {
         rejected("- name: j\n  host: j\n- name: a\n  host: h\n  via: j\n"),
         "connections: via must name a jump host",
     );
+    // jump host chains must end at this computer – a loop would make ssh's ProxyJump go round (connection map plan)
+    c.expect(
+        rejected(
+            "- name: a\n  host: a\n  jump-host: yes\n  via: b\n- name: b\n  host: b\n  jump-host: yes\n  via: a\n",
+        ),
+        "connections: a jump host chain that loops is rejected",
+    );
+    c.expect(
+        connections::load(&file(
+            "- name: a\n  host: a\n  jump-host: yes\n- name: b\n  host: b\n  jump-host: yes\n  via: a\n\
+             - name: s\n  host: s\n  via: b\n",
+        ))
+        .is_ok_and(|f| crate::topology::build(&f).chain("s") == [crate::topology::THIS, "a", "b", "s"]),
+        "connections: a chain of two jump hosts is fine and the map follows it",
+    );
     c.expect(
         connections::load("format: molecp-connections\nversion: 99\n").is_err(),
         "connections: newer versions rejected",

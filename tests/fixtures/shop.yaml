@@ -26,6 +26,7 @@ connections:
     teams:
       - lab
     host: 192.0.2.10
+    via: ShopJump
     jump-host: yes
     user: gateway
     hostkey: SHA256:7a9QbLxWm3c2Zr8kTn5YvE1uPd4FhG6sJ0oKqXwR2Ns

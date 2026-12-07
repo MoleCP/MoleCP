@@ -2,7 +2,8 @@
 # Regression test of the pure logic through the CLI (`molecp-cli`):
 #   1. renders the generated SSH config (user + app-internal) for every server of the fixtures and compares it
 #      with tests/golden/ (catches unintended config changes),
-#   2. re-renders connections / glossary files twice (round trip must be stable and match the golden file),
+#   2. re-renders connections / glossary files twice (round trip must be stable and match the golden file) and prints
+#      the connection map of each fixture (--print-topology, golden file),
 #   3. runs the built-in self-test (`--self-test`: YAML parser, PIN error detection, askpass prompt kinds, host keys).
 #
 #   tests/regression.sh            build (rust/cargo) and test the debug CLI
@@ -46,6 +47,9 @@ for fixture in tests/fixtures/*.yaml; do
         echo "FAIL     $base: --render-yaml is not stable (second round differs)"; FAILED=1
     fi
     check "$base.render.yaml" "$OUT/$base.render1.yaml"
+    # connection map: every node with its column and route (plan 2026-12-connection-map.md)
+    "$BIN" --print-topology "$fixture" > "$OUT/$base.topology.txt" \
+        && check "$base.topology.txt" "$OUT/$base.topology.txt" || { echo "FAIL     --print-topology $base"; FAILED=1; }
     ids="$(server_ids "$OUT/$base.render1.yaml")"
     for mode in user app-internal; do
         flags=(); [[ $mode == app-internal ]] && flags=(--app-internal)

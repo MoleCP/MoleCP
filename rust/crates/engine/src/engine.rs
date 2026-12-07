@@ -694,6 +694,7 @@ impl Engine {
                         || sftp_alias.as_deref().is_some_and(|a| st.sessions.terminal_ready(a)),
                     terminal_failed: st.sessions.failed_terminal(&s.id),
                     mount: s.sftp.as_ref().map(|_| st.mounts.status(&s.id)),
+                    mount_reconnecting: st.mounts.is_remounting(&s.id),
                     mount_path: s
                         .sftp
                         .as_ref()
@@ -817,6 +818,8 @@ pub struct ServerStatus {
     pub terminal_failed: bool,
     /// `None` = no mount module.
     pub mount: Option<MountStatus>,
+    /// The mount is being mounted again after a lost connection (Cancel stops it).
+    pub mount_reconnecting: bool,
     pub mount_path: Option<String>,
     pub upload: Option<UploadStatus>,
     /// Browser over the server's own login (green transfer button while ready).

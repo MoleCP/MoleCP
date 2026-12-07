@@ -30,4 +30,5 @@ Files:
 - `2026-11-mcp-log.md` – MCP activity log with live list and data flow view (opt-in, retention; done, ADR 0040).
 - `2026-12-terminal-no-shell.md` – terminal on a login without a shell (nologin): check before opening, window stays open on failure (done).
 - `2026-12-setup-wizards.md` – first-start setup wizard, per-type connection wizard, ssh config import, AI clients in one place, consent before reading the user's setup (planned; mockup `mockups/setup-wizards.html`).
+- `2026-12-connection-map.md` – graphical map of server chains (this computer → jump hosts → servers → targets) with live status and dependency highlight in the Connect tab (done in code 2026-12-07; mockup `mockups/connection-map.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

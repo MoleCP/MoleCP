@@ -1,0 +1,24 @@
+servers column 3
+0 this @this
+1 jump ShopJump <- ssh @this | jump.example.com:2222 [Jump hosts]
+2 jump LabJump <- ssh ShopJump | 192.0.2.10 [Jump hosts]
+3 server shop-db1 <- ssh ShopJump | db1.shop.example.com:2222 [shop]
+4 database shop-db1+mysql <- forward shop-db1 :33101 | → /var/run/mysqld/mysqld.sock · mysql [shop]
+4 mcp shop-db1+common <- forward shop-db1 :48901 | → 127.0.0.1:8080 [shop]
+3 server shop-replica1 <- ssh ShopJump | replica1.shop.example.com:2222 [shop]
+4 database shop-replica1+mysql <- forward shop-replica1 :33102 | → 127.0.0.1:3306 · mysql [shop]
+4 database shop-replica1+reporting <- forward shop-replica1 :48102 | → 127.0.0.1:5432 · postgresql [shop]
+3 server stats1 <- ssh ShopJump | stats1.shop.example.com:2222 [shop]
+4 forward stats1+grafana <- forward stats1 :48300 | → 127.0.0.1:3000 [shop]
+4 forward stats1+notebook <- forward stats1 :48301 | → 127.0.0.1:8888 [shop]
+3 server finance-reports1 <- ssh ShopJump | reports1.finance.example.com:2222 [finance]
+4 mount finance-reports1:mount <- sftp finance-reports1 | /srv/reports → reports [finance]
+3 server finance-archive <- ssh ShopJump | archive.finance.example.com [finance]
+3 endpoint finance-archive-sftp <- sftp ShopJump | mount endpoint of finance-archive · files.finance.example.com:2221 [finance]
+4 mount finance-archive:mount <- sftp finance-archive-sftp | /archive → ~/mnt/finance-archive [finance]
+3 server partner-sftp1 <- ssh @this | sftp.partner.example.com:2223 [finance]
+3 server lab-train1 <- ssh LabJump | train1.lab.example.com [lab]
+3 server my-sandbox <- ssh @this | 192.0.2.50 [personal]
+4 database my-sandbox+postgres <- forward my-sandbox :48110 | → 127.0.0.1:5432 · postgresql [personal]
+4 mcp team-mcp+common <- url @this | https://mcp.example.com/mcp
+4 folder shared-docs+handbook <- local @this | ~/Documents/shop-handbook

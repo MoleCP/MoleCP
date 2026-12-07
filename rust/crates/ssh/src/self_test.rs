@@ -170,6 +170,28 @@ pub fn pin_errors(c: &mut Checks) {
         "ssh: timeout = unreachable",
     );
     c.expect(
+        ssh_output::login_failed_server_down("ssh: connect to host 192.0.2.5 port 2222: Connection refused")
+            && ssh_output::login_failed_server_down(
+                "Authenticated to jump.example.com ([192.0.2.1]:2222) using \"publickey\".\n\
+                 channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed\n\
+                 Connection closed by UNKNOWN port 65535",
+            )
+            && ssh_output::login_failed_server_down("kex_exchange_identification: read: Connection reset by peer"),
+        "remount: refused / reset / target refused behind the jump host = server down, try again",
+    );
+    c.expect(
+        !ssh_output::login_failed_server_down("dev@192.0.2.5: Permission denied (publickey).")
+            && !ssh_output::login_failed_server_down(
+                "kex_exchange_identification: read: Connection reset by peer\nNot allowed at this time",
+            )
+            && !ssh_output::login_failed_server_down(&format!("{wrong}\nConnection closed by 192.0.2.5 port 2222"))
+            && !ssh_output::login_failed_server_down(
+                "debug1: connect to address 192.0.2.5 port 22: Connection refused",
+            )
+            && !ssh_output::login_failed_server_down(""),
+        "remount: a rejected login, a wrong PIN, penalties and debug lines are never retried",
+    );
+    c.expect(
         ssh_output::is_jump_master_error("mux_client_request_session: read from master failed"),
         "ssh: mux error = jump master",
     );

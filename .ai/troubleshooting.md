@@ -187,7 +187,9 @@ setup, states and recent logs without secrets.
 
 ### Stuck on "Unmounting…"
 - With a dead connection the app ends sshfs after 10 s and forces the unmount; "Resource busy" (a file is still open
-  on the mount) is reported and never forced.
+  on the mount) is reported and never forced – unless the mount's session master is gone (connection lost, builds
+  from 2026-12-07): then sshfs is ended and the unmount forced too. Before, the mount jumped back to "mounted" and
+  sshfs kept reconnecting (Linux: `fusermount: failed to unmount …: Device or resource busy`).
 
 ### Stuck on "Mounting…", log shows `fuse: daemonize requested after mount started; continuing in foreground`
 - Expected text: FUSE-T / newer macFUSE keep sshfs in the foreground; the app runs sshfs with `-f` and detects the
@@ -209,6 +211,20 @@ setup, states and recent logs without secrets.
 - Security check on load: such values could inject lines into the ssh config or the terminal script.
   Fix the file (no `|` blocks for values, names without spaces/shell characters). If a user's
   file suddenly contains such values, ask where it came from.
+
+### Passphrase / PIN / touch dialogs keep coming back after a server restart, "Cancel" does not stop them (only mounts)
+- **Cause (builds before 2026-12-07):** the server restarted or the connection broke → the mount's session master
+  died → sshfs' `reconnect` started its ssh again and again, and that ssh fell back to an **own login** (socket
+  gone): one passphrase/PIN dialog and touch per attempt, "Cancel" ended only that one ssh. A colleague's mount log
+  had 573 attempts; 449 ended with `kex_exchange_identification: banner line 0: Not allowed at this time` – the
+  server's `PerSourcePenalties` (OpenSSH ≥ 9.8) blocking the client IP because of the many failed logins (other users
+  behind the same NAT address are blocked too). Aborted FIDO requests left the key stuck (no blinking).
+- **Fix:** sshfs' ssh now only uses the master (`MUX_ONLY` in `molecp_engine::mounts`: `ProxyCommand=false`,
+  `BatchMode=yes`); a lost master ends the mount with "Connection to the server lost – unmounted"
+  (`mounts_master_lost`); since the second build of 2026-12-07 the app mounts it again by itself with one own login
+  (new attempts only while the server refuses / is unreachable – Settings → SSH → Lost mount, `mounts_remount`). Old build: unmount, re-plug the key, wait
+  until the server lets you in again (penalty ends after a while), mount.
+- Log signs (mount log): the line pair `Control socket "…/cm-…" does not exist` → `Connecting to …` repeated many times.
 
 ### Mount asks for PIN although a terminal to the server is open
 - The mount uses the terminal's connection only when the SFTP endpoint is the server itself with the same login

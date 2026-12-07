@@ -23,6 +23,7 @@
 //
 // Overview (Connect tab, panel) – full state; refetch on `stateChanged` / `status` events
 //   overview                                         → Overview
+//   connect_topology                                 → TopologyView (connection map; status joined from overview)
 //   tunnel_connect        { server }                 → void
 //   tunnel_disconnect     { server }                 → void
 //   tunnels_connect       { servers: string[] }      → void   ("Connect all" of a group)
@@ -201,6 +202,32 @@ export interface AppInfo {
   appearance?: Appearance;
 }
 
+// ---------- Connection map (plan 2026-12-connection-map.md; molecp_core::topology) ----------
+export type TopologyKind = "this" | "cloud" | "jump" | "server" | "endpoint" | "database" | "forward" | "mcp" | "mount" | "folder";
+export type TopologyEdge = "ssh" | "cloud" | "sftp" | "forward" | "url" | "local";
+/** One node of the map – a tree: every node has one parent (null only for "@this"). */
+export interface TopologyNode {
+  /** Connection name, tunnel key `<server>+<module>`, `<server>:mount`, `<server>-sftp`, `@cloud:…`, `@this`. */
+  key: string;
+  kind: TopologyKind;
+  label: string;
+  /** Host, `→ target`, URL or path. */
+  detail: string;
+  parent: string | null;
+  edge: TopologyEdge;
+  /** Hop depth; servers in `serversColumn`, targets in the column after it. */
+  column: number;
+  group: string;
+  /** Server id (overview) the node belongs to. */
+  server: string | null;
+  /** Local port of a forward. */
+  port: number | null;
+}
+export interface TopologyView {
+  nodes: TopologyNode[];
+  serversColumn: number;
+}
+
 // ---------- Overview ----------
 export interface TunnelStatus {
   state: "disconnected" | "connecting" | "connected" | "failed";
@@ -212,6 +239,8 @@ export interface MountStatus {
   message?: string;
   /** Waiting for the security key to be plugged in (button shows "Cancel"). */
   waitingForKey: boolean;
+  /** Being mounted again after a lost connection (button shows "Cancel"). */
+  reconnecting: boolean;
 }
 export interface SessionStatus {
   state: "idle" | "connecting" | "ready" | "failed";
@@ -801,6 +830,12 @@ export interface Settings {
   reconnectOnNetworkChange: boolean;
   notifyTunnelDrop: boolean;
   autoReconnectTunnels: boolean;
+  /** Mount again automatically after a lost connection (ADR 0020 addendum 2026-12-07) */
+  autoRemount: boolean;
+  /** Attempts while the server is down (1–1000) */
+  remountAttempts: number;
+  /** Seconds before each attempt (1–3600) */
+  remountPauseSeconds: number;
   keyRemovalWatch: boolean;
   keyRemovalDisconnect: boolean;
   keyRemovalLock: boolean;
@@ -817,7 +852,12 @@ export interface UiState {
   sftpBrowserShowHidden?: boolean;
   /** Team filter of the menu bar panel ("" / absent = all teams). */
   panelTeam?: string;
+  /** Connect tab: list or connection map (plan 2026-12-connection-map.md). */
+  connectView?: ConnectView;
+  /** Connection map: also the connections not ticked for Connect. */
+  connectMapAll?: boolean;
 }
+export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
 /** One AI client (Settings → MCP, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
@@ -1055,6 +1095,7 @@ export const api = {
 
   // overview
   overview: () => call<Overview>("overview"),
+  connectTopology: () => call<TopologyView>("connect_topology"),
   connect: (server: string) => call<void>("tunnel_connect", { server }),
   disconnect: (server: string) => call<void>("tunnel_disconnect", { server }),
   connectMany: (servers: string[]) => call<void>("tunnels_connect", { servers }),

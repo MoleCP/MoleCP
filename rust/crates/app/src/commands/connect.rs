@@ -29,6 +29,7 @@ pub mod diagnostics;
 pub mod known_hosts;
 pub mod overview;
 pub mod personal;
+pub mod topology;
 pub mod windows;
 
 use browser::BrowserRef;
@@ -53,6 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "open_project_page",
     // overview
     "overview",
+    "connect_topology",
     "tunnel_connect",
     "tunnel_disconnect",
     "tunnels_connect",
@@ -126,6 +128,7 @@ pub fn handler() -> Handler {
         diagnostics_copy,
         open_project_page,
         overview,
+        connect_topology,
         tunnel_connect,
         tunnel_disconnect,
         tunnels_connect,
@@ -615,6 +618,12 @@ async fn diagnostics_copy(app: AppHandle) -> CmdResult<String> {
 #[tauri::command]
 async fn overview(app: AppHandle) -> CmdResult<overview::Overview> {
     blocking(app, |core| Ok(overview::collect(core))).await
+}
+
+/// Connection map (plan `2026-12-connection-map.md`): the route of every login – status comes from `overview`.
+#[tauri::command]
+async fn connect_topology(app: AppHandle) -> CmdResult<topology::TopologyView> {
+    blocking(app, |core| Ok(topology::collect(core))).await
 }
 
 #[tauri::command]
@@ -1478,6 +1487,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 67);
+        assert_eq!(COMMANDS.len(), 68);
     }
 }
