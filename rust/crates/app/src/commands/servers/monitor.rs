@@ -1,0 +1,171 @@
+//! Monitor tab (ADR 0058): checks, editor, toggles, export / import. The runner and the file live in
+//! `molecp_data::monitor`; every command checks its input there again (`CheckDraft::to_check`). Secrets go from the
+//! editor to Rust once and never back (`secretSaved` only).
+
+use molecp_data::monitor::{CheckDraft, DependencyOption, ImportItem, Monitor, MonitorView, TestResult};
+use serde::Serialize;
+use tauri::AppHandle;
+
+use super::{CmdResult, blocking, panels, tilde};
+
+/// Largest import file – a monitor file of hundreds of checks is far below.
+const MAX_IMPORT: u64 = 1024 * 1024;
+
+fn checked_id(id: &str) -> CmdResult<&str> {
+    if id.is_empty() || id.len() > 64 || id.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("Invalid check id".into());
+    }
+    Ok(id)
+}
+
+fn secret_value(secret: Option<String>) -> CmdResult<Option<String>> {
+    match secret {
+        Some(s) if s.len() > 8192 || s.chars().any(char::is_control) => {
+            Err("The login value is too long or contains control characters".into())
+        }
+        other => Ok(other),
+    }
+}
+
+fn monitor(core: &crate::core::AppCore) -> &std::sync::Arc<Monitor> {
+    &core.monitor
+}
+
+#[tauri::command]
+pub async fn monitor_state(app: AppHandle) -> CmdResult<MonitorView> {
+    blocking(app, |core, _| Ok(monitor(core).view())).await
+}
+
+/// The editor's form: an existing check or a new one (`id` = null).
+#[tauri::command]
+pub async fn monitor_draft(app: AppHandle, id: Option<String>) -> CmdResult<CheckDraft> {
+    blocking(app, move |core, _| match id {
+        None => Ok(Monitor::new_draft()),
+        Some(id) => monitor(core)
+            .draft(checked_id(&id)?)
+            .ok_or_else(|| "The check no longer exists".into()),
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn monitor_dependencies(app: AppHandle) -> CmdResult<Vec<DependencyOption>> {
+    blocking(app, |core, _| Ok(monitor(core).dependencies())).await
+}
+
+/// Saves a check; `secret` = a new token / password / client secret (null keeps the saved one).
+#[tauri::command]
+pub async fn monitor_save(app: AppHandle, draft: CheckDraft, secret: Option<String>) -> CmdResult<String> {
+    let secret = secret_value(secret)?;
+    blocking(app, move |core, _| monitor(core).save(&draft, secret.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn monitor_test(app: AppHandle, draft: CheckDraft, secret: Option<String>) -> CmdResult<TestResult> {
+    let secret = secret_value(secret)?;
+    blocking(app, move |core, _| Ok(monitor(core).test(&draft, secret.as_deref()))).await
+}
+
+#[tauri::command]
+pub async fn monitor_delete(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).delete(checked_id(&id)?)).await
+}
+
+#[tauri::command]
+pub async fn monitor_set_active(app: AppHandle, id: String, active: bool) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).set_active(checked_id(&id)?, active)).await
+}
+
+#[tauri::command]
+pub async fn monitor_set_notify(app: AppHandle, id: String, enabled: bool) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).set_notify(checked_id(&id)?, enabled)).await
+}
+
+#[tauri::command]
+pub async fn monitor_set_mcp(app: AppHandle, id: String, access: String) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).set_mcp(checked_id(&id)?, &access)).await
+}
+
+/// Mutes notifications for 1–1440 minutes; null unmutes.
+#[tauri::command]
+pub async fn monitor_mute(app: AppHandle, id: String, minutes: Option<u32>) -> CmdResult<()> {
+    if minutes.is_some_and(|m| m == 0 || m > 24 * 60) {
+        return Err("Mute for 1 minute to 24 hours".into());
+    }
+    blocking(app, move |core, _| {
+        monitor(core).mute(checked_id(&id)?, minutes);
+        Ok(())
+    })
+    .await
+}
+
+/// One check now, or every active one (`id` = null).
+#[tauri::command]
+pub async fn monitor_check_now(app: AppHandle, id: Option<String>) -> CmdResult<()> {
+    blocking(app, move |core, _| {
+        let id = id.as_deref().map(checked_id).transpose()?;
+        monitor(core).check_now(id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn monitor_page_text(app: AppHandle, id: String) -> CmdResult<Option<String>> {
+    blocking(app, move |core, _| Ok(monitor(core).page_text(checked_id(&id)?))).await
+}
+
+/// Saves the chosen checks as a monitor file (never secrets, never MCP choices). `None` = cancelled.
+#[tauri::command]
+pub async fn monitor_export(app: AppHandle, ids: Vec<String>) -> CmdResult<Option<String>> {
+    blocking(app, move |core, _| {
+        if ids.is_empty() {
+            return Err("Choose at least one check".into());
+        }
+        let text = monitor(core).export(&ids);
+        let Some(path) = panels::save_file(core, "Export checks", "monitors.yaml", ("YAML", &["yaml"])) else {
+            return Ok(None);
+        };
+        molecp_platform::fs::write_private(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", tilde(&path)))?;
+        Ok(Some(tilde(&path)))
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReview {
+    pub file_name: String,
+    pub items: Vec<ImportItem>,
+}
+
+/// Native open panel; the file is checked and compared – nothing is taken before `monitor_import_apply`.
+#[tauri::command]
+pub async fn monitor_import_pick(app: AppHandle) -> CmdResult<Option<ImportReview>> {
+    blocking(app, |core, _| {
+        let Some(path) = panels::pick_file(core, "Import checks", None, Some(("YAML", &["yaml", "yml"]))) else {
+            return Ok(None);
+        };
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("{}: {e}", tilde(&path)))?
+            .len();
+        if size > MAX_IMPORT {
+            return Err(format!("{} is too large for a monitor file", tilde(&path)));
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", tilde(&path)))?;
+        let items = monitor(core).import_review(&text)?;
+        Ok(Some(ImportReview {
+            file_name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            items,
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn monitor_import_apply(app: AppHandle, ids: Vec<String>) -> CmdResult<usize> {
+    blocking(app, move |core, _| monitor(core).import_apply(&ids)).await
+}

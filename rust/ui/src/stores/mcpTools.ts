@@ -7,6 +7,7 @@ import { computed, reactive, ref } from "vue";
 import { api, type ToolAccess } from "../lib/api";
 import { dataApi, errorText, type McpTool, type McpToolRun, type McpTools } from "../lib/api-data";
 import { useDataShared } from "./dataShared";
+import { phraseQuery } from "../lib/search";
 
 export interface ToolRunState {
   run: McpToolRun | null;
@@ -35,9 +36,9 @@ export function useMcpTools(windowId: string) {
 
     const tool = computed<McpTool | null>(() => tools.value?.tools.find((t) => t.name === toolName.value) ?? null);
     const filtered = computed(() => {
-      const q = search.value.trim().toLowerCase();
+      const query = phraseQuery(search.value);
       const list = tools.value?.tools ?? [];
-      return q ? list.filter((t) => t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)) : list;
+      return query.empty ? list : list.filter((t) => query.matches(t.name, t.description));
     });
     const pending = computed(() => tools.value?.tools.filter((t) => t.state !== "confirmed") ?? []);
     const current = computed(() => (serverId.value && toolName.value ? (runs[`${serverId.value}|${toolName.value}`] ?? null) : null));

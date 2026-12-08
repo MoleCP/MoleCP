@@ -137,7 +137,7 @@ pub struct Request {
 }
 
 /// A value inside a curl config file: double quotes with backslash escapes.
-fn config_value(value: &str) -> String {
+pub(crate) fn config_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {

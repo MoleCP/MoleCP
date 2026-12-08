@@ -327,6 +327,14 @@ pub struct Settings {
     pub launch_at_login_applied: bool,
     #[serde(default = "yes")]
     pub mcp_enabled: bool,
+    /// Settings → General → "Monitor" (ADR 0058): scheduled checks of web pages – off by default; off = no tab, no
+    /// requests, no MCP tools. The setup wizard asks once.
+    #[serde(default)]
+    pub monitor_enabled: bool,
+    /// Settings → MCP → "Monitor tools": `monitor_status` / `monitor_page` for AI assistants (each check still
+    /// decides what it shares – default nothing). Effective only while MCP and Monitor are on.
+    #[serde(default = "yes")]
+    pub monitor_mcp: bool,
     #[serde(default = "yes")]
     pub reconnect_on_network_change: bool,
     #[serde(default = "yes")]
@@ -418,6 +426,8 @@ fn unreachable_defaults() -> Settings {
         launch_at_login: true,
         launch_at_login_applied: false,
         mcp_enabled: true,
+        monitor_enabled: false,
+        monitor_mcp: true,
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
         auto_reconnect_tunnels: true,

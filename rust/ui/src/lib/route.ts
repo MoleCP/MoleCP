@@ -27,7 +27,7 @@ export type Route =
   | { name: "activity" }
   | { name: "setup" };
 
-const tabs: MainTab[] = ["connect", "data", "activity"];
+const tabs: MainTab[] = ["connect", "data", "monitor", "activity"];
 const dataSections: DataSection[] = ["databases", "glossary", "catalog"];
 const settingsTabs: SettingsTab[] = ["general", "ssh", "secrets", "sftp", "databases", "connections", "mcp", "requirements"];
 /** Sections per settings tab – anything else is ignored. */

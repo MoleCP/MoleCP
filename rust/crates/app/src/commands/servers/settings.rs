@@ -226,6 +226,11 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
                 core.app_update.clear();
             }
         }
+        if before.monitor_enabled != after.monitor_enabled || before.monitor_mcp != after.monitor_mcp {
+            // the scheduler starts the due checks at once; the tab and the panel follow the event
+            core.monitor.wake();
+            let _ = core.app.emit("monitor", core.monitor.view());
+        }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
         }

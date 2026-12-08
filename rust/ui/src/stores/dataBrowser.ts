@@ -27,6 +27,7 @@ import {
 } from "../lib/api-data";
 import { useDataShared } from "./dataShared";
 import { api } from "../lib/api";
+import { phraseQuery } from "../lib/search";
 
 export interface QueryOutcome {
   result: TabularResult | null;
@@ -78,16 +79,10 @@ const nextVersion = () => ++versionCounter;
 
 /** Tables grouped by schema, filtered by the search text (table, schema or column names). */
 function grouped(catalog: ServerSchema | null, search: string): { name: string; tables: CatalogTable[] }[] {
-  const query = search.trim().toLowerCase();
+  const query = phraseQuery(search);
   const out: { name: string; tables: CatalogTable[] }[] = [];
   for (const table of catalog?.tables ?? []) {
-    if (
-      query &&
-      !table.name.toLowerCase().includes(query) &&
-      !table.schema.toLowerCase().includes(query) &&
-      !table.columns.some((c) => c.name.toLowerCase().includes(query))
-    )
-      continue;
+    if (!query.matches(table.name, table.schema, ...table.columns.map((c) => c.name))) continue;
     const group = out.find((g) => g.name === table.schema);
     if (group) group.tables.push(table);
     else out.push({ name: table.schema, tables: [table] });

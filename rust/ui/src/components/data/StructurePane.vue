@@ -12,21 +12,22 @@ import { h } from "vue";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 import DSplitter from "./DSplitter.vue";
+import { phraseQuery } from "../../lib/search";
 
 const browser = useBrowser();
 const keysHeight = ref(190);
 
 const filtered = computed<TableStructure | null>(() => {
   const full = browser.structure;
-  const query = browser.structureSearch.trim().toLowerCase();
-  if (!full || !query) return full;
-  const hits = full.columns.filter((c) => [c.name, c.type, c.comment, c.collation ?? ""].some((v) => v.toLowerCase().includes(query)));
+  const query = phraseQuery(browser.structureSearch);
+  if (!full || query.empty) return full;
+  const hits = full.columns.filter((c) => query.matches(c.name, c.type, c.comment, c.collation));
   const names = new Set(hits.map((c) => c.name));
   return {
     ...full,
     columns: hits,
-    keys: full.keys.filter((k) => k.name.toLowerCase().includes(query) || k.columns.some((c) => names.has(c))),
-    foreignKeys: full.foreignKeys.filter((f) => f.name.toLowerCase().includes(query) || f.columns.some((c) => names.has(c))),
+    keys: full.keys.filter((k) => query.matches(k.name) || k.columns.some((c) => names.has(c))),
+    foreignKeys: full.foreignKeys.filter((f) => query.matches(f.name) || f.columns.some((c) => names.has(c))),
   };
 });
 

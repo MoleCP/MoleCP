@@ -26,6 +26,9 @@
 //! {"op":"fileTools"}              → {"ok":true,"tools":[…]} – the file tools (ADR 0037; without
 //!                                   save_file_summary when the user chose "Never")
 //! {"op":"files","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – asks before access
+//! {"op":"monitorTools"}           → {"ok":true,"tools":[…]} – monitor_status / monitor_page while Monitor and its
+//!                                   MCP switch are on (ADR 0058)
+//! {"op":"monitor","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true}
 //! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
@@ -147,6 +150,8 @@ pub struct ControlHandler {
     files: Mutex<Option<Arc<crate::files::FileAccess>>>,
     /// MCP activity log (ADR 0040) – set by the app after start (`None`: calls are not recorded).
     log: Mutex<Option<Arc<McpLog>>>,
+    /// Monitor (ADR 0058) – set by the app after start.
+    monitor: Mutex<Option<Arc<crate::monitor::Monitor>>>,
     /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
     pub sessions: Arc<McpSessions>,
     denied_at: Mutex<HashMap<String, Instant>>,
@@ -176,6 +181,7 @@ impl ControlHandler {
             remote,
             files: Mutex::new(None),
             log: Mutex::new(None),
+            monitor: Mutex::new(None),
             sessions: Arc::new(McpSessions::default()),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
@@ -184,6 +190,10 @@ impl ControlHandler {
 
     pub fn set_files(&self, files: Arc<crate::files::FileAccess>) {
         *locked(&self.files) = Some(files);
+    }
+
+    pub fn set_monitor(&self, monitor: Arc<crate::monitor::Monitor>) {
+        *locked(&self.monitor) = Some(monitor);
     }
 
     pub fn set_log(&self, log: Arc<McpLog>) {
@@ -411,6 +421,24 @@ impl ControlHandler {
                     return error(DISABLED);
                 }
                 self.file_call(request, requester)
+            }
+            Some("monitorTools") => {
+                let tools = locked(&self.monitor).as_ref().map(|m| m.tools()).unwrap_or_default();
+                json!({"ok": true, "tools": tools})
+            }
+            Some("monitor") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+                let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let Some(monitor) = locked(&self.monitor).clone() else {
+                    return json!({"ok": true, "text": "Monitor is not available in this MoleCP", "isError": true});
+                };
+                match monitor.call(name, &arguments) {
+                    Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+                    Err(text) => json!({"ok": true, "text": text, "isError": true}),
+                }
             }
             _ => error("Unknown request"),
         }

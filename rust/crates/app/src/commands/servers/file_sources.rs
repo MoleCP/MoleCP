@@ -4,6 +4,7 @@
 //! are in Settings → MCP (`settings_patch`); a module may override them. File content never reaches the UI.
 
 use molecp_catalog::files::{EntryKind, SummaryState};
+use molecp_core::search::SearchQuery;
 use molecp_data::files::SourceState;
 use serde::Serialize;
 use tauri::AppHandle;
@@ -197,12 +198,12 @@ pub async fn file_source_entries(
         let Some(catalog) = core.files.load(&id) else {
             return Ok(Vec::new());
         };
-        let needle = filter.trim().to_lowercase();
+        let query = SearchQuery::phrase(&filter);
         Ok(catalog
             .entries
             .iter()
             .filter(|e| !summaries || e.summary.is_some())
-            .filter(|e| needle.is_empty() || e.path.to_lowercase().contains(&needle))
+            .filter(|e| query.matches(&[&e.path]))
             .take(500)
             .map(|e| FileEntryView {
                 path: e.path.clone(),

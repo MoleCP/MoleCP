@@ -1,0 +1,170 @@
+// Browser mock of Monitor (ADR 0058): demo checks of the fictional shop in every state, the editor, test, export and
+// import – neutral names only (example.com, 127.0.0.1 tunnels).
+import type { CheckDraft, DependencyOption, MonitorCheckView, MonitorImportReview, MonitorTestResult, MonitorView } from "./api";
+import { mockEmit } from "./mock-data";
+
+type Args = Record<string, unknown>;
+const str = (a: Args, k: string) => String(a[k] ?? "");
+const now = () => Math.floor(Date.now() / 1000);
+const spark = (pattern: string): MonitorCheckView["history"] =>
+  [...pattern].map((c) => ({
+    state: c === "o" ? "ok" : c === "b" ? "blocker" : c === "f" ? "failure" : c === "w" ? "warning" : c === "n" ? "notice" : "none",
+    ms: c === "-" ? null : 120 + ((c.charCodeAt(0) * 37) % 200),
+  }));
+
+const base = (v: Partial<MonitorCheckView> & Pick<MonitorCheckView, "id" | "name" | "url" | "state" | "summary">): MonitorCheckView => ({
+  dependency: null, matched: [], checkedAt: now() - 40, status: 200, ms: 142, cert: null, history: spark("oooooooooooooooooooo"),
+  active: true, notify: true, mcp: "status", interval: 60, mutedUntil: null, checking: false, scriptRendered: false, hasPage: true,
+  ...v,
+});
+
+const checks: MonitorCheckView[] = [
+  base({ id: "m-checkout", name: "Shop checkout", url: "https://shop.example.com/checkout", state: "blocker", summary: "Unreachable – Failed to connect to shop.example.com port 443: Connection refused", matched: ["Unreachable – Failed to connect to shop.example.com port 443: Connection refused"], status: null, ms: null, history: spark("oooooooooooooooobbbb"), mcp: "content", hasPage: true }),
+  base({ id: "m-billing", name: "Billing status", url: "http://127.0.0.1:{port}/status", dependency: "shop-prod+grafana", state: "failure", summary: "Text contains “degraded” (200 · 183 ms)", matched: ["Text contains “degraded”"], ms: 183, history: spark("ooooooooooooooooooff"), mcp: "content" }),
+  base({ id: "m-partner", name: "Partner portal", url: "https://partner.example.com/", state: "warning", summary: "Redirected to https://partner.example.com/login (200 · 96 ms)", matched: ["Redirected to https://partner.example.com/login"], ms: 96, history: spark("oooooooooooooowwwwww"), cert: { expires: "2027-06-29", days: 203, subject: "CN = partner.example.com", issuer: "CN = Example CA 2" } }),
+  base({ id: "m-docs", name: "Docs", url: "https://docs.example.com/", state: "notice", summary: "Certificate expires in 9 days (200 · 77 ms)", matched: ["Certificate expires in 9 days"], ms: 77, notify: false, mcp: "content", history: spark("oooooooooooooooooonn"), cert: { expires: "2026-12-17", days: 9, subject: "CN = docs.example.com", issuer: "CN = Example CA 1" } }),
+  base({ id: "m-api", name: "API health", url: "https://api.shop.example.com/health", state: "ok", summary: "200 · 142 ms", cert: { expires: "2027-03-06", days: 88, subject: "CN = api.shop.example.com", issuer: "CN = Example CA 1" } }),
+  base({ id: "m-grafana", name: "Grafana home", url: "http://127.0.0.1:{port}/", dependency: "shop-prod+grafana", state: "waiting", summary: "Paused – tunnel shop-prod+grafana is not connected", status: null, ms: null, history: spark("oooooooooo----------"), mcp: "off", interval: 300, hasPage: false }),
+  base({ id: "m-status", name: "Status page", url: "https://status.example.com/api/v1", state: "login", summary: "Login missing – enter the value in the check", status: null, ms: null, history: spark("--------------------"), mcp: "off", interval: 900, hasPage: false }),
+  base({ id: "m-reports", name: "Old reports", url: "http://127.0.0.1:{port}/reports", dependency: "reports1+web", state: "broken", summary: "Dependency reports1+web no longer exists", status: null, ms: null, history: spark("--------------------"), mcp: "off", hasPage: false }),
+  base({ id: "m-wiki", name: "Wiki", url: "https://wiki.example.com/", state: "paused", summary: "Paused", active: false, mcp: "off" }),
+];
+
+const pages: Record<string, string> = {
+  "m-billing": "Billing service Status: degraded – invoice export delayed (queue 4,812). Payments: operational. Last update 14:02.",
+  "m-partner": "Partner portal Sign in E-mail Password Forgot your password?",
+  "m-docs": "Shop documentation Getting started Plans: basic, plus, pro API reference",
+  "m-api": "{\"status\": \"ok\", \"version\": \"4.2.1\"}",
+  "m-checkout": "",
+  "m-wiki": "Team wiki Start page",
+};
+
+const view = (): MonitorView => ({ enabled: true, loadError: null, checks });
+const emit = () => mockEmit("monitor", view());
+
+const draftOf = (c: MonitorCheckView): CheckDraft => ({
+  id: c.id, name: c.name, url: c.url,
+  dependency: c.dependency ? { connection: "uuid-shop-prod", module: c.dependency.split("+")[1] ?? "", label: c.dependency } : null,
+  interval: c.interval, timeout: 10, active: c.active,
+  auth: { kind: c.id === "m-status" ? "bearer" : c.id === "m-billing" ? "basic" : "none", user: c.id === "m-billing" ? "monitor" : "", tokenUrl: "", clientId: "", scope: "" },
+  rules: [
+    { level: "blocker", when: "unreachable", value: "" },
+    ...(c.id === "m-billing" ? [{ level: "failure" as const, when: "text-contains", value: "degraded, service unavailable" }, { level: "failure" as const, when: "status", value: "5xx" }] : []),
+    { level: "warning", when: "slower-than", value: "2000" },
+    { level: "notice", when: "cert-expires", value: "14" },
+  ],
+  notify: { enabled: c.notify, from: "failure", after: 2, recovery: true },
+  mcp: c.mcp,
+  secretSaved: c.id === "m-billing",
+});
+
+const dependencies: DependencyOption[] = [
+  { connection: "uuid-shop-prod", module: "grafana", label: "shop-prod+grafana", kind: "forward", port: 48300, group: "shop" },
+  { connection: "uuid-shop-prod", module: "mysql", label: "shop-prod+mysql", kind: "database", port: 33238, group: "shop" },
+  { connection: "uuid-shop-stage", module: "grafana", label: "shop-stage+grafana", kind: "forward", port: 48301, group: "shop" },
+  { connection: "uuid-shop-stage", module: "admin", label: "shop-stage+admin", kind: "forward", port: 48310, group: "shop" },
+  { connection: "uuid-finance", module: "reports", label: "finance-reports1+reports", kind: "forward", port: 48320, group: "finance" },
+  { connection: "uuid-finance", module: "postgres", label: "finance-reports1+postgres", kind: "database", port: 48432, group: "finance" },
+  { connection: "uuid-sales", module: "crm", label: "sales-crm1+crm", kind: "forward", port: 48330, group: "sales" },
+  { connection: "uuid-mcp", module: "common", label: "dev-mcp+common", kind: "mcp", port: 48980, group: "dev" },
+];
+
+let pendingImport: MonitorImportReview | null = null;
+
+export const monitorHandlers: Record<string, (a: Args) => unknown> = {
+  monitor_state: () => view(),
+  monitor_draft: (a) => {
+    const id = a["id"] as string | null;
+    if (!id) {
+      return { id: "", name: "", url: "https://", dependency: null, interval: 60, timeout: 10, active: true, auth: { kind: "none", user: "", tokenUrl: "", clientId: "", scope: "" }, rules: [{ level: "blocker", when: "unreachable", value: "" }], notify: { enabled: true, from: "failure", after: 2, recovery: true }, mcp: "off", secretSaved: false } satisfies CheckDraft;
+    }
+    const c = checks.find((x) => x.id === id);
+    if (!c) throw "The check no longer exists";
+    return draftOf(c);
+  },
+  monitor_dependencies: () => dependencies,
+  monitor_save: (a) => {
+    const d = a["draft"] as CheckDraft;
+    if (!d.name.trim()) throw "A check needs a name";
+    if (!/^https?:\/\/[^\s/]+/.test(d.url)) throw `${d.name}: only http:// and https:// URLs are checked`;
+    if (d.url.includes("{port}") && !d.dependency) throw `${d.name}: {port} needs a module the check depends on`;
+    const existing = checks.find((c) => c.id === d.id);
+    const id = existing?.id ?? `m-${Date.now()}`;
+    const next = base({ id, name: d.name, url: d.url, dependency: d.dependency?.label ?? null, state: d.active ? "pending" : "paused", summary: d.active ? "Not checked yet" : "Paused", checkedAt: null, status: null, ms: null, history: [], active: d.active, notify: d.notify.enabled, mcp: d.mcp, interval: d.interval, hasPage: false });
+    if (existing) checks.splice(checks.indexOf(existing), 1, next);
+    else checks.push(next);
+    emit();
+    setTimeout(() => {
+      Object.assign(next, { state: "ok", summary: "200 · 131 ms", checkedAt: now(), status: 200, ms: 131, history: spark("o"), hasPage: true });
+      pages[id] = "Demo page text";
+      emit();
+    }, 900);
+    return id;
+  },
+  monitor_test: (a): MonitorTestResult => {
+    const d = a["draft"] as CheckDraft;
+    if (!/^https?:\/\/[^\s/]+/.test(d.url)) return { state: "error", summary: "only http:// and https:// URLs are checked", matched: [] };
+    if (d.url.includes("degraded") || d.name.toLowerCase().includes("billing")) return { state: "failure", summary: "Text contains “degraded” (200 · 183 ms)", matched: ["Text contains “degraded”"] };
+    return { state: "ok", summary: "200 · 118 ms", matched: [] };
+  },
+  monitor_delete: (a) => {
+    const i = checks.findIndex((c) => c.id === str(a, "id"));
+    if (i >= 0) checks.splice(i, 1);
+    emit();
+  },
+  monitor_set_active: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    if (c) Object.assign(c, a["active"] ? { active: true, state: "pending", summary: "Not checked yet" } : { active: false, state: "paused", summary: "Paused" });
+    emit();
+  },
+  monitor_set_notify: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    if (c) c.notify = Boolean(a["enabled"]);
+    emit();
+  },
+  monitor_set_mcp: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    if (c) c.mcp = str(a, "access") as MonitorCheckView["mcp"];
+    emit();
+  },
+  monitor_mute: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    const minutes = a["minutes"] as number | null;
+    if (c) c.mutedUntil = minutes ? now() + minutes * 60 : null;
+    emit();
+  },
+  monitor_check_now: (a) => {
+    const id = a["id"] as string | null;
+    const list = checks.filter((c) => (id ? c.id === id : c.active));
+    list.forEach((c) => (c.checking = true));
+    emit();
+    setTimeout(() => {
+      list.forEach((c) => Object.assign(c, { checking: false, checkedAt: now() }));
+      emit();
+    }, 700);
+  },
+  monitor_page_text: (a) => pages[str(a, "id")] ?? null,
+  monitor_export: (a) => ((a["ids"] as string[]).length ? "~/Downloads/monitors.yaml" : null),
+  monitor_import_pick: () => {
+    pendingImport = {
+      fileName: "monitors_team.yaml",
+      items: [
+        { id: "m-billing", name: "Billing status", change: "changed", hosts: ["127.0.0.1"], needsLogin: true, broken: false },
+        { id: "i-cdn", name: "CDN assets", change: "new", hosts: ["cdn.example.com"], needsLogin: false, broken: false },
+        { id: "i-crm", name: "CRM login page", change: "new", hosts: ["127.0.0.1"], needsLogin: true, broken: true },
+        { id: "m-api", name: "API health", change: "same", hosts: ["api.shop.example.com"], needsLogin: false, broken: false },
+      ],
+    };
+    return pendingImport;
+  },
+  monitor_import_apply: (a) => {
+    const ids = a["ids"] as string[];
+    for (const item of pendingImport?.items ?? []) {
+      if (!ids.includes(item.id) || item.change !== "new") continue;
+      checks.push(base({ id: item.id, name: item.name, url: `https://${item.hosts[0]}/`, state: item.broken ? "broken" : "paused", summary: item.broken ? "Dependency sales-crm1+crm no longer exists" : "Paused", active: false, mcp: "off", hasPage: false, history: [] }));
+    }
+    pendingImport = null;
+    emit();
+    return ids.length;
+  },
+};

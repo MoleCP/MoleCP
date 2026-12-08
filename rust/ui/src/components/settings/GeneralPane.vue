@@ -46,6 +46,11 @@ const updateStatus = computed(() => {
   if (u.available) return u.checkedAt ? `Checked ${u.checkedAt}` : "";
   return u.checkedAt ? `MoleCP ${u.current} is up to date (checked ${u.checkedAt})` : "Not checked yet";
 });
+async function toggleMonitor() {
+  const on = !s.value?.monitorEnabled;
+  await st.patch({ monitorEnabled: on });
+  if (on) void api.openMainWindow("monitor");
+}
 async function toggleUpdateCheck() {
   await st.patch({ updateCheck: !s.value?.updateCheck });
   reloadAppUpdate();
@@ -156,6 +161,13 @@ async function copyDiagnostics() {
         <button class="link" :disabled="update?.checking" @click="api.updateCheckNow()">Check Now</button>
         <span v-if="updateError" class="red">{{ updateError }}</span>
       </div>
+    </SettingsRow>
+    <SettingsRow label="Monitor">
+      <label class="check" v-tip="'Adds the Monitor tab: checks of status and HTML pages on a schedule, directly or through a tunnel, with notifications'">
+        <input type="checkbox" :checked="s.monitorEnabled" @change="toggleMonitor" />
+        Watch web pages (Monitor tab)
+      </label>
+      <span class="muted">Off: no tab, no requests. Checks through a tunnel run only while it is connected – Monitor never opens one.</span>
     </SettingsRow>
     <SettingsRow label="Support">
       <div class="row">

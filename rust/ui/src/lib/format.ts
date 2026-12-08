@@ -1,5 +1,6 @@
 // Small presentation helpers (no business logic – that lives in Rust).
 import type { ServerView } from "./api";
+import { phraseQuery, wordsQuery } from "./search";
 
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
@@ -29,19 +30,15 @@ export function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Connect tab filter: name, host or group contains the text (Catalog.grouped). */
+/** Connect tab filter: name, host or group contains the text or one of its `|` alternatives (Catalog.grouped). */
 export function matchesFilter(s: ServerView, filter: string): boolean {
-  const q = filter.trim().toLowerCase();
-  if (!q) return true;
-  return s.displayName.toLowerCase().includes(q) || s.host.toLowerCase().includes(q) || s.group.toLowerCase().includes(q);
+  return phraseQuery(filter).matches(s.displayName, s.host, s.group);
 }
 
-/** Panel search: every word in name, host or group (Catalog.search). */
+/** Panel search: every word of one `|` alternative in name, host or group (Catalog.search). */
 export function matchesSearch(s: ServerView, text: string): boolean {
-  const words = text.toLowerCase().split(" ").filter(Boolean);
-  if (!words.length) return false;
-  const hay = `${s.displayName} ${s.host} ${s.group}`.toLowerCase();
-  return words.every((w) => hay.includes(w));
+  const query = wordsQuery(text);
+  return !query.empty && query.matches(s.displayName, s.host, s.group);
 }
 
 export function groupServers<T extends { group: string }>(order: string[], items: T[]): { name: string; items: T[] }[] {

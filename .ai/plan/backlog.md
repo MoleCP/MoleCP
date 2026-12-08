@@ -42,6 +42,11 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   access" / "Disconnect" / quit), HTTP DELETE of the MCP session on Disconnect.
 
 ## App
+- Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
+  color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel
+  keeping the host name (`connect-to` like the remote MCP gateway).
+- Search fields: `|` alternatives work everywhere (2026-12-08); a hint in the placeholder or a tooltip could make it
+  discoverable.
 - Connection map (`2026-12-connection-map.md`): collapse big groups that are not on an active path into one node
   ("legacy · 14 connections", click expands); export of the map (SVG / Mermaid) only with a "contains hostnames" note
   – both left out of the first version.
@@ -107,6 +112,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   tunnel status now).
 
 ## Decided against (don't propose again)
+- A general plugin system (2026-12-08, ADR 0058 context): plugin code next to secrets, tunnels and the MCP socket
+  needs a WASM sandbox + capability manifest; revisit only when several ideas need the same host functions.
 - Distributing the team's connections file centrally (URL / repo) with an "update available" hint – the file stays sent around
   (2026-11-17).
 - Auto-selecting all servers on the first import (2026-11-17).

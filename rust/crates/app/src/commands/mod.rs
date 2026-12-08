@@ -94,7 +94,7 @@ pub fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<Str
     }
     show_main(&app);
     // Only fixed names reach the script (no user text in eval).
-    let tab = tab.filter(|t| ["connect", "data", "activity"].contains(&t.as_str()));
+    let tab = tab.filter(|t| ["connect", "data", "monitor", "activity"].contains(&t.as_str()));
     let section = section.filter(|s| ["databases", "glossary", "catalog"].contains(&s.as_str()));
     if let (Some(tab), Some(window)) = (tab, app.get_webview_window("main")) {
         let query = match section {

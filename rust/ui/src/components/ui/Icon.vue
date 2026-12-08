@@ -74,6 +74,13 @@ const paths = {
   cloud: "M4.5 12.5a3 3 0 0 1-.4-6A4.5 4.5 0 0 1 12.6 6a3.25 3.25 0 0 1-.1 6.5z",
   map: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
   list: "M2 3.5h.01M2 8h.01M2 12.5h.01M5 3.5h9M5 8h9M5 12.5h9",
+  // Monitor (ADR 0058): a heart with a pulse line (the tab), notification switches, paused / broken checks
+  heartbeat: "M8 14 2.4 8.4A3.3 3.3 0 0 1 8 3.9a3.3 3.3 0 0 1 5.6 4.5L8 14zM1.5 8.5h3l1.2-2 1.6 3.5 1.2-1.5h6",
+  bell: "M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.5H2.8zM6.5 13.5a1.5 1.5 0 0 0 3 0",
+  bellOff: "M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.5H2.8zM6.5 13.5a1.5 1.5 0 0 0 3 0M2 2l12 12",
+  pause: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6.5 5.5v5M9.5 5.5v5",
+  linkOff: "M7 4.5l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5 7.5 13a2.5 2.5 0 0 1-3.5-3.5L5.5 8M2 2l12 12",
+  play: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6.5 5.2v5.6L11 8z",
 } as const;
 
 const props = defineProps<{ name: IconName; size?: number; filled?: boolean }>();

@@ -111,6 +111,23 @@
 //   Settings: settings_patch { updateCheck }
 //   event "app-update" UpdateView                    → checking / result / error changed
 //
+// Monitor (ADR 0058, Monitor tab; Settings → General → Monitor, Settings → MCP → Monitor tools)
+//   monitor_state                                    → MonitorView
+//   monitor_draft         { id: string | null }      → CheckDraft   (null = a new check's form)
+//   monitor_dependencies                             → DependencyOption[]   (modules a check can depend on)
+//   monitor_save          { draft, secret: string | null } → string (id; secret null keeps the saved value)
+//   monitor_test          { draft, secret }          → MonitorTestResult (runs once, nothing saved)
+//   monitor_delete        { id }                     → void   (also its saved login value)
+//   monitor_set_active / monitor_set_notify { id, active | enabled } → void
+//   monitor_set_mcp       { id, access: "off" | "status" | "content" } → void
+//   monitor_mute          { id, minutes: number | null } → void
+//   monitor_check_now     { id: string | null }      → void   (null = every active check)
+//   monitor_page_text     { id }                     → string | null (visible text of the last check)
+//   monitor_export        { ids }                    → string | null (saved path; null = cancelled)
+//   monitor_import_pick                              → MonitorImportReview | null
+//   monitor_import_apply  { ids }                    → number (new checks start paused)
+//   event "monitor" MonitorView                      → a check ran / changed
+//
 // Reset (ADR 0039, Settings → General → Reset)
 //   reset_preview         { level: "cache" | "all" } → ResetPreview  (what exists now, with sizes)
 //   reset_run             { level }                  → ResetResult   ("all": ends every connection first, freezes the
@@ -184,7 +201,7 @@ export type Os = "macos" | "linux" | "windows";
 /** Settings → General → Appearance: light/dark windows; system = follow the OS (default). */
 export type Appearance = "system" | "light" | "dark";
 /** Main window tabs (ADR 0045): Connections and MCP configuration are Settings tabs since 2026-11-30. */
-export type MainTab = "connect" | "data" | "activity";
+export type MainTab = "connect" | "data" | "monitor" | "activity";
 /** Data tab: the database browser, or what AI assistants know about the databases (only while MCP is on). */
 export type DataSection = "databases" | "glossary" | "catalog";
 export type ServersSection = "servers" | "export";
@@ -665,7 +682,7 @@ export interface FileSourcesView {
   sources: FileSourceView[];
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "other";
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "other";
 export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "unfinished";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
 export interface McpLogEntry {
@@ -844,6 +861,10 @@ export interface Settings {
   showWindowAtLaunch: boolean;
   /** Update check (ADR 0057): GitHub at launch and once a day – default on */
   updateCheck: boolean;
+  /** Monitor (ADR 0058): web page checks – default off */
+  monitorEnabled: boolean;
+  /** MCP tools monitor_status / monitor_page (each check decides what it shares) – default on */
+  monitorMcp: boolean;
   launchAtLogin: boolean;
   /** The login item was written once (first start or toggle) – owned by the backend. */
   launchAtLoginApplied: boolean;
@@ -1099,6 +1120,90 @@ export const onEngineEvent = listenEngine;
 
 const b = (ref: BrowserRef) => ({ server: ref.server, sftp: ref.sftp });
 
+// ---------- Monitor (ADR 0058) ----------
+export type MonitorLevel = "ok" | "notice" | "warning" | "failure" | "blocker";
+export type MonitorState = MonitorLevel | "paused" | "waiting" | "broken" | "login" | "locked" | "pending";
+export type MonitorMcp = "off" | "status" | "content";
+
+export interface MonitorCheckView {
+  id: string;
+  name: string;
+  url: string;
+  dependency: string | null;
+  state: MonitorState;
+  summary: string;
+  matched: string[];
+  checkedAt: number | null;
+  status: number | null;
+  ms: number | null;
+  cert: { expires: string; days: number; subject: string; issuer: string } | null;
+  history: { state: MonitorLevel | "none"; ms: number | null }[];
+  active: boolean;
+  notify: boolean;
+  mcp: MonitorMcp;
+  interval: number;
+  mutedUntil: number | null;
+  checking: boolean;
+  scriptRendered: boolean;
+  hasPage: boolean;
+}
+
+export interface MonitorView {
+  enabled: boolean;
+  loadError: string | null;
+  checks: MonitorCheckView[];
+}
+
+export interface MonitorRuleDraft {
+  level: Exclude<MonitorLevel, "ok">;
+  when: string;
+  value: string;
+}
+
+export interface CheckDraft {
+  id: string;
+  name: string;
+  url: string;
+  dependency: { connection: string; module: string; label: string } | null;
+  interval: number;
+  timeout: number;
+  active: boolean;
+  auth: { kind: "none" | "bearer" | "basic" | "oauth"; user: string; tokenUrl: string; clientId: string; scope: string };
+  rules: MonitorRuleDraft[];
+  notify: { enabled: boolean; from: Exclude<MonitorLevel, "ok">; after: number; recovery: boolean };
+  mcp: MonitorMcp;
+  secretSaved: boolean;
+}
+
+export interface DependencyOption {
+  connection: string;
+  module: string;
+  label: string;
+  kind: "forward" | "database" | "mcp";
+  port: number | null;
+  group: string;
+}
+
+export interface MonitorTestResult {
+  state: MonitorState | "error";
+  summary: string;
+  matched: string[];
+}
+
+export interface MonitorImportItem {
+  id: string;
+  name: string;
+  change: "new" | "changed" | "same";
+  hosts: string[];
+  needsLogin: boolean;
+  broken: boolean;
+}
+
+export interface MonitorImportReview {
+  fileName: string;
+  items: MonitorImportItem[];
+}
+
 export const api = {
   // app / windows
   appInfo: () => call<AppInfo>("app_info"),
@@ -1127,6 +1232,23 @@ export const api = {
   /** Opens the newer release's file for this computer or its release page in the browser */
   openUpdate: (target: "download" | "release") => call<void>("open_update", { target }),
   copyDiagnostics: () => call<string>("diagnostics_copy"),
+
+  // monitor (ADR 0058)
+  monitorState: () => call<MonitorView>("monitor_state"),
+  monitorDraft: (id: string | null) => call<CheckDraft>("monitor_draft", { id }),
+  monitorDependencies: () => call<DependencyOption[]>("monitor_dependencies"),
+  monitorSave: (draft: CheckDraft, secret: string | null) => call<string>("monitor_save", { draft, secret }),
+  monitorTest: (draft: CheckDraft, secret: string | null) => call<MonitorTestResult>("monitor_test", { draft, secret }),
+  monitorDelete: (id: string) => call<void>("monitor_delete", { id }),
+  monitorSetActive: (id: string, active: boolean) => call<void>("monitor_set_active", { id, active }),
+  monitorSetNotify: (id: string, enabled: boolean) => call<void>("monitor_set_notify", { id, enabled }),
+  monitorSetMcp: (id: string, access: MonitorMcp) => call<void>("monitor_set_mcp", { id, access }),
+  monitorMute: (id: string, minutes: number | null) => call<void>("monitor_mute", { id, minutes }),
+  monitorCheckNow: (id: string | null) => call<void>("monitor_check_now", { id }),
+  monitorPageText: (id: string) => call<string | null>("monitor_page_text", { id }),
+  monitorExport: (ids: string[]) => call<string | null>("monitor_export", { ids }),
+  monitorImportPick: () => call<MonitorImportReview | null>("monitor_import_pick"),
+  monitorImportApply: (ids: string[]) => call<number>("monitor_import_apply", { ids }),
 
   // overview
   overview: () => call<Overview>("overview"),

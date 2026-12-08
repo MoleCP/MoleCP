@@ -52,6 +52,13 @@ const regText = (r: McpRegistration | null, name: string) =>
         tunnels. Collected automatically when a tunnel connects (at most once a day) with your database login (Settings → Databases,
         assigned in the database module under Settings → Connections; default: your SSH user), and only while access above is allowed.</span>
     </SettingsRow>
+    <SettingsRow label="Monitor">
+      <label class="check" :class="{ dim: off || !s.monitorEnabled }">
+        <input type="checkbox" :checked="s.monitorMcp" :disabled="off || !s.monitorEnabled" @change="st.patch({ monitorMcp: !s.monitorMcp })" />
+        Monitor tools – assistants may ask about your web page checks (monitor_status, monitor_page)
+      </label>
+      <span class="muted">{{ s.monitorEnabled ? "Each check decides what it shares: off (default), status only, or status and the page text of its last check. The assistant never triggers a request." : "Needs Monitor (Settings → General)." }}</span>
+    </SettingsRow>
     <SettingsRow label="Files">
       <div class="row" :class="{ dim: off }">
         <span>On access, read folder lists again when older than</span>

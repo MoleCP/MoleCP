@@ -4,6 +4,7 @@
 // 7 host key mismatch, 8 overwrite, 9 passphrase.
 import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { fileHandlers } from "./mock-files";
+import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
 import type {
@@ -39,6 +40,7 @@ import type {
   UpdateView,
   UploadStatus,
 } from "./api";
+import { phraseQuery, wordsQuery } from "./search";
 
 // ---------------------------------------------------------------- data
 interface MockForward {
@@ -142,6 +144,8 @@ const settings: Settings = {
   menuBarEnabled: true,
   showWindowAtLaunch: false,
   updateCheck: true,
+  monitorEnabled: true,
+  monitorMcp: true,
   launchAtLogin: true,
   launchAtLoginApplied: true,
   mcpEnabled: true,
@@ -778,9 +782,9 @@ const dialogs = new Map<number, Dialog>([
 
 // ---------------------------------------------------------------- export
 function exportState(filter = ""): ExportState {
-  const q = filter.trim().toLowerCase();
+  const q = phraseQuery(filter);
   const list: ExportServer[] = servers
-    .filter((s) => !q || s.id.includes(q) || s.host.includes(q) || s.group.includes(q))
+    .filter((s) => q.matches(s.id, s.host, s.group))
     .map((s) => ({ id: s.id, displayName: s.id, group: s.group, host: s.host, proxy: s.proxy,
       selected: settings.selectedServers.includes(s.id), forwards: forwardViews(s) }));
   const sel = servers.filter((s) => settings.selectedServers.includes(s.id));
@@ -1013,8 +1017,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     });
   },
   activate_first_search_result: (a) => {
-    const words = str(a, "query").toLowerCase().split(" ").filter(Boolean);
-    const s = servers.find((x) => words.every((w) => `${x.id} ${x.host} ${x.group}`.toLowerCase().includes(w)));
+    const query = wordsQuery(str(a, "query"));
+    const s = query.empty ? undefined : servers.find((x) => query.matches(x.id, x.host, x.group));
     if (!s) return;
     if (s.forwards.length) (tunnels.has(s.id) ? disconnect : connect)(s.id);
     else if (s.sftp) (mounts.get(s.id)?.state === "mounted" ? unmount : mount)(s.id);
@@ -1448,7 +1452,7 @@ const mcpLog = mcpLogHandlers(() => settings);
 
 export async function mockCall<T>(cmd: string, args: Args): Promise<T> {
   await new Promise((r) => setTimeout(r, 15));
-  const h = handlers[cmd] ?? fileHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
+  const h = handlers[cmd] ?? fileHandlers[cmd] ?? monitorHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
   if (!h) throw new Error(`[mock] unknown command ${cmd}`);
   return h(args) as T;
 }

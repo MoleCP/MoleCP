@@ -8,6 +8,7 @@ import { useBrowser } from "./browserKey";
 import { byteSize, groupedNumber } from "./dataFormat";
 import { hideTip, showTip, tipPlain, vDtip } from "./tooltip";
 import DIcon from "./DIcon.vue";
+import { phraseQuery } from "../../lib/search";
 
 const browser = useBrowser();
 
@@ -50,14 +51,10 @@ const otherByTable = computed(() => {
 
 const filtered = computed(() => {
   const tables = browser.overview?.tables ?? [];
-  const query = browser.overviewSearch.trim().toLowerCase();
-  const hits = query
-    ? tables.filter(
-        (t) =>
-          [t.name, t.comment, t.engine ?? "", t.collation ?? ""].some((v) => v.toLowerCase().includes(query)) ||
-          (otherByTable.value.get(t.name) ?? []).some((c) => c.collation.toLowerCase().includes(query)),
-      )
-    : tables;
+  const query = phraseQuery(browser.overviewSearch);
+  const hits = query.empty
+    ? tables
+    : tables.filter((t) => query.matches(t.name, t.comment, t.engine, t.collation, ...(otherByTable.value.get(t.name) ?? []).map((c) => c.collation)));
   const key = sortColumn.value;
   const sign = descending.value ? -1 : 1;
   return [...hits].sort((a, b) => {

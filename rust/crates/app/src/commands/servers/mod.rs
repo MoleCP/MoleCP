@@ -18,6 +18,7 @@ pub mod editor;
 pub mod export;
 pub mod file_sources;
 pub mod mcp_log;
+pub mod monitor;
 pub mod pin_retries;
 pub mod remote_mcp;
 pub mod requirements;
@@ -78,6 +79,21 @@ pub const COMMANDS: &[&str] = &[
     "settings_status",
     "settings_choose_path",
     "open_login_items",
+    "monitor_state",
+    "monitor_draft",
+    "monitor_dependencies",
+    "monitor_save",
+    "monitor_test",
+    "monitor_delete",
+    "monitor_set_active",
+    "monitor_set_notify",
+    "monitor_set_mcp",
+    "monitor_mute",
+    "monitor_check_now",
+    "monitor_page_text",
+    "monitor_export",
+    "monitor_import_pick",
+    "monitor_import_apply",
     "catalog_update_all",
     "mcp_setup",
     "requirements",
@@ -145,6 +161,21 @@ pub fn handler() -> Handler {
         settings::settings_status,
         settings::settings_choose_path,
         settings::open_login_items,
+        monitor::monitor_state,
+        monitor::monitor_draft,
+        monitor::monitor_dependencies,
+        monitor::monitor_save,
+        monitor::monitor_test,
+        monitor::monitor_delete,
+        monitor::monitor_set_active,
+        monitor::monitor_set_notify,
+        monitor::monitor_set_mcp,
+        monitor::monitor_mute,
+        monitor::monitor_check_now,
+        monitor::monitor_page_text,
+        monitor::monitor_export,
+        monitor::monitor_import_pick,
+        monitor::monitor_import_apply,
         settings::catalog_update_all,
         settings::mcp_setup,
         settings::requirements,

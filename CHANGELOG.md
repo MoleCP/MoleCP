@@ -7,6 +7,22 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-08
 
+- **Monitor – watch web pages** (optional, off by default; Settings → General → Monitor, the setup wizard asks
+  once): a new **Monitor** tab checks status and HTML pages on a schedule – directly or through a connection's tunnel
+  (`{port}` = the module's local port; a check never opens a tunnel, it waits). Rules added with **+** raise
+  **notice**, **warning**, **failure** or **blocker** (own color and icon each): unreachable, text contains / missing,
+  HTTP status, slower than, redirected elsewhere, certificate expires soon, page changed – matched in the visible
+  page text. Logins: bearer token, user + password or OAuth client credentials, saved in the secret store only.
+  Notifications per check (from which level, after how many failures, recovery, mute). Checks can be exported and
+  imported as their own file – never with login values; imported checks start paused. The module a check depends on
+  is picked from a searchable list; if it disappears, the check shows **Broken**. The menu bar panel's Monitor button
+  takes the color of the worst check.
+- **Monitor for AI assistants**: with MCP and Settings → MCP → *Monitor tools* on, assistants can ask about the
+  checks you share (per check: off, status only, status + page text) – e.g. “which servers have certificate
+  problems?” (`monitor_status`) or read a page's text from its last check (`monitor_page`).
+- **Search with alternatives**: every search and filter field – Connect tab, menu bar, export, connection map, Data
+  tab (tables, columns, structure, schema), glossary, data catalog, MCP tools, file sources and Activity – takes
+  several alternatives separated by `|`. `ar|az` finds “bar” and “baz”.
 - **Update check**: MoleCP looks for a newer version on GitHub at launch and once a day and shows it in
   **Settings → General → Updates** (*Version … is available*) and as a small *Update …* link in the menu bar panel.
   **Download** opens exactly the file your computer needs – the disk image on a Mac, the AppImage or the `.deb` on

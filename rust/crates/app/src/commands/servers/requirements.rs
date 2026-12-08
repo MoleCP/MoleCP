@@ -500,15 +500,26 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
     }
     // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
     // Linux has it in most installs
-    if usage.remote_mcp || settings.update_check {
+    // and Monitor (ADR 0058)
+    if usage.remote_mcp || settings.update_check || settings.monitor_enabled {
+        let mut uses = Vec::new();
+        if usage.remote_mcp {
+            uses.push("remote MCP servers (gateway for AI assistants)");
+        }
+        if settings.monitor_enabled {
+            uses.push("Monitor (web page checks)");
+        }
+        if settings.update_check {
+            uses.push(if uses.is_empty() {
+                "update check (Settings → General)"
+            } else {
+                "update check"
+            });
+        }
         list.push(Requirement::new(
             "curl",
             "curl",
-            match (usage.remote_mcp, settings.update_check) {
-                (true, true) => "remote MCP servers (gateway for AI assistants), update check",
-                (true, false) => "remote MCP servers (gateway for AI assistants)",
-                _ => "update check (Settings → General)",
-            },
+            &uses.join(", "),
             Tools::curl().is_some(),
             Some(if mac {
                 "brew install curl".to_owned()

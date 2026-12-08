@@ -5,6 +5,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { errorText, mcpApi, onDataEvent, type CatalogServer, type GlossaryEntry, type GlossaryState, type IndexedTable } from "../lib/api-data";
+import { phraseQuery, wordsQuery } from "../lib/search";
 
 /** Deep copy that also works on Vue proxies (structuredClone throws on them) */
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -95,11 +96,11 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   const indexMap = computed(() => new Map(catalogIndex.value.map((t) => [t.name.toLowerCase(), t])));
   /** Groups in order of appearance, filtered by the search text */
   const sections = computed(() => {
-    const query = filter.value.trim().toLowerCase();
+    const query = phraseQuery(filter.value);
     const out: { name: string; entries: GlossaryEntry[] }[] = [];
     for (const entry of drafts.value) {
       const tables = entry.tables.map((t) => `${t.name} ${t.source}`).join(" ");
-      if (query && ![entry.term, entry.aliases, entry.topic, entry.description, entry.instructions, tables, entry.scopes.join(" ")].some((v) => v.toLowerCase().includes(query))) continue;
+      if (!query.matches(entry.term, entry.aliases, entry.topic, entry.description, entry.instructions, tables, entry.scopes.join(" "))) continue;
       const name = entry.topic.trim() || "other";
       const section = out.find((s) => s.name === name);
       if (section) section.entries.push(entry);
@@ -110,11 +111,11 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   /** Catalog tables matching the picker's search (all words, any order), shortest first */
   const pickerResults = computed(() => {
     // Without a filter the whole catalog is listed (a short catalog left an empty, unexplained list).
-    const words = tablePickerFilter.value.toLowerCase().split(" ").filter(Boolean);
+    const query = wordsQuery(tablePickerFilter.value);
     return catalogIndex.value
-      .filter((t) => words.every((w) => t.name.toLowerCase().includes(w)))
+      .filter((t) => query.matches(t.name))
       .map((t) => t.name)
-      .sort((a, b) => (words.length ? a.length - b.length : 0) || a.localeCompare(b))
+      .sort((a, b) => (query.empty ? 0 : a.length - b.length) || a.localeCompare(b))
       .slice(0, 80);
   });
 
