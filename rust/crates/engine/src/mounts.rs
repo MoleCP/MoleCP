@@ -164,6 +164,9 @@ pub(crate) struct Mounts {
     /// The current remount attempt failed because the server is down: its error is not shown (the row would flip
     /// between the waiting text and "Connection refused" every attempt) – the run decides what comes next.
     remount_down: HashSet<String>,
+    /// When the next remount attempt starts (unix seconds) while a run waits – the UI counts down to it locally, so
+    /// the wait sends no event per second.
+    remount_next: HashMap<String, i64>,
     remount_runs: u64,
     /// At most 3 automatic remounts per mount in 10 minutes (a connection that keeps dropping is reported instead).
     remount_limiter: ReconnectLimiter,
@@ -200,6 +203,11 @@ impl Mounts {
     /// The mount is being mounted again after a lost connection (the UI offers Cancel).
     pub fn is_remounting(&self, id: &str) -> bool {
         self.remounting.contains_key(id)
+    }
+
+    /// Unix seconds of the next remount attempt while a run waits for it.
+    pub fn remount_next_at(&self, id: &str) -> Option<i64> {
+        self.remount_next.get(id).copied()
     }
 
     fn is_waiting_for_key(&self, id: &str) -> bool {
@@ -579,6 +587,7 @@ impl Engine {
     pub fn unmount(&self, id: &str) {
         let job = self.update(|st, fx| {
             let was_remounting = st.mounts.remounting.remove(id).is_some();
+            st.mounts.remount_next.remove(id);
             if let Some(index) = st.mounts.waiting_for_key.iter().position(|(i, _)| i == id) {
                 st.mounts.waiting_for_key.remove(index);
                 st.mounts.busy.remove(id);
@@ -817,14 +826,17 @@ impl Engine {
         let started = Instant::now();
         let mut attempt = 0u32;
         loop {
+            // the time until the attempt is not in the text: the UI appends a countdown to `remount_next`
             let phase = if attempt == 0 {
-                format!("{MASTER_LOST} – mounting again in {pause}s…")
+                format!("{MASTER_LOST} – mounting again")
             } else {
-                format!("Server not reachable – attempt {} of {max} in {pause}s…", attempt + 1)
+                format!("Server not reachable – attempt {} of {max}", attempt + 1)
             };
             let current = self.update(|st, fx| {
                 let current = self.remount_current(st, id, run, generation);
                 if current {
+                    let at = molecp_platform::time::unix_now() + i64::from(pause);
+                    st.mounts.remount_next.insert(id.to_owned(), at);
                     st.mounts.set(fx, id, MountStatus::Mounting { phase });
                 }
                 current
@@ -834,6 +846,7 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_secs(u64::from(pause)));
             let current = self.update(|st, fx| {
+                st.mounts.remount_next.remove(id);
                 let current = self.remount_current(st, id, run, generation);
                 if current {
                     let phase = format!("Mounting again – attempt {} of {max}…", attempt + 1);
@@ -933,6 +946,7 @@ impl Engine {
                 st.mounts.remounting.remove(id);
             }
             st.mounts.remount_down.remove(id);
+            st.mounts.remount_next.remove(id);
             let idle = !st.mounts.busy.contains(id) && !st.mounts.procs.contains_key(id);
             if idle && st.mounts.status(id).is_mounting() {
                 st.mounts.set(fx, id, MountStatus::Unmounted);

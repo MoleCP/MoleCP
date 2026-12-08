@@ -3,12 +3,15 @@
 //! connections that goes through the normal import review and `Connection::problem` like a file from a colleague.
 //!
 //! Only plain login settings are taken over: `HostName`, `Port`, `User`, the first `IdentityFile`, `ProxyJump` to one
-//! alias (→ `via`), `ForwardAgent`, `LocalForward` (→ forward modules). A file must never contribute commands
+//! alias (→ `via`), `ForwardAgent`, `LocalForward` (→ forward modules) and the options of the `ssh:` block (ADR 0056:
+//! `AddressFamily`, `Compression`, `ConnectTimeout`, `ServerAliveInterval`, algorithm lists that only add with `+`).
+//! A file must never contribute commands
 //! (ADR 0033): `ProxyCommand`, `LocalCommand`, `RemoteCommand`, `KnownHostsCommand`, … are listed as "not taken
 //! over", like every other keyword. Values come only from blocks that name the alias itself – `Host *` / wildcard
 //! defaults and `Match` blocks stay in the user's config (the app's own config does not read it).
 
 use crate::connections::{Connection, FileAi, FileProtocol, ForwardModule, Module, ModuleKind, Scope};
+use crate::models::{AddressFamily, SSH_KEEPALIVE_RANGE, SSH_TIMEOUT_RANGE, SshOptions, is_algorithm_name};
 use crate::ssh_config::SshConfig;
 
 /// One host alias of the config the user can import.
@@ -25,6 +28,8 @@ pub struct Candidate {
     pub forward_agent: Option<bool>,
     /// `LocalForward`: local port → target `host:port`.
     pub forwards: Vec<(i64, String)>,
+    /// Options of the `ssh:` block (ADR 0056).
+    pub ssh: SshOptions,
     /// Keywords of the alias' blocks that are not taken over (lower case, sorted, each once).
     pub not_taken: Vec<String>,
     /// Values that could not be taken over and why ("ProxyJump with several hops").
@@ -102,7 +107,65 @@ pub fn candidates(config: &SshConfig) -> Vec<Candidate> {
                             .notes
                             .push(format!("LocalForward “{}” is not taken over", option.args.join(" "))),
                     },
-                    "hostname" | "port" | "user" | "proxyjump" | "forwardagent" => {}
+                    "addressfamily" if first => match AddressFamily::parse(value) {
+                        Some(family) => c.ssh.address_family = Some(family),
+                        None => c.notes.push(format!("AddressFamily “{value}” is not taken over")),
+                    },
+                    "compression" if first => match value.to_lowercase().as_str() {
+                        "yes" | "true" => c.ssh.compression = Some(true),
+                        "no" | "false" => c.ssh.compression = Some(false),
+                        _ => c.notes.push(format!("Compression “{value}” is not taken over")),
+                    },
+                    "connecttimeout" if first => match value.parse::<u32>() {
+                        Ok(t) if SSH_TIMEOUT_RANGE.contains(&t) => c.ssh.connect_timeout = Some(t),
+                        _ => c
+                            .notes
+                            .push(format!("ConnectTimeout “{value}” is not taken over (1–300 seconds)")),
+                    },
+                    "serveraliveinterval" if first => match value.parse::<u32>() {
+                        Ok(k) if SSH_KEEPALIVE_RANGE.contains(&k) => c.ssh.keepalive = Some(k),
+                        Ok(0) => {}
+                        _ => c.notes.push(format!(
+                            "ServerAliveInterval “{value}” is not taken over (5–300 seconds)"
+                        )),
+                    },
+                    keyword @ ("hostkeyalgorithms"
+                    | "pubkeyacceptedalgorithms"
+                    | "pubkeyacceptedkeytypes"
+                    | "kexalgorithms"
+                    | "ciphers")
+                        if first =>
+                    {
+                        let list = match keyword {
+                            "hostkeyalgorithms" => &mut c.ssh.host_key_algorithms,
+                            "kexalgorithms" => &mut c.ssh.kex_algorithms,
+                            "ciphers" => &mut c.ssh.ciphers,
+                            _ => &mut c.ssh.pubkey_algorithms,
+                        };
+                        match added_algorithms(value) {
+                            Some(names) => *list = names,
+                            None => c.notes.push(format!(
+                                "{} “{value}” is not taken over – only additions (“+name,…”) are",
+                                option_name(keyword)
+                            )),
+                        }
+                    }
+                    // written by the app itself with a key (`IdentitiesOnly`) – nothing is lost
+                    "identitiesonly" if value.eq_ignore_ascii_case("yes") => {}
+                    "hostname"
+                    | "port"
+                    | "user"
+                    | "proxyjump"
+                    | "forwardagent"
+                    | "addressfamily"
+                    | "compression"
+                    | "connecttimeout"
+                    | "serveraliveinterval"
+                    | "hostkeyalgorithms"
+                    | "pubkeyacceptedalgorithms"
+                    | "pubkeyacceptedkeytypes"
+                    | "kexalgorithms"
+                    | "ciphers" => {}
                     other => {
                         if !not_taken.iter().any(|k| k == other) {
                             not_taken.push(other.to_owned());
@@ -123,6 +186,23 @@ pub fn candidates(config: &SshConfig) -> Vec<Candidate> {
         }
     }
     list
+}
+
+/// `+a,b` → `a`, `b`; a list that replaces or removes ssh's defaults is not taken over (ADR 0056).
+fn added_algorithms(value: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = value.strip_prefix('+')?.split(',').map(str::to_owned).collect();
+    names.iter().all(|n| is_algorithm_name(n)).then_some(names)
+}
+
+/// The keyword as ssh's manual writes it.
+fn option_name(keyword: &str) -> &'static str {
+    match keyword {
+        "hostkeyalgorithms" => "HostKeyAlgorithms",
+        "kexalgorithms" => "KexAlgorithms",
+        "ciphers" => "Ciphers",
+        "pubkeyacceptedkeytypes" => "PubkeyAcceptedKeyTypes",
+        _ => "PubkeyAcceptedAlgorithms",
+    }
 }
 
 /// A value with ssh's `%` tokens or `${VAR}` depends on ssh's expansion at connect time – not taken over.
@@ -246,6 +326,7 @@ pub fn connections(candidates: &[Candidate], choices: &[Choice]) -> Vec<Connecti
                 key: c.key.clone(),
                 jump_host,
                 forward_agent: c.forward_agent,
+                ssh: c.ssh.clone(),
                 modules,
                 ..Connection::default()
             }
@@ -307,6 +388,23 @@ mod tests {
         assert!(made[0].jump_host && made[0].group == "Jump hosts" && made[0].teams.is_empty());
         assert_eq!(made[1].via.as_deref(), Some("jump"));
         assert!(made.iter().all(|c| c.problem().is_none()));
+    }
+
+    #[test]
+    fn ssh_options() {
+        let cfg = config(
+            "Host red\n  HostName box.local\n  AddressFamily inet\n  IdentityFile ~/.ssh/id_ed25519_sk\n  \
+             IdentitiesOnly yes\n  IdentityAgent none\n  Compression yes\n  ServerAliveInterval 30\n  \
+             HostKeyAlgorithms +ssh-rsa\n  Ciphers aes128-cbc\n  KexAlgorithms -diffie-hellman-group1-sha1\n",
+        );
+        let red = &candidates(&cfg)[0];
+        assert_eq!(red.ssh.address_family, Some(AddressFamily::Inet));
+        assert_eq!(red.ssh.compression, Some(true));
+        assert_eq!(red.ssh.keepalive, Some(30));
+        assert_eq!(red.ssh.host_key_algorithms, ["ssh-rsa"]);
+        assert!(red.ssh.ciphers.is_empty() && red.ssh.kex_algorithms.is_empty());
+        assert_eq!(red.notes.len(), 2);
+        assert_eq!(red.not_taken, ["identityagent"]);
     }
 
     #[test]

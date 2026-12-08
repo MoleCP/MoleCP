@@ -219,6 +219,10 @@ into exports.</p>
 <p>A connection can have <b>several Files modules</b>: the first may stay unnamed, every further one needs a
 <b>Name</b> (e.g. <code>logs</code> with the start folder <code>/var/log/app</code>). Each gets its own file browser
 button in Connect (the name is in its tooltip) and is a file source of its own for AI assistants.</p>
+<p><b>SSH Options</b> (when editing a connection) set a few ssh settings for this connection only: <b>Address
+family</b> (<i>IPv4 only</i> helps when a <code>.local</code> name answers on IPv6 first and the login hangs),
+<b>Compression</b>, <b>Connect timeout</b>, <b>Keepalive</b> and older algorithms for servers that offer nothing newer.
+Algorithms are always added to ssh's defaults; the import review points them out.</p>
 <p><b>Test Login</b> logs in once with the current values (also unsaved) and offers to <b>pin</b> the host key it saw.</p>
 
 <h3>Cloud: AWS and Azure</h3>

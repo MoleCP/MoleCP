@@ -353,6 +353,31 @@ function scope(v: "team" | "personal") {
       <FormRow label="ControlPersist"><input v-model="d.controlPersist" placeholder="e.g. 1h" /></FormRow>
     </FormSection>
 
+    <FormSection v-if="ssh && editing" title="SSH Options" footer="Written for this connection only. Older algorithms are added to ssh's defaults, never replace them – for servers that offer nothing newer.">
+      <FormRow label="Address family" hint="AddressFamily">
+        <select v-model="d.ssh.addressFamily" class="short">
+          <option value="">not set</option>
+          <option value="inet">IPv4 only</option>
+          <option value="inet6">IPv6 only</option>
+          <option value="any">any</option>
+        </select>
+        <span class="muted small">IPv4 helps with “.local” names that resolve to IPv6 first</span>
+      </FormRow>
+      <FormRow label="Compression" hint="Compression">
+        <select v-model="d.ssh.compression" class="short">
+          <option value="unset">not set</option>
+          <option value="yes">yes</option>
+          <option value="no">no</option>
+        </select>
+      </FormRow>
+      <FormRow label="Connect timeout" hint="seconds, 1–300"><input v-model="d.ssh.connectTimeout" class="short" placeholder="10" /></FormRow>
+      <FormRow label="Keepalive" hint="seconds, 5–300"><input v-model="d.ssh.keepalive" class="short" placeholder="15" /></FormRow>
+      <FormRow label="Host key algorithms" hint="added, comma separated"><input v-model="d.ssh.hostKeyAlgorithms" placeholder="e.g. ssh-rsa" /></FormRow>
+      <FormRow label="Key algorithms" hint="PubkeyAcceptedAlgorithms"><input v-model="d.ssh.pubkeyAlgorithms" placeholder="e.g. ssh-rsa" /></FormRow>
+      <FormRow label="Key exchange" hint="KexAlgorithms"><input v-model="d.ssh.kexAlgorithms" placeholder="e.g. diffie-hellman-group14-sha1" /></FormRow>
+      <FormRow label="Ciphers" hint="Ciphers"><input v-model="d.ssh.ciphers" placeholder="e.g. aes128-cbc" /></FormRow>
+    </FormSection>
+
     <LoginTestSection v-if="ssh" :draft="d" :can-test="problems.length === 0" />
 
     <FormSection v-if="problems.length">

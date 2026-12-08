@@ -20,6 +20,12 @@ connections:
       master: auto
       path: /tmp/jp1-socket-%h:%p
       persist: 1h
+    ssh:                          # optional, fixed allowlist (ADR 0056) – unknown keys refuse the file
+      address-family: inet        # any | inet | inet6
+      compression: yes
+      connect-timeout: 20         # seconds 1–300; app default 10 (direct hosts only)
+      keepalive: 30               # ServerAliveInterval, seconds 5–300; app default 15
+      host-key-algorithms: ssh-rsa  # also pubkey-algorithms, kex-algorithms, ciphers – written as `+…` (only add)
     modules:
       - type: terminal
       - type: files

@@ -241,6 +241,8 @@ export interface MountStatus {
   waitingForKey: boolean;
   /** Being mounted again after a lost connection (button shows "Cancel"). */
   reconnecting: boolean;
+  /** Unix seconds of the next automatic attempt while the remount waits – shown as a countdown after `message`. */
+  retryAt?: number | null;
 }
 export interface SessionStatus {
   state: "idle" | "connecting" | "ready" | "failed";
@@ -494,7 +496,32 @@ export interface ConnectionDraft {
   controlMaster: string;
   controlPath: string;
   controlPersist: string;
+  /** `ssh:` options (ADR 0056); empty text = not set. */
+  ssh: SshDraft;
   modules: ModuleDraft[];
+}
+/** `ssh:` options of a connection as editor fields (ADR 0056). Algorithm names comma separated – always added to
+ *  ssh's defaults, never replacing them. */
+export interface SshDraft {
+  addressFamily: "" | "any" | "inet" | "inet6";
+  compression: "unset" | "yes" | "no";
+  connectTimeout: string;
+  keepalive: string;
+  hostKeyAlgorithms: string;
+  pubkeyAlgorithms: string;
+  kexAlgorithms: string;
+  ciphers: string;
+}
+/** `ssh:` options taken over from ~/.ssh/config (ADR 0056). */
+export interface SshOptionsView {
+  addressFamily: string | null;
+  compression: boolean | null;
+  connectTimeout: number | null;
+  keepalive: number | null;
+  hostKeyAlgorithms: string[];
+  pubkeyAlgorithms: string[];
+  kexAlgorithms: string[];
+  ciphers: string[];
 }
 export interface DraftsPayload {
   drafts: ConnectionDraft[];
@@ -529,6 +556,8 @@ export interface SshConfigCandidate {
   forwardAgent: boolean | null;
   /** [local port, "host:port"] */
   forwards: [number, string][];
+  /** Options taken over into the connection's `ssh:` block. */
+  ssh: SshOptionsView;
   /** Keywords not taken over (ProxyCommand, LocalCommand, …), lower case. */
   notTaken: string[];
   notes: string[];

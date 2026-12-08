@@ -161,7 +161,11 @@ const settings: Settings = {
 };
 
 const tunnels = new Map<string, TunnelStatus>([["shop-db1", { state: "connected" }]]);
-const mounts = new Map<string, MountStatus>([["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }]]);
+const mounts = new Map<string, MountStatus>([
+  ["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }],
+  // a lost connection waiting for its next automatic attempt (countdown in the row)
+  ["partner-sftp1", { state: "busy", message: "Server not reachable – attempt 3 of 10", waitingForKey: false, reconnecting: true, retryAt: Math.floor(Date.now() / 1000) + 40 }],
+]);
 const sessions = new Map<string, SessionStatus>([
   ["ml-tracking1", { state: "ready", terminalReady: true, terminalRequested: true }],
 ]);
@@ -510,6 +514,7 @@ function emptyDraft(): ConnectionDraft {
     id: newId(), uid: "", originalName: null, aliasList: [], group: "", teams: [], scope: "team", host: "", port: "2222",
     via: "", cloud: "none", cloudRegion: "", cloudProfile: "", user: "", key: "", auth: "key", hostKey: "", jumpHost: false, forwardAgent: "unset", controlMaster: "",
     controlPath: "", controlPersist: "", modules: [],
+    ssh: { addressFamily: "", compression: "unset", connectTimeout: "", keepalive: "", hostKeyAlgorithms: "", pubkeyAlgorithms: "", kexAlgorithms: "", ciphers: "" },
   };
 }
 function drafts(): ConnectionDraft[] {
@@ -1155,10 +1160,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
   list_ssh_keys: () => ["~/.ssh/id_ed25519_sk", "~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
   ssh_config_read: () => ({
     candidates: [
-      { alias: "web-old", host: "web-old.example.com", port: 2222, user: "deploy", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [[48300, "127.0.0.1:3000"]], notTaken: ["serveraliveinterval"], notes: [], file: "~/.ssh/config", line: 4, looksLikeGit: false, exists: false },
-      { alias: "backup1", host: "192.0.2.40", port: null, user: null, key: null, via: "web-old", forwardAgent: null, forwards: [], notTaken: ["proxycommand"], notes: [], file: "~/.ssh/conf.d/work.conf", line: 1, looksLikeGit: false, exists: false },
-      { alias: "far-away", host: "far.example.com", port: null, user: null, key: null, via: null, forwardAgent: null, forwards: [], notTaken: [], notes: ["ProxyJump “a,b” is not taken over – only the name of one host (add it as a jump host)"], file: "~/.ssh/conf.d/work.conf", line: 6, looksLikeGit: false, exists: false },
-      { alias: "github.com", host: "github.com", port: null, user: "git", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [], notTaken: [], notes: [], file: "~/.ssh/config", line: 12, looksLikeGit: true, exists: false },
+      { alias: "web-old", host: "web-old.example.com", port: 2222, user: "deploy", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [[48300, "127.0.0.1:3000"]], ssh: { addressFamily: "inet", compression: null, connectTimeout: null, keepalive: 30, hostKeyAlgorithms: ["ssh-rsa"], pubkeyAlgorithms: [], kexAlgorithms: [], ciphers: [] }, notTaken: ["sendenv"], notes: [], file: "~/.ssh/config", line: 4, looksLikeGit: false, exists: false },
+      { alias: "backup1", host: "192.0.2.40", port: null, user: null, key: null, via: "web-old", forwardAgent: null, forwards: [], ssh: { addressFamily: null, compression: null, connectTimeout: null, keepalive: null, hostKeyAlgorithms: [], pubkeyAlgorithms: [], kexAlgorithms: [], ciphers: [] }, notTaken: ["proxycommand"], notes: [], file: "~/.ssh/conf.d/work.conf", line: 1, looksLikeGit: false, exists: false },
+      { alias: "far-away", host: "far.example.com", port: null, user: null, key: null, via: null, forwardAgent: null, forwards: [], ssh: { addressFamily: null, compression: null, connectTimeout: null, keepalive: null, hostKeyAlgorithms: [], pubkeyAlgorithms: [], kexAlgorithms: [], ciphers: [] }, notTaken: [], notes: ["ProxyJump “a,b” is not taken over – only the name of one host (add it as a jump host)"], file: "~/.ssh/conf.d/work.conf", line: 6, looksLikeGit: false, exists: false },
+      { alias: "github.com", host: "github.com", port: null, user: "git", key: "~/.ssh/id_ed25519", via: null, forwardAgent: null, forwards: [], ssh: { addressFamily: null, compression: null, connectTimeout: null, keepalive: null, hostKeyAlgorithms: [], pubkeyAlgorithms: [], kexAlgorithms: [], ciphers: [] }, notTaken: [], notes: [], file: "~/.ssh/config", line: 12, looksLikeGit: true, exists: false },
     ],
     files: ["~/.ssh/config", "~/.ssh/conf.d/work.conf"],
     matchBlocks: 1,

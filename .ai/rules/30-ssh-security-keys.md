@@ -165,6 +165,9 @@
   answered the login) – that attempt's error is not shown (`remount_down`, no flicker), at most 3 runs per 10 minutes; a rejected or cancelled login, a
   wrong PIN, "Not allowed at this time" or a missing key end the run at once (never a retry that costs dialogs,
   touches or server penalties). Unmount/Cancel, a network change or key removal stop it. ADR 0020 addendum 2.
+  While a run waits, `remount_next` holds the next attempt's unix time (`MountView::retry_at`); the UI counts down
+  locally (`lib/countdown.ts`, a timer only while a target is set) – never an event per second, and the phase text
+  carries no time.
 
 - **One tunnel per forward module** (ADR 0033): key and host alias `<server>+<module>` (rendered only into the
   app-internal `connections.conf`, one `LocalForward` each). Each module connects and drops on its own – one login
