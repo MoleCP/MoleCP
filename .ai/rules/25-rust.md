@@ -95,13 +95,13 @@ general rules in `15-coding.md` apply as well.
   - `cd rust/ui && npm run build` (vue-tsc strict + vite); `npm run dev` + browser = UI against the mocks.
   - `rust/build.sh` – full build: every platform this machine can build + guide PDF + `SHA256SUMS` in `rust/release/`
     (the steps below; skipped platforms are listed at the end). Unknown options exit 2.
-  - `rust/build.sh --macos` – universal release app → `rust/dist/MoleCP.app` + `rust/release/MoleCP.zip`
+  - `rust/build.sh --macos` – universal release app → `rust/dist/MoleCP.app` + `rust/release/MoleCP.dmg` (`hdiutil create`, ADR 0057)
     (helpers `molecp-askpass`, `molecp-cli` in `Contents/MacOS`, ad-hoc + hardened runtime via Tauri's signer).
     Tauri's externalBin needs the helpers under `crates/app/binaries/<name>-<triple>` for **each** slice plus
     `-universal-apple-darwin` (the script copies them).
   - `rust/build.sh --native` – for installing on the dev Mac: this Mac's architecture, thin LTO / 16 codegen units
-    (env overrides of the release profile), own target dir `~/Library/Caches/molecp-cargo-native`, no ZIP. The full
-    build spends ≈2 min per architecture in fat LTO – use it only for ZIPs that are shared.
+    (env overrides of the release profile), own target dir `~/Library/Caches/molecp-cargo-native`, no DMG. The full
+    build spends ≈2 min per architecture in fat LTO – use it only for disk images that are shared.
   - `rust/build.sh --linux` – deb + AppImage for amd64 and arm64 (frontend built from a copy inside the container:
     `ui/node_modules` is a symlink to the Mac's cache and must not be replaced by Linux packages). The host's own
     architecture uses the plain image/volumes; the other one `MOLECP_LINUX_PLATFORM` (emulated, own image/volumes

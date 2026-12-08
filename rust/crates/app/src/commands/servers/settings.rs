@@ -219,6 +219,13 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         if before.appearance != after.appearance {
             crate::commands::apply_appearance(&handle, after.appearance);
         }
+        if before.update_check != after.update_check {
+            if after.update_check {
+                core.app_update.request();
+            } else {
+                core.app_update.clear();
+            }
+        }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
         }

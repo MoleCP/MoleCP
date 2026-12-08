@@ -73,7 +73,8 @@ file sources).</p>
 <h2>2. Install</h2>
 <h3>macOS (14 or newer)</h3>
 <ol>
-  <li>Unzip <code>MoleCP.zip</code> and move <code>MoleCP.app</code> to <code>Applications</code>.</li>
+  <li>Open the disk image <code>MoleCP_&lt;version&gt;_macos_universal.dmg</code> and drag <code>MoleCP</code> onto
+    <code>Applications</code>.</li>
   <li>The app is not notarized. On the first start macOS says it “cannot verify” the app – open
     <b>System Settings → Privacy &amp; Security → Open Anyway</b>, or run once:
     <pre>xattr -dr com.apple.quarantine /Applications/MoleCP.app</pre></li>
@@ -96,10 +97,19 @@ needs nothing else (e.g. when it only serves remote MCP servers or local folders
   <tr><td>sshfs + macFUSE or FUSE-T (Linux: FUSE 3)</td><td>a mount module</td></tr>
   <tr><td><code>mysql</code> (or <code>mariadb</code>) / <code>psql</code> / <code>clickhouse-client</code></td><td>a MySQL / MariaDB / PostgreSQL / ClickHouse database module (Data tab and AI assistants)</td></tr>
   <tr><td><code>mongosh</code> / <code>redis-cli</code></td><td>a MongoDB / Redis database module (Data tab and AI assistants)</td></tr>
-  <tr><td><code>curl</code></td><td>remote MCP servers (built into macOS)</td></tr>
+  <tr><td><code>curl</code></td><td>remote MCP servers and the update check (built into macOS)</td></tr>
   <tr><td>AWS CLI + Session Manager plugin</td><td>connections through AWS Session Manager</td></tr>
   <tr><td>MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode</td><td>shown while AI access is on and that assistant is installed</td></tr>
 </table>
+
+<h3>Updates</h3>
+<p>MoleCP asks GitHub for new versions at launch and once a day (<b>Settings → General → Updates → Check for new
+versions</b>, on by default; <b>Check Now</b> asks right away). When a newer version is published it shows
+<b>Version … is available</b> with a <b>Download</b> link for exactly the file your computer needs – the disk image on a
+Mac, the AppImage or the <code>.deb</code> on Linux, for your processor – plus a link to the release notes. The panel
+shows a small <b>Update …</b> link next to the version. MoleCP never downloads or installs anything itself: your browser
+downloads the file, you quit MoleCP and replace the app as described above. Beta builds and pre-releases are not
+offered.</p>
 
 <h3>Reset and uninstall</h3>
 <p><b>Settings → General → Reset</b> shows a list (with sizes) before anything is removed:</p>

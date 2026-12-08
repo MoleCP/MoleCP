@@ -314,6 +314,10 @@ pub struct Settings {
     pub menu_bar_enabled: bool,
     #[serde(default)]
     pub show_window_at_launch: bool,
+    /// Settings → General → "Check for new versions" (ADR 0057): asks GitHub for published releases at launch and
+    /// once a day and suggests a newer one – never downloads or installs. Default on (user, 2026-12-08).
+    #[serde(default = "yes")]
+    pub update_check: bool,
     #[serde(default = "yes")]
     pub launch_at_login: bool,
     /// "Open at login" reached the OS once – at the first start (default on) or by the toggle. From then on only the
@@ -410,6 +414,7 @@ fn unreachable_defaults() -> Settings {
         appearance: Appearance::System,
         menu_bar_enabled: true,
         show_window_at_launch: false,
+        update_check: true,
         launch_at_login: true,
         launch_at_login_applied: false,
         mcp_enabled: true,

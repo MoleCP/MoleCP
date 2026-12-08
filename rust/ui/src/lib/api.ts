@@ -104,6 +104,13 @@
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
 //   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
 //
+// Update check (ADR 0057, Settings → General → Version, panel header)
+//   update_state                                     → UpdateView | null
+//   update_check_now                                 → void   (result as event "app-update")
+//   open_update           { target: "download" | "release" } → void   (URL from Rust's state, opens the browser)
+//   Settings: settings_patch { updateCheck }
+//   event "app-update" UpdateView                    → checking / result / error changed
+//
 // Reset (ADR 0039, Settings → General → Reset)
 //   reset_preview         { level: "cache" | "all" } → ResetPreview  (what exists now, with sizes)
 //   reset_run             { level }                  → ResetResult   ("all": ends every connection first, freezes the
@@ -193,6 +200,25 @@ export type SettingsTab =
   | "mcp"
   | "requirements";
 export type SettingsSection = ServersSection | McpSettingsSection;
+
+/** Update check (ADR 0057): newer regular GitHub release than this build. Links stay in Rust (`open_update`). */
+export interface UpdateView {
+  /** This build's package version ("0.13.0") */
+  current: string;
+  checking: boolean;
+  /** Local time of the last successful check */
+  checkedAt: string | null;
+  error: string | null;
+  available: UpdateAvailable | null;
+}
+export interface UpdateAvailable {
+  version: string;
+  /** The file for this computer – null: the release has none, only the release page is offered */
+  fileName: string | null;
+  /** "macOS", "Linux (AppImage, x86_64)" … */
+  platform: string | null;
+  installHint: string | null;
+}
 
 export interface AppInfo {
   version: string;
@@ -816,6 +842,8 @@ export interface Settings {
   appearance: Appearance;
   menuBarEnabled: boolean;
   showWindowAtLaunch: boolean;
+  /** Update check (ADR 0057): GitHub at launch and once a day – default on */
+  updateCheck: boolean;
   launchAtLogin: boolean;
   /** The login item was written once (first start or toggle) – owned by the backend. */
   launchAtLoginApplied: boolean;
@@ -1093,6 +1121,11 @@ export const api = {
   forwardOpen: (server: string, index: number) => call<void>("forward_open", { server, index }),
   /** Opens https://github.com/MoleCP/MoleCP in the system browser (the address is fixed in Rust). */
   openProjectPage: () => call<void>("open_project_page"),
+  /** Update check (ADR 0057) – changes come as data event "app-update" */
+  updateState: () => call<UpdateView | null>("update_state"),
+  updateCheckNow: () => call<void>("update_check_now"),
+  /** Opens the newer release's file for this computer or its release page in the browser */
+  openUpdate: (target: "download" | "release") => call<void>("open_update", { target }),
   copyDiagnostics: () => call<string>("diagnostics_copy"),
 
   // overview

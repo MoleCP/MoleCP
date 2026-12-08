@@ -8,6 +8,11 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - GitHub (prepared 2026-11-28: CI, templates, SECURITY/CONTRIBUTING): license MIT (2026-11-28); open – public or private, release
   builds as GitHub release assets (ZIP, deb, AppImage, user guide PDF) instead of files in the repo, a release
   workflow.
+- Self-installing updates (postponed by the user 2026-12-08, ADR 0057 only suggests): for the Linux AppImage a
+  download over curl, a signature check with `ssh-keygen -Y verify` against a public key built into the app (signing
+  key as a GitHub secret in `release.yml`), atomic replace, restart only on click with "n tunnels will be
+  disconnected". Not `tauri-plugin-updater` (own HTTP/TLS stack, ADR 0001). macOS only after notarization (Keychain
+  prompts after every ad-hoc build), `.deb` needs root.
 
 ## Cloud access (ADR 0047 – AWS Session Manager and database TLS done 2026-12-01)
 - **Azure Bastion**: `az network bastion tunnel` opens a local port (no stdio for a `ProxyCommand`) – would need a

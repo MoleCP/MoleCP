@@ -18,12 +18,13 @@
   real ports, host patterns or schema names of the team's infrastructure – also not "anonymized" copies of them.
 
 ## Release / distribution
-- `rust/build.sh` (full build) → `rust/release/`: `MoleCP.zip` (macOS, universal arm64 + x86_64, ad-hoc signed with
-  hardened runtime, `ditto` keeps the signature), `.deb` + AppImage per Linux architecture, the guide PDF and
+- `rust/build.sh` (full build) → `rust/release/`: `MoleCP.dmg` (macOS disk image, universal arm64 + x86_64, ad-hoc signed
+  with hardened runtime, `ditto` keeps the signature; no ZIP since 2026-12-08 – ADR 0057), `.deb` + AppImage per Linux architecture, the guide PDF and
   `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Settings → Connections → Export → Team); the colleague imports it in Settings → Connections (an empty Connect tab offers
   "Open Connections…"; the first import is saved automatically).
 - GitHub Releases (ADR 0038): tag `v<version>` → the release workflow builds a draft release with the same files
-  (macOS ZIP named `MoleCP_<version>_macos_universal.zip`). The team export is never attached to it – it stays a
+  (macOS disk image named `MoleCP_<version>_macos_universal.dmg`; the app's update check (ADR 0057) links the
+  files by these exact names – `molecp_core::update::Package::file_name`). The team export is never attached to it – it stays a
   separate file sent to the team.
 - The macOS app is ad-hoc signed, not notarized: Gatekeeper says "cannot verify … free of malware". Fix:
   `xattr -dr com.apple.quarantine "/Applications/MoleCP.app"` or System Settings → Privacy &

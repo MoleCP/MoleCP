@@ -12,4 +12,5 @@ pub mod ssh_config;
 pub mod ssh_import;
 pub mod text;
 pub mod topology;
+pub mod update;
 pub mod yaml;

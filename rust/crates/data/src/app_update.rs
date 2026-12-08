@@ -1,0 +1,348 @@
+//! Update check (ADR 0057): asks GitHub for the published releases over the system `curl` (the transport of the
+//! remote MCP gateway, ADR 0034 – no HTTP crate) at launch and once a day, and keeps what Settings → General and the
+//! panel show. It only suggests: the download opens in the browser, nothing is downloaded or installed here.
+//! Which release counts and which file fits is pure logic in `molecp_core::update`.
+//!
+//! Not to be confused with `updater` (the data catalog updater).
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use molecp_core::update::{self, Offer, Package, Release, Version};
+use serde::Serialize;
+
+use crate::remote::{self, Request};
+
+/// First check this long after launch – the app starts quietly, logins and tunnels go first.
+const FIRST_CHECK_SECONDS: i64 = 30;
+/// Then once a day (wall clock: a Mac asleep overnight checks after waking up).
+const INTERVAL_SECONDS: i64 = 24 * 60 * 60;
+/// A failed check (offline, GitHub's rate limit) is tried again after an hour, not every minute.
+const RETRY_SECONDS: i64 = 60 * 60;
+/// How often the worker looks at the clock and the setting.
+const TICK: Duration = Duration::from_secs(60);
+
+/// What the UI shows (event `app-update`, command `update_state`). Links stay in Rust – the UI asks to open "the
+/// download" or "the release page" (`open_update`), it never hands a URL back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateView {
+    /// The version of this build (`0.13.0`).
+    pub current: String,
+    pub checking: bool,
+    /// Local time of the last successful check.
+    pub checked_at: Option<String>,
+    /// Why the last check failed (shown until the next one succeeds).
+    pub error: Option<String>,
+    pub available: Option<Available>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Available {
+    pub version: String,
+    /// The file for this computer – `None`: the release has none (only the release page is offered).
+    pub file_name: Option<String>,
+    /// "macOS", "Linux (AppImage, `x86_64`)" …
+    pub platform: Option<String>,
+    pub install_hint: Option<String>,
+}
+
+/// Which link `open_update` opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Download,
+    ReleasePage,
+}
+
+type ChangeHook = Box<dyn Fn(&UpdateView) + Send + Sync>;
+
+#[derive(Default)]
+struct Inner {
+    view: UpdateView,
+    offer: Option<Offer>,
+    /// Unix time of the next automatic check (`None` = due now).
+    next_check: Option<i64>,
+    /// "Check Now" or the setting was switched on.
+    requested: bool,
+}
+
+pub struct AppUpdate {
+    current: Version,
+    package: Option<Package>,
+    inner: Mutex<Inner>,
+    wake: Condvar,
+    on_change: Mutex<Option<ChangeHook>>,
+}
+
+impl std::fmt::Debug for AppUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppUpdate")
+            .field("current", &self.current)
+            .field("package", &self.package)
+            .finish_non_exhaustive()
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl AppUpdate {
+    /// `version` = this build's package version (`CARGO_PKG_VERSION`). The package (disk image, AppImage, .deb) is
+    /// detected from the running system.
+    pub fn new(version: &str) -> Self {
+        let appimage = std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+        let package = Package::detect(std::env::consts::OS, std::env::consts::ARCH, appimage);
+        Self::with(
+            Version::parse(version).unwrap_or(Version {
+                major: 0,
+                minor: 0,
+                patch: 0,
+            }),
+            package,
+        )
+    }
+
+    fn with(current: Version, package: Option<Package>) -> Self {
+        Self {
+            current,
+            package,
+            inner: Mutex::new(Inner {
+                view: UpdateView {
+                    current: current.to_string(),
+                    ..UpdateView::default()
+                },
+                next_check: Some(molecp_platform::time::unix_now() + FIRST_CHECK_SECONDS),
+                ..Inner::default()
+            }),
+            wake: Condvar::new(),
+            on_change: Mutex::new(None),
+        }
+    }
+
+    /// Called with the new state after every change (the app relays it as an event).
+    pub fn set_on_change(&self, hook: ChangeHook) {
+        *locked(&self.on_change) = Some(hook);
+    }
+
+    pub fn view(&self) -> UpdateView {
+        locked(&self.inner).view.clone()
+    }
+
+    /// The link to open – always a URL of this repository's releases (`molecp_core::update`).
+    pub fn link(&self, link: Link) -> Option<String> {
+        let inner = locked(&self.inner);
+        let offer = inner.offer.as_ref()?;
+        match link {
+            Link::Download => offer.download.as_ref().map(|d| d.url.clone()),
+            Link::ReleasePage => Some(offer.release_url.clone()),
+        }
+    }
+
+    /// "Check Now" / the setting was switched on: the worker checks at its next wake-up (right away).
+    pub fn request(&self) {
+        locked(&self.inner).requested = true;
+        self.wake.notify_all();
+    }
+
+    /// The setting was switched off: forget the result, show nothing.
+    pub fn clear(&self) {
+        let view = {
+            let mut inner = locked(&self.inner);
+            inner.offer = None;
+            inner.view = UpdateView {
+                current: self.current.to_string(),
+                ..UpdateView::default()
+            };
+            inner.view.clone()
+        };
+        self.changed(&view);
+    }
+
+    fn changed(&self, view: &UpdateView) {
+        if let Some(hook) = locked(&self.on_change).as_ref() {
+            hook(view);
+        }
+    }
+
+    /// Starts the worker thread: checks after the launch delay and then daily while `enabled()` (Settings → General →
+    /// "Check for new versions", default on), and on every [`request`](Self::request). Ends with the last `Arc`.
+    pub fn start(self: &Arc<Self>, enabled: impl Fn() -> bool + Send + 'static) {
+        let weak: Weak<Self> = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                let Some(this) = weak.upgrade() else { return };
+                let (requested, due) = {
+                    let inner = locked(&this.inner);
+                    let (mut inner, _) = this
+                        .wake
+                        .wait_timeout_while(inner, TICK, |i| !i.requested)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let now = molecp_platform::time::unix_now();
+                    let due = inner.next_check.is_none_or(|next| now >= next);
+                    (std::mem::take(&mut inner.requested), due)
+                };
+                // "Check Now" runs also while the automatic check is off – the user asked for it
+                if requested || (due && enabled()) {
+                    this.run_check();
+                }
+            }
+        });
+    }
+
+    /// One check: fetch, pick, store, tell the UI.
+    fn run_check(&self) {
+        let view = {
+            let mut inner = locked(&self.inner);
+            inner.view.checking = true;
+            inner.view.clone()
+        };
+        self.changed(&view);
+        let result = fetch().map(|releases| update::newest(&releases, self.current, self.package));
+        let now = molecp_platform::time::unix_now();
+        let view = {
+            let mut inner = locked(&self.inner);
+            inner.view.checking = false;
+            match result {
+                Ok(offer) => {
+                    inner.view.checked_at = Some(molecp_platform::time::local_timestamp(now));
+                    inner.view.error = None;
+                    inner.view.available = offer.as_ref().map(|o| self.available(o));
+                    inner.offer = offer;
+                    inner.next_check = Some(now + INTERVAL_SECONDS);
+                }
+                Err(e) => {
+                    // a known offer stays – an offline moment does not hide an update found before
+                    inner.view.error = Some(e);
+                    inner.next_check = Some(now + RETRY_SECONDS);
+                }
+            }
+            inner.view.clone()
+        };
+        self.changed(&view);
+    }
+
+    fn available(&self, offer: &Offer) -> Available {
+        let package = self.package.filter(|_| offer.download.is_some());
+        Available {
+            version: offer.version.to_string(),
+            file_name: offer.download.as_ref().map(|d| d.file_name.clone()),
+            platform: package.map(|p| p.label().to_owned()),
+            install_hint: package.map(|p| p.install_hint().to_owned()),
+        }
+    }
+}
+
+/// The release list from the GitHub API (no login: 60 requests per hour and address – one a day is far below).
+fn fetch() -> Result<Vec<Release>, String> {
+    let curl = molecp_engine::config::Tools::curl()
+        .ok_or_else(|| "curl is not installed (Settings → Requirements)".to_owned())?;
+    let request = Request {
+        method: "GET",
+        url: update::RELEASES_API_URL.to_owned(),
+        headers: vec![
+            ("Accept".into(), "application/vnd.github+json".into()),
+            ("X-GitHub-Api-Version".into(), "2022-11-28".into()),
+            // GitHub refuses requests without a user agent; no version or system in it
+            ("User-Agent".into(), "MoleCP".into()),
+        ],
+        ..Request::default()
+    };
+    let response = remote::send(&curl, &request).map_err(|e| format!("GitHub could not be reached: {e}"))?;
+    if !response.is_success() {
+        return Err(match response.status {
+            403 | 429 => "GitHub refused the request for now (rate limit) – trying again later".to_owned(),
+            status => format!("GitHub answered with status {status}"),
+        });
+    }
+    parse_releases(&response.body)
+}
+
+/// The fields the check reads from the API answer; anything unexpected is an error, never a guess.
+pub fn parse_releases(body: &str) -> Result<Vec<Release>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| "GitHub sent an answer that is no release list".to_owned())?;
+    let list = value
+        .as_array()
+        .ok_or_else(|| "GitHub sent an answer that is no release list".to_owned())?;
+    Ok(list
+        .iter()
+        .filter_map(|r| {
+            let text = |key: &str| r.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+            let flag = |key: &str| r.get(key).and_then(serde_json::Value::as_bool);
+            Some(Release {
+                tag: text("tag_name")?,
+                // a missing flag counts as set: such an entry is never offered
+                draft: flag("draft").unwrap_or(true),
+                prerelease: flag("prerelease").unwrap_or(true),
+                assets: r
+                    .get("assets")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| {
+                        let name = a.get("name")?.as_str()?;
+                        let url = a.get("browser_download_url")?.as_str()?;
+                        Some((name.to_owned(), url.to_owned()))
+                    })
+                    .collect(),
+            })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_api_answer() {
+        let body = r#"[
+          {"tag_name":"v0.14.0","draft":false,"prerelease":false,"assets":[
+            {"name":"MoleCP_0.14.0_macos_universal.dmg",
+             "browser_download_url":"https://github.com/MoleCP/MoleCP/releases/download/v0.14.0/MoleCP_0.14.0_macos_universal.dmg"}]},
+          {"tag_name":"v0.15.0-beta.1","draft":false,"prerelease":true,"assets":[]},
+          {"tag_name":"v0.16.0","assets":[]},
+          {"name":"no tag"}
+        ]"#;
+        let releases = parse_releases(body).unwrap_or_default();
+        assert_eq!(releases.len(), 3);
+        assert!(releases[2].draft && releases[2].prerelease);
+        let offer = update::newest(
+            &releases,
+            Version {
+                major: 0,
+                minor: 13,
+                patch: 0,
+            },
+            Some(Package::MacDmg),
+        );
+        assert_eq!(offer.map(|o| o.version.to_string()).as_deref(), Some("0.14.0"));
+        assert!(parse_releases(r#"{"message":"Not Found"}"#).is_err());
+        assert!(parse_releases("<html>").is_err());
+    }
+
+    #[test]
+    fn view_without_a_file_names_no_platform() {
+        let check = AppUpdate::with(
+            Version {
+                major: 0,
+                minor: 13,
+                patch: 0,
+            },
+            Some(Package::MacDmg),
+        );
+        let offer = Offer {
+            version: Version {
+                major: 0,
+                minor: 14,
+                patch: 0,
+            },
+            release_url: update::release_page("v0.14.0"),
+            download: None,
+        };
+        let available = check.available(&offer);
+        assert!(available.file_name.is_none() && available.platform.is_none() && available.install_hint.is_none());
+    }
+}

@@ -498,12 +498,17 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             Some(client_install(DatabaseEngine::Sqlite)),
         ));
     }
-    // remote MCP servers (ADR 0034): curl is the HTTP transport – macOS ships it, Linux has it in most installs
-    if usage.remote_mcp {
+    // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
+    // Linux has it in most installs
+    if usage.remote_mcp || settings.update_check {
         list.push(Requirement::new(
             "curl",
             "curl",
-            "remote MCP servers (gateway for AI assistants)",
+            match (usage.remote_mcp, settings.update_check) {
+                (true, true) => "remote MCP servers (gateway for AI assistants), update check",
+                (true, false) => "remote MCP servers (gateway for AI assistants)",
+                _ => "update check (Settings → General)",
+            },
             Tools::curl().is_some(),
             Some(if mac {
                 "brew install curl".to_owned()

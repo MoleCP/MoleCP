@@ -17,7 +17,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   folder + `mv`; running `--mcp` processes keep the old inode), start it detached (`setsid … &`) and check with
   `ss -xlp | grep molecp-` that the new pid serves both sockets.
 - Release builds for sharing: `rust/build.sh` = full build of every platform this machine can build (Mac: macOS
-  universal ZIP + Linux amd64/arm64; Linux host: Linux amd64/arm64 – a foreign architecture is emulated and skipped
+  universal disk image (DMG, ADR 0057) + Linux amd64/arm64; Linux host: Linux amd64/arm64 – a foreign architecture is emulated and skipped
   when Docker cannot run it), plus the user guide PDF and `SHA256SUMS` in `rust/release/` (emptied first). One
   platform: `--macos` / `--linux` (`MOLECP_LINUX_PLATFORM=amd64|arm64` for one architecture); `--windows` is
   reserved (ADR 0028).
@@ -137,7 +137,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Release check after `rust/build.sh`: `tests/regression.sh` (also with
   `MOLECP_BIN="rust/dist/MoleCP.app/Contents/MacOS/molecp-cli"`), version + build time in Info.plist,
   `codesign --verify --strict --deep`, `codesign -dv` shows `flags=0x10002(adhoc,runtime)`, `lipo -archs`
-  (x86_64 arm64) for `molecp`, `molecp-cli`, `molecp-askpass`, ZIP contains no `servers.yaml` / `connections.yaml`, app starts
+  (x86_64 arm64) for `molecp`, `molecp-cli`, `molecp-askpass`, the DMG contains no `servers.yaml` / `connections.yaml` (build.sh checks it), app starts
   (`lsappinfo` → UIElement in menu bar mode), CPU low. Changelog section `### Build <date>` under `## Beta`.
 - When diagnosing a colleague's problem without logs: name the competing hypotheses and what would distinguish them
   (log lines, `pin retries`), fix what is wrong regardless, and say what stays unconfirmed (no confirmation bias).

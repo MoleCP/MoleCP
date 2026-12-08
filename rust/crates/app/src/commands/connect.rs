@@ -52,6 +52,9 @@ pub const COMMANDS: &[&str] = &[
     "forward_open",
     "diagnostics_copy",
     "open_project_page",
+    "update_state",
+    "update_check_now",
+    "open_update",
     // overview
     "overview",
     "connect_topology",
@@ -127,6 +130,9 @@ pub fn handler() -> Handler {
         forward_open,
         diagnostics_copy,
         open_project_page,
+        update_state,
+        update_check_now,
+        open_update,
         overview,
         connect_topology,
         tunnel_connect,
@@ -569,6 +575,43 @@ async fn open_project_page(app: AppHandle) -> CmdResult<()> {
         core.app
             .opener()
             .open_url(crate::commands::PROJECT_URL, None::<&str>)
+            .map_err(|e| format!("Could not open the browser: {e}"))
+    })
+    .await
+}
+
+/// Update check (ADR 0057): the state Settings → General and the panel show; changes come as event `app-update`.
+#[tauri::command]
+fn update_state(app: AppHandle) -> Option<molecp_data::app_update::UpdateView> {
+    app.try_state::<AppCore>().map(|core| core.app_update.view())
+}
+
+/// "Check Now" – also when the automatic check is off (the user asked; nothing else is sent than at the daily check).
+#[tauri::command]
+fn update_check_now(app: AppHandle) {
+    if let Some(core) = app.try_state::<AppCore>() {
+        core.app_update.request();
+    }
+}
+
+/// Opens the download of the newer release (`download`) or its release page (`release`) in the browser. The URL
+/// comes from the check's own state – the web view never hands one over.
+#[tauri::command]
+async fn open_update(app: AppHandle, target: String) -> CmdResult<()> {
+    use molecp_data::app_update::Link;
+    let link = match target.as_str() {
+        "download" => Link::Download,
+        "release" => Link::ReleasePage,
+        _ => return Err(format!("Unknown link: {target}")),
+    };
+    blocking(app, move |core| {
+        let url = core
+            .app_update
+            .link(link)
+            .ok_or_else(|| "No newer version known – check again in Settings → General.".to_owned())?;
+        core.app
+            .opener()
+            .open_url(url, None::<&str>)
             .map_err(|e| format!("Could not open the browser: {e}"))
     })
     .await
@@ -1487,6 +1530,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 68);
+        assert_eq!(COMMANDS.len(), 71);
     }
 }

@@ -2,7 +2,7 @@
 // dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
 // 7 host key mismatch, 8 overwrite, 9 passphrase.
-import { MCP_KEY, mcpMock, reviewMcpMock } from "./mock-data";
+import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { fileHandlers } from "./mock-files";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
@@ -35,6 +35,8 @@ import type {
   TopologyNode,
   TopologyView,
   TunnelStatus,
+  UpdateAvailable,
+  UpdateView,
   UploadStatus,
 } from "./api";
 
@@ -139,6 +141,7 @@ const settings: Settings = {
   appearance: "system",
   menuBarEnabled: true,
   showWindowAtLaunch: false,
+  updateCheck: true,
   launchAtLogin: true,
   launchAtLoginApplied: true,
   mcpEnabled: true,
@@ -905,6 +908,17 @@ function openWindow(hash: string) {
   window.open(`${location.pathname}${hash}`, "_blank", "width=900,height=620");
 }
 
+/** Update check (ADR 0057) in the mock: up to date at first, "Check Now" finds 0.14.0. */
+const MOCK_UPDATE: UpdateAvailable = {
+  version: "0.14.0",
+  fileName: "MoleCP_0.14.0_macos_universal.dmg",
+  platform: "macOS",
+  installHint:
+    "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not notarized: allow it once in System Settings → Privacy & Security → Open Anyway.",
+};
+let updateView: UpdateView = { current: "0.13.0", checking: false, checkedAt: "2026-12-08 09:12:00", error: null, available: null };
+const mockUpdate = (): UpdateView => (settings.updateCheck ? updateView : { ...updateView, checkedAt: null, available: null });
+
 const handlers: Record<string, (a: Args) => unknown> = {
   app_info: () => ({ version: "Beta", os: navigator.platform.toLowerCase().includes("linux") ? "linux" : "macos", buildTime: "2026-11-21 13:03 UTC", appearance: settings.appearance }),
   activity_window_open: () => openWindow("#/activity"),
@@ -938,6 +952,23 @@ const handlers: Record<string, (a: Args) => unknown> = {
   copy_text: (a) => navigator.clipboard?.writeText(str(a, "text")).catch(() => undefined),
   diagnostics_copy: () => "Copied – paste it into your support request",
   open_project_page: () => window.open("https://github.com/MoleCP/MoleCP", "_blank"),
+  update_state: () => mockUpdate(),
+  update_check_now: () => {
+    updateView = { ...updateView, checking: true };
+    mockEmit("app-update", updateView);
+    setTimeout(() => {
+      // the mock starts up to date; "Check Now" finds a newer release so the hint can be tried
+      updateView = { ...updateView, checking: false, checkedAt: "2026-12-08 10:42:00", error: null, available: MOCK_UPDATE };
+      mockEmit("app-update", updateView);
+    }, 800);
+  },
+  open_update: (a) =>
+    window.open(
+      str(a, "target") === "download"
+        ? "https://github.com/MoleCP/MoleCP/releases/download/v0.14.0/MoleCP_0.14.0_macos_universal.dmg"
+        : "https://github.com/MoleCP/MoleCP/releases/tag/v0.14.0",
+      "_blank",
+    ),
 
   overview: () => overview(),
   connect_topology: () => topology(),
