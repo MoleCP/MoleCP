@@ -7,6 +7,8 @@ import { groupServers, matchesSearch } from "../lib/format";
 import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
+import { STATE_LOOK } from "../lib/monitorLevels";
+import { useMonitor } from "../stores/monitor";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import PanelGroup from "../components/panel/PanelGroup.vue";
@@ -89,11 +91,20 @@ async function copyDiagnostics() {
 // Same icons as the main window's tabs; Activity only while MCP is on (like its tab). Activity opens its own window
 // (user 2026-11-29), the others the main window on that tab. Connections and MCP are Settings tabs (ADR 0045) – the
 // panel's Settings link reaches them.
+// Monitor (ADR 0058): its button carries the worst state's color – the panel stays one glance
+const mon = useMonitor();
+const monitorColor = computed(() => (mon.summary.worst ? STATE_LOOK[mon.summary.worst].color : null));
 const openButtons = computed(() => {
   const list: { tab: MainTab; title: string; icon: IconName; tip: string }[] = [
     { tab: "connect", title: "Connect", icon: "boltHorizontal", tip: "Open the window – Connect" },
     { tab: "data", title: "Data", icon: "stack3d", tip: "Open the window – Data" },
   ];
+  if (st.settings?.monitorEnabled) {
+    mon.start();
+    const sum = mon.summary;
+    const worst = sum.worst ? STATE_LOOK[sum.worst].title.toLowerCase() : null;
+    list.push({ tab: "monitor", title: "Monitor", icon: "heartbeat", tip: `Open the window – Monitor: ${sum.ok}/${sum.total} OK${worst ? `, worst: ${worst}` : ""}` });
+  }
   if (d.value?.activityEnabled) {
     const n = act.running.length;
     list.push({ tab: "activity", title: "Activity", icon: "pulse", tip: `Open the MCP activity window${n ? ` – ${n} running` : ""}` });
@@ -181,7 +192,7 @@ const update = useAppUpdate();
       <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
       <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="b.tip" @click="openTab(b.tab)">
         <span class="openicon">
-          <Icon :name="b.icon" :size="15" />
+          <Icon :name="b.icon" :size="15" :style="b.tab === 'monitor' && monitorColor ? { color: monitorColor } : undefined" />
           <span v-if="b.tab === 'activity' && act.running.length" class="running" />
         </span>
         <span>{{ b.title }}</span>

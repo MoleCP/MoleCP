@@ -5,6 +5,7 @@
 //! molecp-cli --render-yaml connections.yaml    (prints the file as Settings → Connections would save it; connections
 //!       without id get new ids)
 //! molecp-cli --render-glossary glossary.yaml   (prints the file as the Glossary tab would save it)
+//! molecp-cli --render-monitors monitors.yaml   (prints the file as the Monitor tab would save it – ADR 0058)
 //! molecp-cli --print-topology connections.yaml (the connection map: one line per node, column and route)
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)
 //! molecp-cli --mcp                             (MCP server on stdin/stdout for Claude Code / Claude Desktop / Cursor;
@@ -33,6 +34,7 @@ const OPTIONS: &[&str] = &[
     "--print",
     "--render-yaml",
     "--render-glossary",
+    "--render-monitors",
     "--print-topology",
     "--collect-catalog",
     "--self-test",
@@ -95,6 +97,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         output::out(&molecp_catalog::glossary::render(&glossary));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Some(path) = value_of("--render-monitors", args) {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let file = molecp_core::monitor::parse(&text, &mut molecp_platform::ids::new_uuid)?;
+        output::out(&molecp_core::monitor::render(&file));
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(path) = value_of("--print-topology", args) {
         let file = load_file(Path::new(path))?;
         output::out(&molecp_core::topology::build(&file).render());
@@ -105,7 +113,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     output::err(
         "Usage: molecp-cli --print <ids> [--servers f] [--user u] [--app-internal] | --render-yaml <f> | \
-         --render-glossary <f> | --print-topology <f> | --self-test | --mcp | --collect-catalog <server> --port <p> --user <u> | \
+         --render-glossary <f> | --render-monitors <f> | --print-topology <f> | --self-test | --mcp | --collect-catalog <server> --port <p> --user <u> | \
          --reset cache|all [--dry-run]",
     );
     Ok(ExitCode::from(2))

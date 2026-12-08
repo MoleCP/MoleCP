@@ -252,6 +252,8 @@ pub struct AppCore {
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
     pub app_update: Arc<molecp_data::app_update::AppUpdate>,
+    /// Monitor (ADR 0058): web page checks – runs only while Settings → General → Monitor is on.
+    pub monitor: Arc<molecp_data::monitor::Monitor>,
     pub secrets: Arc<dyn SecretAccess>,
     pub settings_path: PathBuf,
     askpass: Mutex<Option<AskpassServer>>,
@@ -363,6 +365,8 @@ impl AppCore {
         let update_engine = Arc::downgrade(&engine);
         app_update.start(move || update_engine.upgrade().is_some_and(|e| e.settings().update_check));
 
+        let monitor = start_monitor(app, &access, &secrets);
+
         let control_handler = Arc::new(ControlHandler::new(
             access.clone(),
             secrets.clone(),
@@ -372,6 +376,7 @@ impl AppCore {
         ));
         control_handler.set_files(files.clone());
         control_handler.set_log(mcp_log.clone());
+        control_handler.set_monitor(monitor.clone());
         let session_events = app.clone();
         control_handler.sessions.set_on_change(Box::new(move || {
             let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
@@ -390,6 +395,7 @@ impl AppCore {
             files,
             mcp_log,
             app_update,
+            monitor,
             secrets,
             settings_path,
             askpass: Mutex::new(askpass),
@@ -535,4 +541,46 @@ fn relay_mcp_log(app: &AppHandle, log: &Arc<molecp_data::mcp_log::McpLog>) {
             }
         }
     });
+}
+
+/// Monitor (ADR 0058): `monitors.yaml` in the data folder, its state as the event `monitor`, notifications with a
+/// click that opens the Monitor tab. The scheduler idles while the setting is off.
+fn start_monitor(
+    app: &AppHandle,
+    access: &Arc<EngineAccess>,
+    secrets: &Arc<dyn SecretAccess>,
+) -> Arc<molecp_data::monitor::Monitor> {
+    let monitor = molecp_data::monitor::Monitor::new(
+        molecp_platform::paths::data_dir().join("monitors.yaml"),
+        access.clone(),
+        secrets.clone(),
+    );
+    let events = app.clone();
+    let weak = Arc::downgrade(&monitor);
+    monitor.set_on_change(Box::new(move || {
+        if let Some(m) = weak.upgrade() {
+            let _ = events.emit("monitor", m.view());
+        }
+    }));
+    match molecp_platform::notify::Notifier::new("MoleCP") {
+        Ok(notifier) => {
+            let click_app = app.clone();
+            monitor.set_on_notice(Box::new(move |notice| {
+                let open = click_app.clone();
+                let click: molecp_platform::notify::ClickHandler = Arc::new(move || {
+                    crate::commands::open_main_window(open.clone(), Some("monitor".into()), None);
+                });
+                let notification = molecp_platform::notify::Notification {
+                    tag: format!("monitor-{}", notice.id),
+                    title: notice.title.clone(),
+                    body: notice.body.clone(),
+                    action: None,
+                };
+                let _ = notifier.show(&notification, Some(click));
+            }));
+        }
+        Err(e) => eprintln!("monitor notifications: {e}"),
+    }
+    monitor.start();
+    monitor
 }

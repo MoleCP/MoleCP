@@ -111,7 +111,7 @@
 
 // MARK: Shared types
 
-import type { McpLogEntry, UpdateView } from "./api";
+import type { McpLogEntry, MonitorView, UpdateView } from "./api";
 
 /** SQL dialect of a Data source – MariaDB is "mysql" (ADR 0051), ClickHouse its own (ADR 0052); MongoDB requests and
  *  Redis commands are no SQL (ADR 0054). */
@@ -704,7 +704,8 @@ export type DataEvent =
   /** MCP processes of a former build appeared or ended (reload mcp_log_state) */
   | { name: "mcp-sessions"; payload: Record<string, never> }
   /** Update check (ADR 0057): checking, result or error changed */
-  | { name: "app-update"; payload: UpdateView };
+  | { name: "app-update"; payload: UpdateView }
+  | { name: "monitor"; payload: MonitorView };
 
 type EventPayload<N extends DataEvent["name"]> = Extract<DataEvent, { name: N }>["payload"];
 

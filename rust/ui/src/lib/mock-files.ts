@@ -2,6 +2,7 @@
 // local folder, neutral names only.
 import type { FileEntryView, FileSourceView, FileSourcesView } from "./api";
 import { mockEmit } from "./mock-data";
+import { phraseQuery } from "./search";
 
 type Args = Record<string, unknown>;
 const str = (a: Args, k: string) => String(a[k] ?? "");
@@ -72,8 +73,8 @@ export const fileHandlers: Record<string, (a: Args) => unknown> = {
     return changed();
   },
   file_source_entries: (a) => {
-    const filter = str(a, "filter").toLowerCase();
-    return (entries[str(a, "id")] ?? []).filter((e) => (!a["summaries"] || e.summary) && e.path.toLowerCase().includes(filter));
+    const query = phraseQuery(str(a, "filter"));
+    return (entries[str(a, "id")] ?? []).filter((e) => (!a["summaries"] || e.summary) && query.matches(e.path));
   },
   catalog_clear_all: () => {
     for (const s of sources) Object.assign(s, { updated: "", entries: 0, files: 0, hashed: 0, summaries: 0 });

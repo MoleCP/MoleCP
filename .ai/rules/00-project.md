@@ -25,6 +25,10 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
 - UI conventions: clickable text buttons in the accent color, informational text (version, counts) grey; settings
   apply immediately – the Settings "Close" button with "Changes are saved automatically." only closes the window
   (same as the red close button; no Return shortcut, it would close while typing).
+- Search and filter fields: `|` separates alternatives everywhere (user, 2026-12-08) – use `lib/search.ts`
+  (`phraseQuery` / `wordsQuery`) in the web view and `molecp_core::search::SearchQuery` in Rust, never an own
+  `toLowerCase().includes`. Searches that the backend repeats (menu bar Return, export, file sources) must use the
+  same rule on both sides.
 - Wording: Settings → **Connections** (settings tab id `connections`; its section id `servers` stays for compatibility), a connection has **modules**,
   a group is a **group** (never "department", also not in code), scope **Team / Personal** (ADR 0033).
 - Icons wherever they help recognition (user's wish, 2026-11-24): action buttons, choice dialogs ("Skip" /
@@ -55,6 +59,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
 | `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
+| `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
+| `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
 | `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository |
@@ -180,6 +186,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
 | `data/src/mcp_sessions.rs` | MCP processes of a former build (ADR 0040 addendum 2026-11-30): build id sent with every control request, outdated `--mcp` peers, "End Old Sessions" |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
+| `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
 | `app/src/main.rs` | Tauri app: windows (hidden at start), tray, single instance, startup |
@@ -189,10 +196,10 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `mcp_log` (the Activity tab), `monitor` (Monitor tab, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
-Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045, SetupView (setup wizard),
+Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Monitor / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 
@@ -222,8 +229,10 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
+- `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks – never login values (those are `monitor <id>`
+  entries in `secrets.bin`); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
-  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP

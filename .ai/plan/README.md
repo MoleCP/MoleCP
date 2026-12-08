@@ -31,4 +31,5 @@ Files:
 - `2026-12-terminal-no-shell.md` – terminal on a login without a shell (nologin): check before opening, window stays open on failure (done).
 - `2026-12-setup-wizards.md` – first-start setup wizard, per-type connection wizard, ssh config import, AI clients in one place, consent before reading the user's setup (planned; mockup `mockups/setup-wizards.html`).
 - `2026-12-connection-map.md` – graphical map of server chains (this computer → jump hosts → servers → targets) with live status and dependency highlight in the Connect tab (done in code 2026-12-07; mockup `mockups/connection-map.html`).
+- `2026-12-monitor.md` – Monitor: scheduled checks of web pages, rules → notice/warning/failure/blocker, export/import, MCP tools (done, ADR 0058).
 - `backlog.md` – ideas and known gaps not implemented yet.

@@ -16,6 +16,7 @@ import LogViewer from "../components/LogViewer.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
+import { phraseQuery } from "../lib/search";
 
 const emit = defineEmits<{ openServers: [] }>();
 /** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
@@ -41,9 +42,9 @@ const serverGroups = computed(() => {
 });
 const groups = computed(() => {
   const all = o.data?.favorites ?? [];
-  const q = filter.value.trim().toLowerCase();
-  if (!q) return all;
-  return all.filter((g) => g.name.toLowerCase().includes(q) || o.membersOf(g).some((s) => matchesFilter(s, q)));
+  const query = phraseQuery(filter.value);
+  if (query.empty) return all;
+  return all.filter((g) => query.matches(g.name) || o.membersOf(g).some((s) => matchesFilter(s, filter.value)));
 });
 const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
 

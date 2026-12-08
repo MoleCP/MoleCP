@@ -259,6 +259,8 @@ fn serve<W: Write>(
                     remote_call(name, &arguments, env, tag)
                 } else if molecp_catalog::files::is_file_tool(name) {
                     file_call(name, &arguments, env, tag)
+                } else if matches!(name, "monitor_status" | "monitor_page") {
+                    monitor_call(name, &arguments, env, tag)
                 } else {
                     let mut answer = call_tagged(name, &arguments, env, tag);
                     if name == "find_data" && !answer.is_error {
@@ -293,6 +295,7 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
             .unwrap_or_default()
     };
     let mut tools = list("fileTools");
+    tools.extend(list("monitorTools"));
     tools.extend(list("remoteTools"));
     tools
 }
@@ -366,6 +369,24 @@ fn file_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) ->
         content.push(part.clone());
     }
     json!({"content": content, "isError": is_error})
+}
+
+/// A monitor tool (ADR 0058): answered by the app from the last results – never a new request.
+fn monitor_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
+    let Some(reply) = control::send(
+        &env.control_socket,
+        &tagged(json!({"op": "monitor", "name": name, "arguments": arguments}), call),
+    ) else {
+        return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
+    };
+    let text = reply
+        .get("text")
+        .or_else(|| reply.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("MoleCP sent no answer");
+    let is_error = reply.get("isError").and_then(Value::as_bool).unwrap_or(true)
+        || reply.get("ok").and_then(Value::as_bool) == Some(false);
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
 /// A remote tool call through the app (approval, tunnel, token stay there); the remote result goes back as it is.

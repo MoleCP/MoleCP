@@ -21,6 +21,80 @@ pub fn run(c: &mut Checks) {
     ssh_config_import(c);
     ssh_options(c);
     update_check(c);
+    search_texts(c);
+    monitor_checks(c);
+}
+
+/// Monitor (ADR 0058): a shared file never brings secrets, headers or other URL schemes; imported checks start paused;
+/// the highest matching rule wins and an unreachable page is never OK.
+fn monitor_checks(c: &mut Checks) {
+    use crate::monitor::{self, Condition, Level, Response, Rule};
+    let file = |body: &str| format!("format: molecp-monitors\nversion: 1\nchecks:\n  - id: A\n    name: a\n{body}");
+    let mut ids = || "GEN".to_owned();
+    let mut load = |body: &str| monitor::parse(&file(body), &mut ids);
+    c.expect(
+        load("    url: https://a.example.com/\n").is_ok()
+            && load("    url: file:///etc/passwd\n").is_err()
+            && load("    url: https://a.example.com/\n    headers: x\n").is_err()
+            && load("    url: https://a.example.com/\n    auth:\n      kind: bearer\n      token: x\n").is_err()
+            && load("    url: \"http://127.0.0.1:{port}/\"\n").is_err()
+            && load("    url: https://a.example.com/\n    interval: 5\n").is_err(),
+        "monitor: only http(s), no secrets or headers in the file, {port} needs a module, interval ≥ 30 s",
+    );
+    let mut check = monitor::Check::new("A", "a", "https://a.example.com/");
+    check.rules.push(Rule {
+        level: Level::Warning,
+        condition: Condition::TextContains(vec!["Degraded".into()]),
+    });
+    let page = |text: &str| Response {
+        status: Some(200),
+        text: text.into(),
+        ..Response::default()
+    };
+    let down = Response {
+        error: Some("refused".into()),
+        ..Response::default()
+    };
+    let mut bare = check.clone();
+    bare.rules.clear();
+    c.expect(
+        monitor::evaluate(&check, &page("all degraded"), None).level == Level::Warning
+            && monitor::evaluate(&check, &page("fine"), None).level == Level::Ok
+            && monitor::evaluate(&check, &down, None).level == Level::Blocker
+            && monitor::evaluate(&bare, &down, None).level == Level::Failure,
+        "monitor: rules are case-insensitive, the highest level wins, unreachable is never OK",
+    );
+    c.expect(
+        monitor::visible_text("<html><script>error()</script><p>ok &amp; up</p><!-- error --></html>") == "ok & up",
+        "monitor: rules see the visible text only (no scripts, comments, tags)",
+    );
+    let incoming = monitor::MonitorFile {
+        checks: vec![check.clone()],
+    };
+    let merged = monitor::merge(&monitor::MonitorFile::default(), &incoming, &["A".into()], &|_| None);
+    c.expect(
+        merged
+            .checks
+            .first()
+            .is_some_and(|m| !m.active && m.mcp == monitor::McpAccess::Off),
+        "monitor: imported checks start paused and hidden from AI assistants",
+    );
+}
+
+/// `|` separates alternatives in every search field (user, 2026-12-08); words / phrase rules stay per field.
+fn search_texts(c: &mut Checks) {
+    use crate::search::SearchQuery;
+    let hits = |q: &SearchQuery| ["foo", "bar", "baz"].into_iter().filter(|e| q.matches(&[e])).count();
+    c.expect(
+        hits(&SearchQuery::phrase("ar|az")) == 2 && hits(&SearchQuery::phrase("AR | ")) == 1,
+        "search: `|` alternatives, case and empty parts",
+    );
+    c.expect(
+        SearchQuery::words("shop prod").matches(&["prod-shop-1"])
+            && !SearchQuery::phrase("shop prod").matches(&["prod-shop-1"])
+            && !SearchQuery::phrase("pd").matches(&["shop", "db"]),
+        "search: words in any order, phrases whole, never across two fields",
+    );
 }
 
 /// `ssh:` options of a connection (ADR 0056): a fixed allowlist, typed values, algorithm lists only add to ssh's

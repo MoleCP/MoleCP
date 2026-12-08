@@ -52,6 +52,7 @@
   <li>Creating a connection (wizard)</li>
   <li>Team, personal and sharing</li>
   <li>Data tab</li>
+  <li>Monitor: watch web pages</li>
   <li>AI assistants (MCP)</li>
   <li>Security</li>
   <li>Troubleshooting</li>
@@ -162,6 +163,8 @@ forwards gets one row per module – each connects on its own. The SFTP row belo
     tab and your own tools (DBeaver, browser) use it. The copy icon copies a ready command or JDBC URL.</li>
   <li><b>Modules each have their own tunnel</b>: on a server with <code>mysql</code> and <code>grafana</code> you can
     connect just one of them. Each tunnel logs in on its own – with a security key that is one touch per module.</li>
+  <li><b>Search and filter fields</b> (here and everywhere else in MoleCP) take several alternatives separated by
+    <code>|</code>: <code>prod|stage</code> shows everything that contains “prod” or “stage”.</li>
   <li><b>Mount</b> mounts the SFTP folder (Finder icon opens it, upload by button or drag &amp; drop on the row).</li>
   <li>The <b>file browser</b> (arrows icon) and the <b>terminal</b> open over the same login – one touch for both.
     On a server with <b>SCP only</b> the arrows icon is grey: the file browser needs SFTP, your assistant reads the files
@@ -356,7 +359,38 @@ FROM/JOIN (visible in the sent statement).</p>
   <li>If no tool names MySQL or PostgreSQL, MoleCP assumes MySQL quoting (shown in the Tools pane).</li>
 </ul>
 
-<h2>9. AI assistants (MCP)</h2>
+<h2>9. Monitor: watch web pages</h2>
+<p>Monitor calls status and HTML pages on a schedule and tells you when something breaks – an “uptime robot” inside
+MoleCP. It is off by default: switch it on in <b>Settings → General → Monitor</b> (the setup wizard asks once). Then
+the main window has a <b>Monitor</b> tab and the menu bar panel a Monitor button in the color of the worst check.</p>
+<ul>
+  <li><b>New Check</b>: name, URL (http or https), interval and timeout, and optionally a module it <b>depends on</b>
+    – pick it in the searchable list (e.g. <code>shop-prod+grafana</code>). <code>{port}</code> in the URL is that
+    module's local port. A check through a tunnel runs only while the tunnel is connected; MoleCP never opens a tunnel
+    for a check. If the module is removed later, the check shows <b>Broken</b> – choose another module or delete it.</li>
+  <li><b>Login</b>: none, bearer token, user + password, or OAuth client credentials (token URL, client id, scope).
+    The token, password or client secret is saved in your secret store, never in a file and never exported, and is
+    sent only to the check's host.</li>
+  <li><b>Rules</b> (<b>+ Add Rule</b>): each sets a level – <b>notice</b>, <b>warning</b>, <b>failure</b> or
+    <b>blocker</b> – when its condition matches: unreachable, text contains / text missing (several words separated by
+    commas), HTTP status (<code>5xx</code>, <code>404</code>), slower than, redirected elsewhere (a login or
+    maintenance page that still answers 200), certificate expires in less than N days, page changed. Several rules may
+    lead to the same level; the highest matching level wins. Text is matched in the page's <b>visible text</b> –
+    without scripts, styles and HTML tags, upper/lower case ignored. Pages built only with JavaScript show almost no
+    text; check a status or API URL there.</li>
+  <li><b>Notifications</b> per check (bell icon): from which level, after how many failed checks in a row, and
+    “when OK again”. Only a change notifies, not every check. <b>Mute</b> silences a check for 1 hour, 4 hours or until
+    tomorrow morning.</li>
+  <li><b>Export / Import</b> (icons next to New Check): pick the checks; a file never contains login values or what
+    you share with AI assistants. The import shows what is new or changed and which hosts will be called – new checks
+    start <b>paused</b> until you switch them on.</li>
+  <li><b>AI assistants</b> (sparkles icon per check): off (default), status only, or status and page text. With
+    MCP and <b>Settings → MCP → Monitor tools</b> on, an assistant can ask “which servers have certificate problems?”
+    (<i>monitor_status</i>) or read the text of a page as fetched by its last check (<i>monitor_page</i>) – it never
+    triggers a request itself.</li>
+</ul>
+
+<h2>10. AI assistants (MCP)</h2>
 <p>Under <b>Settings → MCP</b> MoleCP registers itself with one click in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build (formerly Cursor), Antigravity, Gemini CLI, Windsurf or OpenCode – assistants that are not installed are listed under “Show … more”. For Claude Code and Codex MoleCP copies the command to run in a terminal; for the others it adds its entry to the assistant's config file (listed there as
 <b>MoleCP</b>; other assistants: see below). The assistant can then
 list your databases, find the right tables (<i>find_data</i>, using the team <b>glossary</b> and your <b>data
@@ -504,7 +538,7 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
     menu. The trash button deletes the files and the calls shown.</li>
 </ul>
 
-<h2 class="page-break">10. Security</h2>
+<h2 class="page-break">11. Security</h2>
 <ul>
   <li>MoleCP uses OpenSSH with its own config (<code>connections.conf</code> in <code>~/Library/Caches/MoleCP</code>, Linux <code>/run/user/&lt;uid&gt;/molecp</code>); your
     <code>~/.ssh/config</code> is only touched by the optional SSH Export.</li>
@@ -527,7 +561,7 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
     folder; local folders on network mounts are refused.</li>
 </ul>
 
-<h2>11. Troubleshooting</h2>
+<h2>12. Troubleshooting</h2>
 <p>First step for any connection problem: the <b>log</b> icon of the row (full ssh output). <b>Settings → General →
 Support → Copy Diagnostics</b> collects versions, setup and recent logs without secrets – send it to the team.</p>
 <table>

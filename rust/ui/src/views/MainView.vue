@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Main window: toolbar tabs like Settings – Connect ⌘1, Data ⌘2, Activity ⌘3 (only while MCP is enabled – ADR 0040;
+// Main window: toolbar tabs like Settings – Connect ⌘1, Data ⌘2, Monitor ⌘3 (only while Monitor is on – ADR 0058),
+// Activity next (only while MCP is enabled – ADR 0040;
 // live without log files, its icon shows running calls and new ones). Connections and the MCP configuration are
 // Settings tabs (ADR 0045). The gear (⌘,) opens Settings from every tab.
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
@@ -15,6 +16,7 @@ import ConnectTab from "./ConnectTab.vue";
 // Data and Activity tabs carry CodeMirror – loaded on first use, not with the main window.
 const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
 const ActivityTab = defineAsyncComponent(() => import("./mcp/ActivityTab.vue"));
+const MonitorTab = defineAsyncComponent(() => import("./MonitorTab.vue"));
 import Toasts from "../components/Toasts.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 
@@ -29,12 +31,14 @@ o.start();
 st.start();
 
 const mcpEnabled = computed(() => st.settings?.mcpEnabled ?? o.data?.mcpEnabled ?? false);
+const monitorOn = computed(() => st.settings?.monitorEnabled ?? false);
 const tabs = computed(() => {
   const list: { id: MainTab; title: string; icon: IconName; key: string }[] = [
     { id: "connect", title: "Connect", icon: "boltHorizontal", key: "1" },
     { id: "data", title: "Data", icon: "stack3d", key: "2" },
   ];
-  if (activityOn.value) list.push({ id: "activity", title: "Activity", icon: "pulse", key: "3" });
+  if (monitorOn.value) list.push({ id: "monitor", title: "Monitor", icon: "heartbeat", key: String(list.length + 1) });
+  if (activityOn.value) list.push({ id: "activity", title: "Activity", icon: "pulse", key: String(list.length + 1) });
   return list;
 });
 /** Live activity needs MCP access only – log files are optional (ADR 0040 addendum 2026-11-30). */
@@ -43,6 +47,7 @@ const activityOn = mcpEnabled;
 const current = computed<MainTab>(() => {
   const t = st.ui("mainTab");
   if (t === "data") return "data";
+  if (t === "monitor" && monitorOn.value) return "monitor";
   if (t === "activity" && activityOn.value) return "activity";
   return "connect"; // also the former tabs "servers" / "mcp" of builds before 2026-11-30
 });
@@ -167,6 +172,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
     <main class="content">
       <ConnectTab v-if="current === 'connect'" @open-servers="api.openSettings('connections', 'servers')" />
       <DataTab v-else-if="current === 'data'" />
+      <MonitorTab v-else-if="current === 'monitor'" />
       <ActivityTab v-else-if="current === 'activity'" />
     </main>
     <Toasts />

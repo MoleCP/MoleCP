@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use molecp_core::config::{self, GlobalOptions, PersonalLogin, ResolvedLogin, SelectedServer};
 use molecp_core::connections::{self, ConnectionsFile};
 use molecp_core::models::{self, DatabaseEngine, LoginAuth, ServerEntry};
+use molecp_core::search::SearchQuery;
 use molecp_core::text::trim_blank;
 
 use crate::settings::{DatabaseLogin, FileModuleSettings, IdentityAuth, Settings, SshIdentity};
@@ -81,14 +82,10 @@ impl Catalog {
 
     /// Servers by group (file order), filtered by name, host or group.
     pub fn grouped(&self, filter: &str) -> Vec<(String, Vec<&ServerEntry>)> {
-        let query = trim_blank(filter).to_lowercase();
+        let query = SearchQuery::phrase(filter);
         let mut result: Vec<(String, Vec<&ServerEntry>)> = Vec::new();
         for server in self.selectable() {
-            if !query.is_empty()
-                && !server.display_name().to_lowercase().contains(&query)
-                && !server.host.to_lowercase().contains(&query)
-                && !server.group.to_lowercase().contains(&query)
-            {
+            if !query.matches(&[&server.display_name(), &server.host, &server.group]) {
                 continue;
             }
             match result.iter_mut().find(|(name, _)| *name == server.group) {
@@ -99,24 +96,15 @@ impl Catalog {
         result
     }
 
-    /// Menu bar search: servers whose name, alias, host or group contain every word.
+    /// Menu bar search: servers whose name, host or group contain every word of one `|` alternative
+    /// (`molecp_core::search`; the panel's `matchesSearch` shows the same hits).
     pub fn search(&self, text: &str) -> Vec<&ServerEntry> {
-        let words: Vec<String> = text
-            .to_lowercase()
-            .split(' ')
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if words.is_empty() {
+        let query = SearchQuery::words(text);
+        if query.is_empty() {
             return Vec::new();
         }
         self.selectable()
-            .filter(|s| {
-                let hay = [s.display_name(), s.host.clone(), s.group.clone()]
-                    .join(" ")
-                    .to_lowercase();
-                words.iter().all(|w| hay.contains(w.as_str()))
-            })
+            .filter(|s| query.matches(&[&s.display_name(), &s.host, &s.group]))
             .collect()
     }
 

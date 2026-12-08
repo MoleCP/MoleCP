@@ -3,6 +3,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { dataApi, errorText, mcpApi, onDataEvent, type CatalogServer, type DatabaseLogin, type DatabaseLogins, type Engine, type ServerSchema } from "../lib/api-data";
+import { wordsQuery } from "../lib/search";
 
 export interface LoginDraft {
   original: DatabaseLogin | null;
@@ -34,9 +35,8 @@ export const useMcpCatalog = defineStore("mcp-catalog", () => {
   /** Tables whose name or comment contains all words of the filter */
   const rows = computed(() => {
     const tables = schema.value?.tables ?? [];
-    const words = filter.value.toLowerCase().split(" ").filter(Boolean);
-    if (!words.length) return tables;
-    return tables.filter((t) => words.every((w) => `${t.qualifiedName} ${t.note ?? ""}`.toLowerCase().includes(w)));
+    const query = wordsQuery(filter.value);
+    return query.empty ? tables : tables.filter((t) => query.matches(t.qualifiedName, t.note));
   });
   const table = computed(() => schema.value?.tables.find((t) => t.qualifiedName === selectedTable.value) ?? null);
 

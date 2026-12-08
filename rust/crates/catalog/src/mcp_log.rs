@@ -53,6 +53,8 @@ pub enum Kind {
     Files,
     /// Tools of a remote MCP server (ADR 0034).
     Remote,
+    /// Web page checks (Monitor, ADR 0058).
+    Monitor,
     /// A tool this build does not know.
     Other,
 }
@@ -237,6 +239,9 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         // the app replaces the request with the statement it built and sent
         "browse_table" => (Kind::Database, server(), text(arguments, "table")),
         "list_file_sources" => (Kind::Files, None, None),
+        // no single target – "all checks" names the flow view's node (a nameless node was hard to read)
+        "monitor_status" => (Kind::Monitor, Some("all checks".to_owned()), text(arguments, "search")),
+        "monitor_page" => (Kind::Monitor, text(arguments, "check"), None),
         "find_files" => (Kind::Files, source(), text(arguments, "keywords")),
         "access_files" => (Kind::Files, source(), None),
         "list_files" | "file_info" | "read_file" | "refresh_files" | "save_file_summary" => {

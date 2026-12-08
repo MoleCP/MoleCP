@@ -5,13 +5,14 @@ import { useBrowser } from "./browserKey";
 import { kindClass, kindOfType, shortType } from "./dataFormat";
 import { hideTip, showTip, tipHeader } from "./tooltip";
 import { h } from "vue";
+import { phraseQuery } from "../../lib/search";
 
 const browser = useBrowser();
 const all = computed(() => browser.allColumns);
 const hidden = computed(() => browser.hidden(browser.tableHiddenKey));
 const listed = computed(() => {
-  const query = browser.columnSearch.trim().toLowerCase();
-  return query ? all.value.filter((c) => c.toLowerCase().includes(query)) : all.value;
+  const query = phraseQuery(browser.columnSearch);
+  return query.empty ? all.value : all.value.filter((c) => query.matches(c));
 });
 
 function toggle(column: string, show: boolean) {

@@ -2,6 +2,7 @@
 // `connect_topology` (molecp_core::topology – the graph exists there once) and the overview it already has.
 // Pure functions: which nodes are shown, their status, pixel positions. No API calls here.
 import type { ServerView, TopologyNode, TopologyView } from "./api";
+import { phraseQuery } from "./search";
 
 export type MapState = "idle" | "connecting" | "key" | "connected" | "failed" | "local";
 
@@ -244,11 +245,11 @@ export function edgePath(from: Placed, to: Placed): string {
 
 /** Search: matching nodes, everything on their way and behind them. `null` = no search. */
 export function matching(map: TopologyView, query: string): Set<string> | null {
-  const q = query.trim().toLowerCase();
-  if (!q) return null;
+  const q = phraseQuery(query);
+  if (q.empty) return null;
   const out = new Set<string>();
   for (const n of map.nodes) {
-    if (n.kind === "this" || !`${n.label} ${n.detail} ${n.group}`.toLowerCase().includes(q)) continue;
+    if (n.kind === "this" || !q.matches(n.label, n.detail, n.group)) continue;
     chain(map, n.key).forEach((c) => out.add(c.key));
     dependants(map, n.key).forEach((d) => out.add(d.key));
   }

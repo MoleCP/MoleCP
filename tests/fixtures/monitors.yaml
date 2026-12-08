@@ -1,0 +1,69 @@
+# Synthetic Monitor checks (ADR 0058) – every login kind, rule condition and option once. Invented hosts only.
+format: molecp-monitors
+version: 1
+checks:
+  - id: 2F0C9A41-5D7E-4C1B-9F30-6A1E2B7C8D01
+    name: Shop checkout
+    url: https://shop.example.com/checkout
+    interval: 60
+    timeout: 10
+    rules:
+      - level: blocker
+        when: unreachable
+      - level: failure
+        when: status
+        value: 5xx, 404
+      - level: warning
+        when: slower-than
+        value: 2000
+      - level: notice
+        when: cert-expires
+        value: 14
+    mcp: content
+  - id: 7B3E5C12-0A4D-4E8F-B2C6-9D1F3A5E7B02
+    name: Billing status
+    url: "http://127.0.0.1:{port}/status"
+    requires:
+      connection: 91B20D4F-7C2A-4E1B-8D3F-5A6B7C8D9E03
+      module: grafana
+      label: shop-prod+grafana
+    interval: 300
+    timeout: 20
+    auth:
+      kind: basic
+      user: monitor
+    rules:
+      - level: failure
+        when: text-contains
+        value:
+          - degraded
+          - 'service unavailable, retry'
+          - '"status":"down"'
+      - level: warning
+        when: text-missing
+        value: '"status":"ok"'
+      - level: warning
+        when: redirected
+    notify:
+      enabled: no
+      from: warning
+      after: 3
+      recovery: no
+    mcp: status
+  - id: C4D5E6F7-1A2B-4C3D-8E9F-0A1B2C3D4E04
+    name: Partner API
+    url: https://api.partner.example.com/health
+    active: no
+    auth:
+      kind: oauth
+      token-url: https://login.partner.example.com/oauth/token
+      client-id: molecp-monitor
+      scope: health.read
+    rules:
+      - level: notice
+        when: changed
+  - id: D1E2F3A4-B5C6-4D7E-8F90-A1B2C3D4E505
+    name: Status page
+    url: https://status.example.com/
+    interval: 900
+    auth: bearer

@@ -5,6 +5,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api, type McpLogEntry, type McpLogKind, type McpLogState } from "../lib/api";
 import { onDataEvent } from "../lib/api-data";
+import { wordsQuery } from "../lib/search";
 
 /** Entries the live list keeps (the app keeps the same number). */
 const LIVE_LIMIT = 500;
@@ -24,7 +25,7 @@ export function targetKey(e: McpLogEntry): string {
 export function targetTitle(kind: McpLogKind, target: string): string {
   if (kind === "catalog") return "Catalog & glossary";
   if (target) return target;
-  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : "Other";
+  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : "Other";
 }
 export const clientTitle = (e: McpLogEntry) => e.client || "AI assistant";
 
@@ -177,15 +178,11 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   const rows = computed(() => {
     const source = view.value === "live" ? (paused.value ?? live.value) : dayEntries.value;
     const f = filter.value;
-    const words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
+    const query = wordsQuery(f.text);
     return source
       .filter((e) => !f.clients.length || f.clients.includes(clientTitle(e)))
       .filter((e) => !f.targets.length || f.targets.includes(targetKey(e)))
-      .filter((e) => {
-        if (!words.length) return true;
-        const hay = `${e.tool} ${e.target ?? ""} ${e.request ?? ""} ${clientTitle(e)} ${Object.values(e.details ?? {}).join(" ")}`.toLowerCase();
-        return words.every((w) => hay.includes(w));
-      })
+      .filter((e) => query.matches(e.tool, e.target, e.request, clientTitle(e), ...Object.values(e.details ?? {})))
       .slice()
       .sort((a, b) => b.time - a.time);
   });

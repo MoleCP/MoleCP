@@ -29,6 +29,7 @@ const STEPS: { id: string; title: string; icon: IconName; optional?: boolean }[]
   { id: "security", title: "Security", icon: "shield" },
   { id: "app", title: "App", icon: "window" },
   { id: "ai", title: "AI assistants", icon: "sparkles", optional: true },
+  { id: "monitor", title: "Monitor", icon: "heartbeat", optional: true },
   { id: "done", title: "Done", icon: "check" },
 ];
 const step = ref(0);
@@ -270,6 +271,22 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           </div>
         </template>
 
+        <!-- Monitor (ADR 0058) -->
+        <template v-else-if="current === 'monitor'">
+          <h2>Watch web pages? <span class="muted optional">optional</span></h2>
+          <p class="lead">Monitor checks status and HTML pages on a schedule – directly or through a tunnel – and tells you when something breaks.</p>
+          <div class="box">
+            <div class="r top">
+              <Switch :model-value="s.monitorEnabled" @update:model-value="st.patch({ monitorEnabled: $event })" />
+              <div class="col grow"><span>Monitor tab</span><span class="muted small">Rules raise notice, warning, failure or blocker (e.g. “text contains degraded”, “certificate expires in 14 days”); notifications per check. Off: no tab and no requests – switch it on later in Settings → General.</span></div>
+            </div>
+            <div class="r top">
+              <Switch :model-value="s.monitorMcp" :disabled="!s.monitorEnabled || !s.mcpEnabled" @update:model-value="st.patch({ monitorMcp: $event })" />
+              <div class="col grow"><span>Let AI assistants ask about checks</span><span class="muted small">Only checks you share – each check decides: off, status only, or status and page text.</span></div>
+            </div>
+          </div>
+        </template>
+
         <!-- Done -->
         <template v-else>
           <div class="hero">
@@ -283,6 +300,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}</span><button class="link small" @click="go(4)">Change</button></div>
             <div class="r"><Icon name="window" /><span class="grow">{{ s.menuBarEnabled ? "Menu bar / tray icon" : "No menu bar icon" }} · {{ s.launchAtLogin ? "open at login" : "not at login" }}</span><button class="link small" @click="go(5)">Change</button></div>
             <div class="r"><Icon name="sparkles" /><span class="grow">{{ s.mcpEnabled ? `MCP on · ${clients.filter((c) => c.status === "registered").length} assistant(s) set up` : "AI assistants off" }}</span><button class="link small" @click="go(6)">Change</button></div>
+            <div class="r"><Icon name="heartbeat" /><span class="grow">{{ s.monitorEnabled ? "Monitor on" : "Monitor off" }}</span><button class="link small" @click="go(7)">Change</button></div>
           </div>
         </template>
       </div>

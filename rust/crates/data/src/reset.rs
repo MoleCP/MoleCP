@@ -223,7 +223,10 @@ pub fn plan(level: Level, ctx: &Context) -> Plan {
                     action: Action::Remove(paths),
                 });
             };
-            folder("Connections, glossary and data catalog", vec![p.data_dir.clone()]);
+            folder(
+                "Connections, monitor checks, glossary and data catalog",
+                vec![p.data_dir.clone()],
+            );
             if p.config_dir != p.data_dir {
                 folder("Settings", vec![p.config_dir.clone()]);
             }
