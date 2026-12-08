@@ -920,7 +920,7 @@ const MOCK_UPDATE: UpdateAvailable = {
   installHint:
     "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not notarized: allow it once in System Settings → Privacy & Security → Open Anyway.",
 };
-let updateView: UpdateView = { current: "0.13.0", checking: false, checkedAt: "2026-12-08 09:12:00", error: null, available: null };
+let updateView: UpdateView = { current: "0.14.0", checking: false, checkedAt: "2026-12-08 09:12:00", error: null, available: null };
 const mockUpdate = (): UpdateView => (settings.updateCheck ? updateView : { ...updateView, checkedAt: null, available: null });
 
 const handlers: Record<string, (a: Args) => unknown> = {

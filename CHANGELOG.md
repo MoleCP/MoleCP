@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-08
 
+- **Version 0.14.0** (was 0.13.0).
 - **Monitor – watch web pages** (optional, off by default; Settings → General → Monitor, the setup wizard asks
   once): a new **Monitor** tab checks status and HTML pages on a schedule – directly or through a connection's tunnel
   (`{port}` = the module's local port; a check never opens a tunnel, it waits). Rules added with **+** raise
