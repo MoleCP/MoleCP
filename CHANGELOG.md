@@ -5,6 +5,17 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-08
+
+- **Update check**: MoleCP looks for a newer version on GitHub at launch and once a day and shows it in
+  **Settings → General → Updates** (*Version … is available*) and as a small *Update …* link in the menu bar panel.
+  **Download** opens exactly the file your computer needs – the disk image on a Mac, the AppImage or the `.deb` on
+  Linux, for your processor – so you no longer have to pick from the list; *Release Notes* opens the release page.
+  MoleCP never downloads or installs anything itself, and only regular releases are offered (no beta builds or
+  pre-releases). *Check for new versions* is on by default; *Check Now* asks right away.
+- **macOS download is a disk image**: the release now has `MoleCP_<version>_macos_universal.dmg` instead of a ZIP –
+  open it and drag MoleCP onto *Applications*. The release notes start with a table *Which file do I need?*
+
 ### Build 2026-12-07
 
 - **Version 0.13.0** (was 0.12.0).

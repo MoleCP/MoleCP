@@ -62,3 +62,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0054 | MongoDB and Redis as database engines: parsed requests / a command allowlist, never evaluated text |
 | 0055 | The user's own setup (`~/.ssh` keys, ssh config) and servers are read only on an explicit click, every time |
 | 0056 | A connection's `ssh:` block: a fixed allowlist of plain ssh options; algorithm lists only add to ssh's defaults |
+| 0057 | Update check suggests a newer regular release with a direct link for this computer, never installs; macOS ships as a disk image |

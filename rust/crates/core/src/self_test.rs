@@ -20,6 +20,7 @@ pub fn run(c: &mut Checks) {
     ssh_config_reader(c);
     ssh_config_import(c);
     ssh_options(c);
+    update_check(c);
 }
 
 /// `ssh:` options of a connection (ADR 0056): a fixed allowlist, typed values, algorithm lists only add to ssh's
@@ -766,6 +767,101 @@ fn reset(c: &mut Checks) {
     c.expect(
         !is_generated_config("Host mine\n  HostName example.com\n"),
         "reset: a foreign generated-servers.conf stays",
+    );
+}
+
+/// Update check (ADR 0057): only regular releases newer than this build, the file for this computer, links only of
+/// this repository – the release list is untrusted network input.
+fn update_check(c: &mut Checks) {
+    use crate::update::{Arch, Package, Release, Version, newest};
+    let current = Version {
+        major: 0,
+        minor: 13,
+        patch: 0,
+    };
+    let release = |tag: &str, files: &[&str]| Release {
+        tag: tag.to_owned(),
+        assets: files
+            .iter()
+            .map(|f| {
+                (
+                    (*f).to_owned(),
+                    format!("https://github.com/MoleCP/MoleCP/releases/download/{tag}/{f}"),
+                )
+            })
+            .collect(),
+        ..Release::default()
+    };
+    let mac = Some(Package::MacDmg);
+    let all = |v: &str| {
+        vec![
+            format!("MoleCP_{v}_macos_universal.dmg"),
+            format!("MoleCP_{v}_amd64.AppImage"),
+            format!("MoleCP_{v}_aarch64.AppImage"),
+            format!("MoleCP_{v}_amd64.deb"),
+            format!("MoleCP_{v}_arm64.deb"),
+        ]
+    };
+    let files_014 = all("0.14.0");
+    let files_014: Vec<&str> = files_014.iter().map(String::as_str).collect();
+    let r014 = release("v0.14.0", &files_014);
+
+    c.expect(
+        newest(&[release("v0.13.0", &[]), release("v0.12.1", &[])], current, mac).is_none(),
+        "update: the same or an older version is no update",
+    );
+    let mut pre = release("v0.15.0", &[]);
+    pre.prerelease = true;
+    let mut draft = release("v0.16.0", &[]);
+    draft.draft = true;
+    c.expect(
+        newest(&[pre, draft, release("v0.14.0-beta.2", &[])], current, mac).is_none(),
+        "update: drafts, pre-releases and suffixed tags are never offered",
+    );
+    let offer = newest(&[release("v0.13.1", &[]), r014.clone()], current, mac);
+    c.expect(
+        offer.as_ref().is_some_and(|o| {
+            o.version.to_string() == "0.14.0"
+                && o.release_url == "https://github.com/MoleCP/MoleCP/releases/tag/v0.14.0"
+                && o.download.as_ref().is_some_and(|d| {
+                    d.url == "https://github.com/MoleCP/MoleCP/releases/download/v0.14.0/MoleCP_0.14.0_macos_universal.dmg"
+                })
+        }),
+        "update: the newest release and the disk image for macOS",
+    );
+    let file = |package: Package| {
+        newest(std::slice::from_ref(&r014), current, Some(package)).and_then(|o| o.download.map(|d| d.file_name))
+    };
+    c.expect(
+        file(Package::AppImage(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.AppImage")
+            && file(Package::AppImage(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_aarch64.AppImage")
+            && file(Package::Deb(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.deb")
+            && file(Package::Deb(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64.deb"),
+        "update: the Linux file matches architecture and package type",
+    );
+    c.expect(
+        Package::detect("linux", "x86_64", true) == Some(Package::AppImage(Arch::X86_64))
+            && Package::detect("linux", "aarch64", false) == Some(Package::Deb(Arch::Aarch64))
+            && Package::detect("macos", "aarch64", false) == mac
+            && Package::detect("linux", "riscv64", false).is_none()
+            && Package::detect("windows", "x86_64", false).is_none(),
+        "update: the package is detected from OS, architecture and $APPIMAGE",
+    );
+    let mut foreign = r014.clone();
+    foreign.assets = vec![(
+        "MoleCP_0.14.0_macos_universal.dmg".to_owned(),
+        "https://example.com/MoleCP_0.14.0_macos_universal.dmg".to_owned(),
+    )];
+    let offer = newest(&[foreign], current, mac);
+    c.expect(
+        offer.is_some_and(|o| {
+            o.download.is_none() && o.release_url == "https://github.com/MoleCP/MoleCP/releases/tag/v0.14.0"
+        }),
+        "update: a link outside the repository's release files is never used",
+    );
+    c.expect(
+        newest(&[release("v0.14.0", &["MoleCP_0.14.0_amd64.deb"])], current, mac).is_some_and(|o| o.download.is_none()),
+        "update: without a file for this computer only the release page is linked",
     );
 }
 

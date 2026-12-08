@@ -4,6 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type MainTab } from "../lib/api";
 import { groupServers, matchesSearch } from "../lib/format";
+import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { useOverview } from "../stores/overview";
@@ -158,6 +159,7 @@ onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
 });
+const update = useAppUpdate();
 </script>
 
 <template>
@@ -167,6 +169,12 @@ onMounted(() => {
         <span class="nowrap">
           <strong>MoleCP</strong>
           <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
+          <button
+            v-if="update?.available"
+            class="link small update"
+            v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
+            @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
+          ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
         </span>
         <span class="muted small">{{ summary }}</span>
       </div>
@@ -305,4 +313,5 @@ footer { gap: 6px; padding: 8px 10px; flex: none; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .version { margin-left: 5px; }
+.update { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; }
 </style>

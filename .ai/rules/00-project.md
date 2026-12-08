@@ -57,6 +57,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
+| `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
 | `ssh/src/lib.rs` | Pure SSH logic root – no I/O |
@@ -161,6 +162,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
 | `engine/src/hooks.rs` | What the managers need from `molecp-auth` |
 | `data/src/lib.rs` | Database and MCP parts root |
+| `data/src/app_update.rs` | Update check (ADR 0057): GitHub release list over the system curl at launch + daily, state for Settings → General / panel – only suggests, never downloads |
 | `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, mongosh script, redis-cli) |
 | `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy, local files |
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
@@ -221,7 +223,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
-  extra groups (`extraCategories`), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP

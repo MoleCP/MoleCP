@@ -250,6 +250,8 @@ pub struct AppCore {
     pub files: Arc<molecp_data::files::FileAccess>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by Settings → MCP.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
+    /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
+    pub app_update: Arc<molecp_data::app_update::AppUpdate>,
     pub secrets: Arc<dyn SecretAccess>,
     pub settings_path: PathBuf,
     askpass: Mutex<Option<AskpassServer>>,
@@ -352,6 +354,15 @@ impl AppCore {
         mcp_log.rotate(settings.mcp_log_days);
         relay_mcp_log(app, &mcp_log);
 
+        // update check (ADR 0057): at launch (after a short delay) and once a day while the setting is on
+        let app_update = Arc::new(molecp_data::app_update::AppUpdate::new(env!("CARGO_PKG_VERSION")));
+        let update_events = app.clone();
+        app_update.set_on_change(Box::new(move |view| {
+            let _ = update_events.emit("app-update", view);
+        }));
+        let update_engine = Arc::downgrade(&engine);
+        app_update.start(move || update_engine.upgrade().is_some_and(|e| e.settings().update_check));
+
         let control_handler = Arc::new(ControlHandler::new(
             access.clone(),
             secrets.clone(),
@@ -378,6 +389,7 @@ impl AppCore {
             remote,
             files,
             mcp_log,
+            app_update,
             secrets,
             settings_path,
             askpass: Mutex::new(askpass),

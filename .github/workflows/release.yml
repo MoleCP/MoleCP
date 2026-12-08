@@ -80,19 +80,24 @@ jobs:
         env:
           MOLECP_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
         run: rust/build.sh --macos
-      - name: The ZIP contains no connections file
+      - name: The disk image holds the signed app and no connections file
         run: |
-          if unzip -l rust/release/MoleCP.zip | grep -E '(servers|connections)\.yaml'; then
-            echo "connections file in the ZIP"; exit 1
-          fi
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" rust/release/MoleCP.dmg
+          found="$(find "$mnt" \( -name servers.yaml -o -name connections.yaml \) -print)"
+          if codesign --verify --strict --deep "$mnt/MoleCP.app"; then signed=0; else signed=1; fi
+          hdiutil detach "$mnt"
+          [[ -z "$found" ]] || { echo "connections file in the disk image: $found"; exit 1; }
+          [[ "$signed" == 0 ]] || { echo "the app in the disk image fails codesign --verify"; exit 1; }
+      # The update check of the app (ADR 0057) looks for exactly this name – change both together.
       - name: Versioned file name
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: mv rust/release/MoleCP.zip "rust/release/MoleCP_${VERSION}_macos_universal.zip"
+        run: mv rust/release/MoleCP.dmg "rust/release/MoleCP_${VERSION}_macos_universal.dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: rust/release/*.zip
+          path: rust/release/*.dmg
           if-no-files-found: error
           retention-days: 7
 
@@ -153,12 +158,23 @@ jobs:
 
           ## Install
 
-          - **macOS 14+** (Apple Silicon and Intel): \`MoleCP_${VERSION}_macos_universal.zip\` – unzip, move \`MoleCP.app\` to
-            \`/Applications\`. The app is not notarized; remove the download quarantine once:
-            \`xattr -dr com.apple.quarantine "/Applications/MoleCP.app"\`
-          - **Linux**: \`.deb\` (\`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`) or the AppImage – amd64 and arm64
-            (\`aarch64\`). Save the AppImage as \`~/Applications/MoleCP.AppImage\` (\`chmod +x\`) and replace it under
-            that name on updates: "Open at login" and the MCP setup store its path.
+          Which file do I need? MoleCP finds it for you: Settings → General → Updates offers the file for your
+          computer once a newer version is published.
+
+          | Your computer | File |
+          |---|---|
+          | Mac (Apple Silicon or Intel), macOS 14+ | \`MoleCP_${VERSION}_macos_universal.dmg\` |
+          | Linux PC (x86_64 / amd64), Debian, Ubuntu & co. | \`MoleCP_${VERSION}_amd64.deb\` |
+          | Linux PC (x86_64 / amd64), any other distribution | \`MoleCP_${VERSION}_amd64.AppImage\` |
+          | Linux ARM (aarch64 / arm64), Debian, Ubuntu & co. | \`MoleCP_${VERSION}_arm64.deb\` |
+          | Linux ARM (aarch64 / arm64), any other distribution | \`MoleCP_${VERSION}_aarch64.AppImage\` |
+
+          - **macOS**: open the disk image and drag \`MoleCP\` onto \`Applications\`. The app is not notarized; remove
+            the download quarantine once: \`xattr -dr com.apple.quarantine "/Applications/MoleCP.app"\` (or System
+            Settings → Privacy & Security → Open Anyway).
+          - **Linux**: \`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`, or save the AppImage as
+            \`~/Applications/MoleCP.AppImage\` (\`chmod +x\`) and replace it under that name on updates: "Open at
+            login" and the MCP setup store its path.
           - User guide: \`MoleCP-User-Guide.pdf\`. Checksums: \`sha256sum -c SHA256SUMS\`.
           EOF
           } > notes.md

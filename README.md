@@ -278,8 +278,8 @@ The [user guide](docs/MoleCP-User-Guide.pdf) explains every tab with screenshots
 
 Downloads: [GitHub Releases](https://github.com/MoleCP/MoleCP/releases).
 
-**macOS 14+** (Apple Silicon and Intel): unzip `MoleCP_<version>_macos_universal.zip` and move `MoleCP.app` to
-`/Applications`. The app is ad-hoc signed but not notarized, so remove the download quarantine once:
+**macOS 14+** (Apple Silicon and Intel): open `MoleCP_<version>_macos_universal.dmg` and drag `MoleCP` onto
+`Applications`. The app is ad-hoc signed but not notarized, so remove the download quarantine once:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/MoleCP.app"
@@ -294,6 +294,9 @@ its path, so an update replaces the file under the same name. It needs `openssh-
 Keyring, KWallet, KeePassXC) for saved secrets and on GNOME the AppIndicator extension for the tray icon.
 `testenv/setup-linux.sh` checks and – after asking – installs the packages (pacman / apt / dnf); Arch / CachyOS
 notes: [docs/linux-cachyos-dev.md](docs/linux-cachyos-dev.md).
+
+**Updates:** MoleCP checks GitHub for a newer release at launch and once a day (Settings → General → Updates, on by
+default) and offers the download for exactly your system – it never installs anything itself.
 
 Database clients, sshfs and the AWS tools are only needed for the modules you use – Settings → **Requirements** lists
 exactly those.
@@ -360,7 +363,7 @@ rust/cargo test --workspace --locked                # rust/cargo = cargo with th
 tests/regression.sh                                 # golden files, round trips, self-test
 cd rust/ui && npm run dev                           # UI in the browser against mocks
 rust/build.sh                                       # full build: every platform this machine can build → rust/release/
-rust/build.sh --macos                               # macOS app + ZIP only (--native: this Mac's architecture)
+rust/build.sh --macos                               # macOS app + disk image only (--native: this Mac's architecture)
 rust/build.sh --linux                               # .deb + AppImage (amd64, arm64) via Docker
 git tag v0.12.0 && git push origin v0.12.0         # GitHub builds all platforms → draft release (ADR 0038)
 ```

@@ -26,3 +26,7 @@ no Apple Developer ID yet, so the macOS app cannot be notarized.
 
 **Rejected:** building with plain cargo/tauri steps in the workflow (a second recipe that drifts from `build.sh`);
 publishing automatically (a wrong tag would ship at once); QEMU-emulated arm64 (≈5× slower).
+
+**Addendum 2026-12-08 (ADR 0057):** macOS ships as a disk image `MoleCP_<version>_macos_universal.dmg` (local builds
+`release/MoleCP.dmg`), no ZIP any more. The release notes start with a "which file do I need" table; the app's update
+check links the file for the user's computer by its exact name.

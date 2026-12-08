@@ -114,15 +114,27 @@ build_macos() {
     done
     codesign -dv "$app" 2>&1 | grep -E "flags=" || true
 
-    # 5. ZIP for sharing (ditto keeps the signature) – not for a native build (one architecture, other optimization)
+    # 5. Disk image for sharing (ADR 0057: one file, drag onto Applications – no ZIP any more) – not for a native
+    #    build (one architecture, other optimization). Plain hdiutil, no Finder window layout: Tauri's DMG bundler
+    #    scripts the Finder with AppleScript, which hangs on headless CI runners. ditto keeps the signature.
     (( KEEP_BUILD )) || rm -rf ui/node_modules
     if (( NATIVE )); then
-        echo "Built $app (native ${TARGETS[1]}, not for sharing – no ZIP)"
+        echo "Built $app (native ${TARGETS[1]}, not for sharing – no disk image)"
         return
     fi
-    rm -f release/MoleCP.zip
-    ditto -c -k --keepParent "$app" release/MoleCP.zip
-    echo "Built $app and release/MoleCP.zip"
+    local stage
+    stage="$(mktemp -d)"
+    trap "rm -rf ${(q)stage}" EXIT   # expanded now: the local is gone when the trap runs
+    ditto "$app" "$stage/MoleCP.app"
+    ln -s /Applications "$stage/Applications"
+    if [[ -n "$(find "$stage" \( -name servers.yaml -o -name connections.yaml \) -print)" ]]; then
+        echo "connections file in the app bundle"; exit 1
+    fi
+    rm -f release/MoleCP.dmg release/MoleCP.zip
+    hdiutil create -volname MoleCP -srcfolder "$stage" -fs HFS+ -format UDZO -ov release/MoleCP.dmg
+    hdiutil verify release/MoleCP.dmg
+    rm -rf "$stage"
+    echo "Built $app and release/MoleCP.dmg"
 }
 
 # MARK: Linux

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type Appearance } from "../../lib/api";
+import { reloadAppUpdate, useAppUpdate } from "../../lib/appUpdate";
 // The original artwork (with name) – the app icon is a simplified, bigger variant (icons/app-icon.svg).
 import logoUrl from "../../assets/logo.svg";
 import { appInfo, isMac } from "../../lib/platform";
@@ -33,6 +34,29 @@ const APPEARANCES: { value: Appearance; label: string }[] = [
 function setAppearance(value: Appearance) {
   applyAppearance(value); // this window at once – the others follow the app's "appearance" event
   void st.patch({ appearance: value });
+}
+const update = useAppUpdate();
+const updateError = ref<string | null>(null);
+/** "MoleCP is up to date (checked …)" / "Checking…" / the last error – grey, the action is the button next to it */
+const updateStatus = computed(() => {
+  const u = update.value;
+  if (!u) return "";
+  if (u.checking) return "Checking…";
+  if (u.error) return u.error;
+  if (u.available) return u.checkedAt ? `Checked ${u.checkedAt}` : "";
+  return u.checkedAt ? `MoleCP ${u.current} is up to date (checked ${u.checkedAt})` : "Not checked yet";
+});
+async function toggleUpdateCheck() {
+  await st.patch({ updateCheck: !s.value?.updateCheck });
+  reloadAppUpdate();
+}
+async function openUpdate(target: "download" | "release") {
+  updateError.value = null;
+  try {
+    await api.openUpdate(target);
+  } catch (e) {
+    updateError.value = String(e);
+  }
 }
 const projectError = ref<string | null>(null);
 /** Reset dialog (ADR 0039): null = closed */
@@ -107,6 +131,31 @@ async function copyDiagnostics() {
       </button>
       <span v-if="projectError" class="red">{{ projectError }}</span>
       <img class="logo" :src="logoUrl" alt="MoleCP logo" draggable="false" />
+    </SettingsRow>
+    <SettingsRow label="Updates">
+      <label class="check" v-tip="'Asks github.com for published releases at launch and once a day – nothing is downloaded or installed by itself. Beta builds and pre-releases are not offered.'">
+        <input type="checkbox" :checked="s.updateCheck" @change="toggleUpdateCheck" />
+        Check for new versions
+      </label>
+      <template v-if="update?.available">
+        <div class="row">
+          <Icon name="download" />
+          <strong>Version {{ update.available.version }} is available</strong>
+          <button v-if="update.available.fileName" class="link icon-link" v-tip="update.available.fileName" @click="openUpdate('download')">
+            <Icon name="download" />Download for {{ update.available.platform }}
+          </button>
+          <button class="link icon-link" v-tip="'The release page on GitHub – changes and every file'" @click="openUpdate('release')">
+            <Icon name="openExternal" />Release Notes
+          </button>
+        </div>
+        <span v-if="update.available.installHint" class="muted">{{ update.available.installHint }}</span>
+        <span v-else class="muted">This release has no file for this computer – the release page lists every file.</span>
+      </template>
+      <div class="row">
+        <span class="muted" :class="{ orange: !!update?.error && !update?.checking }">{{ updateStatus }}</span>
+        <button class="link" :disabled="update?.checking" @click="api.updateCheckNow()">Check Now</button>
+        <span v-if="updateError" class="red">{{ updateError }}</span>
+      </div>
     </SettingsRow>
     <SettingsRow label="Support">
       <div class="row">
