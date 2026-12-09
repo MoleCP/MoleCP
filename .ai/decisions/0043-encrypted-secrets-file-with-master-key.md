@@ -1,5 +1,5 @@
 # 0043 Saved secrets in an encrypted file, its master key in the OS store or a password manager
-**Status:** accepted (2026-11-29, with the user), password manager source removed by the addendum 2026-11-30 – extends 0007 (one item, read once, timeout lock stay the rules).
+**Status:** accepted (2026-11-29, with the user), password manager source removed by the addendum 2026-11-30; an optional unlock password as a second key slot: 0059 – extends 0007 (one item, read once, timeout lock stay the rules).
 Plan: `.ai/plan/2026-11-secret-vault.md`.
 
 **Context:** Since 0007 all saved passphrases, PINs and passwords were one JSON item in the macOS Keychain / Linux

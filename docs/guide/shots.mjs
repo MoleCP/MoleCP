@@ -54,6 +54,9 @@ const SHOTS = {
     steps: [`new Promise((r) => setTimeout(r, 2500)).then(() => true)`, click("shop", ".d-tree-row"), click("orders", ".d-tree-row")],
   },
   "mcp-approval": { url: "#/dialog/4", w: 460, h: 176, steps: [] },
+  // unlock password (ADR 0059): the dialog and Settings → Keychain → Unlock with, "Keychain or unlock password" picked
+  "unlock-dialog": { url: "#/dialog/14", w: 440, h: 300, steps: [] },
+  "unlock-mode": { url: "#/settings/secrets", w: 980, h: 900, steps: [click("Keychain or unlock password", "label")] },
   "settings-mcp": { url: "#/settings/mcp/general", w: 980, h: 660, steps: [] },
   "data-mcp-tools": {
     url: "#/?tab=data&section=databases",
@@ -109,6 +112,8 @@ try {
     return r.result.value;
   };
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  // the guide shows the macOS wording ("Keychain") also when the browser runs on Linux (cloud sessions)
+  await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15", platform: "MacIntel" });
   for (const [name, shot] of Object.entries(SHOTS)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
     await send("Emulation.setDeviceMetricsOverride", { width: shot.w, height: shot.h, deviceScaleFactor: 2, mobile: false });

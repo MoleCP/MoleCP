@@ -22,8 +22,8 @@ mod vault;
 pub use lock::AuthSettings;
 pub use molecp_platform::peer::BindError;
 pub use molecp_ssh::secrets::{Secret, StoredSecret};
-pub use presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice};
-pub use sealed_store::{SealedState, SealedStatus, SealedStore};
+pub use presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice, UnlockAnswer, UnlockPrompt};
+pub use sealed_store::{PasswordError, SealedState, SealedStatus, SealedStore, UnlockMode};
 pub use server::AskpassServer;
 pub use vault::SecretVault;
 
@@ -38,6 +38,7 @@ use molecp_ssh::secrets::{KEYCHAIN_ACCOUNT, KEYCHAIN_ITEM_LABEL, KEYCHAIN_SERVIC
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -124,6 +125,12 @@ pub struct Auth {
     presenter: Arc<dyn Presenter>,
     pins: RwLock<HostKeyPins>,
     login_context: RwLock<LoginContext>,
+    /// The secrets file behind the vault's store (ADR 0043/0059) – None in tests with a plain store.
+    sealed: RwLock<Option<Arc<SealedStore>>>,
+    /// One unlock password dialog at a time; requests arriving meanwhile wait for its outcome.
+    password_dialog: Mutex<()>,
+    /// "Continue without saved values": no unlock password dialog opens by itself again in this app run.
+    password_declined: AtomicBool,
 }
 
 impl std::fmt::Debug for Auth {
@@ -154,7 +161,123 @@ impl Auth {
             presenter,
             pins: RwLock::new(HostKeyPins::default()),
             login_context: RwLock::new(LoginContext::default()),
+            sealed: RwLock::new(None),
+            password_dialog: Mutex::new(()),
+            password_declined: AtomicBool::new(false),
         })
+    }
+
+    /// The secrets file the vault's store is (the app passes the same `SealedStore`): enables the unlock password
+    /// (ADR 0059).
+    pub fn set_sealed(&self, sealed: Arc<SealedStore>) {
+        *self.sealed.write().unwrap_or_else(PoisonError::into_inner) = Some(sealed);
+    }
+
+    pub(crate) fn sealed(&self) -> Option<Arc<SealedStore>> {
+        self.sealed.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The saved values can only be opened with the unlock password right now.
+    pub fn needs_password(&self) -> bool {
+        self.sealed().is_some_and(|s| s.needs_password())
+    }
+
+    /// The unlock password dialog: `Some(true)` = the file opens now, `Some(false)` = declined / cancelled, None =
+    /// not needed (no slot, key in memory, or "Use Keychain instead"). Waits while another dialog is open.
+    pub(crate) fn password_unlock(&self, context: Option<String>, explicit: bool) -> Option<bool> {
+        let sealed = self.sealed()?;
+        let _one = locked(&self.password_dialog);
+        if !sealed.needs_password() {
+            return None; // opened meanwhile (another request's dialog) or not needed
+        }
+        if explicit {
+            self.password_declined.store(false, Ordering::SeqCst);
+        } else if self.password_declined.load(Ordering::SeqCst) {
+            return Some(false);
+        }
+        let mut prompt = UnlockPrompt {
+            context,
+            wrong: false,
+            keychain: sealed.mode() == UnlockMode::KeychainOrPassword,
+            confirm_only: false,
+        };
+        loop {
+            match self.presenter.ask_unlock_password(&prompt) {
+                UnlockAnswer::Password(password) => match sealed.unlock_with_password(&password) {
+                    Ok(()) => return Some(true),
+                    Err(PasswordError::Wrong) => prompt.wrong = true,
+                    // unreadable / no slot: the normal read reports it in Settings → Keychain
+                    Err(_) => return None,
+                },
+                UnlockAnswer::UseKeychain => {
+                    sealed.retry_store();
+                    return None;
+                }
+                UnlockAnswer::ContinueWithout | UnlockAnswer::Cancelled => {
+                    self.password_declined.store(true, Ordering::SeqCst);
+                    return Some(false);
+                }
+            }
+        }
+    }
+
+    /// The password as proof that it's the user (after the timeout lock in "Keychain or password", Linux owner
+    /// confirmation) – nothing is opened. False = cancelled.
+    pub(crate) fn password_confirms(&self, reason: &str) -> bool {
+        let Some(sealed) = self.sealed() else {
+            return false;
+        };
+        let _one = locked(&self.password_dialog);
+        let mut prompt = UnlockPrompt {
+            context: Some(reason.to_owned()),
+            wrong: false,
+            keychain: false,
+            confirm_only: true,
+        };
+        loop {
+            match self.presenter.ask_unlock_password(&prompt) {
+                UnlockAnswer::Password(password) => match sealed.verify_password(&password) {
+                    Ok(()) => return true,
+                    Err(PasswordError::Wrong) => prompt.wrong = true,
+                    Err(_) => return false,
+                },
+                UnlockAnswer::UseKeychain | UnlockAnswer::ContinueWithout | UnlockAnswer::Cancelled => return false,
+            }
+        }
+    }
+
+    /// Settings → Keychain / panel "Unlock…": opens the saved values now (password dialog when needed, else the OS
+    /// store's prompt) and starts the lock countdown. Clears an earlier "Continue without saved values".
+    pub fn unlock_saved_values(&self, context: &str) -> Result<(), String> {
+        if self.password_unlock(Some(context.to_owned()), true) == Some(false) {
+            return Err("Not unlocked.".to_owned());
+        }
+        let store_asked = self.vault.preload();
+        if !self.vault.is_loaded() {
+            return Err(
+                "The saved values could not be opened (access denied or the secret store is unavailable).".to_owned(),
+            );
+        }
+        if !self.is_unlocked() && !store_asked && !self.sealed().is_some_and(|s| s.mode() == UnlockMode::Password) {
+            // opened from memory or the OS store without a prompt: the owner proof still applies (ADR 0007)
+            if !self.authenticate(molecp_ssh::askpass::UNLOCK_REASON) {
+                return Err("Not unlocked.".to_owned());
+            }
+        }
+        self.unlock();
+        Ok(())
+    }
+
+    /// After a mode change: values kept only in memory (no Secret Service) go into the file now.
+    pub fn persist_memory_values(&self) {
+        self.vault.persist_memory_values();
+    }
+
+    /// Before a value is saved: in "password only" the file must be open first (the dialog asks once).
+    pub(crate) fn open_for_write(&self, context: Option<String>) {
+        if !self.vault.is_loaded() && self.needs_password() {
+            let _ = self.password_unlock(context, false);
+        }
     }
 
     pub fn settings(&self) -> AuthSettings {
@@ -246,6 +369,7 @@ impl Auth {
 
     /// Save a value in the store (database login passwords).
     pub fn save(&self, value: &Secret, account: &str) {
+        self.open_for_write(Some(molecp_ssh::secrets::label(account, "", |_| None)));
         self.vault.save(value, account);
     }
 
@@ -258,6 +382,9 @@ impl Auth {
     /// Saved entries (names only), sorted by `label` (`molecp_ssh::secrets::label`). Reads the item if needed –
     /// call it only after "Show Entries" or when [`Auth::is_loaded`]. None = unreadable.
     pub fn saved_accounts(&self, label: impl Fn(&str) -> String) -> Option<Vec<String>> {
+        if !self.vault.is_loaded() && self.needs_password() {
+            let _ = self.password_unlock(Some("Show your saved entries".to_owned()), true);
+        }
         let mut accounts = self.vault.saved_accounts()?;
         accounts.sort_by(|a, b| standard_compare(&label(a), &label(b)));
         Some(accounts)
@@ -301,10 +428,17 @@ impl Auth {
     }
 
     /// "Lock" / timeout: forget remembered values now. The loaded item stays in memory: re-reading would only add
-    /// a second OS prompt, the unlock is guarded by the owner authentication anyway.
+    /// a second OS prompt, the unlock is guarded by the owner authentication anyway. "Password only" (ADR 0059):
+    /// the key and the loaded values go too – a real lock, only the password brings them back.
     pub fn lock_now(&self) {
         self.lock.clear();
         locked(&self.cache).forget_all();
+        if let Some(sealed) = self.sealed()
+            && sealed.mode() == UnlockMode::Password
+        {
+            sealed.forget_key();
+            self.vault.forget();
+        }
     }
 
     pub(crate) fn lock_if_expired(&self) {

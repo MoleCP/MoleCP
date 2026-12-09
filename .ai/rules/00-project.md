@@ -71,7 +71,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/login_context.rs` | Which login an askpass request is for (jump host 1/2 or server 2/2) from the asking ssh's argv |
 | `ssh/src/askpass.rs` | Askpass decision logic: prompt kinds (passphrase, PIN, password, code, host key, touch), wire format |
 | `ssh/src/secrets.rs` | Secret values (`***` in Debug), secret-store entry names, in-memory PIN/passphrase/password state |
-| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text |
+| `ssh/src/sealed.rs` | Secrets file format (ADR 0043): XChaCha20-Poly1305 seal/open, master key + `MCPK1-…` text; v2 header with the unlock password slot (Argon2id, ADR 0059) |
 | `ssh/src/host_keys.rs` | `HostKeyPins` (`hostkey:` → fingerprints) and `known_hosts` entries that bypass a pin |
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
@@ -142,7 +142,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `auth/src/responder.rs` | Answers one request: saved values, PIN/passphrase/password/one-time-code rules |
 | `auth/src/presenter.rs` | What the UI must implement for askpass dialogs |
 | `auth/src/vault.rs` | The one secrets item: read once, never write while unread |
-| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store, migration, recovery, discard |
+| `auth/src/sealed_store.rs` | `SealedStore` (ADR 0043): `secrets.bin` + master key from the OS store, migration, recovery, discard; unlock modes + password slot (ADR 0059) |
 | `auth/src/lock.rs` | Timeout lock for remembered secrets |
 | `auth/src/tests.rs` | Rule tests with a scripted presenter and an in-memory store |
 | `askpass/src/main.rs` | `SSH_ASKPASS` helper: forwards the prompt, prints the answer |
@@ -254,7 +254,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   XChaCha20-Poly1305 – never plain on disk); its master key in the secret store: macOS Keychain generic password
   service "MoleCP" / account "master-key", Linux Secret Service attributes `application=molecp`, `account=master-key`
   (a copy in the user's password manager is only a backup – the app never runs one, ADR 0043 addendum). The former single item (account
-  "secrets") is migrated into the file and removed on the first read.
+  "secrets") is migrated into the file and removed on the first read. With an unlock password (ADR 0059) the file is
+  version 2 and holds the key wrapped by the password; in "password only" the store has no `master-key` item.
 
 ## Team data (outside the repo)
 The user's team data – `connections.yaml` (team export, converted from the former `servers.yaml` on 2026-11-24,

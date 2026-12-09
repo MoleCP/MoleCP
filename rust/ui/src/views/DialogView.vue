@@ -119,6 +119,12 @@ function submitSecret() {
   void answer(d.prefilled && value.value === "" ? { kind: "keep", remember: keep } : { kind: "secret", value: value.value, remember: keep });
 }
 
+/** The unlock password (ADR 0059): Return in the field or "Unlock". An empty field sends nothing. */
+function submitUnlock() {
+  if (value.value === "") return;
+  void answer({ kind: "secret", value: value.value, remember: false });
+}
+
 async function answer(a: DialogAnswer) {
   if (sending.value) return;
   sending.value = true;
@@ -169,6 +175,7 @@ const title = computed(() => {
     case "fileSummaries": return d.first ? "Store AI summaries of files?" : "Allow AI summaries in this session?";
     case "overwrite": return `“${d.name}” already exists ${d.location}.`;
     case "confirm": return "MoleCP";
+    case "unlockPassword": return d.confirmOnly ? "Confirm with your unlock password" : "Unlock saved values";
   }
   return "MoleCP";
 });
@@ -273,6 +280,35 @@ const title = computed(() => {
           <template v-else-if="dialog.kind === 'notice'">
             <span class="msg selectable">{{ dialog.message }}</span>
           </template>
+
+          <!-- unlock password (ADR 0059): account + current-password so a password manager can match and fill it -->
+          <template v-else-if="dialog.kind === 'unlockPassword'">
+            <span v-if="dialog.context" class="headline">{{ dialog.context }}</span>
+            <span class="msg">{{ dialog.confirmOnly
+              ? "Type your MoleCP unlock password to continue."
+              : "Your saved passwords, passphrases and PINs are encrypted. Type your MoleCP unlock password to use them." }}</span>
+            <form class="unlock-form" autocomplete="on" @submit.prevent="submitUnlock">
+              <label class="field-label">Account <input type="text" name="username" autocomplete="username" value="MoleCP unlock" readonly tabindex="-1" class="secret account" /></label>
+              <label class="field-label">Unlock password
+                <input
+                  ref="field"
+                  v-model="value"
+                  type="password"
+                  name="password"
+                  autocomplete="current-password"
+                  class="secret"
+                  :class="{ wrong: dialog.wrong }"
+                  :disabled="sending"
+                  @keydown.enter.prevent="submitUnlock"
+                />
+              </label>
+            </form>
+            <span v-if="dialog.wrong" class="msg red">This password does not open your saved values. Nothing was changed – try again.</span>
+            <span v-if="!dialog.confirmOnly" class="links">
+              <button v-if="dialog.keychain" class="link" :disabled="sending" @click="answer({ kind: 'choice', value: 'keychain' })">Use {{ storeName() }} instead</button>
+              <button class="link" :disabled="sending" @click="answer({ kind: 'choice', value: 'without' })">Continue without saved values</button>
+            </span>
+          </template>
         </div>
       </div>
 
@@ -331,6 +367,10 @@ const title = computed(() => {
           <button class="btn" @click="answer({ kind: 'overwrite', decision: 'skip' })">Skip</button>
           <button class="btn" @click="answer({ kind: 'overwrite', decision: 'replace' })">Replace</button>
         </template>
+        <template v-else-if="dialog.kind === 'unlockPassword'">
+          <button class="btn" :disabled="sending" @click="answer({ kind: 'cancel' })">Cancel</button>
+          <button class="btn primary" :disabled="sending || value === ''" @click="submitUnlock"><Icon name="lockOpen" :size="12" />{{ dialog.confirmOnly ? "Confirm" : "Unlock" }}</button>
+        </template>
         <template v-else-if="dialog.kind === 'confirm'">
           <button class="btn" @click="answer({ kind: 'reject' })">No</button>
           <button class="btn" @click="answer({ kind: 'accept' })">Yes</button>
@@ -357,6 +397,12 @@ const title = computed(() => {
 .pre { white-space: pre-line; }
 .secret { width: 100%; height: 24px; margin-top: 4px; }
 .accent { color: var(--accent); }
+.unlock-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.field-label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
+.account { color: var(--muted); }
+.secret.wrong { border-color: var(--red); }
+.red { color: var(--red); }
+.links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 2px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; flex: none; }
 .buttons .btn { min-width: 72px; justify-content: center; }
 .args { max-height: 160px; overflow: auto; font-size: 11px; background: var(--row-hover); padding: 6px; border-radius: 6px; white-space: pre-wrap; }

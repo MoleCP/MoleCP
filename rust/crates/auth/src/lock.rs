@@ -15,6 +15,8 @@ pub struct AuthSettings {
     pub lock_enabled: bool,
     /// Minutes until the lock (default 5, at least 1)
     pub lock_minutes: u32,
+    /// "Keychain or password" (ADR 0059): after the lock, ask the unlock password instead of Touch ID (default off).
+    pub lock_with_password: bool,
 }
 
 impl Default for AuthSettings {
@@ -23,6 +25,7 @@ impl Default for AuthSettings {
             auto_fill: true,
             lock_enabled: true,
             lock_minutes: 5,
+            lock_with_password: false,
         }
     }
 }

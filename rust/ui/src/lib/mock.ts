@@ -24,6 +24,7 @@ import type {
   RemoteFile,
   Requirement,
   SecretsStatus,
+  UnlockMode,
   VaultInfo,
   ConnectionDraft,
   RemoteServerView,
@@ -140,6 +141,7 @@ const settings: Settings = {
   askpassAutoFill: true,
   secretLockEnabled: true,
   secretLockMinutes: 5,
+  secretLockPassword: false,
   appearance: "system",
   menuBarEnabled: true,
   showWindowAtLaunch: false,
@@ -413,7 +415,8 @@ function overview(): Overview {
       terminalsReady: views.filter((v) => v.session.terminalReady).length,
       readyMasters: views.filter((v) => v.session.state === "ready").length,
     },
-    lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null },
+    lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null,
+      withPassword: settings.secretLockPassword && unlockMode === "keychainOrPassword" },
     touch: touch ? { text: touch } : null,
     mcpEnabled: settings.mcpEnabled,
     activityEnabled: settings.mcpEnabled,
@@ -778,6 +781,8 @@ const dialogs = new Map<number, Dialog>([
   [11, { id: 11, kind: "mcpLogin", requester: "claude-code", server: "team-mcp · common" }],
   [12, { id: 12, kind: "fileAccess", requester: "Claude Code", source: "reports-sftp1 · files", note: null }],
   [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
+  [14, { id: 14, kind: "unlockPassword", context: "Tunnel stats1 (2/2 via SalesJump)", wrong: false, keychain: true, confirmOnly: false }],
+  [15, { id: 15, kind: "unlockPassword", context: "MCP query on bi-dwh1", wrong: true, keychain: false, confirmOnly: false }],
 ]);
 
 // ---------------------------------------------------------------- export
@@ -826,6 +831,15 @@ let secretsLoaded = false;
 // a fixed demo key – the mock never has a real one
 const MOCK_KEY = "MCPK1-ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567-ABCD-EFGH-IJKL-MNOP-QRST-UVWX";
 let vaultState: VaultInfo["state"] = "open";
+// ADR 0059 – the mock keeps the mode and whether the password was typed; no password is stored
+let unlockMode: UnlockMode = "keychain";
+let passwordNeeded = false;
+const MOCK_PASSWORD_MIN = 12;
+function checkMockPassword(password: unknown): string {
+  const p = String(password ?? "");
+  if ([...p].length < MOCK_PASSWORD_MIN) throw new Error(`The unlock password needs at least ${MOCK_PASSWORD_MIN} characters.`);
+  return p;
+}
 function secrets(): SecretsStatus {
   return {
     autoFill: settings.askpassAutoFill,
@@ -835,6 +849,8 @@ function secrets(): SecretsStatus {
       problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
       provider: null,
       file: "~/Library/Application Support/MoleCP/secrets.bin",
+      mode: unlockMode,
+      needsPassword: passwordNeeded,
     },
     hasSaved: savedSecrets.length > 0,
     entries: secretsLoaded ? savedSecrets : null,
@@ -1318,6 +1334,25 @@ const handlers: Record<string, (a: Args) => unknown> = {
   secrets_discard: () => {
     savedSecrets.splice(0);
     vaultState = "open";
+    return secrets();
+  },
+  secrets_set_password: (a) => {
+    checkMockPassword(a["password"]);
+    const mode = a["mode"] === "password" ? "password" : "keychainOrPassword";
+    unlockMode = mode;
+    passwordNeeded = false;
+    return secrets();
+  },
+  secrets_set_mode: (a) => {
+    const mode = String(a["mode"]) as UnlockMode;
+    if (!["keychain", "keychainOrPassword", "password"].includes(mode)) throw new Error("Unknown unlock mode.");
+    if (unlockMode === "keychain" && mode !== "keychain") throw new Error("Set an unlock password first.");
+    if (mode === "password" && !a["current"]) throw new Error("Type your unlock password to confirm.");
+    unlockMode = mode;
+    return secrets();
+  },
+  secrets_unlock: () => {
+    passwordNeeded = false;
     return secrets();
   },
 

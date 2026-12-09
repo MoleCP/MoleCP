@@ -1,5 +1,5 @@
 # 0059 Optional unlock password as a second key slot of the secrets file
-**Status:** proposed (2026-12-09, with the user) – not built yet, plan `.ai/plan/2026-12-unlock-password.md`,
+**Status:** accepted (2026-12-09, with the user, including the `argon2` dependency) – built 2026-12-09, plan `.ai/plan/2026-12-unlock-password.md`,
 mockup `.ai/plan/mockups/unlock-password.html`. Extends 0043 and revises its "Rejected: a master password typed by
 the user"; 0007 (read once, never write while unread, timeout lock) stays the rule.
 
@@ -85,3 +85,14 @@ changeable in Settings → Keychain.
 mode in `settings.json` (could disagree with the file and the store – derived instead); a lockout after N wrong
 passwords (would lock the user out by a typo loop, adds a time-based rule – `15-coding.md`); asking the password at
 app launch (the app starts in the menu bar without window; values are asked when needed, as with the Keychain).
+
+**Implementation notes (2026-12-09):**
+- On another computer (file copied, no key item in that store) the derived mode is "password only" – the password
+  opens the file and the key stays in memory; Settings → Keychain → "Keychain or unlock password" writes it into that
+  computer's store (read back first). Nothing is written to a store by itself.
+- One command sets and changes the password (`secrets_set_password { password, mode, current }`); a separate
+  `secrets_change_password` was not needed. `secrets_set_mode { mode, current }` switches between the modes,
+  `secrets_unlock` is "Unlock…" (Settings → Keychain, the lock indicator in the window and the panel).
+- A file holding a slot but no values stays (`{}` sealed) – "Remove All" keeps the password; Reset removes the file.
+- Argon2id with the defaults took ≈0.2 s in a 4-core Linux container (release build); the dev profile builds
+  `argon2` / `blake2` with `opt-level = 3` so tests and debug builds do not wait seconds.

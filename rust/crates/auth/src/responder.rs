@@ -11,7 +11,7 @@
 //!   (ADR 0022).
 
 use crate::presenter::{SecretAnswer, SecretPrompt};
-use crate::{Auth, UnlockMethod, locked};
+use crate::{Auth, UnlockMethod, UnlockMode, locked};
 use molecp_platform::localauth::{self, Unlock};
 use molecp_platform::peer;
 use molecp_ssh::askpass::{
@@ -137,7 +137,7 @@ impl Auth {
             return Answer::Ok(Some(value));
         }
 
-        let saved = self.saved_secret(&account);
+        let saved = self.saved_secret(&account, self.headline(pid).as_deref());
         let auto_fill = self.settings().auto_fill;
         if let Some(saved) = &saved {
             if !is_pin
@@ -209,6 +209,7 @@ impl Auth {
             locked(&self.cache).remember(value.clone(), &account, !is_pin && key_file.is_some());
             self.unlock();
             if remember {
+                self.open_for_write(self.headline(pid));
                 self.vault.save(&value, &account);
             } else if saved.is_some() {
                 self.vault.delete(&account);
@@ -248,7 +249,7 @@ impl Auth {
             }
         }
 
-        let saved = self.saved_secret(&account);
+        let saved = self.saved_secret(&account, self.headline(pid).as_deref());
         if rejected.is_none()
             && self.settings().auto_fill
             && let Some(saved) = &saved
@@ -284,6 +285,7 @@ impl Auth {
         }
         self.unlock();
         if remember {
+            self.open_for_write(self.headline(pid));
             self.vault.save(&value, &account);
         } else if saved.is_some() {
             self.vault.delete(&account);
@@ -312,23 +314,54 @@ impl Auth {
     }
 
     /// While locked, saved values are only used after the user proved it's them – exactly once per unlock: either
-    /// the store itself prompted while reading (keychain / Secret Service unlock), or the owner authentication.
-    fn saved_secret(&self, account: &str) -> Option<Secret> {
+    /// the store itself prompted while reading (keychain / Secret Service unlock), the unlock password opened the
+    /// file (ADR 0059), or the owner authentication.
+    fn saved_secret(&self, account: &str, context: Option<&str>) -> Option<Secret> {
         if !self.vault.has_saved_secrets() {
             return None;
         }
-        if self.is_unlocked() {
+        if self.is_unlocked() && self.vault.is_loaded() {
             return self.vault.passphrase(account);
         }
-        let store_asked = self.vault.preload();
-        if !self.vault.is_loaded() {
-            return None; // access denied: no Touch ID and no second OS prompt
+        let asked = self.open_vault(context)?;
+        if !self.is_unlocked() {
+            if !(asked || self.authenticate(UNLOCK_REASON)) {
+                return None;
+            }
+            self.unlock();
         }
-        if !(store_asked || self.authenticate(UNLOCK_REASON)) {
-            return None;
-        }
-        self.unlock();
         self.vault.passphrase(account)
+    }
+
+    /// Reads the saved values if not done yet: the OS store first (unless only the password can open them), then
+    /// the unlock password dialog when the store had no usable key. `Some(asked)`: loaded – `asked` = the user
+    /// proved it's them while loading (OS prompt or password). None: not readable / declined.
+    fn open_vault(&self, context: Option<&str>) -> Option<bool> {
+        if self.vault.is_loaded() {
+            return Some(false);
+        }
+        let mut asked = false;
+        // a further round only after "Use Keychain instead" – bounded, so an unreadable slot never loops by itself
+        for _ in 0..4 {
+            if !self.needs_password() {
+                asked |= self.vault.preload();
+                if self.vault.is_loaded() {
+                    return Some(asked);
+                }
+                if !self.needs_password() {
+                    return None; // access denied without a password slot: no Touch ID and no second OS prompt
+                }
+            }
+            match self.password_unlock(context.map(str::to_owned), false) {
+                Some(true) => {
+                    self.vault.preload();
+                    return self.vault.is_loaded().then_some(true);
+                }
+                Some(false) => return None,
+                None => {} // "Use Keychain instead": the store is asked again
+            }
+        }
+        None
     }
 
     /// Touch ID / Mac password through the presenter, which keeps the app's window focus around the system prompt.
@@ -340,10 +373,17 @@ impl Auth {
     }
 
     pub(crate) fn authenticate(&self, reason: &str) -> bool {
+        // ADR 0059: the unlock password instead of Touch ID when the user chose it, and as the real check where the
+        // OS has no owner authentication (Linux)
+        let has_password = self.sealed().is_some_and(|s| s.mode() != UnlockMode::Keychain);
+        if has_password && self.settings().lock_with_password {
+            return self.password_confirms(reason);
+        }
         match self.unlock_method {
             UnlockMethod::System => match self.owner_authentication(reason) {
                 Unlock::Authenticated => true,
                 Unlock::Failed => false,
+                Unlock::Unsupported if has_password => self.password_confirms(reason),
                 Unlock::Unsupported => self.presenter.ask_unlock(reason),
             },
             UnlockMethod::PresenterOnly => self.presenter.ask_unlock(reason),
@@ -364,15 +404,21 @@ impl Auth {
         if !interactive && (!self.is_unlocked() || !self.vault.is_loaded()) {
             return StoredSecret::Locked;
         }
-        if !self.is_unlocked() {
-            let store_asked = self.vault.preload();
-            if !self.vault.is_loaded() {
-                return StoredSecret::Unreadable;
+        if !self.vault.is_loaded() || !self.is_unlocked() {
+            let context = molecp_ssh::secrets::label(account, "", |_| None);
+            let Some(asked) = self.open_vault(Some(&context)) else {
+                return if self.needs_password() {
+                    StoredSecret::Locked // declined the unlock password
+                } else {
+                    StoredSecret::Unreadable
+                };
+            };
+            if !self.is_unlocked() {
+                if !(asked || self.authenticate(UNLOCK_REASON)) {
+                    return StoredSecret::Locked;
+                }
+                self.unlock();
             }
-            if !(store_asked || self.authenticate(UNLOCK_REASON)) {
-                return StoredSecret::Locked;
-            }
-            self.unlock();
         }
         match self.vault.passphrase(account) {
             Some(value) => {

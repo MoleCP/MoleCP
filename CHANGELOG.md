@@ -7,6 +7,15 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-09
 
+- **Unlock password for saved values** (Settings → Keychain → *Unlock with*, also in the setup wizard): besides
+  *Keychain only* (the default, nothing changes) you can set a password of at least 12 characters that your password
+  manager saves under the account *MoleCP unlock* and fills in later.
+  - *Keychain or unlock password*: works as before; the password also opens the saved values when the Keychain is
+    unavailable or on another computer (copy `secrets.bin` along).
+  - *Unlock password only*: the key leaves the Keychain; MoleCP asks for the password once per app session when a
+    saved value is needed, and the lock forgets the key. *Continue without saved values* stops the questions until
+    you click *Unlock…* next to the lock. On Linux without a secret store this lets you save values at all.
+  - A wrong password changes nothing. Files with a password can't be read by older builds – they leave them untouched.
 - **Less memory over long runs**: closing the main window now ends it instead of only hiding it. A hidden window
   kept everything it had loaded and grew to over 2 GB after days in the menu bar; the next "Open Window" starts it
   fresh (a moment to load). Tabs, the Data tab's server and query tabs are kept as before.

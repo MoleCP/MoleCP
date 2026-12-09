@@ -162,6 +162,18 @@ setup, states and recent logs without secrets.
 - Click **Cancel** in the notice: the app ends the waiting ssh process, the key stops waiting and the login is shown
   as "Login cancelled" (PIN kept). Then connect again.
 
+### "This password does not open your saved values" (unlock password, ADR 0059)
+- **Cause:** a different password than the one set (password manager entry of another computer, old entry after a
+  change). Nothing is deleted or counted – try again as often as needed.
+- **Fix:** the entry under the account "MoleCP unlock" that belongs to this computer's file; else "Use Keychain
+  instead" (mode Keychain or password), or Settings → Keychain → "Unlock with Key" with the `MCPK1-…` master key.
+  Password and master key both lost → only "Discard Saved Values".
+
+### Settings → Keychain: "the secrets file has version 2 – update MoleCP" (older build)
+- **Cause:** an unlock password was set in a newer build (file version 2), then an older build was started. The older
+  build never overwrites the file; saved values are asked again.
+- **Fix:** update the app (or start the newer build again).
+
 ### macOS asks for the Mac password (Keychain) repeatedly
 - The app is ad-hoc signed → each new build is a "new app" for the Keychain. Choose **Always Allow**.
   The app reads its single Keychain item (service "MoleCP") once per run; after the timeout lock only Touch ID / Mac
@@ -170,6 +182,7 @@ setup, states and recent logs without secrets.
 ### Linux: saved values are not remembered after a restart
 - No Secret Service is running (gnome-keyring, KWallet, KeePassXC) → secrets stay in memory for the session only,
   never in a file. Install/start a Secret Service provider; a locked collection asks for its unlock password once.
+  Or set an unlock password with "Unlock password only" (Settings → Secrets, ADR 0059) – it needs no Secret Service.
 
 ## SFTP mounts
 
