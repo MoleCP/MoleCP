@@ -68,6 +68,12 @@ fn monitor_checks(c: &mut Checks) {
         monitor::visible_text("<html><script>error()</script><p>ok &amp; up</p><!-- error --></html>") == "ok & up",
         "monitor: rules see the visible text only (no scripts, comments, tags)",
     );
+    c.expect(
+        monitor::visible_text("<html><p>Billing:\n  <b>degraded</b></p><div>API<br>up</div></html>")
+            == "Billing: degraded\nAPI\nup"
+            && monitor::evaluate(&check, &page("all\ndegraded"), None).level == Level::Warning,
+        "monitor: page text keeps the page's line breaks, rules still match across them",
+    );
     let incoming = monitor::MonitorFile {
         checks: vec![check.clone()],
     };

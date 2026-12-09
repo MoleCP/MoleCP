@@ -223,8 +223,12 @@ module.</figcaption></figure>
   <tr><td>Port forward</td><td>any port, optionally with a web address for “Open” (http/https only)</td></tr>
   <tr><td>MCP server</td><td>a remote MCP server for AI assistants – directly by URL or through the connection</td></tr>
 </table>
-<p><b>Personal settings on this Mac</b> (below the overview) are yours only and never exported: Connect selection and
-SSH identity. Settings of a single module are in the module itself, under <b>Your settings</b>: the database login,
+<p><b>Your identity</b> (first row of <b>Login</b> under <b>Edit</b>): pick one of your SSH identities from
+<b>Settings → SSH</b> instead of typing user and key – it replaces the login written into the connection, only for
+you on this computer, and is never saved in the connection or exported. The written login below it (user, key or
+password) is what colleagues use. A saved connection uses the identity right away, a new one after Save.</p>
+<p><b>Personal settings on this Mac</b> (below the overview) are yours only and never exported: the Connect
+selection. Settings of a single module are in the module itself, under <b>Your settings</b>: the database login,
 your own local port, the SFTP user and mount point. Files and Mount modules also take your own <b>Login</b> (an SSH
 identity – user plus key or password – for just this module), your own <b>Start folder</b> / <b>Remote path</b> and
 whether <b>AI assistants</b> may use the module on this computer. Both apply immediately, without Save, and never go
@@ -381,6 +385,11 @@ the main window has a <b>Monitor</b> tab and the menu bar panel a Monitor button
   <li><b>Notifications</b> per check (bell icon): from which level, after how many failed checks in a row, and
     “when OK again”. Only a change notifies, not every check. <b>Mute</b> silences a check for 1 hour, 4 hours or until
     tomorrow morning.</li>
+  <li><b>Right-click</b> a check for <b>Edit</b>, <b>Use as Template for a New Check</b> (a copy with everything but
+    the login value – enter it again), Check Now, Show Page Text, <b>Open in Browser</b>, Copy URL, Pause and Mute.
+    <b>Double-click</b> checks it at once – or opens the editor when the check cannot run (paused, login missing,
+    module gone). The URL below the list opens the page in your browser; <code>{port}</code> needs the tunnel to be
+    connected. <b>Show Page Text</b> keeps the page's lines (paragraphs, list items, table rows, headings).</li>
   <li><b>Export / Import</b> (icons next to New Check): pick the checks; a file never contains login values or what
     you share with AI assistants. The import shows what is new or changed and which hosts will be called – new checks
     start <b>paused</b> until you switch them on.</li>

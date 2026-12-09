@@ -43,3 +43,12 @@ users pick their key in Settings → SSH. Later the same day the synthesized ide
 identity "Default" (id `default`, so assignments to it stay valid) while `sshIdentities` is empty, and they vanish with
 the next save – remove that conversion once no colleague runs a build from before 2026-11-28. No identities = ssh's
 own user name and default keys (same as the former empty "Default"); the last identity may be deleted.
+
+**Update 2026-12-09:** the identity is chosen in the connection's **Login** section (Settings → Connections → Edit,
+and the New connection wizard), first row *Your identity*, instead of the folded Personal settings (user, translated:
+"you can't choose an identity in the login, you always have to write everything out"). It is still the device
+setting `identityAssignments` (applied at once via `set_identity`; for an unsaved connection kept in the connections
+store's `pendingIdentities` and assigned by name right after Save) – never in the draft, the file or an export, so
+the rejected `identity:` key stays rejected. The written login stays below it for colleagues (folded while an
+identity is chosen and nothing is written). Jump hosts get the same row: the backend always resolved a personal
+login for every host block, only the UI was missing (backlog item removed).

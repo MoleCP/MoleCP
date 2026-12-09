@@ -12,6 +12,19 @@ entries are sorted by build date, newest first.
   fresh (a moment to load). Tabs, the Data tab's server and query tabs are kept as before.
 - The menu bar panel no longer reloads the overview on every change while it is closed – it catches up when it
   opens. Monitor updates are sent at most four times a second.
+- **Choose your SSH identity in the connection's Login**: Settings → Connections → Edit → **Login** starts with
+  *Your identity* – pick one of your identities from Settings → SSH instead of typing user and key again. It applies
+  only on your computer (never saved in the connection or exported), right away for a saved connection and on Save
+  for a new one; the New connection wizard offers it too. The login written into the connection stays for colleagues.
+  Jump hosts can now get an identity as well.
+- **Monitor – right-click menu** on a check: Edit, **Use as Template for a New Check** (a copy of everything but the
+  saved login value), Check Now, Show Page Text, **Open in Browser**, Copy URL, Pause / Resume and Mute.
+- **Monitor – double-click** a check to check it at once; a check that cannot run (paused, login missing, dependency
+  gone) opens its editor instead.
+- **Monitor – the URL below the list opens the page in your browser** (`{port}` = the local port of the connected
+  tunnel the check depends on).
+- **Monitor – page text keeps its lines**: paragraphs, list items, table rows, headings and line breaks of the page
+  start a new line; plain text and JSON keep their own lines and indentation. Rules still match across line breaks.
 
 ### Build 2026-12-08
 

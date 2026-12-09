@@ -546,7 +546,7 @@ impl Monitor {
                     while state.history.len() > HISTORY {
                         state.history.pop_front();
                     }
-                    state.hash = Some(pure::text_hash(&done.response.text));
+                    state.hash = Some(pure::page_hash(&done.response.text));
                     state.script_rendered = done.script_rendered;
                     state.page = Some(done.response.text.chars().take(MAX_PAGE_CHARS).collect());
                     notice = confirm(state, &check, &done.outcome, now);
@@ -744,6 +744,39 @@ impl Monitor {
             }
         }
         out
+    }
+
+    /// The address "Open in Browser" opens: the check's URL with `{port}` resolved – only while the module's tunnel
+    /// is connected (otherwise the browser reaches nothing, or whatever else listens on that port). The web view never
+    /// hands in a URL; only `http(s)` leaves here, like every request a check makes.
+    pub fn browser_url(&self, id: &str) -> Result<String, String> {
+        let check = locked(&self.inner)
+            .file
+            .find(id)
+            .cloned()
+            .ok_or_else(|| "The check no longer exists".to_owned())?;
+        let port = match &check.dependency {
+            None => None,
+            Some(d) => match self.resolve(d) {
+                Dep::Up(port) => Some(port),
+                Dep::Down(label) => {
+                    return Err(format!(
+                        "Connect {label} first – the page is reached through its tunnel."
+                    ));
+                }
+                Dep::Missing => {
+                    return Err(format!(
+                        "The module {} no longer exists – choose another dependency (Edit).",
+                        d.label
+                    ));
+                }
+            },
+        };
+        let url = pure::resolved_url(&check.url, port);
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("Only http and https pages are opened".into());
+        }
+        Ok(url)
     }
 
     pub fn page_text(&self, id: &str) -> Option<String> {

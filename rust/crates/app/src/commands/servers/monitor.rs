@@ -110,6 +110,21 @@ pub async fn monitor_check_now(app: AppHandle, id: Option<String>) -> CmdResult<
     .await
 }
 
+/// "Open in Browser": the check's page in the system browser. The URL comes from the check in Rust (`{port}` = the
+/// connected module's local port) – the web view only names the check.
+#[tauri::command]
+pub async fn monitor_open_page(app: AppHandle, id: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt as _;
+    blocking(app, move |core, _| {
+        let url = monitor(core).browser_url(checked_id(&id)?)?;
+        core.app
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Could not open the browser: {e}"))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn monitor_page_text(app: AppHandle, id: String) -> CmdResult<Option<String>> {
     blocking(app, move |core, _| Ok(monitor(core).page_text(checked_id(&id)?))).await
