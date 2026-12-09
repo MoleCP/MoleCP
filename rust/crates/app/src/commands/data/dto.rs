@@ -582,6 +582,14 @@ pub struct OpenQueryEvent {
     pub query: SavedQueryDto,
 }
 
+/// Open requests for a main window that does not exist yet (taken once by `data_main_pending`).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MainPending {
+    pub open_table: Option<OpenTableEvent>,
+    pub open_query: Option<OpenQueryEvent>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryTabsDto {

@@ -80,6 +80,7 @@ pub const COMMANDS: &[&str] = &[
     "data_open_window",
     "data_window_state",
     "data_set_window_state",
+    "data_main_pending",
     "data_mcp_tools",
     "data_mcp_refresh_tools",
     "data_mcp_tool_run",
@@ -146,6 +147,7 @@ pub fn handler() -> Handler {
         windows::data_open_window,
         windows::data_window_state,
         windows::data_set_window_state,
+        windows::data_main_pending,
         mcp_tools::data_mcp_tools,
         mcp_tools::data_mcp_refresh_tools,
         mcp_tools::data_mcp_tool_run,
@@ -245,6 +247,9 @@ pub struct DataState {
     pub structures: Mutex<HashMap<(String, String), TableStructure>>,
     /// Extra Data windows: what they show (in memory – they do not survive a restart).
     pub windows: Mutex<HashMap<String, dto::DataWindowState>>,
+    /// "Open in Data" / "Open in Query" while the main window does not exist: closing destroys it (its web view grew to
+    /// gigabytes while only hidden, 2026-12-09), so the event would reach nobody – the new window takes it at start.
+    pub main_pending: Mutex<dto::MainPending>,
     pub glossary: Arc<Mutex<GlossaryStore>>,
     /// Ids the frontend used for the entries of the last answer (kept across reloads by term).
     pub glossary_ids: Mutex<Vec<(String, String)>>,
@@ -338,6 +343,7 @@ pub fn init(app: &AppHandle) {
         results: Mutex::new(ResultCache::default()),
         structures: Mutex::new(HashMap::new()),
         windows: Mutex::new(HashMap::new()),
+        main_pending: Mutex::new(dto::MainPending::default()),
         glossary: Arc::new(Mutex::new(GlossaryStore::open(glossary_path))),
         glossary_ids: Mutex::new(Vec::new()),
         tunnels: Mutex::new(HashMap::new()),

@@ -352,7 +352,11 @@ pub async fn data_table_open(
     if store::data_server(&info.settings().ui).as_deref() != Some(server_id.as_str()) {
         info.update_settings(&mut |s| store::set_data_server(&mut s.ui, Some(&server_id)));
     }
-    data.0.emit("data-open-table", open);
+    if app.get_webview_window("main").is_some() {
+        data.0.emit("data-open-table", open);
+    } else {
+        locked(&data.0.main_pending).open_table = Some(open);
+    }
     crate::commands::open_main_window(app, Some("data".to_owned()), None);
     Ok(())
 }
@@ -417,13 +421,15 @@ pub async fn data_query_open(
     }
     queries_changed(&data.0, &server_id);
     let query = SavedQueryDto::from(&tab);
-    data.0.emit(
-        "data-open-query",
-        OpenQueryEvent {
-            server_id,
-            query: query.clone(),
-        },
-    );
+    let open = OpenQueryEvent {
+        server_id,
+        query: query.clone(),
+    };
+    if app.get_webview_window("main").is_some() {
+        data.0.emit("data-open-query", open);
+    } else {
+        locked(&data.0.main_pending).open_query = Some(open);
+    }
     crate::commands::open_main_window(app, Some("data".to_owned()), None);
     Ok(query)
 }

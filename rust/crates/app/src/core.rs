@@ -555,13 +555,27 @@ fn start_monitor(
         access.clone(),
         secrets.clone(),
     );
+    // Every check sends two changes (start, result) and each event carries the whole view to every window: a burst
+    // of changes becomes one event at most every 250 ms (events ≤ 10/s, rule 25), sent by an own thread – the hook
+    // runs on the scheduler's threads.
+    let (changed, pending) = std::sync::mpsc::channel::<()>();
+    monitor.set_on_change(Box::new(move || {
+        let _ = changed.send(());
+    }));
     let events = app.clone();
     let weak = Arc::downgrade(&monitor);
-    monitor.set_on_change(Box::new(move || {
-        if let Some(m) = weak.upgrade() {
-            let _ = events.emit("monitor", m.view());
+    std::thread::spawn(move || {
+        while pending.recv().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            while pending.try_recv().is_ok() {}
+            match weak.upgrade() {
+                Some(m) => {
+                    let _ = events.emit("monitor", m.view());
+                }
+                None => break,
+            }
         }
-    }));
+    });
     match molecp_platform::notify::Notifier::new("MoleCP") {
         Ok(notifier) => {
             let click_app = app.clone();

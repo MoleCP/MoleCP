@@ -25,6 +25,7 @@ import type {
   GlossaryEntry,
   GlossaryState,
   IndexedTable,
+  MainPending,
   McpInfo,
   McpTool,
   McpToolRun,
@@ -2240,6 +2241,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       window.open(`${location.pathname}#/data/${windowId}`, "_blank", "width=1100,height=680");
       return { windowId };
     }
+    case "data_main_pending":
+      return { openQuery: null, openTable: null } satisfies MainPending;
     case "data_window_state":
       return store.windows[str(args, "windowId")] ?? ({ serverId: null, table: null, pane: "data" } satisfies DataWindowState);
     case "data_set_window_state": {
