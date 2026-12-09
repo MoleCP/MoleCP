@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // Monitor tab (ADR 0058): the checks with their level (own color + icon), filter by level and text (`|` = or),
-// per check notifications and AI access, details of the selected check. The checks run in Rust
-// (`molecp_data::monitor`); this view only shows the state the "monitor" event brings.
+// per check notifications and AI access, details of the selected check, a right-click menu per check (Edit, Use as
+// Template, Open in Browser, …) and a double-click that checks at once (or opens the editor when the check cannot
+// run). The checks run in Rust (`molecp_data::monitor`); this view only shows the state the "monitor" event brings.
 import { computed, ref } from "vue";
 import { api, type MonitorCheckView, type MonitorImportReview, type MonitorMcp, type MonitorState } from "../lib/api";
 import { barColor, STATE_LOOK } from "../lib/monitorLevels";
+import { showContextMenu } from "../lib/contextMenu";
 import { phraseQuery } from "../lib/search";
 import { STATE_ORDER, useMonitor } from "../stores/monitor";
 import CheckEditor from "../components/monitor/CheckEditor.vue";
@@ -21,7 +23,8 @@ m.start();
 const filter = ref("");
 const level = ref<MonitorState | "all">("all");
 const selectedId = ref<string | null>(null);
-const editing = ref<{ id: string | null } | null>(null);
+/** The editor: an existing check (`id`), a new one, or a new one prefilled from `template` ("Use as Template"). */
+const editing = ref<{ id: string | null; template?: string } | null>(null);
 const exporting = ref(false);
 const importing = ref<MonitorImportReview | null>(null);
 const pageOf = ref<MonitorCheckView | null>(null);
@@ -63,6 +66,43 @@ function muteItems(c: MonitorCheckView): MenuItem[] {
   ];
   if (c.mutedUntil) items.unshift({ label: "Unmute", action: () => void m.run(() => api.monitorMute(c.id, null)) }, { divider: true });
   return items;
+}
+
+/** The check runs on a request only while it is active and has what it needs (dependency, login value). */
+const canCheck = (c: MonitorCheckView) => c.active && !c.checking && c.state !== "broken" && c.state !== "login";
+const canOpen = (c: MonitorCheckView) => c.state !== "broken";
+
+/** Double-click: check now – the quick look whether it is fixed. A check that cannot run opens the editor, where
+ *  the missing piece (dependency, login value, resume) is set. */
+function quick(c: MonitorCheckView) {
+  selectedId.value = c.id;
+  if (c.checking) return;
+  if (canCheck(c)) void m.run(() => api.monitorCheckNow(c.id));
+  else editing.value = { id: c.id };
+}
+
+function openPage(c: MonitorCheckView) {
+  void m.run(() => api.monitorOpenPage(c.id));
+}
+
+/** Right-click menu of a check – flat: the actions below the list plus "Use as Template" and the URL. */
+function rowMenu(e: MouseEvent, c: MonitorCheckView) {
+  selectedId.value = c.id;
+  confirmDelete.value = null;
+  const broken = c.state === "broken";
+  const items: MenuItem[] = [
+    { label: broken ? "Choose Dependency…" : "Edit…", icon: broken ? "link" : "pencil", action: () => (editing.value = { id: c.id }) },
+    { label: "Use as Template for a New Check…", icon: "copy", action: () => (editing.value = { id: null, template: c.id }) },
+    { divider: true },
+    { label: "Check Now", icon: "refresh", disabled: !canCheck(c), action: () => void m.run(() => api.monitorCheckNow(c.id)) },
+    { label: "Show Page Text", icon: "log", disabled: !c.hasPage, action: () => (pageOf.value = c) },
+    { label: "Open in Browser", icon: "openExternal", disabled: !canOpen(c), action: () => openPage(c) },
+    { label: "Copy URL", icon: "copy", action: () => void api.copyText(c.url) },
+    { divider: true },
+    { label: c.active ? "Pause" : "Resume", icon: c.active ? "pause" : "play", action: () => void m.run(() => api.monitorSetActive(c.id, !c.active)) },
+    ...muteItems(c),
+  ];
+  showContextMenu(e, items);
 }
 
 async function pickImport() {
@@ -122,6 +162,8 @@ async function remove(c: MonitorCheckView) {
           class="item"
           :class="{ sel: selected?.id === c.id }"
           @click="selectedId = c.id"
+          @dblclick="quick(c)"
+          @contextmenu="rowMenu($event, c)"
         >
           <span class="state" v-tip="STATE_LOOK[c.state].title">
             <Icon :name="STATE_LOOK[c.state].icon" :size="16" :style="{ color: STATE_LOOK[c.state].color }" />
@@ -163,7 +205,17 @@ async function remove(c: MonitorCheckView) {
           <span class="muted ellipsis">· {{ STATE_LOOK[selected.state].title }}</span>
         </div>
         <div class="facts">
-          <span class="muted">URL</span><span class="selectable mono ellipsis">{{ selected.url }}<span v-if="selected.dependency" class="muted"> – {port} from {{ selected.dependency }}</span></span>
+          <span class="muted">URL</span>
+          <span class="row url">
+            <button
+              v-if="canOpen(selected)"
+              class="link mono ellipsis"
+              v-tip="selected.dependency ? `Open in the browser – {port} is the local port of ${selected.dependency} (needs its tunnel)` : 'Open in the browser'"
+              @click="openPage(selected)"
+            >{{ selected.url }}</button>
+            <span v-else class="selectable mono ellipsis">{{ selected.url }}</span>
+            <span v-if="selected.dependency" class="muted nowrap">&nbsp;– {port} from {{ selected.dependency }}</span>
+          </span>
           <span class="muted">Result</span><span class="selectable">{{ selected.summary }}<template v-if="selected.matched.length > 1"> · also: {{ selected.matched.slice(1).join(" · ") }}</template></span>
           <span class="muted">Checked</span><span>{{ time(selected.checkedAt) }} · every {{ every(selected.interval) }}</span>
           <template v-if="selected.cert">
@@ -182,7 +234,7 @@ async function remove(c: MonitorCheckView) {
           </template>
           <template v-else>
             <button class="link" :disabled="!selected.hasPage" @click="pageOf = selected"><Icon name="log" />Show Page Text</button>
-            <button class="link" :disabled="!selected.active || selected.checking" @click="m.run(() => api.monitorCheckNow(selected!.id))"><Icon name="refresh" />Check Now</button>
+            <button class="link" :disabled="!selected.active || selected.checking" v-tip="'Or double-click the check'" @click="m.run(() => api.monitorCheckNow(selected!.id))"><Icon name="refresh" />Check Now</button>
             <MenuButton :items="muteItems(selected)" button-class="link" align="left"><Icon name="bellOff" />Mute</MenuButton>
             <button class="link" @click="editing = { id: selected.id }"><Icon name="pencil" />Edit</button>
             <button class="link" @click="m.run(() => api.monitorSetActive(selected!.id, !selected!.active))">
@@ -195,7 +247,7 @@ async function remove(c: MonitorCheckView) {
       </div>
     </template>
 
-    <CheckEditor v-if="editing" :id="editing.id" @close="editing = null" @saved="(id) => { editing = null; selectedId = id; }" />
+    <CheckEditor v-if="editing" :id="editing.id" :template="editing.template" @close="editing = null" @saved="(id) => { editing = null; selectedId = id; }" />
     <ExportDialog v-if="exporting" :checks="m.checks" @close="exporting = false" @done="(p) => { exporting = false; notice = `Exported to ${p}`; }" />
     <ImportReview v-if="importing" :review="importing" @close="importing = null" @done="(n) => { importing = null; notice = `Imported ${n} check(s) – new ones are paused`; }" />
     <PageText v-if="pageOf" :check="pageOf" @close="pageOf = null" />
@@ -233,5 +285,8 @@ async function remove(c: MonitorCheckView) {
 .dhead { gap: 6px; }
 .facts { display: grid; grid-template-columns: 96px 1fr; gap: 3px 10px; }
 .actions { gap: 14px; flex-wrap: wrap; }
+.url { gap: 0; min-width: 0; }
+.url .link { padding: 0; text-align: left; min-width: 0; }
+.nowrap { white-space: nowrap; }
 .actions .link { display: inline-flex; align-items: center; gap: 4px; }
 </style>

@@ -287,12 +287,33 @@ export const useConnections = defineStore("connections", () => {
     touch();
   }
 
+  /** Identity chosen in the Login section of a connection that is not saved yet (draft id → identity id, ADR 0030):
+   *  a device setting keyed by the saved name, so it is assigned right after the save. */
+  const pendingIdentities = ref<Record<string, string>>({});
+  function setPendingIdentity(draftId: string, identity: string | null) {
+    const next = { ...pendingIdentities.value };
+    if (identity) next[draftId] = identity;
+    else delete next[draftId];
+    pendingIdentities.value = next;
+  }
+
   async function save() {
     if (problemList.value.length || busy.value) return;
     busy.value = true;
     try {
       const keep = selected.value ? aliases(selected.value)[0] : null;
+      const assign = drafts.value.flatMap((d) => {
+        const identity = pendingIdentities.value[d.id];
+        const name = aliases(d)[0];
+        return identity && name ? [{ name, identity }] : [];
+      });
       applyPayload(await api.connectionsSave(drafts.value));
+      pendingIdentities.value = {};
+      for (const a of assign) {
+        await api.setIdentity(a.name, a.identity).catch((e) => {
+          message.value = { title: `Could not set the identity of ${a.name}`, text: String(e) };
+        });
+      }
       selectedId.value = drafts.value.find((d) => d.originalName === keep)?.id ?? drafts.value[0]?.id ?? null;
       void useOverview().refresh();
     } catch (e) {
@@ -336,7 +357,7 @@ export const useConnections = defineStore("connections", () => {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
     hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
-    reset, show, validate, touch, savedId, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
+    reset, show, validate, touch, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, pin,
   };
 });

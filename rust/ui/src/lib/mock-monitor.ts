@@ -31,12 +31,12 @@ const checks: MonitorCheckView[] = [
 ];
 
 const pages: Record<string, string> = {
-  "m-billing": "Billing service Status: degraded – invoice export delayed (queue 4,812). Payments: operational. Last update 14:02.",
-  "m-partner": "Partner portal Sign in E-mail Password Forgot your password?",
-  "m-docs": "Shop documentation Getting started Plans: basic, plus, pro API reference",
-  "m-api": "{\"status\": \"ok\", \"version\": \"4.2.1\"}",
+  "m-billing": "Billing service\nStatus: degraded\nInvoice export delayed (queue 4,812)\nPayments: operational\nLast update 14:02",
+  "m-partner": "Partner portal\nSign in\nE-mail\nPassword\nForgot your password?",
+  "m-docs": "Shop documentation\nGetting started\nPlans: basic, plus, pro\nAPI reference",
+  "m-api": "{\n  \"status\": \"ok\",\n  \"version\": \"4.2.1\"\n}",
   "m-checkout": "",
-  "m-wiki": "Team wiki Start page",
+  "m-wiki": "Team wiki\nStart page",
 };
 
 const view = (): MonitorView => ({ enabled: true, loadError: null, checks });
@@ -144,6 +144,12 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     }, 700);
   },
   monitor_page_text: (a) => pages[str(a, "id")] ?? null,
+  monitor_open_page: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    if (!c) throw "The check no longer exists";
+    if (c.dependency && c.state === "waiting") throw `Connect ${c.dependency} first – the page is reached through its tunnel.`;
+    if (c.state === "broken") throw `The module ${c.dependency} no longer exists – choose another dependency (Edit).`;
+  },
   monitor_export: (a) => ((a["ids"] as string[]).length ? "~/Downloads/monitors.yaml" : null),
   monitor_import_pick: () => {
     pendingImport = {

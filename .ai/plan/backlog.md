@@ -74,8 +74,6 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Glossary scopes for remote MCP modules (ADR 0042): a `scope: <connection>/<mcp module>` is valid but matches
   nothing – the gateway's tool answers could carry those terms' team rules.
 - MCP data catalog for servers never connected: a colleague could share theirs – but access differs per user.
-- SSH identity for jump hosts: the Connections tab's personal settings only exist for Connect servers – a jump host
-  uses its connections.yaml login or the default identity (ADR 0030).
 - Security hardening left from the security check 2026-11-05 (hardened runtime and askpass peer check are done
   2026-11-17, ADR 0022): tunnels listen on 127.0.0.1 TCP – other local users of the Mac could use them (MySQL `auth_socket`
   as the tunnel owner). Only relevant on shared Macs.

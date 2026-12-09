@@ -860,7 +860,7 @@ pub struct Outcome {
 /// An unreachable page without an "unreachable" rule is a failure – never OK.
 pub fn evaluate(check: &Check, response: &Response, previous_hash: Option<&str>) -> Outcome {
     let mut hits: Vec<(Level, String)> = Vec::new();
-    let text = response.text.to_lowercase();
+    let text = flat_text(&response.text).to_lowercase();
     for rule in &check.rules {
         let hit = match &rule.condition {
             Condition::Unreachable => response.error.as_ref().map(|e| format!("Unreachable – {e}")),
@@ -890,7 +890,7 @@ pub fn evaluate(check: &Check, response: &Response, previous_hash: Option<&str>)
                 .filter(|d| *d < i64::from(*days))
                 .map(|d| format!("Certificate expires in {d} days")),
             Condition::Changed => previous_hash
-                .filter(|h| *h != text_hash(&response.text))
+                .filter(|h| *h != page_hash(&response.text))
                 .map(|_| "Page changed".to_owned()),
         };
         if let Some(h) = hit {
@@ -932,6 +932,11 @@ fn same_page(final_url: &str, configured: &str) -> bool {
     a_path == b_path && (a_host == b_host || configured.contains(PORT_PLACEHOLDER))
 }
 
+/// [`text_hash`] of a page's [`flat_text`] – what "page changed" compares with the previous check.
+pub fn page_hash(text: &str) -> String {
+    text_hash(&flat_text(text))
+}
+
 /// FNV-1a of the text – "page changed" compares it with the previous check.
 pub fn text_hash(text: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -942,20 +947,94 @@ pub fn text_hash(text: &str) -> String {
     format!("{h:016x}")
 }
 
-/// The text a reader sees: without `<script>`, `<style>`, comments and tags, entities decoded, whitespace collapsed.
-/// Plain text and JSON (no markup) stay as they are, only whitespace is collapsed.
+/// The text a reader sees: without `<script>`, `<style>`, comments and tags, entities decoded. Line breaks follow the
+/// page's structure – a block element (`<p>`, `<div>`, `<br>`, `<li>`, `<tr>`, headings, …) starts a new line, the
+/// source's own line breaks inside a paragraph do not; spaces collapse within a line, empty lines are dropped (user,
+/// 2026-12-09: the page text was one endless line). Plain text and JSON (no markup) keep their lines and indentation,
+/// only trailing spaces and runs of empty lines go. Rules and "page changed" read [`flat_text`] – one line, as before.
 pub fn visible_text(body: &str) -> String {
     let lower = body.to_lowercase();
     let markup = ["<html", "<!doctype", "<body", "<div", "<p>", "<p ", "</"]
         .iter()
         .any(|m| lower.contains(m));
-    let raw = if markup {
-        strip_markup(body, &lower)
+    if markup {
+        let decoded = decode_entities(&strip_markup(body, &lower));
+        decoded
+            .split('\n')
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
-        body.to_owned()
-    };
-    let decoded = if markup { decode_entities(&raw) } else { raw };
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+        let mut out: Vec<&str> = Vec::new();
+        for line in body.lines().map(str::trim_end) {
+            if !(line.is_empty() && out.last().is_none_or(|l| l.is_empty())) {
+                out.push(line);
+            }
+        }
+        while out.last().is_some_and(|l| l.is_empty()) {
+            out.pop();
+        }
+        out.join("\n")
+    }
+}
+
+/// [`visible_text`] as one line (whitespace collapsed) – what the text rules and "page changed" compare, so a line
+/// break never decides whether a phrase matches.
+pub fn flat_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Elements that start a new line in [`visible_text`]; every other tag separates words only.
+const BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "br",
+    "dd",
+    "details",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "thead",
+    "tfoot",
+    "title",
+    "tr",
+    "ul",
+];
+
+/// `true` for `<p …>`, `</div>`, `<br/>` and the other [`BLOCK_TAGS`]; `rest` starts at the `<`.
+fn is_block_tag(rest: &str) -> bool {
+    let name: String = rest[1..]
+        .trim_start_matches('/')
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect();
+    BLOCK_TAGS.contains(&name.as_str())
 }
 
 fn strip_markup(body: &str, lower: &str) -> String {
@@ -976,13 +1055,18 @@ fn strip_markup(body: &str, lower: &str) -> String {
             } else if rest.starts_with("<noscript") {
                 skip_to("</noscript>", 9)
             } else {
-                // a tag: block-level ones separate words
-                out.push(' ');
+                // a tag: block elements start a line, the others separate words
+                out.push(if is_block_tag(rest) { '\n' } else { ' ' });
                 skip_to(">", 1)
             };
         } else {
+            // the source's own line breaks are layout of the HTML file, not of the page
             let next = body[i..].find('<').map_or(body.len(), |p| i + p);
-            out.push_str(&body[i..next]);
+            out.extend(
+                body[i..next]
+                    .chars()
+                    .map(|c| if c == '\n' || c == '\r' { ' ' } else { c }),
+            );
             i = next;
         }
     }
@@ -1443,8 +1527,20 @@ checks:
     fn html_text() {
         let html = "<!DOCTYPE html><html><head><style>p{}</style><script>var error=1</script></head>\
             <body><!-- error --><p>Billing&nbsp;is <b>degraded</b> &amp; slow</p><div>&#8364;5</div></body></html>";
-        assert_eq!(visible_text(html), "Billing is degraded & slow €5");
+        assert_eq!(visible_text(html), "Billing is degraded & slow\n€5");
         assert_eq!(visible_text("{\"status\": \"ok\"}"), "{\"status\": \"ok\"}");
+        // the page's structure gives the lines, the source's line breaks inside a paragraph do not
+        let page = "<html><body><h1>Status</h1>\n<p>All systems\n   operational</p><ul><li>API: up</li>\
+            <li>Billing: <b>degraded</b></li></ul>Line<br>break<br/><table><tr><td>a</td><td>b</td></tr></table></body></html>";
+        assert_eq!(
+            visible_text(page),
+            "Status\nAll systems operational\nAPI: up\nBilling: degraded\nLine\nbreak\na b"
+        );
+        // plain text keeps its lines and indentation; runs of empty lines become one
+        assert_eq!(visible_text("{\n  \"a\": 1  \n\n\n\n}\n\n"), "{\n  \"a\": 1\n\n}");
+        // rules read the flat text: a phrase across a line break still matches
+        assert_eq!(flat_text("Billing:\ndegraded  now"), "Billing: degraded now");
+        assert_eq!(page_hash("a\nb"), page_hash("a b"));
         assert!(looks_script_rendered(5000, "Loading"));
     }
 
