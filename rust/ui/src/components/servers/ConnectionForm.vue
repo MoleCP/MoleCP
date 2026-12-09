@@ -5,7 +5,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
 import type { ConnectionDraft, ModuleType } from "../../lib/api";
-import { storeName, thisDevice } from "../../lib/platform";
+import { thisDevice } from "../../lib/platform";
 import { MODULE_INFO, emptyModule, moduleScope, moduleSummary, useConnections } from "../../stores/connections";
 import { useOverview } from "../../stores/overview";
 import KnownHostConflicts from "../KnownHostConflicts.vue";
@@ -14,7 +14,7 @@ import FormSection from "../ui/FormSection.vue";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
-import KeyFileField from "./KeyFileField.vue";
+import LoginSection from "./LoginSection.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 import ModulePersonal from "./ModulePersonal.vue";
@@ -59,7 +59,14 @@ function editModule(id: string, on: boolean) {
   editingModules.value = next;
 }
 const aliasText = computed(() => d.value.aliasList.filter(Boolean).slice(1).join(", "));
+/** Your identity (ADR 0030) replaces the written login on this computer – the card says which one is used. */
+const myIdentity = computed(() => {
+  const id = cs.savedId(d.value);
+  const assigned = id ? o.byId.get(id)?.identity : cs.pendingIdentities[d.value.id];
+  return assigned ? (o.data?.identities.find((i) => i.id === assigned) ?? null) : null;
+});
 const loginText = computed(() => {
+  if (myIdentity.value) return `your identity ${myIdentity.value.title}`;
   const user = d.value.user.trim() || "your identity";
   if (d.value.auth === "password") return `${user} · password`;
   return d.value.key.trim() ? `${user} · key ${d.value.key.trim()}` : `${user} · key from Settings`;
@@ -195,7 +202,7 @@ function scope(v: "team" | "personal") {
       <button class="link row" @click="showPersonal = !showPersonal">
         <Icon name="chevronRight" :size="12" class="chev" :class="{ open: showPersonal }" />
         <Icon name="person" :size="13" /> Personal settings on {{ thisDevice() }}
-        <span class="muted small">(Connect, SSH identity – applied immediately; login, port and mount point are set in each module)</span>
+        <span class="muted small">(Connect – applied immediately; SSH identity under Edit → Login)</span>
       </button>
       <PersonalSection v-if="showPersonal" :draft="d" />
     </div>
@@ -296,13 +303,7 @@ function scope(v: "team" | "personal") {
       </template>
     </FormSection>
 
-    <FormSection v-if="ssh" title="Login" :footer="d.auth === 'password' ? `The password is asked for at the first login and can be saved in the ${storeName()}.` : `The key's passphrase, if any, is asked for at the first login and can be saved in the ${storeName()}.`">
-      <FormRow label="User"><input v-model="d.user" placeholder="empty = your identity from Settings" /></FormRow>
-      <FormRow label="Login with">
-        <Segmented v-model="d.auth" :options="[{ value: 'key', label: 'key' }, { value: 'password', label: 'password' }]" @update:model-value="cs.touch()" />
-      </FormRow>
-      <FormRow v-if="d.auth === 'key'" label="Key"><KeyFileField v-model="d.key" placeholder="empty = your identity from Settings" /></FormRow>
-    </FormSection>
+    <LoginSection v-if="ssh" :draft="d" />
     <FormRow><button class="btn" :disabled="!d.aliasList.some(Boolean)" @click="editing = false"><Icon name="check" />Done</button></FormRow>
     </template>
 

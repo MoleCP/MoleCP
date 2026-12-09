@@ -122,7 +122,8 @@
 //   monitor_set_mcp       { id, access: "off" | "status" | "content" } → void
 //   monitor_mute          { id, minutes: number | null } → void
 //   monitor_check_now     { id: string | null }      → void   (null = every active check)
-//   monitor_page_text     { id }                     → string | null (visible text of the last check)
+//   monitor_page_text     { id }                     → string | null (visible text of the last check, lines kept)
+//   monitor_open_page     { id }                     → void   (the check's URL in the browser – from Rust, {port} resolved)
 //   monitor_export        { ids }                    → string | null (saved path; null = cancelled)
 //   monitor_import_pick                              → MonitorImportReview | null
 //   monitor_import_apply  { ids }                    → number (new checks start paused)
@@ -1246,6 +1247,7 @@ export const api = {
   monitorMute: (id: string, minutes: number | null) => call<void>("monitor_mute", { id, minutes }),
   monitorCheckNow: (id: string | null) => call<void>("monitor_check_now", { id }),
   monitorPageText: (id: string) => call<string | null>("monitor_page_text", { id }),
+  monitorOpenPage: (id: string) => call<void>("monitor_open_page", { id }),
   monitorExport: (ids: string[]) => call<string | null>("monitor_export", { ids }),
   monitorImportPick: () => call<MonitorImportReview | null>("monitor_import_pick"),
   monitorImportApply: (ids: string[]) => call<number>("monitor_import_apply", { ids }),

@@ -12,7 +12,7 @@ import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Modal from "../ui/Modal.vue";
 import Segmented from "../ui/Segmented.vue";
-import KeyFileField from "./KeyFileField.vue";
+import LoginSection from "./LoginSection.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 
@@ -185,13 +185,9 @@ async function create() {
                 <option v-for="a in jumpChoices" :key="a" :value="a">{{ a }}</option>
               </select>
             </FormRow>
-            <FormRow label="User"><input v-model="d.user" placeholder="empty = your identity from Settings" /></FormRow>
-            <FormRow label="Login with">
-              <Segmented v-model="d.auth" :options="[{ value: 'key', label: 'key' }, { value: 'password', label: 'password' }]" />
-            </FormRow>
-            <FormRow v-if="d.auth === 'key'" label="Key"><KeyFileField v-model="d.key" placeholder="empty = your identity from Settings" /></FormRow>
           </template>
         </FormSection>
+        <LoginSection v-if="ssh" :draft="d" />
         <LoginTestSection v-if="ssh" :draft="d" :can-test="stepProblems.length === 0 && d.aliasList.some((a) => a.trim() !== '')" />
       </template>
 

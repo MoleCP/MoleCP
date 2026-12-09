@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Monitor (ADR 0058): add / edit one check – URL, optional module it depends on (searchable), login, rules added with
 // "+", notifications and what AI assistants may see. Rust checks everything again on save (`CheckDraft::to_check`).
-// A login value travels to Rust once and never back ("saved" only).
+// A login value travels to Rust once and never back ("saved" only). `template`: a new check prefilled from another one
+// ("Use as Template") – everything but the id and the saved login value, which a copy never takes over.
 import { computed, onMounted, ref } from "vue";
 import { api, type CheckDraft, type DependencyOption, type MonitorRuleDraft, type MonitorTestResult } from "../../lib/api";
 import { CONDITIONS, STATE_LOOK } from "../../lib/monitorLevels";
@@ -11,7 +12,7 @@ import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import SearchSelect, { type SearchOption } from "../ui/SearchSelect.vue";
 
-const props = defineProps<{ id: string | null }>();
+const props = defineProps<{ id: string | null; template?: string | null }>();
 const emit = defineEmits<{ close: []; saved: [id: string] }>();
 
 const draft = ref<CheckDraft | null>(null);
@@ -24,8 +25,9 @@ const test = ref<MonitorTestResult | null>(null);
 
 onMounted(async () => {
   try {
-    const [d, list] = await Promise.all([api.monitorDraft(props.id), api.monitorDependencies()]);
-    draft.value = d;
+    const [d, list] = await Promise.all([api.monitorDraft(props.id ?? props.template ?? null), api.monitorDependencies()]);
+    // a copy: empty id = a new check on save; it starts active like any new check
+    draft.value = props.template && !props.id ? { ...d, id: "", name: `${d.name} (copy)`, active: true, secretSaved: false } : d;
     deps.value = list;
   } catch (e) {
     error.value = String(e);
@@ -126,7 +128,7 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
 </script>
 
 <template>
-  <Modal :title="id ? 'Edit Check' : 'New Check'" :width="620" escape @close="emit('close')">
+  <Modal :title="id ? 'Edit Check' : template ? 'New Check from Template' : 'New Check'" :width="620" escape @close="emit('close')">
     <p v-if="!draft && error" class="red">{{ error }}</p>
     <div v-else-if="draft" class="form">
       <div class="grid">
@@ -169,7 +171,7 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
           </template>
           <div v-if="draft.auth.kind !== 'none'" class="row wide">
             <span class="muted">{{ secretLabel }}</span>
-            <input v-model="secret" type="password" autocomplete="off" :placeholder="draft.secretSaved ? 'saved – type to replace' : 'not saved yet'" />
+            <input v-model="secret" type="password" autocomplete="off" :placeholder="draft.secretSaved ? 'saved – type to replace' : template ? 'enter again – a copy never takes it over' : 'not saved yet'" />
           </div>
           <span v-if="draft.auth.kind !== 'none'" class="muted small">Saved in the {{ storeName() }} – never exported. It is sent only to this URL's host{{ draft.auth.kind === 'oauth' ? ' and the token URL' : '' }}.</span>
         </div>

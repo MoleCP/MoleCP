@@ -65,3 +65,17 @@ the rest "like an integrated plugin".
 as a module type in `connections.yaml` (couples them to connection sharing, a team export would start requests on
 import); headless browser rendering (new dependency, JavaScript of foreign pages in the app); opening tunnels for a
 check (a touch per interval with security keys).
+
+**Addendum 2026-12-09 (user wishes):**
+- Right-click menu per check (flat, `showContextMenu`): Edit, **Use as Template for a New Check** (the editor with
+  the check's draft, empty id = a new check on save, " (copy)" name, active; the saved login value is never copied –
+  secrets don't go back to the web view and a copy may point elsewhere), Check Now, Show Page Text, Open in Browser,
+  Copy URL, Pause / Resume, Mute.
+- Double-click = **Check Now** (the quick "is it fixed?"); a check that cannot run (paused, Login missing, Broken)
+  opens its editor instead, where the missing piece is set.
+- **Open in Browser** (`monitor_open_page { id }`): the URL comes from the check in Rust, `{port}` resolved only while
+  the dependency's tunnel is connected (otherwise an error naming the tunnel) – the web view never hands in a URL,
+  like `open_update`. Only http(s).
+- **Page text keeps lines** (`visible_text`): block elements (`p`, `div`, `br`, `li`, `tr`, headings, …) start a line,
+  the HTML source's own line breaks don't; plain text / JSON keep their lines. Rules and "page changed" read
+  `flat_text` (one line, as before), so a line break never changes whether a rule matches.
