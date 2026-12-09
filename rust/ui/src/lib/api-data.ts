@@ -63,6 +63,8 @@
 //   data_export                { request, target }                             → ExportOutcome
 //   data_open_window           { serverId?, table?, pane? }                    → { windowId }
 //   data_window_state          { windowId }                                    → DataWindowState ("main": remembered server)
+//   data_main_pending          {}                                              → MainPending (taken once: "Open in …"
+//                                                                                requests made while no main window existed)
 //   data_set_window_state      { windowId, state }                             → void   (main: remembers the server;
 //                                                                                extra windows: engine sets the title
 //                                                                                "Data – <server>" / subtitle table or "Query")
@@ -538,6 +540,12 @@ export type ExportOutcome =
 
 export type DataPaneKind = "data" | "structure" | "query" | "tools";
 
+/** Open requests that arrived while the main window did not exist (closing destroys it). */
+export interface MainPending {
+  openQuery: { serverId: string; query: SavedQuery } | null;
+  openTable: { serverId: string; table: string; filter: string } | null;
+}
+
 export interface DataWindowState {
   serverId: string | null;
   table: string | null;
@@ -840,6 +848,7 @@ export const dataApi = {
   openWindow: (args: { serverId: string | null; table?: string | null; pane?: DataPaneKind }) =>
     call<{ windowId: string }>("data_open_window", args),
   windowState: (windowId: string) => call<DataWindowState>("data_window_state", { windowId }),
+  mainPending: () => call<MainPending>("data_main_pending"),
   setWindowState: (windowId: string, state: DataWindowState) => call<void>("data_set_window_state", { windowId, state }),
   mcpTools: (serverId: string) => call<McpTools>("data_mcp_tools", { serverId }),
   mcpRefreshTools: (serverId: string) => call<McpTools>("data_mcp_refresh_tools", { serverId }),

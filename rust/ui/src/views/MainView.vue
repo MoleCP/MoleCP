@@ -5,7 +5,7 @@
 // Settings tabs (ADR 0045). The gear (⌘,) opens Settings from every tab.
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
 import { api, type DataSection, type MainTab } from "../lib/api";
-import { onDataEvent } from "../lib/api-data";
+import { dataApi, onDataEvent } from "../lib/api-data";
 import { consumeMainQuery } from "../lib/route";
 import { useDataShared } from "../stores/dataShared";
 import { primaryMod, shortcut } from "../lib/platform";
@@ -95,21 +95,33 @@ function select(tab: MainTab) {
 // MCP activity → "Open in Query" (also from the activity window): the Data tab shows the new temporary tab – its
 // browser takes the request once it runs (the tab may not be loaded yet)
 const dataShared = useDataShared();
-const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
-  dataShared.openRequest = payload;
+function showData() {
   if (!st.settings) return;
   st.setUi("dataSection", "databases");
   select("data");
+}
+const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
+  dataShared.openRequest = payload;
+  showData();
 });
 onBeforeUnmount(stopOpenQuery);
 // MCP activity → "Open in Data" (Redis key group – Redis has no Query pane, ADR 0054 addendum 2026-12-02)
 const stopOpenTable = onDataEvent("data-open-table", (payload) => {
   dataShared.openTableRequest = payload;
-  if (!st.settings) return;
-  st.setUi("dataSection", "databases");
-  select("data");
+  showData();
 });
 onBeforeUnmount(stopOpenTable);
+// Closing destroys the main window: a request made while it did not exist waits in the backend for this start
+onMounted(() => {
+  void dataApi
+    .mainPending()
+    .then((p) => {
+      if (p.openQuery) dataShared.openRequest = p.openQuery;
+      if (p.openTable) dataShared.openTableRequest = p.openTable;
+      if (p.openQuery || p.openTable) showData();
+    })
+    .catch(() => undefined);
+});
 // Opened with #/?tab=… (panel buttons, "Show…" in Settings)
 // The route's tab applies once, when the settings are loaded, and then leaves the URL (consumeMainQuery) – a page
 // reload must not reset the user's choice to the tab of an earlier request.

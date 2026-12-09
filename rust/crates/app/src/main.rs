@@ -141,12 +141,10 @@ fn main() {
                     let _ = window.hide();
                     tray::note_panel_hidden();
                 }
-                // the activity window (ADR 0040) is closed for real; the Dock icon follows the titled windows left
-                ("activity", tauri::WindowEvent::Destroyed) => hide_dock_icon_if_no_window(window.app_handle()),
-                // Closing the main window only hides it; the Dock icon goes away with it.
-                ("main", tauri::WindowEvent::CloseRequested { api, .. }) => {
-                    api.prevent_close();
-                    let _ = window.hide();
+                // the activity window (ADR 0040) and the main window are closed for real (a hidden main window kept its
+                // web view and grew to 2 GB, 2026-12-09 – `commands::show_main` creates a new one); the Dock icon
+                // follows the titled windows left
+                ("activity" | "main", tauri::WindowEvent::Destroyed) => {
                     hide_dock_icon_if_no_window(window.app_handle());
                 }
                 _ => {}

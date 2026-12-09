@@ -272,6 +272,11 @@ general rules in `15-coding.md` apply as well.
   image under the CSP). Font stacks must name `system-ui` before Linux font names: Cantarell (GNOME) is often
   installed on KDE too and was picked instead of the desktop font. Flex columns with `min-height: 0` (`.d-col`) let a
   header shrink under a long list (File Sources, 2026-11-28) – headers above a scrolling list get `flex: none`.
+- **Hidden windows keep their web view**: the main window was only hidden on close and its WebKit process
+  (`tauri://localhost` in Activity Monitor) grew to 2.17 GB after days in the menu bar (2026-12-09; the panel next to
+  it stayed at 44 MB). Closing now destroys it (`"create": false` in `tauri.conf.json`, `commands::show_main` builds
+  it on demand); events meant for it while it does not exist wait in the backend (`data_main_pending`). Hidden
+  windows that stay (the panel) skip work while `document.visibilityState` is hidden.
 - Light/dark: CSS tokens under `:root` / `:root[data-theme="dark"]` only – never `@media (prefers-color-scheme)` in
   components (it ignores Settings → General → Appearance); `lib/theme.ts` sets `data-theme`.
 - Wayland ignores the icon a window sets: the compositor shows the `Icon=` of the desktop entry named after the app

@@ -51,7 +51,18 @@ export const useOverview = defineStore("overview", () => {
       error.value = String(e);
     }
   }
-  const scheduleRefresh = throttle(() => void refresh(), 120);
+  const throttled = throttle(() => void refresh(), 120);
+  /** Hidden windows (the panel between clicks) skip the refresh and catch up when shown – they used to fetch the whole
+   *  overview on every engine event while nobody looked (2026-12-09, memory of a long-running web view). */
+  let stale = false;
+  function scheduleRefresh() {
+    if (document.visibilityState === "hidden") {
+      stale = true;
+      return;
+    }
+    stale = false;
+    throttled();
+  }
 
   let started = false;
   function start() {
@@ -70,6 +81,9 @@ export const useOverview = defineStore("overview", () => {
       if (left <= 0) scheduleRefresh();
     }, 1000);
     window.addEventListener("focus", scheduleRefresh);
+    document.addEventListener("visibilitychange", () => {
+      if (stale) scheduleRefresh();
+    });
   }
 
   function pushToast(title: string, message: string) {

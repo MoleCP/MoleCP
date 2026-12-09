@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use molecp_data::store;
 use tauri::{Manager as _, State, WebviewUrl, WebviewWindowBuilder};
 
-use super::dto::{DataWindowState, OpenWindowDto, Pane};
+use super::dto::{DataWindowState, MainPending, OpenWindowDto, Pane};
 use super::{CmdResult, CommandError, Data, DataState, locked, validate};
 
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
@@ -123,6 +123,12 @@ pub fn data_window_state(data: State<'_, Data>, window_id: String) -> CmdResult<
         });
     }
     Ok(locked(&data.0.windows).get(&window_id).cloned().unwrap_or_default())
+}
+
+/// Open requests that arrived while the main window did not exist – taken once by the new window's start.
+#[tauri::command]
+pub fn data_main_pending(data: State<'_, Data>) -> MainPending {
+    std::mem::take(&mut *locked(&data.0.main_pending))
 }
 
 #[tauri::command]

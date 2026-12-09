@@ -92,15 +92,17 @@ pub fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<Str
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
     }
-    show_main(&app);
-    // Only fixed names reach the script (no user text in eval).
+    // Only fixed names reach the URL or the script (no user text in eval).
     let tab = tab.filter(|t| ["connect", "data", "monitor", "activity"].contains(&t.as_str()));
     let section = section.filter(|s| ["databases", "glossary", "catalog"].contains(&s.as_str()));
-    if let (Some(tab), Some(window)) = (tab, app.get_webview_window("main")) {
-        let query = match section {
-            Some(section) => format!("tab={tab}&section={section}"),
-            None => format!("tab={tab}"),
-        };
+    let query = tab.map(|tab| match section {
+        Some(section) => format!("tab={tab}&section={section}"),
+        None => format!("tab={tab}"),
+    });
+    let existed = app.get_webview_window("main").is_some();
+    show_main_at(&app, query.as_deref());
+    // a new window starts on the tab (URL); a running one switches by hash change
+    if let (true, Some(query), Some(window)) = (existed, query, app.get_webview_window("main")) {
         let _ = window.eval(format!("window.location.hash = '#/?{query}'"));
     }
 }
@@ -133,8 +135,29 @@ pub async fn activity_window_open(app: AppHandle) -> Result<(), String> {
 
 /// Shows the main window; on macOS the Dock icon comes back while it is open.
 pub fn show_main(app: &AppHandle) {
+    show_main_at(app, None);
+}
+
+/// Shows the main window, creating it when it does not exist (`query` = the start tab of a new window). Closing
+/// destroys it (`main.rs`): a main window that was only hidden kept its web view and grew to 2 GB over days
+/// (2026-12-09) – a new one costs a moment to load but starts empty.
+fn show_main_at(app: &AppHandle, query: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if app.get_webview_window("main").is_none() {
+        let Some(mut config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+            return;
+        };
+        config.create = true;
+        if let Some(query) = query {
+            config.url = tauri::WebviewUrl::App(format!("index.html#/?{query}").into());
+        }
+        if let Err(e) =
+            tauri::WebviewWindowBuilder::from_config(app, &config).and_then(tauri::WebviewWindowBuilder::build)
+        {
+            eprintln!("main window could not be created: {e}");
+        }
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();

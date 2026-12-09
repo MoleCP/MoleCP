@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-09
 
+- **Less memory over long runs**: closing the main window now ends it instead of only hiding it. A hidden window
+  kept everything it had loaded and grew to over 2 GB after days in the menu bar; the next "Open Window" starts it
+  fresh (a moment to load). Tabs, the Data tab's server and query tabs are kept as before.
+- The menu bar panel no longer reloads the overview on every change while it is closed – it catches up when it
+  opens. Monitor updates are sent at most four times a second.
 - **Choose your SSH identity in the connection's Login**: Settings → Connections → Edit → **Login** starts with
   *Your identity* – pick one of your identities from Settings → SSH instead of typing user and key again. It applies
   only on your computer (never saved in the connection or exported), right away for a saved connection and on Save
