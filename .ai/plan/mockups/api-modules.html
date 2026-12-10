@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>API Modules – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-api-modules.md (ADR 0060): REST APIs from an OpenAPI / Swagger
+     description as MCP tools. Styling copies the tokens of rust/ui/src/style.css. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 980px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: #4a4a4a; margin-right: 52px; }
+  .tabs { display: flex; justify-content: center; gap: 4px; padding: 5px 0 4px; border-bottom: 0.5px solid var(--line-strong); background: var(--bg); }
+  .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 9px; border-radius: 6px; font-size: 11.5px; color: var(--muted); }
+  .tab.on { background: var(--accent-soft); color: var(--accent); }
+  .foot { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-top: 0.5px solid var(--line-strong); color: var(--muted); }
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px; }
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n b { display: block; margin-bottom: 2px; }
+
+  /* connections editor */
+  .split { display: grid; grid-template-columns: 220px 1fr; height: 100%; }
+  .clist { border-right: 0.5px solid var(--line-strong); padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; background: var(--bg); }
+  .clist .g { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; padding: 8px 8px 3px; }
+  .clist .c { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 5px; }
+  .clist .c.on { background: var(--row-select); }
+  .form { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; overflow: auto; background: var(--pane); }
+  .grid2 { display: grid; grid-template-columns: 118px 1fr; gap: 7px 10px; align-items: center; }
+  .grid2 > .l { text-align: right; color: var(--muted); }
+  .grid2 > .top { align-self: start; padding-top: 3px; }
+  .mod { border: 0.5px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--pane); }
+  .mod .h { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px; border-radius: 10px; background: var(--row-hover); border: 0.5px solid var(--line-strong); font-size: 11.5px; white-space: nowrap; }
+  .chip.acc { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .chip.red { background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); border-color: transparent; }
+  .chip.grey { color: var(--muted); }
+  .src { display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: 6px; background: var(--row-hover); width: 100%; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 2px 9px; font-size: 12px; border-right: 0.5px solid var(--button-line); background: var(--button); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .rules { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+  .rule { display: grid; grid-template-columns: 1fr 120px 22px; gap: 8px; align-items: center; }
+  .rule input { width: 100%; font-family: var(--mono); font-size: 12px; }
+
+  /* methods */
+  .m { display: inline-block; width: 50px; text-align: center; font-family: var(--mono); font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 1px 0; color: #fff; flex: none; }
+  .m.GET { background: #2f8f5b; } .m.POST { background: #d98a00; } .m.PUT { background: #6c5fc7; } .m.PATCH { background: #2f7fd8; } .m.DELETE { background: #d70015; }
+
+  /* review table */
+  table.ops { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  table.ops td { padding: 4px 8px; border-bottom: 0.5px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  table.ops tr.tag td { background: var(--row-hover); font-weight: 600; font-size: 11.5px; color: var(--muted); text-transform: uppercase; padding-top: 6px; }
+  table.ops tr.x td.p, table.ops tr.x td.d { color: var(--faint); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--faint) 60%, transparent); }
+  table.ops td.p { font-family: var(--mono); font-size: 12px; }
+  table.ops select { width: 100px; }
+  .lockline { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
+  .pill { font-size: 11px; padding: 0 6px; border-radius: 8px; }
+  .pill.new { background: var(--accent-soft); color: var(--accent); outline: none; }
+  .pill.chg { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+
+  /* data tab */
+  .dtab { display: flex; flex-direction: column; height: 100%; }
+  .mtabs { display: flex; gap: 2px; padding: 6px 10px; border-bottom: 0.5px solid var(--line-strong); }
+  .mtabs span { padding: 3px 10px; border-radius: 5px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+  .mtabs span.on { background: var(--accent-soft); color: var(--accent); }
+  .secs { display: flex; justify-content: center; padding: 6px; border-bottom: 0.5px solid var(--line); }
+  .cat { display: grid; grid-template-columns: 230px 330px 1fr; flex: 1; min-height: 0; }
+  .cat > div { border-right: 0.5px solid var(--line-strong); overflow: hidden; display: flex; flex-direction: column; }
+  .cat > div:last-child { border-right: none; }
+  .li { display: flex; align-items: center; gap: 7px; padding: 4px 10px; }
+  .li.on { background: var(--row-select); }
+  .li .sub { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .gh { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); padding: 9px 10px 3px; }
+  .op { display: flex; align-items: center; gap: 7px; padding: 3px 10px; font-size: 12px; }
+  .op .p { font-family: var(--mono); font-size: 11.5px; }
+  .op.on { background: var(--row-select); }
+  .op.x { color: var(--faint); }
+  .op.x .m { opacity: .45; }
+  .detail { padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; overflow: auto; }
+  .detail h3 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-weight: 600; }
+  table.params { border-collapse: collapse; font-size: 12px; width: 100%; }
+  table.params th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; padding: 3px 6px; border-bottom: 0.5px solid var(--line-strong); }
+  table.params td { padding: 3px 6px; border-bottom: 0.5px solid var(--line); vertical-align: top; }
+  pre.schema { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--row-hover); font-family: var(--mono); font-size: 11.5px; line-height: 1.45; white-space: pre; }
+  .sk { color: #9b2393; } .ss { color: #c41a16; } .sn { color: #1c00cf; } .cm { color: var(--faint); }
+  .srcbar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-top: 0.5px solid var(--line-strong); font-size: 12px; }
+
+  /* dialogs */
+  .dlg { display: flex; flex-direction: column; background: var(--pane); }
+  .dbody { display: flex; gap: 14px; padding: 18px 18px 8px; }
+  .text { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1; }
+  .headline { font-weight: 600; font-size: 13.5px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; }
+  .buttons .btn { min-width: 72px; justify-content: center; }
+  .logo { width: 44px; height: 44px; flex: none; }
+
+  /* login kinds */
+  .kinds { display: grid; grid-template-columns: repeat(3, 300px); gap: 14px; }
+  .kind { background: var(--pane); border-radius: 9px; box-shadow: 0 1px 4px rgba(0,0,0,.12); padding: 11px 13px; display: flex; flex-direction: column; gap: 7px; }
+  .kind .t { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .kind .grid2 { grid-template-columns: 92px 1fr; }
+  .kind input, .kind select { width: 100%; }
+  .code { font-family: var(--mono); font-size: 20px; letter-spacing: 3px; text-align: center; padding: 6px; border-radius: 6px; background: var(--row-hover); }
+
+  /* AI view */
+  .term { background: #1e1e1e; color: #ddd; border-radius: 9px; padding: 12px 14px; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; width: 560px; box-shadow: var(--shadow); }
+  .term .c { color: #7fb4ff; } .term .g { color: #8fd18f; } .term .d { color: #888; } .term .r { color: #ff8a80; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+const P = {
+  gear: "M6.63 2.88L6.95 .98h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28-1.9-.32v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12zM8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
+  lock: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  key: "M10.5 8a3.5 3.5 0 1 0-3.3-2.3L1.5 11.5v3h3v-1.5H6V11.5h1.5l1.2-1.2A3.5 3.5 0 0 0 10.5 8zM11 4.5h.01",
+  x: "M4 4l8 8M12 4l-8 8", check: "M3 8.5 6.5 12 13 4.5", plus: "M8 3v10M3 8h10",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  file: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13",
+  upload: "M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 11v2.5h11V11",
+  globe: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM1 8h14M8 1c2 2 2.8 4.4 2.8 7S10 13 8 15M8 1C6 3 5.2 5.4 5.2 8S6 13 8 15",
+  wrench: "M10.5 1.8a3.5 3.5 0 0 0-3.2 4.8L1.8 12.1l2.1 2.1 5.5-5.5a3.5 3.5 0 0 0 4.8-3.2l-2 2-1.9-.3-.3-1.9z",
+  drive: "M2 7h12l-1.5-4.5h-9zM2 7v4h12V7M4.5 9h.01",
+  db: "M2.5 3.5c0-1.1 2.5-2 5.5-2s5.5.9 5.5 2v9c0 1.1-2.5 2-5.5 2s-5.5-.9-5.5-2zM2.5 3.5c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  list: "M2 3h12v10H2zM2 6.3h12M2 9.6h12",
+  spark: "M8 1.5l1.3 4.2 4.2 1.3-4.2 1.3L8 12.5 6.7 8.3 2.5 7l4.2-1.3z",
+  api: "M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.5 2.5l-3 11",
+  eyeOff: "M2 2l12 12M6.6 6.6A2 2 0 0 0 9.4 9.4M4.2 4.3C2.3 5.6 1 8 1 8s2.5 5 7 5c1.4 0 2.6-.4 3.7-1M7 3.1C7.3 3 7.7 3 8 3c4.5 0 7 5 7 5s-.6 1.2-1.8 2.5",
+  book: "M2.5 2.5h4.5a1.5 1.5 0 0 1 1 .5 1.5 1.5 0 0 1 1-.5h4.5v10H9a1 1 0 0 0-1 1 1 1 0 0 0-1-1H2.5zM8 3v10.5",
+  table: "M2 3h12v10H2zM2 6.3h12M6 6.3V13",
+  link: "M6.5 9.5l3-3M7 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M9 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1",
+  person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  cert: "M3 2h10v8H3zM5.5 5h5M5.5 7.5h3M10 10v4.5l1.5-1 1.5 1V10",
+  cloud: "M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.7-1.2 3.6 3.6 0 0 1 .6 7.2z",
+  tunnel: "M1.5 13V8a6.5 6.5 0 0 1 13 0v5M4.5 13V8a3.5 3.5 0 0 1 7 0v5",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6 14 14",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const tabs = (on) => `<div class="tabs">${[["gear","General"],["wrench","SSH"],["lock","Keychain"],["drive","Mounts"],["db","Databases"],["list","Connections"],["spark","MCP"]].map(([i,t])=>`<div class="tab ${t===on?"on":""}">${I(i,17)}<span>${t}</span></div>`).join("")}</div>`;
+const M = (m) => `<span class="m ${m}">${m}</span>`;
+const sel = (v, opts = ["Read","Write","Excluded"], dis = false) => `<select ${dis ? "disabled" : ""}>${opts.map(o=>`<option ${o===v?"selected":""}>${o}</option>`).join("")}</select>`;
+const footer = () => `<div class="foot">${I("check")}Changes are saved automatically.<span class="spacer"></span><button class="btn">Close</button></div>`;
+const note = (t, b) => `<div class="n"><b>${t}</b>${b}</div>`;
+
+/* 1 · connection editor with an api module */
+function editor() {
+  return `<div class="win" style="width:1000px">${chrome("Settings")}${tabs("Connections")}
+  <div class="split" style="height:760px">
+    <div class="clist">
+      <div class="row" style="padding:2px 4px 6px"><input type="search" placeholder="Search" style="width:100%"></div>
+      <div class="g">Jump hosts</div>
+      <div class="c">${I("tunnel",13)}shop-jump</div>
+      <div class="g">shop</div>
+      <div class="c">${I("db",13)}shop-db</div>
+      <div class="c">${I("api",13)}shop-backend <span class="spacer"></span><span class="faint small">tunnel</span></div>
+      <div class="g">External APIs</div>
+      <div class="c on">${I("globe",13)}billing-provider</div>
+      <div class="c">${I("globe",13)}weather-public</div>
+      <div class="c">${I("cloud",13)}payments-gateway</div>
+      <div class="spacer"></div>
+      <div class="row" style="padding:6px 4px"><button class="btn small">${I("plus",11)}Add</button></div>
+    </div>
+    <div class="form">
+      <div class="grid2">
+        <span class="l">Name</span><input value="billing-provider" style="width:260px">
+        <span class="l">Group</span><input value="External APIs" style="width:260px">
+        <span class="l">Teams</span><div class="row"><span class="chip">finance</span><span class="chip">sales</span></div>
+        <span class="l">Host</span><span class="muted">none – reached by URL (public API)</span>
+      </div>
+      <div class="mod new">
+        <div class="h">${I("api")}API module <span class="mono muted" style="font-weight:400">billing</span><span class="spacer"></span><button class="icon-btn grey">${I("trash",13)}</button></div>
+        <div class="grid2">
+          <span class="l">Base URL</span><input value="https://api.billing.example.com/v2" style="width:100%">
+          <span class="l">Route</span><div class="row"><span class="seg"><span class="on">Direct</span><span>Through a tunnel</span></span><span class="muted small">https required for direct APIs</span></div>
+          <span class="l top">Description</span>
+          <div class="col" style="gap:6px">
+            <div class="row"><span class="seg"><span class="on">${I("link",11)} From URL</span><span>${I("upload",11)} Uploaded file</span></span></div>
+            <input value="https://api.billing.example.com/v2/openapi.yaml" style="width:100%">
+            <div class="src">
+              <div class="row"><span class="green">${I("check",12)}</span><b>Billing API 2.4.0</b><span class="muted">· OpenAPI 3.1 (YAML → JSON) · 142 operations in 11 tags</span></div>
+              <div class="row small muted">Loaded 2026-12-10 09:42 · SHA-256 3f9a…c21e · stored in the Data Catalog</div>
+              <div class="row"><button class="btn small">${I("refresh",11)}Refresh</button><button class="btn small">${I("upload",11)}Upload New Version…</button><button class="link small">Show in Data Catalog</button></div>
+            </div>
+          </div>
+          <span class="l">Login</span>
+          <div class="row"><select style="width:300px"><option>OAuth 2 – browser login (code + PKCE)</option></select><span class="muted small">${I("info",11)} suggested by the description (securitySchemes: oauth2)</span></div>
+          <span class="l"></span>
+          <div class="grid2" style="grid-template-columns:110px 1fr;width:100%">
+            <span class="l">Client ID</span><input value="molecp-desktop" style="width:240px">
+            <span class="l">Client secret</span><div class="row"><span class="muted">optional – </span><button class="link small">Set…</button></div>
+            <span class="l">Scopes</span><div class="row"><span class="chip">invoices:read</span><span class="chip">customers:read</span><button class="link small">${I("plus",10)} Add</button></div>
+            <span class="l">This device</span><div class="row"><span class="badge green">${I("check",12)}Logged in · token saved</span><button class="btn small">Log Out</button></div>
+          </div>
+          <span class="l">AI access</span><div class="row"><span class="seg"><span class="on">Auto</span><span>Named only</span><span>Off</span></span></div>
+          <span class="l top">Excluded for AI<br><span class="small faint">team rules</span></span>
+          <div class="rules">
+            <div class="rule small muted"><span>Pattern – operationId, METHOD /path (* = one segment, ** = rest), tag:name</span><span>Matches</span><span></span></div>
+            <div class="rule"><input value="tag:admin"><span class="small">9 operations</span><button class="icon-btn grey">${I("x",11)}</button></div>
+            <div class="rule"><input value="DELETE /**"><span class="small">14 operations</span><button class="icon-btn grey">${I("x",11)}</button></div>
+            <div class="rule"><input value="/customers/*/payment-methods/**"><span class="small">6 operations</span><button class="icon-btn grey">${I("x",11)}</button></div>
+            <div class="rule"><input value="exportAllCustomer"><span class="small orange">${I("warning",11)} matches nothing</span><button class="icon-btn grey">${I("x",11)}</button></div>
+            <div class="row"><button class="link small">${I("plus",10)} Add rule</button><span class="spacer"></span><button class="link small">Allow only… (include list)</button></div>
+            <span class="muted small">Excluded operations are invisible to AI assistants – not listed, not described, not callable. Shared with the connections file; colleagues cannot re-include them.</span>
+          </div>
+        </div>
+      </div>
+      <div class="row"><button class="btn small">${I("plus",11)}Add Module</button><span class="spacer"></span><button class="btn">${I("check",12)}Test Call…</button><button class="btn primary">Save</button></div>
+    </div>
+  </div>${footer()}</div>`;
+}
+
+/* 2 · login kinds */
+function kinds() {
+  const k = (icon, t, body, tip = "") => `<div class="kind"><span class="t">${I(icon)}${t}</span><div class="grid2">${body}</div>${tip ? `<span class="muted small">${tip}</span>` : ""}</div>`;
+  const pw = (l) => `<span class="l">${l}</span><div class="row"><span class="badge green small">${I("check",11)}saved</span><button class="link small">Change…</button></div>`;
+  return `<div class="kinds">
+    ${k("key","API key", `<span class="l">Send in</span><select><option>Header</option><option>Query parameter</option><option>Cookie</option></select><span class="l">Name</span><input value="X-Api-Key">${pw("Key")}`, "Two keys (key + secret header)? “Add header” adds a second named secret.")}
+    ${k("key","Bearer token", `${pw("Token")}<span class="l">Prefix</span><input value="Bearer">`, "Personal access tokens (GitHub, GitLab, Jira, …).")}
+    ${k("person","User + password", `<span class="l">Method</span><select><option>Basic</option><option>Digest</option><option>NTLM</option><option>Negotiate (Kerberos)</option></select><span class="l">User</span><input value="max.mustermann">${pw("Password")}`, "NTLM / Negotiate need a curl with that feature – Requirements shows it.")}
+    ${k("shield","OAuth 2 – client credentials", `<span class="l">Token URL</span><input value="https://auth.example.com/token"><span class="l">Client ID</span><input value="reports-bot">${pw("Secret")}<span class="l">Scopes</span><input value="read">`, "Machine-to-machine, no browser. Token in memory only.")}
+    ${k("shield","OAuth 2 – device code", `<span class="l">Device URL</span><input value="https://auth.example.com/device"><span class="l">Client ID</span><input value="molecp">`, "")}
+    ${k("shield","OpenID Connect", `<span class="l">Discovery</span><input value="https://id.example.com/.well-known/openid-configuration"><span class="l">Client ID</span><input value="molecp-desktop">`, "Endpoints from the discovery document, then the browser login like OAuth code + PKCE.")}
+    ${k("cert","Client certificate (mTLS)", `<span class="l">Certificate</span><div class="row"><span class="mono small ellipsis">~/certs/max.crt</span><button class="link small">Choose…</button></div><span class="l">Key</span><div class="row"><span class="mono small ellipsis">~/certs/max.key</span><button class="link small">Choose…</button></div>${pw("Passphrase")}`, "Combines with any other login. Files stay where they are – paths are a device setting.")}
+    ${k("cloud","AWS Signature v4", `<span class="l">Access key</span><input value="AKIA…EXAMPLE"><span class="l">Secret</span><div class="row"><span class="badge green small">${I("check",11)}saved</span></div><span class="l">Region</span><input value="eu-central-1"><span class="l">Service</span><input value="execute-api">`, "API Gateway, S3-compatible APIs.")}
+    ${k("lock","Own certificate authority", `<span class="l">CA file</span><div class="row"><span class="mono small">~/certs/company-ca.pem</span><button class="link small">Choose…</button></div>`, "For internal TLS. There is no “ignore certificate errors”.")}
+  </div>
+  <div class="kind" style="width:300px;margin-top:14px"><span class="t">${I("shield")}Device code – while logging in</span><span class="muted small">Open the page and enter this code. MoleCP waits for the confirmation.</span><div class="code">WDJB-MJHT</div><div class="row"><button class="btn small">${I("globe",11)}Open Page</button><button class="btn small">Copy Code</button><span class="spacer"></span><button class="btn small">Cancel</button></div></div>`;
+}
+
+/* 3 · review in Settings → MCP */
+function review() {
+  const rows = [
+    ["tag","invoices · 18"],
+    ["GET","/invoices","List invoices","Read"],
+    ["GET","/invoices/{id}","Get one invoice","Read"],
+    ["POST","/invoices/search","Search invoices by filter","Read","chg"],
+    ["POST","/invoices","Create an invoice","Write"],
+    ["PATCH","/invoices/{id}","Update an invoice","Excluded"],
+    ["DELETE","/invoices/{id}","Delete an invoice","team","DELETE /**"],
+    ["tag","customers · 23"],
+    ["GET","/customers","List customers","Read"],
+    ["GET","/customers/{id}/payment-methods","Payment methods","team","/customers/*/payment-methods/**"],
+    ["GET","/customers/{id}/export","Export all data of a customer","Excluded","new"],
+    ["tag","admin · 9"],
+    ["POST","/admin/api-keys","Create API key","team","tag:admin"],
+  ];
+  const tr = (r) => {
+    if (r[0] === "tag") return `<tr class="tag"><td colspan="5">${r[1]}</td></tr>`;
+    const [m,p,d,a,x] = r;
+    const team = a === "team";
+    const excl = team || a === "Excluded";
+    return `<tr class="${excl ? "x" : ""}"><td>${M(m)}</td><td class="p">${p}</td><td class="d muted">${d}${x === "new" ? ` <span class="pill new">new</span>` : x === "chg" ? ` <span class="pill chg">changed</span>` : ""}</td>
+      <td>${team ? `<span class="lockline" title="excluded by the connections file">${I("lock",11)}team rule <span class="mono">${x}</span></span>` : a === "Read" && m !== "GET" ? `<span class="muted small">you chose Read</span>` : ""}</td>
+      <td>${team ? sel("Excluded", ["Excluded"], true) : sel(a)}</td></tr>`;
+  };
+  return `<div class="win" style="width:1000px">${chrome("Settings")}${tabs("MCP")}
+  <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;background:var(--bg)">
+    <div class="row"><span class="section-title">APIs</span><span class="spacer"></span><span class="muted small">3 API modules · 1 waiting for review</span></div>
+    <div class="mod new">
+      <div class="h">${I("globe")}billing-provider <span class="mono muted" style="font-weight:400">/ billing</span><span class="muted" style="font-weight:400">· Billing API 2.4.0 · 142 operations</span><span class="spacer"></span><span class="chip acc">${I("eyeOff",11)}29 excluded</span><span class="chip">98 read</span><span class="chip">15 write</span></div>
+      <div class="row">
+        <label class="check"><input type="checkbox">${I("warning",12)} Allow write operations on this Mac</label><span class="muted small">– each call still needs your approval</span>
+        <span class="spacer"></span>
+        <span class="muted small">Answer limit</span><select><option>2 MB</option></select>
+        <span class="muted small">Calls</span><select><option>60 / minute</option></select>
+      </div>
+      <div class="row">
+        <input type="search" placeholder="Filter: path, operation, tag – | for alternatives" style="width:320px" value="invoices | customers">
+        <select><option>All methods</option></select><select><option>All states</option><option>Waiting for review</option><option>Excluded</option></select>
+        <span class="spacer"></span><span class="muted small">Set shown:</span><button class="btn small">Read</button><button class="btn small">Write</button><button class="btn small">${I("eyeOff",11)}Exclude</button>
+      </div>
+      <table class="ops">${rows.map(tr).join("")}</table>
+      <div class="row"><span class="muted small grow">2 operations are new or changed since the last refresh – excluded until you confirm. Proposal: GET = Read, others = Write.</span><button class="btn primary">${I("check",12)}Confirm 2</button></div>
+    </div>
+  </div>${footer()}</div>`;
+}
+
+/* 4 · Data tab → Data Catalog */
+function catalog() {
+  const ops = [
+    ["tag","invoices"],
+    ["GET","/invoices","on"],["GET","/invoices/{id}"],["POST","/invoices/search"],["POST","/invoices"],["PATCH","/invoices/{id}","x"],["DELETE","/invoices/{id}","x"],
+    ["tag","customers"],
+    ["GET","/customers"],["GET","/customers/{id}"],["GET","/customers/{id}/payment-methods","x"],["GET","/customers/{id}/export","x"],
+    ["tag","plans"],["GET","/plans"],["GET","/plans/{code}"],
+  ];
+  return `<div class="win" style="width:1180px">${chrome("MoleCP")}
+  <div class="dtab" style="height:700px">
+    <div class="mtabs"><span>${I("tunnel",13)}Connect</span><span class="on">${I("db",13)}Data</span><span>${I("shield",13)}Monitor</span><span>${I("list",13)}Activity</span></div>
+    <div class="secs"><span class="seg"><span>${I("db",11)} Databases</span><span>${I("book",11)} Glossary</span><span class="on">${I("table",11)} Data Catalog</span></span></div>
+    <div class="cat">
+      <div>
+        <div class="row" style="padding:8px 10px"><input type="search" placeholder="Search" style="width:100%"></div>
+        <div class="gh">Databases</div>
+        <div class="li">${I("db",13)}shop-db<span class="sub">48 tables</span></div>
+        <div class="li">${I("db",13)}shop-db/reporting<span class="sub">12 tables</span></div>
+        <div class="gh">MCP servers</div>
+        <div class="li">${I("spark",13)}shop-backend/common<span class="sub">6 tools</span></div>
+        <div class="gh new" style="outline:none;border-radius:0">APIs</div>
+        <div class="li on">${I("globe",13)}billing-provider/billing<span class="sub">113 / 142</span></div>
+        <div class="li">${I("api",13)}shop-backend/orders<span class="sub">27 / 27</span></div>
+        <div class="li">${I("globe",13)}weather-public/forecast<span class="sub">4 / 4</span></div>
+        <div class="spacer"></div>
+        <div class="muted small" style="padding:8px 10px">“113 / 142” = operations AI assistants can see / all in the description</div>
+      </div>
+      <div>
+        <div class="row" style="padding:8px 10px"><input type="search" placeholder="Filter operations" style="width:100%"></div>
+        <div class="scroll" style="flex:1">${ops.map(o => o[0]==="tag" ? `<div class="gh">${o[1]}</div>` : `<div class="op ${o[2]||""}">${M(o[0])}<span class="p ellipsis">${o[1]}</span>${o[2]==="x" ? `<span class="spacer"></span>${I("eyeOff",12)}` : ""}</div>`).join("")}</div>
+      </div>
+      <div style="display:flex;flex-direction:column">
+        <div class="detail" style="flex:1">
+          <h3>${M("GET")}/invoices</h3>
+          <div class="row"><span class="mono small muted">listInvoices</span><span class="chip">invoices</span><span class="chip acc">Read</span><span class="chip grey">${I("spark",11)}visible to AI</span></div>
+          <span>List invoices, newest first. Paginated with <span class="mono">cursor</span>.</span>
+          <span class="section-title">Parameters</span>
+          <table class="params">
+            <tr><th>Name</th><th>In</th><th>Type</th><th>Description</th></tr>
+            <tr><td class="mono">status</td><td>query</td><td class="mono">open | paid | void</td><td class="muted">Filter by status</td></tr>
+            <tr><td class="mono">customer_id</td><td>query</td><td class="mono">string (uuid)</td><td class="muted">Only invoices of this customer</td></tr>
+            <tr><td class="mono">limit</td><td>query</td><td class="mono">integer 1–100</td><td class="muted">Default 25</td></tr>
+            <tr><td class="mono">cursor</td><td>query</td><td class="mono">string</td><td class="muted">From <span class="mono">next_cursor</span></td></tr>
+          </table>
+          <span class="section-title">Answer 200 · application/json</span>
+<pre class="schema">{
+  <span class="sk">"data"</span>: [ <span class="cm">Invoice</span> {
+      <span class="sk">"id"</span>: <span class="ss">string</span>,  <span class="sk">"number"</span>: <span class="ss">string</span>,
+      <span class="sk">"customer_id"</span>: <span class="ss">string</span>,  <span class="sk">"plan"</span>: <span class="ss">"basic" | "plus" | "pro"</span>,
+      <span class="sk">"amount"</span>: <span class="sn">number</span>,  <span class="sk">"currency"</span>: <span class="ss">string</span>,
+      <span class="sk">"status"</span>: <span class="ss">"open" | "paid" | "void"</span>,  <span class="sk">"issued_at"</span>: <span class="ss">date-time</span>
+  } ],
+  <span class="sk">"next_cursor"</span>: <span class="ss">string</span> | <span class="sn">null</span>
+}</pre>
+        </div>
+        <div class="srcbar">${I("link",12)}<span class="ellipsis grow"><span class="mono small">https://api.billing.example.com/v2/openapi.yaml</span> <span class="muted small">· loaded 2026-12-10 09:42 · 2.4.0</span></span>
+          <button class="btn small">${I("refresh",11)}Refresh</button><button class="btn small">${I("upload",11)}Upload New Version…</button><button class="btn small">${I("file",11)}Show File</button></div>
+      </div>
+    </div>
+  </div></div>`;
+}
+
+/* 5 · write approval + refresh changes */
+function dialogs() {
+  const dlg = (w, h, body, btns) => `<div class="win" style="width:${w}px">${chrome("MoleCP")}<div class="dlg"><div class="dbody"><img class="logo" src="../../../rust/ui/src/assets/logo.svg"><div class="text"><span class="headline">${h}</span>${body}</div></div><div class="buttons">${btns}</div></div></div>`;
+  return `<div class="stage">
+  ${dlg(470, "Allow this API call?", `
+    <span><b>Claude Code</b> wants to change data on <b>billing-provider / billing</b>:</span>
+    <div class="src"><div class="row">${M("POST")}<span class="mono">/invoices</span><span class="muted small">createInvoice</span></div>
+<pre class="schema" style="background:transparent;padding:2px 0">{ <span class="sk">"customer_id"</span>: <span class="ss">"6f0c…a91d"</span>, <span class="sk">"plan"</span>: <span class="ss">"plus"</span>,
+  <span class="sk">"amount"</span>: <span class="sn">29.00</span>, <span class="sk">"currency"</span>: <span class="ss">"EUR"</span> }</pre></div>
+    <span class="muted small">${I("warning",11)} Write operation – allowed on this Mac for this API. The login is added by MoleCP; the assistant never sees it.</span>`,
+    `<button class="btn">Deny</button><button class="btn primary">${I("check",12)}Allow Once</button>`)}
+  ${dlg(470, "The API description changed", `
+    <span><b>billing-provider / billing</b> – 2.3.1 → 2.4.0 (loaded from the URL just now)</span>
+    <div class="src">
+      <div class="row"><span class="pill new">3 new</span><span class="mono small">GET /customers/{id}/export</span><span class="muted small">+2</span></div>
+      <div class="row"><span class="pill chg">2 changed</span><span class="mono small">POST /invoices/search</span><span class="muted small">+1</span></div>
+      <div class="row"><span class="chip grey">1 removed</span><span class="mono small">GET /legacy/report</span></div>
+    </div>
+    <span class="muted small">New and changed operations stay <b>excluded</b> – the assistant does not see them until you review them. The catalog copy is replaced; the previous one is kept until you confirm.</span>`,
+    `<button class="btn">Later</button><button class="btn primary">Review Now…</button>`)}
+  </div>`;
+}
+
+/* 6 · what the AI sees */
+function aiView() {
+  return `<div class="stage">
+  <div class="term"><span class="d"># MCP tool call from the assistant</span>
+<span class="c">api_list</span>({ <span class="g">"search"</span>: <span class="g">"invoice | customer"</span> })
+
+<span class="d"># answer (excluded operations are simply not there;
+#  write operations only while allowed on this Mac)</span>
+billing-provider/billing  Billing API 2.4.0
+  GET   /invoices                listInvoices     read
+  GET   /invoices/{id}           getInvoice       read
+  POST  /invoices/search         searchInvoices   read
+  POST  /invoices                createInvoice    write (approval)
+  GET   /customers               listCustomers    read
+  GET   /customers/{id}          getCustomer      read
+
+<span class="c">api_call</span>({ <span class="g">"api"</span>: <span class="g">"billing-provider/billing"</span>,
+           <span class="g">"operation"</span>: <span class="g">"deleteInvoice"</span>, … })
+<span class="r">error: unknown operation "deleteInvoice"</span></div>
+  <div class="side">
+    ${note("Invisible, not forbidden", "The assistant gets no list entry, no description, no schema and no “not allowed” – the same answer as for a name that does not exist. It cannot try or argue its way around it.")}
+    ${note("Team rules + your choice", "Exclusions in the connections file apply to everyone who imports it. Your own review can exclude more, never less.")}
+    ${note("find_data too", "The catalog search for assistants ranks only visible operations, so “invoices” leads to <span class=\"mono\">listInvoices</span>, never to an excluded export.")}
+  </div></div>`;
+}
+
+const shots = [
+  ["s1", "1 · Settings → Connections: an API module",
+   "A connection without host (public API) holding an API module. The description comes from a URL or an uploaded file and is stored in the Data Catalog – YAML is converted to JSON inside the app (saphyr-parser). The login form is pre-filled from the description’s securitySchemes. Team exclusion rules travel with the connections file. Dashed = new.",
+   editor()],
+  ["s2", "2 · Login kinds",
+   "One form per kind; secrets only “saved / Change…”, never shown. Behind a tunnel the same forms apply. Not covered for now: private-key signed tokens (service-account JWT), vendor HMAC signatures.",
+   kinds()],
+  ["s3", "3 · Settings → MCP → APIs: review per operation",
+   "Read / Write / Excluded per operation, in bulk for the filtered list. Proposal: GET = Read, everything else = Write; a POST search can be set to Read. Team exclusions are locked. Write needs the device switch and an approval per call.",
+   review()],
+  ["s4", "4 · Data tab → Data Catalog: the API description",
+   "APIs next to databases and MCP servers. Operations by tag; excluded ones greyed (shown to you, never to the assistant). The source bar says where the description came from and when – an external URL is reloaded only by Refresh.",
+   catalog()],
+  ["s5", "5 · Dialogs: approve a write call · the description changed",
+   "Like the remote MCP write approval (no Return / Escape on the buttons). After a refresh, new and changed operations stay excluded until reviewed.",
+   dialogs()],
+  ["s6", "6 · What the assistant sees",
+   "Three tools instead of one per operation. Excluded operations do not exist for the assistant.",
+   aiView()],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}<small>${s}</small></div>${html}</div>`).join("");
+</script>
+</body>
+</html>
