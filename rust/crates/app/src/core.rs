@@ -172,6 +172,13 @@ impl Approver for DialogApprover {
         }))
     }
 
+    fn ask_api_write(&self, api: &str, operation: &str, request: &str, client: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "mcpWrite", "requester": client, "server": api, "tool": operation, "arguments": request,
+            "api": true,
+        }))
+    }
+
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
         self.0
             .ask_value(serde_json::json!({ "kind": "mcpLogin", "requester": client, "server": server }))
@@ -246,6 +253,8 @@ pub struct AppCore {
     pub updater: Arc<CatalogUpdater>,
     /// Remote MCP servers (ADR 0034) – shared with the control socket.
     pub remote: Arc<molecp_data::remote::Remote>,
+    /// API modules (ADR 0060) – shared with the control socket.
+    pub apis: Arc<molecp_data::api::Apis>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by Settings → MCP.
@@ -306,6 +315,9 @@ impl AppCore {
         let remote = Arc::new(molecp_data::remote::Remote::new(
             molecp_platform::paths::data_dir().join("catalog"),
             env!("CARGO_PKG_VERSION"),
+        ));
+        let apis = Arc::new(molecp_data::api::Apis::new(
+            molecp_platform::paths::data_dir().join("catalog"),
         ));
         let data = Arc::new(DataContext {
             app: access.clone(),
@@ -399,6 +411,7 @@ impl AppCore {
         control_handler.set_files(files.clone());
         control_handler.set_log(mcp_log.clone());
         control_handler.set_monitor(monitor.clone());
+        control_handler.set_apis(apis.clone());
         let session_events = app.clone();
         control_handler.sessions.set_on_change(Box::new(move || {
             let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
@@ -414,6 +427,7 @@ impl AppCore {
             data,
             updater,
             remote,
+            apis,
             files,
             mcp_log,
             app_update,

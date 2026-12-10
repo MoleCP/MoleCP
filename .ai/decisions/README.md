@@ -65,3 +65,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0057 | Update check suggests a newer regular release with a direct link for this computer, never installs; macOS ships as a disk image |
 | 0058 | Monitor: scheduled checks of web pages, optional and self-contained, levels notice/warning/failure/blocker, own export file, per-check MCP access – instead of a plugin system |
 | 0059 | Optional unlock password as a second key slot of the secrets file (Keychain only / Keychain or password / password only) |
+| 0060 | API modules: REST APIs from an OpenAPI / Swagger description (kept in the data catalog) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI |

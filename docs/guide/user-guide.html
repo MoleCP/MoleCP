@@ -470,15 +470,39 @@ each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).<
   <li><b>Log in…</b> opens the server's login page in your browser (OAuth) – only when you click it – and fetches the
     tools afterwards. When your assistant calls a tool and you are not logged in, MoleCP asks you in a dialog (like
     before a tunnel): <b>Log in…</b> continues the request after the login, <b>Not Now</b> declines it.</li>
-  <li><b>Fetch tools</b>, then decide per tool: <b>Read</b>, <b>Write</b> or <b>Blocked</b>. The server's own “read
-    only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is blocked
-    until you confirm it again.</li>
+  <li><b>Fetch tools</b>, then decide per tool: <b>Read</b>, <b>Write</b> or <b>Excluded</b>. The server's own “read
+    only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is excluded
+    until you confirm it again. An assistant that calls an excluded tool anyway gets “not available”; with the activity
+    log on, the attempt shows up in the Activity tab as <b>Excluded</b>.</li>
   <li><b>Allow writing tools on this Mac</b> (Linux: <i>this computer</i>) offers Write tools – and MoleCP still asks before every single call.</li>
   <li>After a login or review MoleCP tells your assistant that its tool list changed – a running session picks up the
     tools by itself (if an older assistant does not, restart its MCP connection).</li>
   <li><b>Data tab → Data Catalog</b> lists the remote servers too, with the tables read through their confirmed tools
     (<i>find_data</i> does not search them – the assistant uses the server's own tools). <b>Update Now</b> reads them
     again; servers behind a tunnel have a <b>Connect</b> button right there.</li>
+</ul>
+
+<h3>APIs for your assistant</h3>
+<p>An <b>API</b> module makes a REST API usable for your assistant – your team's internal services as well as external
+ones. MoleCP reads the API's description (<b>OpenAPI 3</b> or <b>Swagger 2</b>, JSON or YAML) and offers your assistant
+three tools: <i>api_list</i> (the operations), <i>api_describe</i> (parameters and answer of one operation) and
+<i>api_call</i>. <i>find_data</i> finds matching operations too.</p>
+<ul>
+  <li><b>Description</b>: a path on the API (<code>/openapi.json</code>), a URL – also an external documentation site –
+    or a file you upload (<b>Upload File…</b>). It is stored in the data catalog: <b>Data tab → Data Catalog → APIs</b>
+    shows the operations, their AI access and exactly what <i>api_describe</i> tells your assistant.</li>
+  <li><b>Login</b> (Settings → MCP → APIs → the module): API key (header, query parameter or cookie), bearer token,
+    user + password (Basic, Digest, NTLM), Kerberos (your system's ticket), OAuth 2 (client credentials, browser login,
+    device code, OpenID Connect discovery), AWS Signature V4, optionally with a client certificate. Values are saved
+    in your secret store – never in the connection or an export – and your assistant never sees them.</li>
+  <li><b>Read by default</b>: decide per operation – <b>Read</b>, <b>Write</b> or <b>Excluded</b>. Write operations are
+    offered only after you turn on <b>Allow writing operations on this Mac</b> (Linux: <i>this computer</i>) for the module, and MoleCP asks before every single
+    call. Operations you have not reviewed yet are not offered.</li>
+  <li><b>Excluded</b> operations – by you or by the connection's <code>exclude</code> list – are invisible to your
+    assistant, and calls to them are refused before anything is sent (also a request that only looks like another
+    operation). With the activity log on, the Activity tab shows such attempts as <b>Excluded</b>.</li>
+  <li>An API behind a server is reached through the module's own tunnel (like an MCP server). Answers reach your
+    assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.</li>
 </ul>
 
 <h3>Files for your assistant</h3>

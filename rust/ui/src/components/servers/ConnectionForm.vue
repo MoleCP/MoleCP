@@ -118,9 +118,9 @@ function setAlias(i: number, v: string) {
 const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
 const addItems = computed<MenuItem[]>(() =>
   (Object.keys(MODULE_INFO) as ModuleType[])
-    // without SSH only direct MCP servers, local folders and SQLite files (ADR 0052); a local folder never belongs to an
+    // without SSH only direct MCP servers and APIs, local folders and SQLite files (ADR 0052); a local folder never belongs to an
     // SSH connection
-    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "folder" || t === "database"))
+    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "api" || t === "folder" || t === "database"))
     .map((t) => ({
       label: !ssh.value && t === "database" ? "SQLite file" : MODULE_INFO[t].title,
       icon: MODULE_INFO[t].icon,

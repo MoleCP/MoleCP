@@ -28,6 +28,9 @@ import type {
   VaultInfo,
   ConnectionDraft,
   RemoteServerView,
+  ApiAccess,
+  ApiModuleView,
+  ApiOperationView,
   ModuleDraft,
   ServerView,
   FileModuleView,
@@ -517,7 +520,9 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
-    hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
+    hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
+    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
 }
 function emptyDraft(): ConnectionDraft {
@@ -560,6 +565,14 @@ function drafts(): ConnectionDraft[] {
   rest.push({
     ...emptyDraft(), uid: "M1", originalName: "team-mcp", group: "sales", aliasList: ["team-mcp"], host: "", port: "", teams: ["sales"],
     modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", auth: "oauth" })],
+  });
+  // API module (ADR 0060): a public REST API with an API key, team exclusions
+  rest.push({
+    ...emptyDraft(), uid: "API1", originalName: "billing-api", group: "finance", aliasList: ["billing-api"], host: "", port: "", teams: ["finance"],
+    modules: [mod("api", {
+      name: "billing", url: "https://api.example.com/v2",
+      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
+    })],
   });
   // AWS Session Manager + RDS PostgreSQL with a checked certificate (ADR 0047)
   rest.push({
@@ -632,6 +645,34 @@ function dataMcpView(): RemoteServerView {
     loggedIn: mcpMock.loggedIn, tunnelServer: "shop-db1", tunnelState: "connected", writeAccess: false, fetched: mcpMock.fetched,
     tools, pending: tools.filter((t) => t.state !== "confirmed").length, warning: null,
   };
+}
+const apiOp = (id: string, method: string, path: string, summary: string, tags: string[], state: Partial<ApiOperationView> = {}): ApiOperationView => ({
+  id, method, path, summary, tags, deprecated: false, choice: method === "GET" ? "read" : "write", pending: false, locked: false, excluded: null,
+  offered: method === "GET" ? "read" : null, ...state,
+});
+const apiModules: ApiModuleView[] = [
+  {
+    key: "API1/billing", id: "billing-api/billing", title: "billing-api · billing", connection: "billing-api", baseUrl: "https://api.example.com/v2",
+    specSource: "https://api.example.com/v2/openapi.yaml", specIsFile: false, auth: "api-key", mtls: false, ai: "auto", tunnelServer: "", tunnelState: "",
+    writeAccess: false, loadedFrom: "https://api.example.com/v2/openapi.yaml", loaded: "2026-12-09 09:12:44", bytes: 48_211,
+    sha256: "4b1e9d0c7a2f5e8b3c6d9a0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6e5", specTitle: "Shop Billing API", specVersion: "2.4.1", specFormat: "OpenAPI 3.1",
+    operations: [
+      apiOp("listInvoices", "GET", "/invoices", "List invoices", ["invoices"]),
+      apiOp("getInvoice", "GET", "/invoices/{id}", "One invoice", ["invoices"]),
+      apiOp("createRefund", "POST", "/invoices/{id}/refunds", "Refund an invoice", ["invoices"], { offered: null }),
+      apiOp("listCustomers", "GET", "/customers", "List customers", ["customers"], { pending: true, excluded: "not reviewed yet", offered: null }),
+      apiOp("deleteCustomer", "DELETE", "/customers/{id}", "Delete a customer", ["customers"], { choice: "excluded", locked: true, excluded: "team rule DELETE /**", offered: null }),
+      apiOp("rotateKeys", "POST", "/admin/keys", "Rotate signing keys", ["admin"], { choice: "excluded", locked: true, excluded: "team rule tag:admin", offered: null }),
+      apiOp("exportCustomers", "GET", "/customers/export", "Export all customers as CSV", ["customers"], { choice: "excluded", excluded: "your review", offered: null }),
+    ],
+    pending: 1, unusedRules: [], secretSaved: true, idSaved: false, certPassSaved: false, loggedIn: false, clientCert: "", clientKey: "", caFile: "", warning: null,
+  },
+];
+function apiUpdate(key: string, change: (m: ApiModuleView) => void): ApiModuleView {
+  const m = apiModules.find((x) => x.key === key);
+  if (!m) throw new Error(`Unknown API module ${key}`);
+  change(m);
+  return { ...m, operations: m.operations.map((o) => ({ ...o })) };
 }
 function remoteUpdate(key: string, change: (s: RemoteServerView) => void): RemoteServerView {
   if (key === MCP_KEY) {
@@ -1224,6 +1265,29 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (decisions[2] === "takeOver") added.push({ ...emptyDraft(), scope: "personal", aliasList: ["colleague-box"], group: "sales", host: "box.example.com", modules: [mod("forward", { name: "notebook", localPort: "48777", target: "127.0.0.1:8888" })] });
     return added;
   },
+  api_modules: () => apiModules,
+  api_operation_text: (a) =>
+    `Operation ${str(a, "operation")} of billing-api/billing\n\nParameters:\n- id (path, string, required) – invoice number\n\nAnswer 200 (application/json):\n{ "id": string, "customer": string, "amount": number, "status": "open" | "paid" | "refunded" }`,
+  api_load: (a) => apiUpdate(str(a, "key"), (m) => Object.assign(m, { loaded: "2026-12-10 14:20:00", loadedFrom: m.specSource })),
+  api_upload: (a) => apiUpdate(str(a, "key"), (m) => Object.assign(m, { loaded: "2026-12-10 14:21:00", loadedFrom: "file billing-openapi.yaml" })),
+  api_remove_spec: (a) => apiUpdate(str(a, "key"), (m) => Object.assign(m, { loaded: "", loadedFrom: "", operations: [], pending: 0 })),
+  api_review: (a) =>
+    apiUpdate(str(a, "key"), (m) => {
+      for (const d of a["decisions"] as { operation: string; access: ApiAccess }[]) {
+        const o = m.operations.find((x) => x.id === d.operation);
+        if (o) Object.assign(o, { choice: d.access, pending: false, excluded: d.access === "excluded" ? "your review" : null, offered: d.access === "excluded" || (d.access === "write" && !m.writeAccess) ? null : d.access });
+      }
+      m.pending = m.operations.filter((o) => o.pending).length;
+    }),
+  api_write_access: (a) => apiUpdate(str(a, "key"), (m) => (m.writeAccess = a["on"] === true)),
+  api_save_login: (a) => apiUpdate(str(a, "key"), (m) => (m.secretSaved = a["clear"] === true ? false : m.secretSaved || !!a["secret"])),
+  api_login: (a) => apiUpdate(str(a, "key"), (m) => (m.loggedIn = true)),
+  api_pick_file: (a) => apiUpdate(str(a, "key"), (m) => {
+    const path = a["clear"] === true ? "" : "~/certs/billing-client.pem";
+    if (a["file"] === "caFile") m.caFile = path;
+    else if (a["file"] === "clientKey") m.clientKey = path;
+    else m.clientCert = path;
+  }),
   remote_mcp_list: () => [...remoteServers, dataMcpView()],
   // like the app: the login fetches the tools right away
   remote_mcp_login: (a) =>
@@ -1235,7 +1299,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   remote_mcp_refresh: (a) => remoteUpdate(str(a, "key"), (s) => (s.fetched = "2026-11-24 22:40:00")),
   remote_mcp_review: (a) =>
     remoteUpdate(str(a, "key"), (s) => {
-      for (const d of a["decisions"] as { tool: string; access: "read" | "write" | "blocked" }[]) {
+      for (const d of a["decisions"] as { tool: string; access: "read" | "write" | "excluded" }[]) {
         const t = s.tools.find((x) => x.name === d.tool);
         if (t) Object.assign(t, { access: d.access, state: "confirmed" });
       }

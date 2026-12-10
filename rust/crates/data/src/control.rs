@@ -29,6 +29,12 @@
 //! {"op":"monitorTools"}           → {"ok":true,"tools":[…]} – monitor_status / monitor_page while Monitor and its
 //!                                   MCP switch are on (ADR 0058)
 //! {"op":"monitor","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true}
+//! {"op":"apiTools"}              → {"ok":true,"tools":[…]} – api_list / api_describe / api_call while an API module
+//!                                   offers an operation (ADR 0060)
+//! {"op":"api","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – excluded operations get
+//!                                   the answer of an unknown one and are recorded as `excluded`
+//! {"op":"apiFind","keywords":"…"} → {"ok":true,"hits":[[api, "operationId GET /path – summary"],…]} – visible
+//!                                   operations for a find_data answer (never excluded ones)
 //! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
@@ -152,6 +158,8 @@ pub struct ControlHandler {
     log: Mutex<Option<Arc<McpLog>>>,
     /// Monitor (ADR 0058) – set by the app after start.
     monitor: Mutex<Option<Arc<crate::monitor::Monitor>>>,
+    /// API modules (ADR 0060) – set by the app after start.
+    apis: Mutex<Option<Arc<crate::api::Apis>>>,
     /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
     pub sessions: Arc<McpSessions>,
     denied_at: Mutex<HashMap<String, Instant>>,
@@ -182,6 +190,7 @@ impl ControlHandler {
             files: Mutex::new(None),
             log: Mutex::new(None),
             monitor: Mutex::new(None),
+            apis: Mutex::new(None),
             sessions: Arc::new(McpSessions::default()),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
@@ -194,6 +203,10 @@ impl ControlHandler {
 
     pub fn set_monitor(&self, monitor: Arc<crate::monitor::Monitor>) {
         *locked(&self.monitor) = Some(monitor);
+    }
+
+    pub fn set_apis(&self, apis: Arc<crate::api::Apis>) {
+        *locked(&self.apis) = Some(apis);
     }
 
     pub fn set_log(&self, log: Arc<McpLog>) {
@@ -440,7 +453,141 @@ impl ControlHandler {
                     Err(text) => json!({"ok": true, "text": text, "isError": true}),
                 }
             }
+            Some("apiTools") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let tools = locked(&self.apis)
+                    .as_ref()
+                    .map(|a| a.tools(&self.app.servers(), &self.app.settings()))
+                    .unwrap_or_default();
+                json!({"ok": true, "tools": tools})
+            }
+            Some("apiFind") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let keywords = request.get("keywords").and_then(Value::as_str).unwrap_or_default();
+                let hits = locked(&self.apis)
+                    .as_ref()
+                    .map(|a| a.find(&self.app.servers(), &self.app.settings(), keywords))
+                    .unwrap_or_default();
+                json!({"ok": true, "hits": hits})
+            }
+            Some("api") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.api_call(request, requester)
+            }
             _ => error("Unknown request"),
+        }
+    }
+
+    /// An API tool (ADR 0060). Excluded operations: the neutral answer, the reason only in the activity log.
+    fn api_call(&self, request: &Value, requester: Option<&str>) -> Value {
+        let failed = |text: String| json!({"ok": true, "text": text, "isError": true});
+        let Some(apis) = locked(&self.apis).clone() else {
+            return failed("APIs are not available in this MoleCP".into());
+        };
+        let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let catalog = self.app.servers();
+        let settings = self.app.settings();
+        let excluded = |why: &str, label: Option<&str>| {
+            self.log_update(request, |e| {
+                e.set_status(molecp_catalog::mcp_log::Status::Excluded);
+                e.detail("excluded", why);
+                if let Some(label) = label {
+                    e.set_request(label);
+                }
+            });
+        };
+        if name != "api_call" {
+            let answer = apis.answer(&catalog, &settings, name, &arguments);
+            if let Some(why) = &answer.excluded {
+                excluded(why, None);
+            }
+            return json!({"ok": true, "text": answer.text, "isError": answer.is_error});
+        }
+        let prepared = match apis.prepare(&catalog, &settings, &arguments) {
+            Ok(p) => p,
+            Err(refused) => {
+                if let crate::api::Refused::Excluded(_, why, label) = &refused {
+                    excluded(why, Some(label));
+                }
+                return crate::api::refused_answer(&refused);
+            }
+        };
+        let ep = &prepared.endpoint;
+        let label = format!("{} {}", prepared.operation.id, prepared.operation.label());
+        self.log_update(request, |e| {
+            e.set_target(&ep.title());
+            e.set_request(&label);
+        });
+        if prepared.access == molecp_api::rules::Access::Write {
+            let summary = format!("{} {}", prepared.built.method.as_str(), prepared.built.path);
+            let body = prepared
+                .built
+                .body
+                .as_ref()
+                .map(|(_, b)| b.chars().take(2000).collect::<String>());
+            let text = match body {
+                Some(b) => format!("{summary}\n\n{b}"),
+                None => summary,
+            };
+            let allowed = {
+                let _dialog = locked(&self.dialog);
+                self.approver
+                    .ask_api_write(&ep.title(), &prepared.operation.label(), &text, requester)
+            };
+            self.log_update(request, |e| {
+                e.detail("write", if allowed { "allowed" } else { "denied" });
+                if !allowed {
+                    e.set_status(molecp_catalog::mcp_log::Status::Denied);
+                }
+            });
+            if !allowed {
+                return failed(format!(
+                    "The user did not allow {} on {}.",
+                    prepared.operation.id,
+                    ep.title()
+                ));
+            }
+        }
+        if let Some((_, _, key)) = &ep.tunnel
+            && let Err(text) =
+                self.ensure_tunnel(key, requester, &format!("This tunnel leads to the API {}.", ep.title()))
+        {
+            return failed(text);
+        }
+        let send = || apis.send(self.app.as_ref(), self.secrets.as_ref(), &settings, &prepared);
+        let result = match send() {
+            Err(crate::api::ApiError::NeedsLogin) if crate::api::needs_browser(ep.module.auth) => {
+                let allowed = {
+                    let _dialog = locked(&self.dialog);
+                    self.approver.ask_remote_login(&ep.title(), requester)
+                };
+                if !allowed {
+                    return failed(crate::api::ApiError::NeedsLogin.text(ep));
+                }
+                let login = if ep.module.auth == molecp_core::connections::ApiAuth::OauthDevice {
+                    apis.login_device(self.secrets.as_ref(), ep, &|_code: &str, url: &str| {
+                        let _ = self.approver.open_url(url);
+                    })
+                } else {
+                    apis.login_browser(self.secrets.as_ref(), ep, &|url: &str| self.approver.open_url(url))
+                };
+                match login {
+                    Ok(()) => send(),
+                    Err(text) => return failed(format!("{}: login failed – {text}", ep.title())),
+                }
+            }
+            other => other,
+        };
+        match result {
+            Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+            Err(e) => failed(e.text(ep)),
         }
     }
 
@@ -476,6 +623,23 @@ impl ControlHandler {
             .into_iter()
             .find(|o| o.gateway_name == name)
         else {
+            // a reviewed-as-excluded tool is refused like an unknown one and recorded as excluded (ADR 0060)
+            if crate::remote::endpoints(&catalog).iter().any(|ep| {
+                let device = self.app.settings().mcp_remote.get(&ep.key).cloned();
+                self.remote.cached_tools(ep).tools.iter().any(|t| {
+                    molecp_catalog::remote::gateway_name(&ep.connection, &ep.module, &t.name) == name
+                        && device.as_ref().and_then(|d| d.tools.get(&t.name)).is_some_and(|r| {
+                            molecp_catalog::remote::Access::Excluded
+                                == serde_json::from_value(json!(r.access))
+                                    .unwrap_or(molecp_catalog::remote::Access::Excluded)
+                        })
+                })
+            }) {
+                self.log_update(request, |e| {
+                    e.set_status(molecp_catalog::mcp_log::Status::Excluded);
+                    e.detail("excluded", "your review");
+                });
+            }
             return failed(format!(
                 "Unknown or not allowed tool: {name} – review its tools in MoleCP (Settings → MCP)"
             ));
@@ -508,7 +672,11 @@ impl ControlHandler {
             }
         }
         if let Some((_, _, key)) = &ep.tunnel
-            && let Err(text) = self.ensure_tunnel(key, requester, &ep.title())
+            && let Err(text) = self.ensure_tunnel(
+                key,
+                requester,
+                &format!("This tunnel leads to the remote MCP server {}.", ep.title()),
+            )
         {
             return failed(text);
         }
@@ -557,6 +725,7 @@ impl ControlHandler {
 
     /// The tunnel a remote MCP server is reached through: approval, connect, wait (≤ 3 minutes – login with the
     /// security key).
+    /// `title`: the dialog's note – what the tunnel leads to.
     fn ensure_tunnel(&self, key: &str, requester: Option<&str>, title: &str) -> Result<(), String> {
         let server_id = molecp_core::models::server_of(key);
         if self.app.tunnel_state(key) == TunnelStatus::Connected {
@@ -570,7 +739,7 @@ impl ControlHandler {
             let Some(server) = catalog.server(server_id) else {
                 return Err(format!("Unknown connection {server_id}"));
             };
-            let note = format!("This tunnel leads to the remote MCP server {title}.");
+            let note = title.to_owned();
             let approved = {
                 let _dialog = locked(&self.dialog);
                 self.approver.ask_tunnel_approval(server, requester, Some(&note))

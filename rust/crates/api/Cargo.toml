@@ -1,0 +1,18 @@
+[package]
+name = "molecp-api"
+description = "Pure logic of API modules (ADR 0060): OpenAPI / Swagger descriptions, exclusions, request building and checks, MCP tool texts (no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+molecp-core = { path = "../core" }                   # SearchQuery (`|` alternatives), Checks (self-test)
+serde = { version = "1", features = ["derive"] }     # the stored description model (catalog file)
+serde_json = "1"                                     # descriptions are JSON values; MCP tool answers
+sha2 = "0.11"                                        # fingerprints of operations (review binding) and of the description
+saphyr-parser = "0.4"                                # YAML descriptions → JSON (ADR 0060, approved 2026-12-10); pure Rust
+
+[lints]
+workspace = true

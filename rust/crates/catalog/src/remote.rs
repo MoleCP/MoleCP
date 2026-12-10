@@ -452,7 +452,9 @@ pub fn valid_tool_name(name: &str) -> bool {
 pub enum Access {
     Read,
     Write,
-    Blocked,
+    /// Not offered and refused when called (ADR 0060: one term with API operations; `blocked` of older builds).
+    #[serde(alias = "blocked")]
+    Excluded,
 }
 
 /// A reviewed tool: the decision is bound to the fingerprint it was made for.

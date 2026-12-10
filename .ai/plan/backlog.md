@@ -41,6 +41,15 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   button "Share with AI" for one folder, an idle timeout for file access / MCP sessions (today they stay until "End
   access" / "Disconnect" / quit), HTTP DELETE of the MCP session on Disconnect.
 
+## API modules (ADR 0060 – built 2026-12-10)
+- Data tab: `GET` operations that return lists as tables (through `remote_data`'s JSON → rows), like MCP servers.
+- Requirements: `ntlm`, `negotiate` and `aws-sigv4` need curl with that feature – read `curl -V` and say it in
+  Settings → Requirements / the module card instead of failing at the first call.
+- Test server: https with an own test CA (client certificates / `mtls`, `ca-file`), dynamic client registration and
+  two combined header keys are not in `testenv/api` yet; NTLM / Kerberos need a domain – only the user can test them.
+- Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
+  description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
+
 ## App
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
   color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel

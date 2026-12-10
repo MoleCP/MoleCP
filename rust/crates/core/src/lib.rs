@@ -1,6 +1,7 @@
 //! Pure logic of MoleCP – no I/O, no processes, no OS APIs (see `.ai/rules/25-rust.md`).
 //! Behavior is pinned by the golden files (`tests/golden/`) and the self-test.
 
+pub mod api_rule;
 pub mod check;
 pub mod config;
 pub mod connections;

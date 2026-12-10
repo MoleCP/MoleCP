@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One remote MCP server (ADR 0034) – the same card in Settings → MCP → Remote Servers and in Settings → Connections (MCP module →
 // Your settings): login (OAuth, opens the browser on click only), fetch the tools, review them (read / write /
-// blocked; the server's readOnlyHint is only a suggestion), write access on this device with a warning. Only
+// excluded; the server's readOnlyHint is only a suggestion), write access on this device with a warning. Only
 // reviewed, unchanged tools reach the AI assistant and the Data tab.
 import { ref } from "vue";
 import { api, type RemoteServerView, type ToolAccess } from "../../lib/api";
@@ -47,13 +47,13 @@ function confirm() {
 const tunnelDown = () => !!s().tunnelServer && s().tunnelState !== "connected";
 const STATE: Record<string, { text: string; cls: string }> = {
   new: { text: "new", cls: "orange" },
-  changed: { text: "changed – blocked", cls: "red" },
+  changed: { text: "changed – excluded", cls: "red" },
   confirmed: { text: "", cls: "" },
 };
 const ACCESS: { value: ToolAccess; label: string }[] = [
   { value: "read", label: "Read" },
   { value: "write", label: "Write" },
-  { value: "blocked", label: "Blocked" },
+  { value: "excluded", label: "Excluded" },
 ];
 </script>
 

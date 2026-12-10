@@ -38,6 +38,8 @@ pub enum NodeKind {
     Mount,
     /// A local folder for AI assistants.
     Folder,
+    /// A REST API (ADR 0060) – through a tunnel or directly by URL.
+    Api,
 }
 
 impl NodeKind {
@@ -53,6 +55,7 @@ impl NodeKind {
             Self::Mcp => "mcp",
             Self::Mount => "mount",
             Self::Folder => "folder",
+            Self::Api => "api",
         }
     }
 
@@ -388,6 +391,7 @@ fn module_targets(
             ForwardKind::Database(_) => NodeKind::Database,
             ForwardKind::Plain => NodeKind::Forward,
             ForwardKind::Mcp => NodeKind::Mcp,
+            ForwardKind::Api => NodeKind::Api,
         };
         let mut detail = format!("→ {}", forward.target);
         if let ForwardKind::Database(engine) = forward.kind {
@@ -457,6 +461,18 @@ fn module_targets(
                 server: Some(c.name().to_owned()),
                 port: None,
             }),
+            ModuleKind::Api(a) if a.local_port.is_none() => direct.push(Node {
+                key: format!("{}+{}", c.name(), a.name),
+                kind: NodeKind::Api,
+                label: a.name.clone(),
+                detail: a.base_url.clone(),
+                parent: Some(THIS.to_owned()),
+                edge: EdgeKind::Url,
+                column: targets_column,
+                group: String::new(),
+                server: Some(c.name().to_owned()),
+                port: None,
+            }),
             _ => {}
         }
     }
@@ -468,6 +484,7 @@ fn local_targets(c: &Connection, column: usize) -> Vec<Node> {
     for module in &c.modules {
         let (kind, edge, label, detail) = match &module.kind {
             ModuleKind::Mcp(m) => (NodeKind::Mcp, EdgeKind::Url, &m.name, m.url.clone()),
+            ModuleKind::Api(a) => (NodeKind::Api, EdgeKind::Url, &a.name, a.base_url.clone()),
             ModuleKind::Folder(f) => (NodeKind::Folder, EdgeKind::Local, &f.name, f.path.clone()),
             ModuleKind::Database(d) => (NodeKind::Database, EdgeKind::Local, &d.name, d.target.clone()),
             _ => continue,

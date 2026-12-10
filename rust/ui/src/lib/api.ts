@@ -216,7 +216,7 @@ export type MainTab = "connect" | "data" | "monitor" | "activity";
 export type DataSection = "databases" | "glossary" | "catalog";
 export type ServersSection = "servers" | "export";
 /** Settings → MCP: the settings themselves, remote MCP servers, file sources. */
-export type McpSettingsSection = "general" | "remote" | "files";
+export type McpSettingsSection = "general" | "remote" | "apis" | "files";
 export type SettingsTab =
   | "general"
   | "ssh"
@@ -489,7 +489,33 @@ export interface LogText {
 }
 
 // ---------- Servers editor ----------
-export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder";
+export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api";
+/** Login of an API module (ADR 0060) – Rust `ApiAuth::as_str`. */
+export type ApiAuthKind =
+  | "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate"
+  | "oauth-client" | "oauth-code" | "oauth-device" | "oidc" | "aws-sigv4";
+/** API module fields (ADR 0060); base URL, tunnel and local port are the draft's `url`, `tunnel`, `localPort`. */
+export interface ApiDraft {
+  /** URL, path on the API (/openapi.json) or "file". */
+  spec: string;
+  auth: ApiAuthKind | "";
+  keyIn: "" | "header" | "query" | "cookie";
+  keyName: string;
+  user: string;
+  tokenUrl: string;
+  authorizationUrl: string;
+  deviceUrl: string;
+  discoveryUrl: string;
+  clientId: string;
+  /** Separated by spaces or commas. */
+  scopes: string;
+  region: string;
+  service: string;
+  mtls: boolean;
+  /** Team rules, one per line. */
+  exclude: string;
+  include: string;
+}
 export type ConnectionScope = "team" | "personal";
 export type FileScope = "team" | "personal" | "complete";
 /** One module of a connection – one flat shape for every type (the form shows the fields of `type`). */
@@ -539,6 +565,8 @@ export interface ModuleDraft {
   endpointAuth: "inherit" | "key" | "password";
   /** Pinned host keys of the mount host, comma separated. */
   endpointHostKey: string;
+  /** api: the API module's fields (ADR 0060). */
+  api: ApiDraft;
 }
 /** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
 export interface ConnectionDraft {
@@ -653,12 +681,12 @@ export interface SshConfigChoice {
   group: string;
 }
 /** Remote MCP servers (ADR 0034) – MCP tab. Tokens never reach the UI ("loggedIn" only). */
-export type ToolAccess = "read" | "write" | "blocked";
+export type ToolAccess = "read" | "write" | "excluded";
 export interface RemoteToolView {
   name: string;
   description: string;
   readOnlyHint: boolean | null;
-  /** new = never reviewed (access = suggestion), changed = changed since the review (blocked meanwhile). */
+  /** new = never reviewed (access = suggestion), changed = changed since the review (excluded meanwhile). */
   state: "new" | "changed" | "confirmed";
   access: ToolAccess;
 }
@@ -677,6 +705,58 @@ export interface RemoteServerView {
   tools: RemoteToolView[];
   pending: number;
   /** Not encrypted: http:// to another machine without a tunnel (ADR 0046); null = fine. */
+  warning: string | null;
+}
+/** API modules (ADR 0060) – Settings → MCP → APIs. Login values never reach the UI ("saved" only). */
+export type ApiAccess = "read" | "write" | "excluded";
+export interface ApiOperationView {
+  id: string;
+  method: string;
+  path: string;
+  summary: string;
+  tags: string[];
+  deprecated: boolean;
+  /** The decision, or the proposal while pending. */
+  choice: ApiAccess;
+  pending: boolean;
+  /** Excluded by the connections file – the review cannot change it. */
+  locked: boolean;
+  /** Why it is excluded – null when AI assistants may use it. */
+  excluded: string | null;
+  offered: "read" | "write" | null;
+}
+export interface ApiModuleView {
+  key: string;
+  id: string;
+  title: string;
+  connection: string;
+  baseUrl: string;
+  specSource: string;
+  specIsFile: boolean;
+  auth: ApiAuthKind;
+  mtls: boolean;
+  ai: "auto" | "named" | "off";
+  tunnelServer: string;
+  tunnelState: "" | "connected" | "connecting" | "disconnected" | "failed";
+  writeAccess: boolean;
+  loadedFrom: string;
+  loaded: string;
+  bytes: number;
+  sha256: string;
+  specTitle: string;
+  specVersion: string;
+  specFormat: string;
+  operations: ApiOperationView[];
+  pending: number;
+  unusedRules: string[];
+  /** null = the saved values are locked. */
+  secretSaved: boolean | null;
+  idSaved: boolean | null;
+  certPassSaved: boolean | null;
+  loggedIn: boolean | null;
+  clientCert: string;
+  clientKey: string;
+  caFile: string;
   warning: string | null;
 }
 export type SummaryConsent = "ask" | "always" | "session" | "never";
@@ -712,8 +792,9 @@ export interface FileSourcesView {
   sources: FileSourceView[];
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "other";
-export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "unfinished";
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "other";
+/** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
+export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
 export interface McpLogEntry {
   id: string;
@@ -1127,7 +1208,7 @@ export type Dialog =
   /** icon "app": the question is MoleCP's own (unlock) – shows the app logo */
   | { id: number; kind: "confirm"; message: string; icon?: "app" }
   | { id: number; kind: "mcpApproval"; requester: string | null; server: string; group: string; notInConnect: boolean; note?: string | null }
-  | { id: number; kind: "mcpWrite"; requester: string | null; server: string; tool: string; arguments: string }
+  | { id: number; kind: "mcpWrite"; requester: string | null; server: string; tool: string; arguments: string; api?: boolean }
   /** an AI assistant called a tool of a remote MCP server that needs a login (OAuth) */
   | { id: number; kind: "mcpLogin"; requester: string | null; server: string }
   | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
@@ -1352,6 +1433,18 @@ export const api = {
     call<ConnectionDraft[]>("connections_import_apply", { drafts, scope, blocks, decisions }),
   connectionsExport: (ids: string[], scope: FileScope, suffix: string) =>
     call<string | null>("connections_export", { ids, scope, suffix }),
+  apiModules: () => call<ApiModuleView[]>("api_modules"),
+  apiOperationText: (key: string, operation: string) => call<string>("api_operation_text", { key, operation }),
+  apiLoad: (key: string) => call<ApiModuleView>("api_load", { key }),
+  apiUpload: (key: string) => call<ApiModuleView | null>("api_upload", { key }),
+  apiRemoveSpec: (key: string) => call<ApiModuleView>("api_remove_spec", { key }),
+  apiReview: (key: string, decisions: { operation: string; access: ApiAccess }[]) => call<ApiModuleView>("api_review", { key, decisions }),
+  apiWriteAccess: (key: string, on: boolean) => call<ApiModuleView>("api_write_access", { key, on }),
+  /** Login values go to Rust once and never come back; empty = keep, clear = remove all. */
+  apiSaveLogin: (key: string, secret: string | null, id: string | null, certPass: string | null, clear: boolean) =>
+    call<ApiModuleView>("api_save_login", { key, secret, id, certPass, clear }),
+  apiLogin: (key: string) => call<ApiModuleView>("api_login", { key }),
+  apiPickFile: (key: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) => call<ApiModuleView>("api_pick_file", { key, file, clear }),
   remoteMcpList: () => call<RemoteServerView[]>("remote_mcp_list"),
   remoteMcpLogin: (key: string) => call<RemoteServerView>("remote_mcp_login", { key }),
   remoteMcpLogout: (key: string) => call<RemoteServerView>("remote_mcp_logout", { key }),

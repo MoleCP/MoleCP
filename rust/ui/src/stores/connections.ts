@@ -2,7 +2,7 @@
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
+import { api, type ApiAuthKind, type ApiDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { useOverview } from "./overview";
 import { useSettings } from "./settings";
@@ -25,7 +25,31 @@ export const MODULE_INFO: Record<ModuleType, { icon: IconName; title: string; hi
   forward: { icon: "transfer", title: "Port forward", hint: "Any port through the tunnel, optionally with a web address to open" },
   mcp: { icon: "sparkles", title: "MCP server", hint: "Remote MCP server for AI assistants (through MoleCP)" },
   folder: { icon: "folderLocal", title: "Local folder", hint: "A folder on this computer for AI assistants (e.g. Dropbox)" },
+  api: { icon: "braces", title: "API", hint: "REST API from an OpenAPI / Swagger description for AI assistants" },
 };
+
+/** Login kinds of an API module with their labels (ADR 0060). */
+export const API_AUTH: { value: ApiAuthKind; label: string }[] = [
+  { value: "none", label: "none (public)" },
+  { value: "api-key", label: "API key" },
+  { value: "bearer", label: "Bearer token" },
+  { value: "basic", label: "Basic (user + password)" },
+  { value: "digest", label: "Digest" },
+  { value: "ntlm", label: "NTLM" },
+  { value: "negotiate", label: "Kerberos (Negotiate)" },
+  { value: "oauth-client", label: "OAuth client credentials" },
+  { value: "oauth-code", label: "OAuth login in the browser" },
+  { value: "oauth-device", label: "OAuth device code" },
+  { value: "oidc", label: "OpenID Connect" },
+  { value: "aws-sigv4", label: "AWS Signature V4" },
+];
+
+export function emptyApi(): ApiDraft {
+  return {
+    spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "",
+    discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
+  };
+}
 
 /** AI file access of a files / mount / folder module in one line (list tooltip, overview tile). */
 export function fileAiText(m: ModuleDraft): string {
@@ -62,6 +86,12 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
     lines.push(m.url || "–");
     lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · ${m.auth === "oauth" ? "OAuth login" : "no login"}`);
   }
+  if (m.type === "api") {
+    lines.push(m.url || "–");
+    lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · login: ${API_AUTH.find((a) => a.value === (m.api.auth || "none"))?.label ?? m.api.auth}${m.api.mtls ? " + client certificate" : ""}`);
+    const rules = m.api.exclude.split("\n").filter((l) => l.trim()).length;
+    if (rules) lines.push(`${rules} excluded by the team`);
+  }
   if (m.type === "mount") {
     lines.push(`${m.path || "/"} → ${m.mount || "(name of the folder)"}`);
     if (m.endpoint) lines.push(`on ${m.endpointHost || "–"}${m.endpointPort ? `:${m.endpointPort}` : ""}${m.endpointVia ? ` via ${m.endpointVia}` : ""}${m.endpointUser ? ` as ${m.endpointUser}` : ""}`);
@@ -79,6 +109,7 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
     id: draftId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
+    api: emptyApi(),
   };
   const used = new Set((d?.modules ?? []).map((x) => x.name));
   const unique = (base: string) => {
@@ -90,6 +121,7 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
   if (type === "forward") m.name = unique("web");
   if (type === "mcp") Object.assign(m, { name: unique("mcp"), auth: "oauth" });
   if (type === "mount") m.path = "/";
+  if (type === "api") Object.assign(m, { name: unique("api"), url: "https://" });
   // not every server is a file source for AI assistants – the user turns it on per module (ADR 0037)
   if (type === "files" || type === "mount") m.ai = "off";
   if (type === "folder") Object.assign(m, { name: unique("folder"), path: "~/" });

@@ -475,7 +475,7 @@ export const mcpMock = {
   ] as McpTool[],
 };
 
-export function reviewMcpMock(decisions: { tool: string; access: "read" | "write" | "blocked" }[]): void {
+export function reviewMcpMock(decisions: { tool: string; access: "read" | "write" | "excluded" }[]): void {
   for (const d of decisions) {
     const t = mcpMock.tools.find((x) => x.name === d.tool);
     if (t) Object.assign(t, { access: d.access, state: "confirmed", runnable: d.access === "read" });

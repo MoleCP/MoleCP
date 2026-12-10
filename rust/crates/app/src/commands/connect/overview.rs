@@ -449,6 +449,7 @@ fn forward_views(
                     ForwardKind::Database(_) => "database",
                     ForwardKind::Plain => "forward",
                     ForwardKind::Mcp => "mcp",
+                    ForwardKind::Api => "api",
                 },
                 open: f.open.clone(),
                 key: server.tunnel_key(index).unwrap_or_default(),

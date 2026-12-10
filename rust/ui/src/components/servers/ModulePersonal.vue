@@ -28,7 +28,7 @@ const server = computed(() => {
 /** Module types with settings of their own on this machine. */
 const relevant = computed(() => {
   const m = props.module;
-  return m.type === "database" || m.type === "forward" || m.type === "mount" || m.type === "files" || (m.type === "mcp" && m.tunnel);
+  return m.type === "database" || m.type === "forward" || m.type === "mount" || m.type === "files" || (m.type === "mcp" && m.tunnel) || (m.type === "api" && m.tunnel);
 });
 
 /** The saved files / mount module with your settings (ADR 0048). */

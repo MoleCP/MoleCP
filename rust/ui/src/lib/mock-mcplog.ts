@@ -37,6 +37,8 @@ const SCRIPT: Script[] = [
     details: { database: "shop", user: "report_ro" }, status: "error", error: "ERROR 1054 (42S22) at line 4: Unknown column 'status' in 'field list'", ms: 95, bytes: 260,
   },
   { client: "Claude Code", session: 4711, tool: "query", kind: "database", target: "bi-dwh1", request: "DELETE FROM sales.orders WHERE id = 1", status: "rejected", error: "Rejected: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH … SELECT are allowed", ms: 15, bytes: 192 },
+  { client: "Claude Code", session: 4711, tool: "api_call", kind: "api", target: "billing-api · billing", request: "listInvoices GET /invoices", ms: 310, bytes: 5_200 },
+  { client: "Claude Code", session: 4711, tool: "api_call", kind: "api", target: "billing-api/billing", request: "DELETE /customers/{id}", details: { excluded: "team rule DELETE /**" }, status: "excluded", error: "This operation is not available. api_list shows the operations you can use.", ms: 3, bytes: 140 },
   { client: "Grok Build (Cursor)", session: 5120, tool: "connect_server", kind: "database", target: "stats1", details: { approval: "denied" }, status: "denied", error: "The user did not allow connecting stats1.", ms: 4200, bytes: 160 },
   { client: "Claude Desktop", session: 6230, tool: "query", kind: "database", target: "crm-db1", request: "SELECT COUNT(*) FROM crm.tickets WHERE status = 'open'", details: { database: "crm" }, ms: 220, bytes: 312 },
   { client: "Claude Desktop", session: 6230, tool: "list_files", kind: "files", target: "files:partner-sftp1/mount", request: "/upload", ms: 140, bytes: 1_800 },

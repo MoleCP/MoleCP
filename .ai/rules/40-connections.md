@@ -77,7 +77,29 @@ connections:
         url: http://mcp.example.test:8080/mcp
         local-port: 48980         # set = through a tunnel of this connection; without host = direct only
         auth: oauth               # none | oauth
+      - type: api                 # REST API from an OpenAPI / Swagger description (ADR 0060)
+        name: billing
+        base-url: http://127.0.0.1:8081/v2   # http(s), no query; with local-port through a tunnel of this connection
+        local-port: 48991         # optional – without host = direct only
+        spec: /v2/openapi.json    # path on the API, an http(s) URL (also another host – no login sent) or `file`
+        auth: oauth-client        # none | api-key | bearer | basic | digest | ntlm | negotiate | oauth-client |
+                                  # oauth-code | oauth-device | oidc | aws-sigv4 – values only in the secret store
+        token-url: https://auth.example.com/oauth/token   # login URLs: https or loopback
+        client-id: shop-assistant
+        scopes:
+          - billing.read
+        ai: auto                  # auto | named | off
+        exclude:                  # invisible to AI assistants and refused (operationId, METHOD /path, tag:name)
+          - DELETE /**
+        include:                  # exceptions to exclude
+          - getInvoice
 ```
+
+- API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
+  on for the module (Settings → MCP → APIs) and confirms each call. Every operation is reviewed once (read / write /
+  excluded); `exclude` from the file cannot be undone on a device. Device settings (`apiModules`: review, write
+  access, client certificate / key / CA file) and login values (`api <connection id>/<module>` in `secrets.bin`)
+  never go into the file. `mtls: yes` asks for a client certificate on the device.
 
 - `cloud:` (ADR 0047) instead of a network route: `type: aws-ssm`, `region`, optional `profile`; `host` is the
   instance id (`i-…` / `mi-…`), no `via` with it. Rendered as a fixed `ProxyCommand` (`aws ssm start-session …`,
