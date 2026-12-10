@@ -530,7 +530,8 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li>The <b>data flow</b> shows your assistants on the left, MoleCP in the middle and databases, file sources, remote
     MCP servers and the catalog on the right. A running call moves along its line; when it ends, the line flashes green
     (OK), orange (you denied it, or the read-only check rejected it) or red (error). Thicker lines = more calls in the
-    last minute. Hovering a box outlines its calls in the list; a click filters by it, <b>Ctrl-click</b>
+    last minute. Boxes with a running call come first, then the others by their latest call; a box with a running
+    call is never folded into <b>+n more</b>. Hovering a box outlines its calls in the list; a click filters by it, <b>Ctrl-click</b>
     (<b>⌘-click</b> on the Mac) adds or removes a box – also <b>+n more</b>, which stands for everything it hides.</li>
   <li>Click a row for the whole request and the details; a failed call shows its error message there and as a
     tooltip over <b>Error</b>. The size column says how big the answer was (its content is not recorded).
