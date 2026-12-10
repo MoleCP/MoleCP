@@ -33,4 +33,5 @@ Files:
 - `2026-12-connection-map.md` – graphical map of server chains (this computer → jump hosts → servers → targets) with live status and dependency highlight in the Connect tab (done in code 2026-12-07; mockup `mockups/connection-map.html`).
 - `2026-12-monitor.md` – Monitor: scheduled checks of web pages, rules → notice/warning/failure/blocker, export/import, MCP tools (done, ADR 0058).
 - `2026-12-unlock-password.md` – optional unlock password as a second key slot of the secrets file: Keychain only / Keychain or password / password only, also in the setup wizard (done 2026-12-09, ADR 0059; mockup `mockups/unlock-password.html`).
+- `2026-12-api-modules.md` – API modules: REST APIs from an OpenAPI / Swagger description (upload or URL) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI (planned, ADR 0060; mockup `mockups/api-modules.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.
