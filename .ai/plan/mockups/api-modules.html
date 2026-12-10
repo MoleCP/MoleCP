@@ -433,7 +433,7 @@ function review() {
   <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;background:var(--bg)">
     <div class="row"><span class="section-title">APIs</span><span class="spacer"></span><span class="muted small">3 API modules · 1 waiting for review</span></div>
     <div class="mod new">
-      <div class="h">${I("globe")}billing-provider <span class="mono muted" style="font-weight:400">/ billing</span><span class="muted" style="font-weight:400">· Billing API 2.4.0 · 142 operations</span><span class="spacer"></span><span class="chip acc">${I("eyeOff",11)}29 excluded</span><span class="chip">98 read</span><span class="chip">15 write</span></div>
+      <div class="h">${I("globe")}billing-provider <span class="mono muted" style="font-weight:400">/ billing</span><span class="muted" style="font-weight:400">· Billing API 2.4.0 · 142 operations</span><span class="spacer"></span><span class="chip acc">${I("eyeOff",11)}29 excluded</span><span class="chip red">${I("shield",11)}3 refused attempts</span><span class="chip">98 read</span><span class="chip">15 write</span></div>
       <div class="row">
         <label class="check"><input type="checkbox">${I("warning",12)} Allow write operations on this Mac</label><span class="muted small">– each call still needs your approval</span>
         <span class="spacer"></span>
@@ -555,11 +555,39 @@ billing-provider/billing  Billing API 2.4.0
 
 <span class="c">api_call</span>({ <span class="g">"api"</span>: <span class="g">"billing-provider/billing"</span>,
            <span class="g">"operation"</span>: <span class="g">"deleteInvoice"</span>, … })
-<span class="r">error: unknown operation "deleteInvoice"</span></div>
+<span class="r">error: operation "deleteInvoice" is not available</span>
+
+<span class="c">api_call</span>({ <span class="g">"operation"</span>: <span class="g">"getCustomer"</span>,
+           <span class="g">"params"</span>: { <span class="g">"id"</span>: <span class="g">"42%2Fpayment-methods"</span> } })
+<span class="r">error: operation "getCustomer" is not available for these parameters</span></div>
   <div class="side">
-    ${note("Invisible, not forbidden", "The assistant gets no list entry, no description, no schema and no “not allowed” – the same answer as for a name that does not exist. It cannot try or argue its way around it.")}
+    ${note("Invisible and refused", "No list entry, no description, no schema. A call is checked again on the finished request (method + decoded path) – a parameter that lands on an excluded path is refused too. The answer is the same as for a name that does not exist; nothing leaves the app.")}
     ${note("Team rules + your choice", "Exclusions in the connections file apply to everyone who imports it. Your own review can exclude more, never less.")}
+    ${note("Recorded", "Every refused attempt is an Activity entry “Excluded” with the matching rule (see 7).")}
     ${note("find_data too", "The catalog search for assistants ranks only visible operations, so “invoices” leads to <span class=\"mono\">listInvoices</span>, never to an excluded export.")}
+  </div></div>`;
+}
+
+
+/* 7 · Activity tab: refused attempts */
+function activity() {
+  const rows = [
+    ["14:32:08","Claude Code","api_call","billing-provider/billing","GET /invoices","ok","Ok · 25 rows · 18 KB"],
+    ["14:32:41","Claude Code","api_call","billing-provider/billing","DELETE /invoices/{id}","x","Excluded · team rule DELETE /**"],
+    ["14:33:02","Claude Code","api_call","billing-provider/billing","GET /customers/{id} (id leads to an excluded path)","x","Excluded · team rule …/payment-methods/**"],
+    ["14:33:20","Codex","api_call","billing-provider/billing","POST /invoices","deny","Denied by you"],
+    ["14:35:11","Claude Code","mcp: shop-backend/common","drop_cache","—","x","Excluded · your review"],
+  ];
+  const st = { ok: "green", x: "red", deny: "orange" };
+  return `<div class="win" style="width:1180px">${chrome("MoleCP")}
+  <div class="dtab" style="height:330px">
+    <div class="mtabs"><span>${I("tunnel",13)}Connect</span><span>${I("db",13)}Data</span><span>${I("shield",13)}Monitor</span><span class="on">${I("list",13)}Activity</span></div>
+    <div class="row" style="padding:8px 12px"><input type="search" placeholder="Filter" style="width:280px" value="billing | excluded"><select><option>All outcomes</option><option selected>Excluded</option></select><span class="spacer"></span><span class="muted small">Activity log on · kept 1 day</span></div>
+    <table class="ops" style="font-size:12px">
+      <tr class="tag"><td>Time</td><td>Client</td><td>Tool</td><td>Target</td><td>Request</td><td>Outcome</td></tr>
+      ${rows.map(r=>`<tr><td class="mono">${r[0]}</td><td>${r[1]}</td><td class="mono">${r[2]}</td><td>${r[3]}</td><td class="p">${r[4]}</td><td class="${st[r[5]]}">${r[5]==="x"?I("shield",11)+" ":""}${r[6]}</td></tr>`).join("")}
+    </table>
+    <div class="muted small" style="padding:8px 12px">Refused requests never left this computer. Parameter values are not recorded – only the operation, the path template and the matching rule.</div>
   </div></div>`;
 }
 
@@ -582,6 +610,9 @@ const shots = [
   ["s6", "6 · What the assistant sees",
    "Three tools instead of one per operation. Excluded operations do not exist for the assistant.",
    aiView()],
+  ["s7", "7 · Activity tab: refused attempts",
+   "Excluded is enforced, not only hidden: each refused call is an entry with outcome “Excluded” and the rule that matched (team rule or your review). Remote MCP tools use the same word (formerly “Blocked”). Without the activity log the review card still counts refused attempts for this app run.",
+   activity()],
 ];
 document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
   `<div class="shot" id="${id}"><div class="cap">${t}<small>${s}</small></div>${html}</div>`).join("");

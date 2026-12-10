@@ -27,11 +27,11 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
   `$ref` resolved inside the document only (no remote refs – a description never makes the app fetch other URLs),
   cycles cut, limits: 20 MB file, depth 64, ≤ 5 000 operations, YAML aliases ≤ 1 000 expansions (billion laughs).
 - **YAML → JSON: `saphyr-parser` 0.4.x** (approved by the user 2026-12-10; pure Rust YAML 1.2 event parser,
-  MIT/Apache-2.0, deps `arraydeque` + `thiserror` – the latter already in the workspace, MSRV 1.85). A small own
-  builder turns its events into a `serde_json::Value` and enforces the limits above. Our own `molecp_core::yaml` stays for our files (block style
-  only); OpenAPI files use flow style, anchors and multi-line scalars that it does not read. Rejected:
-  `serde_yaml` (deprecated 2024), `serde_yml` (unsound releases, maintainer issues), `yaml-rust2` (older API, one
-  more dependency), an external converter tool (`yq` etc.: another Requirements entry, not integrated).
+  MIT/Apache-2.0, deps `arraydeque` + `thiserror` – the latter already in the workspace, MSRV 1.85). A small own builder
+  turns its events into a `serde_json::Value` and enforces the limits above. Our own `molecp_core::yaml` stays for our
+  files (block style only); OpenAPI files use flow style, anchors and multi-line scalars that it does not read.
+  Rejected: `serde_yaml` (deprecated 2024), `serde_yml` (unsound releases, maintainer issues), `yaml-rust2` (older API,
+  one more dependency), an external converter tool (`yq` etc.: another Requirements entry, not integrated).
 - **New pure crate `molecp-api`** (no I/O): description parsing + Swagger 2 conversion, operation model, search,
   request building (path/query/header/cookie parameters, JSON / form bodies), checks, read/write classification,
   answer shaping. The I/O part (curl, secrets, store, MCP tools) lives in `molecp_data::api`.
@@ -72,10 +72,26 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
   POST) only propose. The user corrects per operation (stored on this device). Write operations are offered to the
   AI only while write access is on for that module (device setting, default off, warning) and every write call is
   approved in the app (ADR 0034).
-- **Excluded operations – the AI never sees them** (user's wish): an excluded operation is filtered out before
-  anything reaches the MCP side – not in `api_list`, `api_describe`, `find_data` or the tool descriptions, and
-  `api_call` answers "unknown operation" (no hint that it exists). Schemas only an excluded operation uses are left
-  out of `api_describe` as well. Two levels, the stricter wins:
+- **Excluded operations – invisible and refused** (user's wish, 2026-12-10: "excluded should really be excluded, not
+  only invisible – catch and stop requests to it, and show them in Activity", translated):
+  - *Invisible:* filtered out before anything reaches the MCP side – not in `api_list`, `api_describe`, `find_data`
+    or the tool descriptions; schemas only an excluded operation uses are left out of `api_describe` as well.
+  - *Refused at the request:* the last step before curl matches the **built request** (method + normalized path:
+    percent-decoded once, `//` and trailing `/` folded, case as the description writes it) against every exclusion
+    rule and every excluded operation's method + path template – independent of the operationId the AI named. So
+    path parameter tricks (`%2F`, `%2e%2e`, `;`, a value that lands on an excluded path) and method overrides
+    (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override` headers, `_method` query / form fields – always
+    refused, also for visible operations) cannot reach an excluded route. A refused request never leaves the app.
+  - *Answer to the AI:* the same neutral text as for a name that does not exist ("operation not available") – no
+    hint that it exists, nothing to argue with.
+  - *Recorded:* every refusal is an MCP activity entry with outcome **Excluded** (client, module, method + path
+    template, the matching rule – team rule or device choice; never parameter values), shown in the Activity tab
+    when the activity log is on (ADR 0040, opt-in). Independent of the log, the module's review card and the Data
+    Catalog show "n refused attempts in this app run" (memory only), so a client that keeps trying is noticed.
+  - Same meaning for remote MCP tools (ADR 0034): their third review choice "Blocked" is renamed **Excluded**
+    (one term per meaning – user, 2026-12-10); such tools are already not offered, and a call to one is refused and
+    recorded the same way.
+  Two levels, the stricter wins:
   - **Team** – in the connections file, travels with the team export:
     ```yaml
     exclude:                       # operationId, "METHOD /path" (`*` = one path segment, `**` = the rest), tag:<name>
@@ -101,8 +117,8 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
   another host and credentials never follow one; timeout; rate limit per module (default 60 calls / min – protects
   paid APIs and quotas); http to anything but loopback / tunnel is a warning like `is_unencrypted_mcp_url`.
 - **Transport:** system `curl` with the config on stdin (`molecp_data::remote::send`, ADR 0034) – no HTTP crate.
-- **MCP activity log** (ADR 0040): records module, operation, method + path template and outcome – never parameter
-  values of secret-like names, never bodies or answers.
+- **MCP activity log** (ADR 0040): records module, operation, method + path template and outcome (ok / failed /
+  denied by the user / **Excluded**) – never parameter values, never bodies or answers.
 - **Data tab** (later phase): `GET` operations returning lists as tables through `remote_data`'s JSON → rows.
 
 ## Steps
@@ -119,6 +135,11 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
       stdio tools; MCP log kind; Reset removes `catalog/api-*.json` and the `api …` secrets
 - [ ] Data tab → Data Catalog: API section (operations by tag, detail with schemas, source + Refresh / Upload New
       Version / Show File, excluded operations greyed with the reason); `find_data` ranking of visible operations
+- [ ] Remote MCP review: "Blocked" → "Excluded" (UI labels in `RemoteServerCard.vue` / `ToolsPane.vue`, types,
+      mocks, guide; stored `access: blocked` read as excluded, written as `excluded` –
+      `molecp_catalog::remote::Access`), refused calls recorded as Excluded
+- [ ] Excluded check on the built request + method-override refusal (`molecp-api`, self-test cases with `%2F`,
+      `%2e%2e`, `;`, override headers / `_method`), MCP log outcome `excluded`, refused-attempt counter
 - [ ] settings: per-module review (`apiReview`: read / write / excluded), write access, mTLS file paths,
       `ca-file` override
 - [ ] app commands `commands/servers/api.rs` + UI: module editor (login form pre-filled from `securitySchemes`),

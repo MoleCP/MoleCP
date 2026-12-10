@@ -25,10 +25,14 @@ operate one server per API.
 - Read by default: `GET`/`HEAD`/`OPTIONS` are proposed as read, everything else as write; the user confirms or
   corrects each operation on this device. Write operations need write access for the module (default off) and an
   approval per call (ADR 0034). New or changed operations after a refresh are excluded until reviewed.
-- **Excluded operations are invisible to the AI** – filtered before `api_list`, `api_describe`, `find_data` and
-  `api_call` (which answers "unknown operation"). Team exclusions (`exclude:` / `include:` patterns in the module:
-  operationId, `METHOD /path` with `*` / `**`, `tag:<name>`) travel with the connections file and cannot be undone on
-  a device; the device review adds its own exclusions.
+- **Excluded operations are invisible and refused** – filtered before `api_list`, `api_describe` and `find_data`; the
+  last check before curl matches the built request (method + normalized path) against all exclusions, whatever operation
+  the AI named, and method-override headers / `_method` fields are always refused. The AI gets the same neutral answer
+  as for an unknown name; the refusal is recorded as an MCP activity entry with outcome **Excluded** (Activity tab, ADR
+  0040) and counted per module for the app run. Remote MCP tools use the same term (their "Blocked" is renamed
+  **Excluded**, stored `blocked` still read). Team exclusions (`exclude:` / `include:` patterns in the module:
+  operationId, `METHOD /path` with `*` / `**`, `tag:<name>`) travel with the connections file and cannot be undone on a
+  device; the device review adds its own exclusions.
 - The description and the AI's arguments are untrusted: the host is always `base-url` (never the description's
   `servers`), only declared parameters, path parameters encoded, a header deny list, no cross-host redirects, no
   remote `$ref`, answer cap and rate limit per module.
