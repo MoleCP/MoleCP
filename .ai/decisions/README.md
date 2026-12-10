@@ -64,3 +64,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0056 | A connection's `ssh:` block: a fixed allowlist of plain ssh options; algorithm lists only add to ssh's defaults |
 | 0057 | Update check suggests a newer regular release with a direct link for this computer, never installs; macOS ships as a disk image |
 | 0058 | Monitor: scheduled checks of web pages, optional and self-contained, levels notice/warning/failure/blocker, own export file, per-check MCP access – instead of a plugin system |
+| 0059 | Optional unlock password as a second key slot of the secrets file (Keychain only / Keychain or password / password only) |

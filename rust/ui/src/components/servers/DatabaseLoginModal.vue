@@ -9,6 +9,7 @@ import { storeName } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import { useSettings } from "../../stores/settings";
 import Modal from "../ui/Modal.vue";
+import PasswordInput from "../ui/PasswordInput.vue";
 
 const props = defineProps<{ login: DatabaseLogin | null; server: string | null; engine: DatabaseEngine | null }>();
 const emit = defineEmits<{ close: [] }>();
@@ -55,7 +56,7 @@ async function remove() {
       <span class="lbl">User</span><input v-model="user" placeholder="database user" />
       <span class="lbl">Password</span>
       <div class="col">
-        <input v-model="password" type="password" autocomplete="off" :placeholder="login ? 'unchanged – type to replace' : 'empty = no password'" />
+        <PasswordInput v-model="password" autocomplete="off" :placeholder="login ? 'unchanged – type to replace' : 'empty = no password'" />
         <span class="muted small">Saved in the {{ storeName() }}, used only by this app.</span>
       </div>
       <span class="lbl">Database</span>

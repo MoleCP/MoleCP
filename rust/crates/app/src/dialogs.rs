@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock, PoisonError, Weak};
 
 use molecp_auth::Auth;
-use molecp_auth::{Presenter, SecretAnswer, SecretPrompt, TouchNotice};
+use molecp_auth::{Presenter, SecretAnswer, SecretPrompt, TouchNotice, UnlockAnswer, UnlockPrompt};
 use molecp_engine::events::Event;
 use molecp_ssh::askpass::Kind;
 use molecp_ssh::secrets::Secret;
@@ -285,6 +285,21 @@ impl Presenter for Dialogs {
             self.ask(json!({ "kind": "confirm", "message": question, "icon": "app" })),
             Answer::Accept | Answer::Allow | Answer::Ok
         )
+    }
+
+    /// The unlock password (ADR 0059): a read-only account field + password field, so password managers can fill
+    /// it in. The typed value goes to Rust once and never back.
+    fn ask_unlock_password(&self, prompt: &UnlockPrompt) -> UnlockAnswer {
+        let dialog = json!({
+            "kind": "unlockPassword", "context": prompt.context, "wrong": prompt.wrong,
+            "keychain": prompt.keychain, "confirmOnly": prompt.confirm_only,
+        });
+        match self.ask(dialog) {
+            Answer::Secret { value, .. } if !value.is_empty() => UnlockAnswer::Password(Secret::new(value)),
+            Answer::Choice { value } if value == "keychain" && prompt.keychain => UnlockAnswer::UseKeychain,
+            Answer::Choice { value } if value == "without" => UnlockAnswer::ContinueWithout,
+            _ => UnlockAnswer::Cancelled,
+        }
     }
 
     /// Touch ID / Mac password: the window that had the focus gets it back afterwards (focus.rs).

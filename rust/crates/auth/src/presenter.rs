@@ -65,6 +65,30 @@ pub enum SecretAnswer {
     Cancelled,
 }
 
+/// The unlock password dialog (ADR 0059): the saved values are locked with the password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnlockPrompt {
+    /// What needs the saved values ("2/2 shop-db (via shop-jump)", "Show your saved entries") – None if unknown.
+    pub context: Option<String>,
+    /// The previous password did not open the file.
+    pub wrong: bool,
+    /// "Use Keychain instead" is offered (mode "Keychain or password").
+    pub keychain: bool,
+    /// After the timeout lock / owner confirmation: the password only proves it's the user (nothing is opened).
+    pub confirm_only: bool,
+}
+
+/// Answer of an [`UnlockPrompt`] dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlockAnswer {
+    Password(Secret),
+    /// Ask the OS store again (Keychain prompt).
+    UseKeychain,
+    /// Go on without saved values: no unlock dialog opens by itself again in this app run.
+    ContinueWithout,
+    Cancelled,
+}
+
 /// An open "Touch your security key" request (banner in the window, tray attention icon). The UI's "Cancel"
 /// calls `Auth::cancel_touch(pid)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +114,10 @@ pub trait Presenter: Send + Sync {
     fn touch_notice_changed(&self, notices: &[TouchNotice]);
     /// Unlock fallback when the OS has no owner authentication (Linux) – true = unlock the saved values.
     fn ask_unlock(&self, reason: &str) -> bool;
+    /// The unlock password (ADR 0059). Default: cancelled (presenters without the dialog never unlock by password).
+    fn ask_unlock_password(&self, _prompt: &UnlockPrompt) -> UnlockAnswer {
+        UnlockAnswer::Cancelled
+    }
     /// Runs an OS prompt the app does not draw itself (owner authentication). The app keeps its window state around
     /// it: macOS hands the focus to the *next* app when a system prompt closes, so an open window ended up behind
     /// the browser and looked closed (seen 2026-11-26). Default: just run it (tests, headless).

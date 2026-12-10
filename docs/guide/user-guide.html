@@ -560,6 +560,22 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li><b>Show Master Key</b> (after Touch ID / your password) shows the key to copy into your password manager as a backup. With it,
     <b>Unlock with Key</b> recovers the saved values after a new Keychain or on another computer (copy
     <code>secrets.bin</code> along). Without the key they cannot be read – <b>Discard Saved Values</b> starts over.</li>
+  <li><b>Unlock password</b> (Settings → Keychain → <b>Unlock with</b>, also in the setup wizard): besides
+    <b>Keychain only</b> (the default) you can add a password of at least 12 characters that your password manager
+    saves under the account <b>MoleCP unlock</b> and fills in later (1Password: ⌘\, KeePassXC: auto-type). Password managers
+    that fill only in the browser (e.g. Proton Pass) cannot fill the app's dialog – copy the password there and paste it.
+    Every password field has an eye button to show the typed text for a moment.
+    <ul>
+      <li><b>Keychain or unlock password</b>: everything works as before; the password also opens the saved values when
+        the Keychain is unavailable or on another computer (copy <code>secrets.bin</code> along – no master key needed).</li>
+      <li><b>Unlock password only</b>: the key is removed from the Keychain. MoleCP asks for the password once per app
+        session, when a saved value is first needed (never at launch); the timeout lock forgets the key, so the next
+        login asks again. <b>Continue without saved values</b> stops these questions until you click <b>Unlock…</b>
+        (next to the lock in the window or the menu bar panel). On Linux without a secret store this is the way to save
+        values at all.</li>
+    </ul>
+    A wrong password changes nothing – just try again. If both the password and the master key are lost, the saved
+    values cannot be recovered.</li>
   <li>Pinned host keys: a matching key is trusted without asking, a different one is refused. <b>Show Pinned Key…</b> in
     that warning (and next to a <code>known_hosts</code> conflict in Connect) opens the connection in Settings with the
     pinned key marked – change it only if you know the server's key really changed.</li>
@@ -569,6 +585,8 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li>Files: AI assistants read only after you allowed access, and never change files. Paths cannot leave the shared
     folder; local folders on network mounts are refused.</li>
 </ul>
+<figure><img src="img/unlock-mode.png" alt="Settings → Keychain → Unlock with"><figcaption>Settings → Keychain → Unlock with: setting an unlock password.</figcaption></figure>
+<figure class="narrow"><img src="img/unlock-dialog.png" alt="Unlock dialog"><figcaption>The unlock dialog – your password manager fills in the “MoleCP unlock” entry.</figcaption></figure>
 
 <h2>12. Troubleshooting</h2>
 <p>First step for any connection problem: the <b>log</b> icon of the row (full ssh output). <b>Settings → General →

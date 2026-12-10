@@ -2,7 +2,7 @@
 //! Opening the tab must not trigger the keychain prompt – entries are listed only when the item was read in this app
 //! run already, otherwise after "Show Entries" (30-ssh-security-keys.md → Keychain & lock).
 
-use molecp_auth::{SealedState, SealedStatus};
+use molecp_auth::{SealedState, SealedStatus, Secret, UnlockMode};
 use molecp_core::models::LoginAuth;
 use molecp_engine::servers::{View, local_user};
 use molecp_engine::settings::{DatabaseLogin, Settings};
@@ -55,6 +55,8 @@ pub struct LockState {
     pub enabled: bool,
     pub minutes: i64,
     pub remaining_seconds: Option<u64>,
+    /// "Keychain or password": the unlock password instead of Touch ID after the lock (ADR 0059).
+    pub with_password: bool,
 }
 
 /// The secrets file (ADR 0043) as Settings → Keychain shows it – never the key itself.
@@ -71,6 +73,10 @@ pub struct VaultInfo {
     pub provider: Option<String>,
     /// `~/…/secrets.bin`
     pub file: String,
+    /// `keychain` | `keychainOrPassword` | `password` (ADR 0059) – derived from the file and the OS store.
+    pub mode: &'static str,
+    /// Only the unlock password opens the saved values right now ("Unlock…").
+    pub needs_password: bool,
 }
 
 fn state_name(state: SealedState) -> &'static str {
@@ -84,11 +90,31 @@ fn state_name(state: SealedState) -> &'static str {
         SealedState::Damaged => "damaged",
         SealedState::Denied => "denied",
         SealedState::Unavailable => "unavailable",
+        SealedState::PasswordNeeded => "passwordNeeded",
     }
 }
 
-pub fn vault_info(status: &SealedStatus) -> VaultInfo {
+fn mode_name(mode: UnlockMode) -> &'static str {
+    match mode {
+        UnlockMode::Keychain => "keychain",
+        UnlockMode::KeychainOrPassword => "keychainOrPassword",
+        UnlockMode::Password => "password",
+    }
+}
+
+fn parse_mode(mode: &str) -> Result<UnlockMode, String> {
+    match mode {
+        "keychain" => Ok(UnlockMode::Keychain),
+        "keychainOrPassword" => Ok(UnlockMode::KeychainOrPassword),
+        "password" => Ok(UnlockMode::Password),
+        _ => Err("Invalid unlock mode".to_owned()),
+    }
+}
+
+pub fn vault_info(status: &SealedStatus, needs_password: bool) -> VaultInfo {
     VaultInfo {
+        mode: mode_name(status.mode),
+        needs_password,
         state: state_name(status.state),
         needs_recovery: status.state.needs_recovery(),
         problem: status.problem.clone(),
@@ -203,6 +229,7 @@ pub fn lock_state(core: &AppCore, settings: &Settings) -> LockState {
         enabled: settings.secret_lock_enabled,
         minutes: settings.secret_lock_minutes,
         remaining_seconds: core.auth.tick().map(|d| d.as_secs()),
+        with_password: settings.secret_lock_password,
     }
 }
 
@@ -239,7 +266,7 @@ pub fn status(core: &AppCore, entries: Option<Vec<String>>) -> SecretsStatus {
         .collect();
     SecretsStatus {
         auto_fill: settings.askpass_auto_fill,
-        vault: vault_info(&core.sealed.status()),
+        vault: vault_info(&core.sealed.status(), core.sealed.needs_password()),
         has_saved: core.auth.has_saved_secrets(),
         entries,
         session,
@@ -338,6 +365,9 @@ fn check_text(value: &str, what: &str) -> Result<(), String> {
 #[tauri::command]
 pub async fn secrets_master_key(app: tauri::AppHandle) -> super::CmdResult<MasterKeyText> {
     super::blocking(app, |core, _| {
+        if core.sealed.needs_password() {
+            core.auth.unlock_saved_values("Show the master key")?; // password only: the key is not in memory yet
+        }
         if !core.auth.confirm_owner("show the master key of your saved passwords") {
             return Err("Not confirmed – the master key is shown only after you confirmed it's you.".to_owned());
         }
@@ -367,6 +397,100 @@ pub async fn secrets_discard(app: tauri::AppHandle) -> super::CmdResult<SecretsS
             return Err("The saved values can be read – remove them one by one or with “Remove All”.".to_owned());
         }
         core.sealed.discard()?;
+        Ok(status(core, listed_without_prompt(core)))
+    })
+    .await
+}
+
+// MARK: unlock password (ADR 0059)
+
+/// A password from the web view: at most 1024 bytes, no control characters (the store checks the rules of a new one).
+fn check_password(value: &str) -> Result<(), String> {
+    if value.is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
+        return Err("Invalid password".to_owned());
+    }
+    Ok(())
+}
+
+/// The owner proof before a mode change: the current password (checked by the store operation itself), nothing
+/// saved yet, or Touch ID / Mac password (Linux: the unlock password where one is set).
+fn owner_proven(core: &AppCore, current: Option<&Secret>, reason: &str) -> Result<(), String> {
+    if current.is_some() || !core.sealed.file().exists() {
+        return Ok(());
+    }
+    if core.auth.confirm_owner(reason) {
+        Ok(())
+    } else {
+        Err("Not confirmed – nothing was changed.".to_owned())
+    }
+}
+
+/// Values that lived only in memory (Linux without a Secret Service) go into the file once a password can open it.
+fn after_mode_change(core: &AppCore) -> SecretsStatus {
+    core.auth.persist_memory_values();
+    status(core, listed_without_prompt(core))
+}
+
+/// Sets or changes the unlock password; `mode`: `keychainOrPassword` | `password`. `current`: the password set now
+/// (required by "password only", optional otherwise – then Touch ID confirms).
+#[tauri::command]
+pub async fn secrets_set_password(
+    app: tauri::AppHandle,
+    password: String,
+    mode: String,
+    current: Option<String>,
+) -> super::CmdResult<SecretsStatus> {
+    check_password(&password)?;
+    if let Some(c) = &current {
+        check_password(c)?;
+    }
+    let mode = parse_mode(&mode)?;
+    super::blocking(app, move |core, _| {
+        let password = Secret::new(password);
+        let current = current.map(Secret::new);
+        if let Some(problem) = molecp_ssh::sealed::password_problem(password.expose()) {
+            return Err(problem.to_owned());
+        }
+        owner_proven(
+            core,
+            current.as_ref(),
+            "set the unlock password of your saved passwords",
+        )?;
+        core.sealed.set_password(&password, mode, current.as_ref())?;
+        Ok(after_mode_change(core))
+    })
+    .await
+}
+
+/// Switches between the modes with the password that is set (`keychain` removes it).
+#[tauri::command]
+pub async fn secrets_set_mode(
+    app: tauri::AppHandle,
+    mode: String,
+    current: Option<String>,
+) -> super::CmdResult<SecretsStatus> {
+    if let Some(c) = &current {
+        check_password(c)?;
+    }
+    let mode = parse_mode(&mode)?;
+    super::blocking(app, move |core, _| {
+        let current = current.map(Secret::new);
+        if mode != UnlockMode::Password {
+            owner_proven(core, current.as_ref(), "change how your saved passwords are unlocked")?;
+        }
+        core.sealed.set_mode(mode, current.as_ref())?;
+        Ok(after_mode_change(core))
+    })
+    .await
+}
+
+/// "Unlock…" (Settings → Keychain, panel): opens the saved values now – the unlock password dialog in "password
+/// only", else the OS store / Touch ID. Clears an earlier "Continue without saved values".
+#[tauri::command]
+pub async fn secrets_unlock(app: tauri::AppHandle) -> super::CmdResult<SecretsStatus> {
+    super::blocking(app, |core, _| {
+        core.auth
+            .unlock_saved_values("Unlock your saved passwords, passphrases and PINs")?;
         Ok(status(core, listed_without_prompt(core)))
     })
     .await

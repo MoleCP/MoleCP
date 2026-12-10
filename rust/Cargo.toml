@@ -33,6 +33,13 @@ missing_panics_doc = "allow"
 too_many_lines = "allow"
 similar_names = "allow"
 
+# Argon2id of the unlock password (ADR 0059) is unusably slow unoptimized (seconds per unlock in tests and dev builds)
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

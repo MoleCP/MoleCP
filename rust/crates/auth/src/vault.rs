@@ -151,6 +151,31 @@ impl SecretVault {
         self.store_map(&mut state, map);
     }
 
+    /// Drops the loaded values (timeout lock with "password only", ADR 0059): the next use reads the file again,
+    /// which needs the unlock password. Memory-only values have no file to come back from and stay.
+    pub fn forget(&self) {
+        let mut state = self.state();
+        if !state.memory_only {
+            state.cache = None;
+        }
+    }
+
+    /// The store became usable (an unlock password on a computer without a Secret Service, ADR 0059): values kept
+    /// only in memory so far are written now.
+    pub fn persist_memory_values(&self) {
+        let mut state = self.state();
+        if !state.memory_only {
+            return;
+        }
+        state.memory_only = false;
+        let map = state.cache.clone().unwrap_or_default();
+        if map.is_empty() {
+            return;
+        }
+        state.cache = None; // store_map sets it again
+        self.store_map(&mut state, map);
+    }
+
     /// The item was read in this app run – listing the entries triggers no prompt.
     pub fn is_loaded(&self) -> bool {
         self.state().cache.is_some()

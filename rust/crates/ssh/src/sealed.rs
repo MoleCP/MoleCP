@@ -8,7 +8,12 @@
 //!   caught before the key is used for a recovery.
 //! - The header carries a key id (8 bytes of a hash of the key): a different key is reported as "wrong key", a
 //!   failing tag with the right key id as "damaged" – the app never overwrites the file in either case.
+//! - Optional unlock password (ADR 0059): version 2 adds a key slot to the header – the master key sealed under a key
+//!   derived from the password (Argon2id). The password does not replace the master key, it opens it. A file without
+//!   a slot is written as version 1, so builds without the feature keep reading it. The whole header (slot included)
+//!   is associated data of the values' seal.
 
+use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use sha2::{Digest, Sha256};
@@ -25,8 +30,14 @@ pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 24;
 const MAGIC: &[u8; 6] = b"MOLECP";
 const VERSION: u8 = 1;
-const KEY_ID_LEN: usize = 8;
+/// Version 2: version 1 plus key slots (ADR 0059).
+const VERSION_SLOTS: u8 = 2;
+pub const KEY_ID_LEN: usize = 8;
 const HEADER_LEN: usize = MAGIC.len() + 1 + KEY_ID_LEN + NONCE_LEN;
+/// Poly1305 tag length.
+const TAG_LEN: usize = 16;
+/// What an emptied file in a password mode seals (`{}`): the file must stay – it holds the slot.
+const EMPTY_VALUES: &[u8] = b"{}";
 /// Text form: prefix, then 56 Base32 characters (32 key bytes + 3 checksum bytes) in groups of four.
 const TEXT_PREFIX: &str = "MCPK1";
 const CHECKSUM_LEN: usize = 3;
@@ -193,20 +204,296 @@ impl fmt::Display for OpenError {
     }
 }
 
-fn header(key: &MasterKey, nonce: &[u8; NONCE_LEN]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_LEN);
+// MARK: unlock password (ADR 0059)
+
+/// Salt of the password derivation.
+pub const SALT_LEN: usize = 16;
+/// The master key sealed under the derived key: key + tag.
+const WRAPPED_LEN: usize = KEY_LEN + TAG_LEN;
+const SLOT_KIND_PASSWORD: u8 = 1;
+const KDF_ARGON2ID: u8 = 1;
+/// kind, kdf, memory (u32), iterations (u32), lanes (u8), salt, nonce, wrapped key.
+const SLOT_LEN: usize = 1 + 1 + 4 + 4 + 1 + SALT_LEN + NONCE_LEN + WRAPPED_LEN;
+/// Shortest unlock password (characters). No composition rules – password managers generate long ones.
+pub const MIN_PASSWORD_CHARS: usize = 12;
+const MAX_PASSWORD_BYTES: usize = 1024;
+
+/// Argon2id cost of one key slot – stored in the slot, so it can be raised later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KdfParams {
+    /// KiB of memory.
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub lanes: u8,
+}
+
+impl KdfParams {
+    /// ≈0.3–0.8 s on current hardware (release build).
+    pub const DEFAULT: Self = Self {
+        memory_kib: 64 * 1024,
+        iterations: 3,
+        lanes: 1,
+    };
+    /// The cheapest parameters a slot may carry (tests and self-tests use them).
+    pub const MINIMUM: Self = Self {
+        memory_kib: 8 * 1024,
+        iterations: 1,
+        lanes: 1,
+    };
+
+    /// A changed file must not make the app allocate gigabytes or run for minutes – nor carry a trivially cheap slot.
+    pub fn within_bounds(self) -> bool {
+        (Self::MINIMUM.memory_kib..=1024 * 1024).contains(&self.memory_kib)
+            && (1..=10).contains(&self.iterations)
+            && (1..=4).contains(&self.lanes)
+    }
+}
+
+/// Why an unlock password is refused when it is set (the dialog shows it).
+pub fn password_problem(password: &str) -> Option<&'static str> {
+    if password.trim().is_empty() {
+        return Some("Enter a password.");
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Some("The password is too long (at most 1024 bytes).");
+    }
+    if password.chars().any(char::is_control) {
+        return Some("The password contains a control character.");
+    }
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Some("Use at least 12 characters – let your password manager generate a long one.");
+    }
+    None
+}
+
+/// Why a key slot did not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotError {
+    /// The password does not open the slot (or the slot was changed – indistinguishable, and never a reason to
+    /// delete anything).
+    WrongPassword,
+    /// The slot opened, but the key does not belong to the file.
+    Damaged,
+}
+
+/// The master key sealed under a key derived from the unlock password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PasswordSlot {
+    params: KdfParams,
+    salt: [u8; SALT_LEN],
+    nonce: [u8; NONCE_LEN],
+    wrapped: [u8; WRAPPED_LEN],
+}
+
+impl fmt::Debug for PasswordSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PasswordSlot")
+            .field("params", &self.params)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Argon2id(password, salt) → 32 bytes; None for parameters outside the bounds.
+fn derive(password: &[u8], salt: &[u8; SALT_LEN], params: KdfParams) -> Option<[u8; KEY_LEN]> {
+    if !params.within_bounds() || password.len() > MAX_PASSWORD_BYTES {
+        return None;
+    }
+    let argon = Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(
+            params.memory_kib,
+            params.iterations,
+            u32::from(params.lanes),
+            Some(KEY_LEN),
+        )
+        .ok()?,
+    );
+    let mut out = [0u8; KEY_LEN];
+    argon.hash_password_into(password, salt, &mut out).ok()?;
+    Some(out)
+}
+
+impl PasswordSlot {
+    pub fn params(&self) -> KdfParams {
+        self.params
+    }
+
+    /// Associated data of the wrapped key: a label, the file's key id and everything else of the slot.
+    fn aad(key_id: [u8; KEY_ID_LEN], params: KdfParams, salt: &[u8; SALT_LEN]) -> Vec<u8> {
+        let mut aad = b"molecp password slot v1".to_vec();
+        aad.extend_from_slice(&key_id);
+        aad.extend_from_slice(&[SLOT_KIND_PASSWORD, KDF_ARGON2ID]);
+        aad.extend_from_slice(&params.memory_kib.to_le_bytes());
+        aad.extend_from_slice(&params.iterations.to_le_bytes());
+        aad.push(params.lanes);
+        aad.extend_from_slice(salt);
+        aad
+    }
+
+    /// Seals `key` under the password. `salt` and `nonce`: fresh random bytes. Slow on purpose (Argon2id) – never
+    /// on the UI thread. None for parameters outside the bounds.
+    pub fn wrap(
+        key: &MasterKey,
+        password: &[u8],
+        params: KdfParams,
+        salt: [u8; SALT_LEN],
+        nonce: [u8; NONCE_LEN],
+    ) -> Option<Self> {
+        let mut derived = derive(password, &salt, params)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&derived).ok();
+        derived.fill(0);
+        let aad = Self::aad(key.key_id(), params, &salt);
+        let sealed = cipher?
+            .encrypt(&XNonce::from(nonce), Payload { msg: &key.0, aad: &aad })
+            .ok()?;
+        Some(Self {
+            params,
+            salt,
+            nonce,
+            wrapped: sealed.try_into().ok()?,
+        })
+    }
+
+    /// Opens the slot of a file whose header carries `key_id`.
+    pub fn unwrap(&self, password: &[u8], key_id: &[u8; KEY_ID_LEN]) -> Result<MasterKey, SlotError> {
+        let mut derived = derive(password, &self.salt, self.params).ok_or(SlotError::Damaged)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&derived).map_err(|_| SlotError::Damaged);
+        derived.fill(0);
+        let aad = Self::aad(*key_id, self.params, &self.salt);
+        let mut plain = cipher?
+            .decrypt(
+                &XNonce::from(self.nonce),
+                Payload {
+                    msg: &self.wrapped,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| SlotError::WrongPassword)?;
+        let key = MasterKey::from_bytes(&plain);
+        plain.fill(0);
+        let key = key.ok_or(SlotError::Damaged)?;
+        if &key.key_id() != key_id {
+            return Err(SlotError::Damaged);
+        }
+        Ok(key)
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SLOT_LEN);
+        out.extend_from_slice(&[SLOT_KIND_PASSWORD, KDF_ARGON2ID]);
+        out.extend_from_slice(&self.params.memory_kib.to_le_bytes());
+        out.extend_from_slice(&self.params.iterations.to_le_bytes());
+        out.push(self.params.lanes);
+        out.extend_from_slice(&self.salt);
+        out.extend_from_slice(&self.nonce);
+        out.extend_from_slice(&self.wrapped);
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != SLOT_LEN || bytes[0] != SLOT_KIND_PASSWORD || bytes[1] != KDF_ARGON2ID {
+            return None;
+        }
+        let u32_at = |i: usize| {
+            bytes
+                .get(i..i + 4)
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes)
+        };
+        let params = KdfParams {
+            memory_kib: u32_at(2)?,
+            iterations: u32_at(6)?,
+            lanes: bytes[10],
+        };
+        if !params.within_bounds() {
+            return None;
+        }
+        let salt_end = 11 + SALT_LEN;
+        let nonce_end = salt_end + NONCE_LEN;
+        Some(Self {
+            params,
+            salt: bytes[11..salt_end].try_into().ok()?,
+            nonce: bytes[salt_end..nonce_end].try_into().ok()?,
+            wrapped: bytes[nonce_end..].try_into().ok()?,
+        })
+    }
+}
+
+// MARK: file
+
+/// What the header says without the key: which key sealed the file and its key slot.
+#[derive(Debug, Clone)]
+pub struct Header {
+    pub key_id: [u8; KEY_ID_LEN],
+    pub slot: Option<PasswordSlot>,
+    /// Header length (the values' nonce is its last part).
+    len: usize,
+}
+
+/// Reads the header (no key needed – nothing in it is secret).
+pub fn read_header(data: &[u8]) -> Result<Header, OpenError> {
+    if data.len() < HEADER_LEN || !data.starts_with(MAGIC) {
+        return Err(OpenError::NotSealed);
+    }
+    let version = data[MAGIC.len()];
+    let id_start = MAGIC.len() + 1;
+    let key_id: [u8; KEY_ID_LEN] = data[id_start..id_start + KEY_ID_LEN]
+        .try_into()
+        .map_err(|_| OpenError::NotSealed)?;
+    match version {
+        VERSION => Ok(Header {
+            key_id,
+            slot: None,
+            len: HEADER_LEN,
+        }),
+        VERSION_SLOTS => {
+            // exactly one password slot: a file without one is written as version 1
+            let count_at = id_start + KEY_ID_LEN;
+            let slot_start = count_at + 1;
+            let len = slot_start + SLOT_LEN + NONCE_LEN;
+            if data.len() < len + TAG_LEN || data[count_at] != 1 {
+                return Err(OpenError::Damaged);
+            }
+            let slot = PasswordSlot::from_bytes(&data[slot_start..slot_start + SLOT_LEN]).ok_or(OpenError::Damaged)?;
+            Ok(Header {
+                key_id,
+                slot: Some(slot),
+                len,
+            })
+        }
+        other => Err(OpenError::Version(other)),
+    }
+}
+
+fn header(key: &MasterKey, slot: Option<&PasswordSlot>, nonce: &[u8; NONCE_LEN]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER_LEN + 1 + SLOT_LEN);
     out.extend_from_slice(MAGIC);
-    out.push(VERSION);
+    out.push(if slot.is_some() { VERSION_SLOTS } else { VERSION });
     out.extend_from_slice(&key.key_id());
+    if let Some(slot) = slot {
+        out.push(1);
+        out.extend_from_slice(&slot.to_bytes());
+    }
     out.extend_from_slice(nonce);
     out
 }
 
-/// Encrypts `plain` (header = associated data). `nonce`: fresh random bytes for every write. None only if the
-/// cipher refuses (cannot happen for our sizes).
+/// Encrypts `plain` (header = associated data) as version 1. `nonce`: fresh random bytes for every write. None only
+/// if the cipher refuses (cannot happen for our sizes).
 pub fn seal(key: &MasterKey, nonce: &[u8; NONCE_LEN], plain: &[u8]) -> Option<Vec<u8>> {
+    seal_with(key, None, nonce, plain)
+}
+
+/// [`seal`] with an optional password slot (version 2 when present).
+pub fn seal_with(
+    key: &MasterKey,
+    slot: Option<&PasswordSlot>,
+    nonce: &[u8; NONCE_LEN],
+    plain: &[u8],
+) -> Option<Vec<u8>> {
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0).ok()?;
-    let mut out = header(key, nonce);
+    let mut out = header(key, slot, nonce);
     let sealed = cipher
         .encrypt(&XNonce::from(*nonce), Payload { msg: plain, aad: &out })
         .ok()?;
@@ -214,30 +501,33 @@ pub fn seal(key: &MasterKey, nonce: &[u8; NONCE_LEN], plain: &[u8]) -> Option<Ve
     Some(out)
 }
 
-/// Decrypts a file written by [`seal`].
+/// Decrypts a file written by [`seal`] / [`seal_with`].
 pub fn open(key: &MasterKey, data: &[u8]) -> Result<Vec<u8>, OpenError> {
-    if data.len() < HEADER_LEN || !data.starts_with(MAGIC) {
-        return Err(OpenError::NotSealed);
-    }
-    let version = data[MAGIC.len()];
-    if version != VERSION {
-        return Err(OpenError::Version(version));
-    }
-    let id_start = MAGIC.len() + 1;
-    if data[id_start..id_start + KEY_ID_LEN] != key.key_id() {
+    let header = read_header(data)?;
+    if header.key_id != key.key_id() {
         return Err(OpenError::WrongKey);
     }
-    let nonce = XNonce::try_from(&data[id_start + KEY_ID_LEN..HEADER_LEN]).map_err(|_| OpenError::Damaged)?;
+    let nonce = XNonce::try_from(&data[header.len - NONCE_LEN..header.len]).map_err(|_| OpenError::Damaged)?;
     let cipher = XChaCha20Poly1305::new_from_slice(&key.0).map_err(|_| OpenError::Damaged)?;
     cipher
         .decrypt(
             &nonce,
             Payload {
-                msg: &data[HEADER_LEN..],
-                aad: &data[..HEADER_LEN],
+                msg: &data[header.len..],
+                aad: &data[..header.len],
             },
         )
         .map_err(|_| OpenError::Damaged)
+}
+
+/// The values every emptied file in a password mode holds.
+pub fn empty_values() -> &'static [u8] {
+    EMPTY_VALUES
+}
+
+/// The file holds no values (`{}`) – told by its length, so "anything saved?" never needs the key or a prompt.
+pub fn holds_no_values(data: &[u8]) -> bool {
+    read_header(data).is_ok_and(|h| data.len() - h.len == EMPTY_VALUES.len() + TAG_LEN)
 }
 
 #[cfg(test)]
@@ -264,8 +554,8 @@ mod tests {
         assert_eq!(open(&k, &header), Err(OpenError::Damaged));
         assert_eq!(open(&k, b"{\"a\":\"1\"}"), Err(OpenError::NotSealed));
         let mut newer = sealed;
-        newer[MAGIC.len()] = 2;
-        assert_eq!(open(&k, &newer), Err(OpenError::Version(2)));
+        newer[MAGIC.len()] = 3;
+        assert_eq!(open(&k, &newer), Err(OpenError::Version(3)));
         assert_eq!(format!("{k:?}"), "MasterKey(***)");
     }
 
@@ -286,6 +576,68 @@ mod tests {
             k.to_text(),
             "MCPK1-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4D3-XPJA"
         );
+    }
+
+    #[test]
+    fn password_slot_round_trip() {
+        let k = key(7);
+        let slot = PasswordSlot::wrap(
+            &k,
+            b"a long unlock password",
+            KdfParams::MINIMUM,
+            [1; SALT_LEN],
+            [2; NONCE_LEN],
+        )
+        .unwrap();
+        let file = seal_with(&k, Some(&slot), &[3; NONCE_LEN], br#"{"a":"1"}"#).unwrap();
+        assert_eq!(open(&k, &file).unwrap(), br#"{"a":"1"}"#);
+        assert_eq!(open(&key(8), &file), Err(OpenError::WrongKey));
+        let header = read_header(&file).unwrap();
+        assert_eq!(header.key_id, k.key_id());
+        let from_file = header.slot.unwrap();
+        assert_eq!(from_file.params(), KdfParams::MINIMUM);
+        assert_eq!(from_file.unwrap(b"a long unlock password", &header.key_id).unwrap(), k);
+        assert_eq!(
+            from_file.unwrap(b"another password", &header.key_id),
+            Err(SlotError::WrongPassword)
+        );
+        assert!(!holds_no_values(&file));
+        assert!(holds_no_values(
+            &seal_with(&k, Some(&slot), &[3; NONCE_LEN], empty_values()).unwrap()
+        ));
+        // a slot that opens to another key is damaged, not a wrong password
+        let other = PasswordSlot::wrap(
+            &key(8),
+            b"a long unlock password",
+            KdfParams::MINIMUM,
+            [1; SALT_LEN],
+            [2; NONCE_LEN],
+        )
+        .unwrap();
+        let mixed = seal_with(&k, Some(&other), &[3; NONCE_LEN], b"{}").unwrap();
+        let mixed_slot = read_header(&mixed).unwrap().slot.unwrap();
+        assert_eq!(
+            mixed_slot.unwrap(b"a long unlock password", &k.key_id()),
+            Err(SlotError::WrongPassword),
+            "bound to the key id by the associated data"
+        );
+        // count other than one, truncated file
+        let mut two = file.clone();
+        two[MAGIC.len() + 1 + KEY_ID_LEN] = 2;
+        assert_eq!(read_header(&two).err(), Some(OpenError::Damaged));
+        assert_eq!(read_header(&file[..60]).err(), Some(OpenError::Damaged));
+        let mut newer = file;
+        newer[MAGIC.len()] = 3;
+        assert_eq!(read_header(&newer).err(), Some(OpenError::Version(3)));
+        assert!(format!("{slot:?}").starts_with("PasswordSlot { params"));
+        assert!(
+            !KdfParams {
+                memory_kib: 4 * 1024,
+                ..KdfParams::MINIMUM
+            }
+            .within_bounds()
+        );
+        assert!(KdfParams::DEFAULT.within_bounds());
     }
 
     #[test]
