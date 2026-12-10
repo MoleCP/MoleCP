@@ -16,6 +16,9 @@ entries are sorted by build date, newest first.
     saved value is needed, and the lock forgets the key. *Continue without saved values* stops the questions until
     you click *Unlock…* next to the lock. On Linux without a secret store this lets you save values at all.
   - A wrong password changes nothing. Files with a password can't be read by older builds – they leave them untouched.
+  - Password managers that fill only in the browser (Proton Pass) cannot fill the dialog – copy and paste instead.
+- **Eye button in every password field** (login dialogs, unlock password, database logins, Monitor logins): shows
+  the typed text while you check it; it hides again after each entry.
 - **Less memory over long runs**: closing the main window now ends it instead of only hiding it. A hidden window
   kept everything it had loaded and grew to over 2 GB after days in the menu bar; the next "Open Window" starts it
   fresh (a moment to load). Tabs, the Data tab's server and query tabs are kept as before.

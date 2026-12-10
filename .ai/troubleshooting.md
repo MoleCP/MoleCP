@@ -169,6 +169,12 @@ setup, states and recent logs without secrets.
   instead" (mode Keychain or password), or Settings → Keychain → "Unlock with Key" with the `MCPK1-…` master key.
   Password and master key both lost → only "Discard Saved Values".
 
+### The password manager does not fill the unlock dialog (Proton Pass, ADR 0059)
+- **Cause:** the dialog is a window of the app, not a web page. Managers that fill only through their browser
+  extension (Proton Pass, seen 2026-12-10) never see it; 1Password (Universal Autofill ⌘\) and KeePassXC (auto-type)
+  fill any window. macOS Passwords AutoFill is unverified.
+- **Fix:** copy the "MoleCP unlock" entry in the manager and paste it (the eye button shows what was pasted).
+
 ### Settings → Keychain: "the secrets file has version 2 – update MoleCP" (older build)
 - **Cause:** an unlock password was set in a newer build (file version 2), then an older build was started. The older
   build never overwrites the file; saved values are asked again.

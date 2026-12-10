@@ -25,6 +25,8 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
 - UI conventions: clickable text buttons in the accent color, informational text (version, counts) grey; settings
   apply immediately – the Settings "Close" button with "Changes are saved automatically." only closes the window
   (same as the red close button; no Return shortcut, it would close while typing).
+- Password / PIN fields use `components/ui/PasswordInput.vue` (eye button to show the text for a moment – user,
+  2026-12-10); never a bare `<input type="password">`.
 - Search and filter fields: `|` separates alternatives everywhere (user, 2026-12-08) – use `lib/search.ts`
   (`phraseQuery` / `wordsQuery`) in the web view and `molecp_core::search::SearchQuery` in Rust, never an own
   `toLowerCase().includes`. Searches that the backend repeats (menu bar Return, export, file sources) must use the

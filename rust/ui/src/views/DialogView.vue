@@ -11,6 +11,7 @@ import { storeName } from "../lib/platform";
 import { onEvent } from "../stores/events";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Spinner from "../components/ui/Spinner.vue";
+import PasswordInput from "../components/ui/PasswordInput.vue";
 
 const props = defineProps<{ id: number }>();
 const dialog = ref<Dialog | null>(null);
@@ -18,7 +19,7 @@ const loaded = ref(false);
 const value = ref("");
 const remember = ref(true);
 const sending = ref(false);
-const field = ref<HTMLInputElement | null>(null);
+const field = ref<{ focus(): void } | null>(null);
 const root = ref<HTMLElement | null>(null);
 
 /** The window opens at 440 × 230 and fits its content afterwards – a short question left a big empty area (Linux
@@ -202,10 +203,9 @@ const title = computed(() => {
           <template v-if="dialog.kind === 'secret'">
             <span v-if="dialog.headline" class="headline">{{ dialog.headline }}</span>
             <span class="msg selectable">{{ dialog.message }}</span>
-            <input
+            <PasswordInput
               ref="field"
               v-model="value"
-              type="password"
               autocomplete="off"
               class="secret"
               :disabled="sending"
@@ -290,10 +290,9 @@ const title = computed(() => {
             <form class="unlock-form" autocomplete="on" @submit.prevent="submitUnlock">
               <label class="field-label">Account <input type="text" name="username" autocomplete="username" value="MoleCP unlock" readonly tabindex="-1" class="secret account" /></label>
               <label class="field-label">Unlock password
-                <input
+                <PasswordInput
                   ref="field"
                   v-model="value"
-                  type="password"
                   name="password"
                   autocomplete="current-password"
                   class="secret"
@@ -396,11 +395,14 @@ const title = computed(() => {
 .msg { white-space: pre-line; word-break: break-word; }
 .pre { white-space: pre-line; }
 .secret { width: 100%; height: 24px; margin-top: 4px; }
+/* PasswordInput: the class goes to its inner input, which this scoped style reaches only through :deep */
+.text :deep(input.secret) { width: 100%; height: 24px; }
+.text :deep(.password-input) { margin-top: 4px; }
 .accent { color: var(--accent); }
 .unlock-form { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .field-label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
 .account { color: var(--muted); }
-.secret.wrong { border-color: var(--red); }
+.secret.wrong, .text :deep(input.secret.wrong) { border-color: var(--red); }
 .red { color: var(--red); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 2px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; flex: none; }

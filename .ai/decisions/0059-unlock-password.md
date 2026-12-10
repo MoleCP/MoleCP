@@ -96,3 +96,5 @@ app launch (the app starts in the menu bar without window; values are asked when
 - A file holding a slot but no values stays (`{}` sealed) – "Remove All" keeps the password; Reset removes the file.
 - Argon2id with the defaults took ≈0.2 s in a 4-core Linux container (release build); the dev profile builds
   `argon2` / `blake2` with `opt-level = 3` so tests and debug builds do not wait seconds.
+- User test 2026-12-10: the dialog works; Proton Pass does not fill it (browser-extension autofill only) – copy and
+  paste. Every password field got an eye button (`components/ui/PasswordInput.vue`) at the user's request.

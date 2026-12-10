@@ -5,6 +5,7 @@
 // component until submitted and are cleared right after (never kept in the web view).
 import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
+import PasswordInput from "../ui/PasswordInput.vue";
 
 /** The account name password managers store the entry under – the same in the unlock dialog. */
 const ACCOUNT = "MoleCP unlock";
@@ -60,14 +61,14 @@ function submit() {
     <label class="fl">Account <input type="text" name="username" autocomplete="username" :value="ACCOUNT" readonly tabindex="-1" class="field muted" /></label>
     <label v-if="current !== 'none'" class="fl">
       Current unlock password{{ current === "optional" ? " (or confirm with the system)" : "" }}
-      <input v-model="currentValue" type="password" name="current-password" autocomplete="current-password" class="field" :disabled="busy" />
+      <PasswordInput v-model="currentValue" name="current-password" autocomplete="current-password" class="field" :disabled="busy" />
     </label>
     <template v-if="newPassword">
       <label class="fl">New unlock password
-        <input v-model="password" type="password" name="new-password" autocomplete="new-password" class="field" :class="{ invalid: !!problem && length < MIN_CHARS && repeat !== '' }" :disabled="busy" />
+        <PasswordInput v-model="password" name="new-password" autocomplete="new-password" class="field" :class="{ invalid: !!problem && length < MIN_CHARS && repeat !== '' }" :disabled="busy" />
       </label>
       <label class="fl">Repeat
-        <input v-model="repeat" type="password" name="new-password-repeat" autocomplete="new-password" class="field" :class="{ invalid: repeat !== '' && repeat !== password }" :disabled="busy" />
+        <PasswordInput v-model="repeat" name="new-password-repeat" autocomplete="new-password" class="field" :class="{ invalid: repeat !== '' && repeat !== password }" :disabled="busy" />
       </label>
       <span v-if="problem" class="red small">{{ problem }}</span>
       <span v-else-if="hint" class="muted small">{{ hint }}</span>

@@ -6,6 +6,7 @@ import { storeName } from "../../lib/platform";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { vDtip } from "../../components/data/tooltip";
 import DModal from "../../components/data/DModal.vue";
+import PasswordInput from "../../components/ui/PasswordInput.vue";
 
 const store = useMcpCatalog();
 const draft = computed(() => store.loginDraft);
@@ -28,10 +29,9 @@ function cancel() {
       <input v-model="draft.user" class="d-input" placeholder="database user" autocomplete="off" />
       <span>Password</span>
       <div class="d-col" style="gap: 3px">
-        <input
+        <PasswordInput
           v-model="draft.password"
           class="d-input"
-          type="password"
           autocomplete="new-password"
           :placeholder="draft.original ? (draft.original.hasPassword ? 'saved – type to replace' : 'none saved – type to set') : 'empty = no password'"
         />

@@ -10,6 +10,7 @@ import { storeName } from "../../lib/platform";
 import { LEVELS } from "../../stores/monitor";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
+import PasswordInput from "../ui/PasswordInput.vue";
 import SearchSelect, { type SearchOption } from "../ui/SearchSelect.vue";
 
 const props = defineProps<{ id: string | null; template?: string | null }>();
@@ -171,7 +172,7 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
           </template>
           <div v-if="draft.auth.kind !== 'none'" class="row wide">
             <span class="muted">{{ secretLabel }}</span>
-            <input v-model="secret" type="password" autocomplete="off" :placeholder="draft.secretSaved ? 'saved – type to replace' : template ? 'enter again – a copy never takes it over' : 'not saved yet'" />
+            <PasswordInput v-model="secret" autocomplete="off" :placeholder="draft.secretSaved ? 'saved – type to replace' : template ? 'enter again – a copy never takes it over' : 'not saved yet'" />
           </div>
           <span v-if="draft.auth.kind !== 'none'" class="muted small">Saved in the {{ storeName() }} – never exported. It is sent only to this URL's host{{ draft.auth.kind === 'oauth' ? ' and the token URL' : '' }}.</span>
         </div>
@@ -254,6 +255,7 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
 .col { display: flex; flex-direction: column; gap: 5px; align-items: stretch; min-width: 0; }
 .col > select { align-self: flex-start; }
 .wide input { flex: 1; min-width: 0; }
+.wide .password-input { flex: 1; }
 .section { font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--line); }
 .rule { display: grid; grid-template-columns: 18px 100px 170px 1fr 34px 22px; gap: 6px; align-items: center; }
 .lvl-icon { display: inline-flex; justify-content: center; }
