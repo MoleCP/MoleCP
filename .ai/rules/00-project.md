@@ -40,9 +40,11 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
   (strict CSP), no emoji in the UI. One icon per meaning across the app (the same module icon in list, Connect,
   panel and Data tab).
 - The window should rarely appear on its own: in menu bar mode the app starts without window; don't add flows that
-  open/activate the main window unless the user triggered them. The one exception: the setup wizard window
+  open/activate the main window unless the user triggered them. The exceptions: the setup wizard window
   (`#/setup`) at a real first start (no settings, no connections – also after a full Reset); later only from Settings →
-  General → Run Setup Again.
+  General → Run Setup Again. And the What's new window (`#/update`, user 2026-12-10, ADR 0057 addendum): after the
+  first update check of an app run, once per version, created **unfocused** without activating the app or a Dock
+  icon – it must never take the keyboard (`updatePopup` switches it off).
 
 ## Layout
 Keep this table complete – every module in `rust/crates/*/src/` has a row (check:
@@ -234,7 +236,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks – never login values (those are `monitor <id>`
   entries in `secrets.bin`); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
-  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
+  version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP

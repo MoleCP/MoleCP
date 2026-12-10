@@ -28,18 +28,32 @@ fn handlers() -> Vec<(&'static [&'static str], Handler)> {
 /// there – least privilege per window instead of one capability for all windows (audit 2026-11-30, ADR 0046).
 const DIALOG_COMMANDS: &[&str] = &["dialog_get", "dialog_answer", "app_info", "open_host_key_pin"];
 
+/// The What's new window (plan 2026-12-update-notice): its state, the download link and its one setting.
+const UPDATE_COMMANDS: &[&str] = &[
+    "update_state",
+    "open_update",
+    "update_popup_get",
+    "update_popup_set",
+    "app_info",
+];
+
 /// May the window with this label call this app command?
 fn window_may_call(label: &str, command: &str) -> bool {
+    if label == commands::connect::windows::UPDATE_WINDOW {
+        return UPDATE_COMMANDS.contains(&command);
+    }
     !label.starts_with("dialog-") || DIALOG_COMMANDS.contains(&command)
 }
 
 /// Menu bar mode: the Dock icon only while a titled window (main, settings, browser, Data window) is visible
 /// Panel and dialogs don't count.
 fn hide_dock_icon_if_no_window(app: &tauri::AppHandle) {
-    let titled_visible = app
-        .webview_windows()
-        .iter()
-        .any(|(label, w)| label != "panel" && !label.starts_with("dialog-") && w.is_visible().unwrap_or(false));
+    let titled_visible = app.webview_windows().iter().any(|(label, w)| {
+        label != "panel"
+            && label != commands::connect::windows::UPDATE_WINDOW
+            && !label.starts_with("dialog-")
+            && w.is_visible().unwrap_or(false)
+    });
     #[cfg(target_os = "macos")]
     if !titled_visible {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -190,6 +204,11 @@ mod tests {
         assert!(!window_may_call("dialog-7", "settings_set"));
         assert!(window_may_call("main", "settings_set"));
         assert!(window_may_call("settings", "dialog_get"));
+        assert!(window_may_call("update", "open_update") && window_may_call("update", "update_popup_set"));
+        assert!(!window_may_call("update", "settings_patch") && !window_may_call("update", "tunnel_connect"));
+        for name in UPDATE_COMMANDS {
+            assert!(handlers().iter().any(|(names, _)| names.contains(name)), "{name}");
+        }
         // every allowed name exists (a rename must not silently lock the dialogs out)
         for name in DIALOG_COMMANDS {
             assert!(handlers().iter().any(|(names, _)| names.contains(name)), "{name}");

@@ -15,6 +15,14 @@ pub const REPOSITORY: &str = "MoleCP/MoleCP";
 pub const RELEASES_API_URL: &str = "https://api.github.com/repos/MoleCP/MoleCP/releases?per_page=20";
 /// Product name in the file names of the release (`tauri.conf.json` `productName`).
 const PRODUCT: &str = "MoleCP";
+/// Release notes read per release (bytes) – longer text is cut and points to the release page.
+const NOTES_MAX_BYTES: usize = 16 * 1024;
+/// Releases whose notes are shown (newest first) – someone far behind gets the release page for the rest.
+const NOTES_MAX_RELEASES: usize = 5;
+/// Blocks per release – a list of a thousand one-line items is no changelog.
+const NOTES_MAX_BLOCKS: usize = 200;
+/// The heading `release.yml` puts after the changelog section: the install table and steps the app already knows.
+const NOTES_END: &str = "## Install";
 
 /// A semver version without pre-release or build suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -148,6 +156,10 @@ pub struct Release {
     pub prerelease: bool,
     /// File name → `browser_download_url`.
     pub assets: Vec<(String, String)>,
+    /// `published_at` as the API sends it (`2026-12-18T09:12:00Z`) – only its date is shown.
+    pub published: Option<String>,
+    /// The release notes (`body`, Markdown) – untrusted text, see [`note_blocks`].
+    pub notes: String,
 }
 
 /// A newer release to suggest.
@@ -158,6 +170,37 @@ pub struct Offer {
     pub release_url: String,
     /// The file for this computer and its direct link, when the release has it.
     pub download: Option<Download>,
+    /// The notes of every regular release newer than this build, newest first (at most five).
+    pub notes: Vec<ReleaseNotes>,
+}
+
+/// What the What's new window shows of one release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseNotes {
+    pub version: Version,
+    /// `2026-12-18` – the date part of `published_at` when it has that shape.
+    pub published: Option<String>,
+    pub blocks: Vec<NoteBlock>,
+}
+
+/// One block of release notes. Only these shapes exist – the web view renders them as text, never as HTML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteBlock {
+    Heading(Vec<Span>),
+    /// A list item; `depth` 0 = top level (indent of two spaces per level, at most 3).
+    Item {
+        depth: u8,
+        spans: Vec<Span>,
+    },
+    Paragraph(Vec<Span>),
+}
+
+/// Inline text of a block: plain, **bold** or `code`. A link `[text](url)` keeps only its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Span {
+    Text(String),
+    Bold(String),
+    Code(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,12 +225,24 @@ pub fn download_url(tag: &str, file_name: &str) -> String {
 /// repository, another host, a renamed file) gives no download link. The release page is always built from the tag,
 /// never taken from the answer.
 pub fn newest(releases: &[Release], current: Version, package: Option<Package>) -> Option<Offer> {
-    let (version, release) = releases
+    let mut newer: Vec<(Version, &Release)> = releases
         .iter()
         .filter(|r| !r.draft && !r.prerelease)
         .filter_map(|r| Version::from_tag(&r.tag).map(|v| (v, r)))
         .filter(|(v, _)| v.cmp(&current) == Ordering::Greater)
-        .max_by_key(|(v, _)| *v)?;
+        .collect();
+    newer.sort_by(|a, b| b.0.cmp(&a.0));
+    newer.dedup_by_key(|(v, _)| *v);
+    let notes = newer
+        .iter()
+        .take(NOTES_MAX_RELEASES)
+        .map(|(version, r)| ReleaseNotes {
+            version: *version,
+            published: r.published.as_deref().and_then(published_date),
+            blocks: note_blocks(&r.notes),
+        })
+        .collect();
+    let (version, release) = *newer.first()?;
     let download = package.and_then(|package| {
         let file_name = package.file_name(version);
         let expected = download_url(&release.tag, &file_name);
@@ -204,7 +259,188 @@ pub fn newest(releases: &[Release], current: Version, package: Option<Package>) 
         version,
         release_url: release_page(&release.tag),
         download,
+        notes,
     })
+}
+
+/// `2026-12-18T09:12:00Z` → `2026-12-18`; anything else → `None`.
+fn published_date(text: &str) -> Option<String> {
+    let date = text.get(..10)?;
+    let shape = date.bytes().enumerate().all(|(i, b)| {
+        if i == 4 || i == 7 {
+            b == b'-'
+        } else {
+            b.is_ascii_digit()
+        }
+    });
+    shape.then(|| date.to_owned())
+}
+
+/// Release notes (Markdown from the release page – untrusted) as plain blocks for the What's new window.
+///
+/// Only the changelog part counts: everything from the `## Install` heading `release.yml` appends is dropped (the app
+/// knows the file and the install hint already). The text is capped ([`NOTES_MAX_BYTES`]; the rest is on the release
+/// page), control characters are dropped, and only headings, list items and paragraphs with **bold** / `code` spans
+/// come out – HTML, images, tables and link targets stay text or are dropped, nothing becomes markup.
+pub fn note_blocks(text: &str) -> Vec<NoteBlock> {
+    let mut cut = text.len() > NOTES_MAX_BYTES;
+    let mut end = text.len().min(NOTES_MAX_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clean: String = text[..end]
+        .chars()
+        .filter_map(|ch| match ch {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let mut blocks: Vec<NoteBlock> = Vec::new();
+    // the block being collected: kind + its joined text
+    let mut open: Option<(Option<u8>, bool, String)> = None; // (item depth, heading, text)
+    let flush = |open: &mut Option<(Option<u8>, bool, String)>, blocks: &mut Vec<NoteBlock>| {
+        if let Some((depth, heading, text)) = open.take() {
+            let spans = spans(text.trim());
+            if spans.is_empty() {
+                return;
+            }
+            blocks.push(match (depth, heading) {
+                (_, true) => NoteBlock::Heading(spans),
+                (Some(depth), false) => NoteBlock::Item { depth, spans },
+                (None, false) => NoteBlock::Paragraph(spans),
+            });
+        }
+    };
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        if trimmed == NOTES_END {
+            cut = false; // the cap fell after the changelog part – nothing of it is missing
+            break;
+        }
+        if blocks.len() >= NOTES_MAX_BLOCKS {
+            open = None;
+            cut = true;
+            break;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if trimmed.is_empty() {
+            flush(&mut open, &mut blocks);
+        } else if let Some(rest) = heading_text(trimmed) {
+            flush(&mut open, &mut blocks);
+            open = Some((None, true, rest.to_owned()));
+            flush(&mut open, &mut blocks);
+        } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            flush(&mut open, &mut blocks);
+            let depth = u8::try_from((indent / 2).min(3)).unwrap_or(3);
+            open = Some((Some(depth), false, rest.to_owned()));
+        } else if let Some((_, _, text)) = open.as_mut() {
+            // a continuation line of an item or paragraph
+            text.push(' ');
+            text.push_str(trimmed);
+        } else {
+            open = Some((None, false, trimmed.to_owned()));
+        }
+    }
+    flush(&mut open, &mut blocks);
+    if cut {
+        blocks.push(NoteBlock::Paragraph(vec![Span::Text(
+            "… more on the release page".to_owned(),
+        )]));
+    }
+    blocks
+}
+
+/// `### Build 2026-12-18` → `Build 2026-12-18` (one to six `#` and a space).
+fn heading_text(line: &str) -> Option<&str> {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    line[hashes..].strip_prefix(' ').map(str::trim)
+}
+
+/// Inline spans: `**bold**`, `` `code` `` and `[text](target)` → text. An unclosed marker stays literal text.
+fn spans(text: &str) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    let mut plain = String::new();
+    let mut rest = text;
+    let push_plain = |plain: &mut String, out: &mut Vec<Span>| {
+        if !plain.is_empty() {
+            out.push(Span::Text(std::mem::take(plain)));
+        }
+    };
+    while let Some(ch) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(close) = after.find("**")
+            && close > 0
+        {
+            push_plain(&mut plain, &mut out);
+            out.push(Span::Bold(link_text(&after[..close])));
+            rest = &after[close + 2..];
+        } else if let Some(after) = rest.strip_prefix('`')
+            && let Some(close) = after.find('`')
+            && close > 0
+        {
+            push_plain(&mut plain, &mut out);
+            out.push(Span::Code(after[..close].to_owned()));
+            rest = &after[close + 1..];
+        } else if let Some((label, after)) = link(rest) {
+            plain.push_str(label);
+            rest = after;
+        } else {
+            plain.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    push_plain(&mut plain, &mut out);
+    out
+}
+
+/// `[text](target) …` → (`text`, rest after the closing parenthesis). The target is dropped – no link is clickable.
+fn link(text: &str) -> Option<(&str, &str)> {
+    let after = text.strip_prefix('[')?;
+    let close = after.find("](")?;
+    let label = &after[..close];
+    if label.contains('[') || label.contains(']') {
+        return None;
+    }
+    let target = &after[close + 2..];
+    // the target may hold parentheses itself (`javascript:alert(1)`) – the link ends at the matching one
+    let mut depth = 0usize;
+    let end = target.char_indices().find_map(|(i, ch)| match ch {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' if depth == 0 => Some(i),
+        ')' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
+    if target[..end].contains(char::is_whitespace) {
+        return None;
+    }
+    Some((label, &target[end + 1..]))
+}
+
+/// Links inside bold text keep only their text as well.
+fn link_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        if let Some((label, after)) = link(rest) {
+            out.push_str(label);
+            rest = after;
+        } else {
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    out
 }
 
 #[cfg(test)]

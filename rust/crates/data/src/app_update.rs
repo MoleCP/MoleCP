@@ -8,7 +8,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use molecp_core::update::{self, Offer, Package, Release, Version};
+use molecp_core::update::{self, NoteBlock, Offer, Package, Release, ReleaseNotes, Span, Version};
 use serde::Serialize;
 
 use crate::remote::{self, Request};
@@ -46,6 +46,81 @@ pub struct Available {
     /// "macOS", "Linux (AppImage, `x86_64`)" …
     pub platform: Option<String>,
     pub install_hint: Option<String>,
+    /// Release notes of every newer release, newest first – the What's new window renders them as text.
+    pub notes: Vec<NotesView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesView {
+    pub version: String,
+    pub published: Option<String>,
+    pub blocks: Vec<BlockView>,
+}
+
+/// `NoteBlock` for the web view: `kind` heading / item / paragraph, `depth` for items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockView {
+    pub kind: &'static str,
+    pub depth: u8,
+    pub spans: Vec<SpanView>,
+}
+
+/// `Span` for the web view: `kind` text / bold / code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpanView {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+impl NotesView {
+    fn of(notes: &ReleaseNotes) -> Self {
+        let spans = |spans: &[Span]| {
+            spans
+                .iter()
+                .map(|s| match s {
+                    Span::Text(t) => SpanView {
+                        kind: "text",
+                        text: t.clone(),
+                    },
+                    Span::Bold(t) => SpanView {
+                        kind: "bold",
+                        text: t.clone(),
+                    },
+                    Span::Code(t) => SpanView {
+                        kind: "code",
+                        text: t.clone(),
+                    },
+                })
+                .collect()
+        };
+        Self {
+            version: notes.version.to_string(),
+            published: notes.published.clone(),
+            blocks: notes
+                .blocks
+                .iter()
+                .map(|b| match b {
+                    NoteBlock::Heading(s) => BlockView {
+                        kind: "heading",
+                        depth: 0,
+                        spans: spans(s),
+                    },
+                    NoteBlock::Item { depth, spans: s } => BlockView {
+                        kind: "item",
+                        depth: *depth,
+                        spans: spans(s),
+                    },
+                    NoteBlock::Paragraph(s) => BlockView {
+                        kind: "paragraph",
+                        depth: 0,
+                        spans: spans(s),
+                    },
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Which link `open_update` opens.
@@ -56,6 +131,7 @@ pub enum Link {
 }
 
 type ChangeHook = Box<dyn Fn(&UpdateView) + Send + Sync>;
+type FoundHook = Box<dyn Fn(&Available) + Send + Sync>;
 
 #[derive(Default)]
 struct Inner {
@@ -65,6 +141,8 @@ struct Inner {
     next_check: Option<i64>,
     /// "Check Now" or the setting was switched on.
     requested: bool,
+    /// The first successful automatic check of this app run is done – only that one may announce an update.
+    announced: bool,
 }
 
 pub struct AppUpdate {
@@ -73,6 +151,7 @@ pub struct AppUpdate {
     inner: Mutex<Inner>,
     wake: Condvar,
     on_change: Mutex<Option<ChangeHook>>,
+    on_found: Mutex<Option<FoundHook>>,
 }
 
 impl std::fmt::Debug for AppUpdate {
@@ -118,12 +197,20 @@ impl AppUpdate {
             }),
             wake: Condvar::new(),
             on_change: Mutex::new(None),
+            on_found: Mutex::new(None),
         }
     }
 
     /// Called with the new state after every change (the app relays it as an event).
     pub fn set_on_change(&self, hook: ChangeHook) {
         *locked(&self.on_change) = Some(hook);
+    }
+
+    /// Called once per app run: after the first successful **automatic** check, when it found a newer version
+    /// (the What's new window at app start – plan 2026-12-update-notice). A version found later in the run, or by
+    /// "Check Now", is never announced; the next app start does it.
+    pub fn set_on_found(&self, hook: FoundHook) {
+        *locked(&self.on_found) = Some(hook);
     }
 
     pub fn view(&self) -> UpdateView {
@@ -185,14 +272,15 @@ impl AppUpdate {
                 };
                 // "Check Now" runs also while the automatic check is off – the user asked for it
                 if requested || (due && enabled()) {
-                    this.run_check();
+                    // a request wins: "Check Now" never opens the window, even when the automatic check is due
+                    this.run_check(!requested);
                 }
             }
         });
     }
 
-    /// One check: fetch, pick, store, tell the UI.
-    fn run_check(&self) {
+    /// One check: fetch, pick, store, tell the UI. `automatic` = the launch / daily check, not "Check Now".
+    fn run_check(&self, automatic: bool) {
         let view = {
             let mut inner = locked(&self.inner);
             inner.view.checking = true;
@@ -201,9 +289,13 @@ impl AppUpdate {
         self.changed(&view);
         let result = fetch().map(|releases| update::newest(&releases, self.current, self.package));
         let now = molecp_platform::time::unix_now();
+        let mut announce = None;
         let view = {
             let mut inner = locked(&self.inner);
             inner.view.checking = false;
+            if automatic && result.is_ok() && !std::mem::replace(&mut inner.announced, true) {
+                announce = result.as_ref().ok().and_then(|o| o.as_ref().map(|o| self.available(o)));
+            }
             match result {
                 Ok(offer) => {
                     inner.view.checked_at = Some(molecp_platform::time::local_timestamp(now));
@@ -221,6 +313,11 @@ impl AppUpdate {
             inner.view.clone()
         };
         self.changed(&view);
+        if let Some(available) = announce
+            && let Some(hook) = locked(&self.on_found).as_ref()
+        {
+            hook(&available);
+        }
     }
 
     fn available(&self, offer: &Offer) -> Available {
@@ -230,6 +327,7 @@ impl AppUpdate {
             file_name: offer.download.as_ref().map(|d| d.file_name.clone()),
             platform: package.map(|p| p.label().to_owned()),
             install_hint: package.map(|p| p.install_hint().to_owned()),
+            notes: offer.notes.iter().map(NotesView::of).collect(),
         }
     }
 }
@@ -276,6 +374,8 @@ pub fn parse_releases(body: &str) -> Result<Vec<Release>, String> {
                 // a missing flag counts as set: such an entry is never offered
                 draft: flag("draft").unwrap_or(true),
                 prerelease: flag("prerelease").unwrap_or(true),
+                published: text("published_at"),
+                notes: text("body").unwrap_or_default(),
                 assets: r
                     .get("assets")
                     .and_then(serde_json::Value::as_array)
@@ -341,6 +441,7 @@ mod tests {
             },
             release_url: update::release_page("v0.14.0"),
             download: None,
+            notes: Vec::new(),
         };
         let available = check.available(&offer);
         assert!(available.file_name.is_none() && available.platform.is_none() && available.install_hint.is_none());

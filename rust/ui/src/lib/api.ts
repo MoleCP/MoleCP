@@ -108,7 +108,11 @@
 //   update_state                                     → UpdateView | null
 //   update_check_now                                 → void   (result as event "app-update")
 //   open_update           { target: "download" | "release" } → void   (URL from Rust's state, opens the browser)
-//   Settings: settings_patch { updateCheck }
+//   open_update_window                               → void   (the What's new window, focused)
+//   update_popup_get                                 → boolean (setting updatePopup)
+//   update_popup_set      { on }                     → void   (setting updatePopup – the What's new window may not
+//                                                              call settings_patch)
+//   Settings: settings_patch { updateCheck, updatePopup }
 //   event "app-update" UpdateView                    → checking / result / error changed
 //
 // Monitor (ADR 0058, Monitor tab; Settings → General → Monitor, Settings → MCP → Monitor tools)
@@ -241,6 +245,24 @@ export interface UpdateAvailable {
   /** "macOS", "Linux (AppImage, x86_64)" … */
   platform: string | null;
   installHint: string | null;
+  /** Release notes of every newer release, newest first – plain blocks, rendered as text (never HTML) */
+  notes: ReleaseNotes[];
+}
+export interface ReleaseNotes {
+  version: string;
+  /** "2026-12-18" */
+  published: string | null;
+  blocks: NoteBlock[];
+}
+export interface NoteBlock {
+  kind: "heading" | "item" | "paragraph";
+  /** List items: 0 = top level */
+  depth: number;
+  spans: NoteSpan[];
+}
+export interface NoteSpan {
+  kind: "text" | "bold" | "code";
+  text: string;
 }
 
 export interface AppInfo {
@@ -871,6 +893,10 @@ export interface Settings {
   showWindowAtLaunch: boolean;
   /** Update check (ADR 0057): GitHub at launch and once a day – default on */
   updateCheck: boolean;
+  /** What's new window at app start, once per version (ADR 0057 addendum) – default on */
+  updatePopup: boolean;
+  /** The version whose What's new window was shown */
+  updateShown?: string | null;
   /** Monitor (ADR 0058): web page checks – default off */
   monitorEnabled: boolean;
   /** MCP tools monitor_status / monitor_page (each check decides what it shares) – default on */
@@ -1249,6 +1275,11 @@ export const api = {
   updateCheckNow: () => call<void>("update_check_now"),
   /** Opens the newer release's file for this computer or its release page in the browser */
   openUpdate: (target: "download" | "release") => call<void>("open_update", { target }),
+  /** The What's new window of the newer version (opened by the user – with focus) */
+  openUpdateWindow: () => call<void>("open_update_window"),
+  /** "Don't show update notices in a popup" – only this setting (the What's new window has no settings_patch) */
+  setUpdatePopup: (on: boolean) => call<void>("update_popup_set", { on }),
+  updatePopup: () => call<boolean>("update_popup_get"),
   copyDiagnostics: () => call<string>("diagnostics_copy"),
 
   // monitor (ADR 0058)

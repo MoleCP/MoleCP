@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-10
 
+- **What's new at app start**: when a newer MoleCP version is out, a small **Update Available** window appears once
+  per version shortly after MoleCP starts – with the changes of every version newer than yours, **Download Update**
+  (the file for your computer, downloaded by your browser) and **Release Notes**. It does not take the keyboard: you
+  can keep typing in the app you are in. **Don't show update notices in a popup** in the window, or Settings → General
+  → Updates → **Show new versions in a popup at app start**, switches it off; the panel link and Settings stay.
+  Settings → General → Updates → **What's new** opens the window any time.
 - **Activity tab – boxes sorted by activity**: in the data flow, assistants and targets with a running call come
   first, the others follow by their latest call (newest first). A box with a running call is never folded into
   "+n more" anymore.

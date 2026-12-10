@@ -6,6 +6,7 @@
 //   #/dialog/<id>        askpass / approval dialog window
 //   #/activity           MCP activity in its own window (ADR 0040)
 //   #/setup              setup wizard (first start, Settings → General → Run Setup Again)
+//   #/update             What's new window of a newer version (app start, panel link, Settings → General)
 import { ref } from "vue";
 import type { DataSection, MainTab, SettingsSection, SettingsTab } from "./api";
 
@@ -25,7 +26,8 @@ export type Route =
   | { name: "dialog"; id: number }
   | { name: "data"; windowId: string }
   | { name: "activity" }
-  | { name: "setup" };
+  | { name: "setup" }
+  | { name: "update" };
 
 const tabs: MainTab[] = ["connect", "data", "monitor", "activity"];
 const dataSections: DataSection[] = ["databases", "glossary", "catalog"];
@@ -44,6 +46,8 @@ export function parse(hash: string): Route {
       return { name: "panel" };
     case "setup":
       return { name: "setup" };
+    case "update":
+      return { name: "update" };
     case "settings": {
       const t = parts[1] as SettingsTab | undefined;
       const tab = t && settingsTabs.includes(t) ? t : null;

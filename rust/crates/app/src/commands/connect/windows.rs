@@ -197,6 +197,42 @@ pub fn open_setup(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The What's new window of a newer version (plan 2026-12-update-notice, ADR 0057 addendum): a small dialog-like
+/// window with the release notes and "Download Update".
+///
+/// `focus` = the user opened it (panel link, Settings). Without it the window comes at app start on its own – the one
+/// exception to "no window unasked" besides the setup wizard (user, 2026-12-10): it is created **unfocused**, the app
+/// is not activated and gets no Dock icon, so keystrokes stay in the app the user is typing in (rule 00 guards
+/// against exactly that).
+pub fn open_update_window(app: &AppHandle, focus: bool) -> Result<(), String> {
+    if focus {
+        hide_panel(app);
+    }
+    if let Some(window) = app.get_webview_window(UPDATE_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        if focus {
+            let _ = window.set_focus();
+        }
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, UPDATE_WINDOW, WebviewUrl::App("index.html#/update".into()))
+        .title("Update Available")
+        .inner_size(460.0, 540.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .focused(focus)
+        .center()
+        .build()
+        .map_err(|e| format!("Could not open the update window: {e}"))?;
+    Ok(())
+}
+
+/// Label of the What's new window – `main.rs` limits its commands to `UPDATE_COMMANDS` and leaves it out of the
+/// titled windows (no Dock icon, like the dialogs).
+pub const UPDATE_WINDOW: &str = "update";
+
 /// Opens the file browser window of a server (the engine connects it – the user clicked).
 /// `server` may name a files module (`<server>+<name>`, ADR 0048).
 pub fn open_browser(app: &AppHandle, core: &AppCore, server: &str, sftp: bool) -> Result<(), String> {
