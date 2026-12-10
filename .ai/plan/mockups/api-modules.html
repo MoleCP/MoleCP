@@ -433,7 +433,7 @@ function review() {
   <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;background:var(--bg)">
     <div class="row"><span class="section-title">APIs</span><span class="spacer"></span><span class="muted small">3 API modules · 1 waiting for review</span></div>
     <div class="mod new">
-      <div class="h">${I("globe")}billing-provider <span class="mono muted" style="font-weight:400">/ billing</span><span class="muted" style="font-weight:400">· Billing API 2.4.0 · 142 operations</span><span class="spacer"></span><span class="chip acc">${I("eyeOff",11)}29 excluded</span><span class="chip red">${I("shield",11)}3 refused attempts</span><span class="chip">98 read</span><span class="chip">15 write</span></div>
+      <div class="h">${I("globe")}billing-provider <span class="mono muted" style="font-weight:400">/ billing</span><span class="muted" style="font-weight:400">· Billing API 2.4.0 · 142 operations</span><span class="spacer"></span><span class="chip acc">${I("eyeOff",11)}29 excluded</span><span class="chip">98 read</span><span class="chip">15 write</span></div>
       <div class="row">
         <label class="check"><input type="checkbox">${I("warning",12)} Allow write operations on this Mac</label><span class="muted small">– each call still needs your approval</span>
         <span class="spacer"></span>
@@ -611,7 +611,7 @@ const shots = [
    "Three tools instead of one per operation. Excluded operations do not exist for the assistant.",
    aiView()],
   ["s7", "7 · Activity tab: refused attempts",
-   "Excluded is enforced, not only hidden: each refused call is an entry with outcome “Excluded” and the rule that matched (team rule or your review). Remote MCP tools use the same word (formerly “Blocked”). Without the activity log the review card still counts refused attempts for this app run.",
+   "Excluded is enforced, not only hidden: each refused call is an entry with outcome “Excluded” and the rule that matched (team rule or your review). Remote MCP tools use the same word (formerly “Blocked”). Shown only here and only while the activity log is on – with the log off a refused call is still refused, nothing is recorded.",
    activity()],
 ];
 document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>

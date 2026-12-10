@@ -85,9 +85,9 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
   - *Answer to the AI:* the same neutral text as for a name that does not exist ("operation not available") – no
     hint that it exists, nothing to argue with.
   - *Recorded:* every refusal is an MCP activity entry with outcome **Excluded** (client, module, method + path
-    template, the matching rule – team rule or device choice; never parameter values), shown in the Activity tab
-    when the activity log is on (ADR 0040, opt-in). Independent of the log, the module's review card and the Data
-    Catalog show "n refused attempts in this app run" (memory only), so a client that keeps trying is noticed.
+    template, the matching rule – team rule or device choice; never parameter values) – only in the Activity tab
+    and only while the activity log is on (ADR 0040, opt-in; user, 2026-12-10). With the log off nothing is kept and
+    no counter or notice appears elsewhere: the request is refused either way, so nothing needs the user's action.
   - Same meaning for remote MCP tools (ADR 0034): their third review choice "Blocked" is renamed **Excluded**
     (one term per meaning – user, 2026-12-10); such tools are already not offered, and a call to one is refused and
     recorded the same way.
@@ -139,7 +139,8 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
       mocks, guide; stored `access: blocked` read as excluded, written as `excluded` –
       `molecp_catalog::remote::Access`), refused calls recorded as Excluded
 - [ ] Excluded check on the built request + method-override refusal (`molecp-api`, self-test cases with `%2F`,
-      `%2e%2e`, `;`, override headers / `_method`), MCP log outcome `excluded`, refused-attempt counter
+      `%2e%2e`, `;`, override headers / `_method`), MCP log outcome `excluded`, no counter outside the
+      Activity tab
 - [ ] settings: per-module review (`apiReview`: read / write / excluded), write access, mTLS file paths,
       `ca-file` override
 - [ ] app commands `commands/servers/api.rs` + UI: module editor (login form pre-filled from `securitySchemes`),
