@@ -354,7 +354,7 @@ testenv/setup.sh
 
 ## Build and develop
 
-Requirements: rustup (pinned toolchain in `rust/rust-toolchain.toml`), Node.js 22, on Linux the WebKitGTK dev
+Requirements: rustup (pinned toolchain in `rust/rust-toolchain.toml`), Node.js 24, on Linux the WebKitGTK dev
 packages (see `rust/docker/linux-dev.Dockerfile`).
 
 ```bash
