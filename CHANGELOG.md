@@ -5,6 +5,12 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-10
+
+- **Activity tab – boxes sorted by activity**: in the data flow, assistants and targets with a running call come
+  first, the others follow by their latest call (newest first). A box with a running call is never folded into
+  "+n more" anymore.
+
 ### Build 2026-12-09
 
 - **Unlock password for saved values** (Settings → Keychain → *Unlock with*, also in the setup wizard): besides
