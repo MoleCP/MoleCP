@@ -36,6 +36,7 @@ pub fn auth_settings(settings: &Settings) -> AuthSettings {
         auto_fill: settings.askpass_auto_fill,
         lock_enabled: settings.secret_lock_enabled,
         lock_minutes: u32::try_from(settings.secret_lock_minutes.max(1)).unwrap_or(5),
+        lock_with_password: settings.secret_lock_password,
     }
 }
 
@@ -68,6 +69,7 @@ pub fn start(
     ));
     let presenter: Arc<dyn molecp_auth::Presenter> = dialogs.clone();
     let auth = Auth::new(options, Box::new(sealed.clone()), presenter);
+    auth.set_sealed(sealed.clone()); // the unlock password (ADR 0059)
     dialogs.set_auth(Arc::downgrade(&auth));
     let server = match auth.start_server() {
         Ok(server) => Some(server),

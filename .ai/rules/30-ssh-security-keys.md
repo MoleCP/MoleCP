@@ -219,6 +219,16 @@
   pre-checked.
 - Timeout lock (default on, 5 min): forget in-memory secrets; unlock with exactly one prompt – either the keychain
   prompt (detected by read duration) or LocalAuthentication (Touch ID / Mac password).
+- **Unlock password (ADR 0059):** an optional password wraps the master key in a key slot of `secrets.bin` v2
+  (Argon2id → XChaCha20-Poly1305, header = associated data of the values' seal; files without a slot stay v1). The
+  mode is derived, never stored: slot + key item in the store = "Keychain or password", slot without item = "password
+  only", no slot = "Keychain only" (`SealedStore::mode`). Mode changes only through `SealedStore::set_password` /
+  `set_mode`, each reads the result back before the previous copy goes. "Password only": the store is never asked,
+  the lock forgets key **and** values (`Auth::lock_now`), the password dialog (`Presenter::ask_unlock_password`, one
+  at a time) opens only when a value is needed – never at launch, never for `stored_secret(…, false)`. "Continue
+  without saved values" stops further dialogs for the app run (`Auth::password_declined`; "Unlock…" clears it). A
+  wrong password never deletes, rewrites or counts anything (no lockout – no time rule). `secretLockPassword`: the
+  password instead of Touch ID after the lock (mode 2); Linux `confirm_owner` uses it where a slot exists.
 
 ## Broken jump master
 - A jump host restart can leave the ControlMaster process alive with a dead connection; new tunnels via mux then fail

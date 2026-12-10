@@ -8,6 +8,7 @@ import { onEvent } from "../../stores/events";
 import { useSettings } from "../../stores/settings";
 import LockIndicator from "../LockIndicator.vue";
 import MasterKeyPane from "./MasterKeyPane.vue";
+import UnlockModePane from "./UnlockModePane.vue";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 
@@ -48,8 +49,12 @@ function minutes(e: Event) {
       <div class="row">
         <label class="check"><input type="checkbox" :checked="st.settings.secretLockEnabled" @change="st.patch({ secretLockEnabled: !st.settings!.secretLockEnabled })" /> Lock after</label>
         <input type="number" min="1" max="240" class="mins" :value="st.settings.secretLockMinutes" :disabled="!st.settings.secretLockEnabled" @change="minutes" />
-        <span class="muted">min – after that, {{ unlockWith() }} is required to use saved values again</span>
+        <span class="muted">min – after that, {{ status?.vault.mode === "password" ? "the unlock password" : st.settings.secretLockPassword && status?.vault.mode === "keychainOrPassword" ? "the unlock password" : unlockWith() }} is required to use saved values again</span>
       </div>
+      <label v-if="status?.vault.mode === 'keychainOrPassword'" class="check" :class="{ disabled: !st.settings.secretLockEnabled }">
+        <input type="checkbox" :checked="st.settings.secretLockPassword" :disabled="!st.settings.secretLockEnabled" @change="st.patch({ secretLockPassword: !st.settings!.secretLockPassword })" />
+        Unlock with the unlock password instead of {{ unlockWith() }}
+      </label>
       <LockIndicator />
     </SettingsRow>
     <SettingsRow label="This session">
@@ -82,6 +87,7 @@ function minutes(e: Event) {
       </div>
       <span v-if="error" class="red selectable">{{ error }}</span>
     </SettingsRow>
+    <UnlockModePane v-if="status" :status="status" @status="(s) => (status = s)" />
     <MasterKeyPane v-if="status" :status="status" @status="(s) => (status = s)" />
   </template>
 </template>

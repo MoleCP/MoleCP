@@ -68,16 +68,21 @@ function edgeOf(entries: McpLogEntry[]): Edge {
   return { width: count ? 1.5 + Math.min(5, count * 0.6) : 1, running, pulse };
 }
 
-/** Groups by key in the order they first appeared – a stable order, nodes must not jump while the user aims at one –
- *  at most MAX_NODES (the rest is one "+n" node). */
+/** Groups by key, sorted by activity (user, 2026-12-10): nodes with a running call first (in the order they started –
+ *  stable while they run), then the others by their latest call, newest first. At most MAX_NODES, the rest is one "+n"
+ *  node – but a node with a running call is never hidden in it, even past MAX_NODES. */
 function nodes(keyOf: (e: McpLogEntry) => string, titleOf: (e: McpLogEntry) => string, iconOf: (e: McpLogEntry) => IconName): Node[] {
   const groups = new Map<string, McpLogEntry[]>();
   for (const e of visible.value) {
     const key = keyOf(e);
     groups.set(key, [...(groups.get(key) ?? []), e]);
   }
-  const sorted = [...groups.entries()].sort((a, b) => first(a[1]) - first(b[1]));
-  const shown: Node[] = sorted.slice(0, MAX_NODES).map(([key, list]) => ({
+  const all = [...groups.entries()];
+  const active = all.filter(([, l]) => l.some(isRunning)).sort((a, b) => firstRunning(a[1]) - firstRunning(b[1]));
+  const idle = all.filter(([, l]) => !l.some(isRunning)).sort((a, b) => latest(b[1]) - latest(a[1]));
+  const sorted = [...active, ...idle];
+  const limit = Math.max(MAX_NODES, active.length);
+  const shown: Node[] = sorted.slice(0, limit).map(([key, list]) => ({
     key,
     keys: [key],
     hidden: [],
@@ -88,7 +93,7 @@ function nodes(keyOf: (e: McpLogEntry) => string, titleOf: (e: McpLogEntry) => s
     bytes: bytesOf(list),
     edge: edgeOf(list),
   }));
-  const rest = sorted.slice(MAX_NODES);
+  const rest = sorted.slice(limit);
   if (rest.length) {
     const list = rest.flatMap(([, l]) => l);
     shown.push({
@@ -105,7 +110,8 @@ function nodes(keyOf: (e: McpLogEntry) => string, titleOf: (e: McpLogEntry) => s
   }
   return shown;
 }
-const first = (list: McpLogEntry[]) => Math.min(...list.map((e) => e.time));
+const firstRunning = (list: McpLogEntry[]) => Math.min(...list.filter(isRunning).map((e) => e.time));
+const latest = (list: McpLogEntry[]) => Math.max(...list.map(endTime));
 const bytesOf = (list: McpLogEntry[]) => list.reduce((sum, e) => sum + (e.bytes ?? 0), 0);
 
 const clients = computed(() => nodes(clientTitle, clientTitle, () => "window"));

@@ -4,12 +4,13 @@
 // at once (settings apply immediately) – "Skip" keeps what is there. Nothing of the user's computer is read without a
 // click (ADR 0055): keys only via "Show Keys in ~/.ssh", the ssh config only via its import.
 import { computed, onMounted, ref } from "vue";
-import { api, type Appearance, type McpClientRow, type Requirement } from "../lib/api";
+import { api, type Appearance, type McpClientRow, type Requirement, type SecretsStatus } from "../lib/api";
 import { closeCurrentWindow } from "../lib/backend";
 import { useConnections } from "../stores/connections";
 import { useSettings } from "../stores/settings";
 import ImportDialog from "../components/servers/ImportDialog.vue";
 import IdentitiesEditor from "../components/settings/IdentitiesEditor.vue";
+import UnlockModePane from "../components/settings/UnlockModePane.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
@@ -37,7 +38,17 @@ const current = computed(() => STEPS[step.value]?.id ?? "welcome");
 function go(i: number) {
   step.value = Math.max(0, Math.min(STEPS.length - 1, i));
   if (current.value === "requirements" || current.value === "ai") void loadRequirements();
+  if (current.value === "security" || current.value === "done") void loadSecrets();
 }
+
+// Unlock mode (ADR 0059): shown and changed through the same commands as Settings → Keychain. Next waits while a
+// password mode is picked but not set yet.
+const secrets = ref<SecretsStatus | null>(null);
+const unlockEditing = ref(false);
+async function loadSecrets() {
+  secrets.value = await api.secretsStatus().catch(() => null);
+}
+const MODE_TEXT = { keychain: "Keychain only", keychainOrPassword: "Keychain or unlock password", password: "unlock password only" } as const;
 
 onMounted(async () => {
   await cs.reset().catch(() => undefined);
@@ -223,6 +234,15 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
               </div>
             </div>
           </div>
+          <div v-if="secrets" class="box">
+            <div class="r top">
+              <Icon name="key" />
+              <div class="col grow">
+                <span class="row">Unlock saved values with <Icon name="info" class="info" v-tip="'An optional unlock password opens the encrypted file too – your password manager can fill it in. You can change this later in Settings → Keychain.'" /></span>
+                <UnlockModePane bare :status="secrets" @status="(x) => (secrets = x)" @editing="(e) => (unlockEditing = e)" />
+              </div>
+            </div>
+          </div>
         </template>
 
         <!-- App -->
@@ -297,7 +317,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           <div class="box">
             <div class="r"><Icon name="key" /><span class="grow">{{ identitySummary }}</span><button class="link small" @click="go(2)">Change</button></div>
             <div class="r"><Icon name="server" /><span class="grow">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }} · {{ s.connectServers.length }} shown in Connect</span><button class="link small" @click="go(3)">Change</button></div>
-            <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}</span><button class="link small" @click="go(4)">Change</button></div>
+            <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}{{ secrets ? ` · ${MODE_TEXT[secrets.vault.mode]}` : "" }}</span><button class="link small" @click="go(4)">Change</button></div>
             <div class="r"><Icon name="window" /><span class="grow">{{ s.menuBarEnabled ? "Menu bar / tray icon" : "No menu bar icon" }} · {{ s.launchAtLogin ? "open at login" : "not at login" }}</span><button class="link small" @click="go(5)">Change</button></div>
             <div class="r"><Icon name="sparkles" /><span class="grow">{{ s.mcpEnabled ? `MCP on · ${clients.filter((c) => c.status === "registered").length} assistant(s) set up` : "AI assistants off" }}</span><button class="link small" @click="go(6)">Change</button></div>
             <div class="r"><Icon name="heartbeat" /><span class="grow">{{ s.monitorEnabled ? "Monitor on" : "Monitor off" }}</span><button class="link small" @click="go(7)">Change</button></div>
@@ -311,7 +331,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
         <span class="spacer" />
         <button v-if="STEPS[step]?.optional" class="btn" @click="go(step + 1)">Skip</button>
         <button v-if="current === 'done'" class="btn primary" @click="finish"><Icon name="check" />Open Connect</button>
-        <button v-else class="btn primary" @click="go(step + 1)">{{ step === 0 ? "Start" : "Next" }}<Icon name="chevronRight" /></button>
+        <button v-else class="btn primary" :disabled="current === 'security' && unlockEditing" v-tip="current === 'security' && unlockEditing ? 'Set the password or cancel the change first' : null" @click="go(step + 1)">{{ step === 0 ? "Start" : "Next" }}<Icon name="chevronRight" /></button>
       </div>
     </main>
 

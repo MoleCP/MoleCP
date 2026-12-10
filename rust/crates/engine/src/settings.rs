@@ -308,6 +308,9 @@ pub struct Settings {
     pub secret_lock_enabled: bool,
     #[serde(default = "five")]
     pub secret_lock_minutes: i64,
+    /// "Keychain or password" (ADR 0059): after the timeout lock, ask the unlock password instead of Touch ID.
+    #[serde(default)]
+    pub secret_lock_password: bool,
     #[serde(default)]
     pub appearance: Appearance,
     #[serde(default = "yes")]
@@ -427,6 +430,7 @@ fn unreachable_defaults() -> Settings {
         askpass_auto_fill: true,
         secret_lock_enabled: true,
         secret_lock_minutes: 5,
+        secret_lock_password: false,
         appearance: Appearance::System,
         menu_bar_enabled: true,
         show_window_at_launch: false,

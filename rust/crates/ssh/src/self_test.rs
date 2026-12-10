@@ -20,6 +20,7 @@ pub fn run(c: &mut Checks) {
     sftp(c);
     remote_commands(c);
     sealed_file(c);
+    password_slot(c);
     cloud_sessions(c);
     shell_checks(c);
 }
@@ -120,6 +121,62 @@ fn sealed_file(c: &mut Checks) {
     c.expect(
         MasterKey::parse(&text).is_ok_and(|k| k == key) && MasterKey::parse(&typo) == Err(KeyTextError::Checksum),
         "sealed: key text round trip, typos are refused",
+    );
+}
+
+/// Unlock password (ADR 0059): only the right password opens the slot, a changed slot or file never opens, the
+/// values' seal covers the slot, a file without a slot stays version 1.
+fn password_slot(c: &mut Checks) {
+    use crate::sealed::{
+        KdfParams, MasterKey, OpenError, PasswordSlot, SlotError, holds_no_values, open, password_problem, read_header,
+        seal, seal_with,
+    };
+    let Some(key) = MasterKey::from_bytes(&[1; 32]) else {
+        c.expect(false, "password slot: key");
+        return;
+    };
+    let Some(slot) = PasswordSlot::wrap(&key, b"correct horse battery", KdfParams::MINIMUM, [3; 16], [4; 24]) else {
+        c.expect(false, "password slot: wrap");
+        return;
+    };
+    let id = key.key_id();
+    c.expect(
+        slot.unwrap(b"correct horse battery", &id).is_ok_and(|k| k == key)
+            && slot.unwrap(b"correct horse batterY", &id) == Err(SlotError::WrongPassword)
+            && slot.unwrap(b"correct horse battery", &[0; 8]) == Err(SlotError::WrongPassword),
+        "password slot: only the right password opens it, bound to the file's key id",
+    );
+    let file = seal_with(&key, Some(&slot), &[5; 24], b"{}").unwrap_or_default();
+    let header = read_header(&file);
+    let mut changed_slot = file.clone();
+    if let Some(b) = changed_slot.get_mut(30) {
+        *b ^= 1; // inside the slot's salt
+    }
+    let changed_slot_opens = read_header(&changed_slot)
+        .ok()
+        .and_then(|h| h.slot)
+        .is_some_and(|s| s.unwrap(b"correct horse battery", &id).is_ok());
+    let mut costly = file.clone();
+    if let Some(b) = costly.get_mut(21) {
+        *b = 0xff; // memory cost far above the bound
+    }
+    c.expect(
+        open(&key, &file).as_deref() == Ok(b"{}".as_slice())
+            && header.is_ok_and(|h| h.slot == Some(slot.clone()))
+            && !changed_slot_opens
+            && open(&key, &changed_slot) == Err(OpenError::Damaged)
+            && read_header(&costly).is_err()
+            && file.get(6) == Some(&2)
+            && seal(&key, &[5; 24], b"{}").is_some_and(|v1| v1.get(6) == Some(&1) && holds_no_values(&v1))
+            && holds_no_values(&file),
+        "password slot: the header (slot included) is sealed with the values, bounds checked, version 1 without slot",
+    );
+    c.expect(
+        password_problem("short").is_some()
+            && password_problem("            ").is_some()
+            && password_problem("twelve chars").is_none()
+            && password_problem("with\nbreak and more").is_some(),
+        "password slot: at least 12 characters, no control characters",
     );
 }
 

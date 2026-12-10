@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Countdown until passphrase/PIN are locked again (only while the timeout lock is enabled).
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
 import { unlockWith } from "../lib/platform";
@@ -9,6 +9,13 @@ import Icon from "./ui/Icon.vue";
 
 const o = useOverview();
 const lock = computed(() => o.data?.lock ?? null);
+const unlocking = ref(false);
+/** The answer arrives as a state change (overview event); a declined dialog simply leaves it locked. */
+async function unlock() {
+  unlocking.value = true;
+  await api.secretsUnlock().catch(() => undefined);
+  unlocking.value = false;
+}
 const fraction = computed(() => {
   const l = lock.value;
   if (!l || o.lockRemaining === null) return 0;
@@ -30,6 +37,7 @@ const fraction = computed(() => {
     </span>
     <span v-else class="row lock muted" v-tip="`Passphrase/PIN are locked – the next login asks for ${unlockWith()} or the passphrase`">
       <Icon name="lock" /> Locked
+      <button class="link" v-tip="'Unlock the saved values now'" :disabled="unlocking" @click="unlock">Unlock…</button>
     </span>
   </template>
 </template>

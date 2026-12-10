@@ -168,6 +168,11 @@
 //                                                                secret the UI ever receives; never stored or logged)
 //   secrets_recover       { key }                    → SecretsStatus  (key must open the existing secrets file)
 //   secrets_discard                                  → SecretsStatus  (only while the file cannot be read)
+//   secrets_set_password  { password, mode, current } → SecretsStatus  (ADR 0059: sets / changes the unlock password;
+//                                                                mode keychainOrPassword | password; current = old
+//                                                                password when one is set, else owner check)
+//   secrets_set_mode      { mode, current }          → SecretsStatus  (keychain removes the password slot)
+//   secrets_unlock                                   → SecretsStatus  (asks the unlock password in its dialog)
 //
 // File browser (window #/browser/<id>[/sftp]) – every command takes { server, sftp }
 //   browser_state                                    → BrowserState
@@ -452,6 +457,8 @@ export interface LockState {
   minutes: number;
   /** Seconds until the unlocked secrets are forgotten; null = locked. */
   remainingSeconds: number | null;
+  /** ADR 0059: unlocking after the lock asks the unlock password (mode keychainOrPassword). */
+  withPassword?: boolean;
 }
 export interface Overview {
   /** Default user (default identity) – may be "". */
@@ -879,6 +886,8 @@ export interface Settings {
   askpassAutoFill: boolean;
   secretLockEnabled: boolean;
   secretLockMinutes: number;
+  /** ADR 0059: in mode keychainOrPassword, unlock after the lock with the unlock password. */
+  secretLockPassword: boolean;
   appearance: Appearance;
   menuBarEnabled: boolean;
   showWindowAtLaunch: boolean;
@@ -1027,7 +1036,10 @@ export interface SecretEntry {
   usage: string | null;
 }
 export type VaultState =
-  | "unknown" | "empty" | "open" | "former" | "missingKey" | "wrongKey" | "damaged" | "denied" | "unavailable";
+  | "unknown" | "empty" | "open" | "former" | "missingKey" | "wrongKey" | "damaged" | "denied" | "unavailable"
+  | "passwordNeeded";
+/** How the secrets file is opened (ADR 0059) – derived from the file and the store, never stored. */
+export type UnlockMode = "keychain" | "keychainOrPassword" | "password";
 /** The encrypted secrets file (ADR 0043) – never the key. */
 export interface VaultInfo {
   state: VaultState;
@@ -1037,6 +1049,9 @@ export interface VaultInfo {
   /** Linux: program serving the Secret Service ("KWallet", "GNOME Keyring", "KeePassXC", …); null on macOS or when none runs. */
   provider: string | null;
   file: string;
+  mode: UnlockMode;
+  /** The saved values wait for the unlock password ("Unlock…"). */
+  needsPassword: boolean;
 }
 export interface SecretsStatus {
   autoFill: boolean;
@@ -1118,7 +1133,9 @@ export type Dialog =
   | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
   | { id: number; kind: "fileSummaries"; requester: string | null; source: string; first: boolean }
   | { id: number; kind: "overwrite"; name: string; location: string }
-  | { id: number; kind: "notice"; title: string; message: string };
+  | { id: number; kind: "notice"; title: string; message: string }
+  /** ADR 0059: the unlock password of the secrets file (a password manager may fill it). */
+  | { id: number; kind: "unlockPassword"; context: string | null; wrong: boolean; keychain: boolean; confirmOnly: boolean };
 
 export type DialogAnswer =
   | { kind: "secret"; value: string; remember: boolean }
@@ -1130,7 +1147,7 @@ export type DialogAnswer =
   | { kind: "allow" }
   | { kind: "deny" }
   | { kind: "overwrite"; decision: "replace" | "skip" | "replaceAll" | "cancel" }
-  | { kind: "choice"; value: "always" | "session" | "never" }
+  | { kind: "choice"; value: "always" | "session" | "never" | "keychain" | "without" }
   | { kind: "ok" };
 
 // ---------- Events ----------
@@ -1402,6 +1419,10 @@ export const api = {
   secretsMasterKey: () => call<{ key: string }>("secrets_master_key"),
   secretsRecover: (key: string) => call<SecretsStatus>("secrets_recover", { key }),
   secretsDiscard: () => call<SecretsStatus>("secrets_discard"),
+  secretsSetPassword: (password: string, mode: UnlockMode, current: string | null) =>
+    call<SecretsStatus>("secrets_set_password", { password, mode, current }),
+  secretsSetMode: (mode: UnlockMode, current: string | null) => call<SecretsStatus>("secrets_set_mode", { mode, current }),
+  secretsUnlock: () => call<SecretsStatus>("secrets_unlock"),
 
   // file browser
   browserState: (r: BrowserRef) => call<BrowserState>("browser_state", b(r)),

@@ -2,8 +2,8 @@
 //! End-to-end tests with the real helper binary live in `crates/askpass/tests/`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice};
-use crate::{Auth, AuthOptions, AuthSettings, UnlockMethod};
+use crate::presenter::{Presenter, SecretAnswer, SecretPrompt, TouchNotice, UnlockAnswer, UnlockPrompt};
+use crate::{Auth, AuthOptions, AuthSettings, SealedStore, UnlockMethod, UnlockMode};
 use molecp_core::models::ServerEntry;
 use molecp_platform::secrets::{MemoryStore, SecretStore, StoreError, StoreRead};
 use molecp_ssh::askpass::{
@@ -47,6 +47,8 @@ struct Script {
     host_keys: Mutex<Vec<String>>,
     unlocks: Mutex<usize>,
     unlock_answer: bool,
+    password_answers: Mutex<VecDeque<UnlockAnswer>>,
+    password_prompts: Mutex<Vec<UnlockPrompt>>,
 }
 
 impl Script {
@@ -64,6 +66,12 @@ impl Script {
     }
     fn unlocks(&self) -> usize {
         *self.unlocks.lock().unwrap()
+    }
+    fn unlock_with(&self, answer: UnlockAnswer) {
+        self.password_answers.lock().unwrap().push_back(answer);
+    }
+    fn password_prompts(&self) -> Vec<UnlockPrompt> {
+        self.password_prompts.lock().unwrap().clone()
     }
 }
 
@@ -90,6 +98,14 @@ impl Presenter for Script {
     fn ask_unlock(&self, _reason: &str) -> bool {
         *self.unlocks.lock().unwrap() += 1;
         self.unlock_answer
+    }
+    fn ask_unlock_password(&self, prompt: &UnlockPrompt) -> UnlockAnswer {
+        self.password_prompts.lock().unwrap().push(prompt.clone());
+        self.password_answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(UnlockAnswer::Cancelled)
     }
 }
 
@@ -426,4 +442,196 @@ fn child_environment() {
         ]
     );
     assert_eq!(env.remove, ["MOLECP_ASKPASS_VALUE"]);
+}
+
+// MARK: unlock password (ADR 0059)
+
+const UNLOCK_PW: &str = "a long unlock password";
+
+struct SealedFixture {
+    dir: PathBuf,
+    key: Arc<MemoryStore>,
+    former: Arc<MemoryStore>,
+}
+
+impl SealedFixture {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("molecp-auth-pw-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Self {
+            dir,
+            key: Arc::new(MemoryStore::default()),
+            former: Arc::new(MemoryStore::default()),
+        }
+    }
+    fn store(&self) -> Arc<SealedStore> {
+        Arc::new(SealedStore::new(
+            self.dir.join("secrets.bin"),
+            Box::new(Shared(self.key.clone())),
+            Box::new(Shared(self.former.clone())),
+        ))
+    }
+    /// A file in "password only" holding `data`, then a fresh app run on it.
+    fn password_only(&self, data: &[u8], settings: AuthSettings) -> (Arc<Auth>, Arc<Script>, Arc<SealedStore>) {
+        let setup = self.store();
+        setup
+            .set_password(&Secret::new(UNLOCK_PW.to_owned()), UnlockMode::Password, None)
+            .unwrap();
+        setup.write(data).unwrap();
+        self.app_run(settings)
+    }
+    fn app_run(&self, settings: AuthSettings) -> (Arc<Auth>, Arc<Script>, Arc<SealedStore>) {
+        let sealed = self.store();
+        let script = Arc::new(Script {
+            unlock_answer: true,
+            ..Script::default()
+        });
+        let auth = Auth::new(
+            AuthOptions {
+                helper: PathBuf::from("/nonexistent/molecp-askpass"),
+                socket_path: PathBuf::from("/nonexistent/sock"),
+                ssh_keygen: PathBuf::from("/nonexistent/ssh-keygen"),
+                settings,
+                unlock: UnlockMethod::PresenterOnly,
+            },
+            Box::new(sealed.clone()),
+            script.clone(),
+        );
+        auth.set_sealed(sealed.clone());
+        (auth, script, sealed)
+    }
+}
+
+impl Drop for SealedFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn password(v: &str) -> UnlockAnswer {
+    UnlockAnswer::Password(Secret::new(v.to_owned()))
+}
+
+#[test]
+fn password_only_asks_the_password_once_then_answers() {
+    let f = SealedFixture::new("once");
+    let (auth, script, sealed) = f.password_only(br#"{"password u@h":"pw"}"#, AuthSettings::default());
+    let raw = std::fs::read(f.dir.join("secrets.bin")).unwrap();
+    let (first, a) = ssh();
+    script.unlock_with(password("wrong password, sorry"));
+    script.unlock_with(password(UNLOCK_PW));
+    let answer = auth.respond(Kind::Password, "u@h's password: ", a, true);
+    assert_eq!(
+        value(&answer),
+        Some("pw"),
+        "the saved password after the unlock password"
+    );
+    let prompts = script.password_prompts();
+    assert_eq!(prompts.len(), 2);
+    assert!(
+        !prompts[0].wrong && prompts[1].wrong,
+        "the second dialog says the first was wrong"
+    );
+    assert!(!prompts[0].keychain, "no “Use Keychain instead” in password only");
+    assert_eq!(
+        script.unlocks(),
+        0,
+        "the password is the proof – no second confirmation"
+    );
+    assert_eq!(
+        std::fs::read(f.dir.join("secrets.bin")).unwrap(),
+        raw,
+        "a wrong password changes nothing"
+    );
+    assert_eq!(f.key.reads(), 0, "the OS store is never asked");
+    // the timeout lock forgets key and values – the password is asked again
+    auth.lock_now();
+    assert!(sealed.needs_password() && !auth.is_loaded());
+    script.unlock_with(password(UNLOCK_PW));
+    let (second, b) = ssh();
+    assert_eq!(
+        value(&auth.respond(Kind::Password, "u@h's password: ", b, true)),
+        Some("pw")
+    );
+    assert_eq!(script.password_prompts().len(), 3);
+    stop(first);
+    stop(second);
+}
+
+#[test]
+fn continue_without_saved_values_stops_further_dialogs() {
+    let f = SealedFixture::new("without");
+    let (auth, script, _) = f.password_only(
+        br#"{"password u@h":"pw","database abc":"dbpw"}"#,
+        AuthSettings::default(),
+    );
+    let (first, a) = ssh();
+    script.unlock_with(UnlockAnswer::ContinueWithout);
+    script.enter("typed", false);
+    assert_eq!(
+        value(&auth.respond(Kind::Password, "u@h's password: ", a, true)),
+        Some("typed")
+    );
+    assert!(!script.asked().pop().unwrap().prefilled, "the saved value stays locked");
+    // background work never asks; interactive work does not ask again in this app run
+    assert_eq!(auth.stored_secret("database abc", false), StoredSecret::Locked);
+    assert_eq!(auth.stored_secret("database abc", true), StoredSecret::Locked);
+    assert_eq!(script.password_prompts().len(), 1);
+    // the explicit "Unlock…" asks again
+    script.unlock_with(password(UNLOCK_PW));
+    auth.unlock_saved_values("Settings").unwrap();
+    assert_eq!(
+        auth.stored_secret("database abc", false),
+        StoredSecret::Found(Secret::new("dbpw".to_owned()))
+    );
+    stop(first);
+}
+
+#[test]
+fn a_value_typed_while_locked_is_saved_after_the_password() {
+    let f = SealedFixture::new("save");
+    let (auth, script, _) = f.password_only(b"{}", AuthSettings::default());
+    let (first, a) = ssh();
+    script.enter("secret-pw", true);
+    script.unlock_with(password(UNLOCK_PW));
+    assert_eq!(
+        value(&auth.respond(Kind::Password, "u@h's password: ", a, true)),
+        Some("secret-pw")
+    );
+    assert_eq!(script.password_prompts().len(), 1, "asked once, to save the value");
+    // a new app run finds it after the password
+    let (next, next_script, _) = f.app_run(AuthSettings::default());
+    next_script.unlock_with(password(UNLOCK_PW));
+    assert_eq!(
+        next.stored_secret("password u@h", true),
+        StoredSecret::Found(Secret::new("secret-pw".to_owned()))
+    );
+    stop(first);
+}
+
+#[test]
+fn keychain_or_password_unlocks_with_the_password_after_the_lock() {
+    let f = SealedFixture::new("lock-pw");
+    let setup = f.store();
+    setup.write(br#"{"password u@h":"pw"}"#).unwrap();
+    setup
+        .set_password(&Secret::new(UNLOCK_PW.to_owned()), UnlockMode::KeychainOrPassword, None)
+        .unwrap();
+    let settings = AuthSettings {
+        lock_with_password: true,
+        ..AuthSettings::default()
+    };
+    let (auth, script, _) = f.app_run(settings);
+    script.unlock_with(password(UNLOCK_PW));
+    assert_eq!(
+        auth.stored_secret("password u@h", true),
+        StoredSecret::Found(Secret::new("pw".to_owned()))
+    );
+    let prompts = script.password_prompts();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].confirm_only,
+        "the key came from the OS store – the password only confirms"
+    );
+    assert_eq!(script.unlocks(), 0, "instead of Touch ID");
 }

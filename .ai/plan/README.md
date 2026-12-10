@@ -32,6 +32,6 @@ Files:
 - `2026-12-setup-wizards.md` – first-start setup wizard, per-type connection wizard, ssh config import, AI clients in one place, consent before reading the user's setup (planned; mockup `mockups/setup-wizards.html`).
 - `2026-12-connection-map.md` – graphical map of server chains (this computer → jump hosts → servers → targets) with live status and dependency highlight in the Connect tab (done in code 2026-12-07; mockup `mockups/connection-map.html`).
 - `2026-12-monitor.md` – Monitor: scheduled checks of web pages, rules → notice/warning/failure/blocker, export/import, MCP tools (done, ADR 0058).
-- `2026-12-unlock-password.md` – optional unlock password as a second key slot of the secrets file: Keychain only / Keychain or password / password only, also in the setup wizard (planned, ADR 0059 proposed; mockup `mockups/unlock-password.html`).
-- `2026-12-update-notice.md` – small "What's new" window with the release notes, shown once per version without focus at app start, switch-off checkbox, "Download Update" button (planned, proposal; extends ADR 0057, exception to rule 00; mockup `mockups/update-notice.html`).
+- `2026-12-unlock-password.md` – optional unlock password as a second key slot of the secrets file: Keychain only / Keychain or password / password only, also in the setup wizard (done 2026-12-09, ADR 0059; mockup `mockups/unlock-password.html`).
+- `2026-12-update-notice.md` – small "What's new" window with the release notes, shown once per version without focus at app start, switch-off checkbox, "Download Update" button (done in code 2026-12-10; extends ADR 0057, exception to rule 00; mockup `mockups/update-notice.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

@@ -175,6 +175,20 @@ fn setup(core: &AppCore, lines: &mut Vec<String>) {
             on_off(settings.menu_bar_enabled),
             on_off(settings.mcp_enabled),
         ),
+        // ADR 0059: the mode only (attributes of the store item, never a value or a prompt)
+        format!(
+            "unlock with: {}{}",
+            match core.sealed.mode() {
+                molecp_auth::UnlockMode::Keychain => "keychain only",
+                molecp_auth::UnlockMode::KeychainOrPassword => "keychain or unlock password",
+                molecp_auth::UnlockMode::Password => "unlock password only",
+            },
+            if core.auth.needs_password() {
+                " (locked, password needed)"
+            } else {
+                ""
+            }
+        ),
         format!(
             "secret store: {}{entries}, unlocked now: {}{}{}",
             if saved { "entries saved" } else { "nothing saved" },
