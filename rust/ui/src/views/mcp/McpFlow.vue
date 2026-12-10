@@ -50,6 +50,7 @@ const KIND_ICON: Record<string, IconName> = {
   database: "database",
   files: "folder",
   remote: "sparkles",
+  api: "braces",
   other: "ellipsis",
 };
 
@@ -63,7 +64,7 @@ function edgeOf(entries: McpLogEntry[]): Edge {
   let pulse: Edge["pulse"] = null;
   // a running call wins over the pulse of one that just ended on the same edge (it drew green dashes)
   if (!running && finished && act.now - endTime(finished) < PULSE_MS) {
-    pulse = finished.status === "ok" ? "ok" : finished.status === "denied" || finished.status === "rejected" ? "warn" : "error";
+    pulse = finished.status === "ok" ? "ok" : finished.status === "denied" || finished.status === "rejected" || finished.status === "excluded" ? "warn" : "error";
   }
   return { width: count ? 1.5 + Math.min(5, count * 0.6) : 1, running, pulse };
 }

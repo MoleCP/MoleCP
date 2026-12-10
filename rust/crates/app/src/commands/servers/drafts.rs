@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use molecp_core::connections::{
-    self, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi, FileProtocol, FileScope,
-    FolderModule, ForwardModule, McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope, SummaryPolicy,
+    self, ApiAuth, ApiKeyIn, ApiModule, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi,
+    FileProtocol, FileScope, FolderModule, ForwardModule, McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope,
+    SummaryPolicy,
 };
 use molecp_core::models::{
     AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile,
@@ -63,6 +64,8 @@ pub enum ModuleType {
     Mcp,
     /// Local folder for AI assistants (connection without SSH, ADR 0037).
     Folder,
+    /// REST API for AI assistants (ADR 0060).
+    Api,
 }
 
 /// `summaries:` of a file module – `general` = the user's setting (Settings → MCP).
@@ -153,6 +156,33 @@ pub enum McpAuthDraft {
     Oauth,
 }
 
+/// `ApiDraft` in ui/src/lib/api.ts – the fields of an API module (ADR 0060); base URL, tunnel and local port use the
+/// draft's `url`, `tunnel` and `local_port`. Empty text = not set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ApiDraft {
+    pub spec: String,
+    /// `none`, `api-key`, … (`ApiAuth::as_str`).
+    pub auth: String,
+    /// `header` | `query` | `cookie`.
+    pub key_in: String,
+    pub key_name: String,
+    pub user: String,
+    pub token_url: String,
+    pub authorization_url: String,
+    pub device_url: String,
+    pub discovery_url: String,
+    pub client_id: String,
+    /// Scopes separated by spaces or commas.
+    pub scopes: String,
+    pub region: String,
+    pub service: String,
+    pub mtls: bool,
+    /// Team rules, one per line.
+    pub exclude: String,
+    pub include: String,
+}
+
 /// `ModuleDraft` in ui/src/lib/api.ts – one flat shape for every module type (the form shows the fields of `type`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -203,6 +233,8 @@ pub struct ModuleDraft {
     pub endpoint_auth: EndpointAuth,
     /// Pinned host keys of the mount host, comma separated.
     pub endpoint_host_key: String,
+    /// API module fields (ADR 0060).
+    pub api: ApiDraft,
 }
 
 /// Login of a mount's own host: `inherit` = like the connection.
@@ -480,8 +512,98 @@ impl ModuleDraft {
                 d.path.clone_from(&f.path);
                 d.set_file_ai(&f.ai);
             }
+            ModuleKind::Api(a) => {
+                d.kind = ModuleType::Api;
+                d.name.clone_from(&a.name);
+                d.url.clone_from(&a.base_url);
+                d.tunnel = a.local_port.is_some();
+                d.local_port = port_text(a.local_port);
+                d.ai = AiDraft::from(a.ai);
+                let text = |v: &Option<String>| v.clone().unwrap_or_default();
+                d.api = ApiDraft {
+                    spec: text(&a.spec),
+                    auth: a.auth.as_str().to_owned(),
+                    key_in: a.key_in.map(|k| k.as_str().to_owned()).unwrap_or_default(),
+                    key_name: text(&a.key_name),
+                    user: text(&a.user),
+                    token_url: text(&a.token_url),
+                    authorization_url: text(&a.authorization_url),
+                    device_url: text(&a.device_url),
+                    discovery_url: text(&a.discovery_url),
+                    client_id: text(&a.client_id),
+                    scopes: a.scopes.join(" "),
+                    region: text(&a.region),
+                    service: text(&a.service),
+                    mtls: a.client_cert,
+                    exclude: a.exclude.join("\n"),
+                    include: a.include.join("\n"),
+                };
+            }
         }
         d
+    }
+
+    /// The API module of this draft (ADR 0060).
+    fn api_module(&self, name: String, label: &str, problems: &mut Vec<String>) -> ApiModule {
+        let a = &self.api;
+        let lines = |v: &str| -> Vec<String> {
+            v.lines()
+                .map(trim_blank)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        ApiModule {
+            name,
+            base_url: trim_blank(&self.url).to_owned(),
+            local_port: self.tunnel_port(label, problems),
+            spec: text(&a.spec),
+            auth: match trim_blank(&a.auth) {
+                "" => ApiAuth::None,
+                v => ApiAuth::parse(v).unwrap_or_else(|| {
+                    problems.push(format!("{label}: unknown login “{v}”"));
+                    ApiAuth::None
+                }),
+            },
+            key_in: match trim_blank(&a.key_in) {
+                "" => None,
+                v => ApiKeyIn::parse(v).or_else(|| {
+                    problems.push(format!("{label}: unknown key place “{v}”"));
+                    None
+                }),
+            },
+            key_name: text(&a.key_name),
+            user: text(&a.user),
+            token_url: text(&a.token_url),
+            authorization_url: text(&a.authorization_url),
+            device_url: text(&a.device_url),
+            discovery_url: text(&a.discovery_url),
+            client_id: text(&a.client_id),
+            scopes: a
+                .scopes
+                .split([' ', ',', '\n'])
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            region: text(&a.region),
+            service: text(&a.service),
+            client_cert: a.mtls,
+            ai: self.ai.into(),
+            exclude: lines(&a.exclude),
+            include: lines(&a.include),
+        }
+    }
+
+    /// Local port of a module that may go through a tunnel (MCP, API); `None` = direct.
+    fn tunnel_port(&self, label: &str, problems: &mut Vec<String>) -> Option<i64> {
+        if !self.tunnel {
+            return None;
+        }
+        let p = port(&self.local_port, &format!("{label}: local port"), problems);
+        if p.is_none() && trim_blank(&self.local_port).is_empty() {
+            problems.push(format!("{label}: a tunnel needs a local port"));
+        }
+        p
     }
 
     /// AI file access of a files / mount / folder module (`ai: off` = no access).
@@ -642,15 +764,7 @@ impl ModuleDraft {
             ModuleType::Mcp => ModuleKind::Mcp(McpModule {
                 name,
                 url: trim_blank(&self.url).to_owned(),
-                local_port: if self.tunnel {
-                    let p = port(&self.local_port, &format!("{label}: local port"), problems);
-                    if p.is_none() && trim_blank(&self.local_port).is_empty() {
-                        problems.push(format!("{label}: a tunnel needs a local port"));
-                    }
-                    p
-                } else {
-                    None
-                },
+                local_port: self.tunnel_port(&label, problems),
                 auth: match self.auth {
                     McpAuthDraft::None => McpAuth::None,
                     McpAuthDraft::Oauth => McpAuth::Oauth,
@@ -661,6 +775,7 @@ impl ModuleDraft {
                 path: trim_blank(&self.path).to_owned(),
                 ai: self.file_ai(&label, problems),
             }),
+            ModuleType::Api => ModuleKind::Api(self.api_module(name, &label, problems)),
         };
         Module {
             scope: match self.scope {
@@ -797,10 +912,11 @@ impl ConnectionDraft {
         if aliases.is_empty() {
             list.push("Name is required".to_owned());
         }
-        // without a host only direct MCP servers, local folders and SQLite files on this computer (ADR 0052) – the
+        // without a host only direct MCP servers and APIs, local folders and SQLite files on this computer (ADR 0052) – the
         // editor refused the SQLite case before (2026-12-03), although connections.yaml allows it
         let local = |m: &Module| match &m.kind {
             ModuleKind::Mcp(_) | ModuleKind::Folder(_) => true,
+            ModuleKind::Api(a) => a.local_port.is_none(),
             ModuleKind::Database(db) => db.engine == DatabaseEngine::Sqlite,
             _ => false,
         };
@@ -808,7 +924,7 @@ impl ConnectionDraft {
             list.push("Host is required".to_owned());
         }
         if connection.host.is_empty() && connection.modules.is_empty() {
-            list.push("Add a host, an MCP server, a local folder or a SQLite file".to_owned());
+            list.push("Add a host, an MCP server, an API, a local folder or a SQLite file".to_owned());
         }
         if !aliases.is_empty()
             && let Some(problem) = connection.problem()
@@ -855,6 +971,7 @@ impl ConnectionDraft {
                 ModuleKind::Database(d) => d.local_port,
                 ModuleKind::Forward(f) => f.local_port,
                 ModuleKind::Mcp(x) => x.local_port,
+                ModuleKind::Api(x) => x.local_port,
                 _ => None,
             })
             .collect();

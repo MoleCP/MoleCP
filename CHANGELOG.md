@@ -5,6 +5,26 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-10
+
+- **APIs for AI assistants** (new module type **API** in Settings → Connections): a REST API with an OpenAPI 3 or
+  Swagger 2 description (JSON or YAML) becomes usable for your assistant through three tools – *api_list*,
+  *api_describe* and *api_call* – and *find_data* finds matching operations.
+  - The description comes from the API itself, from any URL (also an external documentation site) or from a file you
+    upload. It is stored in the data catalog: **Data tab → Data Catalog → APIs** shows the operations, their AI access
+    and what the assistant is told about each one.
+  - Logins: API key (header, query parameter or cookie), bearer token, Basic, Digest, NTLM, Kerberos, OAuth 2 (client
+    credentials, browser login, device code, OpenID Connect discovery), AWS Signature V4, optional client
+    certificate. Settings → MCP → **APIs** keeps the values in your secret store – never in the connection file.
+  - **Read by default**: every operation is reviewed once (Read / Write / Excluded). Write operations need *Allow
+    writing operations* for the module and your confirmation for every call.
+  - **Excluded** operations (yours, or the connection's `exclude` list) are invisible to the assistant and refused
+    before anything is sent. With the activity log on, attempts show up in the Activity tab as *Excluded*.
+  - APIs behind a server use the module's own tunnel; answers are marked as data and cut at 2 MB, at most 60 calls a
+    minute per module.
+- Remote MCP servers: the tool decision **Blocked** is now called **Excluded**, the same word as for APIs. Calls to an
+  excluded tool show up in the Activity tab as *Excluded* (with the activity log on).
+
 ### Build 2026-12-09
 
 - **Unlock password for saved values** (Settings → Keychain → *Unlock with*, also in the setup wizard): besides

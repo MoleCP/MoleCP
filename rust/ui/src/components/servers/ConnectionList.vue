@@ -88,7 +88,7 @@ const chips = (d: ConnectionDraft) => d.modules;
             <span class="ellipsis">{{ titleOf(d) }}</span>
             <Icon v-if="hasPersonal(d)" name="person" :size="12" class="muted" v-tip="d.scope === 'personal' ? 'Personal connection – only in personal exports' : 'Has personal modules'" />
           </span>
-          <span class="muted small ellipsis">{{ d.host || d.modules.find((m) => m.type === "mcp")?.url || d.modules.find((m) => m.type === "folder")?.path || "–" }}{{ d.cloud === "awsSsm" ? " · AWS Session Manager" : d.via ? ` · via ${d.via}` : "" }}</span>
+          <span class="muted small ellipsis">{{ d.host || d.modules.find((m) => m.type === "mcp" || m.type === "api")?.url || d.modules.find((m) => m.type === "folder")?.path || "–" }}{{ d.cloud === "awsSsm" ? " · AWS Session Manager" : d.via ? ` · via ${d.via}` : "" }}</span>
           <span class="chips row">
             <span
               v-for="m in chips(d)"
@@ -96,7 +96,7 @@ const chips = (d: ConnectionDraft) => d.modules;
               class="chip"
               :class="{ personal: moduleScope(d, m) === 'personal', off: moduleOff(d, m) }"
               v-tip="moduleOff(d, m) ? `${moduleTip(d, m)}\nSwitched off on this computer` : moduleTip(d, m)"
-            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'folder'">{{ m.name }}</span></span>
+            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'api' || m.type === 'folder'">{{ m.name }}</span></span>
             <span v-for="t in d.teams" :key="`t-${t}`" class="chip team" v-tip="`Team ${t}`"><Icon name="tag" :size="11" />{{ t }}</span>
           </span>
         </div>

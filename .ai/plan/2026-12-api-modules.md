@@ -122,35 +122,38 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
 - **Data tab** (later phase): `GET` operations returning lists as tables through `remote_data`'s JSON → rows.
 
 ## Steps
-- [ ] ADR 0060 accepted; user OK for `saphyr-parser` (ADR 0001 addendum: reason in `Cargo.toml`)
-- [ ] `crates/api` (pure): YAML/JSON → `Value` with limits, OpenAPI 3.0/3.1 + Swagger 2 → `ApiSpec`, `$ref`
+- [x] ADR 0060 accepted; user OK for `saphyr-parser` (ADR 0001 addendum: reason in `Cargo.toml`)
+- [x] `crates/api` (pure): YAML/JSON → `Value` with limits, OpenAPI 3.0/3.1 + Swagger 2 → `ApiSpec`, `$ref`
       resolution, operation search, classification proposal, request building + checks, answer shaping; self-test
       cases (hostile descriptions: foreign `servers`, `../` parameters, header injection, alias bombs, ref cycles,
       prompt-injection descriptions stay data) + unit tests
-- [ ] `core/src/connections.rs`: module `api` (fields above incl. `exclude` / `include` patterns, checked as
+- [x] `core/src/connections.rs`: module `api` (fields above incl. `exclude` / `include` patterns, checked as
       untrusted input), problems, round trip, `40-connections.md` example,
       fixture `tests/fixtures/shop.yaml` + golden update
-- [ ] `data/src/api.rs`: description store (load URL / upload / refresh), curl requests per login kind, OAuth flows
+- [x] `data/src/api.rs`: description store (load URL / upload / refresh), curl requests per login kind, OAuth flows
       (reuse ADR 0034 / 0058 code, device flow new), rate limit, tool answers; control ops `apiTools` / `apiCall`;
       stdio tools; MCP log kind; Reset removes `catalog/api-*.json` and the `api …` secrets
-- [ ] Data tab → Data Catalog: API section (operations by tag, detail with schemas, source + Refresh / Upload New
+- [x] Data tab → Data Catalog: API section (operations by tag, detail with schemas, source + Refresh / Upload New
       Version / Show File, excluded operations greyed with the reason); `find_data` ranking of visible operations
-- [ ] Remote MCP review: "Blocked" → "Excluded" (UI labels in `RemoteServerCard.vue` / `ToolsPane.vue`, types,
+- [x] Remote MCP review: "Blocked" → "Excluded" (UI labels in `RemoteServerCard.vue` / `ToolsPane.vue`, types,
       mocks, guide; stored `access: blocked` read as excluded, written as `excluded` –
       `molecp_catalog::remote::Access`), refused calls recorded as Excluded
-- [ ] Excluded check on the built request + method-override refusal (`molecp-api`, self-test cases with `%2F`,
+- [x] Excluded check on the built request + method-override refusal (`molecp-api`, self-test cases with `%2F`,
       `%2e%2e`, `;`, override headers / `_method`), MCP log outcome `excluded`, no counter outside the
       Activity tab
-- [ ] settings: per-module review (`apiReview`: read / write / excluded), write access, mTLS file paths,
+- [x] settings: per-module review (`apiReview`: read / write / excluded), write access, mTLS file paths,
       `ca-file` override
-- [ ] app commands `commands/servers/api.rs` + UI: module editor (login form pre-filled from `securitySchemes`),
+- [x] app commands `commands/servers/api.rs` + UI: module editor (login form pre-filled from `securitySchemes`),
       "Load from URL" / "Upload file…", operation review list (search, read/write/hidden, bulk by tag / method),
       login / test call, Settings → MCP section; mocks
-- [ ] Requirements: curl already listed – mark it needed for api modules (`Usage` flag); `ntlm` / `negotiate` /
+- [~] Requirements: curl already listed – mark it needed for api modules (`Usage` flag); `ntlm` / `negotiate` /
       `aws-sigv4` need a curl build with that feature: check `curl -V` features and show it
-- [ ] `testenv/api/`: see Verification; `setup.sh` + `check_all` + README rows; `dev-connections.yaml` entries
+      (done: `Usage::api` lists curl; the curl feature check is in the backlog)
+- [x] `testenv/api/`: see Verification; `setup.sh` + `check_all` + README rows; `dev-connections.yaml` entries
       `dev-api-<auth>`
-- [ ] Docs: guide section + screenshots (mock UI), CHANGELOG, `00-project.md` rows + files list, backlog
+      (done as `dev-api-direct` with one module per login kind + `dev-api-tunnel`; no https/mTLS, no dynamic
+      registration, no combined header keys in the test server – backlog)
+- [x] Docs: guide section + screenshots (mock UI), CHANGELOG, `00-project.md` rows + files list, backlog
 
 ## Verification
 - `testenv/api/` – one container `api-rest` (Python standard library only, like `mcp/`) serving a small shop API

@@ -247,14 +247,15 @@ const title = computed(() => {
           </template>
 
           <template v-else-if="dialog.kind === 'mcpWrite'">
-            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to run <b>{{ dialog.tool }}</b> on the remote MCP server {{ dialog.server }}.</span>
-            <span class="msg orange">You marked this tool as writing, so it may change data.</span>
+            <span v-if="dialog.api" class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to call <b>{{ dialog.tool }}</b> of the API {{ dialog.server }}.</span>
+            <span v-else class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to run <b>{{ dialog.tool }}</b> on the remote MCP server {{ dialog.server }}.</span>
+            <span class="msg orange">You marked this {{ dialog.api ? "operation" : "tool" }} as writing, so it may change data.</span>
             <pre class="args selectable">{{ dialog.arguments }}</pre>
           </template>
 
           <template v-else-if="dialog.kind === 'mcpLogin'">
-            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to use the tools of the remote MCP server <b>{{ dialog.server }}</b>, but you are not logged in.</span>
-            <span class="msg">“Log in…” opens the server's login page in your browser. The request continues once you are logged in.</span>
+            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to use <b>{{ dialog.server }}</b>, but you are not logged in.</span>
+            <span class="msg">“Log in…” opens the login page in your browser. The request continues once you are logged in.</span>
           </template>
 
           <template v-else-if="dialog.kind === 'fileAccess'">

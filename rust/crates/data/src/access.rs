@@ -121,6 +121,13 @@ pub trait Approver: Send + Sync {
         false
     }
 
+    /// Before every call of an API operation the user classified as writing (ADR 0060). `api`: "connection · module",
+    /// `operation`: "POST /invoices", `request`: method, path and body as sent. Default: not allowed.
+    fn ask_api_write(&self, api: &str, operation: &str, request: &str, client: Option<&str>) -> bool {
+        let _ = (api, operation, request, client);
+        false
+    }
+
     /// An AI assistant called a tool of a remote MCP server that needs a login (OAuth, ADR 0034): ask like a tunnel
     /// approval instead of failing with "not logged in" (user's wish 2026-11-26). Default: not allowed.
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {

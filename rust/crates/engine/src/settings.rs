@@ -173,8 +173,29 @@ pub struct RemoteMcpSettings {
 #[serde(rename_all = "camelCase")]
 pub struct ToolReview {
     pub fingerprint: String,
-    /// `read`, `write` or `blocked`.
+    /// `read`, `write` or `excluded` (`blocked` of older builds is read as excluded – ADR 0060).
     pub access: String,
+}
+
+/// Device settings of one API module (ADR 0060): the operation review, write access and the client certificate / CA
+/// files – on this device only, never exported (the files' passphrase lives in the secret store).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiModuleSettings {
+    /// Write operations may be offered (each call still asks).
+    #[serde(default)]
+    pub write_access: bool,
+    /// Operation id → the decision and the fingerprint it was made for.
+    #[serde(default)]
+    pub operations: BTreeMap<String, ToolReview>,
+    /// `mtls: yes`: client certificate and key files (PEM).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_cert: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_key: String,
+    /// Own CA file for an internal TLS certificate – never "insecure".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_file: String,
 }
 
 /// May AI assistants store file summaries (ADR 0037)? `None` in the settings = not chosen yet (asked once).
@@ -253,6 +274,9 @@ pub struct Settings {
     /// on this device only, never exported.
     #[serde(default)]
     pub mcp_remote: BTreeMap<String, RemoteMcpSettings>,
+    /// API modules (ADR 0060), key `<connection id>/<module name>`.
+    #[serde(default)]
+    pub api_modules: BTreeMap<String, ApiModuleSettings>,
     #[serde(default)]
     pub sftp_user_overrides: BTreeMap<String, String>,
     /// Your settings of files and mount modules (ADR 0048), key `<server id>/<module key>`.
@@ -400,6 +424,7 @@ fn unreachable_defaults() -> Settings {
         port_overrides: BTreeMap::new(),
         mount_overrides: BTreeMap::new(),
         mcp_remote: BTreeMap::new(),
+        api_modules: BTreeMap::new(),
         sftp_user_overrides: BTreeMap::new(),
         file_module_settings: BTreeMap::new(),
         sqlite_cache_plain: BTreeSet::new(),

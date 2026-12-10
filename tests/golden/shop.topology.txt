@@ -5,6 +5,7 @@ servers column 3
 3 server shop-db1 <- ssh ShopJump | db1.shop.example.com:2222 [shop]
 4 database shop-db1+mysql <- forward shop-db1 :33101 | → /var/run/mysqld/mysqld.sock · mysql [shop]
 4 mcp shop-db1+common <- forward shop-db1 :48901 | → 127.0.0.1:8080 [shop]
+4 api shop-db1+billing <- forward shop-db1 :48991 | → 127.0.0.1:8081 [shop]
 3 server shop-replica1 <- ssh ShopJump | replica1.shop.example.com:2222 [shop]
 4 database shop-replica1+mysql <- forward shop-replica1 :33102 | → 127.0.0.1:3306 · mysql [shop]
 4 database shop-replica1+reporting <- forward shop-replica1 :48102 | → 127.0.0.1:5432 · postgresql [shop]
@@ -22,3 +23,4 @@ servers column 3
 4 database my-sandbox+postgres <- forward my-sandbox :48110 | → 127.0.0.1:5432 · postgresql [personal]
 4 mcp team-mcp+common <- url @this | https://mcp.example.com/mcp
 4 folder shared-docs+handbook <- local @this | ~/Documents/shop-handbook
+4 api payments-api+payments <- url @this | https://api.payments.example.com

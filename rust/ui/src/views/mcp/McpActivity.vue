@@ -66,9 +66,9 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
 });
 
-const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", other: "ellipsis" };
-const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", unfinished: "Unfinished" };
-const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" ? "warn" : "bad");
+const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", other: "ellipsis" };
+const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished" };
+const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" ? "warn" : "bad");
 const timeText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const durationText = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 const sizeText = bytesText;
@@ -227,7 +227,7 @@ async function doDelete() {
             <span class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
             <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
             <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
-            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' }">{{ e.request ?? "" }}</span>
+            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' }">{{ e.request ?? "" }}</span>
             <span class="acts d-row">
               <button v-if="hasSql(e)" class="d-icon-btn" :disabled="isCut(e)" v-dtip="openTip(e)" aria-label="Open in Query" @click.stop="openInQuery(e)">
                 <DIcon name="open-query" :size="12" />

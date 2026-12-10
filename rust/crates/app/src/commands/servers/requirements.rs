@@ -234,6 +234,8 @@ struct Usage {
     /// A `SQLite` module reads its copy on this computer (ADR 0052) – sqlite3 on the server is the server's business.
     sqlite_local: bool,
     remote_mcp: bool,
+    /// API modules (ADR 0060): curl is their HTTP transport; logins live in the secret store.
+    api: bool,
     aws_ssm: bool,
 }
 
@@ -297,6 +299,14 @@ impl Usage {
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active
             remote_mcp: molecp_data::remote::endpoints(catalog).iter().any(|e| {
                 !settings.module_off(&e.connection, &e.module)
+                    && e.tunnel
+                        .as_ref()
+                        .is_none_or(|(server, _, _)| connect_ids.contains(&server.as_str()))
+            }),
+            // like remote MCP: a direct module is always usable, a tunnelled one when its connection is active
+            api: molecp_data::api::endpoints(catalog).iter().any(|e| {
+                e.module.ai != AiAccess::Off
+                    && !settings.module_off(&e.connection, &e.module.name)
                     && e.tunnel
                         .as_ref()
                         .is_none_or(|(server, _, _)| connect_ids.contains(&server.as_str()))
@@ -501,10 +511,13 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
     // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
     // Linux has it in most installs
     // and Monitor (ADR 0058)
-    if usage.remote_mcp || settings.update_check || settings.monitor_enabled {
+    if usage.remote_mcp || usage.api || settings.update_check || settings.monitor_enabled {
         let mut uses = Vec::new();
         if usage.remote_mcp {
             uses.push("remote MCP servers (gateway for AI assistants)");
+        }
+        if usage.api {
+            uses.push("API modules (calls for AI assistants)");
         }
         if settings.monitor_enabled {
             uses.push("Monitor (web page checks)");
@@ -572,8 +585,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             tray.note = Some("Enable it in the Extensions app afterwards and log in again.".into());
             list.push(tray);
         }
-        // passwords, PINs, database logins and OAuth tokens of remote MCP servers live in it
-        if usage.ssh || usage.remote_mcp {
+        // passwords, PINs, database logins, OAuth tokens of remote MCP servers and API logins live in it
+        if usage.ssh || usage.remote_mcp || usage.api {
             let mut store = Requirement::new(
                 "secretService",
                 "Secret Service (GNOME Keyring / KWallet)",
@@ -717,6 +730,7 @@ mod tests {
             redis: true,
             sqlite_local: true,
             remote_mcp: true,
+            api: true,
             aws_ssm: true,
         };
         for item in needed(everything, &Settings::default(), &ctx) {

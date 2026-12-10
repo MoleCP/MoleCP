@@ -57,7 +57,7 @@ function select(t: SettingsTab) {
 function applySection(tab: SettingsTab | null, section: SettingsSection | null | undefined) {
   if (!section) return;
   if (tab === "connections" && (section === "servers" || section === "export")) st.setUi("serversSection", section);
-  if (tab === "mcp" && (section === "general" || section === "remote" || section === "files")) st.setUi("mcpSection", section);
+  if (tab === "mcp" && (section === "general" || section === "remote" || section === "apis" || section === "files")) st.setUi("mcpSection", section);
 }
 // The route's tab applies once, when the settings are loaded (later reloads must not reset the user's choice).
 let routeTabApplied = false;

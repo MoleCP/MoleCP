@@ -180,7 +180,7 @@ export interface McpField {
   options: string[];
 }
 
-export type McpToolAccess = "read" | "write" | "blocked";
+export type McpToolAccess = "read" | "write" | "excluded";
 
 export interface McpTool {
   name: string;
@@ -713,7 +713,9 @@ export type DataEvent =
   | { name: "mcp-sessions"; payload: Record<string, never> }
   /** Update check (ADR 0057): checking, result or error changed */
   | { name: "app-update"; payload: UpdateView }
-  | { name: "monitor"; payload: MonitorView };
+  | { name: "monitor"; payload: MonitorView }
+  /** API device login (ADR 0060): the code to confirm in the browser */
+  | { name: "api-device-code"; payload: { key: string; userCode: string; url: string } };
 
 type EventPayload<N extends DataEvent["name"]> = Extract<DataEvent, { name: N }>["payload"];
 

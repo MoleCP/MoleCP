@@ -3,7 +3,7 @@
 // estimates, columns; Connect, Update Now, delete, show the file, database login, "Add to Glossary". Remote MCP
 // servers too (their tables come from the reviewed tools – no database login).
 // "Connect" right here: before, Update Now was only disabled while the tunnel was down (2026-11-26).
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { openMenuBelow } from "../../components/data/menu";
 import { dateText, engineTitle } from "../../components/data/dataFormat";
 import { vDtip } from "../../components/data/tooltip";
@@ -16,7 +16,8 @@ import DIcon from "../../components/data/DIcon.vue";
 import DSplitter from "../../components/data/DSplitter.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
 import DModal from "../../components/data/DModal.vue";
-import { api } from "../../lib/api";
+import { api, type ApiModuleView } from "../../lib/api";
+import ApiCatalog from "./ApiCatalog.vue";
 
 const store = useMcpCatalog();
 const glossary = useGlossary();
@@ -27,7 +28,31 @@ const columnsHeight = ref(220);
 onMounted(() => {
   void store.start();
   void glossary.start();
+  void loadApis();
 });
+
+// API modules (ADR 0060): their descriptions are part of the catalog – a selected API replaces the server view.
+const apis = ref<ApiModuleView[]>([]);
+const apiKey = ref<string | null>(null);
+const apiModule = computed(() => apis.value.find((a) => a.key === apiKey.value) ?? null);
+async function loadApis() {
+  try {
+    apis.value = (await api.apiModules()).filter((a) => a.ai !== "off");
+  } catch {
+    apis.value = [];
+  }
+}
+function selectServer(id: string) {
+  apiKey.value = null;
+  store.select(id);
+}
+function apiChanged(view: ApiModuleView) {
+  apis.value = apis.value.map((a) => (a.key === view.key ? view : a));
+}
+function apiStatus(a: ApiModuleView): string {
+  if (!a.loaded) return "description not loaded";
+  return `${a.operations.length} operations · ${dateText(a.loaded)}`;
+}
 
 function tunnelTip(server: CatalogServer): string {
   // MCP servers: connected = an open session (ADR 0036 addendum 2026-11-27)
@@ -75,7 +100,7 @@ function addToGlossary(table: string) {
 <template>
   <div class="d-row d-grow" style="align-items: stretch">
     <div class="d-col" :style="{ width: `${listWidth}px`, flex: 'none', background: 'var(--d-side)', overflowY: 'auto', padding: '6px' }">
-      <div v-for="server in store.servers" :key="server.id" class="g-list-row" :class="{ 'g-on': server.id === store.serverId }" @click="store.select(server.id)">
+      <div v-for="server in store.servers" :key="server.id" class="g-list-row" :class="{ 'g-on': !apiModule && server.id === store.serverId }" @click="selectServer(server.id)">
         <span
           v-dtip="tunnelTip(server)"
           :style="{ color: server.tunnel.state === 'connected' ? 'var(--d-ok)' : 'var(--d-faint)' }"
@@ -89,13 +114,25 @@ function addToGlossary(table: string) {
         <span v-if="server.kind === 'mcp'" v-dtip="'Remote MCP server – tables from its tools'" class="d-caption g-sub" style="border: 1px solid var(--d-line); border-radius: 4px; padding: 0 4px">MCP</span>
       </div>
       <div v-if="!store.servers.length" class="d-center d-muted d-caption">No server with a MySQL or PostgreSQL forward or an MCP server.</div>
+      <template v-if="apis.length">
+        <div class="d-caption g-sub" style="padding: 10px 6px 4px; font-weight: 600">APIs</div>
+        <div v-for="a in apis" :key="a.key" class="g-list-row" :class="{ 'g-on': a.key === apiKey }" @click="apiKey = a.key">
+          <span class="g-sub"><DIcon name="link" :size="12" /></span>
+          <div class="d-col d-grow">
+            <span class="d-ellipsis">{{ a.title }}</span>
+            <span class="d-caption g-sub">{{ apiStatus(a) }}</span>
+          </div>
+          <span v-if="a.ai === 'named'" v-dtip="'Only used when you name this API'" class="g-sub"><DIcon name="hand" :size="13" /></span>
+        </div>
+      </template>
       <span class="d-grow" />
       <button class="d-btn" style="margin: 8px 4px 4px" v-dtip="'Delete every stored catalog: the tables of all servers, the table lists of MCP servers and the file catalogs (paths, checksums, AI summaries). Databases are collected again on the next connect.'" @click="confirmClearAll = true">
         <DIcon name="trash" :size="13" />Clear All…
       </button>
     </div>
     <DSplitter v-model:size="listWidth" axis="x" :min="220" :max="380" />
-    <div v-if="store.server" class="d-col d-grow">
+    <ApiCatalog v-if="apiModule" :module="apiModule" @changed="apiChanged" />
+    <div v-else-if="store.server" class="d-col d-grow">
       <!-- flex: none – with 250 tables the header shrank and the table was drawn over the login line (2026-11-25) -->
       <div class="d-col" style="flex: none; padding: 12px; gap: 4px; border-bottom: 1px solid var(--d-line)">
         <div class="d-row">

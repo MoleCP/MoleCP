@@ -1,6 +1,7 @@
 # 0060 API modules: REST APIs for AI assistants from an OpenAPI / Swagger description
 **Status:** accepted (2026-12-10, with the user – also the new dependency `saphyr-parser`, ADR 0001) – plan
-`2026-12-api-modules.md`, mockup `../plan/mockups/api-modules.html`; not built yet. Extends 0033 (modules), 0034
+`2026-12-api-modules.md`, mockup `../plan/mockups/api-modules.html`; built 2026-12-10 (Data tab tables from API
+answers still open). Extends 0033 (modules), 0034
 (curl transport, OAuth, tool review), 0040 (MCP log), 0043 (secrets), 0058 (OAuth client credentials).
 
 **Context:** The user wants AI assistants to use REST APIs – internal ones behind jump hosts as well as public ones,

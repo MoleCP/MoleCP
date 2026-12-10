@@ -23,6 +23,7 @@ molecp-ssh = { path = "../ssh" }
 molecp-data = { path = "../data" }
 molecp-sql = { path = "../sql" }
 molecp-catalog = { path = "../catalog" }
+molecp-api = { path = "../api" }                   # API modules: review states, operation views (ADR 0060)
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"             # native open/save panels (opened by Rust, never by the web view)
 tauri-plugin-clipboard-manager = "2"  # copy commands, JDBC URLs, rows (written by Rust)

@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager as _};
 use super::Handler;
 use crate::core::AppCore;
 
+pub mod api;
 pub mod drafts;
 pub mod editor;
 pub mod export;
@@ -37,6 +38,16 @@ pub const COMMANDS: &[&str] = &[
     "connections_import_review",
     "connections_import_apply",
     "connections_export",
+    "api_modules",
+    "api_load",
+    "api_upload",
+    "api_remove_spec",
+    "api_review",
+    "api_write_access",
+    "api_save_login",
+    "api_login",
+    "api_pick_file",
+    "api_operation_text",
     "remote_mcp_list",
     "remote_mcp_login",
     "remote_mcp_logout",
@@ -123,6 +134,16 @@ pub fn handler() -> Handler {
         editor::connections_import_review,
         editor::connections_import_apply,
         editor::connections_export,
+        api::api_modules,
+        api::api_load,
+        api::api_upload,
+        api::api_remove_spec,
+        api::api_review,
+        api::api_write_access,
+        api::api_save_login,
+        api::api_login,
+        api::api_pick_file,
+        api::api_operation_text,
         remote_mcp::remote_mcp_list,
         remote_mcp::remote_mcp_login,
         remote_mcp::remote_mcp_logout,

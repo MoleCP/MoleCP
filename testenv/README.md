@@ -4,7 +4,8 @@ Small Docker setup with SSH hosts, file accounts, MySQL, PostgreSQL, MCP servers
 dummy data, so the app can be tested without production servers – on macOS and on a Linux desktop. About 450 MB RAM.
 
 Names say what a thing is. Containers: `ssh-*` = SSH hosts, `sftp-only` / `scp-only` = file accounts, `db-*` =
-databases, `mcp-*` = MCP servers, `web-internal` = a web app only reachable inside the network. Connections:
+databases, `mcp-*` = MCP servers, `api-*` = REST test API, `web-internal` = a web app only reachable inside the
+network. Connections:
 `dev-<target>-<login>` (e.g. `dev-mysql-key` = the MySQL host with the test key, `dev-mysql-yubikey` = the same host with
 your security key).
 
@@ -15,12 +16,14 @@ your security key).
   │ ssh-multidb      :42124 password,   │        │ ssh-postgres.molecp.test ── tcp ──▶ db-postgres (PostgreSQL 17) │
   │                         passphrase  │        │ mcp-oauth.molecp.test:8080  common MCP (OAuth) ─▶ db-mysql       │
   │ sftp-only        :42125 SFTP only   │        │ web-internal.molecp.test:8080  internal web app (static page)   │
+  │ api-rest.molecp.test:8080  REST test API (bearer, via jump)     │
   │ scp-only         :42126 no SFTP     │        │ ssh-multidb ── tcp ──▶ db-mysql, db-postgres;                    │
   │ ssh-noforward    :42127 no forwards │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
   │ ssh-otp          :42128 key + code  │        │ ssh-noforward ── (every forward refused) ✕ web-internal         │
   │ ssh-nologin      :42129 nologin     │        │ ssh-nologin ── tcp ──▶ web-internal                             │
   │ mcp-oauth-public :42180 MCP (OAuth) │        └───────────────────────────────────────────────────────────────┘
   │ mcp-open-public  :42181 MCP, no auth│
+  │ api-rest-public  :42190 REST API    │
   └─────────────────────────────────────┘
   local folder: testenv/local-files (dev-local-folder, no container)
 ```
@@ -80,6 +83,8 @@ the next `up`); keys and `.env` stay.
 | `dev-local-folder` (dev-files) | none | **local folder** module (`testenv/local-files`, no SSH): access dialog, metadata, hidden `.private/` and `.env.sample` stay out, `max-age: 72` |
 | `dev-mcp-oauth-direct` (dev-mcp) | OAuth in the browser, user `dev`, password `DEV_MCP_PASSWORD` | MCP-only connection **without SSH**: the common MCP server once more as `mcp-oauth-public`, reachable by domain at `http://mcp.molecp.localhost:42180/mcp` (`*.localhost` = 127.0.0.1 without `/etc/hosts`; with `--host` the given address) – OAuth login, tool review, Data tab and MCP gateway without a tunnel |
 | `dev-mcp-open-direct` (dev-mcp) | none | MCP server **without login** (`auth: none`, `mcp-open-public`, port 42181): Connect works without a browser page |
+| `dev-api-direct` (dev-api) | per module – `DEV_API_PASSWORD` (key, token, password, client secret, AWS secret; key id `AKIDMOLECPTEST`), browser / device pages: user `dev` | **API modules** (ADR 0060) without SSH: `api-rest-public` at `http://api.molecp.localhost:42190` – one module per login kind (`open` none, `key` header, `basic`, `digest`, `client` OAuth client credentials, `code` OAuth code + PKCE, `device` device code, `oidc` discovery, `aws` Signature V4), descriptions loaded from the API (OpenAPI 3.0 JSON, 3.1 YAML), `open` with `exclude: deleteCustomer` (invisible to the AI, calls refused, "Excluded" in the Activity tab). Writes (`refundInvoice`, `deleteCustomer`) only after write access + approval |
+| `dev-api-tunnel` (dev-api) | test key + bearer token `DEV_API_PASSWORD` | API module **through its own tunnel** (jump host → `api-rest.molecp.test:8080`, local port 48995), Swagger 2.0 description |
 | `dev-web-forward` (dev-forward) | test key | **forward module** with `open:` – connection without terminal; Connect, then "Open" shows the `web-internal` page on `http://127.0.0.1:48310/` |
 | `dev-web-noforward` (dev-forward) | test key | **login without port forwarding** (`ssh-noforward`, `AllowTcpForwarding no`): the tunnel logs in and listens; "Open" (or any connection to `127.0.0.1:48311`) is refused by the server (`open failed: administratively prohibited`) → the app ends the tunnel with "Port forwarding not allowed for this login". The terminal works |
 | `dev-web-nologin` (dev-forward) | test key | **login shell `/sbin/nologin`** (`ssh-nologin`): tunnel ("Open" on `127.0.0.1:48312`), file browser and Test Login work; the terminal is checked over the master before a window opens → no window, the row shows "The server allows no shell for this login" with the server's message, Test Login adds the same note. Variant: `SFTP_SUBSYSTEM=external` on the container (sftp-server binary started through the login shell) – then SFTP fails too |
@@ -139,6 +144,25 @@ claude mcp add --transport http dev-direct-mcp http://mcp.molecp.localhost:42180
 
 `MCP_AUTH=none` in `.env` (then `docker compose up -d`) switches OAuth off (`mcp-oauth`, `mcp-oauth-public`). Tokens live in memory – after a
 container restart the client logs in again.
+
+## REST test API (API modules)
+
+`api/server.py` (Python standard library) serves one billing API under a path prefix per login kind – `none`,
+`apikey`, `apikey-query`, `apikey-cookie`, `bearer`, `basic`, `digest`, `oauth`, `aws` – with OAuth endpoints under
+`/oauth2/` (client credentials, code + PKCE with a login form, device code with `/oauth2/activate`, refresh tokens),
+OIDC discovery and the descriptions under `/spec/` (`openapi-3.0.json`, `openapi-3.1.yaml`, `swagger-2.0.json`). Hostile
+descriptions for the parser limits: `hostile-aliases.yaml` (alias bomb), `hostile-deep.json` (nesting),
+`hostile-big.yaml` (≈ 25 MB), `hostile-ref-loop.json` (`$ref` cycle), `hostile-text.yaml` (texts that try to instruct the
+assistant – upload it to see how the answers are wrapped). Limits: `GET /<prefix>/invoices?count=100000` passes the
+2 MB answer cap, `GET /<prefix>/slow?seconds=N` answers late. NTLM and Kerberos (`negotiate`) and client certificates
+(`mtls`) are not covered here – they need a Windows domain / a TLS server.
+
+The server runs without Docker as well (one test value for everything):
+
+```bash
+P=test-secret; API_PASSWORD=$P API_KEY=$P API_TOKEN=$P API_CLIENT_SECRET=$P API_AWS_SECRET=$P python3 testenv/api/server.py
+MOLECP_TEST_API_URL=http://127.0.0.1:8080 MOLECP_TEST_API_PASSWORD=$P rust/cargo test -p molecp-data --test api_e2e
+```
 
 ## Linux desktop in a VM, Docker on the Mac
 
