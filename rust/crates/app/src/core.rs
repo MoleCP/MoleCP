@@ -374,6 +374,28 @@ impl AppCore {
         app_update.set_on_change(Box::new(move |view| {
             let _ = update_events.emit("app-update", view);
         }));
+        // the What's new window (plan 2026-12-update-notice): after the first check of this app run, once per version,
+        // unfocused – never later in the run, never from "Check Now"
+        let update_app = app.clone();
+        app_update.set_on_found(Box::new(move |available| {
+            use tauri::Manager as _;
+            let Some(core) = update_app.try_state::<AppCore>() else {
+                return;
+            };
+            let settings = core.settings();
+            let found = molecp_core::update::Version::parse(&available.version);
+            let shown = settings
+                .update_shown
+                .as_deref()
+                .and_then(molecp_core::update::Version::parse);
+            if !settings.update_check || !settings.update_popup || found.is_none() || found <= shown {
+                return;
+            }
+            core.update_settings(|s| s.update_shown = Some(available.version.clone()));
+            if let Err(e) = crate::commands::connect::windows::open_update_window(&update_app, false) {
+                eprintln!("{e}");
+            }
+        }));
         let update_engine = Arc::downgrade(&engine);
         app_update.start(move || update_engine.upgrade().is_some_and(|e| e.settings().update_check));
 
