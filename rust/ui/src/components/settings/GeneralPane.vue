@@ -63,6 +63,14 @@ async function openUpdate(target: "download" | "release") {
     updateError.value = String(e);
   }
 }
+async function openWhatsNew() {
+  updateError.value = null;
+  try {
+    await api.openUpdateWindow();
+  } catch (e) {
+    updateError.value = String(e);
+  }
+}
 const projectError = ref<string | null>(null);
 /** Reset dialog (ADR 0039): null = closed */
 const reset = ref<"cache" | "all" | null>(null);
@@ -142,12 +150,19 @@ async function copyDiagnostics() {
         <input type="checkbox" :checked="s.updateCheck" @change="toggleUpdateCheck" />
         Check for new versions
       </label>
+      <label class="check sub" :class="{ disabled: !s.updateCheck }" v-tip="'Once per version, shortly after MoleCP starts: a small window with the changes and Download Update. It does not take the keyboard – you can keep typing.'">
+        <input type="checkbox" :checked="s.updatePopup" :disabled="!s.updateCheck" @change="st.patch({ updatePopup: !s.updatePopup })" />
+        Show new versions in a popup at app start
+      </label>
       <template v-if="update?.available">
         <div class="row">
           <Icon name="download" />
           <strong>Version {{ update.available.version }} is available</strong>
           <button v-if="update.available.fileName" class="link icon-link" v-tip="update.available.fileName" @click="openUpdate('download')">
             <Icon name="download" />Download for {{ update.available.platform }}
+          </button>
+          <button class="link icon-link" v-tip="'The changes of every newer version'" @click="openWhatsNew">
+            <Icon name="info" />What's new
           </button>
           <button class="link icon-link" v-tip="'The release page on GitHub – changes and every file'" @click="openUpdate('release')">
             <Icon name="openExternal" />Release Notes
@@ -197,6 +212,7 @@ async function copyDiagnostics() {
 
 <style scoped>
 .path { max-width: 380px; }
+.sub { padding-left: 20px; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .logo {
   width: 88px; height: 88px; border-radius: 20px; position: relative; z-index: 1;

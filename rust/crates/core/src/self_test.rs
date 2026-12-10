@@ -943,6 +943,86 @@ fn update_check(c: &mut Checks) {
         newest(&[release("v0.14.0", &["MoleCP_0.14.0_amd64.deb"])], current, mac).is_some_and(|o| o.download.is_none()),
         "update: without a file for this computer only the release page is linked",
     );
+    update_notes(c);
+}
+
+/// Release notes in the What's new window: untrusted text from the release page – plain blocks only, the install
+/// part `release.yml` appends is dropped, the size is capped.
+fn update_notes(c: &mut Checks) {
+    use crate::update::{NoteBlock, Release, Span, Version, newest, note_blocks};
+    let text = |s: &str| Span::Text(s.to_owned());
+    let blocks = note_blocks(
+        "- **Monitor – groups**: checks can be grouped\n  and paused together.\n  - nested `Ctrl+Enter`\n\n\
+         ### Build 2026-12-18\n\nA paragraph.\n\n## Install\n\n| Your computer | File |\n- not shown",
+    );
+    c.expect(
+        blocks
+            == vec![
+                NoteBlock::Item {
+                    depth: 0,
+                    spans: vec![
+                        Span::Bold("Monitor – groups".to_owned()),
+                        text(": checks can be grouped and paused together."),
+                    ],
+                },
+                NoteBlock::Item {
+                    depth: 1,
+                    spans: vec![text("nested "), Span::Code("Ctrl+Enter".to_owned())],
+                },
+                NoteBlock::Heading(vec![text("Build 2026-12-18")]),
+                NoteBlock::Paragraph(vec![text("A paragraph.")]),
+            ],
+        "update notes: items, nesting, headings, bold and code; the install part is dropped",
+    );
+    c.expect(
+        note_blocks("<img src=x onerror=alert(1)> [click](javascript:alert(1)) **[docs](https://example.com)**")
+            == vec![NoteBlock::Paragraph(vec![
+                text("<img src=x onerror=alert(1)> click "),
+                Span::Bold("docs".to_owned()),
+            ])],
+        "update notes: HTML stays text, link targets are dropped",
+    );
+    c.expect(
+        note_blocks("a\u{1b}[31mred\u{7}\r\n**unclosed `tick")
+            == vec![NoteBlock::Paragraph(vec![text("a[31mred **unclosed `tick")])],
+        "update notes: control characters are dropped, unclosed markers stay text",
+    );
+    let long = "- é item\n".repeat(4000);
+    let blocks = note_blocks(&long);
+    c.expect(
+        blocks.len() <= 201 && blocks.last() == Some(&NoteBlock::Paragraph(vec![text("… more on the release page")])),
+        "update notes: long notes are cut and point to the release page",
+    );
+    let release = |tag: &str, notes: &str| Release {
+        tag: tag.to_owned(),
+        published: Some("2026-12-18T09:12:00Z".to_owned()),
+        notes: notes.to_owned(),
+        ..Release::default()
+    };
+    let current = Version {
+        major: 0,
+        minor: 13,
+        patch: 0,
+    };
+    let mut pre = release("v0.16.0", "pre");
+    pre.prerelease = true;
+    let offer = newest(
+        &[
+            release("v0.14.0", "- b"),
+            pre,
+            release("v0.15.0", "- a"),
+            release("v0.13.0", "- old"),
+        ],
+        current,
+        None,
+    );
+    c.expect(
+        offer.is_some_and(|o| {
+            o.notes.iter().map(|n| n.version.to_string()).collect::<Vec<_>>() == ["0.15.0", "0.14.0"]
+                && o.notes[0].published.as_deref() == Some("2026-12-18")
+        }),
+        "update notes: every newer regular release, newest first, with its date",
+    );
 }
 
 #[cfg(test)]

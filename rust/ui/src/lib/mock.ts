@@ -144,6 +144,7 @@ const settings: Settings = {
   menuBarEnabled: true,
   showWindowAtLaunch: false,
   updateCheck: true,
+  updatePopup: true,
   monitorEnabled: true,
   monitorMcp: true,
   launchAtLogin: true,
@@ -912,15 +913,45 @@ function openWindow(hash: string) {
   window.open(`${location.pathname}${hash}`, "_blank", "width=900,height=620");
 }
 
-/** Update check (ADR 0057) in the mock: up to date at first, "Check Now" finds 0.14.0. */
+/** Update check (ADR 0057) in the mock: up to date at first, "Check Now" finds 0.14.0 (and 0.13.1 in the notes). */
 const MOCK_UPDATE: UpdateAvailable = {
   version: "0.14.0",
   fileName: "MoleCP_0.14.0_macos_universal.dmg",
   platform: "macOS",
   installHint:
     "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not notarized: allow it once in System Settings → Privacy & Security → Open Anyway.",
+  // invented notes in the shape Rust sends (molecp_core::update::note_blocks)
+  notes: [
+    {
+      version: "0.14.0",
+      published: "2026-12-08",
+      blocks: [
+        { kind: "item", depth: 0, spans: [{ kind: "bold", text: "What's new window" }, { kind: "text", text: ": new versions are shown once at app start, with these notes." }] },
+        { kind: "item", depth: 0, spans: [{ kind: "bold", text: "Monitor – groups" }, { kind: "text", text: ": checks can be grouped and paused together." }] },
+        { kind: "item", depth: 1, spans: [{ kind: "text", text: "Pause a whole group from its header." }] },
+        { kind: "item", depth: 0, spans: [{ kind: "text", text: "Data tab: " }, { kind: "code", text: "Ctrl+Enter" }, { kind: "text", text: " runs the statement under the cursor." }] },
+        { kind: "item", depth: 0, spans: [{ kind: "text", text: "Fixed: the panel kept an old tunnel state after the network changed." }] },
+      ],
+    },
+    {
+      version: "0.13.1",
+      published: "2026-12-02",
+      blocks: [
+        { kind: "heading", depth: 0, spans: [{ kind: "text", text: "Build 2026-12-02" }] },
+        { kind: "item", depth: 0, spans: [{ kind: "bold", text: "Less memory over long runs" }, { kind: "text", text: ": closing the main window now ends it instead of hiding it." }] },
+        { kind: "item", depth: 0, spans: [{ kind: "text", text: "Choose your SSH identity in the connection's Login." }] },
+      ],
+    },
+  ],
 };
-let updateView: UpdateView = { current: "0.14.0", checking: false, checkedAt: "2026-12-08 09:12:00", error: null, available: null };
+// the What's new window (#/update) of the mock opens with the newer release – its own page has no "Check Now"
+let updateView: UpdateView = {
+  current: "0.13.0",
+  checking: false,
+  checkedAt: "2026-12-08 09:12:00",
+  error: null,
+  available: location.hash.startsWith("#/update") ? MOCK_UPDATE : null,
+};
 const mockUpdate = (): UpdateView => (settings.updateCheck ? updateView : { ...updateView, checkedAt: null, available: null });
 
 const handlers: Record<string, (a: Args) => unknown> = {
@@ -965,6 +996,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
       updateView = { ...updateView, checking: false, checkedAt: "2026-12-08 10:42:00", error: null, available: MOCK_UPDATE };
       mockEmit("app-update", updateView);
     }, 800);
+  },
+  open_update_window: () => openWindow("#/update"),
+  update_popup_get: () => settings.updatePopup,
+  update_popup_set: (a) => {
+    settings.updatePopup = a["on"] === true;
   },
   open_update: (a) =>
     window.open(

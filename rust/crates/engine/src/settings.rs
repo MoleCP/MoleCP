@@ -318,6 +318,14 @@ pub struct Settings {
     /// once a day and suggests a newer one – never downloads or installs. Default on (user, 2026-12-08).
     #[serde(default = "yes")]
     pub update_check: bool,
+    /// Settings → General → "Show new versions in a popup at app start" (plan 2026-12-update-notice, ADR 0057
+    /// addendum): the What's new window, unfocused, once per version. The window's "Don't show update notices in a
+    /// popup" switches it off. Default on (user, 2026-12-10).
+    #[serde(default = "yes")]
+    pub update_popup: bool,
+    /// The version whose What's new window was shown – the app starts at every login, so it is remembered here.
+    #[serde(default)]
+    pub update_shown: Option<String>,
     #[serde(default = "yes")]
     pub launch_at_login: bool,
     /// "Open at login" reached the OS once – at the first start (default on) or by the toggle. From then on only the
@@ -423,6 +431,8 @@ fn unreachable_defaults() -> Settings {
         menu_bar_enabled: true,
         show_window_at_launch: false,
         update_check: true,
+        update_popup: true,
+        update_shown: None,
         launch_at_login: true,
         launch_at_login_applied: false,
         mcp_enabled: true,

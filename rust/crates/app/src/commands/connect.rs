@@ -55,6 +55,9 @@ pub const COMMANDS: &[&str] = &[
     "update_state",
     "update_check_now",
     "open_update",
+    "open_update_window",
+    "update_popup_get",
+    "update_popup_set",
     // overview
     "overview",
     "connect_topology",
@@ -133,6 +136,9 @@ pub fn handler() -> Handler {
         update_state,
         update_check_now,
         open_update,
+        open_update_window,
+        update_popup_get,
+        update_popup_set,
         overview,
         connect_topology,
         tunnel_connect,
@@ -613,6 +619,31 @@ async fn open_update(app: AppHandle, target: String) -> CmdResult<()> {
             .opener()
             .open_url(url, None::<&str>)
             .map_err(|e| format!("Could not open the browser: {e}"))
+    })
+    .await
+}
+
+/// The What's new window, opened by the user (panel link, Settings → General) – with focus.
+#[tauri::command]
+async fn open_update_window(app: AppHandle) -> CmdResult<()> {
+    let handle = app.clone();
+    blocking(app, move |_| windows::open_update_window(&handle, true)).await
+}
+
+/// Is the What's new window at app start on (`updatePopup`)? The window shows its checkbox from it.
+#[tauri::command]
+fn update_popup_get(app: AppHandle) -> bool {
+    app.try_state::<AppCore>()
+        .is_none_or(|core| core.settings().update_popup)
+}
+
+/// The What's new window's "Don't show update notices in a popup" (and Settings → General): only this one setting –
+/// the window may not call `settings_patch` (`UPDATE_COMMANDS` in main.rs).
+#[tauri::command]
+async fn update_popup_set(app: AppHandle, on: bool) -> CmdResult<()> {
+    blocking(app, move |core| {
+        core.update_settings(|s| s.update_popup = on);
+        Ok(())
     })
     .await
 }
@@ -1530,6 +1561,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 71);
+        assert_eq!(COMMANDS.len(), 74);
     }
 }
