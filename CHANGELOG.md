@@ -5,6 +5,12 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-11
+
+- **Monitor – double-click a check to see what it saw**: its result and page text, e.g. the error page. The window
+  shows the check's URL as a link that opens the page in your browser. A check that cannot run (login missing,
+  dependency gone) still opens its editor; *Check Now* stays in the buttons and the right-click menu.
+
 ### Build 2026-12-09
 
 - **Unlock password for saved values** (Settings → Keychain → *Unlock with*, also in the setup wizard): besides
