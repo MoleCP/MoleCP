@@ -280,8 +280,9 @@ connection, and database logins with IAM / Entra ID tokens.</p>
 finally group, teams and whether it is a team or personal connection.</figcaption></figure>
 <p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
 “Offer as jump host”: other connections can log in through it. The steps follow the type: a <b>local folder</b>, an
-<b>MCP server</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step; <b>Database</b> asks
-first whether it is on a server or a local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
+<b>MCP server</b>, an <b>API</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step (an MCP
+server or API behind a server gets a host for its tunnel); <b>Database</b> asks first whether it is on a server or a
+local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
 when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that
 file are never taken over. <b>Group</b> only arranges the list; <b>Teams</b> decide which connections a team export
 contains.</p>
@@ -501,7 +502,8 @@ three tools: <i>api_list</i> (the operations), <i>api_describe</i> (parameters a
   <li><b>Excluded</b> operations – by you or by the connection's <code>exclude</code> list – are invisible to your
     assistant, and calls to them are refused before anything is sent (also a request that only looks like another
     operation). With the activity log on, the Activity tab shows such attempts as <b>Excluded</b>.</li>
-  <li>An API behind a server is reached through the module's own tunnel (like an MCP server). Answers reach your
+  <li><b>New… → API</b> creates a connection with just the API, reached by its base URL. An API behind a server is
+    reached through the module's own tunnel (like an MCP server). Answers reach your
     assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.</li>
 </ul>
 
