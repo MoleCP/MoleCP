@@ -190,18 +190,18 @@ const update = useAppUpdate();
 <template>
   <div class="panel" :class="{ framed: !isMac() }">
     <header class="row">
-      <div class="col grow">
-        <span class="nowrap">
+      <div class="col grow head">
+        <span class="nowrap clip">
           <strong>MoleCP</strong>
           <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
-          <button
-            v-if="update?.available"
-            class="link small update"
-            v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
-            @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
-          ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
         </span>
-        <span class="muted small">{{ summary }}</span>
+        <span class="muted small clip" v-tip="summary">{{ summary }}</span>
+        <button
+          v-if="update?.available"
+          class="link small update clip"
+          v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
+          @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
+        ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
       </div>
       <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
       <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="b.tip" @click="openTab(b.tab)">
@@ -349,5 +349,8 @@ footer { gap: 6px; padding: 8px 10px; flex: none; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .version { margin-left: 5px; }
-.update { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; }
+/* the header text shrinks next to the page buttons instead of running under them; the update link has its own line */
+.head { min-width: 0; align-items: flex-start; }
+.clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update { display: inline-flex; align-items: center; gap: 3px; padding: 0; }
 </style>

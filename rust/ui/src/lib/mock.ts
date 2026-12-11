@@ -1013,7 +1013,7 @@ let updateView: UpdateView = {
   checking: false,
   checkedAt: "2026-12-08 09:12:00",
   error: null,
-  available: location.hash.startsWith("#/update") ? MOCK_UPDATE : null,
+  available: /^#\/(update|panel)/.test(location.hash) ? MOCK_UPDATE : null,
 };
 const mockUpdate = (): UpdateView => (settings.updateCheck ? updateView : { ...updateView, checkedAt: null, available: null });
 

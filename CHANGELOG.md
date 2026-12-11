@@ -31,6 +31,7 @@ entries are sorted by build date, newest first.
   no longer raises the badge or the panel's Attention block. *Don't Ignore* brings the warning back.
 - **Update on macOS**: the What's new window and Settings → General show the Terminal command that removes the
   quarantine flag from the new version, with a copy button.
+- Fixed: in the menu bar panel the *Update* link ran under the page buttons – it now has its own line.
 
 ### Build 2026-12-10
 
