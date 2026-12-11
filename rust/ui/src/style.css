@@ -12,6 +12,8 @@
   --line-strong: #c7c7cc;
   --row-hover: rgba(0, 0, 0, 0.04);
   --row-select: #d3e3fb;
+  /* main window sidebar (ADR 0061) */
+  --sidebar: #e3e3e6;
   --field: #ffffff;
   --field-line: #c9c9cd;
   --button: #ffffff;
@@ -51,6 +53,7 @@
   --line-strong: #4a4a4c;
   --row-hover: rgba(255, 255, 255, 0.05);
   --row-select: #1f3f6e;
+  --sidebar: #232325;
   --field: #1c1c1e;
   --field-line: #4a4a4c;
   --button: #3a3a3c;

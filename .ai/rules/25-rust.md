@@ -44,7 +44,7 @@ general rules in `15-coding.md` apply as well.
   pure-Rust crypto), one item with attributes `application=molecp`, `account=secrets`. Locked
   collection → Secret Service unlock prompt (like the macOS keychain prompt): one read per app run, never write while
   unread (rules from `30-ssh-security-keys.md` → Keychain & lock apply unchanged). No Secret Service running → secrets
-  only in memory for the session; **never** a plaintext/fallback file. Settings → Keychain and diagnostics name the
+  only in memory for the session; **never** a plaintext/fallback file. Settings → Logins & Keychain and diagnostics name the
   provider (`secrets::store_provider`: owner of `org.freedesktop.secrets` → `/proc/<pid>/comm` → KWallet for
   `ksecretd`/`kwalletd*`, GNOME Keyring, KeePassXC) – asking the bus never activates the service or prompts. Remember: on Linux every process of the
   session can read the item (no per-app ACL).
@@ -116,7 +116,7 @@ general rules in `15-coding.md` apply as well.
   it prints a deprecation line to stderr, so `/usr/bin/mariadb` comes first in the client candidates. pacman in an
   emulated container needs `--disable-sandbox`, and an old image needs `-Syu` (partial upgrades break).
 - The app is installed on the dev Mac as `~/Applications/MoleCP.app` (install steps: `10-workflow.md`).
-- MCP clients run `…/Contents/MacOS/molecp-cli --mcp` (registered from Settings → MCP, server name `MoleCP` –
+- MCP clients run `…/Contents/MacOS/molecp-cli --mcp` (registered from AI Assistants → Access, server name `MoleCP` –
   `molecp_data::registration::NAME`; an entry pointing to another app location counts as outdated and is replaced
   when setting up).
 - While another instance serves the sockets, the app logs "askpass socket is served by another instance" and has no

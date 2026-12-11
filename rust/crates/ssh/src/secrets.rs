@@ -115,7 +115,7 @@ pub fn label(account: &str, home: &str, database_title: impl Fn(&str) -> Option<
     }
 }
 
-/// Order of the saved entries in Settings → Keychain (`localizedStandardCompare` of the labels, approximated:
+/// Order of the saved entries in Settings → Logins & Keychain (`localizedStandardCompare` of the labels, approximated:
 /// case-insensitive, digit runs compared by value).
 pub fn standard_compare(lhs: &str, rhs: &str) -> Ordering {
     let (lhs, rhs) = (lhs.to_lowercase(), rhs.to_lowercase());

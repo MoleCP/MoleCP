@@ -898,7 +898,7 @@ pub struct GlossaryStateDto {
     pub file_index: usize,
 }
 
-/// One glossary file of the list (Data tab → Glossary file menu).
+/// One glossary file of the list (AI Assistants → Glossary file menu).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlossaryFileDto {

@@ -92,8 +92,8 @@ pub struct Listed<'a> {
 /// The `api_list` answer.
 pub fn list_text(apis: &[Listed<'_>], search: &str) -> String {
     if apis.is_empty() {
-        return "No APIs are shared with you. The user adds API modules in MoleCP → Settings → Connections and reviews \
-                their operations in Settings → MCP."
+        return "No APIs are shared with you. The user adds API modules in MoleCP → Connections and reviews \
+                their operations in AI Assistants → Sources."
             .into();
     }
     let q = SearchQuery::words(search);

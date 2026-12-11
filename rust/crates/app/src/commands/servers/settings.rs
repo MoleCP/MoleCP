@@ -52,7 +52,7 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
     };
     for (key, value) in patch {
         if key == "glossaryExtraPaths" {
-            // only files the user picked in a native panel (Data tab → Glossary) – ADR 0044
+            // only files the user picked in a native panel (AI Assistants → Glossary) – ADR 0044
             return Err("Glossary files are changed in MCP → Glossary".to_owned());
         }
         if key == "ui" {
@@ -264,7 +264,7 @@ impl From<Status> for McpRegistration {
     }
 }
 
-/// One AI client in Settings → MCP and the setup wizard (`registration::Client`).
+/// One AI client in AI Assistants → Access and the setup wizard (`registration::Client`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpClientRow {
@@ -388,16 +388,16 @@ pub struct SettingsStatus {
     pub default_sshfs_options: &'static str,
     pub tools: Tools,
     pub has_postgres_servers: bool,
-    /// A connection has a MySQL database module – Settings → Databases shows the mysql client then.
+    /// A connection has a MySQL database module – Settings → Tools shows the mysql client then.
     pub has_mysql_servers: bool,
     /// A connection has a `ClickHouse` module (ADR 0052).
     pub has_clickhouse_servers: bool,
     /// A connection has a `MongoDB` / `Redis` module (ADR 0054).
     pub has_mongodb_servers: bool,
     pub has_redis_servers: bool,
-    /// A `SQLite` module reads its copy on this computer – Settings → Databases shows sqlite3 then (ADR 0052).
+    /// A `SQLite` module reads its copy on this computer – Settings → Tools shows sqlite3 then (ADR 0052).
     pub has_local_sqlite: bool,
-    /// A connection has a mount module – Settings → Mounts is shown only then.
+    /// A connection has a mount module – Settings → Network & Mounts is shown only then.
     pub has_mounts: bool,
     pub catalog: CatalogStatus,
     pub glossary: GlossaryStatus,
@@ -405,7 +405,7 @@ pub struct SettingsStatus {
     pub requirements_missing: bool,
 }
 
-/// One SSH identity in Settings → SSH (ADR 0030).
+/// One SSH identity in Settings → Logins & Keychain (ADR 0030).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityStatus {
@@ -739,12 +739,12 @@ pub async fn open_login_items(app: AppHandle) -> CmdResult<()> {
     .await
 }
 
-/// Settings → MCP → "Update Now": every connected server, regardless of age (may ask to unlock a password).
+/// AI Assistants → Access → "Update Now": every connected server, regardless of age (may ask to unlock a password).
 #[tauri::command]
 pub async fn catalog_update_all(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core, _| {
         if !core.settings().mcp_enabled {
-            return Err("Access for AI assistants is off (Settings → MCP)".to_owned());
+            return Err("Access for AI assistants is off (AI Assistants → Access)".to_owned());
         }
         core.updater
             .update_all(core.data.app.as_ref(), core.data.secrets.as_ref());
@@ -841,7 +841,7 @@ pub async fn mcp_setup(app: AppHandle, client: String) -> CmdResult<()> {
     let client = Client::from_id(&client).ok_or_else(|| format!("Unknown AI client “{client}”"))?;
     blocking(app, move |core, state| {
         if !core.settings().mcp_enabled {
-            return Err("Access for AI assistants is off (Settings → MCP)".to_owned());
+            return Err("Access for AI assistants is off (AI Assistants → Access)".to_owned());
         }
         setup_client(core, state, client)
     })
@@ -882,7 +882,7 @@ pub async fn requirement_action(app: AppHandle, id: String) -> CmdResult<()> {
     .await
 }
 
-/// Settings → Requirements "Open Terminal": an empty terminal window to paste the copied command into – nothing runs.
+/// MoleCP → Requirements "Open Terminal": an empty terminal window to paste the copied command into – nothing runs.
 #[tauri::command]
 pub async fn requirement_terminal(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core, _state| {

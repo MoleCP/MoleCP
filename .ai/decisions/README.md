@@ -66,3 +66,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0058 | Monitor: scheduled checks of web pages, optional and self-contained, levels notice/warning/failure/blocker, own export file, per-check MCP access – instead of a plugin system |
 | 0059 | Optional unlock password as a second key slot of the secrets file (Keychain only / Keychain or password / password only) |
 | 0060 | API modules: REST APIs from an OpenAPI / Swagger description (kept in the data catalog) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI |
+| 0061 | Main window with a sidebar (Work · AI Assistants · Setup) and a command palette ⌘K; connections edited in the window; Settings only app behavior (four tabs) – supersedes the placement of 0045 |

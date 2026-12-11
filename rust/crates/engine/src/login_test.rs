@@ -1,4 +1,4 @@
-//! "Test Login" in Settings → Connections: logs in with the values of a draft
+//! "Test Login" in Connections: logs in with the values of a draft
 //! (also unsaved) – `ssh -T <id> exit` to the server and, with an SFTP endpoint, `sftp -b` into the remote path.
 //! Shows the result and the host key seen (to pin it). Never uses a master (`ControlPath=none`).
 

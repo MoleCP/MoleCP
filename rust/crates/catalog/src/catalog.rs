@@ -480,7 +480,7 @@ pub struct CatalogInfo {
     pub databases: usize,
 }
 
-/// Settings → MCP summary and the per-server overview (`CatalogUpdater.refreshSummary`).
+/// AI Assistants → Access summary and the per-server overview (`CatalogUpdater.refreshSummary`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogSummary {
     /// "24 servers, oldest from 2026-11-03 10:12 · no database access: research-ml1"

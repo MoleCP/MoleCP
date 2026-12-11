@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Remote MCP servers (ADR 0034): every mcp module of the connections, one card each (RemoteServerCard – the same card
-// as in Settings → Connections → MCP module → Your settings; each links to the other place).
+// as in Connections → MCP module → Your settings; each links to the other place).
 import { nextTick, onMounted, ref } from "vue";
 import { api, type RemoteServerView } from "../../lib/api";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
@@ -23,7 +23,7 @@ async function load() {
   } finally {
     loaded.value = true;
   }
-  // opened from Settings → Connections: show that server
+  // opened from Connections: show that server
   const key = mcp.remoteFocus;
   mcp.remoteFocus = null;
   if (key) {
@@ -42,7 +42,7 @@ function replace(v: RemoteServerView) {
   <div ref="root" class="remote scroll">
     <div v-if="!loaded" class="row"><Spinner /></div>
     <p v-else-if="!servers.length" class="muted empty">
-      No remote MCP servers yet. Add an <b>MCP server</b> module to a connection in Settings → Connections (directly by URL or
+      No remote MCP servers yet. Add an <b>MCP server</b> module to a connection in Connections (directly by URL or
       through the connection's tunnel).
     </p>
     <p v-if="error" class="red selectable row"><Icon name="xOctagon" />{{ error }}</p>

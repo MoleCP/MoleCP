@@ -12,7 +12,7 @@ use tauri_plugin_opener::OpenerExt as _;
 use super::dto::{CatalogOverviewDto, CatalogServerDto, CatalogStateDto, IndexedTableDto, ServerSchemaDto, TunnelDto};
 use super::{CmdResult, CommandError, Data, DataState, blocking, events, validate};
 
-/// `collectCatalog` of the Data tab / "Update" of Settings → MCP: interactive (the user clicked – a locked password may
+/// `collectCatalog` of the Data tab / "Update" of AI Assistants → Access: interactive (the user clicked – a locked password may
 /// be unlocked), forced. `source`: database source id (ADR 0031). Returns whether a run is going on now.
 fn collect(state: &DataState, source: &str) -> bool {
     let info = state.tunnel_info();

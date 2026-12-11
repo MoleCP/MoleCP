@@ -82,7 +82,7 @@ pub enum DataError {
     /// Server or table unknown / no database forward.
     Unavailable(String),
     /// Remote MCP server (ADR 0036): no login, or the saved one cannot be read now (`locked`) – the UI offers
-    /// "Log in…" / "Try again" right there instead of sending the user to Settings → MCP.
+    /// "Log in…" / "Try again" right there instead of sending the user to AI Assistants → Sources.
     McpLogin { message: String, locked: bool },
     /// Remote MCP server without an open session (ADR 0036 addendum 2026-11-27): the user connects it in the Data
     /// tab (tunnel if any, login, session) – `connecting`: a Connect is running, run again when it is done.

@@ -108,7 +108,7 @@ export const useOverview = defineStore("overview", () => {
   /** Connect tab and menu bar: modules switched off on this device left out (`connectView`). */
   const servers = computed(() => (data.value?.servers ?? []).map(connectView));
   const connectById = computed(() => new Map(servers.value.map((s) => [s.id, s])));
-  /** Full view – Settings → Connections (your settings of every module). */
+  /** Full view – Connections (your settings of every module). */
   const byId = computed(() => new Map((data.value?.servers ?? []).map((s) => [s.id, s])));
   const blocker = computed(() => data.value?.connectionBlocker ?? null);
   const mountBlocker = computed(() => data.value?.mountBlocker ?? null);

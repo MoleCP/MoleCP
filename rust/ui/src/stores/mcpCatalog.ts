@@ -1,5 +1,5 @@
-// Data tab → Data Catalog (CatalogBrowser port) and the database logins (picker + sheet); the error toast and the
-// Remote Servers focus of Settings → MCP. Which section shows is UI state (`dataSection` / `mcpSection`, ADR 0045).
+// AI Assistants → Data Catalog (CatalogBrowser port) and the database logins (picker + sheet); the error toast and the
+// Remote Servers focus of AI Assistants → Sources. Which section shows is UI state (`mcpSection`, ADR 0061).
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { dataApi, errorText, mcpApi, onDataEvent, type CatalogServer, type DatabaseLogin, type DatabaseLogins, type Engine, type ServerSchema } from "../lib/api-data";
@@ -17,7 +17,7 @@ export interface LoginDraft {
 }
 
 export const useMcpCatalog = defineStore("mcp-catalog", () => {
-  /** Remote Servers: the server to scroll to (opened from Settings → Connections) */
+  /** Remote Servers: the server to scroll to (opened from Connections) */
   const remoteFocus = ref<string | null>(null);
   const servers = ref<CatalogServer[]>([]);
   const serverId = ref<string | null>(null);

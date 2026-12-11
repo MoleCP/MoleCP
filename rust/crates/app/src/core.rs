@@ -245,7 +245,7 @@ pub struct AppCore {
     pub app: AppHandle,
     pub engine: Arc<Engine>,
     pub auth: Arc<Auth>,
-    /// The secrets file and its master key (ADR 0043) – the vault's store, also used by Settings → Keychain.
+    /// The secrets file and its master key (ADR 0043) – the vault's store, also used by Settings → Logins & Keychain.
     pub sealed: Arc<molecp_auth::SealedStore>,
     pub dialogs: Arc<Dialogs>,
     pub access: Arc<EngineAccess>,
@@ -257,7 +257,7 @@ pub struct AppCore {
     pub apis: Arc<molecp_data::api::Apis>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
-    /// MCP activity log (ADR 0040) – written by the control socket, read by Settings → MCP.
+    /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
     pub app_update: Arc<molecp_data::app_update::AppUpdate>,
@@ -451,7 +451,7 @@ impl AppCore {
         &self.control_handler.sessions
     }
 
-    /// Starts or stops the MCP control socket (Settings → MCP applies at once – before 2026-11-29 it needed a
+    /// Starts or stops the MCP control socket (AI Assistants → Access applies at once – before 2026-11-29 it needed a
     /// restart). Off = no socket at all, like a launch with MCP off; the handler (denied-dialog pauses, log) stays.
     /// Err = the socket could not be bound (another instance serves it, path too long).
     pub fn set_control(&self, on: bool) -> Result<(), String> {

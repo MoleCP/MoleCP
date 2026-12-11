@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Login of a connection (ADR 0030): your SSH identity from Settings → SSH first – one choice instead of typing user and
+// Login of a connection (ADR 0030): your SSH identity from Settings → Logins & Keychain first – one choice instead of typing user and
 // key – then the login written into the connection for colleagues. The identity is a device setting
 // (`identityAssignments`): applied at once for a saved connection, for a new one when it is saved
 // (`pendingIdentities` in the connections store); never part of the draft, connections.yaml or an export.
@@ -80,14 +80,14 @@ const footer = computed(() => {
       <Icon
         name="info"
         class="muted"
-        v-tip="'An identity from Settings → SSH (user + key or password). It replaces the login written into the connection – only for you, on this computer: never saved in the connection or included in exports.'"
+        v-tip="'An identity from Settings → Logins & Keychain (user + key or password). It replaces the login written into the connection – only for you, on this computer: never saved in the connection or included in exports.'"
       />
     </FormRow>
     <FormRow v-if="busy">
       <span class="muted small">Disconnect the connection to change the identity – a running login keeps its own.</span>
     </FormRow>
     <FormRow v-else-if="!identities.length">
-      <span class="muted small">No identities yet – add your logins once in Settings → SSH, then pick them here.</span>
+      <span class="muted small">No identities yet – add your logins once in Settings → Logins & Keychain, then pick them here.</span>
     </FormRow>
     <FormRow v-else-if="chosen && !savedId">
       <span class="muted small">Applied when the connection is saved.</span>

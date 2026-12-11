@@ -1,5 +1,5 @@
 # 0045 Connections and MCP configuration in Settings; Data tab holds glossary and catalog; Activity always live
-**Status:** accepted (2026-11-30) – changes the UI places named in 0021, 0033, 0034, 0037, 0040 (their decisions stay)
+**Status:** accepted (2026-11-30); the window placement is superseded by 0061 (2026-12-11) – changes the UI places named in 0021, 0033, 0034, 0037, 0040 (their decisions stay)
 
 **Context:** The main window had five tabs: Connect, Data, Connections, MCP, Activity. The user (translated): "Does it
 make sense to move the Connections and MCP tabs into the Settings? They are configuration and not needed that often.

@@ -1,4 +1,4 @@
-//! Settings → MCP → APIs (ADR 0060): the stored description (load from URL / upload / remove – only on the user's
+//! AI Assistants → Sources → APIs (ADR 0060): the stored description (load from URL / upload / remove – only on the user's
 //! click), the operation review (Read / Write / Excluded, team exclusions locked), write access, the login values
 //! (sent once to Rust, never back – the UI sees "saved" only), the browser / device login and the client certificate
 //! files of this device.
@@ -182,7 +182,7 @@ pub async fn api_modules(app: AppHandle) -> CmdResult<Vec<ApiModuleView>> {
     .await
 }
 
-/// Data tab → Data Catalog: one operation as AI assistants would see it (parameters, body and answer schemas) –
+/// AI Assistants → Data Catalog: one operation as AI assistants would see it (parameters, body and answer schemas) –
 /// also for excluded operations (the user's documentation view; the assistant never gets those).
 #[tauri::command]
 pub async fn api_operation_text(app: AppHandle, key: String, operation: String) -> CmdResult<String> {

@@ -85,25 +85,65 @@ pub fn apply_appearance(app: &AppHandle, appearance: Appearance) {
     let _ = app.emit("appearance", appearance);
 }
 
-/// Opens the main window, optionally on a tab (`connect|data|activity`) and a section (Data: `databases|glossary|
-/// catalog`). Connections and MCP configuration are Settings tabs (ADR 0045, `open_settings`).
+/// Pages of the main window's sidebar (`MainPage` in api.ts, ADR 0061).
+pub const MAIN_PAGES: &[&str] = &[
+    "connect",
+    "data",
+    "monitor",
+    "activity",
+    "glossary",
+    "catalog",
+    "sources",
+    "access",
+    "connections",
+    "export",
+    "requirements",
+];
+
+/// Sections of a page (`SourcesSection` in api.ts) – only "sources" has some.
+fn page_sections(page: &str) -> &'static [&'static str] {
+    if page == "sources" {
+        &["remote", "apis", "files"]
+    } else {
+        &[]
+    }
+}
+
+/// The start query of a page request: fixed names only (no user text reaches the URL or a script), `None` for an
+/// unknown page; an unknown or foreign section is dropped.
+fn main_query(page: Option<&str>, section: Option<&str>) -> Option<String> {
+    let page = page.filter(|p| MAIN_PAGES.contains(p))?;
+    Some(match section.filter(|s| page_sections(page).contains(s)) {
+        Some(section) => format!("tab={page}&section={section}"),
+        None => format!("tab={page}"),
+    })
+}
+
+/// Opens the main window, optionally on a page (`MAIN_PAGES`) and a section of it (Sources: `remote|apis|files`).
 #[tauri::command]
 pub fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<String>) {
+    if let Some(query) = main_query(tab.as_deref(), section.as_deref()) {
+        open_main_query(&app, &query);
+    } else {
+        hide_panel(&app);
+        show_main_at(&app, None);
+    }
+}
+
+/// The main window at `#/?<query>` – `query` is built from fixed names / percent-encoded ids by the caller. A new
+/// window starts on it (URL); a running one switches by hash change.
+pub(crate) fn open_main_query(app: &AppHandle, query: &str) {
+    hide_panel(app);
+    let existed = app.get_webview_window("main").is_some();
+    show_main_at(app, Some(query));
+    if let (true, Some(window)) = (existed, app.get_webview_window("main")) {
+        let _ = window.eval(format!("window.location.hash = '#/?{query}'"));
+    }
+}
+
+fn hide_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
-    }
-    // Only fixed names reach the URL or the script (no user text in eval).
-    let tab = tab.filter(|t| ["connect", "data", "monitor", "activity"].contains(&t.as_str()));
-    let section = section.filter(|s| ["databases", "glossary", "catalog"].contains(&s.as_str()));
-    let query = tab.map(|tab| match section {
-        Some(section) => format!("tab={tab}&section={section}"),
-        None => format!("tab={tab}"),
-    });
-    let existed = app.get_webview_window("main").is_some();
-    show_main_at(&app, query.as_deref());
-    // a new window starts on the tab (URL); a running one switches by hash change
-    if let (true, Some(query), Some(window)) = (existed, query, app.get_webview_window("main")) {
-        let _ = window.eval(format!("window.location.hash = '#/?{query}'"));
     }
 }
 
@@ -174,4 +214,29 @@ pub fn dialog_get(core: State<'_, AppCore>, id: u64) -> Option<serde_json::Value
 #[tauri::command]
 pub fn dialog_answer(core: State<'_, AppCore>, id: u64, answer: crate::dialogs::Answer) {
     core.dialogs.finish(id, answer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_query_takes_fixed_names_only() {
+        assert_eq!(
+            main_query(Some("connections"), None).as_deref(),
+            Some("tab=connections")
+        );
+        assert_eq!(
+            main_query(Some("sources"), Some("apis")).as_deref(),
+            Some("tab=sources&section=apis")
+        );
+        // a section of another page, or an unknown one, is dropped – the page still opens
+        assert_eq!(main_query(Some("data"), Some("apis")).as_deref(), Some("tab=data"));
+        assert_eq!(
+            main_query(Some("sources"), Some("x'; alert(1)")).as_deref(),
+            Some("tab=sources")
+        );
+        assert_eq!(main_query(Some("x'; alert(1); '"), None), None);
+        assert_eq!(main_query(None, Some("apis")), None);
+    }
 }

@@ -124,17 +124,17 @@ onBeforeUnmount(() => unlisten?.());
     <TouchBanner />
     <div v-if="o.blocker" class="blocker row">
       <span class="red row grow"><Icon name="xOctagon" /><span class="selectable">{{ o.blocker }}</span></span>
-      <button class="link" @click="api.openSettings('ssh')">Open Settings</button>
+      <button class="link" @click="api.openSettings('logins')">Open Settings</button>
     </div>
     <div class="divider" />
 
     <Empty v-if="!o.data" title="Loading…" />
     <Empty v-else-if="o.data.loadError" icon="warning" title="Could not load the connections" :description="o.data.loadError" />
-    <Empty v-else-if="!o.data.hasServers" icon="server" title="No connections yet" description="Import your team's connections file or create connections in Settings → Connections.">
+    <Empty v-else-if="!o.data.hasServers" icon="server" title="No connections yet" description="Import your team's connections file or create connections in Connections.">
       <button class="btn" @click="emit('openServers')"><Icon name="rack" />Open Connections…</button>
     </Empty>
     <template v-else-if="view === 'list' && !serverGroups.length && !groups.length">
-      <Empty v-if="!filter.trim()" icon="server" title="No connections selected" description="In Settings → Connections, tick “Connect” next to the connections you use.">
+      <Empty v-if="!filter.trim()" icon="server" title="No connections selected" description="In Connections, tick “Connect” next to the connections you use.">
         <button class="btn" @click="emit('openServers')">Choose Connections…</button>
       </Empty>
       <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
@@ -183,7 +183,7 @@ onBeforeUnmount(() => unlisten?.());
 
     <div class="divider" />
     <div class="footer muted small">
-      Shows the connections ticked under “Connect” in Settings → Connections. Tunnels use the current settings and are closed when the
+      Shows the connections ticked under “Connect” in Connections. Tunnels use the current settings and are closed when the
       app quits; SFTP mounts stay mounted.
       <span v-if="o.data && o.data.servers.length">· {{ plural(o.data.servers.filter((s) => s.inConnect).length, "connection") }} ticked</span>
     </div>

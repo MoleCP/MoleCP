@@ -1,4 +1,4 @@
-// Settings → Connections (ADR 0033): drafts of connections.yaml (text fields, no secrets). Rust validates
+// Connections (ADR 0033): drafts of connections.yaml (text fields, no secrets). Rust validates
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
@@ -200,7 +200,7 @@ export const useConnections = defineStore("connections", () => {
     hostKeyMark.value = { connection, field };
   }
 
-  /** Connection to select once the drafts are loaded (opened from another tab before Settings → Connections). */
+  /** Connection to select once the drafts are loaded (opened from another tab before Connections). */
   let wantedName: string | null = null;
   /** Selects a saved connection by name – right away, or when the drafts load. */
   function show(name: string) {

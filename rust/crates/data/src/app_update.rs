@@ -335,7 +335,7 @@ impl AppUpdate {
 /// The release list from the GitHub API (no login: 60 requests per hour and address – one a day is far below).
 fn fetch() -> Result<Vec<Release>, String> {
     let curl = molecp_engine::config::Tools::curl()
-        .ok_or_else(|| "curl is not installed (Settings → Requirements)".to_owned())?;
+        .ok_or_else(|| "curl is not installed (MoleCP → Requirements)".to_owned())?;
     let request = Request {
         method: "GET",
         url: update::RELEASES_API_URL.to_owned(),

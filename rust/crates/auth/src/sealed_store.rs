@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-/// What the last access found (Settings → Keychain shows it with the next step).
+/// What the last access found (Settings → Logins & Keychain shows it with the next step).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SealedState {
     /// Not read yet in this app run.
@@ -356,7 +356,7 @@ impl SealedStore {
         }
     }
 
-    // MARK: Settings → Keychain
+    // MARK: Settings → Logins & Keychain
 
     /// The master key for "Show master key" – the caller ran the owner authentication first. Creates the key when
     /// nothing is saved yet (so a backup copy can go into a password manager before the first value).
@@ -633,7 +633,7 @@ fn password_needed_text() -> String {
         .to_owned()
 }
 
-/// The message of a store error without the generic prefix (shown in Settings → Keychain).
+/// The message of a store error without the generic prefix (shown in Settings → Logins & Keychain).
 fn why(error: StoreError) -> String {
     match error {
         StoreError::Other(why) => why,
@@ -642,7 +642,7 @@ fn why(error: StoreError) -> String {
 }
 
 fn missing_key_text() -> String {
-    "The master key of the secrets file is missing – enter it in Settings → Keychain (e.g. the copy in your \
+    "The master key of the secrets file is missing – enter it in Settings → Logins & Keychain (e.g. the copy in your \
      password manager) or discard the saved values."
         .to_owned()
 }
@@ -682,7 +682,7 @@ impl SecretStore for SealedStore {
         Ok(())
     }
 
-    /// Everything removed in Settings → Keychain: the file goes, the key stays (a copy may be in a password manager).
+    /// Everything removed in Settings → Logins & Keychain: the file goes, the key stays (a copy may be in a password manager).
     /// With a password slot the file stays, holding no values – it carries the slot (ADR 0059).
     fn delete_all(&self) -> Result<(), StoreError> {
         if self.has_password() {

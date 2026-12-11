@@ -760,7 +760,7 @@ impl Engine {
         });
     }
 
-    /// An empty terminal window with the user's login shell – Settings → Requirements "Open Terminal": the user pastes
+    /// An empty terminal window with the user's login shell – MoleCP → Requirements "Open Terminal": the user pastes
     /// the install command there. The app never runs an install command itself (Requirements, user 2026-12-02: a
     /// "play" button was considered and dropped – it would start package managers with `sudo`). Fixed script text,
     /// no ssh config needed.

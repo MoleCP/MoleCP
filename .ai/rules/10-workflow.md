@@ -56,7 +56,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Every `--option` the CLI does not know exits with code 2 – an unknown option must never start anything else.
 - Prefer headless checks via the CLI:
   - `molecp-cli --print a,b --servers connections.yaml --user t [--app-internal]` → generated config
-  - `molecp-cli --render-yaml connections.yaml` → file as Settings → Connections would save it (round-trip test)
+  - `molecp-cli --render-yaml connections.yaml` → file as Connections would save it (round-trip test)
   - Validate configs with `/opt/homebrew/bin/ssh -G -F <file> <host>`.
 - Regression check for config changes: render all servers before and after and `cmp` the outputs.
 - UI work: `cd rust/ui && npm run dev` + browser runs the UI against the mocks (`lib/mock*.ts`) – keep the mocks in

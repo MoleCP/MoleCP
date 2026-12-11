@@ -5,7 +5,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Settings the engine passes in (Settings → Keychain) with their defaults.
+/// Settings the engine passes in (Settings → Logins & Keychain) with their defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthSettings {
     /// "Use passwords, passphrase and PIN saved in the Keychain without asking" (default on). A PIN is still tried

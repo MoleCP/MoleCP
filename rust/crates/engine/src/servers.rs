@@ -17,7 +17,7 @@ use crate::settings::{DatabaseLogin, FileModuleSettings, IdentityAuth, Settings,
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub path: Option<PathBuf>,
-    /// The file as stored – Settings → Connections edits it, exports and imports work on it.
+    /// The file as stored – Connections edits it, exports and imports work on it.
     pub file: ConnectionsFile,
     /// Runtime view of every SSH connection (`Connection::server`).
     pub servers: Vec<ServerEntry>,
@@ -28,7 +28,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Loads `path`; a missing file = no connections yet (created or imported in Settings → Connections). Connections
+    /// Loads `path`; a missing file = no connections yet (created or imported in Connections). Connections
     /// without an id (hand-written file) get one, and the file is written back so the ids stay stable.
     pub fn load(path: &Path) -> Self {
         let mut catalog = Self {

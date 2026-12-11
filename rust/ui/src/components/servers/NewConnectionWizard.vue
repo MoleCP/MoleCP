@@ -212,7 +212,7 @@ async function create() {
             </span>
             <input v-model="newTeam" list="wiz-team-list" placeholder="add team…" class="team-input" @keydown.enter.prevent="addTeam" @change="addTeam" />
             <datalist id="wiz-team-list"><option v-for="t in cs.allTeams" :key="t" :value="t" /></datalist>
-            <Icon name="info" class="info" v-tip="'Tags for passing connections on: Settings → Connections → Export → Team writes every connection with the tag into the file you send to colleagues. A connection can have several tags.'" />
+            <Icon name="info" class="info" v-tip="'Tags for passing connections on: Connections → Export → Team writes every connection with the tag into the file you send to colleagues. A connection can have several tags.'" />
           </FormRow>
           <FormRow label=""><span class="muted small">For passing it on – a team export takes every connection with this tag.</span></FormRow>
           <FormRow label="Scope">

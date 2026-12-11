@@ -31,7 +31,7 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
   (`phraseQuery` / `wordsQuery`) in the web view and `molecp_core::search::SearchQuery` in Rust, never an own
   `toLowerCase().includes`. Searches that the backend repeats (menu bar Return, export, file sources) must use the
   same rule on both sides.
-- Wording: Settings → **Connections** (settings tab id `connections`; its section id `servers` stays for compatibility), a connection has **modules**,
+- Wording: the page **Connections** (Setup group of the sidebar, page id `connections` – ADR 0061), a connection has **modules**,
   a group is a **group** (never "department", also not in code), scope **Team / Personal** (ADR 0033).
 - Icons wherever they help recognition (user's wish, 2026-11-24): action buttons, choice dialogs ("Skip" /
   "Take over"), export/import variants, module chips, connection types. Icon + text for actions and choices;
@@ -173,7 +173,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/browser.rs` / `engine/src/sftp_client.rs` | SFTP file browser: state, queue, transfers; client over `ssh -s … sftp` |
 | `engine/src/uploads.rs` | Uploads with `sftp -b` |
 | `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
-| `engine/src/login_test.rs` | "Test Login" in Settings → Connections |
+| `engine/src/login_test.rs` | "Test Login" in Connections |
 | `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
 | `engine/src/ssh_state.rs` | SSH setup state for the export (`Include`, foreign `Host` patterns via `molecp_core::ssh_config`), the `~/.ssh` key list on request |
 | `engine/src/logs.rs` | Caps/cleans log files |
@@ -209,10 +209,13 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (Settings → MCP → Remote Servers), `file_sources` (Settings → MCP → File Sources, Clear All), `api` (Settings → MCP → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity tab), `monitor` (Monitor tab, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
-Frontend (`rust/ui/src`): `views/` (MainView with tabs Connect / Data / Monitor / Activity, PanelView, SettingsView with Connections + MCP tabs – ADR 0045, SetupView (setup wizard),
+Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
+Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, Setup = Connections / SSH Export /
+Requirements, and the command palette `components/nav/CommandPalette.vue` + `lib/commands.ts` (⌘K / Ctrl+K) – ADR 0061;
+PanelView, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 
@@ -235,7 +238,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
-  chosen in the Data tab → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
+  chosen in AI Assistants → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060);
   `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
@@ -259,8 +262,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.
-  Two server selections: `connectServers` (Connect tab + menu bar, ticked in Settings → Connections; single modules
-  switched off in `disabledModules` – ADR 0053) and `selectedServers` (SSH export). Device settings of a connection are edited in Settings → Connections (section
+  Two server selections: `connectServers` (Connect tab + menu bar, ticked in Connections; single modules
+  switched off in `disabledModules` – ADR 0053) and `selectedServers` (SSH export). Device settings of a connection are edited in Connections (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
 - Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker

@@ -1,6 +1,6 @@
 // Activity tab (ADR 0040): the MCP activity – live entries fed by the "mcp-log" event (whenever MCP is on), older days
 // from the day files, filters and the data flow of the last minute. Log files and their retention are settings
-// (Settings → MCP).
+// (AI Assistants → Access).
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api, type McpLogEntry, type McpLogKind, type McpLogState } from "../lib/api";

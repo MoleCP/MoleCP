@@ -1,4 +1,4 @@
-//! Settings → Keychain (saved entries and the servers using them): entry NAMES only, never values.
+//! Settings → Logins & Keychain (saved entries and the servers using them): entry NAMES only, never values.
 //! Opening the tab must not trigger the keychain prompt – entries are listed only when the item was read in this app
 //! run already, otherwise after "Show Entries" (30-ssh-security-keys.md → Keychain & lock).
 
@@ -59,7 +59,7 @@ pub struct LockState {
     pub with_password: bool,
 }
 
-/// The secrets file (ADR 0043) as Settings → Keychain shows it – never the key itself.
+/// The secrets file (ADR 0043) as Settings → Logins & Keychain shows it – never the key itself.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultInfo {
@@ -484,7 +484,7 @@ pub async fn secrets_set_mode(
     .await
 }
 
-/// "Unlock…" (Settings → Keychain, panel): opens the saved values now – the unlock password dialog in "password
+/// "Unlock…" (Settings → Logins & Keychain, panel): opens the saved values now – the unlock password dialog in "password
 /// only", else the OS store / Touch ID. Clears an earlier "Continue without saved values".
 #[tauri::command]
 pub async fn secrets_unlock(app: tauri::AppHandle) -> super::CmdResult<SecretsStatus> {

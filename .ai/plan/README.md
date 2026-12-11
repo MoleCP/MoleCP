@@ -35,4 +35,5 @@ Files:
 - `2026-12-unlock-password.md` – optional unlock password as a second key slot of the secrets file: Keychain only / Keychain or password / password only, also in the setup wizard (done 2026-12-09, ADR 0059; mockup `mockups/unlock-password.html`).
 - `2026-12-api-modules.md` – API modules: REST APIs from an OpenAPI / Swagger description (upload or URL) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI (done in code 2026-12-10, ADR 0060; mockup `mockups/api-modules.html`).
 - `2026-12-update-notice.md` – small "What's new" window with the release notes, shown once per version without focus at app start, switch-off checkbox, "Download Update" button (done in code 2026-12-10; extends ADR 0057, exception to rule 00; mockup `mockups/update-notice.html`).
+- `2026-12-sidebar-navigation.md` – main window with a sidebar (Work · AI Assistants · Setup), command palette ⌘K, connections edited in the window, Settings with four tabs for app behavior (ADR 0061; mockup: design canvas "MoleCP – 3 menu proposals", proposal 2).
 - `backlog.md` – ideas and known gaps not implemented yet.

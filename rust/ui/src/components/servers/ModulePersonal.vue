@@ -168,7 +168,7 @@ watch(
         </FormRow>
       </template>
       <template v-if="fileModule">
-        <FormRow label="Login" hint="user + key or password – identities in Settings → SSH; applies at the next connect">
+        <FormRow label="Login" hint="user + key or password – identities in Settings → Logins & Keychain; applies at the next connect">
           <select :value="fileModule.identity" @change="saveFileModule({ identity: ($event.target as HTMLSelectElement).value })">
             <option value="">Like the connection{{ fileModule.mount ? " / its SFTP endpoint" : "" }}</option>
             <option v-for="i in identities" :key="i.id" :value="i.id">{{ i.name || i.user }} ({{ i.user || "local user" }}, {{ i.auth === "password" ? "password" : "key" }})</option>

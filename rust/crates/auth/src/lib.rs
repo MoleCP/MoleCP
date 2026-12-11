@@ -206,7 +206,7 @@ impl Auth {
                 UnlockAnswer::Password(password) => match sealed.unlock_with_password(&password) {
                     Ok(()) => return Some(true),
                     Err(PasswordError::Wrong) => prompt.wrong = true,
-                    // unreadable / no slot: the normal read reports it in Settings → Keychain
+                    // unreadable / no slot: the normal read reports it in Settings → Logins & Keychain
                     Err(_) => return None,
                 },
                 UnlockAnswer::UseKeychain => {
@@ -246,7 +246,7 @@ impl Auth {
         }
     }
 
-    /// Settings → Keychain / panel "Unlock…": opens the saved values now (password dialog when needed, else the OS
+    /// Settings → Logins & Keychain / panel "Unlock…": opens the saved values now (password dialog when needed, else the OS
     /// store's prompt) and starts the lock countdown. Clears an earlier "Continue without saved values".
     pub fn unlock_saved_values(&self, context: &str) -> Result<(), String> {
         if self.password_unlock(Some(context.to_owned()), true) == Some(false) {
@@ -284,7 +284,7 @@ impl Auth {
         *self.settings.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Settings → Keychain changed (applied immediately).
+    /// Settings → Logins & Keychain changed (applied immediately).
     pub fn set_settings(&self, settings: AuthSettings) {
         *self.settings.write().unwrap_or_else(PoisonError::into_inner) = settings;
     }
@@ -373,7 +373,7 @@ impl Auth {
         self.vault.save(value, account);
     }
 
-    /// Settings → Keychain "Remove": forget for this session and delete the saved entry.
+    /// Settings → Logins & Keychain "Remove": forget for this session and delete the saved entry.
     pub fn forget(&self, account: &str) {
         locked(&self.cache).forget(account);
         self.vault.delete(account);

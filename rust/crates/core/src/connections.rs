@@ -1093,7 +1093,7 @@ pub fn is_unencrypted_mcp_url(url: &str, tunnelled: bool) -> bool {
     !tunnelled && lower(url).starts_with("http://") && !is_loopback_url(url)
 }
 
-/// Warning text for [`is_unencrypted_mcp_url`] (import review, Settings → MCP, the connection editor).
+/// Warning text for [`is_unencrypted_mcp_url`] (import review, AI Assistants → Sources, the connection editor).
 pub const UNENCRYPTED_MCP_WARNING: &str = "not encrypted (http://) – requests, answers and login tokens can be read \
                                            on the network; use https:// or a tunnel of the connection";
 

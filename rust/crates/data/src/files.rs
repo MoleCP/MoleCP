@@ -2,7 +2,7 @@
 //! modules, local folders of the settings), access sessions, the metadata walk, reading with SHA-256, search,
 //! summaries with the user's consent and clearing the file catalog.
 //!
-//! Nothing is listed or read before the source is **accessed** – by the user (Settings → MCP) or by an assistant after the
+//! Nothing is listed or read before the source is **accessed** – by the user (AI Assistants → Sources) or by an assistant after the
 //! approval dialog. Remote sources log in through the app's engine ([`RemoteFiles`]: SFTP over the session master,
 //! never through a mount); local folders are read here with `std::fs` – a root on a network / FUSE mount is refused
 //! (a dead mount blocks every file system call, `25-rust.md`) and the walk never enters a mount point.
@@ -264,7 +264,7 @@ struct Access {
     summaries_allowed: bool,
 }
 
-/// What Settings → MCP shows of a source.
+/// What AI Assistants → Sources shows of a source.
 #[derive(Debug, Clone)]
 pub struct SourceState {
     pub source: FileSource,
@@ -380,7 +380,7 @@ impl FileAccess {
             .map_err(|e| format!("Could not save the file catalog: {e}"))
     }
 
-    /// "Clear" in Settings → MCP: deletes the catalog file (metadata, hashes, summaries).
+    /// "Clear" in AI Assistants → Sources: deletes the catalog file (metadata, hashes, summaries).
     pub fn clear(&self, id: &str) {
         let _ = std::fs::remove_file(self.path(id));
         self.changed();
@@ -887,9 +887,9 @@ impl FileAccess {
             .collect();
         let others = states.iter().filter(offered).count() - shared.len();
         if shared.is_empty() && others == 0 {
-            return "No file sources. The user shares folders in MoleCP (Settings → Connections): “AI assistants” in a Files or \
+            return "No file sources. The user shares folders in MoleCP (Connections): “AI assistants” in a Files or \
                     Mount module, or a connection with a Local folder module."
-                    .into();
+                .into();
         }
         let mut text = String::from("File sources (id – kind – state – stored metadata):\n");
         for s in shared {
@@ -1118,7 +1118,7 @@ impl FileAccess {
                 let _ = writeln!(
                     text,
                     "{mime} file larger than the read limit of {limit_mb} MB – metadata only. The user can raise the \
-                     limit in MoleCP (Settings → MCP, or the module's max file size)."
+                     limit in MoleCP (AI Assistants → Access, or the module's max file size)."
                 );
                 return Ok(text.into());
             }
@@ -1211,7 +1211,7 @@ impl FileAccess {
                 if source.summaries.is_some() {
                     "set in the module of the connection"
                 } else {
-                    "MoleCP Settings → MCP"
+                    "MoleCP → AI Assistants → Access"
                 }
             ));
         }

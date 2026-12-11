@@ -38,7 +38,7 @@ impl Level {
 
 /// A file of the catalog folder that Clear Cache removes: database catalogs, MCP table lists and file catalogs
 /// (`filecat-*`, incl. AI summaries). The tool caches of remote MCP servers (`mcp-*.json`) stay – the user's tool
-/// review is based on them (same rule as "Clear all" in Settings → MCP), and so do the API descriptions (`api-*.json`,
+/// review is based on them (same rule as "Clear all" in AI Assistants → Sources), and so do the API descriptions (`api-*.json`,
 /// ADR 0060 – an uploaded one could not be loaded again).
 pub fn is_rebuilt_catalog(name: &str) -> bool {
     std::path::Path::new(name)

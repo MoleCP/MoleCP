@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Activity tab / window (ADR 0040): what AI assistants do through MoleCP – live whenever MCP access is on (memory
-// only; log files are optional – Settings → MCP, addendum 2026-11-30), the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
+// only; log files are optional – AI Assistants → Access, addendum 2026-11-30), the data flow view (McpFlow) and the list: time, client, tool, target, request, status, duration; a row opens to
 // the full request, the error text of a failed call and what the app executed (database, approval, file size +
 // SHA-256); the answer's size in bytes is a column. SQL of a database call opens as a temporary tab in the Data tab's
 // Query pane ("Open in Query" – data_query_open); row buttons open / copy the request without opening the row. Requests and outcome only –
@@ -33,13 +33,13 @@ const st = useSettings();
 const state = computed(() => act.state);
 /** Live recording: MCP access on (no log files needed). The settings store follows changes made in Settings. */
 const recording = computed(() => st.settings?.mcpEnabled ?? !!state.value?.mcpEnabled);
-/** "Write log files" (Settings → MCP) and its retention */
+/** "Write log files" (AI Assistants → Access) and its retention */
 const logFiles = computed(() => st.settings?.mcpLogEnabled ?? !!state.value?.enabled);
 const logDays = computed(() => st.settings?.mcpLogDays ?? state.value?.days ?? 7);
 // the day list follows the setting (files start with the next call)
 watch(() => [logFiles.value, recording.value] as const, () => void act.load());
 function openLogSettings() {
-  void api.openSettings("mcp", "general");
+  void api.openMainWindow("access");
 }
 /** MCP processes of a former build (still running after an app update): their calls are missing below */
 const outdated = computed(() => state.value?.outdatedSessions ?? []);
@@ -166,7 +166,7 @@ async function doDelete() {
       <span class="d-caption d-muted d-ellipsis">
         {{ logFiles ? `Log files kept ${logDays === 1 ? "for today only" : `${logDays} days`}` : "In memory only – no log files" }}
       </span>
-      <button class="d-link d-caption" v-dtip="'Log files and how long they are kept: Settings → MCP'" @click="openLogSettings">Log Settings…</button>
+      <button class="d-link d-caption" v-dtip="'Log files and how long they are kept: AI Assistants → Access'" @click="openLogSettings">Log Settings…</button>
       <span class="d-grow" />
       <select v-if="state?.files.length" class="d-input" :value="act.view" v-dtip="'Live: this session as it happens · a day: the log file of that day'" @change="act.showDay(($event.target as HTMLSelectElement).value)">
         <option value="live">Live</option>
@@ -200,11 +200,11 @@ async function doDelete() {
       <Icon name="eye" :size="22" class="d-muted" />
       <strong>AI assistant access is off</strong>
       <span class="d-muted">
-        Allow AI assistants (Claude, Grok Build) in Settings → MCP – then this tab shows live which tools they call through
+        Allow AI assistants (Claude, Grok Build) in AI Assistants → Access – then this page shows live which tools they call through
         MoleCP: the SQL they send, what they search, which files they read and which remote MCP tools they use – never the
         answers.
       </span>
-      <button class="d-btn" @click="openLogSettings">Open Settings → MCP</button>
+      <button class="d-btn" @click="openLogSettings">Show Access</button>
     </div>
 
     <template v-else>

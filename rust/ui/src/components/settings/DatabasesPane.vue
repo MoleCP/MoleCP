@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Databases tab: the personal database logins (ADR 0019 – name, user, default database; the password only in the
-// secret store) with the databases that use them, and the mysql/psql clients. Assigning a login to a database happens
-// in Settings → Connections, in the database module ("Your settings", ADR 0035), one per MySQL/PostgreSQL module (ADR 0031).
+// Database settings in two parts (ADR 0061): `logins` (Settings → Logins & Keychain) – the personal database logins (ADR 0019 – name, user, default database; the password only in the
+// secret store) with the databases that use them; `tools` (Settings → Tools) – the database clients. Assigning a login to a database happens
+// in Connections, in the database module ("Your settings", ADR 0035), one per MySQL/PostgreSQL module (ADR 0031).
 import { computed, ref } from "vue";
 import type { DatabaseLogin } from "../../lib/api";
 import { sourceTitle } from "../../lib/format";
@@ -12,6 +12,7 @@ import Icon from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 import ToolPathField from "./ToolPathField.vue";
 
+defineProps<{ part: "logins" | "tools" }>();
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
@@ -32,8 +33,8 @@ function close() {
 </script>
 
 <template>
-  <template v-if="s && status">
-    <SettingsRow label="Logins">
+  <template v-if="s && status && part === 'logins'">
+    <SettingsRow label="Database logins">
       <div class="logins">
         <div v-if="s.databaseLogins.length" class="list">
           <div v-for="l in s.databaseLogins" :key="l.id" class="item" @dblclick="editing = l">
@@ -44,7 +45,7 @@ function close() {
             </div>
             <span
               class="muted small usage"
-              v-tip="usedBy(l).length ? usedBy(l).join(', ') : 'Not assigned – Settings → Connections → connection → database module → Your settings'"
+              v-tip="usedBy(l).length ? usedBy(l).join(', ') : 'Not assigned – Connections → connection → database module → Your settings'"
             >{{ usedBy(l).length }} {{ usedBy(l).length === 1 ? "database" : "databases" }}</span>
             <button class="link" @click="editing = l">Edit</button>
           </div>
@@ -54,11 +55,13 @@ function close() {
           <button class="link" @click="editing = 'new'"><Icon name="plus" /> Add Login</button>
         </div>
         <span class="muted small">
-          Used by the Data tab, AI assistants (MCP) and the data catalog. Assign a login per database: Settings → Connections → connection →
+          Used by the Data tab, AI assistants (MCP) and the data catalog. Assign a login per database: Connections → connection →
           database module → Your settings. Passwords are saved in the {{ storeName() }} and never shown again.
         </span>
       </div>
     </SettingsRow>
+  </template>
+  <template v-if="s && status && part === 'tools'">
     <!-- only the clients your connections need (user, 2026-12-01) -->
     <SettingsRow v-if="status.hasMysqlServers" label="MySQL / MariaDB client">
       <ToolPathField

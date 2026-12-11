@@ -10,7 +10,7 @@
 //!   commas (JSONC): such a file is read for the status but never rewritten (the comments would be lost).
 //!
 //! - Codex, Gemini CLI … : [`Client`] is the one table of every client (name, config file, format, how it is set up,
-//!   detection) – Settings → MCP, the setup wizard, Requirements and Reset read it (user 2026-12-03). Codex keeps
+//!   detection) – AI Assistants → Access, the setup wizard, Requirements and Reset read it (user 2026-12-03). Codex keeps
 //!   TOML: its CLI (`codex mcp add`) is copied like Claude Code's, the status is read line by line. VS Code's user
 //!   `mcp.json` lists servers under `servers`; a JSONC file (comments) is read for the status but never rewritten.
 //!
@@ -231,7 +231,7 @@ pub fn opencode_installed() -> bool {
 
 /// Our entry as OpenCode's docs show it – for users who add it by hand (a JSONC file the app does not rewrite).
 /// Our entry in the `mcpServers` format most assistants read (GitHub Copilot, LM Studio, Codex …) – shown in
-/// Settings → MCP to add MoleCP by hand where it has no one-click setup.
+/// AI Assistants → Access to add MoleCP by hand where it has no one-click setup.
 pub fn manual_entry_text(binary: &str) -> String {
     let entry = json!({"mcpServers": {NAME: ConfigFormat::McpServers.entry(binary)}});
     serde_json::to_string_pretty(&entry).unwrap_or_default()
@@ -431,7 +431,7 @@ pub enum Setup {
     EditFile,
 }
 
-/// Every AI client MoleCP can be set up in – the one list Settings → MCP, the setup wizard, Requirements and Reset
+/// Every AI client MoleCP can be set up in – the one list AI Assistants → Access, the setup wizard, Requirements and Reset
 /// read (user 2026-12-03: "maintain the coding agents in one place"). Add a client here and nowhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Client {

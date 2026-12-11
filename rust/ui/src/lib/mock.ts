@@ -637,7 +637,7 @@ const remoteServers: RemoteServerView[] = [
     ],
   },
 ];
-/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as Settings → MCP shows it – one review for both. */
+/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as AI Assistants → Sources shows it – one review for both. */
 function dataMcpView(): RemoteServerView {
   const tools = mcpMock.tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true, state: t.state, access: t.access }));
   return {
@@ -888,7 +888,7 @@ function secrets(): SecretsStatus {
     vault: {
       state: savedSecrets.length || vaultState !== "open" ? vaultState : "empty",
       needsRecovery: ["missingKey", "wrongKey", "damaged"].includes(vaultState),
-      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
+      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Logins & Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
       provider: null,
       file: "~/Library/Application Support/MoleCP/secrets.bin",
       mode: unlockMode,
@@ -1015,14 +1015,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
   app_info: () => ({ version: "Beta", os: navigator.platform.toLowerCase().includes("linux") ? "linux" : "macos", buildTime: "2026-11-21 13:03 UTC", appearance: settings.appearance }),
   activity_window_open: () => openWindow("#/activity"),
   open_main_window: (a) => {
-    if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
-    else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
+    const query = a["tab"] ? `?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}` : "";
+    if (location.hash === "" || location.hash === "#/" || location.hash.startsWith("#/?")) location.hash = `#/${query}`;
+    else openWindow(`#/${query}`);
   },
   open_setup: () => {
     window.open(`${window.location.pathname}#/setup`, "_blank");
   },
-  open_settings: (a) =>
-    openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
+  open_settings: (a) => openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
   choose_database_file: () => "~/data/notes.db",
   choose_folder: (a) => (a["purpose"] === "mount" ? "~/MoleCP/shop" : "~/Dropbox/Shared"),
@@ -1036,7 +1036,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
           ...(s.sftp?.host === host ? [{ id: s.id, sftp: true }] : []),
         ])[0];
     if (!owner) throw new Error(`No connection pins the host key of ${host}`);
-    openWindow(`#/settings/connections/servers?connection=${encodeURIComponent(owner.id)}&focus=${owner.sftp ? "endpointHostKey" : "hostKey"}&n=${Date.now()}`);
+    openWindow(`#/?tab=connections&connection=${encodeURIComponent(owner.id)}&focus=${owner.sftp ? "endpointHostKey" : "hostKey"}&n=${Date.now()}`);
   },
   open_browser: (a) => openWindow(`#/browser/${str(a, "server")}${a["sftp"] ? "/sftp" : ""}`),
   quit_app: () => console.info("[mock] quit"),

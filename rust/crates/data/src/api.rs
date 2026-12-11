@@ -147,11 +147,11 @@ impl ApiError {
     pub fn text(&self, ep: &ApiEndpoint) -> String {
         match self {
             Self::NeedsLogin if needs_browser(ep.module.auth) => format!(
-                "{}: not logged in – ask the user to log in in MoleCP (Settings → Connections → the API module)",
+                "{}: not logged in – ask the user to log in in MoleCP (Connections → the API module)",
                 ep.title()
             ),
             Self::NeedsLogin => format!(
-                "{}: the login value is not saved – ask the user to enter it in MoleCP (Settings → Connections → the \
+                "{}: the login value is not saved – ask the user to enter it in MoleCP (Connections → the \
                  API module)",
                 ep.title()
             ),
@@ -731,8 +731,7 @@ impl Apis {
         if m.client_cert {
             if device.client_cert.is_empty() {
                 return Err(ApiError::Failed(
-                    "the client certificate is not chosen on this device (Settings → Connections → the API module)"
-                        .into(),
+                    "the client certificate is not chosen on this device (Connections → the API module)".into(),
                 ));
             }
             login.options.push(("cert", Some(device.client_cert.clone())));
@@ -890,7 +889,7 @@ impl Apis {
 
 fn not_loaded(ep: &ApiEndpoint) -> String {
     format!(
-        "{}: the API description is not loaded – ask the user to load it in MoleCP (Settings → Connections → the API \
+        "{}: the API description is not loaded – ask the user to load it in MoleCP (Connections → the API \
          module)",
         ep.id
     )
@@ -898,7 +897,7 @@ fn not_loaded(ep: &ApiEndpoint) -> String {
 
 fn curl() -> Result<PathBuf, ApiError> {
     molecp_engine::config::Tools::curl()
-        .ok_or_else(|| ApiError::Failed("curl is not installed (Settings → Requirements)".into()))
+        .ok_or_else(|| ApiError::Failed("curl is not installed (MoleCP → Requirements)".into()))
 }
 
 /// The base URL to call and curl's `connect-to` – through the tunnel http goes to 127.0.0.1:<port>, https keeps the
@@ -974,7 +973,7 @@ fn save_secret(secrets: &dyn SecretAccess, ep: &ApiEndpoint, value: &ApiSecret) 
     }
 }
 
-/// Saves the login values the user entered (Settings → Connections). Empty fields keep the saved value; browser
+/// Saves the login values the user entered (Connections). Empty fields keep the saved value; browser
 /// tokens stay unless `clear` (then everything goes).
 pub fn save_login(
     secrets: &dyn SecretAccess,

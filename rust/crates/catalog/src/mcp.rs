@@ -27,11 +27,10 @@ pub fn negotiate_protocol(requested: &str) -> &'static str {
 }
 
 /// No answer on the control socket: the app does not run, or MCP is off (no socket then – `AppCore::set_control`).
-pub const NOT_RUNNING: &str =
-    "MoleCP is not running (or MCP access is turned off in its Settings → MCP) – please start the app.";
+pub const NOT_RUNNING: &str = "MoleCP is not running (or MCP access is turned off in its window → AI Assistants → Access) – please start the app.";
 
 /// Answer while MCP is turned off – the same text the control socket (engine) sends.
-pub const DISABLED: &str = "MCP access is turned off in MoleCP → Settings → MCP.";
+pub const DISABLED: &str = "MCP access is turned off in MoleCP → AI Assistants → Access.";
 
 pub const INSTRUCTIONS: &str = "Read-only access to the databases of the servers in MoleCP (MySQL, MariaDB, \
     PostgreSQL, ClickHouse, SQLite, MongoDB, Redis). \

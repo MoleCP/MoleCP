@@ -1,5 +1,5 @@
 //! Commands: Connections editor, SSH export, settings, secrets, requirements, diagnostics (PIN retries), login test,
-//! database logins (Settings → Databases, Settings → Connections), Settings → MCP's file sources and activity log.
+//! database logins (Settings → Logins & Keychain, Connections), AI Assistants → Access's file sources and activity log.
 //!
 //! Everything that touches files, the secret store, processes or native panels runs off the main thread
 //! (`blocking`). Inputs from the web view are validated again here; results never contain secrets.

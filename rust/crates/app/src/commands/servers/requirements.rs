@@ -1,4 +1,4 @@
-//! Settings → Requirements (macOS and the Linux packages of ADR 0028): which external tools a
+//! MoleCP → Requirements (macOS and the Linux packages of ADR 0028): which external tools a
 //! feature needs, whether they are installed, and the install command to copy. The app never runs a package manager
 //! itself (brew/apt may ask for the admin password and take a while).
 
@@ -82,7 +82,7 @@ pub const MAC_SSHFS: &str = concat!(
     " && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs"
 );
 
-/// Install command of sshfs (Settings → SFTP "not found").
+/// Install command of sshfs (Settings → Network & Mounts "not found").
 pub fn sshfs_install() -> String {
     if cfg!(target_os = "macos") {
         MAC_SSHFS.to_owned()
@@ -126,7 +126,7 @@ pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
     match engine {
         DatabaseEngine::Clickhouse => Some(
             "Downloads the single clickhouse binary into ~/.local/bin, where MoleCP finds it. Elsewhere: set its path \
-             in Settings → Databases."
+             in Settings → Tools."
                 .to_owned(),
         ),
         DatabaseEngine::Mongodb => Some(match Distro::detect() {
@@ -622,7 +622,7 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
 }
 
 /// MCP registrations: only while MCP is on, and only for assistants installed on this computer – other assistants
-/// get the entry to add by hand in Settings → MCP.
+/// get the entry to add by hand in AI Assistants → Access.
 fn mcp_clients(settings: &Settings, ctx: &Context) -> Vec<Requirement> {
     let mut list = Vec::new();
     if !settings.mcp_enabled {

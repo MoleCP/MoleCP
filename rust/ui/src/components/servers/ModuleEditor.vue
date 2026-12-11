@@ -149,18 +149,18 @@ const tlsTip =
         </FormRow>
         <FormRow label="AI summaries">
           <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
-            <option value="general">like Settings → MCP</option>
+            <option value="general">like AI Assistants → Access</option>
             <option value="never">never</option>
             <option value="session">ask once per session</option>
             <option value="always">yes</option>
           </select>
         </FormRow>
         <FormRow label="Metadata age">
-          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like AI Assistants → Access'" />
           <span class="muted small">hours</span>
         </FormRow>
         <FormRow label="Max file size">
-          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like AI Assistants → Access'" />
           <span class="muted small">MB</span>
         </FormRow>
       </template>
@@ -231,18 +231,18 @@ const tlsTip =
         </FormRow>
         <FormRow label="AI summaries">
           <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
-            <option value="general">like Settings → MCP</option>
+            <option value="general">like AI Assistants → Access</option>
             <option value="never">never</option>
             <option value="session">ask once per session</option>
             <option value="always">yes</option>
           </select>
         </FormRow>
         <FormRow label="Metadata age">
-          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like AI Assistants → Access'" />
           <span class="muted small">hours</span>
         </FormRow>
         <FormRow label="Max file size">
-          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like AI Assistants → Access'" />
           <span class="muted small">MB</span>
         </FormRow>
       </template>
@@ -356,22 +356,22 @@ const tlsTip =
         </FormRow>
         <FormRow label="AI summaries">
           <select v-model="module.summaries" class="short" v-tip="'May AI assistants save short summaries of the files in this module? Choose never for folders with customer or personal data.'">
-            <option value="general">like Settings → MCP</option>
+            <option value="general">like AI Assistants → Access</option>
             <option value="never">never</option>
             <option value="session">ask once per session</option>
             <option value="always">yes</option>
           </select>
         </FormRow>
         <FormRow label="Metadata age">
-          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like Settings → MCP'" />
+          <input v-model="module.maxAge" class="port" placeholder="general" v-tip="'Hours – older folder lists are read again when an assistant gets access. Empty = like AI Assistants → Access'" />
           <span class="muted small">hours</span>
         </FormRow>
         <FormRow label="Max file size">
-          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like Settings → MCP'" />
+          <input v-model="module.maxFileSize" class="port" placeholder="general" v-tip="'MB, 1–100 – larger files are not handed to an assistant (metadata only). Empty = like AI Assistants → Access'" />
           <span class="muted small">MB</span>
         </FormRow>
       </template>
-      <span class="muted small hint">Read only after you allow access (Settings → MCP → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>
+      <span class="muted small hint">Read only after you allow access (AI Assistants → Sources → File Sources, or the dialog when an assistant asks). Use a path that exists on every team member's computer, e.g. ~/…</span>
     </template>
 
     <template v-else-if="module.type === 'mcp'">
@@ -410,13 +410,13 @@ const tlsTip =
         <input v-if="module.tunnel" v-model="module.localPort" placeholder="local port" class="port" v-tip="'Local port of the tunnel to the base URL’s host'" />
       </FormRow>
       <FormRow label="Description">
-        <input v-model="module.api.spec" placeholder="https://…/openapi.json, /openapi.yaml or file" v-tip="'OpenAPI 3 or Swagger 2 (JSON or YAML): a URL, a path on the API, or “file” – then each user uploads it in Settings → MCP → APIs'" />
+        <input v-model="module.api.spec" placeholder="https://…/openapi.json, /openapi.yaml or file" v-tip="'OpenAPI 3 or Swagger 2 (JSON or YAML): a URL, a path on the API, or “file” – then each user uploads it in AI Assistants → Sources → APIs'" />
       </FormRow>
       <FormRow label="Login">
         <select v-model="module.api.auth" @change="cs.touch()">
           <option v-for="a in API_AUTH" :key="a.value" :value="a.value">{{ a.label }}</option>
         </select>
-        <label class="row small" v-tip="'A client certificate (chosen on each computer in Settings → MCP → APIs), with any login'"><input v-model="module.api.mtls" type="checkbox" @change="cs.touch()" />client certificate</label>
+        <label class="row small" v-tip="'A client certificate (chosen on each computer in AI Assistants → Sources → APIs), with any login'"><input v-model="module.api.mtls" type="checkbox" @change="cs.touch()" />client certificate</label>
       </FormRow>
       <template v-if="module.api.auth === 'api-key'">
         <FormRow label="Key">
@@ -456,7 +456,7 @@ const tlsTip =
       <FormRow label="Only include">
         <textarea v-model="module.api.include" rows="2" placeholder="optional allowlist – same rules; empty = everything not excluded" @input="cs.touch()" />
       </FormRow>
-      <span class="muted small hint">Secrets are never in this file – each user enters them in Settings → MCP → APIs and reviews which operations AI assistants may read or write.</span>
+      <span class="muted small hint">Secrets are never in this file – each user enters them in AI Assistants → Sources → APIs and reviews which operations AI assistants may read or write.</span>
       <span v-if="/^http:\/\/(?!127\.|localhost[:/]|\[::1\])/i.test(module.url.trim()) && !module.tunnel" class="orange small hint row">
         <Icon name="warning" :size="12" />http:// is not encrypted – requests and login values can be read on the network. Use https:// or reach it through this server.
       </span>

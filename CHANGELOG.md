@@ -5,6 +5,25 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-11
+
+- **New main window layout**: a sidebar replaces the tabs and holds everything you use – **Work** (Connect ⌘1,
+  Data ⌘2, Monitor ⌘3), **AI Assistants** (Activity ⌘4, Glossary, Data Catalog, Sources, Access) and **Setup**
+  (Connections ⌘5, SSH Export, Requirements). Badges show what needs a look: active tunnels, failing Monitor checks,
+  running assistant calls, unsaved connections, a missing tool. The button at the bottom shows icons only; a narrow
+  window does that by itself. On Linux every shortcut uses Ctrl instead of ⌘.
+- **Search and actions** (⌘K / Ctrl+K, or the search field at the top of the sidebar): find a page, a setting, a
+  favorite or a connection and run its action right away – connect, open, terminal, files, mount, edit.
+- **Connections** and the AI assistant setup moved from Settings into the main window: Connections (editor, import,
+  export), SSH Export, Requirements, **Sources** (remote MCP servers, APIs, file sources) and **Access** (what
+  assistants may do, where they are set up, activity log). Glossary and Data Catalog are pages of their own instead
+  of sections of the Data tab.
+- **Settings** keeps only how this computer behaves, in four tabs: General, **Logins & Keychain** (SSH identities,
+  security key, saved secrets, database logins; "Logins & Secrets" on Linux), **Network & Mounts** and **Tools**
+  (paths of sshfs and the database clients).
+- The menu bar panel shows an **Attention** block with failing Monitor checks and a missing tool – one click opens it.
+- Hints in error messages point to the new places.
+
 ### Build 2026-12-10
 
 - **APIs for AI assistants** (new module type **API** in Settings → Connections): a REST API with an OpenAPI 3 or
