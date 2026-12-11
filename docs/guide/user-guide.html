@@ -111,6 +111,11 @@ Mac, the AppImage or the <code>.deb</code> on Linux, for your processor – plus
 shows a small <b>Update …</b> link next to the version. MoleCP never downloads or installs anything itself: your browser
 downloads the file, you quit MoleCP and replace the app as described above. Beta builds and pre-releases are not
 offered.</p>
+<p>Once per new version, shortly after MoleCP starts, a small <b>Update Available</b> window shows what changed in
+every version newer than yours, with <b>Download Update</b> and <b>Release Notes</b>. It does not take the keyboard –
+you can keep typing in the app you are in – and it does not come back for the same version. Tick <b>Don't show update
+notices in a popup</b> in it (or untick <b>Show new versions in a popup at app start</b> in Settings) to switch it
+off; the link in the panel and Settings stay. <b>What's new</b> in Settings opens the window any time.</p>
 
 <h3>Reset and uninstall</h3>
 <p><b>Settings → General → Reset</b> shows a list (with sizes) before anything is removed:</p>
@@ -275,8 +280,9 @@ connection, and database logins with IAM / Entra ID tokens.</p>
 finally group, teams and whether it is a team or personal connection.</figcaption></figure>
 <p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
 “Offer as jump host”: other connections can log in through it. The steps follow the type: a <b>local folder</b>, an
-<b>MCP server</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step; <b>Database</b> asks
-first whether it is on a server or a local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
+<b>MCP server</b>, an <b>API</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step (an MCP
+server or API behind a server gets a host for its tunnel); <b>Database</b> asks first whether it is on a server or a
+local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
 when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that
 file are never taken over. <b>Group</b> only arranges the list; <b>Teams</b> decide which connections a team export
 contains.</p>
@@ -465,15 +471,40 @@ each place links to the other (<b>Connection …</b> / <b>All MCP servers</b>).<
   <li><b>Log in…</b> opens the server's login page in your browser (OAuth) – only when you click it – and fetches the
     tools afterwards. When your assistant calls a tool and you are not logged in, MoleCP asks you in a dialog (like
     before a tunnel): <b>Log in…</b> continues the request after the login, <b>Not Now</b> declines it.</li>
-  <li><b>Fetch tools</b>, then decide per tool: <b>Read</b>, <b>Write</b> or <b>Blocked</b>. The server's own “read
-    only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is blocked
-    until you confirm it again.</li>
+  <li><b>Fetch tools</b>, then decide per tool: <b>Read</b>, <b>Write</b> or <b>Excluded</b>. The server's own “read
+    only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is excluded
+    until you confirm it again. An assistant that calls an excluded tool anyway gets “not available”; with the activity
+    log on, the attempt shows up in the Activity tab as <b>Excluded</b>.</li>
   <li><b>Allow writing tools on this Mac</b> (Linux: <i>this computer</i>) offers Write tools – and MoleCP still asks before every single call.</li>
   <li>After a login or review MoleCP tells your assistant that its tool list changed – a running session picks up the
     tools by itself (if an older assistant does not, restart its MCP connection).</li>
   <li><b>Data tab → Data Catalog</b> lists the remote servers too, with the tables read through their confirmed tools
     (<i>find_data</i> does not search them – the assistant uses the server's own tools). <b>Update Now</b> reads them
     again; servers behind a tunnel have a <b>Connect</b> button right there.</li>
+</ul>
+
+<h3>APIs for your assistant</h3>
+<p>An <b>API</b> module makes a REST API usable for your assistant – your team's internal services as well as external
+ones. MoleCP reads the API's description (<b>OpenAPI 3</b> or <b>Swagger 2</b>, JSON or YAML) and offers your assistant
+three tools: <i>api_list</i> (the operations), <i>api_describe</i> (parameters and answer of one operation) and
+<i>api_call</i>. <i>find_data</i> finds matching operations too.</p>
+<ul>
+  <li><b>Description</b>: a path on the API (<code>/openapi.json</code>), a URL – also an external documentation site –
+    or a file you upload (<b>Upload File…</b>). It is stored in the data catalog: <b>Data tab → Data Catalog → APIs</b>
+    shows the operations, their AI access and exactly what <i>api_describe</i> tells your assistant.</li>
+  <li><b>Login</b> (Settings → MCP → APIs → the module): API key (header, query parameter or cookie), bearer token,
+    user + password (Basic, Digest, NTLM), Kerberos (your system's ticket), OAuth 2 (client credentials, browser login,
+    device code, OpenID Connect discovery), AWS Signature V4, optionally with a client certificate. Values are saved
+    in your secret store – never in the connection or an export – and your assistant never sees them.</li>
+  <li><b>Read by default</b>: decide per operation – <b>Read</b>, <b>Write</b> or <b>Excluded</b>. Write operations are
+    offered only after you turn on <b>Allow writing operations on this Mac</b> (Linux: <i>this computer</i>) for the module, and MoleCP asks before every single
+    call. Operations you have not reviewed yet are not offered.</li>
+  <li><b>Excluded</b> operations – by you or by the connection's <code>exclude</code> list – are invisible to your
+    assistant, and calls to them are refused before anything is sent (also a request that only looks like another
+    operation). With the activity log on, the Activity tab shows such attempts as <b>Excluded</b>.</li>
+  <li><b>New… → API</b> creates a connection with just the API, reached by its base URL. An API behind a server is
+    reached through the module's own tunnel (like an MCP server). Answers reach your
+    assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.</li>
 </ul>
 
 <h3>Files for your assistant</h3>
@@ -530,7 +561,8 @@ version") and <b>End Old Sessions</b> ends those processes; reconnect MoleCP in 
   <li>The <b>data flow</b> shows your assistants on the left, MoleCP in the middle and databases, file sources, remote
     MCP servers and the catalog on the right. A running call moves along its line; when it ends, the line flashes green
     (OK), orange (you denied it, or the read-only check rejected it) or red (error). Thicker lines = more calls in the
-    last minute. Hovering a box outlines its calls in the list; a click filters by it, <b>Ctrl-click</b>
+    last minute. Boxes with a running call come first, then the others by their latest call; a box with a running
+    call is never folded into <b>+n more</b>. Hovering a box outlines its calls in the list; a click filters by it, <b>Ctrl-click</b>
     (<b>⌘-click</b> on the Mac) adds or removes a box – also <b>+n more</b>, which stands for everything it hides.</li>
   <li>Click a row for the whole request and the details; a failed call shows its error message there and as a
     tooltip over <b>Error</b>. The size column says how big the answer was (its content is not recorded).

@@ -19,7 +19,7 @@ pub struct RemoteToolView {
     pub read_only_hint: Option<bool>,
     /// `new`, `changed`, `confirmed`.
     pub state: &'static str,
-    /// The decision (confirmed / changed) or the suggestion (new): `read`, `write`, `blocked`.
+    /// The decision (confirmed / changed) or the suggestion (new): `read`, `write`, `excluded`.
     pub access: Access,
 }
 

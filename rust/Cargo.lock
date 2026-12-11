@@ -111,6 +111,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2487,11 +2493,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "molecp-api"
+version = "0.15.0"
+dependencies = [
+ "molecp-core",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+]
+
+[[package]]
 name = "molecp-app"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "gtk",
  "ksni",
+ "molecp-api",
  "molecp-auth",
  "molecp-catalog",
  "molecp-core",
@@ -2511,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-askpass"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "molecp-auth",
  "molecp-platform",
@@ -2520,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-auth"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "molecp-core",
  "molecp-platform",
@@ -2530,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-catalog"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2540,8 +2558,9 @@ dependencies = [
 
 [[package]]
 name = "molecp-cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
+ "molecp-api",
  "molecp-auth",
  "molecp-catalog",
  "molecp-core",
@@ -2554,12 +2573,13 @@ dependencies = [
 
 [[package]]
 name = "molecp-core"
-version = "0.14.0"
+version = "0.15.0"
 
 [[package]]
 name = "molecp-data"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
+ "molecp-api",
  "molecp-catalog",
  "molecp-core",
  "molecp-engine",
@@ -2572,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-engine"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "molecp-catalog",
  "molecp-core",
@@ -2584,7 +2604,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-platform"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "block2",
  "libc",
@@ -2598,7 +2618,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-sql"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2607,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-ssh"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -3643,6 +3663,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

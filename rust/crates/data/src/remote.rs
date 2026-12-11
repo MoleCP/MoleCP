@@ -134,6 +134,9 @@ pub struct Request {
     pub body: Option<String>,
     /// `host:port:127.0.0.1:<local port>` – HTTPS through a tunnel keeps host name and TLS name.
     pub connect_to: Option<String>,
+    /// Further curl options of the login (API modules, ADR 0060): name from a fixed set chosen by the app, value
+    /// quoted like every other value (`user`, `digest`, `aws-sigv4`, `cert`, `cacert`, …).
+    pub options: Vec<(&'static str, Option<String>)>,
 }
 
 /// A value inside a curl config file: double quotes with backslash escapes.
@@ -175,6 +178,12 @@ pub fn curl_config(request: &Request) -> String {
     }
     if let Some(connect_to) = &request.connect_to {
         lines.push(format!("connect-to = {}", config_value(connect_to)));
+    }
+    for (name, value) in &request.options {
+        lines.push(match value {
+            Some(v) => format!("{name} = {}", config_value(v)),
+            None => (*name).to_owned(),
+        });
     }
     lines.join("\n") + "\n"
 }
@@ -462,6 +471,7 @@ impl Remote {
                 ],
                 body: Some(body),
                 connect_to: None,
+                options: Vec::new(),
             },
         )
         .map_err(RemoteError::Failed)?;
@@ -502,6 +512,7 @@ impl Remote {
                 headers,
                 body: Some(body.to_string()),
                 connect_to: connect_to.cloned(),
+                options: Vec::new(),
             },
         )
         .map_err(RemoteError::Unreachable)
@@ -659,6 +670,7 @@ impl Remote {
                     headers: vec![("Accept".into(), "application/json".into())],
                     body: None,
                     connect_to: same_host.cloned(),
+                    options: Vec::new(),
                 },
             )
             .ok()?;
@@ -744,6 +756,7 @@ impl Remote {
                 ],
                 body: Some(reg_body.to_string()),
                 connect_to: same(registration),
+                options: Vec::new(),
             },
         )?;
         let client_id = serde_json::from_str::<Value>(&reg.body)
@@ -795,6 +808,7 @@ impl Remote {
                 ],
                 body: Some(body),
                 connect_to: same(&server.token_endpoint),
+                options: Vec::new(),
             },
         )?;
         let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
@@ -825,7 +839,7 @@ fn review_of(device: Option<&RemoteMcpSettings>, tool: &str) -> Option<Reviewed>
     let access = match r.access.as_str() {
         "read" => Access::Read,
         "write" => Access::Write,
-        _ => Access::Blocked,
+        _ => Access::Excluded, // also `blocked` of older builds
     };
     Some(Reviewed {
         fingerprint: r.fingerprint.clone(),
@@ -852,7 +866,7 @@ pub fn set_review(settings: &mut Settings, key: &str, tool: &RemoteTool, access:
             access: match access {
                 Access::Read => "read",
                 Access::Write => "write",
-                Access::Blocked => "blocked",
+                Access::Excluded => "excluded",
             }
             .to_owned(),
         },
@@ -861,7 +875,7 @@ pub fn set_review(settings: &mut Settings, key: &str, tool: &RemoteTool, access:
 
 /// Accepts connections on the loopback listener until the browser comes back with the right `state` (others get a
 /// short "not for me" answer) or the time is up.
-fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> {
+pub(crate) fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(LOGIN_SECONDS);
     while Instant::now() < deadline {
@@ -924,6 +938,7 @@ mod tests {
             headers: vec![("Authorization".into(), "Bearer a\"b\\c".into())],
             body: Some("{\"q\":\"line\nbreak\"}".into()),
             connect_to: Some("x:443:127.0.0.1:4000".into()),
+            options: Vec::new(),
         });
         assert!(
             text.contains("header = \"Authorization: Bearer a\\\"b\\\\c\""),

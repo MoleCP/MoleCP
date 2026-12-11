@@ -12,6 +12,7 @@ molecp-core.workspace = true                  # DatabaseEngine, ServerEntry
 molecp-platform.workspace = true              # paths, private files, IPC sockets, peer pid / process lookups, time
 molecp-engine.workspace = true                # Settings (database logins, `ui` map), servers Catalog + View (forward ports, user)
 molecp-sql = { path = "../sql" }              # client argv/scripts, read-only check, TableQuery, parsers, export
+molecp-api = { path = "../api" }              # API modules: descriptions, request checks, tool texts (ADR 0060)
 molecp-catalog = { path = "../catalog" }      # catalog model/collect, glossary, find_data, MCP tool texts
 molecp-ssh = { path = "../ssh" }              # Secret / StoredSecret (passwords never printed)
 serde_json = "1"                             # control socket and MCP JSON, config files

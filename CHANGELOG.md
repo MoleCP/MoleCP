@@ -11,6 +11,39 @@ entries are sorted by build date, newest first.
   shows the check's URL as a link that opens the page in your browser. A check that cannot run (login missing,
   dependency gone) still opens its editor; *Check Now* stays in the buttons and the right-click menu.
 
+### Build 2026-12-10
+
+- **Version 0.15.0** (was 0.14.0).
+- **New… → API**: the new-connection wizard has an **API** tile. It creates a connection with just an API module –
+  reached directly by its base URL, or through a tunnel when you enter a server's host. Connections that hold only
+  APIs show the API icon in the list.
+- **APIs for AI assistants** (new module type **API** in Settings → Connections): a REST API with an OpenAPI 3 or
+  Swagger 2 description (JSON or YAML) becomes usable for your assistant through three tools – *api_list*,
+  *api_describe* and *api_call* – and *find_data* finds matching operations.
+  - The description comes from the API itself, from any URL (also an external documentation site) or from a file you
+    upload. It is stored in the data catalog: **Data tab → Data Catalog → APIs** shows the operations, their AI access
+    and what the assistant is told about each one.
+  - Logins: API key (header, query parameter or cookie), bearer token, Basic, Digest, NTLM, Kerberos, OAuth 2 (client
+    credentials, browser login, device code, OpenID Connect discovery), AWS Signature V4, optional client
+    certificate. Settings → MCP → **APIs** keeps the values in your secret store – never in the connection file.
+  - **Read by default**: every operation is reviewed once (Read / Write / Excluded). Write operations need *Allow
+    writing operations* for the module and your confirmation for every call.
+  - **Excluded** operations (yours, or the connection's `exclude` list) are invisible to the assistant and refused
+    before anything is sent. With the activity log on, attempts show up in the Activity tab as *Excluded*.
+  - APIs behind a server use the module's own tunnel; answers are marked as data and cut at 2 MB, at most 60 calls a
+    minute per module.
+- Remote MCP servers: the tool decision **Blocked** is now called **Excluded**, the same word as for APIs. Calls to an
+  excluded tool show up in the Activity tab as *Excluded* (with the activity log on).
+- **What's new at app start**: when a newer MoleCP version is out, a small **Update Available** window appears once
+  per version shortly after MoleCP starts – with the changes of every version newer than yours, **Download Update**
+  (the file for your computer, downloaded by your browser) and **Release Notes**. It does not take the keyboard: you
+  can keep typing in the app you are in. **Don't show update notices in a popup** in the window, or Settings → General
+  → Updates → **Show new versions in a popup at app start**, switches it off; the panel link and Settings stay.
+  Settings → General → Updates → **What's new** opens the window any time.
+- **Activity tab – boxes sorted by activity**: in the data flow, assistants and targets with a running call come
+  first, the others follow by their latest call (newest first). A box with a running call is never folded into
+  "+n more" anymore.
+
 ### Build 2026-12-09
 
 - **Unlock password for saved values** (Settings → Keychain → *Unlock with*, also in the setup wizard): besides

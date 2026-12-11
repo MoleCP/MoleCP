@@ -424,6 +424,8 @@ pub enum ForwardKind {
     Database(DatabaseEngine),
     /// Tunnel to a remote MCP server (gateway).
     Mcp,
+    /// Tunnel to a REST API (ADR 0060).
+    Api,
 }
 
 /// One `LocalForward` of a server.
@@ -501,7 +503,7 @@ impl ForwardEntry {
     pub fn engine(&self) -> Option<DatabaseEngine> {
         match self.kind {
             ForwardKind::Database(engine) => Some(engine),
-            ForwardKind::Plain | ForwardKind::Mcp => None,
+            ForwardKind::Plain | ForwardKind::Mcp | ForwardKind::Api => None,
         }
     }
 }

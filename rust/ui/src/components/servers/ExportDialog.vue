@@ -4,7 +4,7 @@
 // connection; jump hosts the selection uses are added by Rust. Passwords are never in a file.
 import { computed, ref } from "vue";
 import type { FileScope } from "../../lib/api";
-import { hasPersonal, titleOf, useConnections } from "../../stores/connections";
+import { hasPersonal, hostlessIcon, titleOf, useConnections } from "../../stores/connections";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
@@ -66,7 +66,7 @@ async function run(scope: FileScope) {
     <div class="list scroll">
       <label v-for="d in saved" :key="d.uid" class="row item">
         <input type="checkbox" :checked="picked.has(d.uid)" @change="toggle(d.uid, ($event.target as HTMLInputElement).checked)" />
-        <Icon :name="d.jumpHost ? 'branch' : d.host ? 'server' : 'sparkles'" class="muted" />
+        <Icon :name="d.jumpHost ? 'branch' : d.host ? 'server' : hostlessIcon(d)" class="muted" />
         <span class="grow ellipsis">{{ titleOf(d) }}</span>
         <Icon v-if="hasPersonal(d)" name="person" :size="12" class="muted" v-tip="d.scope === 'personal' ? 'Personal connection' : 'Has personal modules'" />
         <span class="muted small">{{ d.group }}</span>

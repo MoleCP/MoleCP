@@ -242,6 +242,30 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
                     list.push(format!("“{}” opens {url}", f.name));
                 }
             }
+            ModuleKind::Api(api) => {
+                list.push(format!(
+                    "“{}” sends AI assistant requests to the API {}",
+                    api.name, api.base_url
+                ));
+                let tunnelled = api.local_port.is_some() && c.has_ssh();
+                if crate::connections::is_unencrypted_mcp_url(&api.base_url, tunnelled) {
+                    list.push(format!(
+                        "“{}” is {}",
+                        api.name,
+                        crate::connections::UNENCRYPTED_MCP_WARNING
+                    ));
+                }
+                for (field, url) in [
+                    ("token", &api.token_url),
+                    ("authorization", &api.authorization_url),
+                    ("device", &api.device_url),
+                    ("discovery", &api.discovery_url),
+                ] {
+                    if let Some(url) = url {
+                        list.push(format!("“{}” sends its login to the {field} URL {url}", api.name));
+                    }
+                }
+            }
             ModuleKind::Mcp(mcp) => {
                 list.push(format!("“{}” sends AI assistant requests to {}", mcp.name, mcp.url));
                 let tunnelled = mcp.local_port.is_some() && c.has_ssh();

@@ -41,3 +41,31 @@ and a restart drops tunnels and mounts.
 **Rejected:** `tauri-plugin-updater` (see context); a self-installing AppImage updater with `ssh-keygen -Y` signatures
 (postponed, backlog); `releases/latest` (404 while only pre-releases exist); comparing build times (the published
 time is always later than the build's own).
+
+## Addendum 2026-12-10: What's new window at app start
+**Context:** "Is there also a small popup saying an update is available, with the changelog?" – and "app start is
+enough, not tied to unlocking" (user, 2026-12-10, translated). A system notification was rejected: on macOS
+(`osascript`) it cannot be clicked, and the user wants the changes visible.
+
+**Decision:**
+- After the **first successful automatic check of an app run** (launch + 30 s) that finds a newer version, a small
+  What's new window (`#/update`, label `update`) opens – once per version (`updateShown` in `settings.json`; the app
+  starts at every login). A version found later in the run, or by "Check Now", never opens it; the next start does.
+- It is the second exception to "no window unasked" (rule 00): created **unfocused** (`focused(false)`), the app is
+  not activated and gets no Dock icon (the window is left out of the titled windows like the dialogs) – the user's
+  keystrokes stay where they are. No Return/Escape on its buttons.
+- Content: the release notes of every regular release newer than this build (newest first, at most five), the install
+  hint, "Don't show update notices in a popup" (setting `updatePopup`, default on; also in Settings → General →
+  Updates), **Download Update** (the existing `open_update("download")`; "Open Release Page" when the release has no
+  file for this computer), Release Notes, Close. Settings → General gets a "What's new" link that opens it with focus.
+  The panel's "Update x" link stays a one-click download.
+- Release notes are untrusted text: `molecp_core::update::note_blocks` keeps only the part before `## Install` (the
+  part `release.yml` appends), caps it (16 KB, 200 blocks per release), drops control characters and turns it into
+  headings / list items / paragraphs with bold and code spans; link targets are dropped, HTML stays text. The web view
+  renders the blocks with text interpolation only (no `v-html`, no Markdown library – ADR 0001). Self-test cases
+  "update notes: …".
+- The window may call only `update_state`, `open_update`, `update_popup_get`, `update_popup_set` and `app_info`
+  (`UPDATE_COMMANDS` in `main.rs`) – not `settings_patch`.
+
+**Consequences:** the release notes now reach the app with the daily request (nothing more is sent). A machine that is
+never restarted sees the update in the panel and Settings only, until the next start.

@@ -172,6 +172,13 @@ impl Approver for DialogApprover {
         }))
     }
 
+    fn ask_api_write(&self, api: &str, operation: &str, request: &str, client: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "mcpWrite", "requester": client, "server": api, "tool": operation, "arguments": request,
+            "api": true,
+        }))
+    }
+
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
         self.0
             .ask_value(serde_json::json!({ "kind": "mcpLogin", "requester": client, "server": server }))
@@ -246,6 +253,8 @@ pub struct AppCore {
     pub updater: Arc<CatalogUpdater>,
     /// Remote MCP servers (ADR 0034) – shared with the control socket.
     pub remote: Arc<molecp_data::remote::Remote>,
+    /// API modules (ADR 0060) – shared with the control socket.
+    pub apis: Arc<molecp_data::api::Apis>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by Settings → MCP.
@@ -307,6 +316,9 @@ impl AppCore {
             molecp_platform::paths::data_dir().join("catalog"),
             env!("CARGO_PKG_VERSION"),
         ));
+        let apis = Arc::new(molecp_data::api::Apis::new(
+            molecp_platform::paths::data_dir().join("catalog"),
+        ));
         let data = Arc::new(DataContext {
             app: access.clone(),
             secrets: secrets.clone(),
@@ -362,6 +374,28 @@ impl AppCore {
         app_update.set_on_change(Box::new(move |view| {
             let _ = update_events.emit("app-update", view);
         }));
+        // the What's new window (plan 2026-12-update-notice): after the first check of this app run, once per version,
+        // unfocused – never later in the run, never from "Check Now"
+        let update_app = app.clone();
+        app_update.set_on_found(Box::new(move |available| {
+            use tauri::Manager as _;
+            let Some(core) = update_app.try_state::<AppCore>() else {
+                return;
+            };
+            let settings = core.settings();
+            let found = molecp_core::update::Version::parse(&available.version);
+            let shown = settings
+                .update_shown
+                .as_deref()
+                .and_then(molecp_core::update::Version::parse);
+            if !settings.update_check || !settings.update_popup || found.is_none() || found <= shown {
+                return;
+            }
+            core.update_settings(|s| s.update_shown = Some(available.version.clone()));
+            if let Err(e) = crate::commands::connect::windows::open_update_window(&update_app, false) {
+                eprintln!("{e}");
+            }
+        }));
         let update_engine = Arc::downgrade(&engine);
         app_update.start(move || update_engine.upgrade().is_some_and(|e| e.settings().update_check));
 
@@ -377,6 +411,7 @@ impl AppCore {
         control_handler.set_files(files.clone());
         control_handler.set_log(mcp_log.clone());
         control_handler.set_monitor(monitor.clone());
+        control_handler.set_apis(apis.clone());
         let session_events = app.clone();
         control_handler.sessions.set_on_change(Box::new(move || {
             let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
@@ -392,6 +427,7 @@ impl AppCore {
             data,
             updater,
             remote,
+            apis,
             files,
             mcp_log,
             app_update,

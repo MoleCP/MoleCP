@@ -38,12 +38,14 @@ impl Level {
 
 /// A file of the catalog folder that Clear Cache removes: database catalogs, MCP table lists and file catalogs
 /// (`filecat-*`, incl. AI summaries). The tool caches of remote MCP servers (`mcp-*.json`) stay – the user's tool
-/// review is based on them (same rule as "Clear all" in Settings → MCP).
+/// review is based on them (same rule as "Clear all" in Settings → MCP), and so do the API descriptions (`api-*.json`,
+/// ADR 0060 – an uploaded one could not be loaded again).
 pub fn is_rebuilt_catalog(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         && !name.starts_with("mcp-")
+        && !name.starts_with("api-")
 }
 
 /// Leftovers of early builds in the data folder: the former `servers.yaml` and backup folders (`backup-<date>`).
@@ -90,6 +92,7 @@ mod tests {
         assert!(is_rebuilt_catalog("db1.json") && is_rebuilt_catalog("db1@pg.json"));
         assert!(is_rebuilt_catalog("filecat-files@x.json"));
         assert!(!is_rebuilt_catalog("mcp-123@common.json"), "tool caches stay");
+        assert!(!is_rebuilt_catalog("api-123@billing.json"), "API descriptions stay");
         assert!(!is_rebuilt_catalog("notes.txt"));
         assert!(is_early_leftover("servers.yaml") && is_early_leftover("backup-20261128"));
         assert!(!is_early_leftover("connections.yaml") && !is_early_leftover("glossary.yaml"));

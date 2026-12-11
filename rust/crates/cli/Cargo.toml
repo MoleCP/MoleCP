@@ -17,6 +17,7 @@ molecp-platform.workspace = true
 molecp-catalog = { path = "../catalog" }
 molecp-ssh = { path = "../ssh" }
 molecp-sql = { path = "../sql" }
+molecp-api = { path = "../api" }     # self-test cases of API modules (ADR 0060)
 molecp-data = { path = "../data" }   # --mcp (stdio server) and --collect-catalog
 molecp-engine.workspace = true      # settings file (glossary path of --mcp)
 molecp-auth = { path = "../auth" }  # app_store_id – --reset all removes the secret store item

@@ -118,6 +118,145 @@ impl McpAuth {
     }
 }
 
+/// Login of an API module (ADR 0060). Values (keys, tokens, passwords, client secrets) live only in the secret store;
+/// the file names the kind and the non-secret parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ApiAuth {
+    #[default]
+    None,
+    /// A key in a header, query parameter or cookie (`key-in`, `key-name`).
+    ApiKey,
+    /// A static token (`Authorization: Bearer …`).
+    Bearer,
+    /// User + password.
+    Basic,
+    Digest,
+    Ntlm,
+    /// Kerberos / SPNEGO – the system's ticket, no value saved.
+    Negotiate,
+    /// OAuth 2 client credentials (`token-url`, `client-id`, `scopes`; client secret saved).
+    OauthClient,
+    /// OAuth 2 authorization code + PKCE in the browser (`authorization-url`, `token-url` or `discovery-url`).
+    OauthCode,
+    /// OAuth 2 device code (`device-url`, `token-url`).
+    OauthDevice,
+    /// `OpenID` Connect discovery (`discovery-url`) – then like `oauth-code`.
+    Oidc,
+    /// AWS Signature Version 4 (`region`, `service`; access key id + secret saved).
+    AwsSigv4,
+}
+
+impl ApiAuth {
+    pub const ALL: [ApiAuth; 12] = [
+        Self::None,
+        Self::ApiKey,
+        Self::Bearer,
+        Self::Basic,
+        Self::Digest,
+        Self::Ntlm,
+        Self::Negotiate,
+        Self::OauthClient,
+        Self::OauthCode,
+        Self::OauthDevice,
+        Self::Oidc,
+        Self::AwsSigv4,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ApiKey => "api-key",
+            Self::Bearer => "bearer",
+            Self::Basic => "basic",
+            Self::Digest => "digest",
+            Self::Ntlm => "ntlm",
+            Self::Negotiate => "negotiate",
+            Self::OauthClient => "oauth-client",
+            Self::OauthCode => "oauth-code",
+            Self::OauthDevice => "oauth-device",
+            Self::Oidc => "oidc",
+            Self::AwsSigv4 => "aws-sigv4",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        let v = lower(value);
+        Self::ALL.into_iter().find(|a| a.as_str() == v)
+    }
+
+    /// Kinds that need a user name (the password is saved).
+    pub fn has_user(self) -> bool {
+        matches!(self, Self::Basic | Self::Digest | Self::Ntlm)
+    }
+}
+
+/// Where an API key goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ApiKeyIn {
+    #[default]
+    Header,
+    Query,
+    Cookie,
+}
+
+impl ApiKeyIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Header => "header",
+            Self::Query => "query",
+            Self::Cookie => "cookie",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "header" => Some(Self::Header),
+            "query" => Some(Self::Query),
+            "cookie" => Some(Self::Cookie),
+            _ => None,
+        }
+    }
+}
+
+/// A REST API described by `OpenAPI` / Swagger (ADR 0060) – directly by URL or through a tunnel of the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct ApiModule {
+    pub name: String,
+    /// The only target of requests (the description's `servers` are suggestions only).
+    pub base_url: String,
+    /// Set = reach `base_url`'s host:port through a local forward of the connection's SSH login on this port.
+    pub local_port: Option<i64>,
+    /// Where the description comes from: an http(s) URL, a path on the API (`/openapi.json`), or `file` (uploaded on
+    /// this device). `None` = not set yet.
+    pub spec: Option<String>,
+    pub auth: ApiAuth,
+    pub key_in: Option<ApiKeyIn>,
+    pub key_name: Option<String>,
+    pub user: Option<String>,
+    pub token_url: Option<String>,
+    pub authorization_url: Option<String>,
+    pub device_url: Option<String>,
+    pub discovery_url: Option<String>,
+    pub client_id: Option<String>,
+    pub scopes: Vec<String>,
+    pub region: Option<String>,
+    pub service: Option<String>,
+    /// `mtls: yes` – a client certificate (files chosen per device) with any login kind.
+    pub client_cert: bool,
+    pub ai: AiAccess,
+    /// Team rules (`molecp_core::api_rule`): excluded operations are invisible to AI assistants and refused.
+    pub exclude: Vec<String>,
+    /// Optional allowlist: only matching operations exist for AI assistants.
+    pub include: Vec<String>,
+}
+
+impl ApiModule {
+    /// The `spec` value names a file uploaded on this device.
+    pub fn spec_is_file(&self) -> bool {
+        self.spec.as_deref().is_some_and(|s| lower(s) == "file")
+    }
+}
+
 /// One module of a connection.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Module {
@@ -157,6 +296,8 @@ pub enum ModuleKind {
     Mcp(McpModule),
     /// A local folder for AI assistants (ADR 0037) – only in a connection without SSH (like a direct MCP server).
     Folder(FolderModule),
+    /// A REST API for AI assistants (ADR 0060) – directly by URL or through a tunnel.
+    Api(ApiModule),
 }
 
 /// A local folder (Dropbox, shared drive …) AI assistants may read after the user's approval.
@@ -295,6 +436,7 @@ impl ModuleKind {
             Self::Forward(_) => "forward",
             Self::Mcp(_) => "mcp",
             Self::Folder(_) => "folder",
+            Self::Api(_) => "api",
         }
     }
 
@@ -305,6 +447,7 @@ impl ModuleKind {
             Self::Forward(f) => Some(&f.name),
             Self::Mcp(m) => Some(&m.name),
             Self::Folder(f) => Some(&f.name),
+            Self::Api(a) => Some(&a.name),
             Self::Files { name, .. } => name.as_deref(),
             _ => None,
         }
@@ -443,6 +586,31 @@ impl Connection {
                     values.push(("folder name", Some(&f.name)));
                     values.push(("folder path", Some(&f.path)));
                 }
+                ModuleKind::Api(a) => {
+                    values.push(("API name", Some(&a.name)));
+                    values.push(("API base URL", Some(&a.base_url)));
+                    values.push(("API description", a.spec.as_deref()));
+                    for (field, v) in [
+                        ("API key name", &a.key_name),
+                        ("API user", &a.user),
+                        ("API token URL", &a.token_url),
+                        ("API authorization URL", &a.authorization_url),
+                        ("API device URL", &a.device_url),
+                        ("API discovery URL", &a.discovery_url),
+                        ("API client id", &a.client_id),
+                        ("API region", &a.region),
+                        ("API service", &a.service),
+                    ] {
+                        values.push((field, v.as_deref()));
+                    }
+                    values.extend(a.scopes.iter().map(|v| ("API scope", Some(v.as_str()))));
+                    values.extend(
+                        a.exclude
+                            .iter()
+                            .chain(&a.include)
+                            .map(|v| ("API rule", Some(v.as_str()))),
+                    );
+                }
             }
         }
         for (field, value) in values {
@@ -497,12 +665,13 @@ impl Connection {
             }
             let local_sqlite = matches!(&module.kind, ModuleKind::Database(d) if d.engine == DatabaseEngine::Sqlite);
             let without_ssh = matches!(&module.kind, ModuleKind::Mcp(m) if m.local_port.is_none())
+                || matches!(&module.kind, ModuleKind::Api(a) if a.local_port.is_none())
                 || matches!(module.kind, ModuleKind::Folder(_))
                 || local_sqlite;
             if !self.has_ssh() && !without_ssh {
                 return Some(format!(
-                    "{label}: without a host only MCP servers reached by URL, local folders and SQLite files are \
-                     possible ({type_name})"
+                    "{label}: without a host only MCP servers and APIs reached by URL, local folders and SQLite \
+                     files are possible ({type_name})"
                 ));
             }
             // a SQLite file on this computer is read there – nothing to fetch or cache (ADR 0052)
@@ -534,6 +703,7 @@ impl Connection {
                 ModuleKind::Database(_)
                 | ModuleKind::Forward(_)
                 | ModuleKind::Mcp(_)
+                | ModuleKind::Api(_)
                 | ModuleKind::Folder(_)
                 | ModuleKind::Files { name: Some(_), .. } => {
                     let name = module.kind.name().unwrap_or_default();
@@ -647,6 +817,11 @@ impl Connection {
                         ));
                     }
                 }
+                ModuleKind::Api(a) => {
+                    if let Some(problem) = api_problem(a) {
+                        return Some(format!("{label}: API “{}”: {problem}", a.name));
+                    }
+                }
                 ModuleKind::Mcp(m) => {
                     if !is_web_url(&m.url) {
                         return Some(format!("{label}: MCP “{}” needs an http:// or https:// URL", m.name));
@@ -661,6 +836,7 @@ impl Connection {
                 ModuleKind::Database(d) => d.local_port,
                 ModuleKind::Forward(f) => f.local_port,
                 ModuleKind::Mcp(m) => m.local_port,
+                ModuleKind::Api(a) => a.local_port,
                 _ => None,
             };
             if let Some(port) = port
@@ -795,6 +971,21 @@ impl Connection {
                     sqlite: None,
                 }),
                 ModuleKind::Folder(_) => {}
+                ModuleKind::Api(a) => {
+                    if let (Some(port), Some(target)) = (a.local_port, url_host_port(&a.base_url)) {
+                        forwards.push(ForwardEntry {
+                            name: Some(a.name.clone()),
+                            port: Some(port),
+                            target,
+                            kind: ForwardKind::Api,
+                            open: None,
+                            data_tab: false,
+                            ai: AiAccess::Off,
+                            tls: DatabaseTls::Prefer,
+                            sqlite: None,
+                        });
+                    }
+                }
                 ModuleKind::Mcp(m) => {
                     if let (Some(port), Some(target)) = (m.local_port, url_host_port(&m.url)) {
                         forwards.push(ForwardEntry {
@@ -1304,6 +1495,128 @@ fn write_file_ai(out: &mut String, ai: &FileAi, default: Option<AiAccess>) {
     }
 }
 
+fn api_module(item: &Value, name: String) -> Result<ApiModule, String> {
+    let opt = |key: &str| str_of(item, key).filter(|v| !trim_blank(v).is_empty());
+    Ok(ApiModule {
+        name,
+        base_url: str_of(item, "base-url").unwrap_or_default(),
+        local_port: port_of(item, "local-port")?,
+        spec: opt("spec"),
+        auth: match str_of(item, "auth") {
+            None => ApiAuth::None,
+            Some(a) => ApiAuth::parse(&a).ok_or_else(|| {
+                let all: Vec<&str> = ApiAuth::ALL.iter().map(|a| a.as_str()).collect();
+                format!("unknown API auth “{a}” ({})", all.join(", "))
+            })?,
+        },
+        key_in: match str_of(item, "key-in") {
+            None => None,
+            Some(k) => {
+                Some(ApiKeyIn::parse(&k).ok_or_else(|| format!("unknown key-in “{k}” (header, query, cookie)"))?)
+            }
+        },
+        key_name: opt("key-name"),
+        user: opt("user"),
+        token_url: opt("token-url"),
+        authorization_url: opt("authorization-url"),
+        device_url: opt("device-url"),
+        discovery_url: opt("discovery-url"),
+        client_id: opt("client-id"),
+        scopes: string_list(item.get("scopes")),
+        region: opt("region"),
+        service: opt("service"),
+        client_cert: bool_of(item, "mtls")?.unwrap_or(false),
+        ai: match str_of(item, "ai") {
+            None => AiAccess::Auto,
+            Some(a) => AiAccess::parse(&a).ok_or_else(|| format!("unknown ai “{a}” (auto, named, off)"))?,
+        },
+        exclude: string_list(item.get("exclude")),
+        include: string_list(item.get("include")),
+    })
+}
+
+/// A login endpoint (OAuth, OIDC) must be https – or loopback for test servers: tokens and secrets go there.
+fn is_login_url(url: &str) -> bool {
+    is_web_url(url) && (lower(url).starts_with("https://") || is_loopback_url(url))
+}
+
+/// Why an API module must not be used (ADR 0060).
+fn api_problem(a: &ApiModule) -> Option<String> {
+    let url = &a.base_url;
+    if !is_web_url(url) || url.contains('?') || url.contains('#') || url.split('/').any(|s| s == "..") {
+        return Some("needs an http:// or https:// base URL without query".into());
+    }
+    if a.local_port.is_some() && url_host_port(url).is_none() {
+        return Some("the base URL has no host".into());
+    }
+    if let Some(spec) = &a.spec {
+        let path_ok = spec.starts_with('/')
+            && !spec.starts_with("//")
+            && !spec.contains('\\')
+            && !spec.split(['/', '?']).any(|s| s == "..");
+        if !(lower(spec) == "file" || path_ok || is_web_url(spec)) {
+            return Some("“spec” is an http(s) URL, a path on the API (/openapi.json) or “file”".into());
+        }
+    }
+    let token = |v: &str| !v.is_empty() && v.len() <= 200 && v.chars().all(|c| c.is_ascii_graphic());
+    if let Some(k) = &a.key_name
+        && !k.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    {
+        return Some(format!(
+            "key-name “{k}” may only contain letters, digits, “-”, “_” and “.”"
+        ));
+    }
+    if let Some(s) = a.scopes.iter().find(|s| !token(s)) {
+        return Some(format!("scope “{s}” must be one word"));
+    }
+    for (field, v) in [("region", &a.region), ("service", &a.service)] {
+        if let Some(v) = v
+            && !(v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        {
+            return Some(format!("{field} “{v}” may only contain letters, digits and “-”"));
+        }
+    }
+    for (field, v) in [
+        ("token-url", &a.token_url),
+        ("authorization-url", &a.authorization_url),
+        ("device-url", &a.device_url),
+        ("discovery-url", &a.discovery_url),
+    ] {
+        if let Some(v) = v
+            && !is_login_url(v)
+        {
+            return Some(format!("{field} must be an https:// URL (or loopback)"));
+        }
+    }
+    let missing = |what: &str| Some(format!("auth {} needs {what}", a.auth.as_str()));
+    match a.auth {
+        ApiAuth::ApiKey if a.key_name.is_none() => return missing("key-name"),
+        ApiAuth::OauthClient if a.token_url.is_none() || a.client_id.is_none() => {
+            return missing("token-url and client-id");
+        }
+        ApiAuth::OauthCode
+            if a.client_id.is_none()
+                || (a.discovery_url.is_none() && (a.authorization_url.is_none() || a.token_url.is_none())) =>
+        {
+            return missing("client-id and authorization-url + token-url (or discovery-url)");
+        }
+        ApiAuth::OauthDevice if a.device_url.is_none() || a.token_url.is_none() || a.client_id.is_none() => {
+            return missing("device-url, token-url and client-id");
+        }
+        ApiAuth::Oidc if a.discovery_url.is_none() || a.client_id.is_none() => {
+            return missing("discovery-url and client-id");
+        }
+        ApiAuth::AwsSigv4 if a.region.is_none() || a.service.is_none() => return missing("region and service"),
+        _ => {}
+    }
+    for rule in a.exclude.iter().chain(&a.include) {
+        if let Err(e) = crate::api_rule::ApiRule::parse(rule) {
+            return Some(e);
+        }
+    }
+    None
+}
+
 fn module(item: &Value) -> Result<Module, String> {
     let type_name = str_of(item, "type").ok_or("a module needs a “type”")?;
     let scope = match str_of(item, "scope") {
@@ -1411,6 +1724,7 @@ fn module(item: &Value) -> Result<Module, String> {
                 Some(a) => McpAuth::parse(&a).ok_or_else(|| format!("unknown MCP auth “{a}” (none, oauth)"))?,
             },
         }),
+        "api" => ModuleKind::Api(api_module(item, name().ok_or("an API module needs a “name”")?)?),
         other => return Err(format!("unknown module type “{other}”")),
     };
     Ok(Module { scope, kind })
@@ -1657,7 +1971,62 @@ fn render_connection(out: &mut String, c: &Connection) {
                 let _ = writeln!(out, "        path: {}", quote(&f.path));
                 write_file_ai(out, &f.ai, Some(AiAccess::Auto));
             }
+            ModuleKind::Api(a) => render_api(out, a),
         }
+    }
+}
+
+fn render_api(out: &mut String, a: &ApiModule) {
+    let _ = writeln!(out, "        name: {}", quote(&a.name));
+    let _ = writeln!(out, "        base-url: {}", quote(&a.base_url));
+    if let Some(port) = a.local_port {
+        let _ = writeln!(out, "        local-port: {port}");
+    }
+    if let Some(spec) = &a.spec {
+        let _ = writeln!(out, "        spec: {}", quote(spec));
+    }
+    if a.auth != ApiAuth::None {
+        let _ = writeln!(out, "        auth: {}", a.auth.as_str());
+    }
+    if let Some(k) = a.key_in {
+        let _ = writeln!(out, "        key-in: {}", k.as_str());
+    }
+    for (key, v) in [
+        ("key-name", &a.key_name),
+        ("user", &a.user),
+        ("token-url", &a.token_url),
+        ("authorization-url", &a.authorization_url),
+        ("device-url", &a.device_url),
+        ("discovery-url", &a.discovery_url),
+        ("client-id", &a.client_id),
+    ] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "        {key}: {}", quote(v));
+        }
+    }
+    write_list(out, "scopes", &a.scopes);
+    for (key, v) in [("region", &a.region), ("service", &a.service)] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "        {key}: {}", quote(v));
+        }
+    }
+    if a.client_cert {
+        out.push_str("        mtls: yes\n");
+    }
+    if a.ai != AiAccess::Auto {
+        let _ = writeln!(out, "        ai: {}", a.ai.as_str());
+    }
+    write_list(out, "exclude", &a.exclude);
+    write_list(out, "include", &a.include);
+}
+
+fn write_list(out: &mut String, key: &str, items: &[String]) {
+    if items.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "        {key}:");
+    for item in items {
+        let _ = writeln!(out, "          - {}", quote(item));
     }
 }
 
@@ -1818,6 +2187,57 @@ mod tests {
         let again = load(&text).unwrap();
         assert_eq!(file, again);
         assert_eq!(render(&again), text);
+    }
+
+    /// ADR 0060: API modules – direct by URL (no host) or through a tunnel; round trip and refused values.
+    #[test]
+    fn api_modules() {
+        let head = "format: molecp-connections\nversion: 1\nconnections:\n";
+        let text = format!(
+            "{head}- name: billing\n  host: b.example\n  modules:\n    - type: api\n      name: billing\n\
+             \x20     base-url: http://127.0.0.1:8080/v1\n      local-port: 48950\n      spec: /openapi.json\n\
+             \x20     auth: oauth-client\n      token-url: https://login.example/token\n      client-id: molecp\n\
+             \x20     scopes:\n        - read\n      mtls: yes\n      exclude:\n        - \"DELETE /**\"\n\
+             \x20       - tag:admin\n\
+             - name: public\n  modules:\n    - type: api\n      name: weather\n\
+             \x20     base-url: https://api.example/v2\n      spec: file\n      auth: api-key\n      key-in: query\n\
+             \x20     key-name: appid\n      ai: named\n      include:\n        - getForecast\n"
+        );
+        let file = load(&text).unwrap();
+        let rendered = render(&file);
+        assert_eq!(load(&rendered).unwrap(), file);
+        assert_eq!(render(&load(&rendered).unwrap()), rendered);
+        let servers = file.servers();
+        assert_eq!(servers.len(), 1, "a direct API needs no SSH");
+        assert_eq!(servers[0].forwards[0].kind, ForwardKind::Api);
+        assert_eq!(servers[0].forwards[0].target, "127.0.0.1:8080");
+        let api = match &file.connections[1].modules[0].kind {
+            ModuleKind::Api(api) => Some(api),
+            _ => None,
+        }
+        .unwrap();
+        assert!(api.spec_is_file());
+        assert_eq!(api.key_in, Some(ApiKeyIn::Query));
+
+        let bad = |module: &str| {
+            load(&format!(
+                "{head}- name: a\n  modules:\n    - type: api\n      name: x\n{module}"
+            ))
+            .unwrap_err()
+            .0
+        };
+        assert!(bad("      base-url: ftp://x\n").contains("base URL"));
+        assert!(bad("      base-url: https://x/?a=1\n").contains("base URL"));
+        assert!(bad("      base-url: https://x\n      spec: ../etc\n").contains("spec"));
+        assert!(bad("      base-url: https://x\n      spec: //evil.example/a\n").contains("spec"));
+        assert!(bad("      base-url: https://x\n      auth: api-key\n").contains("key-name"));
+        assert!(bad("      base-url: https://x\n      auth: magic\n").contains("unknown API auth"));
+        assert!(
+            bad("      base-url: https://x\n      auth: oauth-client\n      client-id: c\n      token-url: http://login.example/t\n")
+                .contains("https")
+        );
+        assert!(bad("      base-url: https://x\n      exclude:\n        - \"FETCH /a\"\n").contains("FETCH"));
+        assert!(bad("      base-url: https://x\n      local-port: 48950\n").contains("without a host"));
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! client, which runs it inside a read-only transaction (ADR 0015, 0019, 0027).
 
 pub mod access;
+pub mod api;
 pub mod app_update;
 pub mod browser;
 pub mod catalog_store;

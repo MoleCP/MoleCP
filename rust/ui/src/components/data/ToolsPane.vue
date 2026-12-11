@@ -39,7 +39,7 @@ const ROLE: Record<string, string> = { tables: "table list", structure: "structu
 const ACCESS: { value: ToolAccess; label: string }[] = [
   { value: "read", label: "Read" },
   { value: "write", label: "Write" },
-  { value: "blocked", label: "Blocked" },
+  { value: "excluded", label: "Excluded" },
 ];
 
 function choice(t: McpTool): ToolAccess {
@@ -58,8 +58,8 @@ async function confirmReview() {
 function stateTip(t: McpTool): string {
   if (t.runnable) return "Confirmed for reading – runs here and for AI assistants";
   if (t.state === "new") return "Not reviewed yet – confirm it below";
-  if (t.state === "changed") return "Changed since your review – blocked until you confirm it again";
-  return t.access === "write" ? "Writes – only AI assistants may call it, with your approval per call" : "Blocked";
+  if (t.state === "changed") return "Changed since your review – excluded until you confirm it again";
+  return t.access === "write" ? "Writes – only AI assistants may call it, with your approval per call" : "Excluded – not offered, and refused when called";
 }
 function placeholder(f: McpField): string {
   if (f.defaultValue !== null) return `default: ${f.defaultValue}`;

@@ -736,6 +736,7 @@ impl Monitor {
                         molecp_core::models::ForwardKind::Plain => "forward",
                         molecp_core::models::ForwardKind::Database(_) => "database",
                         molecp_core::models::ForwardKind::Mcp => "mcp",
+                        molecp_core::models::ForwardKind::Api => "api",
                     }
                     .into(),
                     port: f.port,
@@ -1473,7 +1474,7 @@ fn fetch(
 }
 
 /// OAuth 2 client credentials: the access token and its lifetime in seconds (default 300).
-fn oauth_token(
+pub(crate) fn oauth_token(
     curl: &std::path::Path,
     token_url: &str,
     client_id: &str,
@@ -1497,6 +1498,7 @@ fn oauth_token(
         ],
         body: Some(molecp_catalog::remote::form(&pairs)),
         connect_to: None,
+        options: Vec::new(),
     };
     let response = remote::send(curl, &request)?;
     if !(200..300).contains(&response.status) {

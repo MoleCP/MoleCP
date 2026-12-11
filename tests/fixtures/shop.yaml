@@ -56,6 +56,15 @@ connections:
         url: http://127.0.0.1:8080/mcp
         local-port: 48901
         auth: oauth
+      - type: api
+        name: billing
+        base-url: http://127.0.0.1:8081/v2
+        local-port: 48991
+        spec: /v2/openapi.json
+        auth: bearer
+        exclude:
+          - DELETE /**
+          - tag:admin
   - id: 0A1B2C3D-0000-4000-8000-000000000004
     name: shop-replica1
     group: shop
@@ -197,3 +206,23 @@ connections:
       - type: folder
         name: handbook
         path: ~/Documents/shop-handbook
+  - id: 0A1B2C3D-0000-4000-8000-000000000013
+    name: payments-api
+    group: services
+    teams:
+      - shop
+    modules:
+      - type: api
+        name: payments
+        base-url: https://api.payments.example.com
+        spec: https://docs.payments.example.com/openapi.yaml
+        auth: oauth-client
+        token-url: https://auth.payments.example.com/oauth/token
+        client-id: shop-assistant
+        scopes:
+          - payments.read
+        ai: named
+        exclude:
+          - POST /refunds/**
+        include:
+          - getPayment

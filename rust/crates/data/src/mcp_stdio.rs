@@ -261,10 +261,13 @@ fn serve<W: Write>(
                     file_call(name, &arguments, env, tag)
                 } else if matches!(name, "monitor_status" | "monitor_page") {
                     monitor_call(name, &arguments, env, tag)
+                } else if molecp_api::tools::is_api_tool(name) {
+                    api_call(name, &arguments, env, tag)
                 } else {
                     let mut answer = call_tagged(name, &arguments, env, tag);
                     if name == "find_data" && !answer.is_error {
                         answer.text.push_str(&remote_hint(&arguments, env));
+                        answer.text.push_str(&api_hint(&arguments, env));
                     }
                     json!({
                         "content": [{"type": "text", "text": answer.text}],
@@ -296,6 +299,7 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
     };
     let mut tools = list("fileTools");
     tools.extend(list("monitorTools"));
+    tools.extend(list("apiTools"));
     tools.extend(list("remoteTools"));
     tools
 }
@@ -389,6 +393,24 @@ fn monitor_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>)
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
+/// An API tool (ADR 0060): answered by the app – the description, review, login and request stay there.
+fn api_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
+    let Some(reply) = control::send(
+        &env.control_socket,
+        &tagged(json!({"op": "api", "name": name, "arguments": arguments}), call),
+    ) else {
+        return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
+    };
+    let text = reply
+        .get("text")
+        .or_else(|| reply.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("MoleCP sent no answer");
+    let is_error = reply.get("isError").and_then(Value::as_bool).unwrap_or(true)
+        || reply.get("ok").and_then(Value::as_bool) == Some(false);
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+}
+
 /// A remote tool call through the app (approval, tunnel, token stay there); the remote result goes back as it is.
 fn remote_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
     let text_result = |text: &str| json!({"content": [{"type": "text", "text": text}], "isError": true});
@@ -433,6 +455,28 @@ fn remote_hint(arguments: &Value, env: &McpEnv) -> String {
     for (name, description) in hits.into_iter().take(8) {
         let short: String = description.chars().take(160).collect();
         let _ = write!(text, "\n- {name}: {short}");
+    }
+    text
+}
+
+/// "API operations that may help" for a `find_data` answer (ADR 0060) – only operations the assistant may use.
+fn api_hint(arguments: &Value, env: &McpEnv) -> String {
+    let keywords = arguments.get("keywords").and_then(Value::as_str).unwrap_or_default();
+    if keywords.trim().is_empty() {
+        return String::new();
+    }
+    let hits: Vec<(String, String)> =
+        control::send(&env.control_socket, &json!({"op": "apiFind", "keywords": keywords}))
+            .and_then(|r| r.get("hits").cloned())
+            .and_then(|h| serde_json::from_value(h).ok())
+            .unwrap_or_default();
+    if hits.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\n\nAPI operations that may help (api_describe, then api_call):");
+    for (api, line) in hits.into_iter().take(8) {
+        let short: String = line.chars().take(160).collect();
+        let _ = write!(text, "\n- {api}: {short}");
     }
     text
 }

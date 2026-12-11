@@ -55,6 +55,8 @@ pub enum Kind {
     Remote,
     /// Web page checks (Monitor, ADR 0058).
     Monitor,
+    /// REST APIs (ADR 0060).
+    Api,
     /// A tool this build does not know.
     Other,
 }
@@ -70,6 +72,9 @@ pub enum Status {
     Denied,
     /// The read-only check refused the statement.
     Rejected,
+    /// The request went to an excluded operation and was refused before it left the app (ADR 0060) – the assistant
+    /// got the same answer as for an unknown name.
+    Excluded,
     /// No end was reported (the MCP process ended during the call).
     Unfinished,
 }
@@ -81,7 +86,7 @@ impl Status {
             Self::Running => 0,
             Self::Ok => 1,
             Self::Error | Self::Unfinished => 2,
-            Self::Denied | Self::Rejected => 3,
+            Self::Denied | Self::Rejected | Self::Excluded => 3,
         }
     }
 }
@@ -247,6 +252,9 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         "list_files" | "file_info" | "read_file" | "refresh_files" | "save_file_summary" => {
             (Kind::Files, source(), path())
         }
+        // API tools (ADR 0060): API id and operation only – never parameter values or bodies
+        "api_list" => (Kind::Api, text(arguments, "api"), text(arguments, "search")),
+        "api_describe" | "api_call" => (Kind::Api, text(arguments, "api"), text(arguments, "operation")),
         _ if tool.contains("__") => {
             // `<connection>__<module>__<tool>` (gateway name) – the app replaces the target with the server's title
             let mut parts = tool.splitn(3, "__");
@@ -361,6 +369,15 @@ mod tests {
         assert_eq!(
             (kind, target.as_deref(), request.as_deref()),
             (Kind::Files, Some("files:a"), Some("x.csv"))
+        );
+        let (kind, target, request) = describe(
+            "api_call",
+            &json!({"api": "shop/billing", "operation": "getInvoice", "params": {"id": "secret 42"}}),
+        );
+        assert_eq!(
+            (kind, target.as_deref(), request.as_deref()),
+            (Kind::Api, Some("shop/billing"), Some("getInvoice")),
+            "parameter values never reach the log"
         );
         let (kind, target, request) = describe("shop__common__search", &json!({"q": "refunds"}));
         assert_eq!(kind, Kind::Remote);

@@ -22,7 +22,8 @@
 # Writes (all test values, git/sync safe to delete – rerun creates them again):
 #   .env                       passwords (0600) – DEV_SSH_PASSWORD (pwuser), DEV_DB_PASSWORD (database logins dev /
 #                              pwuser), DEV_KEY_PASSPHRASE (id_ed25519_dev_pass), DEV_MCP_PASSWORD (MCP OAuth login),
-#                              DEV_OTP_SECRET (base32 TOTP secret of dev-otp-code)
+#                              DEV_OTP_SECRET (base32 TOTP secret of dev-otp-code), DEV_API_PASSWORD (REST test
+#                              API: password, key, token, client secret and AWS secret – one test value)
 #   keys/id_ed25519_dev(.pub)       test key without passphrase
 #   keys/id_ed25519_dev_pass(.pub)  test key with passphrase DEV_KEY_PASSPHRASE
 #   keys/hostkeys/<host>/      fixed host keys, pinned in dev-connections.yaml (hostkey:)
@@ -98,6 +99,13 @@ Database logins: $db_login
 
   dev-local-folder, AI file access        nothing – Settings → MCP → File Sources
 
+  dev-api-direct, dev-api-tunnel          Settings → MCP → APIs → the module → Login
+    open                                  nothing
+    key, bearer, basic, digest, client    $(v DEV_API_PASSWORD)   (basic/digest user dev is set in the file)
+    aws                                   key id AKIDMOLECPTEST   secret $(v DEV_API_PASSWORD)
+    code, oidc (browser page)             user dev   password $(v DEV_API_PASSWORD)
+    device (code page)                    the shown code, user dev   password $(v DEV_API_PASSWORD)
+
 Still asked again or "Permission denied"? A value saved by an earlier setup run (other .env) may be in the app's
 secret store: Settings → Keychain (Linux: Secrets) → remove the entries of pwuser / the database login, then connect again.
 EOF2
@@ -141,6 +149,8 @@ mcp_direct_host() {
 mcp_direct_url() { echo "http://$(mcp_direct_host "$HOST_ADDR"):$1/mcp"; }
 MCP_OAUTH_URL=$(mcp_direct_url 42180)
 MCP_OPEN_URL=$(mcp_direct_url 42181)
+# REST test API without SSH (api-rest-public, port 42190) – the same loopback name rule as the MCP server
+API_DIRECT_URL="http://$(mcp_direct_host "$HOST_ADDR" | sed 's/^mcp\./api./'):42190"
 
 if [ "$ONLY_CREDENTIALS" = yes ]; then credentials; exit $?; fi
 
@@ -258,6 +268,16 @@ check_all() {
         -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"setup\",\"version\":\"1\"}}}' \
         '$open' | grep -q serverInfo"
     result $? "dev-mcp-open-direct: MCP server without login at $open"
+    local api_url
+    api_url="http://$(mcp_direct_host "$addr" | sed 's/^mcp\./api./'):42190"
+    retry 60 sh -c "curl -fsS '$api_url/spec/openapi-3.0.json' | grep -q listInvoices" \
+        && printf 'header = "X-Api-Key: %s"\n' "$(env_value DEV_API_PASSWORD)" \
+            | curl -fsS -K - "$api_url/apikey/invoices" 2>/dev/null | grep -q INV-1000 \
+        && ! curl -fsS "$api_url/apikey/invoices" >/dev/null 2>&1
+    result $? "dev-api-direct: REST test API at $api_url (description, API key accepted, missing key refused)"
+    ssh "${base[@]}" "${devkey[@]}" -p 42122 "dev@$addr" 'wget -qO- http://api-rest.molecp.test:8080/health' \
+        </dev/null 2>/dev/null | grep -q '"ok"'
+    result $? "dev-api-tunnel: REST test API answers behind the jump host"
     test -f local-files/reports/q3-summary.md && test -f local-files/.private/notes.txt
     result $? "dev-local-folder: sample folder testenv/local-files"
     echo "  –     *-yubikey connections: need your security key – not checked here"
@@ -292,6 +312,10 @@ fi
 if ! grep -q '^DEV_OTP_SECRET=' .env; then
     echo "DEV_OTP_SECRET=$(LC_ALL=C tr -dc 'A-Z2-7' < /dev/urandom | head -c 32)" >> .env
     echo "Added DEV_OTP_SECRET to .env (one-time code host)"
+fi
+if ! grep -q '^DEV_API_PASSWORD=' .env; then
+    echo "DEV_API_PASSWORD=$(random)" >> .env
+    echo "Added DEV_API_PASSWORD to .env (REST test API)"
 fi
 if [ -n "$BIND_ADDR" ]; then
     sed -i.bak "s/^BIND=.*/BIND=$BIND_ADDR/" .env && rm -f .env.bak
@@ -647,6 +671,93 @@ connections:
         name: open
         url: ${MCP_OPEN_URL}
         auth: none
+  # dev-api: REST API modules (ADR 0060) – testenv/api/server.py, one module per login kind
+  - id: DEV-API-DIRECT
+    name: dev-api-direct
+    group: dev-api
+    teams:
+      - dev
+    modules:
+      - type: api
+        name: open
+        base-url: ${API_DIRECT_URL}/none
+        spec: /spec/openapi-3.1.yaml
+        exclude:
+          - deleteCustomer
+      - type: api
+        name: key
+        base-url: ${API_DIRECT_URL}/apikey
+        spec: /spec/openapi-3.0.json
+        auth: api-key
+        key-in: header
+        key-name: X-Api-Key
+      - type: api
+        name: basic
+        base-url: ${API_DIRECT_URL}/basic
+        spec: /spec/openapi-3.0.json
+        auth: basic
+        user: dev
+      - type: api
+        name: digest
+        base-url: ${API_DIRECT_URL}/digest
+        spec: /spec/openapi-3.0.json
+        auth: digest
+        user: dev
+      - type: api
+        name: client
+        base-url: ${API_DIRECT_URL}/oauth
+        spec: /spec/openapi-3.0.json
+        auth: oauth-client
+        token-url: ${API_DIRECT_URL}/oauth2/token
+        client-id: molecp-test
+      - type: api
+        name: code
+        base-url: ${API_DIRECT_URL}/oauth
+        spec: /spec/openapi-3.0.json
+        auth: oauth-code
+        authorization-url: ${API_DIRECT_URL}/oauth2/authorize
+        token-url: ${API_DIRECT_URL}/oauth2/token
+        client-id: molecp-test
+      - type: api
+        name: device
+        base-url: ${API_DIRECT_URL}/oauth
+        spec: /spec/openapi-3.0.json
+        auth: oauth-device
+        device-url: ${API_DIRECT_URL}/oauth2/device
+        token-url: ${API_DIRECT_URL}/oauth2/token
+        client-id: molecp-test
+      - type: api
+        name: oidc
+        base-url: ${API_DIRECT_URL}/oauth
+        spec: /spec/openapi-3.0.json
+        auth: oidc
+        discovery-url: ${API_DIRECT_URL}/.well-known/openid-configuration
+        client-id: molecp-test
+      - type: api
+        name: aws
+        base-url: ${API_DIRECT_URL}/aws
+        spec: /spec/openapi-3.0.json
+        auth: aws-sigv4
+        region: eu-test-1
+        service: billing
+  # the same API behind the jump host: the module's own tunnel (bearer token, Swagger 2.0 description)
+  - id: DEV-API-TUNNEL
+    name: dev-api-tunnel
+    group: dev-api
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42122
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_JUMP}
+    modules:
+      - type: api
+        name: billing
+        base-url: http://api-rest.molecp.test:8080/bearer
+        local-port: 48995
+        spec: /spec/swagger-2.0.json
+        auth: bearer
   # dev-forward: a web app only reachable inside the network, opened through an SSH forward (no terminal)
   - id: DEV-WEB-FORWARD
     name: dev-web-forward

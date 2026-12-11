@@ -6,7 +6,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
 import { api, type ConnectionDraft, type DraftEngine, type ModuleDraft } from "../../lib/api";
 import { isMac } from "../../lib/platform";
-import { MODULE_INFO, useConnections } from "../../stores/connections";
+import { API_AUTH, MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
 import ModulePersonal from "./ModulePersonal.vue";
 import ModuleSwitch from "./ModuleSwitch.vue";
@@ -395,6 +395,70 @@ const tlsTip =
       <!-- display hint only – the rule itself is molecp_core::connections::is_unencrypted_mcp_url (ADR 0046) -->
       <span v-if="/^http:\/\/(?!127\.|localhost[:/]|\[::1\])/i.test(module.url.trim()) && !module.tunnel" class="orange small hint row">
         <Icon name="warning" :size="12" />http:// is not encrypted – requests and login tokens can be read on the network. Use https:// or reach it through this server.
+      </span>
+    </template>
+
+    <template v-else-if="module.type === 'api'">
+      <FormRow label="Name"><input v-model="module.name" placeholder="e.g. billing" class="short" /></FormRow>
+      <FormRow label="Base URL"><input v-model="module.url" placeholder="https://api.example.com/v2" v-tip="'Every request goes here – the description’s own server list is never used'" /></FormRow>
+      <FormRow v-if="draft.host.trim()" label="Reach">
+        <Segmented
+          :model-value="module.tunnel ? 'tunnel' : 'direct'"
+          :options="[{ value: 'direct', label: 'directly' }, { value: 'tunnel', label: 'through this server' }]"
+          @update:model-value="module.tunnel = $event === 'tunnel'; cs.touch()"
+        />
+        <input v-if="module.tunnel" v-model="module.localPort" placeholder="local port" class="port" v-tip="'Local port of the tunnel to the base URL’s host'" />
+      </FormRow>
+      <FormRow label="Description">
+        <input v-model="module.api.spec" placeholder="https://…/openapi.json, /openapi.yaml or file" v-tip="'OpenAPI 3 or Swagger 2 (JSON or YAML): a URL, a path on the API, or “file” – then each user uploads it in Settings → MCP → APIs'" />
+      </FormRow>
+      <FormRow label="Login">
+        <select v-model="module.api.auth" @change="cs.touch()">
+          <option v-for="a in API_AUTH" :key="a.value" :value="a.value">{{ a.label }}</option>
+        </select>
+        <label class="row small" v-tip="'A client certificate (chosen on each computer in Settings → MCP → APIs), with any login'"><input v-model="module.api.mtls" type="checkbox" @change="cs.touch()" />client certificate</label>
+      </FormRow>
+      <template v-if="module.api.auth === 'api-key'">
+        <FormRow label="Key">
+          <select v-model="module.api.keyIn" class="short" @change="cs.touch()">
+            <option value="">in a header</option>
+            <option value="query">in the query</option>
+            <option value="cookie">in a cookie</option>
+          </select>
+          <input v-model="module.api.keyName" placeholder="name, e.g. X-Api-Key" />
+        </FormRow>
+      </template>
+      <FormRow v-if="module.api.auth === 'basic' || module.api.auth === 'digest' || module.api.auth === 'ntlm'" label="User">
+        <input v-model="module.api.user" placeholder="optional – else each user enters their own" />
+      </FormRow>
+      <template v-if="module.api.auth === 'oauth-client' || module.api.auth === 'oauth-code' || module.api.auth === 'oauth-device' || module.api.auth === 'oidc'">
+        <FormRow label="Client id"><input v-model="module.api.clientId" placeholder="client id" /></FormRow>
+        <FormRow v-if="module.api.auth === 'oidc' || module.api.auth === 'oauth-code'" label="Discovery URL"><input v-model="module.api.discoveryUrl" placeholder="https://login.example.com/.well-known/openid-configuration" /></FormRow>
+        <FormRow v-if="module.api.auth === 'oauth-code'" label="Authorization URL"><input v-model="module.api.authorizationUrl" placeholder="https://login.example.com/authorize (or the discovery URL)" /></FormRow>
+        <FormRow v-if="module.api.auth === 'oauth-device'" label="Device URL"><input v-model="module.api.deviceUrl" placeholder="https://login.example.com/device" /></FormRow>
+        <FormRow v-if="module.api.auth !== 'oidc'" label="Token URL"><input v-model="module.api.tokenUrl" placeholder="https://login.example.com/token" /></FormRow>
+        <FormRow label="Scopes"><input v-model="module.api.scopes" placeholder="optional, e.g. read invoices" /></FormRow>
+      </template>
+      <template v-if="module.api.auth === 'aws-sigv4'">
+        <FormRow label="Region"><input v-model="module.api.region" placeholder="eu-central-1" class="short" /></FormRow>
+        <FormRow label="Service"><input v-model="module.api.service" placeholder="execute-api" class="short" /></FormRow>
+      </template>
+      <FormRow label="AI access">
+        <Segmented
+          v-model="module.ai"
+          :options="[{ value: 'auto', label: 'automatic' }, { value: 'named', label: 'only when named' }, { value: 'off', label: 'off' }]"
+          @update:model-value="cs.touch()"
+        />
+      </FormRow>
+      <FormRow label="Exclude">
+        <textarea v-model="module.api.exclude" rows="3" placeholder="one rule per line: operationId, DELETE /**, /users/*/password, tag:admin" v-tip="'Excluded for everyone who imports this connection: AI assistants never see these operations, and requests to them are refused'" @input="cs.touch()" />
+      </FormRow>
+      <FormRow label="Only include">
+        <textarea v-model="module.api.include" rows="2" placeholder="optional allowlist – same rules; empty = everything not excluded" @input="cs.touch()" />
+      </FormRow>
+      <span class="muted small hint">Secrets are never in this file – each user enters them in Settings → MCP → APIs and reviews which operations AI assistants may read or write.</span>
+      <span v-if="/^http:\/\/(?!127\.|localhost[:/]|\[::1\])/i.test(module.url.trim()) && !module.tunnel" class="orange small hint row">
+        <Icon name="warning" :size="12" />http:// is not encrypted – requests and login values can be read on the network. Use https:// or reach it through this server.
       </span>
     </template>
 
