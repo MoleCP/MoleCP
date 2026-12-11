@@ -103,6 +103,9 @@ general rules in `15-coding.md` apply as well.
   - `rust/build.sh --native` – for installing on the dev Mac: this Mac's architecture, thin LTO / 16 codegen units
     (env overrides of the release profile), own target dir `~/Library/Caches/molecp-cargo-native`, no DMG. The full
     build spends ≈2 min per architecture in fat LTO – use it only for disk images that are shared.
+  - `rust/build.sh --native` on a Linux host (or `--native --linux` on a Mac) – for installing on the dev machine:
+    Docker's own architecture only (or `MOLECP_LINUX_PLATFORM`), thin LTO / 16 codegen units, own target dir
+    `/target/native` in the `molecp-linux-target` volume, AppImage only → `rust/dist/` (not `rust/release/`), no .deb.
   - `rust/build.sh --linux` – deb + AppImage for amd64 and arm64 (frontend built from a copy inside the container:
     `ui/node_modules` is a symlink to the Mac's cache and must not be replaced by Linux packages). The host's own
     architecture uses the plain image/volumes; the other one `MOLECP_LINUX_PLATFORM` (emulated, own image/volumes

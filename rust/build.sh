@@ -8,8 +8,11 @@
 #   rust/build.sh --linux      Linux only: .deb + AppImage per architecture → rust/release/ (via docker/linux.sh)
 #                              MOLECP_LINUX_PLATFORM=amd64|arm64 → only that architecture
 #   rust/build.sh --windows    reserved – Windows is prepared but not built yet (ADR 0028)
-#   rust/build.sh --native     macOS, for installing on this Mac only: this Mac's architecture, thin LTO, own target
-#                              dir (≈1 min instead of ≈5 once its cache is warm) → rust/dist/, no ZIP (never share it)
+#   rust/build.sh --native     for installing on this machine only (never share it): thin LTO, own target dir.
+#                              Mac: this Mac's architecture (≈1 min instead of ≈5 once its cache is warm) →
+#                              rust/dist/MoleCP.app, no disk image. Linux: Docker's own architecture (or
+#                              MOLECP_LINUX_PLATFORM), AppImage only → rust/dist/MoleCP_<version>_<arch>.AppImage, no .deb.
+#                              With --macos / --linux: that platform only (e.g. --native --linux on a Mac).
 #   --keep-build               keep rust/ui/node_modules (~100 MB, the project lives in a synced folder) – removed otherwise
 #   MOLECP_BUILD_TIME="YYYY-MM-DD HH:MM"   build time in UTC shown in Settings → Version (default: now)
 # --macos and --linux can be combined. Unknown options exit with code 2.
@@ -26,15 +29,19 @@ for arg in "$@"; do
         --macos) MACOS=1 ;;
         --linux) LINUX=1 ;;
         --windows) WINDOWS=1 ;;
-        --native) NATIVE=1; MACOS=1 ;;
+        --native) NATIVE=1 ;;
         --keep-build) KEEP_BUILD=1 ;;
-        -h|--help) sed -n '2,17p' "$HERE/build.sh"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$HERE/build.sh"; exit 0 ;;
         *) echo "Unknown option $arg (see rust/build.sh --help)"; exit 2 ;;
     esac
 done
+ON_MAC=0; [[ "$(uname)" == Darwin ]] && ON_MAC=1
+# --native alone = this machine's own platform (a native build is never a full build).
+if (( NATIVE && ! MACOS && ! LINUX && ! WINDOWS )); then
+    if (( ON_MAC )); then MACOS=1; else LINUX=1; fi
+fi
 FULL=0
 (( MACOS || LINUX || WINDOWS )) || FULL=1
-ON_MAC=0; [[ "$(uname)" == Darwin ]] && ON_MAC=1
 
 if (( WINDOWS )); then
     echo "Windows builds are prepared but not available yet (ADR 0028)."
@@ -154,29 +161,49 @@ build_linux_arch() {
     local arch="$1" host="$2"
     local -a platform_env=()
     [[ "$arch" == "$host" ]] || platform_env=(MOLECP_LINUX_PLATFORM="$arch")
+    local appimage_arch=amd64; [[ "$arch" == amd64 ]] || appimage_arch=aarch64
     # Old packages of this architecture would sit next to the new ones (file names carry the version only).
-    if [[ "$arch" == amd64 ]]; then rm -f release/*_amd64.deb(N) release/*_amd64.AppImage(N)
+    # A native build goes to dist/ instead (not for sharing) and leaves release/ alone.
+    if (( NATIVE )); then rm -f dist/*_${appimage_arch}.AppImage(N)
+    elif [[ "$arch" == amd64 ]]; then rm -f release/*_amd64.deb(N) release/*_amd64.AppImage(N)
     else rm -f release/*_arm64.deb(N) release/*_aarch64.AppImage(N); fi
     # The frontend is built from a copy inside the container: ui/node_modules may be a symlink to the Mac's cache and
     # must not be replaced by Linux packages in the synced project folder.
-    # The build time is handed in as $1 – one value for every platform of the run.
+    # The build time is handed in as $1 – one value for every platform of the run; $4 = 1 for a native build.
     env "${platform_env[@]}" docker/linux.sh sh -c '
         set -e
+        bundles=deb,appimage out=/src/rust/release
+        if [ "$4" = 1 ]; then
+            # Like the native macOS build: thin LTO on 16 units instead of fat LTO on one (much faster, a little
+            # bigger), own target dir inside the volume – other profile settings would rebuild every dependency of
+            # the release cache. AppImage only: the dev machine runs ~/Applications/MoleCP.AppImage.
+            export CARGO_TARGET_DIR=/target/native CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            bundles=appimage out=/src/rust/dist
+        fi
         rm -rf /tmp/ui && mkdir -p /tmp/ui && tar -C ui --exclude node_modules --exclude dist -cf - . | tar -C /tmp/ui -xf -
         (cd /tmp/ui && npm ci --no-audit --no-fund && npm run build)
         export MOLECP_BUILD_TIME="${1:?build time}"
         triple="$(rustc -vV | sed -n "s/^host: //p")"
         cargo build --release --locked -p molecp-askpass -p molecp-cli
         mkdir -p crates/app/binaries
-        cp /target/release/molecp-askpass "crates/app/binaries/molecp-askpass-$triple"
-        cp /target/release/molecp-cli "crates/app/binaries/molecp-cli-$triple"
-        cd crates/app && APPIMAGE_EXTRACT_AND_RUN=1 /tmp/ui/node_modules/.bin/tauri build --bundles deb,appimage \
+        cp "$CARGO_TARGET_DIR/release/molecp-askpass" "crates/app/binaries/molecp-askpass-$triple"
+        cp "$CARGO_TARGET_DIR/release/molecp-cli" "crates/app/binaries/molecp-cli-$triple"
+        rm -rf "$CARGO_TARGET_DIR/release/bundle"   # only the packages of this run are copied out
+        cd crates/app && APPIMAGE_EXTRACT_AND_RUN=1 /tmp/ui/node_modules/.bin/tauri build --bundles "$bundles" \
             --config "{\"build\":{\"frontendDist\":\"/tmp/ui/dist\"},\"bundle\":{\"externalBin\":[\"binaries/molecp-askpass\",\"binaries/molecp-cli\"]}}"
-        mkdir -p /src/rust/release && cp /target/release/bundle/deb/*.deb /target/release/bundle/appimage/*.AppImage /src/rust/release/
         # the container runs as root: hand the files to the calling user (on Linux hosts they were root-owned)
-        chown "$2:$3" /src/rust/release/*.deb /src/rust/release/*.AppImage /src/rust/crates/app/binaries/*
-    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)"
-    echo "Built Linux $arch packages in rust/release/"
+        mkdir -p "$out" && chown "$2:$3" "$out" /src/rust/crates/app/binaries/*
+        for f in "$CARGO_TARGET_DIR"/release/bundle/deb/*.deb "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage; do
+            [ -e "$f" ] || continue
+            cp "$f" "$out/" && chown "$2:$3" "$out/${f##*/}"
+        done
+    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)" "$NATIVE"
+    if (( NATIVE )); then
+        echo "Built Linux $arch AppImage in rust/dist/ (native, not for sharing – no .deb):"
+        ls -1 dist/*_${appimage_arch}.AppImage
+    else
+        echo "Built Linux $arch packages in rust/release/"
+    fi
 }
 
 build_linux() {
@@ -186,6 +213,8 @@ build_linux() {
     if [[ -n "${MOLECP_LINUX_PLATFORM:-}" ]]; then
         [[ "$MOLECP_LINUX_PLATFORM" == (amd64|arm64) ]] || { echo "MOLECP_LINUX_PLATFORM: amd64 or arm64"; exit 2; }
         arches=("$MOLECP_LINUX_PLATFORM")
+    elif (( NATIVE )); then
+        arches=("$host")   # a native build never emulates the other architecture
     else
         local other=amd64
         [[ "$host" == amd64 ]] && other=arm64

@@ -103,8 +103,11 @@ replaces the file under the same name keeps both working.
 **Or build it here** (Docker, native x86_64 – a few minutes):
 
 ```bash
+rust/build.sh --native                    # quick: x86_64 AppImage only, thin LTO → rust/dist/*_amd64.AppImage
 rust/build.sh --linux                     # → rust/release/*.AppImage + *.deb (arm64 too with qemu-user-static)
 ```
+
+`--native` is for this machine only (never share it); copy the AppImage to `~/Applications/MoleCP.AppImage` as above.
 
 ## 6. First start
 

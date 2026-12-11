@@ -10,7 +10,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   osascript -e 'with timeout of 10 seconds' -e 'quit app "MoleCP"' -e 'end timeout'
   rm -rf ~/Applications/MoleCP.app && ditto rust/dist/MoleCP.app ~/Applications/MoleCP.app && open -g ~/Applications/MoleCP.app
   ```
-- Linux dev machine (AppImage in `~/Applications/MoleCP.AppImage`): `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --linux`,
+- Linux dev machine (AppImage in `~/Applications/MoleCP.AppImage`): `rust/build.sh --native` (Docker's own
+  architecture, thin LTO, AppImage only → `rust/dist/MoleCP_<version>_amd64.AppImage`, never shared; from a Mac:
+  `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --native --linux`, emulated),
   quit the app by sending SIGTERM to the **`molecp` process** (`ps -eo pid,args | grep -x '.* molecp'`) – the process
   whose argv is the AppImage path is only the AppImage runtime; killing it left the app running (seen 2026-12-07: the
   new start was a second instance without sockets). Replace the file atomically (copy to a temp name in the same

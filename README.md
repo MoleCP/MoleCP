@@ -365,6 +365,7 @@ cd rust/ui && npm run dev                           # UI in the browser against 
 rust/build.sh                                       # full build: every platform this machine can build → rust/release/
 rust/build.sh --macos                               # macOS app + disk image only (--native: this Mac's architecture)
 rust/build.sh --linux                               # .deb + AppImage (amd64, arm64) via Docker
+rust/build.sh --native                              # quick build for this machine only (Mac app or Linux AppImage)
 git tag v0.12.0 && git push origin v0.12.0         # GitHub builds all platforms → draft release (ADR 0038)
 ```
 
