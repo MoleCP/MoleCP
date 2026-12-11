@@ -17,6 +17,7 @@ import TouchBanner from "../components/TouchBanner.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
 import { phraseQuery } from "../lib/search";
+import { moved, useDragSort } from "../lib/dragSort";
 
 const emit = defineEmits<{ openServers: [] }>();
 /** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
@@ -46,6 +47,12 @@ const groups = computed(() => {
   if (query.empty) return all;
   return all.filter((g) => query.matches(g.name) || o.membersOf(g).some((s) => matchesFilter(s, filter.value)));
 });
+// Favorites groups sort by drag and drop (handle left of the row) – only the full, unfiltered list
+const favSort = useDragSort((from, to) => {
+  const ids = moved(o.data?.favorites ?? [], from, to).map((g) => g.id);
+  void o.run(() => api.favoriteOrder(ids), "Could not sort the favorites");
+});
+const canSortFavorites = computed(() => groups.value.length > 1 && groups.value.length === (o.data?.favorites.length ?? 0));
 const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
 
 function serverGroupState(servers: ServerView[]) {
@@ -141,10 +148,25 @@ onBeforeUnmount(() => unlisten?.());
     </template>
     <ConnectionMap v-else-if="view === 'map'" :filter="filter" @log="(server, channel) => (log = { server, channel })" />
     <div v-else class="list scroll">
-      <section v-if="groups.length">
+      <section v-if="groups.length" data-sort-list>
         <div class="head"><span class="section-title">Favorites</span></div>
-        <div v-for="g in groups" :key="g.id" class="item">
-          <FavoriteGroupRow :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }" />
+        <div
+          v-for="(g, i) in groups"
+          :key="g.id"
+          class="item fav-item"
+          data-sort-row
+          :class="{ 'sort-moving': favSort.state.value?.from === i, 'sort-before': favSort.lineBefore(i), 'sort-after': favSort.lineAfter(i) }"
+        >
+          <button
+            v-if="canSortFavorites"
+            class="sort-handle"
+            :class="{ active: favSort.state.value?.from === i }"
+            v-tip="'Drag to sort (↑ / ↓)'"
+            aria-label="Move favorites group"
+            @pointerdown="favSort.start($event, i)"
+            @keydown="favSort.key($event, i, groups.length)"
+          ><Icon name="grip" :size="12" /></button>
+          <FavoriteGroupRow class="fav-row" :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }" />
         </div>
       </section>
       <section v-for="dep in serverGroups" :key="dep.name">
@@ -208,6 +230,9 @@ onBeforeUnmount(() => unlisten?.());
 .list { flex: 1; padding: 0 16px 12px; background: var(--pane); }
 .head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
 .item { border-bottom: 0.5px solid var(--line); }
+.fav-item { display: flex; align-items: center; }
+.fav-item .sort-handle { margin-left: -2px; }
+.fav-row { flex: 1; min-width: 0; }
 .footer { padding: 7px 12px; flex: none; }
 .viewsw { display: inline-flex; background: rgba(128, 128, 128, 0.2); border-radius: 6px; padding: 1px; flex: none; }
 .viewsw button { display: inline-flex; align-items: center; gap: 4px; border: none; background: none; height: 22px; padding: 0 9px;

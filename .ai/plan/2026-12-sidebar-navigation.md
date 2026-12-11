@@ -91,3 +91,11 @@ search already connects with Return).
 ## Open points
 - Count of reviews waiting (Sources) for the sidebar and the panel's Attention block.
 - Remember the last Sources section per page visit vs. globally (today: `ui.mcpSection`, global).
+
+## Follow-up 2026-12-11 (same branch, ADR 0061 addendum)
+Done: page windows (right click on a sidebar item), drag sorting (favorite groups, Monitor checks, connections in a
+group), ignorable Requirements, the quarantine command in the update window and Settings (ADR 0057 addendum).
+- Not testable here: pointer capture during a drag in the real WebKit / WebKitGTK windows, the page window's title
+  bar and Dock icon, the quarantine command on a real Mac.
+- Open: sorting Data tab sources and query tabs, file sources, remote MCP servers – only when asked; groups
+  themselves (order of `# <group>` blocks) are still alphabetical / file order.

@@ -71,6 +71,12 @@ pub async fn monitor_delete(app: AppHandle, id: String) -> CmdResult<()> {
     blocking(app, move |core, _| monitor(core).delete(checked_id(&id)?)).await
 }
 
+/// The checks in a new order (drag and drop on the Monitor page): `ids` = every check id once.
+#[tauri::command]
+pub async fn monitor_order(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).reorder(&ids)).await
+}
+
 #[tauri::command]
 pub async fn monitor_set_active(app: AppHandle, id: String, active: bool) -> CmdResult<()> {
     blocking(app, move |core, _| monitor(core).set_active(checked_id(&id)?, active)).await

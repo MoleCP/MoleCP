@@ -68,7 +68,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
-| `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository |
+| `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository, the macOS quarantine command for the installed bundle |
+| `core/src/order.rs` | Drag-sorted lists (ADR 0061 addendum): `reorder` applies a new order only when the ids are an exact permutation of the list |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
 | `ssh/src/lib.rs` | Pure SSH logic root – no I/O |
@@ -215,6 +216,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
 Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, Setup = Connections / SSH Export /
 Requirements, and the command palette `components/nav/CommandPalette.vue` + `lib/commands.ts` (⌘K / Ctrl+K) – ADR 0061;
+pages in a window of their own (`views/PageWindow.vue` around `components/nav/PageBody.vue`, route `#/page/<page>`, right click
+on a sidebar item), drag sorting `lib/dragSort.ts` (pointer events, ↑/↓ on the handle);
 PanelView, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
@@ -249,7 +252,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks – never login values (those are `monitor <id>`
   entries in `secrets.bin`); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
-  extra groups (`extraCategories`), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
+  extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
   version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;

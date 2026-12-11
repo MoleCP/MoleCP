@@ -57,6 +57,7 @@
 //   favorite_create       { name, server? }          → FavoriteGroup
 //   favorite_rename       { group, name }            → void
 //   favorite_delete       { group }                  → void
+//   favorite_order        { groups }                 → void   (every group id once, drag and drop on the Connect page)
 //   favorite_toggle       { group, server }          → void
 //
 // Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
@@ -100,6 +101,7 @@
 //   mcp_log_open_folder                              → void
 //   mcp_sessions_end                                 → McpLogState  (ends the MCP processes of a former build)
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
+//   page_window_open      { page }                   → void   (a sidebar page in its own window, #/page/<page>; not data/activity)
 //   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
 //   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
@@ -122,6 +124,7 @@
 //   monitor_save          { draft, secret: string | null } → string (id; secret null keeps the saved value)
 //   monitor_test          { draft, secret }          → MonitorTestResult (runs once, nothing saved)
 //   monitor_delete        { id }                     → void   (also its saved login value)
+//   monitor_order         { ids }                    → void   (every check id once, drag and drop on the Monitor page)
 //   monitor_set_active / monitor_set_notify { id, active | enabled } → void
 //   monitor_set_mcp       { id, access: "off" | "status" | "content" } → void
 //   monitor_mute          { id, minutes: number | null } → void
@@ -245,6 +248,8 @@ export interface UpdateAvailable {
   /** "macOS", "Linux (AppImage, x86_64)" … */
   platform: string | null;
   installHint: string | null;
+  /** macOS: Terminal command that takes the new copy out of quarantine – shown to copy, never run by the app */
+  quarantineCommand: string | null;
   /** Release notes of every newer release, newest first – plain blocks, rendered as text (never HTML) */
   notes: ReleaseNotes[];
 }
@@ -978,6 +983,8 @@ export interface Settings {
   updatePopup: boolean;
   /** The version whose What's new window was shown */
   updateShown?: string | null;
+  /** MoleCP → Requirements → Ignore: ids of missing tools that raise no warning. */
+  ignoredRequirements?: string[];
   /** Monitor (ADR 0058): web page checks – default off */
   monitorEnabled: boolean;
   /** MCP tools monitor_status / monitor_page (each check decides what it shares) – default on */
@@ -1101,6 +1108,8 @@ export interface Requirement {
   detail: string | null;
   actionTitle: string | null;
   note: string | null;
+  /** Missing, but the user ignores it (`ignoredRequirements`): greyed, no warning anywhere. */
+  ignored: boolean;
 }
 export interface PinRetries {
   checking: boolean;
@@ -1338,6 +1347,8 @@ export const api = {
   openMainWindow: (tab?: MainPage, section?: SourcesSection) => call<void>("open_main_window", { tab, section }),
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
+  /** A sidebar page in its own window (ADR 0061 addendum) – not Data / Activity, they have their own windows */
+  openPageWindow: (page: MainPage) => call<void>("page_window_open", { page }),
   openSettings: (tab?: SettingsTab) => call<void>("open_settings", { tab }),
   openSetup: () => call<void>("open_setup"),
   /** Connections: test a saved database module (message, or the error as rejection). */
@@ -1373,6 +1384,7 @@ export const api = {
   monitorSave: (draft: CheckDraft, secret: string | null) => call<string>("monitor_save", { draft, secret }),
   monitorTest: (draft: CheckDraft, secret: string | null) => call<MonitorTestResult>("monitor_test", { draft, secret }),
   monitorDelete: (id: string) => call<void>("monitor_delete", { id }),
+  monitorOrder: (ids: string[]) => call<void>("monitor_order", { ids }),
   monitorSetActive: (id: string, active: boolean) => call<void>("monitor_set_active", { id, active }),
   monitorSetNotify: (id: string, enabled: boolean) => call<void>("monitor_set_notify", { id, enabled }),
   monitorSetMcp: (id: string, access: MonitorMcp) => call<void>("monitor_set_mcp", { id, access }),
@@ -1423,6 +1435,7 @@ export const api = {
   favoriteCreate: (name: string, server?: string) => call<FavoriteGroup>("favorite_create", { name, server }),
   favoriteRename: (group: string, name: string) => call<void>("favorite_rename", { group, name }),
   favoriteDelete: (group: string) => call<void>("favorite_delete", { group }),
+  favoriteOrder: (groups: string[]) => call<void>("favorite_order", { groups }),
   favoriteToggle: (group: string, server: string) => call<void>("favorite_toggle", { group, server }),
 
   // servers editor

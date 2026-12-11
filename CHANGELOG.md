@@ -23,6 +23,14 @@ entries are sorted by build date, newest first.
   (paths of sshfs and the database clients).
 - The menu bar panel shows an **Attention** block with failing Monitor checks and a missing tool – one click opens it.
 - Hints in error messages point to the new places.
+- **Open a page in its own window**: right click a sidebar item → *Open in New Window* – e.g. Monitor next to the
+  Connect page.
+- **Sort by drag and drop**: favorite groups (Connect), Monitor checks and connections within a group (Connections,
+  then Save). Grab the handle that appears on hover; with the keyboard, focus it and use ↑/↓.
+- **Requirements: Ignore** a missing tool you don't need (e.g. the MCP setup for an AI client you don't use) – it
+  no longer raises the badge or the panel's Attention block. *Don't Ignore* brings the warning back.
+- **Update on macOS**: the What's new window and Settings → General show the Terminal command that removes the
+  quarantine flag from the new version, with a copy button.
 
 ### Build 2026-12-10
 

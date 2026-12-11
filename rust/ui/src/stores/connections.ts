@@ -310,6 +310,21 @@ export const useConnections = defineStore("connections", () => {
     selectedId.value = copy.id;
     touch();
   }
+  /** Drag and drop in the list: the draft `id` goes right before / after `target` (the file keeps this order – it
+   *  is also the order of the Connect page and the menu bar). Saved with the other changes. */
+  function moveDraft(id: string, target: string, after: boolean) {
+    if (id === target) return;
+    const from = drafts.value.findIndex((d) => d.id === id);
+    if (from < 0) return;
+    const [item] = drafts.value.splice(from, 1);
+    const at = drafts.value.findIndex((d) => d.id === target);
+    if (!item || at < 0) {
+      if (item) drafts.value.splice(from, 0, item);
+      return;
+    }
+    drafts.value.splice(after ? at + 1 : at, 0, item);
+    touch();
+  }
   function remove() {
     const current = selected.value;
     if (!current || usagesOf(current).length) return;
@@ -386,7 +401,7 @@ export const useConnections = defineStore("connections", () => {
   }
 
   return {
-    drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message,
+    drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
     hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
     reset, show, validate, touch, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,

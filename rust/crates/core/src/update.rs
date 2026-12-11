@@ -81,6 +81,30 @@ impl Arch {
     }
 }
 
+/// Where the disk image tells users to put the app.
+const DEFAULT_BUNDLE: &str = "/Applications/MoleCP.app";
+
+/// The `.app` folder around a macOS executable (`…/MoleCP.app/Contents/MacOS/molecp` → `…/MoleCP.app`); `None` when
+/// the executable is not inside a bundle (a dev build).
+pub fn app_bundle(exe: &str) -> Option<&str> {
+    let dir = exe.rsplit_once('/')?.0;
+    let bundle = dir.strip_suffix("/Contents/MacOS")?;
+    std::path::Path::new(bundle)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        .then_some(bundle)
+}
+
+/// A path as one word for a POSIX shell the user pastes into: plain when it has only safe characters, else in single
+/// quotes (`'` written as `'\''`). The command is only copied, never run by the app.
+fn shell_word(path: &str) -> String {
+    if !path.is_empty() && path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@".contains(c)) {
+        path.to_owned()
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
 /// How this copy of the app was installed – decides which file of a release fits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Package {
@@ -133,12 +157,26 @@ impl Package {
         }
     }
 
+    /// macOS: the Terminal command that takes the new copy out of quarantine (the app is not notarized, so
+    /// Gatekeeper refuses its first start – user, 2026-12-11). `bundle` = where this copy runs from (the new one
+    /// replaces it there); `None` = the usual place. Linux packages are never quarantined.
+    pub fn quarantine_command(self, bundle: Option<&str>) -> Option<String> {
+        match self {
+            Self::MacDmg => Some(format!(
+                "xattr -dr com.apple.quarantine {}",
+                shell_word(bundle.unwrap_or(DEFAULT_BUNDLE))
+            )),
+            Self::AppImage(_) | Self::Deb(_) => None,
+        }
+    }
+
     /// One line on how to install the downloaded file over this copy.
     pub fn install_hint(self) -> &'static str {
         match self {
             Self::MacDmg => {
                 "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not \
-                 notarized: allow it once in System Settings → Privacy & Security → Open Anyway."
+                 notarized: run the command below once in Terminal, or allow it in System Settings → Privacy & \
+                 Security → Open Anyway."
             }
             Self::AppImage(_) => {
                 "Quit MoleCP, replace your MoleCP.AppImage with the downloaded file (chmod +x) and start it again."
@@ -446,6 +484,26 @@ fn link_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quarantine_command() {
+        assert_eq!(
+            app_bundle("/Users/max/Applications/MoleCP.app/Contents/MacOS/molecp"),
+            Some("/Users/max/Applications/MoleCP.app")
+        );
+        assert_eq!(app_bundle("/home/max/target/debug/molecp"), None);
+        assert_eq!(
+            Package::MacDmg.quarantine_command(None).as_deref(),
+            Some("xattr -dr com.apple.quarantine /Applications/MoleCP.app")
+        );
+        assert_eq!(
+            Package::MacDmg
+                .quarantine_command(Some("/Volumes/My Disk/Max's MoleCP.app"))
+                .as_deref(),
+            Some("xattr -dr com.apple.quarantine '/Volumes/My Disk/Max'\\''s MoleCP.app'")
+        );
+        assert_eq!(Package::Deb(Arch::X86_64).quarantine_command(None), None);
+    }
 
     #[test]
     fn versions() {

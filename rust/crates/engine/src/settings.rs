@@ -353,6 +353,10 @@ pub struct Settings {
     /// The version whose What's new window was shown – the app starts at every login, so it is remembered here.
     #[serde(default)]
     pub update_shown: Option<String>,
+    /// MoleCP → Requirements → "Ignore": ids of missing tools the user does not want (e.g. the VS Code MCP entry
+    /// without VS Code). They stay listed, greyed, but raise no warning in the sidebar, the panel or Settings.
+    #[serde(default)]
+    pub ignored_requirements: Vec<String>,
     #[serde(default = "yes")]
     pub launch_at_login: bool,
     /// "Open at login" reached the OS once – at the first start (default on) or by the toggle. From then on only the
@@ -462,6 +466,7 @@ fn unreachable_defaults() -> Settings {
         update_check: true,
         update_popup: true,
         update_shown: None,
+        ignored_requirements: Vec::new(),
         launch_at_login: true,
         launch_at_login_applied: false,
         mcp_enabled: true,

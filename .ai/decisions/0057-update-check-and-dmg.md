@@ -69,3 +69,10 @@ enough, not tied to unlocking" (user, 2026-12-10, translated). A system notifica
 
 **Consequences:** the release notes now reach the app with the daily request (nothing more is sent). A machine that is
 never restarted sees the update in the panel and Settings only, until the next start.
+
+## Addendum 2026-12-11: quarantine command
+The What's new window and Settings → General → Updates show, on macOS, the Terminal command that takes the new
+version out of quarantine (`xattr -dr com.apple.quarantine <bundle>`, copy button + *Open Terminal*; user,
+translated: "show the command to get the new version out of quarantine via the console"). The path is the bundle the
+running app was started from (`update::app_bundle` of the executable), else `/Applications/MoleCP.app`; it is quoted
+for the shell (`shell_word`) because the user pastes it. The app never runs the command itself – it only shows it.

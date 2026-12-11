@@ -188,7 +188,7 @@ pub fn open_update_window(app: &AppHandle, focus: bool) -> Result<(), String> {
     }
     WebviewWindowBuilder::new(app, UPDATE_WINDOW, WebviewUrl::App("index.html#/update".into()))
         .title("Update Available")
-        .inner_size(460.0, 540.0)
+        .inner_size(520.0, 580.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)

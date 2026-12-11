@@ -587,7 +587,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         },
         requirements_missing: requirements::all(&catalog, &settings, &ctx)
             .iter()
-            .any(|r| !r.installed),
+            .any(|r| !r.installed && !r.ignored),
     }
 }
 

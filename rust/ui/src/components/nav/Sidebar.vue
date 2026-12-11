@@ -3,9 +3,12 @@
 // palette (⌘K) and Settings (⌘,) at its foot. Badges live here instead of on tabs: active connections, Monitor's worst
 // state, running / new MCP calls, unsaved connections, missing requirements. Collapsed = icons only (tooltip +
 // aria-label) – by the toggle or a narrow window. No OS code: shortcuts come from `lib/platform` (⌘ on macOS, Ctrl on
-// Linux and Windows).
+// Linux and Windows). Right click on a page: Open in New Window (a page window `#/page/<page>`; Data and Activity open
+// their own Data / Activity window).
 import { computed, onBeforeUnmount, watch } from "vue";
 import { api, type MainPage } from "../../lib/api";
+import { dataApi } from "../../lib/api-data";
+import { showContextMenu } from "../../lib/contextMenu";
 import { keys, shortcut } from "../../lib/platform";
 import { STATE_LOOK } from "../../lib/monitorLevels";
 import { useConnections } from "../../stores/connections";
@@ -17,6 +20,21 @@ import Icon, { type IconName } from "../ui/Icon.vue";
 
 const props = defineProps<{ current: MainPage; collapsed: boolean; auto: boolean }>();
 const emit = defineEmits<{ select: [page: MainPage]; palette: []; toggle: [] }>();
+
+/** Right click on a page: open it in a window of its own (next to the main window). */
+function pageMenu(e: MouseEvent, page: MainPage) {
+  showContextMenu(e, [
+    {
+      label: "Open in New Window",
+      icon: "window",
+      action: () =>
+        void o.run(
+          () => (page === "data" ? dataApi.openWindow({ serverId: null }) : page === "activity" ? api.openActivityWindow() : api.openPageWindow(page)),
+          "Could not open the window",
+        ),
+    },
+  ]);
+}
 
 const st = useSettings();
 const o = useOverview();
@@ -159,6 +177,7 @@ function tip(item: Item): string {
           :aria-label="item.title"
           v-tip="collapsed || item.key || item.badge ? tip(item) : null"
           @click="emit('select', item.id)"
+          @contextmenu="pageMenu($event, item.id)"
         >
           <span class="icon">
             <Icon :name="item.icon" :size="15" />

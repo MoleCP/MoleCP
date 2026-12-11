@@ -92,6 +92,7 @@ pub const COMMANDS: &[&str] = &[
     "favorite_create",
     "favorite_rename",
     "favorite_delete",
+    "favorite_order",
     "favorite_toggle",
     // file browser
     "browser_state",
@@ -171,6 +172,7 @@ pub fn handler() -> Handler {
         favorite_create,
         favorite_rename,
         favorite_delete,
+        favorite_order,
         favorite_toggle,
         browser_state,
         browser_connect,
@@ -1212,6 +1214,19 @@ async fn favorite_rename(app: AppHandle, group: String, name: String) -> CmdResu
     .await
 }
 
+/// Favorites groups in a new order (drag and drop on the Connect page): `groups` = every group id once.
+#[tauri::command]
+async fn favorite_order(app: AppHandle, groups: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let mut result = Ok(());
+        core.update_settings(|s| {
+            result = molecp_core::order::reorder(&mut s.favorite_groups, &groups, |g| g.id.as_str());
+        });
+        result
+    })
+    .await
+}
+
 #[tauri::command]
 async fn favorite_delete(app: AppHandle, group: String) -> CmdResult<()> {
     blocking(app, move |core| {
@@ -1561,6 +1576,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 74);
+        assert_eq!(COMMANDS.len(), 75);
     }
 }

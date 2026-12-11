@@ -23,6 +23,8 @@ pub struct Requirement {
     /// Instead of copying a command: a button that sets it up (`requirement_action`).
     pub action_title: Option<String>,
     pub note: Option<String>,
+    /// The user ignores this tool (`ignoredRequirements`): listed greyed, no warning anywhere.
+    pub ignored: bool,
 }
 
 impl Requirement {
@@ -36,6 +38,7 @@ impl Requirement {
             detail: None,
             action_title: None,
             note: None,
+            ignored: false,
         }
     }
 }
@@ -347,7 +350,11 @@ fn aws_install(mac: bool, distro: Distro) -> String {
 /// The requirements of what is in use on this OS. A tool no active module needs is not listed at all (it used to be
 /// listed grey as "optional", which read like something to install for a broad audience – user, 2026-12-01).
 pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
-    needed(Usage::of(catalog, settings), settings, ctx)
+    let mut list = needed(Usage::of(catalog, settings), settings, ctx);
+    for r in &mut list {
+        r.ignored = !r.installed && settings.ignored_requirements.contains(&r.id);
+    }
+    list
 }
 
 fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> {

@@ -6,6 +6,7 @@
 //   #/browser/<id>[/sftp] file browser window
 //   #/dialog/<id>        askpass / approval dialog window
 //   #/activity           MCP activity in its own window (ADR 0040)
+//   #/page/<page>        a sidebar page in its own window (ADR 0061 addendum; not data / activity)
 //   #/setup              setup wizard (first start, Settings → General → Run Setup Again)
 //   #/update             What's new window of a newer version (app start, panel link, Settings → General)
 import { ref } from "vue";
@@ -27,6 +28,7 @@ export type Route =
   | { name: "dialog"; id: number }
   | { name: "data"; windowId: string }
   | { name: "activity" }
+  | { name: "page"; page: MainPage }
   | { name: "setup" }
   | { name: "update" };
 
@@ -85,6 +87,12 @@ export function parse(hash: string): Route {
       return { name: "data", windowId: parts[1] ?? "" };
     case "activity":
       return { name: "activity" };
+    case "page": {
+      const page = mainPageOf(parts[1]);
+      if (page === "activity") return { name: "activity" };
+      if (page && page !== "data") return { name: "page", page };
+      return { name: "main", tab: page, section: null, pin: null };
+    }
     default: {
       const params = new URLSearchParams(query);
       const tab = mainPageOf(params.get("tab"));

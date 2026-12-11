@@ -22,6 +22,7 @@ pub const COMMANDS: &[&str] = &[
     "app_info",
     "open_main_window",
     "activity_window_open",
+    "page_window_open",
     "dialog_get",
     "dialog_answer",
 ];
@@ -31,6 +32,7 @@ pub fn handler() -> Handler {
         app_info,
         open_main_window,
         activity_window_open,
+        page_window_open,
         dialog_get,
         dialog_answer
     ])
@@ -173,6 +175,51 @@ pub async fn activity_window_open(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The window title of a page opened on its own (sidebar → right click → Open in New Window).
+fn page_title(page: &str) -> Option<&'static str> {
+    Some(match page {
+        "connect" => "Connect",
+        "monitor" => "Monitor",
+        "glossary" => "Glossary",
+        "catalog" => "Data Catalog",
+        "sources" => "Sources",
+        "access" => "AI Access",
+        "connections" => "Connections",
+        "export" => "SSH Export",
+        "requirements" => "Requirements",
+        _ => return None,
+    })
+}
+
+/// A sidebar page in its own window (`#/page/<page>`, label `page-<page>` – one per page, shown again when it exists;
+/// ADR 0061 addendum). Data and Activity have their own windows already (Data window, `activity_window_open`), so
+/// they are not offered here. The page name is checked against a fixed list – it becomes part of a URL and a label.
+#[tauri::command]
+pub async fn page_window_open(app: AppHandle, page: String) -> Result<(), String> {
+    let Some(title) = page_title(&page) else {
+        return Err(format!("“{page}” cannot be opened in its own window."));
+    };
+    hide_panel(&app);
+    let label = format!("page-{page}");
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let url = tauri::WebviewUrl::App(format!("index.html#/page/{page}").into());
+    let window = tauri::WebviewWindowBuilder::new(&app, &label, url)
+        .title(format!("MoleCP – {title}"))
+        .inner_size(1000.0, 680.0)
+        .min_inner_size(600.0, 400.0)
+        .build()
+        .map_err(|e| format!("Could not open the window: {e}"))?;
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let _ = window.set_focus();
+    Ok(())
+}
+
 /// Shows the main window; on macOS the Dock icon comes back while it is open.
 pub fn show_main(app: &AppHandle) {
     show_main_at(app, None);
@@ -219,6 +266,18 @@ pub fn dialog_answer(core: State<'_, AppCore>, id: u64, answer: crate::dialogs::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_windows_take_fixed_names_only() {
+        for page in MAIN_PAGES {
+            assert_eq!(
+                page_title(page).is_some(),
+                !matches!(*page, "data" | "activity"),
+                "{page}"
+            );
+        }
+        assert!(page_title("../settings").is_none() && page_title("").is_none());
+    }
 
     #[test]
     fn main_query_takes_fixed_names_only() {

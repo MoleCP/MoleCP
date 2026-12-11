@@ -72,7 +72,11 @@ Sources (remote MCP servers, APIs, file sources) and Access (what assistants may
 <b>Setup</b>: Connections (⌘5 – your connection list, import and export), SSH Export and Requirements. Badges show
 what needs a look: active tunnels, failing Monitor checks, running assistant calls, unsaved connections, a missing tool.
 On Linux and Windows every shortcut uses Ctrl instead of ⌘. The button at the bottom of the sidebar shows icons only;
-a narrow window does that by itself.</p>
+a narrow window does that by itself. Right click a sidebar item → <b>Open in New Window</b> to keep a page in a
+window of its own, e.g. Monitor next to the Connect page.</p>
+<p><b>Sorting</b>: favorite groups, Monitor checks and connections within a group can be dragged into another order.
+Point at a row and grab the handle (⋮⋮) at its left; with the keyboard, focus the handle (Tab) and press ↑/↓. Sorting
+is off while a filter is active. A new order of connections is part of your unsaved changes – click <b>Save</b>.</p>
 <p><b>Search and actions</b> (⌘K, or the search field at the top of the sidebar) finds pages, settings, favorites and
 connections and runs their actions directly: “shop term” opens a terminal on shop-db1, “grafana” opens its forward,
 “mount” lists every mount. ↑/↓ choose, Return runs, Esc closes.</p>
@@ -102,7 +106,9 @@ AppIndicator extension for the tray icon; without a tray everything works from t
 <p><b>MoleCP → Requirements</b> lists only what the connections you use need – a connection ticked for Connect, with
 the module switched on. A missing tool shows its install command like in a terminal: copy it, click <b>Open
 Terminal</b> and paste it there (MoleCP never runs it itself). With no such connection the list is empty; MoleCP then
-needs nothing else (e.g. when it only serves remote MCP servers or local folders).</p>
+needs nothing else (e.g. when it only serves remote MCP servers or local folders). A missing tool you don't need
+(e.g. the MCP setup of an AI client you don't use) can be <b>ignored</b>: it stays in the list as “ignored” but no
+longer raises the badge or the panel's Attention block; <b>Don't Ignore</b> brings the warning back.</p>
 <table>
   <tr><th>Tool</th><th>Needed for</th></tr>
   <tr><td>OpenSSH client (Linux) / OpenSSH from Homebrew (macOS)</td><td>any SSH connection / logins with a security key – Apple's ssh can't use them</td></tr>
@@ -128,6 +134,9 @@ every version newer than yours, with <b>Download Update</b> and <b>Release Notes
 you can keep typing in the app you are in – and it does not come back for the same version. Tick <b>Don't show update
 notices in a popup</b> in it (or untick <b>Show new versions in a popup at app start</b> in Settings) to switch it
 off; the link in the panel and Settings stay. <b>What's new</b> in Settings opens the window any time.</p>
+<p>On a Mac the window and Settings also show the Terminal command that removes the quarantine flag from the new
+version (<code>xattr -dr com.apple.quarantine …</code>, with the path of your installed app) – copy it, click <b>Open
+Terminal</b> and paste it after you replaced the app. MoleCP never runs it itself.</p>
 
 <h3>Reset and uninstall</h3>
 <p><b>Settings → General → Reset</b> shows a list (with sizes) before anything is removed:</p>

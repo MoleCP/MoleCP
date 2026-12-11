@@ -31,3 +31,23 @@ to icons below 900 px. The Data page stays mounted once opened (query tabs survi
 **Rejected:** keeping toolbar tabs and adding an AI tab (proposal 1 – the window/Settings split for connections
 stays); one page per connection with everything about it (proposal 3 – the biggest rework, databases across
 connections harder to reach); renaming Settings to Preferences.
+
+## Addendum 2026-12-11: page windows, drag sorting, ignorable Requirements
+Asked by the user on the same branch (translated: "menu items → right click → open in own window", "sorting for
+several pages via drag and drop", "ignore requirements, e.g. when I don't need MCP in VS Code").
+- **Page windows:** right click on a sidebar item → *Open in New Window*. Data and Activity keep their existing
+  windows; every other page opens in `page-<page>` (`page_window_open`, page id checked in Rust, one window per page,
+  shown again when it exists) with route `#/page/<page>` – the same `PageBody` the main window renders, without the
+  sidebar. A link to another page from such a window opens the main window there. The window closes with an unsaved
+  connections draft only after Save / Discard, like the main window.
+- **Drag sorting** with pointer events (`lib/dragSort.ts`), not HTML5 drag and drop: WebView2 (a later Windows
+  build) and Tauri's file-drop handling intercept HTML5 drags, and pointer capture behaves the same in WebKit,
+  WebKitGTK and WebView2. A grip handle appears on hover / focus; ↑/↓ on the focused handle moves one step, Escape
+  cancels. Sorting is offered only while no filter is active (a filtered list has no well-defined position).
+  Favorite groups (`favorite_order`) and Monitor checks (`monitor_order`) are saved at once; connections within a
+  group change the draft (explicit Save, 0045). The backend takes the full new id order and applies it only when it
+  is an exact permutation of the current list (`molecp_core::order::reorder`) – a list that changed meanwhile is
+  refused, never half applied.
+- **Ignorable Requirements:** a missing tool can be ignored (`ignoredRequirements` in `settings.json`); it then stays
+  listed as "ignored" with its install command hidden and no longer raises the sidebar badge or the panel's Attention
+  block. An installed tool is never shown as ignored; the entry stays so a later removal stays quiet.

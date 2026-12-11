@@ -12,6 +12,7 @@ import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
 import ResetDialog from "./ResetDialog.vue";
 import SettingsRow from "./SettingsRow.vue";
+import TerminalCommand from "./TerminalCommand.vue";
 
 const st = useSettings();
 const s = computed(() => st.settings);
@@ -169,6 +170,7 @@ async function copyDiagnostics() {
           </button>
         </div>
         <span v-if="update.available.installHint" class="muted">{{ update.available.installHint }}</span>
+        <TerminalCommand v-if="update.available.quarantineCommand" :command="update.available.quarantineCommand" @error="updateError = $event" />
         <span v-else class="muted">This release has no file for this computer – the release page lists every file.</span>
       </template>
       <div class="row">

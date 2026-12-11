@@ -39,7 +39,8 @@ const pages: Record<string, string> = {
   "m-wiki": "Team wiki\nStart page",
 };
 
-const view = (): MonitorView => ({ enabled: true, loadError: null, checks });
+// a copy, like the JSON the real event carries (a shared array mutated in place would not re-render)
+const view = (): MonitorView => ({ enabled: true, loadError: null, checks: checks.map((c) => ({ ...c })) });
 const emit = () => mockEmit("monitor", view());
 
 const draftOf = (c: MonitorCheckView): CheckDraft => ({
@@ -110,6 +111,12 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
   monitor_delete: (a) => {
     const i = checks.findIndex((c) => c.id === str(a, "id"));
     if (i >= 0) checks.splice(i, 1);
+    emit();
+  },
+  monitor_order: (a) => {
+    const ids = a["ids"] as string[];
+    const sorted = ids.map((id) => checks.find((c) => c.id === id)).filter((c): c is MonitorCheckView => !!c);
+    if (sorted.length === checks.length) checks.splice(0, checks.length, ...sorted);
     emit();
   },
   monitor_set_active: (a) => {

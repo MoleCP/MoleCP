@@ -5,6 +5,8 @@ import { computed } from "vue";
 export type IconName = keyof typeof paths;
 
 const paths = {
+  // drag handle of sortable rows (two columns of dots)
+  grip: "M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01",
   search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
   // Cog with 8 teeth – the former ray version looked like a sun and was hard to find as "Settings".
   gear: "M6.63 2.88L6.95 .98h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28-1.9-.32v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12zM8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",

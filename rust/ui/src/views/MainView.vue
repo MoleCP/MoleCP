@@ -20,18 +20,9 @@ import Sidebar from "../components/nav/Sidebar.vue";
 import Toasts from "../components/Toasts.vue";
 import Icon from "../components/ui/Icon.vue";
 import Modal from "../components/ui/Modal.vue";
-import PageHeader from "../components/ui/PageHeader.vue";
-import ConnectTab from "./ConnectTab.vue";
-// Pages with CodeMirror or big views load on first use, not with the window.
+import PageBody from "../components/nav/PageBody.vue";
+// The Data page loads on first use (CodeMirror), not with the window.
 const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
-const ActivityTab = defineAsyncComponent(() => import("./mcp/ActivityTab.vue"));
-const MonitorTab = defineAsyncComponent(() => import("./MonitorTab.vue"));
-const AiContentPage = defineAsyncComponent(() => import("./mcp/AiContentPage.vue"));
-const SourcesPage = defineAsyncComponent(() => import("./mcp/SourcesPage.vue"));
-const McpPane = defineAsyncComponent(() => import("../components/settings/McpPane.vue"));
-const ConnectionsEditor = defineAsyncComponent(() => import("./ConnectionsEditor.vue"));
-const ExportSection = defineAsyncComponent(() => import("./ExportSection.vue"));
-const RequirementsPane = defineAsyncComponent(() => import("../components/settings/RequirementsPane.vue"));
 
 const props = defineProps<{ tab: MainPage | null; section?: SourcesSection | null; pin?: HostKeyPinTarget | null }>();
 const o = useOverview();
@@ -180,31 +171,8 @@ async function saveAndClose() {
   <div class="main">
     <Sidebar :current="current" :collapsed="collapsed" :auto="narrow" @select="select" @palette="palette = true" @toggle="toggleSidebar" />
     <main class="content">
-      <ConnectTab v-if="current === 'connect'" @open-servers="select('connections')" />
       <DataTab v-if="dataVisited" v-show="current === 'data'" />
-      <MonitorTab v-if="current === 'monitor'" />
-      <ActivityTab v-else-if="current === 'activity'" />
-      <AiContentPage v-else-if="current === 'glossary' || current === 'catalog'" :section="current" />
-      <SourcesPage v-else-if="current === 'sources'" />
-      <div v-else-if="current === 'access'" class="page-col">
-        <PageHeader title="Access" description="What AI assistants (Claude, Codex, Copilot, …) may do through MoleCP, and where they are set up." />
-        <div class="page scroll"><McpPane /></div>
-      </div>
-      <div v-else-if="current === 'connections'" class="page-col">
-        <PageHeader title="Connections" description="Your team's connections and your own – each with the modules you use (terminal, files, databases, MCP …)." />
-        <ConnectionsEditor />
-      </div>
-      <div v-else-if="current === 'export'" class="page-col">
-        <PageHeader
-          title="SSH Export"
-          description="Optional: writes the connections ticked here to your own ssh config, so “ssh <name>” works in your terminal, IDE or database tool. The app itself does not need it."
-        />
-        <ExportSection />
-      </div>
-      <div v-else-if="current === 'requirements'" class="page-col">
-        <PageHeader title="Requirements" description="Tools from outside the app your connections need – each with the command to install it." />
-        <div class="page scroll"><RequirementsPane /></div>
-      </div>
+      <PageBody v-if="current !== 'data'" :page="current" @open-servers="select('connections')" />
     </main>
     <CommandPalette v-if="palette" @close="palette = false" @go="select" />
     <Toasts />
@@ -224,7 +192,4 @@ async function saveAndClose() {
 .main { display: flex; height: 100vh; background: var(--bg); }
 .content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .content > * { flex: 1; min-height: 0; }
-.page-col { display: flex; flex-direction: column; min-height: 0; }
-.page-col > :last-child { flex: 1; min-height: 0; }
-.page { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
 </style>

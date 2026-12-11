@@ -855,6 +855,11 @@ impl Monitor {
         Ok(())
     }
 
+    /// Puts the checks into the order of `ids` (every id once) – monitors.yaml keeps it.
+    pub fn reorder(&self, ids: &[String]) -> Result<(), String> {
+        self.update(|f| molecp_core::order::reorder(&mut f.checks, ids, |c| c.id.as_str()))
+    }
+
     fn set(&self, id: &str, change: impl FnOnce(&mut Check)) -> Result<(), String> {
         self.update(|f| {
             let c = f.checks.iter_mut().find(|c| c.id == id).ok_or("Unknown check")?;
