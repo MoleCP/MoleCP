@@ -32,9 +32,16 @@ entries are sorted by build date, newest first.
 - **Update on macOS**: the What's new window and Settings → General show the Terminal command that removes the
   quarantine flag from the new version, with a copy button.
 - Fixed: in the menu bar panel the *Update* link ran under the page buttons – it now has its own line.
+- **Monitor – double-click a check to see what it saw**: its result and page text, e.g. the error page. The window
+  shows the check's URL as a link that opens the page in your browser. A check that cannot run (login missing,
+  dependency gone) still opens its editor; *Check Now* stays in the buttons and the right-click menu.
 
 ### Build 2026-12-10
 
+- **Version 0.15.0** (was 0.14.0).
+- **New… → API**: the new-connection wizard has an **API** tile. It creates a connection with just an API module –
+  reached directly by its base URL, or through a tunnel when you enter a server's host. Connections that hold only
+  APIs show the API icon in the list.
 - **APIs for AI assistants** (new module type **API** in Settings → Connections): a REST API with an OpenAPI 3 or
   Swagger 2 description (JSON or YAML) becomes usable for your assistant through three tools – *api_list*,
   *api_describe* and *api_call* – and *find_data* finds matching operations.

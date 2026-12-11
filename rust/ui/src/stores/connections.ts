@@ -141,14 +141,21 @@ export function emptySsh(): SshDraft {
   return { addressFamily: "", compression: "unset", connectTimeout: "", keepalive: "", hostKeyAlgorithms: "", pubkeyAlgorithms: "", kexAlgorithms: "", ciphers: "" };
 }
 
+/** Icon of a connection without SSH (no host): local folder, API only (ADR 0060), else MCP server. */
+export function hostlessIcon(d: ConnectionDraft): IconName {
+  if (d.modules.some((m) => m.type === "folder")) return "folderLocal";
+  return d.modules.length && d.modules.every((m) => m.type === "api") ? "braces" : "sparkles";
+}
+
 /** Wizard presets (step 1): what is preselected – everything stays editable afterwards. */
-export type Preset = "server" | "jump" | "database" | "sftp" | "mcp" | "folder";
+export type Preset = "server" | "jump" | "database" | "sftp" | "mcp" | "api" | "folder";
 export const PRESETS: { id: Preset; icon: IconName; title: string; hint: string }[] = [
   { id: "server", icon: "server", title: "Server", hint: "SSH login, add modules" },
   { id: "jump", icon: "branch", title: "Jump host", hint: "Gateway for other connections" },
   { id: "database", icon: "database", title: "Database", hint: "MySQL / PostgreSQL via SSH" },
   { id: "sftp", icon: "folder", title: "SFTP account", hint: "Browse files – mount optional" },
   { id: "mcp", icon: "sparkles", title: "MCP server", hint: "For AI assistants" },
+  { id: "api", icon: "braces", title: "API", hint: "REST API (OpenAPI / Swagger) for AI assistants" },
   { id: "folder", icon: "folderLocal", title: "Local folder", hint: "Files for AI assistants" },
 ];
 export function fromPreset(p: Preset): ConnectionDraft {
@@ -164,6 +171,11 @@ export function fromPreset(p: Preset): ConnectionDraft {
   if (p === "mcp") {
     d.port = "";
     d.modules.push({ ...emptyModule("mcp"), url: "https://" });
+  }
+  // ADR 0060: reached directly by its base URL, or through a tunnel when a host is entered
+  if (p === "api") {
+    d.port = "";
+    d.modules.push(emptyModule("api"));
   }
   if (p === "folder") {
     d.port = "";

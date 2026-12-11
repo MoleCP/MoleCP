@@ -6,7 +6,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
 import type { ConnectionDraft, ModuleType } from "../../lib/api";
 import { thisDevice } from "../../lib/platform";
-import { MODULE_INFO, emptyModule, moduleScope, moduleSummary, useConnections } from "../../stores/connections";
+import { MODULE_INFO, emptyModule, hostlessIcon, moduleScope, moduleSummary, useConnections } from "../../stores/connections";
 import { useOverview } from "../../stores/overview";
 import KnownHostConflicts from "../KnownHostConflicts.vue";
 import FormRow from "../ui/FormRow.vue";
@@ -171,7 +171,7 @@ function scope(v: "team" | "personal") {
     <!-- overview card -->
     <div v-if="!editing" class="card">
       <div class="row chead">
-        <Icon :name="d.jumpHost ? 'branch' : ssh ? 'server' : d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="20" />
+        <Icon :name="d.jumpHost ? 'branch' : ssh ? 'server' : hostlessIcon(d)" :size="20" />
         <div class="col grow">
           <span class="row cname">
             <span class="ellipsis">{{ d.aliasList.find(Boolean) ?? "(unnamed)" }}</span>
@@ -190,7 +190,7 @@ function scope(v: "team" | "personal") {
           <span class="fact"><Icon name="key" :size="12" />{{ loginText }}</span>
           <span class="fact" :class="{ orange: !hostKeyCount }"><Icon name="shield" :size="12" />{{ hostKeyCount ? `host key pinned${hostKeyCount > 1 ? ` (${hostKeyCount})` : ""}` : "no host key pinned" }}</span>
         </template>
-        <span v-else class="fact"><Icon :name="d.modules.some((m) => m.type === 'folder') ? 'folderLocal' : 'sparkles'" :size="12" />no SSH – MCP servers by URL, local folders and SQLite files</span>
+        <span v-else class="fact"><Icon :name="hostlessIcon(d)" :size="12" />no SSH – MCP servers and APIs by URL, local folders and SQLite files</span>
         <span class="fact"><Icon name="folder" :size="12" />{{ d.group || "no group" }}</span>
         <span v-for="t in d.teams" :key="t" class="fact"><Icon name="tag" :size="12" />{{ t }}</span>
       </div>

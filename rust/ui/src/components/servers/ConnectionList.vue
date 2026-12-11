@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { useDragSort } from "../../lib/dragSort";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
-import { MODULE_INFO, deviceKey, hasPersonal, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
+import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
@@ -45,7 +45,7 @@ function setConnect(ids: string[], on: boolean) {
   void o.run(() => api.setConnect(ids, on));
 }
 const rowIcon = (d: ConnectionDraft) =>
-  d.jumpHost ? "branch" : !d.host.trim() ? (d.modules.some((m) => m.type === "folder") ? "folderLocal" : "sparkles") : d.modules.length && d.modules.every((m) => m.type === "files" || m.type === "mount") ? "folder" : "server";
+  d.jumpHost ? "branch" : !d.host.trim() ? hostlessIcon(d) : d.modules.length && d.modules.every((m) => m.type === "files" || m.type === "mount") ? "folder" : "server";
 
 function moduleTip(d: ConnectionDraft, m: ModuleDraft): string {
   const info = MODULE_INFO[m.type];

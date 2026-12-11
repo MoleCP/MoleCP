@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // "New connection" (ADR 0033): type (preset) → how to reach it (+ Test Login, pin the host key) → modules → group,
-// teams, scope. The steps depend on the type (setup wizard plan 2026-12-03): a local folder, a local SQLite file and an
-// MCP server have no modules step and no SSH login. Only for creating – editing uses the flat form. The draft is checked
+// teams, scope. The steps depend on the type (setup wizard plan 2026-12-03): a local folder, a local SQLite file, an
+// MCP server and an API (ADR 0060) have no modules step; the last two take an optional SSH host for a tunnel. Only for creating – editing uses the flat form. The draft is checked
 // by Rust like any other draft; "Create" adds it to the list and saves when everything is valid.
 import { computed, ref, watch } from "vue";
 import { api, type ConnectionDraft, type ModuleType } from "../../lib/api";
@@ -28,6 +28,8 @@ const steps = computed(() => {
   switch (preset.value) {
     case "mcp":
       return ["Type", "Server", "Sharing"];
+    case "api":
+      return ["Type", "API", "Sharing"];
     case "folder":
       return ["Type", "Folder", "Sharing"];
     case "database":
@@ -81,12 +83,15 @@ watch(
 const stepProblems = computed(() => {
   const p = problems.value;
   if (lastStep.value) return p;
-  if (reachStep.value) return p.filter((x) => /name|host|port|jump|key|user|url|file|folder|path/i.test(x) && !/^Module/.test(x));
+  // the API preset edits its module on this step – its problems ("API “name”: auth … needs …") belong here
+  if (reachStep.value) return p.filter((x) => (/name|host|port|jump|key|user|url|file|folder|path/i.test(x) || (preset.value === "api" && /\bAPI “/.test(x))) && !/^Module/.test(x));
   return p.filter((x) => /module|database|forward|mcp|mount|local port|url/i.test(x));
 });
 /** Name entered and no name problem – shown as "free" next to the field. */
 const nameFree = computed(() => !!d.value?.aliasList[0]?.trim() && !problems.value.some((x) => /name/i.test(x)));
-const withoutHost = computed(() => preset.value === "mcp" || preset.value === "folder" || (preset.value === "database" && dbKind.value === "sqlite"));
+/** MCP server and API: the host is optional – only for a tunnel. */
+const hostOptional = computed(() => preset.value === "mcp" || preset.value === "api");
+const withoutHost = computed(() => hostOptional.value || preset.value === "folder" || (preset.value === "database" && dbKind.value === "sqlite"));
 const canNext = computed(() => {
   if (!d.value) return false;
   if (lastStep.value) return problems.value.length === 0;
@@ -99,8 +104,8 @@ const canNext = computed(() => {
 const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
 const addItems = computed<MenuItem[]>(() =>
   (Object.keys(MODULE_INFO) as ModuleType[])
-    // without SSH only direct MCP servers and local folders; a local folder never belongs to an SSH connection
-    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "folder"))
+    // without SSH only direct MCP servers, APIs and local folders; a local folder never belongs to an SSH connection
+    .filter((t) => (ssh.value ? t !== "folder" : t === "mcp" || t === "api" || t === "folder"))
     .map((t) => ({
       label: MODULE_INFO[t].title,
       icon: MODULE_INFO[t].icon,
@@ -167,16 +172,19 @@ async function create() {
         <FormSection v-if="preset === 'mcp'" title="MCP server" footer="Reached directly by URL, or through an SSH connection (enter a host below).">
           <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'mcp')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
         </FormSection>
+        <FormSection v-if="preset === 'api'" title="API" footer="Reached directly by its base URL, or through an SSH connection (enter a host below).">
+          <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'api')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
+        </FormSection>
         <FormSection v-if="preset === 'folder'" title="Local folder" footer="A folder on this computer that AI assistants may read once you allow access, e.g. a Dropbox or shared drive folder.">
           <ModuleEditor v-for="m in d.modules.filter((x) => x.type === 'folder')" :key="m.id" :draft="d" :module="m" @remove="d.modules = d.modules.filter((x) => x.id !== m.id)" />
         </FormSection>
-        <FormSection :title="preset === 'mcp' ? 'Name and SSH (optional)' : withoutHost ? 'Name' : 'Name and how to reach it'">
+        <FormSection :title="hostOptional ? 'Name and SSH (optional)' : withoutHost ? 'Name' : 'Name and how to reach it'">
           <FormRow label="Name">
             <input :value="d.aliasList[0]" placeholder="ssh name, e.g. sales-db1" autofocus @input="d.aliasList[0] = ($event.target as HTMLInputElement).value.replace(/\s/g, '')" />
             <span v-if="nameFree" class="green small row"><Icon name="check" :size="11" />free</span>
             <Icon name="info" class="info" v-tip="'Used as the ssh name (ssh <name>) and shown in Connect. It must be unique – every connection and every further name is checked.'" />
           </FormRow>
-          <FormRow v-if="!withoutHost || preset === 'mcp'" label="Host"><input v-model="d.host" :placeholder="preset === 'mcp' ? 'only for a tunnel – empty = direct' : 'e.g. db1.example.com'" /></FormRow>
+          <FormRow v-if="!withoutHost || hostOptional" label="Host"><input v-model="d.host" :placeholder="hostOptional ? 'only for a tunnel – empty = direct' : 'e.g. db1.example.com'" /></FormRow>
           <template v-if="ssh">
             <FormRow label="Port"><input v-model="d.port" placeholder="22" class="short" /></FormRow>
             <FormRow label="Jump host">

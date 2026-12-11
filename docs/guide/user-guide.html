@@ -301,8 +301,9 @@ connection, and database logins with IAM / Entra ID tokens.</p>
 finally group, teams and whether it is a team or personal connection.</figcaption></figure>
 <p>The type only preselects modules – everything stays editable. A <b>jump host</b> is a normal connection with
 “Offer as jump host”: other connections can log in through it. The steps follow the type: a <b>local folder</b>, an
-<b>MCP server</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step; <b>Database</b> asks
-first whether it is on a server or a local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
+<b>MCP server</b>, an <b>API</b> and a <b>SQLite file on this computer</b> need no SSH login and no modules step (an MCP
+server or API behind a server gets a host for its tunnel); <b>Database</b> asks first whether it is on a server or a
+local file. <b>From ~/.ssh/config</b> lists the hosts of your ssh config (read
 when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that
 file are never taken over. <b>Group</b> only arranges the list; <b>Teams</b> decide which connections a team export
 contains.</p>
@@ -413,8 +414,8 @@ the main window has a <b>Monitor</b> page and the menu bar panel a Monitor butto
     tomorrow morning.</li>
   <li><b>Right-click</b> a check for <b>Edit</b>, <b>Use as Template for a New Check</b> (a copy with everything but
     the login value – enter it again), Check Now, Show Page Text, <b>Open in Browser</b>, Copy URL, Pause and Mute.
-    <b>Double-click</b> checks it at once – or opens the editor when the check cannot run (paused, login missing,
-    module gone). The URL below the list opens the page in your browser; <code>{port}</code> needs the tunnel to be
+    <b>Double-click</b> shows its result and page text (the URL on top opens the page in your browser) – or opens the
+    editor when the check cannot run (login missing, module gone). The URL below the list opens the page in your browser; <code>{port}</code> needs the tunnel to be
     connected. <b>Show Page Text</b> keeps the page's lines (paragraphs, list items, table rows, headings).</li>
   <li><b>Export / Import</b> (icons next to New Check): pick the checks; a file never contains login values or what
     you share with AI assistants. The import shows what is new or changed and which hosts will be called – new checks
@@ -522,7 +523,8 @@ three tools: <i>api_list</i> (the operations), <i>api_describe</i> (parameters a
   <li><b>Excluded</b> operations – by you or by the connection's <code>exclude</code> list – are invisible to your
     assistant, and calls to them are refused before anything is sent (also a request that only looks like another
     operation). With the activity log on, the Activity page shows such attempts as <b>Excluded</b>.</li>
-  <li>An API behind a server is reached through the module's own tunnel (like an MCP server). Answers reach your
+  <li><b>New… → API</b> creates a connection with just the API, reached by its base URL. An API behind a server is
+    reached through the module's own tunnel (like an MCP server). Answers reach your
     assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.</li>
 </ul>
 
