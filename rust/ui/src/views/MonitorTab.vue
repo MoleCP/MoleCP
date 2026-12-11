@@ -72,13 +72,13 @@ function muteItems(c: MonitorCheckView): MenuItem[] {
 const canCheck = (c: MonitorCheckView) => c.active && !c.checking && c.state !== "broken" && c.state !== "login";
 const canOpen = (c: MonitorCheckView) => c.state !== "broken";
 
-/** Double-click: check now – the quick look whether it is fixed. A check that cannot run opens the editor, where
- *  the missing piece (dependency, login value, resume) is set. */
+/** Double-click: the page text window – what the check saw and its result, the usual question after an error (user,
+ *  2026-12-11). A check that cannot run (dependency gone, login missing) opens the editor instead, where the missing
+ *  piece is set. */
 function quick(c: MonitorCheckView) {
   selectedId.value = c.id;
-  if (c.checking) return;
-  if (canCheck(c)) void m.run(() => api.monitorCheckNow(c.id));
-  else editing.value = { id: c.id };
+  if (c.state === "broken" || c.state === "login") editing.value = { id: c.id };
+  else pageOf.value = c;
 }
 
 function openPage(c: MonitorCheckView) {
@@ -95,7 +95,7 @@ function rowMenu(e: MouseEvent, c: MonitorCheckView) {
     { label: "Use as Template for a New Check…", icon: "copy", action: () => (editing.value = { id: null, template: c.id }) },
     { divider: true },
     { label: "Check Now", icon: "refresh", disabled: !canCheck(c), action: () => void m.run(() => api.monitorCheckNow(c.id)) },
-    { label: "Show Page Text", icon: "log", disabled: !c.hasPage, action: () => (pageOf.value = c) },
+    { label: "Show Page Text", icon: "log", action: () => (pageOf.value = c) },
     { label: "Open in Browser", icon: "openExternal", disabled: !canOpen(c), action: () => openPage(c) },
     { label: "Copy URL", icon: "copy", action: () => void api.copyText(c.url) },
     { divider: true },
@@ -233,8 +233,8 @@ async function remove(c: MonitorCheckView) {
             <button class="link" @click="editing = { id: selected.id }"><Icon name="link" />Choose Dependency</button>
           </template>
           <template v-else>
-            <button class="link" :disabled="!selected.hasPage" @click="pageOf = selected"><Icon name="log" />Show Page Text</button>
-            <button class="link" :disabled="!selected.active || selected.checking" v-tip="'Or double-click the check'" @click="m.run(() => api.monitorCheckNow(selected!.id))"><Icon name="refresh" />Check Now</button>
+            <button class="link" v-tip="'Or double-click the check'" @click="pageOf = selected"><Icon name="log" />Show Page Text</button>
+            <button class="link" :disabled="!selected.active || selected.checking" @click="m.run(() => api.monitorCheckNow(selected!.id))"><Icon name="refresh" />Check Now</button>
             <MenuButton :items="muteItems(selected)" button-class="link" align="left"><Icon name="bellOff" />Mute</MenuButton>
             <button class="link" @click="editing = { id: selected.id }"><Icon name="pencil" />Edit</button>
             <button class="link" @click="m.run(() => api.monitorSetActive(selected!.id, !selected!.active))">
@@ -250,7 +250,7 @@ async function remove(c: MonitorCheckView) {
     <CheckEditor v-if="editing" :id="editing.id" :template="editing.template" @close="editing = null" @saved="(id) => { editing = null; selectedId = id; }" />
     <ExportDialog v-if="exporting" :checks="m.checks" @close="exporting = false" @done="(p) => { exporting = false; notice = `Exported to ${p}`; }" />
     <ImportReview v-if="importing" :review="importing" @close="importing = null" @done="(n) => { importing = null; notice = `Imported ${n} check(s) – new ones are paused`; }" />
-    <PageText v-if="pageOf" :check="pageOf" @close="pageOf = null" />
+    <PageText v-if="pageOf" :check="pageOf" :can-open="canOpen(pageOf)" @open="openPage(pageOf)" @close="pageOf = null" />
   </div>
 </template>
 
