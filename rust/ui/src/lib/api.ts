@@ -9,10 +9,10 @@
 // App / windows
 //   app_info                                         → AppInfo (version, os, build time, appearance)
 //   event "appearance" "system"|"light"|"dark"       → recolor the window (Settings → General → Appearance)
-//   open_main_window      { tab?: MainTab, section?: DataSection }  → void   (hides the panel, shows + focuses main window)
-//   open_settings         { tab?: SettingsTab, section? } → void (window "settings", loads #/settings/<tab>[/<section>])
+//   open_main_window      { tab?: MainPage, section?: SourcesSection } → void (hides the panel, shows + focuses main window)
+//   open_settings         { tab?: SettingsTab } → void (window "settings", loads #/settings/<tab>)
 //   mount_folder_open                                → void   (mount folder in the Finder / file manager)
-//   open_host_key_pin     { host? | server?, sftp? }  → void (Settings → Connections, host key field marked – ADR 0050)
+//   open_host_key_pin     { host? | server?, sftp? }  → void (Connections, host key field marked – ADR 0050)
 //   open_browser          { server, sftp }           → void   (window "browser-<alias>", loads #/browser/<id>[/sftp];
 //                                                              server "<id>+<name>" = a named files module, ADR 0048)
 //   set_file_module_settings { server, module, identity, path, ai } → void (your settings of a files / mount module)
@@ -57,9 +57,10 @@
 //   favorite_create       { name, server? }          → FavoriteGroup
 //   favorite_rename       { group, name }            → void
 //   favorite_delete       { group }                  → void
+//   favorite_order        { groups }                 → void   (every group id once, drag and drop on the Connect page)
 //   favorite_toggle       { group, server }          → void
 //
-// Settings → Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
+// Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
 //   connections_drafts                                       → DraftsPayload
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
 //   connections_save      { drafts: ConnectionDraft[] }      → DraftsPayload  (writes connections.yaml, applies renames)
@@ -80,7 +81,7 @@
 //   database_login_delete { id }                     → void
 //   database_login_assign { server, login: string | null } → void   (null = SSH user)
 //
-// File sources for AI assistants (ADR 0037, Settings → MCP → File Sources) – metadata only, file content never reaches the UI
+// File sources for AI assistants (ADR 0037, AI Assistants → Sources → File Sources) – metadata only, file content never reaches the UI
 //   file_sources                                     → FileSourcesView
 //   file_source_access    { id }                     → string   (login + metadata refresh when older than the limit)
 //   file_source_end_access { id }                    → FileSourcesView
@@ -89,7 +90,7 @@
 //   file_source_clear_summaries { id }               → FileSourcesView
 //   file_source_entries   { id, filter, summaries }  → FileEntryView[]  (≤ 500)
 //   choose_folder                                    → string | null  (native folder panel, "~/…" – folder module)
-//   General settings: settings_patch { fileCatalogMaxAgeHours, fileReadMaxMb, fileSummaries } (Settings → MCP); modules override them
+//   General settings: settings_patch { fileCatalogMaxAgeHours, fileReadMaxMb, fileSummaries } (AI Assistants → Access); modules override them
 //   catalog_clear_all                                → void   (database catalogs, MCP table lists, file catalogs)
 //   event "files-changed" {}                         → reload (access, walk, summaries changed)
 //
@@ -100,6 +101,7 @@
 //   mcp_log_open_folder                              → void
 //   mcp_sessions_end                                 → McpLogState  (ends the MCP processes of a former build)
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
+//   page_window_open      { page }                   → void   (a sidebar page in its own window, #/page/<page>; not data/activity)
 //   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
 //   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
@@ -115,13 +117,14 @@
 //   Settings: settings_patch { updateCheck, updatePopup }
 //   event "app-update" UpdateView                    → checking / result / error changed
 //
-// Monitor (ADR 0058, Monitor tab; Settings → General → Monitor, Settings → MCP → Monitor tools)
+// Monitor (ADR 0058, Monitor tab; Settings → General → Monitor, AI Assistants → Access → Monitor)
 //   monitor_state                                    → MonitorView
 //   monitor_draft         { id: string | null }      → CheckDraft   (null = a new check's form)
 //   monitor_dependencies                             → DependencyOption[]   (modules a check can depend on)
 //   monitor_save          { draft, secret: string | null } → string (id; secret null keeps the saved value)
 //   monitor_test          { draft, secret }          → MonitorTestResult (runs once, nothing saved)
 //   monitor_delete        { id }                     → void   (also its saved login value)
+//   monitor_order         { ids }                    → void   (every check id once, drag and drop on the Monitor page)
 //   monitor_set_active / monitor_set_notify { id, active | enabled } → void
 //   monitor_set_mcp       { id, access: "off" | "status" | "content" } → void
 //   monitor_mute          { id, minutes: number | null } → void
@@ -210,23 +213,23 @@ import { call, listenEngine } from "./backend";
 export type Os = "macos" | "linux" | "windows";
 /** Settings → General → Appearance: light/dark windows; system = follow the OS (default). */
 export type Appearance = "system" | "light" | "dark";
-/** Main window tabs (ADR 0045): Connections and MCP configuration are Settings tabs since 2026-11-30. */
-export type MainTab = "connect" | "data" | "monitor" | "activity";
-/** Data tab: the database browser, or what AI assistants know about the databases (only while MCP is on). */
-export type DataSection = "databases" | "glossary" | "catalog";
-export type ServersSection = "servers" | "export";
-/** Settings → MCP: the settings themselves, remote MCP servers, file sources. */
-export type McpSettingsSection = "general" | "remote" | "apis" | "files";
-export type SettingsTab =
-  | "general"
-  | "ssh"
-  | "secrets"
-  | "sftp"
-  | "databases"
+/** Pages of the main window's sidebar (ADR 0061) – the ids `open_main_window` accepts. */
+export type MainPage =
+  | "connect"
+  | "data"
+  | "monitor"
+  | "activity"
+  | "glossary"
+  | "catalog"
+  | "sources"
+  | "access"
   | "connections"
-  | "mcp"
+  | "export"
   | "requirements";
-export type SettingsSection = ServersSection | McpSettingsSection;
+/** Sources page (AI Assistants): remote MCP servers, APIs, file sources. */
+export type SourcesSection = "remote" | "apis" | "files";
+/** Settings window (ADR 0061): app behavior only. */
+export type SettingsTab = "general" | "logins" | "network" | "tools";
 
 /** Update check (ADR 0057): newer regular GitHub release than this build. Links stay in Rust (`open_update`). */
 export interface UpdateView {
@@ -245,6 +248,8 @@ export interface UpdateAvailable {
   /** "macOS", "Linux (AppImage, x86_64)" … */
   platform: string | null;
   installHint: string | null;
+  /** macOS: Terminal command that takes the new copy out of quarantine – shown to copy, never run by the app */
+  quarantineCommand: string | null;
   /** Release notes of every newer release, newest first – plain blocks, rendered as text (never HTML) */
   notes: ReleaseNotes[];
 }
@@ -542,11 +547,11 @@ export interface ModuleDraft {
   protocol: "sftp" | "scp";
   /** files, mount, folder: hidden files (".*") shared with AI assistants. */
   hiddenFiles: boolean;
-  /** files, mount, folder: summaries policy – general = Settings → MCP. */
+  /** files, mount, folder: summaries policy – general = AI Assistants → Access. */
   summaries: "general" | "never" | "session" | "always";
-  /** files, mount, folder: metadata age in hours ("" = Settings → MCP). */
+  /** files, mount, folder: metadata age in hours ("" = AI Assistants → Access). */
   maxAge: string;
-  /** files, mount, folder: largest file read_file hands to an assistant, MB 1–100 ("" = Settings → MCP). */
+  /** files, mount, folder: largest file read_file hands to an assistant, MB 1–100 ("" = AI Assistants → Access). */
   maxFileSize: string;
   /** forward: http/https URL for "Open". */
   open: string;
@@ -707,7 +712,7 @@ export interface RemoteServerView {
   /** Not encrypted: http:// to another machine without a tunnel (ADR 0046); null = fine. */
   warning: string | null;
 }
-/** API modules (ADR 0060) – Settings → MCP → APIs. Login values never reach the UI ("saved" only). */
+/** API modules (ADR 0060) – AI Assistants → Sources → APIs. Login values never reach the UI ("saved" only). */
 export type ApiAccess = "read" | "write" | "excluded";
 export interface ApiOperationView {
   id: string;
@@ -935,7 +940,7 @@ export interface Settings {
   sshIdentities: SshIdentity[];
   /** Id of the default identity ("" = none). */
   defaultIdentity: string;
-  /** Server id → identity id (personal settings in Settings → Connections). */
+  /** Server id → identity id (personal settings in Connections). */
   identityAssignments: Record<string, string>;
   selectedServers: string[];
   connectServers: string[];
@@ -978,6 +983,8 @@ export interface Settings {
   updatePopup: boolean;
   /** The version whose What's new window was shown */
   updateShown?: string | null;
+  /** MoleCP → Requirements → Ignore: ids of missing tools that raise no warning. */
+  ignoredRequirements?: string[];
   /** Monitor (ADR 0058): web page checks – default off */
   monitorEnabled: boolean;
   /** MCP tools monitor_status / monitor_page (each check decides what it shares) – default on */
@@ -1012,11 +1019,13 @@ export interface Settings {
 }
 /** Keys the UI keeps in `settings.ui` (per-user conveniences, never secrets). */
 export interface UiState {
-  mainTab?: MainTab;
-  dataSection?: DataSection;
-  serversSection?: ServersSection;
-  mcpSection?: McpSettingsSection;
+  /** Page of the main window (the key kept its name from the tab bar before ADR 0061). */
+  mainTab?: MainPage;
+  /** Section of the Sources page (holds "general" in settings of builds before ADR 0061 – checked on read). */
+  mcpSection?: SourcesSection;
   settingsTab?: SettingsTab;
+  /** Main window: the sidebar shows icons only. */
+  sidebarCollapsed?: boolean;
   sftpBrowserShowHidden?: boolean;
   /** Team filter of the menu bar panel ("" / absent = all teams). */
   panelTeam?: string;
@@ -1028,7 +1037,7 @@ export interface UiState {
 export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
 export type McpRegistration = "registered" | "outdated" | "missing";
-/** One AI client (Settings → MCP, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
+/** One AI client (AI Assistants → Access, setup wizard). setup: command = copy a command, link = install link, file = MoleCP adds the entry on click. */
 export interface McpClientRow {
   id: string;
   name: string;
@@ -1044,7 +1053,7 @@ export interface McpClientRow {
   entry: string;
   hint: string | null;
 }
-/** An identity in Settings → SSH with its usage. */
+/** An identity in Settings → Logins & Keychain with its usage. */
 export interface IdentityStatus extends SshIdentity {
   isDefault: boolean;
   /** Servers whose login uses it (file order). */
@@ -1067,7 +1076,7 @@ export interface SettingsStatus {
   defaultSshfsOptions: string;
   tools: Record<"sshfs" | "mysql" | "psql" | "clickhouse" | "sqlite" | "mongosh" | "redis", { found: boolean; install: string }>;
   hasPostgresServers: boolean;
-  /** A connection has a MySQL database module (Settings → Databases shows the mysql client then). */
+  /** A connection has a MySQL database module (Settings → Tools shows the mysql client then). */
   hasMysqlServers: boolean;
   /** A connection has a ClickHouse database module (ADR 0052). */
   hasClickhouseServers: boolean;
@@ -1076,7 +1085,7 @@ export interface SettingsStatus {
   hasRedisServers: boolean;
   /** A SQLite module reads its copy on this computer (ADR 0052). */
   hasLocalSqlite: boolean;
-  /** A connection has a mount module (Settings → Mounts is shown only then). */
+  /** A connection has a mount module (Settings → Network & Mounts is shown only then). */
   hasMounts: boolean;
   catalog: { summary: string; running: number };
   glossary: { count: number; path: string };
@@ -1099,6 +1108,8 @@ export interface Requirement {
   detail: string | null;
   actionTitle: string | null;
   note: string | null;
+  /** Missing, but the user ignores it (`ignoredRequirements`): greyed, no warning anywhere. */
+  ignored: boolean;
 }
 export interface PinRetries {
   checking: boolean;
@@ -1332,16 +1343,19 @@ export interface MonitorImportReview {
 export const api = {
   // app / windows
   appInfo: () => call<AppInfo>("app_info"),
-  openMainWindow: (tab?: MainTab, section?: DataSection) => call<void>("open_main_window", { tab, section }),
+  /** The main window on a page (ADR 0061) – from other windows; inside the main window use `stores/navigation`. */
+  openMainWindow: (tab?: MainPage, section?: SourcesSection) => call<void>("open_main_window", { tab, section }),
   /** MCP activity in its own window (ADR 0040) */
   openActivityWindow: () => call<void>("activity_window_open"),
-  openSettings: (tab?: SettingsTab, section?: SettingsSection) => call<void>("open_settings", { tab, section }),
+  /** A sidebar page in its own window (ADR 0061 addendum) – not Data / Activity, they have their own windows */
+  openPageWindow: (page: MainPage) => call<void>("page_window_open", { page }),
+  openSettings: (tab?: SettingsTab) => call<void>("open_settings", { tab }),
   openSetup: () => call<void>("open_setup"),
-  /** Settings → Connections: test a saved database module (message, or the error as rejection). */
+  /** Connections: test a saved database module (message, or the error as rejection). */
   databaseTest: (server: string, module: string) => call<string>("database_test", { server, module }),
-  /** Settings → Mounts: the mount folder in the Finder / file manager. */
+  /** Settings → Network & Mounts: the mount folder in the Finder / file manager. */
   mountFolderOpen: () => call<void>("mount_folder_open"),
-  /** Settings → Connections at the field that pins a host key: by the host ssh named, or a connection (+ endpoint). */
+  /** Connections at the field that pins a host key: by the host ssh named, or a connection (+ endpoint). */
   openHostKeyPin: (target: { host: string } | { server: string; sftp: boolean }) => call<void>("open_host_key_pin", target),
   openBrowser: (server: string, sftp: boolean) => call<void>("open_browser", { server, sftp }),
   quit: () => call<void>("quit_app"),
@@ -1370,6 +1384,7 @@ export const api = {
   monitorSave: (draft: CheckDraft, secret: string | null) => call<string>("monitor_save", { draft, secret }),
   monitorTest: (draft: CheckDraft, secret: string | null) => call<MonitorTestResult>("monitor_test", { draft, secret }),
   monitorDelete: (id: string) => call<void>("monitor_delete", { id }),
+  monitorOrder: (ids: string[]) => call<void>("monitor_order", { ids }),
   monitorSetActive: (id: string, active: boolean) => call<void>("monitor_set_active", { id, active }),
   monitorSetNotify: (id: string, enabled: boolean) => call<void>("monitor_set_notify", { id, enabled }),
   monitorSetMcp: (id: string, access: MonitorMcp) => call<void>("monitor_set_mcp", { id, access }),
@@ -1420,6 +1435,7 @@ export const api = {
   favoriteCreate: (name: string, server?: string) => call<FavoriteGroup>("favorite_create", { name, server }),
   favoriteRename: (group: string, name: string) => call<void>("favorite_rename", { group, name }),
   favoriteDelete: (group: string) => call<void>("favorite_delete", { group }),
+  favoriteOrder: (groups: string[]) => call<void>("favorite_order", { groups }),
   favoriteToggle: (group: string, server: string) => call<void>("favorite_toggle", { group, server }),
 
   // servers editor

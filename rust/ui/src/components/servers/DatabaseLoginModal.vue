@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // New / edit a personal database login. The password is sent to Rust once (secret store), never shown again.
-// `server`: database source id the new login is assigned to (null = Settings → Databases, no assignment); `engine`
+// `server`: database source id the new login is assigned to (null = Settings → Logins & Keychain, no assignment); `engine`
 // null = used by several kinds of databases or none yet.
 import { computed, ref } from "vue";
 import { api, type DatabaseEngine, type DatabaseLogin } from "../../lib/api";

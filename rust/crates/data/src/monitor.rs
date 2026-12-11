@@ -598,7 +598,7 @@ impl Monitor {
         };
         let Some(curl) = molecp_engine::config::Tools::curl() else {
             return Run {
-                result: Ok(Done::failed("curl is not installed (Settings → Requirements)")),
+                result: Ok(Done::failed("curl is not installed (MoleCP → Requirements)")),
                 token,
             };
         };
@@ -855,6 +855,11 @@ impl Monitor {
         Ok(())
     }
 
+    /// Puts the checks into the order of `ids` (every id once) – monitors.yaml keeps it.
+    pub fn reorder(&self, ids: &[String]) -> Result<(), String> {
+        self.update(|f| molecp_core::order::reorder(&mut f.checks, ids, |c| c.id.as_str()))
+    }
+
     fn set(&self, id: &str, change: impl FnOnce(&mut Check)) -> Result<(), String> {
         self.update(|f| {
             let c = f.checks.iter_mut().find(|c| c.id == id).ok_or("Unknown check")?;
@@ -931,7 +936,7 @@ impl Monitor {
         let Some(curl) = molecp_engine::config::Tools::curl() else {
             return TestResult {
                 state: "error".into(),
-                summary: "curl is not installed (Settings → Requirements)".into(),
+                summary: "curl is not installed (MoleCP → Requirements)".into(),
                 matched: Vec::new(),
             };
         };
@@ -1076,7 +1081,7 @@ impl Monitor {
     /// One monitor tool call: `Ok(text)` or `Err(text)` (an MCP error answer).
     pub fn call(&self, name: &str, arguments: &Value) -> Result<String, String> {
         if self.tools().is_empty() {
-            return Err("Monitor is off for AI assistants (MoleCP Settings → General → Monitor, Settings → MCP → Monitor tools)".into());
+            return Err("Monitor is off for AI assistants (MoleCP Settings → General → Monitor, AI Assistants → Access → Monitor)".into());
         }
         let arg = |k: &str| arguments.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
         let view = self.view();

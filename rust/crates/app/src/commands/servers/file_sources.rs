@@ -1,7 +1,7 @@
-//! Settings → MCP → "File Sources" (ADR 0037): the sources (files / mount modules with AI file access, folder modules) with
+//! AI Assistants → Sources → "File Sources" (ADR 0037): the sources (files / mount modules with AI file access, folder modules) with
 //! their access state and stored metadata, access / end access / refresh on the user's click, clearing the file
 //! catalog or only its summaries, the entries with their summaries. The general settings (metadata age, summaries)
-//! are in Settings → MCP (`settings_patch`); a module may override them. File content never reaches the UI.
+//! are in AI Assistants → Access (`settings_patch`); a module may override them. File content never reaches the UI.
 
 use molecp_catalog::files::{EntryKind, SummaryState};
 use molecp_core::search::SearchQuery;

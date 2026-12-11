@@ -331,7 +331,7 @@ pub fn host_key_mismatch_text(prompt: &str, expected: &[String]) -> String {
     let server = crate::host_keys::first_fingerprint(prompt).unwrap_or_else(|| "?".to_owned());
     format!(
         "The host key of {host} does not match the one pinned in its connection, so the connection was refused. \
-         Someone may be intercepting it. If the server's key really changed, update the host key in Settings → Connections.\n\n\
+         Someone may be intercepting it. If the server's key really changed, update the host key in Connections.\n\n\
          Server: {server}\nExpected: {}",
         expected.join("\n")
     )

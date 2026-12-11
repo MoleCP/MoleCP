@@ -7,6 +7,31 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-11
 
+- **New main window layout**: a sidebar replaces the tabs and holds everything you use – **Work** (Connect ⌘1,
+  Data ⌘2, Monitor ⌘3), **AI Assistants** (Activity ⌘4, Glossary, Data Catalog, Sources, Access) and **Setup**
+  (Connections ⌘5, SSH Export, Requirements). Badges show what needs a look: active tunnels, failing Monitor checks,
+  running assistant calls, unsaved connections, a missing tool. The button at the bottom shows icons only; a narrow
+  window does that by itself. On Linux every shortcut uses Ctrl instead of ⌘.
+- **Search and actions** (⌘K / Ctrl+K, or the search field at the top of the sidebar): find a page, a setting, a
+  favorite or a connection and run its action right away – connect, open, terminal, files, mount, edit.
+- **Connections** and the AI assistant setup moved from Settings into the main window: Connections (editor, import,
+  export), SSH Export, Requirements, **Sources** (remote MCP servers, APIs, file sources) and **Access** (what
+  assistants may do, where they are set up, activity log). Glossary and Data Catalog are pages of their own instead
+  of sections of the Data tab.
+- **Settings** keeps only how this computer behaves, in four tabs: General, **Logins & Keychain** (SSH identities,
+  security key, saved secrets, database logins; "Logins & Secrets" on Linux), **Network & Mounts** and **Tools**
+  (paths of sshfs and the database clients).
+- The menu bar panel shows an **Attention** block with failing Monitor checks and a missing tool – one click opens it.
+- Hints in error messages point to the new places.
+- **Open a page in its own window**: right click a sidebar item → *Open in New Window* – e.g. Monitor next to the
+  Connect page.
+- **Sort by drag and drop**: favorite groups (Connect), Monitor checks and connections within a group (Connections,
+  then Save). Grab the handle that appears on hover; with the keyboard, focus it and use ↑/↓.
+- **Requirements: Ignore** a missing tool you don't need (e.g. the MCP setup for an AI client you don't use) – it
+  no longer raises the badge or the panel's Attention block. *Don't Ignore* brings the warning back.
+- **Update on macOS**: the What's new window and Settings → General show the Terminal command that removes the
+  quarantine flag from the new version, with a copy button.
+- Fixed: in the menu bar panel the *Update* link ran under the page buttons – it now has its own line.
 - **Monitor – double-click a check to see what it saw**: its result and page text, e.g. the error page. The window
   shows the check's URL as a link that opens the page in your browser. A check that cannot run (login missing,
   dependency gone) still opens its editor; *Check Now* stays in the buttons and the right-click menu.

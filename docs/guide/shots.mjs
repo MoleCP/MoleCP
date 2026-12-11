@@ -28,38 +28,48 @@ const click = (text, selector = "button, a, [role=button], .row, .d-tree-row, li
 
 const SHOTS = {
   connect: { url: "#/?tab=connect", w: 1100, h: 760, steps: [] },
+  // the command palette (ADR 0061): opened from the sidebar's search button, a search typed
+  "command-palette": {
+    url: "#/?tab=connect",
+    w: 1100,
+    h: 620,
+    steps: [
+      click("Search", "button.search"),
+      `(() => { const i = document.querySelector(".palette input"); i.value = "shop"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`,
+    ],
+  },
   // connection map (plan 2026-12-connection-map.md): a server selected – its path, popover, the rest dimmed
   "connect-map": { url: "#/?tab=connect", w: 1100, h: 760, steps: [click("Map", "button"), click("shop-db1", "button.node")] },
   // Connections and the MCP configuration are Settings tabs (ADR 0045)
-  connections: { url: "#/settings/connections/servers", w: 1100, h: 760, steps: [] },
-  export: { url: "#/settings/connections/servers", w: 1100, h: 680, steps: [click("Export…", "button")] },
-  "import-review": { url: "#/settings/connections/servers", w: 1100, h: 680, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
-  "wizard-type": { url: "#/settings/connections/servers", w: 1100, h: 620, steps: [click("New…", "button")] },
-  "mcp-remote": { url: "#/settings/mcp/remote", w: 1100, h: 520, steps: [] },
-  "mcp-files": { url: "#/settings/mcp/files", w: 1100, h: 620, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
+  connections: { url: "#/?tab=connections", w: 1100, h: 760, steps: [] },
+  export: { url: "#/?tab=connections", w: 1100, h: 680, steps: [click("Export…", "button")] },
+  "import-review": { url: "#/?tab=connections", w: 1100, h: 680, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
+  "wizard-type": { url: "#/?tab=connections", w: 1100, h: 620, steps: [click("New…", "button")] },
+  "mcp-remote": { url: "#/?tab=sources&section=remote", w: 1100, h: 520, steps: [] },
+  "mcp-files": { url: "#/?tab=sources&section=files", w: 1100, h: 620, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
   // the mock simulates an assistant session – wait until a few calls ran
   "mcp-activity": { url: "#/?tab=activity", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 15000)).then(() => true)`] },
   panel: { url: "#/panel", w: 420, h: 640, steps: [] },
   // README: the MCP part (AI assistants)
-  // Glossary and Data Catalog are sections of the Data tab (ADR 0045)
-  "mcp-glossary": { url: "#/?tab=data&section=glossary", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
-  "mcp-catalog": { url: "#/?tab=data&section=catalog", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`, click("shop.orders", "*")] },
+  // Glossary and Data Catalog are pages of the sidebar group AI Assistants (ADR 0061)
+  "mcp-glossary": { url: "#/?tab=glossary", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
+  "mcp-catalog": { url: "#/?tab=catalog", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`, click("shop.orders", "*")] },
   // README: a connection reached through AWS Session Manager with an RDS database (ADR 0047)
-  "connection-aws": { url: "#/settings/connections/servers", w: 1100, h: 760, steps: [click("billing-aws", "*")] },
+  "connection-aws": { url: "#/?tab=connections", w: 1100, h: 760, steps: [click("billing-aws", "*")] },
   // README: the Data tab with a table
   "data-table": {
-    url: "#/?tab=data&section=databases",
+    url: "#/?tab=data",
     w: 1100,
     h: 640,
     steps: [`new Promise((r) => setTimeout(r, 2500)).then(() => true)`, click("shop", ".d-tree-row"), click("orders", ".d-tree-row")],
   },
   "mcp-approval": { url: "#/dialog/4", w: 460, h: 176, steps: [] },
-  // unlock password (ADR 0059): the dialog and Settings → Keychain → Unlock with, "Keychain or unlock password" picked
+  // unlock password (ADR 0059): the dialog and Settings → Logins & Secrets → Unlock with, "Keychain or unlock password" picked
   "unlock-dialog": { url: "#/dialog/14", w: 440, h: 300, steps: [] },
-  "unlock-mode": { url: "#/settings/secrets", w: 980, h: 900, steps: [click("Keychain or unlock password", "label")] },
-  "settings-mcp": { url: "#/settings/mcp/general", w: 980, h: 660, steps: [] },
+  "unlock-mode": { url: "#/settings/logins", w: 980, h: 900, steps: [click("Keychain or unlock password", "label")] },
+  "settings-mcp": { url: "#/?tab=access", w: 980, h: 660, steps: [] },
   "data-mcp-tools": {
-    url: "#/?tab=data&section=databases",
+    url: "#/?tab=data",
     w: 1100,
     h: 640,
     steps: [

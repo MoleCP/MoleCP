@@ -14,6 +14,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   disconnected". Not `tauri-plugin-updater` (own HTTP/TLS stack, ADR 0001). macOS only after notarization (Keychain
   prompts after every ad-hoc build), `.deb` needs root.
 
+## Navigation (ADR 0061)
+- Sidebar badge and panel "Attention" entry for Sources reviews waiting (remote MCP tools, API operations) – needs a
+  cheap count from the backend instead of loading every review.
+- Remember the last Sources section per visit instead of globally (`ui.mcpSection`).
+- Command palette: recently used entries first; Data tab tables and saved queries as entries.
+
 ## Cloud access (ADR 0047 – AWS Session Manager and database TLS done 2026-12-01)
 - **Azure Bastion**: `az network bastion tunnel` opens a local port (no stdio for a `ProxyCommand`) – would need a
   managed background process per connection (start, wait for the port, stop with the last user) plus `cloud:

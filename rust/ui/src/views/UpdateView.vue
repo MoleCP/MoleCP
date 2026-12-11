@@ -9,6 +9,7 @@ import { closeCurrentWindow } from "../lib/backend";
 import { useAppUpdate } from "../lib/appUpdate";
 import logoUrl from "../assets/logo.svg";
 import Icon from "../components/ui/Icon.vue";
+import TerminalCommand from "../components/settings/TerminalCommand.vue";
 
 const update = useAppUpdate();
 const available = computed(() => update.value?.available ?? null);
@@ -101,6 +102,7 @@ function indent(block: NoteBlock): string {
       <template v-if="available.fileName">
         Your browser downloads <strong>{{ available.fileName }}</strong>. {{ available.installHint }}
       </template>
+      <TerminalCommand v-if="available.fileName && available.quarantineCommand" :command="available.quarantineCommand" @error="error = $event" />
       <template v-else>This release has no file for this computer – the release page lists every file.</template>
     </div>
 

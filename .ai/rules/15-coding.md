@@ -18,7 +18,7 @@ distilled from the existing code and from bugs that happened.
   (the pure crates `molecp-core`, `-ssh`, `-sql`, `-catalog`) that the CLI and
   `--self-test` can run headless. Managers/views only orchestrate. New pure logic gets self-test cases.
 - **No new dependencies** (ADR 0001): only the crates in the workspace, the OS frameworks and the system/Homebrew
-  tools listed in Settings → Requirements. A new external tool needs a Requirements entry; a new library or language needs an ADR and the user's OK.
+  tools listed in MoleCP → Requirements. A new external tool needs a Requirements entry; a new library or language needs an ADR and the user's OK.
 - **No time-based heuristics** for security decisions ("asked again within N s = wrong PIN"). Decide on facts
   (process ids, log lines, exit status); if the outcome is unclear, stop automatic behavior and ask the user.
 - **Read the user's setup only on request** (ADR 0055): `~/.ssh` keys, `~/.ssh/config` + includes and anything on a

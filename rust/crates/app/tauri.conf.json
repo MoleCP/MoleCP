@@ -16,8 +16,8 @@
         "title": "MoleCP",
         "url": "index.html",
         "create": false,
-        "width": 980,
-        "height": 680,
+        "width": 1100,
+        "height": 720,
         "minWidth": 760,
         "minHeight": 480,
         "visible": false

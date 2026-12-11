@@ -48,7 +48,7 @@ pub fn upsert(logins: &mut Vec<DatabaseLogin>, login: DatabaseLogin) {
     logins.sort_by(|a, b| localized_standard_compare(&a.title(), &b.title()));
 }
 
-/// Pure part of `rename`: servers renamed in Settings → Connections keep their logins, also those of further databases
+/// Pure part of `rename`: servers renamed in Connections keep their logins, also those of further databases
 /// (`old/postgres` → `new/postgres`; first wins on a clash).
 pub fn renamed(assignments: &BTreeMap<String, String>, renames: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut result = BTreeMap::new();

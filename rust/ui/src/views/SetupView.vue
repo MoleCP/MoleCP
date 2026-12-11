@@ -41,7 +41,7 @@ function go(i: number) {
   if (current.value === "security" || current.value === "done") void loadSecrets();
 }
 
-// Unlock mode (ADR 0059): shown and changed through the same commands as Settings → Keychain. Next waits while a
+// Unlock mode (ADR 0059): shown and changed through the same commands as Settings → Logins & Keychain. Next waits while a
 // password mode is picked but not set yet.
 const secrets = ref<SecretsStatus | null>(null);
 const unlockEditing = ref(false);
@@ -62,7 +62,7 @@ async function loadRequirements() {
 /** Tools only – the AI clients have their own step. */
 const tools = computed(() => requirements.value.filter((r) => !clientIds.value.has(r.id)));
 
-// SSH identities: the full editor of Settings → SSH (name, key or password, several identities, default)
+// SSH identities: the full editor of Settings → Logins & Keychain (name, key or password, several identities, default)
 const identitySummary = computed(() => {
   const list = st.status?.identities ?? [];
   const def = list.find((i) => i.isDefault);
@@ -178,7 +178,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <Icon name="info" class="accent" />
             <div class="col">
               <span>Several logins? Add one identity each – e.g. your personal user and a shared admin user, or a password login.</span>
-              <span class="muted small">Which identity a connection uses: Settings → Connections → the connection → Personal settings. Nothing here
+              <span class="muted small">Which identity a connection uses: Connections → the connection → Personal settings. Nothing here
                 needs a key file: without one, ssh tries your usual keys itself.</span>
             </div>
           </div>
@@ -201,7 +201,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <button class="tile" @click="go(step + 1)"><Icon name="chevronRight" :size="22" /><b>Later</b><span class="muted small">Start with an empty Connect tab</span></button>
           </div>
           <div v-if="groups.length" class="box">
-            <div class="r"><span class="section-title grow row">Show in Connect <Icon name="info" class="info" v-tip="'Ticked groups appear as rows in the Connect tab and the menu bar. The others stay available in Settings → Connections.'" /></span><span class="muted small">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }}</span></div>
+            <div class="r"><span class="section-title grow row">Show in Connect <Icon name="info" class="info" v-tip="'Ticked groups appear as rows in the Connect tab and the menu bar. The others stay available in Connections.'" /></span><span class="muted small">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }}</span></div>
             <label v-for="g in groups" :key="g.group" class="r">
               <input type="checkbox" :checked="inConnect(g.names)" @change="toggleGroup(g.names)" />
               <span class="grow">{{ g.group }}</span><span class="muted small ellipsis">{{ g.names.join(", ") }}</span>
@@ -238,7 +238,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <div class="r top">
               <Icon name="key" />
               <div class="col grow">
-                <span class="row">Unlock saved values with <Icon name="info" class="info" v-tip="'An optional unlock password opens the encrypted file too – your password manager can fill it in. You can change this later in Settings → Keychain.'" /></span>
+                <span class="row">Unlock saved values with <Icon name="info" class="info" v-tip="'An optional unlock password opens the encrypted file too – your password manager can fill it in. You can change this later in Settings → Logins & Keychain.'" /></span>
                 <UnlockModePane bare :status="secrets" @status="(x) => (secrets = x)" @editing="(e) => (unlockEditing = e)" />
               </div>
             </div>
@@ -298,7 +298,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           <div class="box">
             <div class="r top">
               <Switch :model-value="s.monitorEnabled" @update:model-value="st.patch({ monitorEnabled: $event })" />
-              <div class="col grow"><span>Monitor tab</span><span class="muted small">Rules raise notice, warning, failure or blocker (e.g. “text contains degraded”, “certificate expires in 14 days”); notifications per check. Off: no tab and no requests – switch it on later in Settings → General.</span></div>
+              <div class="col grow"><span>Monitor page</span><span class="muted small">Rules raise notice, warning, failure or blocker (e.g. “text contains degraded”, “certificate expires in 14 days”); notifications per check. Off: no tab and no requests – switch it on later in Settings → General.</span></div>
             </div>
             <div class="r top">
               <Switch :model-value="s.monitorMcp" :disabled="!s.monitorEnabled || !s.mcpEnabled" @update:model-value="st.patch({ monitorMcp: $event })" />

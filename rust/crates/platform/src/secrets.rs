@@ -89,7 +89,7 @@ pub trait SecretStore: Send + Sync + fmt::Debug {
     fn exists(&self) -> bool;
 }
 
-/// A shared store (the secrets file of `molecp-auth` is used by the vault and by Settings → Keychain).
+/// A shared store (the secrets file of `molecp-auth` is used by the vault and by Settings → Logins & Keychain).
 impl<T: SecretStore + ?Sized> SecretStore for std::sync::Arc<T> {
     fn read(&self) -> Result<StoreRead, StoreError> {
         (**self).read()
@@ -124,7 +124,7 @@ pub fn system_store(id: StoreId) -> Box<dyn SecretStore> {
     }
 }
 
-/// Which program provides the secret store right now, for Settings → Keychain and diagnostics. Linux: the owner of
+/// Which program provides the secret store right now, for Settings → Logins & Keychain and diagnostics. Linux: the owner of
 /// the Secret Service D-Bus name (GNOME Keyring, `KWallet`, `KeePassXC`, … – the desktop decides, the app only uses
 /// the default collection); a `KeePassXC` user sees its dialog on unlock and should not look for "the keyring"
 /// (user, 2026-11-30). None = nobody serves it (D-Bus may start one on first use) or not Linux. Never starts the

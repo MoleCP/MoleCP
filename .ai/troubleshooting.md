@@ -7,7 +7,7 @@ setup, states and recent logs without secrets.
 
 ## Saved passwords (secrets file, ADR 0043)
 
-### Settings → Keychain: "The master key of the secrets file is missing" / "does not belong to the secrets file"
+### Settings → Logins & Keychain: "The master key of the secrets file is missing" / "does not belong to the secrets file"
 - **Cause:** `secrets.bin` exists, but the Keychain / Secret Service has no `master-key` item (new login keychain,
   item deleted, other computer) or a different key. The app never overwrites the file then – every login asks again.
 - **Fix:** "Unlock with Key" with the `MCPK1-…` key from the password manager (or where it was noted). Without the key:
@@ -22,7 +22,7 @@ setup, states and recent logs without secrets.
 ### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)
 - **Cause:** macOS' own `/usr/bin/ssh` is used – it cannot use FIDO keys and skips the key silently
   (log: `ignoring authenticator-hosted key … no SecurityKeyProvider`).
-- **Fix:** `brew install openssh` (the app prefers `/opt/homebrew/bin/ssh`; Settings → Requirements shows the status).
+- **Fix:** `brew install openssh` (the app prefers `/opt/homebrew/bin/ssh`; MoleCP → Requirements shows the status).
   Linux: the distribution's `openssh-client` needs FIDO support (`libfido2`).
 - If Homebrew ssh is used: the key may not be authorized on that host – check whether `Server accepts key` appears.
 
@@ -102,7 +102,7 @@ setup, states and recent logs without secrets.
   Linux: `fusermount3 -u -z <mount point>`).
 
 ### Hangs for a long time after switching LAN ↔ WLAN
-- Dead jump master reused. The app detects network changes and reconnects (Settings → SSH → Network); otherwise
+- Dead jump master reused. The app detects network changes and reconnects (Settings → Network & Mounts → Network); otherwise
   `ssh -O exit <JumpAlias>` and connect again. All app connections have keepalives (~45 s detection).
 
 ### `Can't open user config file /…/Library/Application: No such file or directory`
@@ -151,7 +151,7 @@ setup, states and recent logs without secrets.
   `IdentityAgent none` (ADR 0005) – the message comes from an ssh outside the app.
 
 ### Connection dropped when the YubiKey was pulled / status "Waiting for security key – plug it in"
-- With Settings → SSH → Security key "Watch the security key" on (default), pulling the key ends the connections on
+- With Settings → Logins & Keychain → Security key "Watch the security key" on (default), pulling the key ends the connections on
   purpose. Otherwise an established connection does not need the key; a drop then comes from a network change –
   usually the key sits in the same dock/hub as the LAN adapter.
 - Logins wait until a FIDO key is plugged in and then connect on their own. If a key *is* plugged in but the status
@@ -166,7 +166,7 @@ setup, states and recent logs without secrets.
 - **Cause:** a different password than the one set (password manager entry of another computer, old entry after a
   change). Nothing is deleted or counted – try again as often as needed.
 - **Fix:** the entry under the account "MoleCP unlock" that belongs to this computer's file; else "Use Keychain
-  instead" (mode Keychain or password), or Settings → Keychain → "Unlock with Key" with the `MCPK1-…` master key.
+  instead" (mode Keychain or password), or Settings → Logins & Keychain → "Unlock with Key" with the `MCPK1-…` master key.
   Password and master key both lost → only "Discard Saved Values".
 
 ### The password manager does not fill the unlock dialog (Proton Pass, ADR 0059)
@@ -175,7 +175,7 @@ setup, states and recent logs without secrets.
   fill any window. macOS Passwords AutoFill is unverified.
 - **Fix:** copy the "MoleCP unlock" entry in the manager and paste it (the eye button shows what was pasted).
 
-### Settings → Keychain: "the secrets file has version 2 – update MoleCP" (older build)
+### Settings → Logins & Keychain: "the secrets file has version 2 – update MoleCP" (older build)
 - **Cause:** an unlock password was set in a newer build (file version 2), then an older build was started. The older
   build never overwrites the file; saved values are asked again.
 - **Fix:** update the app (or start the newer build again).
@@ -194,7 +194,7 @@ setup, states and recent logs without secrets.
 
 ### Mount button disabled
 - sshfs not found → macOS: install macFUSE + sshfs (`/usr/local/bin/sshfs`) or FUSE-T
-  (command in Settings → Requirements, `MAC_SSHFS`); Linux: `sshfs` + `fuse3`. Set the path in Settings → SFTP
+  (command in MoleCP → Requirements, `MAC_SSHFS`); Linux: `sshfs` + `fuse3`. Set the path in Settings → Network & Mounts
   if it is not found. The file browser works without FUSE.
 
 ### `Refusing to load cask macos-fuse-t/cask/fuse-t-sshfs from untrusted tap macos-fuse-t/cask`
@@ -215,7 +215,7 @@ setup, states and recent logs without secrets.
   mount via the mount table. If it hangs, the log shows the ssh step where it stops.
 
 ### `Cannot create <mount folder>/… – check permissions`
-- The mount folder (default `~/mnt`) does not exist / is not writable for this user → change Settings → SFTP →
+- The mount folder (default `~/mnt`) does not exist / is not writable for this user → change Settings → Network & Mounts →
   Mount folder.
 
 ### sshfs does not start: `Library not loaded: …libglib-2.0…` (dyld)
@@ -241,7 +241,7 @@ setup, states and recent logs without secrets.
 - **Fix:** sshfs' ssh now only uses the master (`MUX_ONLY` in `molecp_engine::mounts`: `ProxyCommand=false`,
   `BatchMode=yes`); a lost master ends the mount with "Connection to the server lost – unmounted"
   (`mounts_master_lost`); since the second build of 2026-12-07 the app mounts it again by itself with one own login
-  (new attempts only while the server refuses / is unreachable – Settings → SSH → Lost mount, `mounts_remount`). Old build: unmount, re-plug the key, wait
+  (new attempts only while the server refuses / is unreachable – Settings → Network & Mounts → Lost mount, `mounts_remount`). Old build: unmount, re-plug the key, wait
   until the server lets you in again (penalty ends after a while), mount.
 - Log signs (mount log): the line pair `Control socket "…/cm-…" does not exist` → `Connecting to …` repeated many times.
 
@@ -260,7 +260,7 @@ setup, states and recent logs without secrets.
   tray menu or by launching the app again; or tick Settings → General → Start → "Show window at launch".
 
 ### Linux: no tray icon
-- GNOME needs the "AppIndicator and KStatusNotifierItem Support" extension (Settings → Requirements). Without a tray
+- GNOME needs the "AppIndicator and KStatusNotifierItem Support" extension (MoleCP → Requirements). Without a tray
   the app is fully usable from the main window.
 
 ### Linux (AppImage): `/bin/fish: /tmp/.mount_…/usr/lib/libpcre2-8.so.0: no version information available` as the error
@@ -337,7 +337,7 @@ setup, states and recent logs without secrets.
 ### `ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)`
 - No database login is assigned: the app uses the SSH user without password (MySQL `auth_socket`). Connections tab →
   connection → database module → Your settings → Database login (one per database module, ADR 0031) → New Login…;
-  logins themselves: Settings → Databases. Since 2026-11-24 the error text says which login was used and where to
+  logins themselves: Settings → Logins & Keychain. Since 2026-11-24 the error text says which login was used and where to
   change it. Test environment: `testenv/setup.sh --credentials` prints user and password.
 - Colleague says "I can't set the database user": before 2026-11-24 the login row in the Connections tab (then: Servers tab) was hidden while
   MCP access was off, and only the first database of a server had one.
@@ -372,7 +372,7 @@ setup, states and recent logs without secrets.
 
 ## Claude / MCP mode
 
-### "MoleCP is not running (or MCP access is turned off in its Settings → MCP) – please start the app."
+### "MoleCP is not running (or MCP access is turned off in its AI Assistants → Access) – please start the app."
 - The MCP process (`molecp-cli --mcp`) could not reach the control socket `molecp-control-<uid>.sock`: app not
   running, or MCP is off (no socket while off). Builds before 2026-11-29 also needed an app restart after enabling
   MCP; newer ones start/stop the socket when the setting changes (`AppCore::set_control`; an alert names the cause
@@ -397,16 +397,16 @@ setup, states and recent logs without secrets.
   processes send a heartbeat every 30 s since then; older ones are listed only after their next call.
 
 ### MCP client does not list the MoleCP tools / "command not found"
-- The registration points to `molecp-cli` inside the app bundle; after moving the app Settings → MCP shows
+- The registration points to `molecp-cli` inside the app bundle; after moving the app AI Assistants → Access shows
   "Outdated – app location or name changed" – register again there (Claude Code, Claude Desktop, Grok Build (Cursor)).
 - Linux AppImage, builds before 2026-11-29: the registration pointed into the AppImage's mount
   (`/tmp/.mount_…/usr/bin/molecp-cli`), which is gone after every app restart. Newer builds register the AppImage
-  itself (`<path>.AppImage --mcp`) – register once more in Settings → MCP (Claude Desktop must not run while its file
+  itself (`<path>.AppImage --mcp`) – register once more in AI Assistants → Access (Claude Desktop must not run while its file
   is written).
 
 ### MoleCP is listed twice in the assistant (`molecp` and `MoleCP`), every tool exists twice
 - Builds before 2026-11-27 registered the server as `molecp`, newer ones as `MoleCP`; the clients keep both
-  entries. Settings → MCP shows "Outdated": the copied Claude Code command removes the former entry
+  entries. AI Assistants → Access shows "Outdated": the copied Claude Code command removes the former entry
   (`claude mcp remove --scope user molecp`), "Add to Claude Desktop" replaces it. Grok Build (formerly Cursor) writes its config itself –
   remove the `molecp` entry in its MCP settings (or from `~/.cursor/mcp.json`).
 - Cursor was renamed **Grok Build** on 2026-11-30. MoleCP shows it as "Grok Build (Cursor)" and finds it under either
@@ -416,28 +416,28 @@ setup, states and recent logs without secrets.
   `mcp__MoleCP__…` now.
 
 ### "MCP access is turned off …"
-- Settings → MCP → Access is unticked.
+- AI Assistants → Access → Access is unticked.
 
 ### "No mysql client found"
-- `brew install mysql-client` (Linux: `mysql-client` / `mariadb-clients`), or set the path in Settings → MCP.
+- `brew install mysql-client` (Linux: `mysql-client` / `mariadb-clients`), or set the path in AI Assistants → Access.
 
 ### "No psql client found"
 - `brew install libpq` (keg-only: the app finds `/opt/homebrew/opt/libpq/bin/psql`; Linux: `postgresql-client`), or
-  set the path in Settings → MCP.
+  set the path in AI Assistants → Access.
 
 ### Database login: "…are locked and were not unlocked" / "could not read its Keychain item" / "No password is saved for the database login …"
 - Locked: the timeout lock expired and the Touch ID / Mac password prompt was cancelled or failed – run again and
   confirm it.
 - Could not read: macOS' keychain access prompt was denied/cancelled (the ad-hoc signed app asks again after an
   update). Try again and allow; a failed read is never cached and the item is never written while unread.
-- Not saved: Settings → Keychain → Show Entries lists what is saved; set the password in Connections tab → connection →
+- Not saved: Settings → Logins & Keychain → Show Entries lists what is saved; set the password in Connections tab → connection →
   database module → Your settings → Database login → Edit….
 
 ### MCP: connection "denied" / "not allowed", but no dialog was seen
 - After a denial the same server is not asked again for a minute ("denied … less than a minute ago, no dialog shown").
   The approval dialog shows on all Spaces and has no keyboard shortcuts. Other causes: "not running" = the MCP process
   cannot reach the control socket (app quit, or an MCP client started before the app); "MCP access is turned off" =
-  Settings → MCP.
+  AI Assistants → Access.
 
 ### Data catalog: "Saved passwords are locked – use “Update Now” to unlock them."
 - Automatic catalog updates never show Touch ID / Keychain prompts. Click "Update Now" (asks once) or connect after a
@@ -460,7 +460,7 @@ setup, states and recent logs without secrets.
   instead (`'it''s'`), PostgreSQL also `$$…$$`.
 
 ### Claude Desktop chat does not show the molecp tools
-- Settings → MCP → "Add to Claude Desktop", then quit Claude completely (⌘Q) and open it again – it reads
+- AI Assistants → Access → "Add to Claude Desktop", then quit Claude completely (⌘Q) and open it again – it reads
   `claude_desktop_config.json` only at start. The browser chat (claude.ai) cannot use local MCP servers.
 - Claude rewrites the file from memory while running ("Config file written" in `~/Library/Logs/Claude/main.log`);
   the app therefore writes only after Claude has quit.
@@ -516,7 +516,7 @@ setup, states and recent logs without secrets.
   behind a tunnel keeps its host name (TLS) – its login page must be reachable from the Mac.
 
 ### "curl is not installed"
-- The gateway uses the system `curl` (Settings → Requirements). macOS ships `/usr/bin/curl`; Linux: distribution
+- The gateway uses the system `curl` (MoleCP → Requirements). macOS ships `/usr/bin/curl`; Linux: distribution
   package `curl`.
 
 ## AI file access (ADR 0037)
@@ -549,7 +549,7 @@ setup, states and recent logs without secrets.
   "Script Editor" in System Settings → Notifications. A click does not reconnect on macOS; reconnect from the panel.
   Linux: needs a notification daemon (GNOME Shell, KDE Plasma, dunst, mako, …).
 - Only tunnels that were *connected* count; failed logins and "Disconnect" never notify. A network change reconnects
-  on its own (no notification). Settings → SSH → "Dropped tunnel" can turn it off.
+  on its own (no notification). Settings → Logins & Keychain → "Dropped tunnel" can turn it off.
 
 ### testenv: "Permission denied, please try again" for `pwuser` / database "Access denied" with the printed password
 - **Cause:** containers or database volumes from an earlier setup with another `testenv/.env` (another copy of the

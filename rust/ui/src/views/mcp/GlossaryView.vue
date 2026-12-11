@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Data tab → Glossary: business terms → tables for AI assistants (glossary.yaml). Only what the data catalog cannot
+// AI Assistants → Glossary: business terms → tables for AI assistants (glossary.yaml). Only what the data catalog cannot
 // know belongs here (meaning, the right table, how to count); which server has a table is found automatically.
 // Several glossary files: the main one plus further ones, each optionally dedicated to a connection/database (ADR 0044).
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";

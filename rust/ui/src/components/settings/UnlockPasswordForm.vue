@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Set / change the unlock password (ADR 0059) – Settings → Keychain and the setup wizard. A read-only account field
+// Set / change the unlock password (ADR 0059) – Settings → Logins & Keychain and the setup wizard. A read-only account field
 // ("MoleCP unlock", autocomplete username) plus `new-password` fields let a password manager offer to generate and
 // save the entry; the same account name in the unlock dialog lets it fill the password later. Values stay in this
 // component until submitted and are cleared right after (never kept in the web view).

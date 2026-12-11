@@ -671,7 +671,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                         && !view.module_off(server, FILES_MODULE_KEY))
                     .then_some(
                         "No file browser: this server has no SFTP (files module with protocol scp). AI assistants read \
-                         its files over SCP – Settings → MCP → File Sources.",
+                         its files over SCP – AI Assistants → Sources → File Sources.",
                     ),
                     mount: server.sftp.is_some() && !view.module_off(server, MOUNT_MODULE_KEY),
                 },

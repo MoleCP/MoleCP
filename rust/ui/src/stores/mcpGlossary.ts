@@ -205,7 +205,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     filter.value = "";
   }
 
-  /** Data tab → Data Catalog → "Add to Glossary": a new term for this table */
+  /** AI Assistants → Data Catalog → "Add to Glossary": a new term for this table */
   function addTable(table: string) {
     const entry = emptyEntry();
     entry.term = table.split(".").pop() ?? table;

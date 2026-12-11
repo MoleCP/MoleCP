@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// One API module (ADR 0060) in Settings → MCP → APIs: the stored description (load from URL / upload / remove – only on
+// One API module (ADR 0060) in AI Assistants → Sources → APIs: the stored description (load from URL / upload / remove – only on
 // click), the login values of this device (sent to Rust once, shown as "saved" only), the browser / device login, the
 // client certificate files, write access with a warning, and the operation review (Read / Write / Excluded – team
 // exclusions locked). Only reviewed, unchanged operations reach AI assistants; excluded ones stay invisible and are
@@ -106,7 +106,7 @@ const size = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} 
         <Icon name="transfer" :size="12" />{{ module.tunnelState === "connected" ? "tunnel connected" : "tunnel not connected" }}
       </span>
       <span v-else class="muted small row" v-tip="'Reached by its URL – no tunnel'"><Icon name="transfer" :size="12" />direct</span>
-      <span class="muted small" v-tip="'AI access of the module (Settings → Connections)'">AI: {{ module.ai === "auto" ? "automatic" : module.ai === "named" ? "only when named" : "off" }}</span>
+      <span class="muted small" v-tip="'AI access of the module (Connections)'">AI: {{ module.ai === "auto" ? "automatic" : module.ai === "named" ? "only when named" : "off" }}</span>
     </div>
     <div class="row sub">
       <span class="muted small selectable grow">{{ module.baseUrl }} · id for assistants: <span class="mono">{{ module.id }}</span></span>

@@ -12,6 +12,8 @@
   --line-strong: #c7c7cc;
   --row-hover: rgba(0, 0, 0, 0.04);
   --row-select: #d3e3fb;
+  /* main window sidebar (ADR 0061) */
+  --sidebar: #e3e3e6;
   --field: #ffffff;
   --field-line: #c9c9cd;
   --button: #ffffff;
@@ -51,6 +53,7 @@
   --line-strong: #4a4a4c;
   --row-hover: rgba(255, 255, 255, 0.05);
   --row-select: #1f3f6e;
+  --sidebar: #232325;
   --field: #1c1c1e;
   --field-line: #4a4a4c;
   --button: #3a3a3c;
@@ -161,3 +164,14 @@ label.check.disabled { opacity: 0.5; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Sorting by drag and drop (lib/dragSort.ts): the handle, the moved row and the insertion line */
+.sort-handle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 20px;
+  padding: 0; border: 0; background: none; color: var(--muted); cursor: grab; opacity: 0; touch-action: none;
+}
+[data-sort-row]:hover .sort-handle, .sort-handle:focus-visible, .sort-handle.active { opacity: 1; }
+.sort-handle:active { cursor: grabbing; }
+[data-sort-row].sort-moving { opacity: 0.45; }
+[data-sort-row].sort-before { box-shadow: inset 0 2px 0 var(--accent); }
+[data-sort-row].sort-after { box-shadow: inset 0 -2px 0 var(--accent); }

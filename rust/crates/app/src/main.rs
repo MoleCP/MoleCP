@@ -35,6 +35,9 @@ const UPDATE_COMMANDS: &[&str] = &[
     "update_popup_get",
     "update_popup_set",
     "app_info",
+    // the quarantine command (macOS): copy it, open an empty terminal
+    "copy_text",
+    "requirement_terminal",
 ];
 
 /// May the window with this label call this app command?
@@ -159,6 +162,10 @@ fn main() {
                 // web view and grew to 2 GB, 2026-12-09 – `commands::show_main` creates a new one); the Dock icon
                 // follows the titled windows left
                 ("activity" | "main", tauri::WindowEvent::Destroyed) => {
+                    hide_dock_icon_if_no_window(window.app_handle());
+                }
+                // a sidebar page in its own window (ADR 0061 addendum) – closed for real like the main window
+                (label, tauri::WindowEvent::Destroyed) if label.starts_with("page-") => {
                     hide_dock_icon_if_no_window(window.app_handle());
                 }
                 _ => {}

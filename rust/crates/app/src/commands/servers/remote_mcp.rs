@@ -1,4 +1,4 @@
-//! Settings → MCP → "Remote MCP servers" (ADR 0034): status, OAuth login on the user's click, fetching the tools, the tool
+//! AI Assistants → Sources → "Remote MCP servers" (ADR 0034): status, OAuth login on the user's click, fetching the tools, the tool
 //! review and write access (both device settings). Tokens never leave Rust; the UI sees "logged in" only.
 
 use molecp_catalog::remote::{Access, ToolState};

@@ -7,6 +7,7 @@ pub mod config;
 pub mod connections;
 pub mod models;
 pub mod monitor;
+pub mod order;
 pub mod reset;
 pub mod search;
 pub mod self_test;

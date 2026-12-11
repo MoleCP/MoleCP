@@ -20,7 +20,7 @@
 ## Release / distribution
 - `rust/build.sh` (full build) → `rust/release/`: `MoleCP.dmg` (macOS disk image, universal arm64 + x86_64, ad-hoc signed
   with hardened runtime, `ditto` keeps the signature; no ZIP since 2026-12-08 – ADR 0057), `.deb` + AppImage per Linux architecture, the guide PDF and
-  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Settings → Connections → Export → Team); the colleague imports it in Settings → Connections (an empty Connect tab offers
+  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Connections → Export → Team); the colleague imports it in Connections (an empty Connect tab offers
   "Open Connections…"; the first import is saved automatically).
 - GitHub Releases (ADR 0038): tag `v<version>` → the release workflow builds a draft release with the same files
   (macOS disk image named `MoleCP_<version>_macos_universal.dmg`; the app's update check (ADR 0057) links the
@@ -34,7 +34,7 @@
   hosts) → `docs/guide/render.sh` → `docs/MoleCP-User-Guide.pdf`. Ship the PDF with every release; update text and
   screenshots when the UI changes.
 - Defaults for new users: tray (menu bar) icon on, open at login on (login item / autostart), Keychain auto-fill on.
-- Settings → Requirements shows each external tool's status and copies its install command; keep it in sync when a
+- MoleCP → Requirements shows each external tool's status and copies its install command; keep it in sync when a
   feature needs a new tool (the app never runs `brew` or another package manager itself).
   A tool is listed only while an **active** module needs it (connection ticked for Connect, module not switched off –
   `requirements::Usage`, user 2026-12-01); a new tool gets its own `Usage` flag, never an always-shown row.

@@ -5,6 +5,8 @@ import { computed } from "vue";
 export type IconName = keyof typeof paths;
 
 const paths = {
+  // drag handle of sortable rows (two columns of dots)
+  grip: "M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01",
   search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
   // Cog with 8 teeth – the former ray version looked like a sun and was hard to find as "Settings".
   gear: "M6.63 2.88L6.95 .98h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28-1.9-.32v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12zM8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
@@ -38,6 +40,11 @@ const paths = {
   openExternal: "M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v4h-9v-9h4",
   trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
   plus: "M8 3v10M3 8h10",
+  // sidebar of the main window (ADR 0061): glossary, sources, SSH export, collapse toggle
+  book: "M1.5 3h4.5A2 2 0 0 1 8 5v8.5A1.5 1.5 0 0 0 6.5 12h-5zM14.5 3H10a2 2 0 0 0-2 2v8.5A1.5 1.5 0 0 1 9.5 12h5z",
+  plug: "M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5",
+  fileExport: "M3 1.5h6.5L13 5v2.5M9.5 1.5V5H13M3 1.5v13h6M9.5 11.5h5M12.5 9.5l2 2-2 2",
+  sidebar: "M1.5 2.5h13v11h-13zM5.5 2.5v11",
   eject: "M8 3 13 9H3zM3 12h10",
   refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
   undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",

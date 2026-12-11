@@ -1,0 +1,53 @@
+# 0061 Main window with a sidebar: AI assistants and connections in the window, Settings for app behavior only
+**Status:** accepted (2026-12-11, with the user – proposal 2 of three, plus the command palette of proposal 3) – plan
+`2026-12-sidebar-navigation.md`. Supersedes the window placement of 0045 (Connections and MCP configuration in
+Settings, glossary and catalog in the Data tab); its other decisions (explicit Save of the connections editor, Activity
+always live) stay.
+
+**Context:** After 0045 the main window had toolbar tabs Connect / Data / Monitor / Activity and the Settings window
+eight tabs. Everything about AI assistants lived in three places, a connection was used in one window and edited in
+another, and tabs appeared and disappeared with switches, so their shortcuts moved. The user asked for a free
+rework of the menu and chose "one window with a sidebar" with a command palette (translated, 2026-12-11).
+
+**Decision:**
+- The main window has a sidebar in three groups – *Work* (Connect, Data, Monitor), *AI Assistants* (Activity,
+  Glossary, Data Catalog, Sources = Remote Servers | APIs | File Sources, Access = the MCP settings) and *Setup*
+  (Connections, SSH Export, Requirements) – and Settings at its foot. Page ids are fixed names checked in Rust
+  (`open_main_window`); shortcuts are fixed per page (⌘1 Connect, ⌘2 Data, ⌘3 Monitor, ⌘4 Activity, ⌘5
+  Connections, ⌘K palette, ⌘, Settings). Badges sit on the sidebar items.
+- The Settings window keeps app behavior only: General, Logins & Keychain (Linux: Logins & Secrets), Network &
+  Mounts, Tools – always these four. Old tab ids are mapped, never refused by the UI.
+- Closing the main window with unsaved connections asks Save / Discard / Cancel; switching pages keeps the draft.
+- A command palette (⌘K / Ctrl+K) lists pages, Settings tabs, favorite groups and the actions of every connection's
+  Connect row; it only calls commands the window uses already and filters with the shared search rule (`|`).
+- No OS-specific code for any of it: shortcuts through `primaryMod`, colors through the theme tokens – Linux and a
+  later Windows build get the same window.
+
+**Consequences:** user texts and Rust hints say "Connections", "AI Assistants → Sources → …", "AI Assistants →
+Access", "Requirements", "Settings → Logins & Keychain / Network & Mounts / Tools". `open_settings` knows only the
+four tabs; host key pins (0050) open the main window. The main window opens wider (1100×720) and collapses the sidebar
+to icons below 900 px. The Data page stays mounted once opened (query tabs survive other pages).
+
+**Rejected:** keeping toolbar tabs and adding an AI tab (proposal 1 – the window/Settings split for connections
+stays); one page per connection with everything about it (proposal 3 – the biggest rework, databases across
+connections harder to reach); renaming Settings to Preferences.
+
+## Addendum 2026-12-11: page windows, drag sorting, ignorable Requirements
+Asked by the user on the same branch (translated: "menu items → right click → open in own window", "sorting for
+several pages via drag and drop", "ignore requirements, e.g. when I don't need MCP in VS Code").
+- **Page windows:** right click on a sidebar item → *Open in New Window*. Data and Activity keep their existing
+  windows; every other page opens in `page-<page>` (`page_window_open`, page id checked in Rust, one window per page,
+  shown again when it exists) with route `#/page/<page>` – the same `PageBody` the main window renders, without the
+  sidebar. A link to another page from such a window opens the main window there. The window closes with an unsaved
+  connections draft only after Save / Discard, like the main window.
+- **Drag sorting** with pointer events (`lib/dragSort.ts`), not HTML5 drag and drop: WebView2 (a later Windows
+  build) and Tauri's file-drop handling intercept HTML5 drags, and pointer capture behaves the same in WebKit,
+  WebKitGTK and WebView2. A grip handle appears on hover / focus; ↑/↓ on the focused handle moves one step, Escape
+  cancels. Sorting is offered only while no filter is active (a filtered list has no well-defined position).
+  Favorite groups (`favorite_order`) and Monitor checks (`monitor_order`) are saved at once; connections within a
+  group change the draft (explicit Save, 0045). The backend takes the full new id order and applies it only when it
+  is an exact permutation of the current list (`molecp_core::order::reorder`) – a list that changed meanwhile is
+  refused, never half applied.
+- **Ignorable Requirements:** a missing tool can be ignored (`ignoredRequirements` in `settings.json`); it then stays
+  listed as "ignored" with its install command hidden and no longer raises the sidebar badge or the panel's Attention
+  block. An installed tool is never shown as ignored; the entry stays so a later removal stays quiet.

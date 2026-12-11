@@ -46,6 +46,8 @@ pub struct Available {
     /// "macOS", "Linux (AppImage, `x86_64`)" …
     pub platform: Option<String>,
     pub install_hint: Option<String>,
+    /// macOS: the Terminal command that takes the new copy out of quarantine (copied, never run by the app).
+    pub quarantine_command: Option<String>,
     /// Release notes of every newer release, newest first – the What's new window renders them as text.
     pub notes: Vec<NotesView>,
 }
@@ -148,6 +150,8 @@ struct Inner {
 pub struct AppUpdate {
     current: Version,
     package: Option<Package>,
+    /// The `.app` folder this copy runs from (macOS) – the new copy replaces it there.
+    bundle: Option<String>,
     inner: Mutex<Inner>,
     wake: Condvar,
     on_change: Mutex<Option<ChangeHook>>,
@@ -184,9 +188,11 @@ impl AppUpdate {
     }
 
     fn with(current: Version, package: Option<Package>) -> Self {
+        let exe = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
         Self {
             current,
             package,
+            bundle: exe.as_deref().and_then(update::app_bundle).map(str::to_owned),
             inner: Mutex::new(Inner {
                 view: UpdateView {
                     current: current.to_string(),
@@ -327,6 +333,7 @@ impl AppUpdate {
             file_name: offer.download.as_ref().map(|d| d.file_name.clone()),
             platform: package.map(|p| p.label().to_owned()),
             install_hint: package.map(|p| p.install_hint().to_owned()),
+            quarantine_command: package.and_then(|p| p.quarantine_command(self.bundle.as_deref())),
             notes: offer.notes.iter().map(NotesView::of).collect(),
         }
     }
@@ -335,7 +342,7 @@ impl AppUpdate {
 /// The release list from the GitHub API (no login: 60 requests per hour and address – one a day is far below).
 fn fetch() -> Result<Vec<Release>, String> {
     let curl = molecp_engine::config::Tools::curl()
-        .ok_or_else(|| "curl is not installed (Settings → Requirements)".to_owned())?;
+        .ok_or_else(|| "curl is not installed (MoleCP → Requirements)".to_owned())?;
     let request = Request {
         method: "GET",
         url: update::RELEASES_API_URL.to_owned(),

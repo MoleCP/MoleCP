@@ -1,13 +1,13 @@
 <script setup lang="ts">
+// SSH settings in two parts (ADR 0061): `logins` – identities and the security key (Settings → Logins & Keychain);
+// `network` – network change, dropped tunnel, lost mount (Settings → Network & Mounts).
 import { computed } from "vue";
-import type { SettingsTab } from "../../lib/api";
-import { storeName } from "../../lib/platform";
 import { useSettings } from "../../stores/settings";
 import IdentitiesEditor from "./IdentitiesEditor.vue";
 import PinRetries from "./PinRetries.vue";
 import SettingsRow from "./SettingsRow.vue";
 
-const emit = defineEmits<{ tab: [tab: SettingsTab] }>();
+defineProps<{ part: "logins" | "network" }>();
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
@@ -20,20 +20,33 @@ function wholeNumber(event: Event, fallback: number, max: number): number {
 </script>
 
 <template>
-  <template v-if="s">
+  <template v-if="s && part === 'logins'">
     <SettingsRow label="Identities">
       <IdentitiesEditor />
     </SettingsRow>
-    <SettingsRow label="Passwords">
-      <div class="row">
-        <span class="muted">{{
-          status?.hasSavedSecrets
-            ? `Passwords, passphrases and PINs are saved in the ${storeName()}.`
-            : `Passphrases, PINs and passwords are asked for once and can be saved in the ${storeName()}.`
-        }}</span>
-        <button class="link" @click="emit('tab', 'secrets')">{{ storeName() === "Keychain" ? "Keychain" : "Secrets" }} Settings…</button>
+    <SettingsRow label="Security key">
+      <label class="check">
+        <input type="checkbox" :checked="s.keyRemovalWatch" @change="st.patch({ keyRemovalWatch: !s.keyRemovalWatch })" />
+        Watch the security key (YubiKey) – when it is unplugged:
+      </label>
+      <div class="col sub">
+        <label class="check" :class="{ disabled: !s.keyRemovalWatch }">
+          <input type="checkbox" :checked="s.keyRemovalDisconnect" :disabled="!s.keyRemovalWatch" @change="st.patch({ keyRemovalDisconnect: !s.keyRemovalDisconnect })" />
+          End all connections – tunnels, SFTP mounts, terminal sessions and the shared ssh connections (ControlMaster, jump hosts)
+        </label>
+        <div class="row">
+          <label class="check" :class="{ disabled: !s.keyRemovalWatch || !s.secretLockEnabled }">
+            <input type="checkbox" :checked="s.keyRemovalLock" :disabled="!s.keyRemovalWatch || !s.secretLockEnabled" @change="st.patch({ keyRemovalLock: !s.keyRemovalLock })" />
+            Lock passphrase/PIN
+          </label>
+          <span v-if="!s.secretLockEnabled" class="muted">needs “Lock after … min” below</span>
+        </div>
       </div>
+      <span v-if="s.keyRemovalWatch && !status?.securityKeyRequired" class="muted">Only applies when an identity's key is a security key (e.g. id_ed25519_sk).</span>
+      <PinRetries />
     </SettingsRow>
+  </template>
+  <template v-if="s && part === 'network'">
     <SettingsRow label="Network">
       <label class="check">
         <input type="checkbox" :checked="s.reconnectOnNetworkChange" @change="st.patch({ reconnectOnNetworkChange: !s.reconnectOnNetworkChange })" />
@@ -77,27 +90,6 @@ function wholeNumber(event: Event, fallback: number, max: number): number {
         <span>seconds apart</span>
       </div>
       <span class="muted">A new attempt only while the server does not answer – a rejected or cancelled login stops at once. Each attempt is one login of MoleCP (saved passphrase, PIN or password; a security key needs a touch). Few, slow attempts keep firewalls that limit new connections from blocking you.</span>
-    </SettingsRow>
-    <SettingsRow label="Security key">
-      <label class="check">
-        <input type="checkbox" :checked="s.keyRemovalWatch" @change="st.patch({ keyRemovalWatch: !s.keyRemovalWatch })" />
-        Watch the security key (YubiKey) – when it is unplugged:
-      </label>
-      <div class="col sub">
-        <label class="check" :class="{ disabled: !s.keyRemovalWatch }">
-          <input type="checkbox" :checked="s.keyRemovalDisconnect" :disabled="!s.keyRemovalWatch" @change="st.patch({ keyRemovalDisconnect: !s.keyRemovalDisconnect })" />
-          End all connections – tunnels, SFTP mounts, terminal sessions and the shared ssh connections (ControlMaster, jump hosts)
-        </label>
-        <div class="row">
-          <label class="check" :class="{ disabled: !s.keyRemovalWatch || !s.secretLockEnabled }">
-            <input type="checkbox" :checked="s.keyRemovalLock" :disabled="!s.keyRemovalWatch || !s.secretLockEnabled" @change="st.patch({ keyRemovalLock: !s.keyRemovalLock })" />
-            Lock passphrase/PIN
-          </label>
-          <span v-if="!s.secretLockEnabled" class="muted">needs “Lock after … min” in the {{ storeName() === "Keychain" ? "Keychain" : "Secrets" }} tab</span>
-        </div>
-      </div>
-      <span v-if="s.keyRemovalWatch && !status?.securityKeyRequired" class="muted">Only applies when an identity's key is a security key (e.g. id_ed25519_sk).</span>
-      <PinRetries />
     </SettingsRow>
   </template>
 </template>

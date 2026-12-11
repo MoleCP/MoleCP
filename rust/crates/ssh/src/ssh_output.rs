@@ -159,9 +159,9 @@ pub fn cloud_session_problem(line: &str) -> Option<&'static str> {
     let lowered = line.to_lowercase();
     let has = |needle: &str| lowered.contains(needle);
     let hint = if has("sessionmanagerplugin is not found") {
-        "the AWS Session Manager plugin is not installed – see Settings → Requirements"
+        "the AWS Session Manager plugin is not installed – see MoleCP → Requirements"
     } else if (has("aws:") || has("/aws")) && (has("not found") || has("no such file")) {
-        "the AWS CLI is not installed – see Settings → Requirements"
+        "the AWS CLI is not installed – see MoleCP → Requirements"
     } else if has("token has expired")
         || has("error when retrieving token from sso")
         || has("sso session associated with this profile has expired")

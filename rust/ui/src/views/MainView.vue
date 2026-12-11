@@ -1,116 +1,85 @@
 <script setup lang="ts">
-// Main window: toolbar tabs like Settings – Connect ⌘1, Data ⌘2, Monitor ⌘3 (only while Monitor is on – ADR 0058),
-// Activity next (only while MCP is enabled – ADR 0040;
-// live without log files, its icon shows running calls and new ones). Connections and the MCP configuration are
-// Settings tabs (ADR 0045). The gear (⌘,) opens Settings from every tab.
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from "vue";
-import { api, type DataSection, type MainTab } from "../lib/api";
+// Main window (ADR 0061): a sidebar with three groups – Work (Connect ⌘1, Data ⌘2, Monitor ⌘3 while Monitor is on),
+// AI Assistants (Activity ⌘4, Glossary, Data Catalog, Sources, Access – all but Access only while MCP access is on),
+// Setup (Connections ⌘5, SSH Export, Requirements) – and the page. ⌘K opens the command palette, ⌘, the Settings
+// window (app behavior only). The page is `ui.mainTab` (key name from the tab bar of ADR 0045). Shortcuts are fixed per
+// page, so they never move when a page hides. ⌘ is Ctrl on Linux and Windows (`primaryMod`).
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { api, type MainPage, type SourcesSection } from "../lib/api";
 import { dataApi, onDataEvent } from "../lib/api-data";
-import { consumeMainQuery } from "../lib/route";
+import { destroyCurrentWindow, guardWindowClose } from "../lib/backend";
+import { consumeMainQuery, mainPageOf, type HostKeyPinTarget } from "../lib/route";
+import { primaryMod } from "../lib/platform";
+import { useConnections } from "../stores/connections";
 import { useDataShared } from "../stores/dataShared";
-import { primaryMod, shortcut } from "../lib/platform";
-import { useMcpActivity } from "../stores/mcpActivity";
+import { goTo, showConnection } from "../stores/navigation";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
-import ConnectTab from "./ConnectTab.vue";
-// Data and Activity tabs carry CodeMirror – loaded on first use, not with the main window.
-const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
-const ActivityTab = defineAsyncComponent(() => import("./mcp/ActivityTab.vue"));
-const MonitorTab = defineAsyncComponent(() => import("./MonitorTab.vue"));
+import CommandPalette from "../components/nav/CommandPalette.vue";
+import Sidebar from "../components/nav/Sidebar.vue";
 import Toasts from "../components/Toasts.vue";
-import Icon, { type IconName } from "../components/ui/Icon.vue";
+import Icon from "../components/ui/Icon.vue";
+import Modal from "../components/ui/Modal.vue";
+import PageBody from "../components/nav/PageBody.vue";
+// The Data page loads on first use (CodeMirror), not with the window.
+const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
 
-const props = defineProps<{ tab: MainTab | null; section?: DataSection | null }>();
-/** Data tab section from #/?tab=data&section=… ("Show…" / "Edit…" in Settings → MCP) */
-function applySection() {
-  if (props.tab === "data" && props.section) st.setUi("dataSection", props.section);
-}
+const props = defineProps<{ tab: MainPage | null; section?: SourcesSection | null; pin?: HostKeyPinTarget | null }>();
 const o = useOverview();
 const st = useSettings();
+const cs = useConnections();
 o.start();
 st.start();
 
-const mcpEnabled = computed(() => st.settings?.mcpEnabled ?? o.data?.mcpEnabled ?? false);
+const mcpOn = computed(() => st.settings?.mcpEnabled ?? o.data?.mcpEnabled ?? false);
 const monitorOn = computed(() => st.settings?.monitorEnabled ?? false);
-const tabs = computed(() => {
-  const list: { id: MainTab; title: string; icon: IconName; key: string }[] = [
-    { id: "connect", title: "Connect", icon: "boltHorizontal", key: "1" },
-    { id: "data", title: "Data", icon: "stack3d", key: "2" },
-  ];
-  if (monitorOn.value) list.push({ id: "monitor", title: "Monitor", icon: "heartbeat", key: String(list.length + 1) });
-  if (activityOn.value) list.push({ id: "activity", title: "Activity", icon: "pulse", key: String(list.length + 1) });
-  return list;
-});
-/** Live activity needs MCP access only – log files are optional (ADR 0040 addendum 2026-11-30). */
-const activityOn = mcpEnabled;
+const AI_PAGES: MainPage[] = ["activity", "glossary", "catalog", "sources"];
+/** Fixed shortcut per page (⌘1 … ⌘5). */
+const KEYS: Partial<Record<string, MainPage>> = { "1": "connect", "2": "data", "3": "monitor", "4": "activity", "5": "connections" };
 
-const current = computed<MainTab>(() => {
-  const t = st.ui("mainTab");
-  if (t === "data") return "data";
-  if (t === "monitor" && monitorOn.value) return "monitor";
-  if (t === "activity" && activityOn.value) return "activity";
-  return "connect"; // also the former tabs "servers" / "mcp" of builds before 2026-11-30
+function available(page: MainPage): boolean {
+  if (page === "monitor") return monitorOn.value;
+  if (AI_PAGES.includes(page)) return mcpOn.value;
+  return true;
+}
+const current = computed<MainPage>(() => {
+  // also the former tabs "servers" / "mcp" of builds before 2026-11-30 (mainPageOf maps them)
+  const page = mainPageOf(st.ui("mainTab"));
+  return page && available(page) ? page : "connect";
 });
+function select(page: MainPage) {
+  if (available(page)) goTo(page);
+}
+/** The Data page stays mounted once opened: its query tabs, scroll positions and server survive other pages. */
+const dataVisited = ref(false);
+watch(current, (p) => p === "data" && (dataVisited.value = true), { immediate: true });
 
-// The activity badge follows the live event while the tab exists (the store is shared with the tab's view).
-const act = useMcpActivity();
-let following = false;
-watch(
-  activityOn,
-  (on) => {
-    if (on && !following) act.attach();
-    if (!on && following) act.detach();
-    following = on;
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => {
-  if (following) act.detach();
-});
-// looking at the tab marks its calls as seen – also the ones arriving while it is open
-watch(
-  () => [current.value, act.live.length] as const,
-  ([tab]) => {
-    if (tab === "activity") act.markSeen();
-  },
-);
-const badge = computed(() => {
-  if (act.running.length) return { kind: "running", text: "", tip: `${act.running.length} running` };
-  const n = act.unseen.length;
-  if (!n) return null;
-  const problems = act.unseenProblems;
-  return {
-    kind: problems ? "problem" : "new",
-    text: n > 99 ? "99+" : String(n),
-    tip: `${n} new call(s)${problems ? `, ${problems} not OK` : ""}`,
-  };
-});
-function tabTip(t: { id: MainTab; title: string; key: string }): string {
-  const base = `${t.title} (${shortcut(t.key)})`;
-  return t.id === "activity" && badge.value ? `${base} – ${badge.value.tip}` : base;
+// Sidebar: icons only by the toggle, or automatically while the window is narrow (the Data page needs the room).
+const width = ref(window.innerWidth);
+const onResize = () => (width.value = window.innerWidth);
+const narrow = computed(() => width.value < 900);
+const collapsed = computed(() => narrow.value || st.ui("sidebarCollapsed") === true);
+function toggleSidebar() {
+  st.setUi("sidebarCollapsed", !st.ui("sidebarCollapsed"));
 }
-function select(tab: MainTab) {
-  st.setUi("mainTab", tab);
-}
-// MCP activity → "Open in Query" (also from the activity window): the Data tab shows the new temporary tab – its
-// browser takes the request once it runs (the tab may not be loaded yet)
+
+const palette = ref(false);
+
+// MCP activity → "Open in Query" / "Open in Data" (also from the activity window): the Data page shows the request –
+// its browser takes it once it runs (the page may not be loaded yet)
 const dataShared = useDataShared();
-function showData() {
-  if (!st.settings) return;
-  st.setUi("dataSection", "databases");
-  select("data");
-}
 const stopOpenQuery = onDataEvent("data-open-query", (payload) => {
   dataShared.openRequest = payload;
-  showData();
+  select("data");
 });
-onBeforeUnmount(stopOpenQuery);
-// MCP activity → "Open in Data" (Redis key group – Redis has no Query pane, ADR 0054 addendum 2026-12-02)
 const stopOpenTable = onDataEvent("data-open-table", (payload) => {
   dataShared.openTableRequest = payload;
-  showData();
+  select("data");
 });
-onBeforeUnmount(stopOpenTable);
+onBeforeUnmount(() => {
+  stopOpenQuery();
+  stopOpenTable();
+});
 // Closing destroys the main window: a request made while it did not exist waits in the backend for this start
 onMounted(() => {
   void dataApi
@@ -118,102 +87,109 @@ onMounted(() => {
     .then((p) => {
       if (p.openQuery) dataShared.openRequest = p.openQuery;
       if (p.openTable) dataShared.openTableRequest = p.openTable;
-      if (p.openQuery || p.openTable) showData();
+      if (p.openQuery || p.openTable) select("data");
     })
     .catch(() => undefined);
 });
-// Opened with #/?tab=… (panel buttons, "Show…" in Settings)
-// The route's tab applies once, when the settings are loaded, and then leaves the URL (consumeMainQuery) – a page
-// reload must not reset the user's choice to the tab of an earlier request.
-let routeTabApplied = false;
+
+// Opened with #/?tab=… (panel buttons, links from other windows, a host key pin – ADR 0050). The route's page applies
+// once the settings are loaded, then leaves the URL (consumeMainQuery) – a reload must not reset the user's choice.
+function applyRoute() {
+  if (props.pin) {
+    cs.markHostKey(props.pin.connection, props.pin.field);
+    showConnection(props.pin.connection);
+  } else if (props.tab) {
+    goTo(props.tab, props.section ?? undefined);
+  }
+  consumeMainQuery();
+}
+let routeApplied = false;
 watch(
   () => st.settings !== null,
   (loaded) => {
-    if (!loaded || routeTabApplied) return;
-    routeTabApplied = true;
-    if (props.tab) select(props.tab);
-    applySection();
-    consumeMainQuery();
+    if (!loaded || routeApplied) return;
+    routeApplied = true;
+    applyRoute();
   },
   { immediate: true },
 );
-watch(() => [props.tab, props.section] as const, ([t]) => {
-  if (!t || !st.settings) return;
-  select(t);
-  applySection();
-  consumeMainQuery();
-});
+watch(
+  () => [props.tab, props.section, props.pin?.nonce] as const,
+  ([t]) => {
+    if ((t || props.pin) && st.settings) applyRoute();
+  },
+);
 
 function key(e: KeyboardEvent) {
-  if (!primaryMod(e) || e.altKey || e.shiftKey) return;
+  if (!primaryMod(e) || e.altKey || e.shiftKey || e.defaultPrevented) return;
   if (e.key === ",") {
     e.preventDefault();
     void api.openSettings();
     return;
   }
-  const t = tabs.value.find((x) => x.key === e.key);
-  if (t) {
+  if (e.key.toLowerCase() === "k") {
     e.preventDefault();
-    select(t.id);
+    palette.value = !palette.value;
+    return;
+  }
+  const page = KEYS[e.key];
+  if (page && available(page)) {
+    e.preventDefault();
+    select(page);
   }
 }
-onMounted(() => window.addEventListener("keydown", key));
-onBeforeUnmount(() => window.removeEventListener("keydown", key));
+onMounted(() => {
+  window.addEventListener("keydown", key);
+  window.addEventListener("resize", onResize);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", key);
+  window.removeEventListener("resize", onResize);
+});
+
+// Unsaved connections: the window asks before it closes (red button, ⌘W) – switching pages keeps the draft
+const confirmClose = ref(false);
+let unguard: (() => void) | null = null;
+onMounted(async () => {
+  unguard = await guardWindowClose(
+    () => cs.dirty,
+    () => {
+      select("connections");
+      confirmClose.value = true;
+    },
+  );
+});
+onBeforeUnmount(() => unguard?.());
+async function saveAndClose() {
+  confirmClose.value = false;
+  await cs.save();
+  if (!cs.dirty) void destroyCurrentWindow();
+}
 </script>
 
 <template>
   <div class="main">
-    <header class="tabbar">
-      <button
-        v-for="t in tabs"
-        :key="t.id"
-        class="tabbtn"
-        :class="{ active: current === t.id }"
-        v-tip="tabTip(t)"
-        @click="select(t.id)"
-      >
-        <span class="tabicon">
-          <Icon :name="t.icon" :size="18" />
-          <span v-if="t.id === 'activity' && badge" class="badge" :class="badge.kind">{{ badge.text }}</span>
-        </span>
-        <span>{{ t.title }}</span>
-      </button>
-      <button class="icon-btn grey settings-btn" v-tip="`Settings (${shortcut(',')})`" @click="api.openSettings()"><Icon name="gear" :size="16" /></button>
-    </header>
-    <div class="divider" />
+    <Sidebar :current="current" :collapsed="collapsed" :auto="narrow" @select="select" @palette="palette = true" @toggle="toggleSidebar" />
     <main class="content">
-      <ConnectTab v-if="current === 'connect'" @open-servers="api.openSettings('connections', 'servers')" />
-      <DataTab v-else-if="current === 'data'" />
-      <MonitorTab v-else-if="current === 'monitor'" />
-      <ActivityTab v-else-if="current === 'activity'" />
+      <DataTab v-if="dataVisited" v-show="current === 'data'" />
+      <PageBody v-if="current !== 'data'" :page="current" @open-servers="select('connections')" />
     </main>
+    <CommandPalette v-if="palette" @close="palette = false" @go="select" />
     <Toasts />
+
+    <Modal v-if="confirmClose" title="Save your changes to the connections?" :width="400">
+      <p class="muted" style="margin: 0; line-height: 1.45">Closing the window drops the changes you have not saved.</p>
+      <template #footer>
+        <button class="btn" @click="confirmClose = false">Cancel</button>
+        <button class="btn" @click="(confirmClose = false), destroyCurrentWindow()"><Icon name="trash" />Discard</button>
+        <button class="btn primary" :disabled="cs.problemList.length > 0 || cs.busy" @click="saveAndClose"><Icon name="check" />Save</button>
+      </template>
+    </Modal>
   </div>
 </template>
 
 <style scoped>
-.main { display: flex; flex-direction: column; height: 100vh; }
-.tabbar { display: flex; justify-content: center; gap: 2px; padding: 6px 8px 5px; flex: none; position: relative; }
-.settings-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
-.tabbtn {
-  display: flex; flex-direction: column; align-items: center; gap: 1px; width: 70px; padding: 4px 0 3px; border: none;
-  background: none; border-radius: 6px; color: var(--muted); font-size: 11px;
-}
-.tabbtn:hover { background: var(--row-hover); }
-.tabbtn.active { color: var(--accent); background: var(--row-hover); }
-.content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tabicon { position: relative; display: inline-flex; }
-/* Activity: a pulsing dot while a call runs, a count of new calls (red when one was not OK) */
-.badge {
-  position: absolute; top: -4px; left: 12px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
-  border-radius: 7px; background: var(--accent); color: #fff; font-size: 9px; line-height: 14px; text-align: center;
-  font-weight: 600; pointer-events: none;
-}
-.badge.problem { background: var(--red, #d93025); }
-.badge.running { min-width: 8px; width: 8px; height: 8px; top: -2px; left: 14px; padding: 0; background: var(--orange, #e8890c); }
-@media (prefers-reduced-motion: no-preference) {
-  .badge.running { animation: tab-pulse 1s ease-in-out infinite; }
-}
-@keyframes tab-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
+.main { display: flex; height: 100vh; background: var(--bg); }
+.content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .content > * { flex: 1; min-height: 0; }
 </style>

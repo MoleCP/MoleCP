@@ -23,7 +23,7 @@ use crate::tunnels::split_hint;
 const UNMOUNT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Reason in the mount log and status when the session master of a mount ended on its own.
 const MASTER_LOST: &str = "Connection to the server lost";
-/// Automatic remount after a lost connection (ADR 0020 addendum 2026-12-07; Settings → SSH, `autoRemount`,
+/// Automatic remount after a lost connection (ADR 0020 addendum 2026-12-07; Settings → Network & Mounts, `autoRemount`,
 /// `remountAttempts`, `remountPauseSeconds`): defaults and the accepted range. Few, slow attempts by default – a
 /// firewall that limits new ssh connections per minute (iptables `recent`, fail2ban-like rules) must not lock the user
 /// out while the server restarts.

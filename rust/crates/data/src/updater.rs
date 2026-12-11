@@ -290,7 +290,7 @@ impl CatalogUpdater {
         }
     }
 
-    /// Settings → MCP → "Update Now": every database of every connected server, regardless of age.
+    /// AI Assistants → Access → "Update Now": every database of every connected server, regardless of age.
     pub fn update_all(self: &Arc<Self>, app: &dyn TunnelInfo, secrets: &dyn SecretAccess) {
         for (server, source) in db::all_sources(app) {
             self.update_found(app, secrets, &server, &source, true, true);

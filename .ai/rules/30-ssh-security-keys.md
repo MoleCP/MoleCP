@@ -159,7 +159,7 @@
   one. `poll_masters` treats a master whose socket vanished while a mount uses it (and not in `Sessions::closing`, the
   app's own `-O exit/stop`) as lost → `mounts_master_lost` tears the mount down, then `mounts_remount` mounts it again
   with the app's own login (`mount()`: saved values, unlock prompt, dialogs, touch – also with a security key, user
-  2026-12-07): Settings → SSH → Lost mount (`autoRemount` default on, `remountAttempts` 1–1000 default 10,
+  2026-12-07): Settings → Network & Mounts → Lost mount (`autoRemount` default on, `remountAttempts` 1–1000 default 10,
   `remountPauseSeconds` 1–3600 default 10 – slow by default so firewalls limiting new connections don't lock the user
   out); a new attempt only while `ssh_output::login_failed_server_down` (refused / unreachable / reset, nothing
   answered the login) – that attempt's error is not shown (`remount_down`, no flicker), at most 3 runs per 10 minutes; a rejected or cancelled login, a
@@ -211,7 +211,7 @@
   to re-enter a password that was saved).
 - Database login passwords: account `database <uuid>` in the same item; `stored_secret(account, interactive)` – the
   automatic catalog update never prompts (only while unlocked and the item was read already), MCP queries may.
-- Settings → Keychain lists the saved entries (names only, `molecp_ssh::secrets::label`, servers via `usage` in the
+- Settings → Logins & Keychain lists the saved entries (names only, `molecp_ssh::secrets::label`, servers via `usage` in the
   app's secrets commands) to remove one by one: right away when the item was read in this app run
   (`Auth::is_loaded`), otherwise only after "Show Entries" – opening the tab must not trigger the macOS keychain
   prompt.
@@ -285,4 +285,4 @@
 - `psql -d` is always `dbname='…'` (`molecp_sql::client::dbname_conninfo`): a name with `=` is otherwise a libpq
   connection string whose `host` overrides `-h` – the password went to another host (ADR 0046).
 - The control socket answers only peers with the app's uid (`peer::is_same_user`) – the 0600 socket file is the
-  first line, not the only one. `AppCore::set_control` binds/releases it when Settings → MCP changes.
+  first line, not the only one. `AppCore::set_control` binds/releases it when AI Assistants → Access changes.

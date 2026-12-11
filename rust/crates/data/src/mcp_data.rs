@@ -2,7 +2,7 @@
 //! run a query is a Data tab source (`mcp:<connection>/<module>`) – table list, data pages, structure, Query tab and
 //! COUNT go through those tools; the tool browser calls any tool with a form built from its input schema.
 //!
-//! Only tools the user confirmed for **read** in Settings → MCP are called (the same review as for AI assistants,
+//! Only tools the user confirmed for **read** in AI Assistants → Sources are called (the same review as for AI assistants,
 //! ADR 0034); write tools are never called from here. Statements built or typed in the Data tab still pass
 //! `read_only::check` / `check_select` as the last step – the remote server's own read-only guarantees are unknown.
 //! The table list is stored like a data catalog (`catalog/mcp:<connection>@<module>.json`) but left out of the
@@ -227,7 +227,7 @@ impl DataContext {
     pub fn mcp_call(&self, source: &McpSource, tool: &str, arguments: &Value) -> Result<ToolAnswer, DataError> {
         if !source.may_call(tool) {
             return Err(DataError::Refused(format!(
-                "“{tool}” is not confirmed for reading – review the tools of {} in Settings → MCP → Remote Servers \
+                "“{tool}” is not confirmed for reading – review the tools of {} in AI Assistants → Sources → Remote Servers \
                  (write tools are only offered to AI assistants, with your approval per call).",
                 source.title()
             )));
@@ -271,7 +271,7 @@ impl DataContext {
         source.data.query.as_ref().ok_or_else(|| {
             DataError::Unavailable(format!(
                 "{} has no read-only query tool (a tool like “query” with one SQL argument, confirmed for read in \
-                 Settings → MCP) – use the Tools pane.",
+                 AI Assistants → Sources) – use the Tools pane.",
                 source.title()
             ))
         })
@@ -525,12 +525,12 @@ impl DataContext {
             match pure::data_tools(&all).list_tables {
                 Some(waiting) => format!(
                     "“{}” of {} lists the tables but is not confirmed for reading yet – review the tools in the \
-                     Tools pane (or Settings → MCP → Remote Servers), then the tables are read.",
+                     Tools pane (or AI Assistants → Sources → Remote Servers), then the tables are read.",
                     waiting.tool,
                     source.title()
                 ),
                 None => format!(
-                    "{} has no read-only tool to list tables (e.g. “list_tables”, confirmed for read in Settings → MCP) \
+                    "{} has no read-only tool to list tables (e.g. “list_tables”, confirmed for read in AI Assistants → Sources) \
                      – use the Tools pane.",
                     source.title()
                 ),

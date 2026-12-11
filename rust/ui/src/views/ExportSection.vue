@@ -66,7 +66,7 @@ async function save() {
       <span>IdentityFile: {{ state.summary.identityFile }}</span><span class="muted">·</span>
       <span>AddKeysToAgent: {{ state.summary.addKeysToAgent ? "yes" : "no" }}</span>
       <span class="spacer" />
-      <button class="link" @click="api.openSettings('ssh')"><Icon name="gear" /> Settings</button>
+      <button class="link" @click="api.openSettings('logins')"><Icon name="gear" /> Settings</button>
     </div>
     <div class="divider" />
     <div class="split">

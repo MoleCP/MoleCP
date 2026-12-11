@@ -8,6 +8,7 @@ import { api, type MonitorCheckView, type MonitorImportReview, type MonitorMcp, 
 import { barColor, STATE_LOOK } from "../lib/monitorLevels";
 import { showContextMenu } from "../lib/contextMenu";
 import { phraseQuery } from "../lib/search";
+import { moved, useDragSort } from "../lib/dragSort";
 import { STATE_ORDER, useMonitor } from "../stores/monitor";
 import CheckEditor from "../components/monitor/CheckEditor.vue";
 import ExportDialog from "../components/monitor/ExportDialog.vue";
@@ -42,6 +43,9 @@ const rows = computed(() => {
     .filter((c) => level.value === "all" || c.state === level.value)
     .filter((c) => q.matches(c.name, c.url, c.summary, c.dependency, STATE_LOOK[c.state].title));
 });
+// Checks sort by drag and drop (handle at the row's left edge) – only while every check is shown
+const sorter = useDragSort((from, to) => void m.run(() => api.monitorOrder(moved(m.checks, from, to).map((c) => c.id))));
+const canSort = computed(() => rows.value.length > 1 && rows.value.length === m.checks.length);
 const selected = computed(() => m.checks.find((c) => c.id === selectedId.value) ?? rows.value[0] ?? null);
 
 const MCP_NEXT: Record<MonitorMcp, MonitorMcp> = { off: "status", status: "content", content: "off" };
@@ -155,16 +159,27 @@ async function remove(c: MonitorCheckView) {
     </Empty>
     <Empty v-else-if="!rows.length" icon="search" :title="`No checks match`" description="Change the filter or the level." />
     <template v-else>
-      <div class="list">
+      <div class="list" data-sort-list>
         <div
-          v-for="c in rows"
+          v-for="(c, i) in rows"
           :key="c.id"
           class="item"
-          :class="{ sel: selected?.id === c.id }"
+          data-sort-row
+          :class="{ sel: selected?.id === c.id, 'sort-moving': sorter.state.value?.from === i, 'sort-before': sorter.lineBefore(i), 'sort-after': sorter.lineAfter(i) }"
           @click="selectedId = c.id"
           @dblclick="quick(c)"
           @contextmenu="rowMenu($event, c)"
         >
+          <button
+            v-if="canSort"
+            class="sort-handle"
+            :class="{ active: sorter.state.value?.from === i }"
+            v-tip="'Drag to sort (↑ / ↓)'"
+            aria-label="Move check"
+            @click.stop
+            @pointerdown.stop="sorter.start($event, i)"
+            @keydown="sorter.key($event, i, rows.length)"
+          ><Icon name="grip" :size="12" /></button>
           <span class="state" v-tip="STATE_LOOK[c.state].title">
             <Icon :name="STATE_LOOK[c.state].icon" :size="16" :style="{ color: STATE_LOOK[c.state].color }" />
           </span>
@@ -269,6 +284,8 @@ async function remove(c: MonitorCheckView) {
   padding: 6px 6px; border-bottom: 0.5px solid var(--line); cursor: default;
 }
 .item:hover { background: var(--row-hover); }
+.item { position: relative; }
+.item .sort-handle { position: absolute; left: -8px; top: 50%; transform: translateY(-50%); }
 .item.sel { background: var(--row-select); }
 .state { display: inline-flex; justify-content: center; }
 .what { display: flex; flex-direction: column; min-width: 0; }

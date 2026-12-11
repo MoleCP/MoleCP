@@ -12,6 +12,7 @@ import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
 import ResetDialog from "./ResetDialog.vue";
 import SettingsRow from "./SettingsRow.vue";
+import TerminalCommand from "./TerminalCommand.vue";
 
 const st = useSettings();
 const s = computed(() => st.settings);
@@ -134,7 +135,7 @@ async function copyDiagnostics() {
     <SettingsRow label="Connections">
       <div class="row">
         <span class="muted ellipsis selectable path">{{ status?.serversPath ?? "–" }}</span>
-        <span class="muted small">edit, import and export in Settings → Connections</span>
+        <button class="link" @click="api.openMainWindow('connections')">Edit, import and export…</button>
       </div>
     </SettingsRow>
     <SettingsRow label="Version">
@@ -169,6 +170,7 @@ async function copyDiagnostics() {
           </button>
         </div>
         <span v-if="update.available.installHint" class="muted">{{ update.available.installHint }}</span>
+        <TerminalCommand v-if="update.available.quarantineCommand" :command="update.available.quarantineCommand" @error="updateError = $event" />
         <span v-else class="muted">This release has no file for this computer – the release page lists every file.</span>
       </template>
       <div class="row">
@@ -178,9 +180,9 @@ async function copyDiagnostics() {
       </div>
     </SettingsRow>
     <SettingsRow label="Monitor">
-      <label class="check" v-tip="'Adds the Monitor tab: checks of status and HTML pages on a schedule, directly or through a tunnel, with notifications'">
+      <label class="check" v-tip="'Adds the Monitor page: checks of status and HTML pages on a schedule, directly or through a tunnel, with notifications'">
         <input type="checkbox" :checked="s.monitorEnabled" @change="toggleMonitor" />
-        Watch web pages (Monitor tab)
+        Watch web pages (Monitor page)
       </label>
       <span class="muted">Off: no tab, no requests. Checks through a tunnel run only while it is connected – Monitor never opens one.</span>
     </SettingsRow>

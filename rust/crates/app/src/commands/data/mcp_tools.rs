@@ -1,6 +1,6 @@
 //! Remote MCP servers in the Data tab (ADR 0036): what the Data tab can do with a server (table list, structure,
 //! query – from the tools confirmed for read) and the tool browser (form from the input schema, run, answer as table
-//! or text). Login, review and write access stay in Settings → MCP; tokens never leave Rust.
+//! or text). Login, review and write access stay in AI Assistants → Sources; tokens never leave Rust.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -30,13 +30,13 @@ const MAX_ARGUMENTS: usize = 100;
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)] // flags of the JSON contract (`McpInfo` in api-data.ts)
 pub struct McpInfoDto {
-    /// Endpoint key (login and review commands of the MCP / Settings → Connections).
+    /// Endpoint key (login and review commands of the MCP / Connections).
     pub key: String,
     /// Tools recognized for the table list / structure / Query tab (among the tools confirmed for read).
     pub tables: Option<String>,
     pub structure: Option<String>,
     pub query: Option<String>,
-    /// Tools waiting for the review in Settings → MCP.
+    /// Tools waiting for the review in AI Assistants → Sources.
     pub pending: usize,
     pub tool_count: usize,
     pub oauth: bool,
@@ -99,7 +99,7 @@ impl From<&FormField> for McpFieldDto {
 pub struct McpToolDto {
     pub name: String,
     pub description: String,
-    /// `new`, `changed`, `confirmed` (review in Settings → MCP).
+    /// `new`, `changed`, `confirmed` (review in AI Assistants → Sources).
     pub state: &'static str,
     /// Decision (confirmed / changed) or suggestion (new).
     pub access: Access,
@@ -115,7 +115,7 @@ pub struct McpToolDto {
 pub struct McpToolsDto {
     pub server_id: String,
     pub title: String,
-    /// Endpoint key for Settings → MCP's commands (login, review) – `<connection id>/<module>`.
+    /// Endpoint key for AI Assistants → Sources's commands (login, review) – `<connection id>/<module>`.
     pub key: String,
     pub info: McpInfoDto,
     pub tunnel: TunnelDto,

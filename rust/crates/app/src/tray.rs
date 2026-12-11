@@ -855,7 +855,7 @@ mod linux {
                 }));
             }
             items.push(item("Settings", |t| {
-                if let Err(e) = connect::windows::open_settings(&t.app, None, None) {
+                if let Err(e) = connect::windows::open_settings(&t.app, None) {
                     eprintln!("{e}");
                 }
             }));

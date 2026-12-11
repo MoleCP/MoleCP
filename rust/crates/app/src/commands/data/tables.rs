@@ -160,7 +160,7 @@ pub async fn data_sqlite_refresh(data: State<'_, Data>, server_id: String) -> Cm
     .await?
 }
 
-/// Your settings (Settings → Connections): cache the copy of this database without encryption on this device.
+/// Your settings (Connections): cache the copy of this database without encryption on this device.
 /// The existing copy is removed either way – it never stays in the form the user just switched away from.
 #[tauri::command]
 pub async fn data_sqlite_set_plain(data: State<'_, Data>, server_id: String, plain: bool) -> CmdResult<()> {

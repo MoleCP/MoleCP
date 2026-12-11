@@ -49,7 +49,7 @@ function replace(v: ApiModuleView) {
   <div ref="root" class="apis scroll">
     <div v-if="!loaded" class="row"><Spinner /></div>
     <p v-else-if="!modules.length" class="muted empty">
-      No APIs yet. Add an <b>API</b> module to a connection in Settings → Connections – a REST API with an OpenAPI or
+      No APIs yet. Add an <b>API</b> module to a connection in Connections – a REST API with an OpenAPI or
       Swagger description, directly by URL or through the connection's tunnel.
     </p>
     <p v-if="error" class="red selectable row"><Icon name="xOctagon" />{{ error }}</p>

@@ -641,7 +641,7 @@ impl ControlHandler {
                 });
             }
             return failed(format!(
-                "Unknown or not allowed tool: {name} – review its tools in MoleCP (Settings → MCP)"
+                "Unknown or not allowed tool: {name} – review its tools in MoleCP (AI Assistants → Sources)"
             ));
         };
         let ep = &offered.endpoint;
@@ -711,8 +711,8 @@ impl ControlHandler {
         };
         if !allowed {
             return Err(format!(
-                "{}: not logged in – the user did not log in now (MoleCP: Settings → Connections → the connection's MCP \
-                 login, or Settings → MCP → Remote Servers).",
+                "{}: not logged in – the user did not log in now (MoleCP: Connections → the connection's MCP \
+                 login, or AI Assistants → Sources → Remote Servers).",
                 ep.title()
             ));
         }

@@ -62,7 +62,7 @@ SQLite). The Data tab and the AI tools are the same for all of them – read-onl
 
 How read-only is enforced: SQL runs inside a read-only transaction **and** passes MoleCP's own statement check;
 MongoDB requests are parsed and refused when they write or carry JavaScript (`$where`, `$out`, `$merge`, …); Redis
-commands must be on a read allowlist (no `KEYS`, no scripts). Settings → Requirements shows the client a module
+commands must be on a read allowlist (no `KEYS`, no scripts). MoleCP → Requirements shows the client a module
 needs and copies its install command – MoleCP never runs a package manager itself.
 
 <p align="center"><img src="docs/guide/img/data-table.png" width="860" alt="Data tab: a MySQL table with filter, sorting and paging"></p>
@@ -109,7 +109,7 @@ The Session Manager command is fixed by MoleCP (`aws ssm start-session …`) –
 region and profile names, never a command. Not possible yet: Azure Bastion (use an Azure VM with SSH as jump host),
 databases without any SSH connection, IAM / Entra ID token logins.
 
-<p align="center"><img src="docs/guide/img/connection-aws.png" width="860" alt="Settings → Connections: a connection reached through AWS Session Manager with an RDS PostgreSQL module"></p>
+<p align="center"><img src="docs/guide/img/connection-aws.png" width="860" alt="Connections: a connection reached through AWS Session Manager with an RDS PostgreSQL module"></p>
 
 ## MCP: your AI assistant meets your servers
 
@@ -173,14 +173,14 @@ your business terms: what “active customer” means, which table holds it, whi
 **team rules** that come with every answer (“always exclude test customers”). The **data catalog** is collected
 automatically from every server you can log in to, so the assistant knows where data lives without opening tunnels.
 
-<p align="center"><img src="docs/guide/img/mcp-glossary.png" width="860" alt="Data tab → Glossary: business terms, instructions for AI assistants and team rules"></p>
-<p align="center"><img src="docs/guide/img/mcp-catalog.png" width="860" alt="Data tab → Data Catalog: what your assistant searches"></p>
+<p align="center"><img src="docs/guide/img/mcp-glossary.png" width="860" alt="AI Assistants → Glossary: business terms, instructions for AI assistants and team rules"></p>
+<p align="center"><img src="docs/guide/img/mcp-catalog.png" width="860" alt="AI Assistants → Data Catalog: what your assistant searches"></p>
 
 ### Remote MCP servers
 
 Your team runs its own MCP server behind a jump host? Add it as an `mcp` module of a connection: MoleCP opens the
 tunnel, does the OAuth login in your browser and passes the tools on to your assistant – after you reviewed them
-(Settings → MCP → *Remote Servers*). The reviewed read tools also power the Data tab: table list, structure, queries
+(AI Assistants → Sources → *Remote Servers*). The reviewed read tools also power the Data tab: table list, structure, queries
 and a **Tools** pane with a form built from each tool's input schema.
 
 <p align="center"><img src="docs/guide/img/mcp-remote.png" width="860" alt="Remote MCP servers with tool review"></p>
@@ -191,7 +191,7 @@ and a **Tools** pane with a form built from each tool's input schema.
 Folders of your servers (SFTP, or SCP-only servers) and local folders such as a Dropbox folder become **file
 sources**. A connection can have several files modules – e.g. just `/var/log/app` for the assistant, with your own
 login for that module. The assistant searches the stored metadata, asks for access, reads files and can keep short
-summaries – everything visible in Settings → MCP → *File Sources*.
+summaries – everything visible in AI Assistants → Sources → *File Sources*.
 
 <p align="center"><img src="docs/guide/img/mcp-files.png" width="860" alt="File sources with metadata and AI summaries"></p>
 
@@ -200,7 +200,7 @@ summaries – everything visible in Settings → MCP → *File Sources*.
 The **Activity** tab is live while AI assistants are allowed: which tools are called, the SQL sent, what is searched
 and read – drawn as a data flow, with a pulsing badge on the tab and in the menu bar while a call runs. *Open in
 Query* / *Open in Data* repeats a call in the Data tab. Requests only, never the answers. **Log files** are optional
-(Settings → MCP → *Write log files*, off by default): one file per day, kept as long as you choose.
+(AI Assistants → Access → *Write log files*, off by default): one file per day, kept as long as you choose.
 
 <p align="center"><img src="docs/guide/img/mcp-activity.png" width="860" alt="Activity tab: live data flow and the calls of an AI assistant"></p>
 
@@ -242,7 +242,7 @@ every assistant alike.
 
 </details>
 
-<p align="center"><img src="docs/guide/img/settings-mcp.png" width="720" alt="Settings → MCP"></p>
+<p align="center"><img src="docs/guide/img/settings-mcp.png" width="720" alt="AI Assistants → Access"></p>
 
 ## More than MCP
 
@@ -270,7 +270,7 @@ every assistant alike.
 - **Robust in daily use** – reconnect after LAN ↔ Wi-Fi switches, notifications for dropped tunnels, a terminal check
   for logins without a shell, diagnostics without secrets, light and dark appearance.
 
-<p align="center"><img src="docs/guide/img/connections.png" width="860" alt="Settings → Connections: connections with their modules"></p>
+<p align="center"><img src="docs/guide/img/connections.png" width="860" alt="Connections: connections with their modules"></p>
 
 The [user guide](docs/MoleCP-User-Guide.pdf) explains every tab with screenshots.
 

@@ -2,7 +2,7 @@
 // Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
 // Search: Return switches the first result, Escape clears. Sizes to its content (panel_set_height).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, type MainTab } from "../lib/api";
+import { api, type MainPage } from "../lib/api";
 import { groupServers, matchesSearch } from "../lib/format";
 import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
@@ -75,7 +75,7 @@ function togglePinAll() {
 function submit() {
   if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
 }
-function openTab(tab: MainTab) {
+function openTab(tab: MainPage) {
   if (tab === "activity") void api.openActivityWindow();
   else void api.openMainWindow(tab);
 }
@@ -89,13 +89,13 @@ async function copyDiagnostics() {
   window.setTimeout(() => (diagnostics.value = null), 4000);
 }
 // Same icons as the main window's tabs; Activity only while MCP is on (like its tab). Activity opens its own window
-// (user 2026-11-29), the others the main window on that tab. Connections and MCP are Settings tabs (ADR 0045) – the
-// panel's Settings link reaches them.
+// (user 2026-11-29), the others the main window on that page. Connections and the AI pages are pages of the main
+// window's sidebar (ADR 0061) – reached through Connect, or the attention block below.
 // Monitor (ADR 0058): its button carries the worst state's color – the panel stays one glance
 const mon = useMonitor();
 const monitorColor = computed(() => (mon.summary.worst ? STATE_LOOK[mon.summary.worst].color : null));
 const openButtons = computed(() => {
-  const list: { tab: MainTab; title: string; icon: IconName; tip: string }[] = [
+  const list: { tab: MainPage; title: string; icon: IconName; tip: string }[] = [
     { tab: "connect", title: "Connect", icon: "boltHorizontal", tip: "Open the window – Connect" },
     { tab: "data", title: "Data", icon: "stack3d", tip: "Open the window – Data" },
   ];
@@ -111,6 +111,20 @@ const openButtons = computed(() => {
   }
   return list;
 });
+// Attention (ADR 0061): only what needs a click – failing Monitor checks and missing requirements; hidden when nothing.
+const attention = computed(() => {
+  const list: { key: string; text: string; tip: string; color: string; page: MainPage }[] = [];
+  if (st.settings?.monitorEnabled) {
+    for (const c of mon.checks.filter((c) => c.active && (c.state === "failure" || c.state === "blocker")).slice(0, 3)) {
+      list.push({ key: `monitor:${c.id}`, text: `Monitor: ${c.name}`, tip: c.summary || STATE_LOOK[c.state].title, color: STATE_LOOK[c.state].color, page: "monitor" });
+    }
+  }
+  if (st.status?.requirementsMissing) {
+    list.push({ key: "requirements", text: "A needed tool is missing", tip: "Opens Requirements – install commands for every tool", color: "var(--orange)", page: "requirements" });
+  }
+  return list;
+});
+
 // Running calls show as a pulsing dot on the Activity button. The "new calls" count stays in the main window's tab:
 // which calls were seen is tracked per window, the panel would count calls the user already looked at there.
 const act = useMcpActivity();
@@ -165,7 +179,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, () => attention.value.length], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -176,18 +190,18 @@ const update = useAppUpdate();
 <template>
   <div class="panel" :class="{ framed: !isMac() }">
     <header class="row">
-      <div class="col grow">
-        <span class="nowrap">
+      <div class="col grow head">
+        <span class="nowrap clip">
           <strong>MoleCP</strong>
           <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
-          <button
-            v-if="update?.available"
-            class="link small update"
-            v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
-            @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
-          ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
         </span>
-        <span class="muted small">{{ summary }}</span>
+        <span class="muted small clip" v-tip="summary">{{ summary }}</span>
+        <button
+          v-if="update?.available"
+          class="link small update clip"
+          v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
+          @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
+        ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
       </div>
       <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
       <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="b.tip" @click="openTab(b.tab)">
@@ -230,6 +244,15 @@ const update = useAppUpdate();
         </template>
       </template>
       <template v-else>
+        <template v-if="attention.length">
+          <div class="title section-title">Attention</div>
+          <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="api.openMainWindow(a.page)">
+            <Icon name="warning" :style="{ color: a.color }" />
+            <span class="ellipsis">{{ a.text }}</span>
+            <span class="spacer" />
+            <Icon name="chevronRight" :size="10" class="muted" />
+          </button>
+        </template>
         <template v-if="d?.favorites.length">
           <div class="title section-title">Favorites</div>
           <PanelFavoriteRow v-for="g in d.favorites" :key="g.id" :group="g" />
@@ -319,10 +342,15 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .pin-all .rot { transform: rotate(90deg); }
 .indent { padding: 0 14px; }
 .pad { padding: 14px; }
+.attention { width: 100%; height: 24px; padding: 0 14px; border: none; background: none; color: var(--fg); font-size: 12.5px; text-align: left; }
+.attention:hover { background: var(--row-hover); }
 footer { gap: 6px; padding: 8px 10px; flex: none; }
 .links { gap: 4px 12px; flex-wrap: wrap; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .version { margin-left: 5px; }
-.update { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; }
+/* the header text shrinks next to the page buttons instead of running under them; the update link has its own line */
+.head { min-width: 0; align-items: flex-start; }
+.clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update { display: inline-flex; align-items: center; gap: 3px; padding: 0; }
 </style>

@@ -1,4 +1,4 @@
-//! Settings → Requirements (macOS and the Linux packages of ADR 0028): which external tools a
+//! MoleCP → Requirements (macOS and the Linux packages of ADR 0028): which external tools a
 //! feature needs, whether they are installed, and the install command to copy. The app never runs a package manager
 //! itself (brew/apt may ask for the admin password and take a while).
 
@@ -23,6 +23,8 @@ pub struct Requirement {
     /// Instead of copying a command: a button that sets it up (`requirement_action`).
     pub action_title: Option<String>,
     pub note: Option<String>,
+    /// The user ignores this tool (`ignoredRequirements`): listed greyed, no warning anywhere.
+    pub ignored: bool,
 }
 
 impl Requirement {
@@ -36,6 +38,7 @@ impl Requirement {
             detail: None,
             action_title: None,
             note: None,
+            ignored: false,
         }
     }
 }
@@ -82,7 +85,7 @@ pub const MAC_SSHFS: &str = concat!(
     " && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs"
 );
 
-/// Install command of sshfs (Settings → SFTP "not found").
+/// Install command of sshfs (Settings → Network & Mounts "not found").
 pub fn sshfs_install() -> String {
     if cfg!(target_os = "macos") {
         MAC_SSHFS.to_owned()
@@ -126,7 +129,7 @@ pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
     match engine {
         DatabaseEngine::Clickhouse => Some(
             "Downloads the single clickhouse binary into ~/.local/bin, where MoleCP finds it. Elsewhere: set its path \
-             in Settings → Databases."
+             in Settings → Tools."
                 .to_owned(),
         ),
         DatabaseEngine::Mongodb => Some(match Distro::detect() {
@@ -347,7 +350,11 @@ fn aws_install(mac: bool, distro: Distro) -> String {
 /// The requirements of what is in use on this OS. A tool no active module needs is not listed at all (it used to be
 /// listed grey as "optional", which read like something to install for a broad audience – user, 2026-12-01).
 pub fn all(catalog: &Catalog, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
-    needed(Usage::of(catalog, settings), settings, ctx)
+    let mut list = needed(Usage::of(catalog, settings), settings, ctx);
+    for r in &mut list {
+        r.ignored = !r.installed && settings.ignored_requirements.contains(&r.id);
+    }
+    list
 }
 
 fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> {
@@ -622,7 +629,7 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
 }
 
 /// MCP registrations: only while MCP is on, and only for assistants installed on this computer – other assistants
-/// get the entry to add by hand in Settings → MCP.
+/// get the entry to add by hand in AI Assistants → Access.
 fn mcp_clients(settings: &Settings, ctx: &Context) -> Vec<Requirement> {
     let mut list = Vec::new();
     if !settings.mcp_enabled {

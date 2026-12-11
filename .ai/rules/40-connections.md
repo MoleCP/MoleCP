@@ -41,9 +41,9 @@ connections:
         protocol: scp             # optional: no SFTP subsystem – AI file access via ssh ls/find + scp (ADR 0037)
         ai: named                 # files, mount, folder: AI file access auto | named | off (files/mount default off)
         hidden-files: yes         # optional: share names starting with "." (default no)
-        summaries: never          # optional: never | session | always – overrides Settings → MCP
-        max-age: 48               # optional: hours – metadata age, overrides Settings → MCP
-        max-file-size: 25         # optional: MB 1–100 – largest file read_file hands over, overrides Settings → MCP
+        summaries: never          # optional: never | session | always – overrides AI Assistants → Access
+        max-age: 48               # optional: hours – metadata age, overrides AI Assistants → Access
+        max-file-size: 25         # optional: MB 1–100 – largest file read_file hands over, overrides AI Assistants → Access
       - type: files               # a further files module (ADR 0048) needs a name; `files` / `mount` are reserved
         name: logs                # own AI source files:reports1/logs, own browser button (`reports1+logs` in the UI)
         path: /var/log/reports
@@ -96,7 +96,7 @@ connections:
 ```
 
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
-  on for the module (Settings → MCP → APIs) and confirms each call. Every operation is reviewed once (read / write /
+  on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /
   excluded); `exclude` from the file cannot be undone on a device. Device settings (`apiModules`: review, write
   access, client certificate / key / CA file) and login values (`api <connection id>/<module>` in `secrets.bin`)
   never go into the file. `mtls: yes` asks for a client certificate on the device.
@@ -142,7 +142,7 @@ connections:
   connection/database starts with `scope:` and holds its terms under `terms:` (ADR 0044; a term's own scope must lie
   inside it); without `scope` it stays a plain list. Round trip: `--render-glossary` twice.
 - Remote MCP over `http://` to another machine without a tunnel is a warning (`connections::is_unencrypted_mcp_url`
-  – import review, Settings → MCP, editor); OAuth endpoints from the server's metadata must be https / loopback /
+  – import review, AI Assistants → Sources, editor); OAuth endpoints from the server's metadata must be https / loopback /
   the MCP host when it is http already (`remote::login_endpoint_allowed`). `control.path` outside `~/`/`%d/` is an
   import risk (ADR 0046).
 - Local port conventions: MySQL forwards 33xxx, other services 48xxx, remote MCP 489xx. Avoid

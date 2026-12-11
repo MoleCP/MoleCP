@@ -1,16 +1,18 @@
 // Hash routes: one bundle for every window (Rust loads index.html#/<route> per window).
-//   #/                   main window (optional ?tab=connect|data|activity, Data: &section=databases|glossary|catalog)
+//   #/                   main window (optional ?tab=<MainPage>, Sources: &section=remote|apis|files, Connections:
+//                        &connection=<id>&focus=hostKey|endpointHostKey&n=<nonce> – a host key pin, ADR 0050)
 //   #/panel              menu bar panel (macOS)
-//   #/settings[/<tab>[/<section>]] settings window (Connections: servers|export, MCP: general|remote|files)
+//   #/settings[/<tab>]   settings window (general|logins|network|tools – ADR 0061; older tab ids are mapped)
 //   #/browser/<id>[/sftp] file browser window
 //   #/dialog/<id>        askpass / approval dialog window
 //   #/activity           MCP activity in its own window (ADR 0040)
+//   #/page/<page>        a sidebar page in its own window (ADR 0061 addendum; not data / activity)
 //   #/setup              setup wizard (first start, Settings → General → Run Setup Again)
 //   #/update             What's new window of a newer version (app start, panel link, Settings → General)
 import { ref } from "vue";
-import type { DataSection, MainTab, SettingsSection, SettingsTab } from "./api";
+import type { MainPage, SettingsTab, SourcesSection } from "./api";
 
-/** Settings → Connections opened at a host key pin (refused host key, known_hosts conflict – ADR 0050). */
+/** The Connections page opened at a host key pin (refused host key, known_hosts conflict – ADR 0050). */
 export interface HostKeyPinTarget {
   connection: string;
   field: "hostKey" | "endpointHostKey";
@@ -19,24 +21,51 @@ export interface HostKeyPinTarget {
 }
 
 export type Route =
-  | { name: "main"; tab: MainTab | null; section: DataSection | null }
+  | { name: "main"; tab: MainPage | null; section: SourcesSection | null; pin: HostKeyPinTarget | null }
   | { name: "panel" }
-  | { name: "settings"; tab: SettingsTab | null; section: SettingsSection | null; pin: HostKeyPinTarget | null }
+  | { name: "settings"; tab: SettingsTab | null }
   | { name: "browser"; server: string; sftp: boolean }
   | { name: "dialog"; id: number }
   | { name: "data"; windowId: string }
   | { name: "activity" }
+  | { name: "page"; page: MainPage }
   | { name: "setup" }
   | { name: "update" };
 
-const tabs: MainTab[] = ["connect", "data", "monitor", "activity"];
-const dataSections: DataSection[] = ["databases", "glossary", "catalog"];
-const settingsTabs: SettingsTab[] = ["general", "ssh", "secrets", "sftp", "databases", "connections", "mcp", "requirements"];
-/** Sections per settings tab – anything else is ignored. */
-const settingsSections: Partial<Record<SettingsTab, SettingsSection[]>> = {
-  connections: ["servers", "export"],
-  mcp: ["general", "remote", "files"],
-};
+export const MAIN_PAGES: MainPage[] = [
+  "connect",
+  "data",
+  "monitor",
+  "activity",
+  "glossary",
+  "catalog",
+  "sources",
+  "access",
+  "connections",
+  "export",
+  "requirements",
+];
+const sourcesSections: SourcesSection[] = ["remote", "apis", "files"];
+export const SETTINGS_TABS: SettingsTab[] = ["general", "logins", "network", "tools"];
+
+/** A settings tab id – also the ids of builds before ADR 0061 (stored `ui.settingsTab`, old links): their content
+ *  moved into one of the four tabs (or to the main window – then General). */
+export function settingsTabOf(id: string | null | undefined): SettingsTab | null {
+  if (!id) return null;
+  if ((SETTINGS_TABS as string[]).includes(id)) return id as SettingsTab;
+  if (id === "ssh" || id === "secrets" || id === "databases") return "logins";
+  if (id === "sftp") return "network";
+  return null;
+}
+
+/** A main window page id – also the tabs / Data sections of builds before ADR 0061. */
+export function mainPageOf(id: string | null | undefined): MainPage | null {
+  if (!id) return null;
+  if ((MAIN_PAGES as string[]).includes(id)) return id as MainPage;
+  if (id === "servers") return "connections";
+  if (id === "mcp") return "access";
+  return null;
+}
 
 export function parse(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
@@ -48,19 +77,8 @@ export function parse(hash: string): Route {
       return { name: "setup" };
     case "update":
       return { name: "update" };
-    case "settings": {
-      const t = parts[1] as SettingsTab | undefined;
-      const tab = t && settingsTabs.includes(t) ? t : null;
-      const s = parts[2] as SettingsSection | undefined;
-      const section = tab && s && settingsSections[tab]?.includes(s) ? s : null;
-      const params = new URLSearchParams(query);
-      const connection = params.get("connection");
-      const focus = params.get("focus");
-      const field: HostKeyPinTarget["field"] | null = focus === "hostKey" || focus === "endpointHostKey" ? focus : null;
-      const pin: HostKeyPinTarget | null =
-        tab === "connections" && connection && field ? { connection, field, nonce: params.get("n") ?? "" } : null;
-      return { name: "settings", tab, section, pin };
-    }
+    case "settings":
+      return { name: "settings", tab: settingsTabOf(parts[1]) };
     case "browser":
       return { name: "browser", server: parts[1] ?? "", sftp: parts[2] === "sftp" };
     case "dialog":
@@ -69,14 +87,24 @@ export function parse(hash: string): Route {
       return { name: "data", windowId: parts[1] ?? "" };
     case "activity":
       return { name: "activity" };
+    case "page": {
+      const page = mainPageOf(parts[1]);
+      if (page === "activity") return { name: "activity" };
+      if (page && page !== "data") return { name: "page", page };
+      return { name: "main", tab: page, section: null, pin: null };
+    }
     default: {
       const params = new URLSearchParams(query);
-      const t = params.get("tab") as MainTab | null;
-      const s = params.get("section") as DataSection | null;
+      const tab = mainPageOf(params.get("tab"));
+      const s = params.get("section") as SourcesSection | null;
+      const connection = params.get("connection");
+      const focus = params.get("focus");
+      const field: HostKeyPinTarget["field"] | null = focus === "hostKey" || focus === "endpointHostKey" ? focus : null;
       return {
         name: "main",
-        tab: t && tabs.includes(t) ? t : null,
-        section: t === "data" && s && dataSections.includes(s) ? s : null,
+        tab,
+        section: tab === "sources" && s && sourcesSections.includes(s) ? s : null,
+        pin: tab === "connections" && connection && field ? { connection, field, nonce: params.get("n") ?? "" } : null,
       };
     }
   }
@@ -93,5 +121,5 @@ window.addEventListener("hashchange", () => {
 export function consumeMainQuery() {
   if (route.value.name !== "main" || !window.location.hash.includes("?")) return;
   history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}#/`);
-  route.value = { name: "main", tab: null, section: null };
+  route.value = { name: "main", tab: null, section: null, pin: null };
 }

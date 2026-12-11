@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// Data tab → Data Catalog → APIs (ADR 0060): the API description AI assistants read through api_list /
+// AI Assistants → Data Catalog → APIs (ADR 0060): the API description AI assistants read through api_list /
 // api_describe – source (uploaded file or URL, also an external one), operations by tag with their AI access, and
 // the text api_describe returns for one operation. Excluded operations are shown greyed with the reason; AI
 // assistants never see them.
 import { computed, ref, watch } from "vue";
 import { api, type ApiModuleView, type ApiOperationView } from "../../lib/api";
 import { wordsQuery } from "../../lib/search";
+import { goTo } from "../../stores/navigation";
 import { dateText } from "../../components/data/dataFormat";
 import { vDtip } from "../../components/data/tooltip";
 import DIcon from "../../components/data/DIcon.vue";
@@ -53,7 +54,7 @@ function accessText(op: ApiOperationView): string {
 }
 function accessTip(op: ApiOperationView): string {
   if (op.excluded) return `Excluded – AI assistants do not see it and requests to it are refused: ${op.excluded}`;
-  if (op.pending) return "Not reviewed yet – AI assistants see it only after the review in Settings → MCP → APIs";
+  if (op.pending) return "Not reviewed yet – AI assistants see it only after the review in AI Assistants → Sources → APIs";
   if (op.offered === "write") return "AI assistants may call it; every call asks you first";
   return "AI assistants may call it (read)";
 }
@@ -116,7 +117,7 @@ const sourceText = computed(() => {
       </span>
       <div class="d-row">
         <span class="d-muted">Login and AI access:</span>
-        <button class="d-link" v-dtip="'Settings → MCP → APIs'" @click="api.openSettings('mcp', 'apis')">APIs…</button>
+        <button class="d-link" v-dtip="'AI Assistants → Sources → APIs'" @click="goTo('sources', 'apis')">APIs…</button>
         <span v-if="module.pending" class="d-warn-text d-caption">{{ module.pending }} not reviewed</span>
       </div>
       <span v-if="module.ai === 'named'" class="d-muted d-row" style="gap: 5px">

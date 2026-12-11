@@ -102,7 +102,7 @@ export async function closeCurrentWindow(): Promise<void> {
 }
 
 /** Asks before the window closes (red button, Close, ⌘W): `block()` returning true keeps it open and calls `ask()` –
- *  e.g. unsaved connections in Settings → Connections. Returns an unsubscribe function. */
+ *  e.g. unsaved connections in Connections. Returns an unsubscribe function. */
 export async function guardWindowClose(block: () => boolean, ask: () => void): Promise<() => void> {
   if (inTauri) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");

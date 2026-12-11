@@ -80,7 +80,7 @@ pub enum IdentityAuth {
 }
 
 /// A personal SSH login (ADR 0030): user and key or password. One is the default for servers without an own login;
-/// others are assigned per server in Settings → Connections (`identityAssignments`).
+/// others are assigned per server in Connections (`identityAssignments`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshIdentity {
     pub id: String,
@@ -244,14 +244,14 @@ pub enum Appearance {
 #[allow(clippy::struct_excessive_bools)] // one bool per settings switch – the keys are the file format
 pub struct Settings {
     /// Personal SSH logins (ADR 0030). Empty = no identity: ssh uses the local user name and its default keys
-    /// (`id_ed25519`, `id_ed25519_sk`, …). Users with a security key add an identity with it in Settings → SSH, so
+    /// (`id_ed25519`, `id_ed25519_sk`, …). Users with a security key add an identity with it in Settings → Logins & Keychain, so
     /// the app knows to wait for the key (`uses_security_key`).
     #[serde(default)]
     pub ssh_identities: Vec<SshIdentity>,
     /// Id of the identity used by servers without an own login (empty = none).
     #[serde(default)]
     pub default_identity: String,
-    /// Server id → identity id, chosen in Settings → Connections's personal settings.
+    /// Server id → identity id, chosen in Connections's personal settings.
     #[serde(default)]
     pub identity_assignments: BTreeMap<String, String>,
     /// Servers in the SSH export.
@@ -353,6 +353,10 @@ pub struct Settings {
     /// The version whose What's new window was shown – the app starts at every login, so it is remembered here.
     #[serde(default)]
     pub update_shown: Option<String>,
+    /// MoleCP → Requirements → "Ignore": ids of missing tools the user does not want (e.g. the VS Code MCP entry
+    /// without VS Code). They stay listed, greyed, but raise no warning in the sidebar, the panel or Settings.
+    #[serde(default)]
+    pub ignored_requirements: Vec<String>,
     #[serde(default = "yes")]
     pub launch_at_login: bool,
     /// "Open at login" reached the OS once – at the first start (default on) or by the toggle. From then on only the
@@ -366,7 +370,7 @@ pub struct Settings {
     /// requests, no MCP tools. The setup wizard asks once.
     #[serde(default)]
     pub monitor_enabled: bool,
-    /// Settings → MCP → "Monitor tools": `monitor_status` / `monitor_page` for AI assistants (each check still
+    /// AI Assistants → Access → "Monitor tools": `monitor_status` / `monitor_page` for AI assistants (each check still
     /// decides what it shares – default nothing). Effective only while MCP and Monitor are on.
     #[serde(default = "yes")]
     pub monitor_mcp: bool,
@@ -462,6 +466,7 @@ fn unreachable_defaults() -> Settings {
         update_check: true,
         update_popup: true,
         update_shown: None,
+        ignored_requirements: Vec::new(),
         launch_at_login: true,
         launch_at_login_applied: false,
         mcp_enabled: true,

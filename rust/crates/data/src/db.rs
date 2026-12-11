@@ -117,7 +117,7 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
         (DatabaseEngine::Sqlite, true) => "brew install sqlite",
         (DatabaseEngine::Sqlite, false) => "sudo apt install sqlite3 (or your distribution's sqlite3)",
         (DatabaseEngine::Mongodb, true) => "brew install mongosh",
-        (DatabaseEngine::Mongodb, false) => "MongoDB's mongosh package (Settings → Requirements shows the command)",
+        (DatabaseEngine::Mongodb, false) => "MongoDB's mongosh package (MoleCP → Requirements shows the command)",
         (DatabaseEngine::Redis, true) => "brew install redis",
         (DatabaseEngine::Redis, false) => "sudo apt install redis-tools (or your distribution's redis-cli)",
     }
@@ -808,7 +808,7 @@ fn sqlite_connection(
         Some(
             client_path(DatabaseEngine::Sqlite, settings.client_setting(DatabaseEngine::Sqlite)).ok_or_else(|| {
                 DatabaseError::new(format!(
-                    "No sqlite3 on this computer – install it with `{}` or set the path in Settings → Databases.",
+                    "No sqlite3 on this computer – install it with `{}` or set the path in Settings → Tools.",
                     install_hint(DatabaseEngine::Sqlite)
                 ))
             })?,
@@ -887,7 +887,7 @@ impl std::error::Error for DatabaseError {}
 pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &str, password: Option<bool>) -> String {
     // the login is set where the database is defined: its module (ADR 0035)
     let place = format!(
-        "Settings → Connections → {} → module “{}” ({}) → Your settings → Login",
+        "Connections → {} → module “{}” ({}) → Your settings → Login",
         source.server,
         source.label,
         source.engine.title()
@@ -905,7 +905,7 @@ pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &s
             }
         ),
         Some(login) if password == Some(false) => format!(
-            "No password is saved for the database login “{}” – set it in MoleCP: Settings → Databases → Edit.",
+            "No password is saved for the database login “{}” – set it in MoleCP: Settings → Logins & Keychain → Database logins → Edit.",
             login.title()
         ),
         Some(login) => format!(
@@ -1017,7 +1017,7 @@ pub fn database_connection(
     let Some(client) = client_path(engine, configured) else {
         let name = engine.client_name();
         return Err(DatabaseError::new(format!(
-            "No {name} client found – install it with `{}` or set the path in Settings → Databases.",
+            "No {name} client found – install it with `{}` or set the path in Settings → Tools.",
             install_hint(engine)
         )));
     };
@@ -1109,7 +1109,7 @@ mod tests {
         );
         assert!(hint.contains("“pwuser” without password (MySQL auth_socket)"), "{hint}");
         assert!(
-            hint.contains("Settings → Connections → multi → module “mysql-socket” (MySQL) → Your settings → Login"),
+            hint.contains("Connections → multi → module “mysql-socket” (MySQL) → Your settings → Login"),
             "{hint}"
         );
         let login = logins::new_login("ro", "reader", "");

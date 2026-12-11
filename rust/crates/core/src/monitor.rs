@@ -63,7 +63,7 @@ impl Level {
     }
 }
 
-/// What AI assistants may see of a check (Settings → MCP → Monitor tools must be on as well).
+/// What AI assistants may see of a check (AI Assistants → Access → Monitor must be on as well).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum McpAccess {
     #[default]

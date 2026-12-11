@@ -150,6 +150,7 @@ const settings: Settings = {
   showWindowAtLaunch: false,
   updateCheck: true,
   updatePopup: true,
+  ignoredRequirements: ["opencode"],
   monitorEnabled: true,
   monitorMcp: true,
   launchAtLogin: true,
@@ -637,7 +638,7 @@ const remoteServers: RemoteServerView[] = [
     ],
   },
 ];
-/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as Settings → MCP shows it – one review for both. */
+/** The Data tab's mock MCP server (mock-data.ts, ADR 0036) as AI Assistants → Sources shows it – one review for both. */
 function dataMcpView(): RemoteServerView {
   const tools = mcpMock.tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: true, state: t.state, access: t.access }));
   return {
@@ -888,7 +889,7 @@ function secrets(): SecretsStatus {
     vault: {
       state: savedSecrets.length || vaultState !== "open" ? vaultState : "empty",
       needsRecovery: ["missingKey", "wrongKey", "damaged"].includes(vaultState),
-      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
+      problem: vaultState === "missingKey" ? "The master key of the secrets file is missing – enter it in Settings → Logins & Keychain (e.g. the copy in your password manager) or discard the saved values." : null,
       provider: null,
       file: "~/Library/Application Support/MoleCP/secrets.bin",
       mode: unlockMode,
@@ -945,19 +946,23 @@ function settingsStatus(): SettingsStatus {
       binary: "/Applications/MoleCP.app/Contents/MacOS/molecp-cli",
       manualEntry: '{\n  "mcpServers": {\n    "MoleCP": {\n      "args": [\n        "--mcp"\n      ],\n      "command": "/Applications/MoleCP.app/Contents/MacOS/molecp-cli"\n    }\n  }\n}',
     },
-    requirementsMissing: !settings.psqlPath,
+    requirementsMissing: requirements().some((r) => !r.installed && !r.ignored),
   };
 }
 function requirements(): Requirement[] {
+  const ignored = settings.ignoredRequirements ?? [];
+  return requirementList().map((r) => ({ ...r, ignored: !r.installed && ignored.includes(r.id) }));
+}
+function requirementList(): Omit<Requirement, "ignored">[] {
   return [
     { id: "brew", name: "Homebrew", feature: "installs the tools below", installed: true, command: null, detail: null, actionTitle: null, note: null },
     { id: "openssh", name: "OpenSSH (Homebrew)", feature: "tunnels, terminal and mounts with a security key", installed: true, command: "brew install openssh", detail: null, actionTitle: null, note: null },
     { id: "sshfs", name: "sshfs + FUSE-T", feature: "SFTP mounts in Finder (the file browser works without)", installed: true, command: "brew tap macos-fuse-t/homebrew-cask && brew trust --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs", detail: null, actionTitle: null, note: null },
     { id: "mysql", name: "MySQL client", feature: "Data tab and MCP: MySQL queries", installed: true, command: "brew install mysql-client", detail: null, actionTitle: null, note: null },
     { id: "psql", name: "PostgreSQL client", feature: "Data tab and MCP: PostgreSQL queries", installed: !!settings.psqlPath, command: "brew install libpq", detail: null, actionTitle: null, note: null },
-    { id: "claudeCode", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: settingsStatus().mcp.clients[0]?.command ?? null, detail: null, actionTitle: null, note: null },
+    { id: "claudeCode", name: "MCP in Claude Code", feature: "Claude Code: access to this app", installed: true, command: mockClients()[0]?.command ?? null, detail: null, actionTitle: null, note: null },
     { id: "claudeDesktop", name: "MCP in Claude Desktop", feature: "Claude chat app: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to Claude Desktop", note: null },
-    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: settingsStatus().mcp.clients.find((c) => c.id === "opencode")?.hint ?? null },
+    { id: "opencode", name: "MCP in OpenCode", feature: "OpenCode: access to this app", installed: false, command: null, detail: null, actionTitle: "Add to OpenCode", note: mockClients().find((c) => c.id === "opencode")?.hint ?? null },
   ];
 }
 
@@ -976,7 +981,8 @@ const MOCK_UPDATE: UpdateAvailable = {
   fileName: "MoleCP_0.14.0_macos_universal.dmg",
   platform: "macOS",
   installHint:
-    "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not notarized: allow it once in System Settings → Privacy & Security → Open Anyway.",
+    "Quit MoleCP, open the disk image and drag MoleCP onto Applications (replace). The app is not notarized: run the command below once in Terminal, or allow it in System Settings → Privacy & Security → Open Anyway.",
+  quarantineCommand: "xattr -dr com.apple.quarantine /Applications/MoleCP.app",
   // invented notes in the shape Rust sends (molecp_core::update::note_blocks)
   notes: [
     {
@@ -1007,22 +1013,23 @@ let updateView: UpdateView = {
   checking: false,
   checkedAt: "2026-12-08 09:12:00",
   error: null,
-  available: location.hash.startsWith("#/update") ? MOCK_UPDATE : null,
+  available: /^#\/(update|panel)/.test(location.hash) ? MOCK_UPDATE : null,
 };
 const mockUpdate = (): UpdateView => (settings.updateCheck ? updateView : { ...updateView, checkedAt: null, available: null });
 
 const handlers: Record<string, (a: Args) => unknown> = {
   app_info: () => ({ version: "Beta", os: navigator.platform.toLowerCase().includes("linux") ? "linux" : "macos", buildTime: "2026-11-21 13:03 UTC", appearance: settings.appearance }),
   activity_window_open: () => openWindow("#/activity"),
+  page_window_open: (a) => openWindow(`#/page/${str(a, "page")}`),
   open_main_window: (a) => {
-    if (location.hash.startsWith("#/panel")) openWindow(`#/${a["tab"] ? "?tab=" + str(a, "tab") : ""}`);
-    else if (a["tab"]) location.hash = `#/?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}`;
+    const query = a["tab"] ? `?tab=${str(a, "tab")}${a["section"] ? `&section=${str(a, "section")}` : ""}` : "";
+    if (location.hash === "" || location.hash === "#/" || location.hash.startsWith("#/?")) location.hash = `#/${query}`;
+    else openWindow(`#/${query}`);
   },
   open_setup: () => {
     window.open(`${window.location.pathname}#/setup`, "_blank");
   },
-  open_settings: (a) =>
-    openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}${a["tab"] && a["section"] ? "/" + str(a, "section") : ""}`),
+  open_settings: (a) => openWindow(`#/settings${a["tab"] ? "/" + str(a, "tab") : ""}`),
   mount_folder_open: () => console.info("[mock] open mount folder"),
   choose_database_file: () => "~/data/notes.db",
   choose_folder: (a) => (a["purpose"] === "mount" ? "~/MoleCP/shop" : "~/Dropbox/Shared"),
@@ -1036,7 +1043,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
           ...(s.sftp?.host === host ? [{ id: s.id, sftp: true }] : []),
         ])[0];
     if (!owner) throw new Error(`No connection pins the host key of ${host}`);
-    openWindow(`#/settings/connections/servers?connection=${encodeURIComponent(owner.id)}&focus=${owner.sftp ? "endpointHostKey" : "hostKey"}&n=${Date.now()}`);
+    openWindow(`#/?tab=connections&connection=${encodeURIComponent(owner.id)}&focus=${owner.sftp ? "endpointHostKey" : "hostKey"}&n=${Date.now()}`);
   },
   open_browser: (a) => openWindow(`#/browser/${str(a, "server")}${a["sftp"] ? "/sftp" : ""}`),
   quit_app: () => console.info("[mock] quit"),
@@ -1216,6 +1223,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
     if (g) g.name = str(a, "name");
     changed();
+  },
+  favorite_order: (a) => {
+    const ids = a["groups"] as string[];
+    const sorted = ids.map((id) => settings.favoriteGroups.find((g) => g.id === id)).filter((g): g is FavoriteGroup => !!g);
+    if (sorted.length === settings.favoriteGroups.length) settings.favoriteGroups = sorted;
   },
   favorite_delete: (a) => {
     settings.favoriteGroups = settings.favoriteGroups.filter((x) => x.id !== a["group"]);

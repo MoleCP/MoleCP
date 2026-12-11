@@ -90,7 +90,7 @@ pub fn endpoint(catalog: &Catalog, key: &str) -> Option<Endpoint> {
 /// Why a remote request failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteError {
-    /// OAuth: no (valid) login – "Log in" in Settings → MCP.
+    /// OAuth: no (valid) login – "Log in" in AI Assistants → Sources.
     NeedsLogin,
     /// OAuth: a saved login may exist, but the saved passwords stay locked (unlock prompt cancelled) or the secret
     /// store could not be read – never reported as "not logged in" (that sent the user to a needless new login after
@@ -108,7 +108,7 @@ impl RemoteError {
     pub fn text(&self, ep: &Endpoint) -> String {
         match self {
             Self::NeedsLogin => format!(
-                "{}: not logged in – click “Log in” in MoleCP (Settings → Connections → the connection's MCP login, or MCP \
+                "{}: not logged in – click “Log in” in MoleCP (Connections → the connection's MCP login, or MCP \
                  tab → Remote Servers)",
                 ep.title()
             ),
@@ -548,7 +548,7 @@ impl Remote {
         params: &Value,
     ) -> Result<Value, RemoteError> {
         let curl = molecp_engine::config::Tools::curl()
-            .ok_or_else(|| RemoteError::Failed("curl is not installed (Settings → Requirements)".into()))?;
+            .ok_or_else(|| RemoteError::Failed("curl is not installed (MoleCP → Requirements)".into()))?;
         let (url, connect_to) = Self::target(app, ep)?;
         let mut bearer = Self::bearer(&curl, secrets, ep, false)?;
         for attempt in 0..3 {
@@ -658,7 +658,7 @@ impl Remote {
         ep: &Endpoint,
         open_url: &dyn Fn(&str) -> Result<(), String>,
     ) -> Result<(), String> {
-        let curl = molecp_engine::config::Tools::curl().ok_or("curl is not installed (Settings → Requirements)")?;
+        let curl = molecp_engine::config::Tools::curl().ok_or("curl is not installed (MoleCP → Requirements)")?;
         let (url, connect_to) = Self::target(app, ep).map_err(|e| e.text(ep))?;
         let get = |u: &str| -> Option<Value> {
             let same_host = connect_to.as_ref().filter(|_| pure::origin(u) == pure::origin(&url));
@@ -847,7 +847,7 @@ fn review_of(device: Option<&RemoteMcpSettings>, tool: &str) -> Option<Reviewed>
     })
 }
 
-/// State of every cached tool for the review in Settings → MCP.
+/// State of every cached tool for the review in AI Assistants → Sources.
 pub fn review_states(cache: &ToolCache, device: Option<&RemoteMcpSettings>) -> Vec<(RemoteTool, ToolState)> {
     cache
         .tools

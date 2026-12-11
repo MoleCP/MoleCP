@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Settings → Connections: login and tool review of the connection's MCP modules (ADR 0034), right below the modules – the
+// Connections: login and tool review of the connection's MCP modules (ADR 0034), right below the modules – the
 // same card as MCP → Remote Servers, each links to the other place (user's wish 2026-11-26: Settings → MCP was hard to
 // find). Only on this machine, applied immediately; shown for saved modules (keyed `<connection id>/<module>`).
 import { computed, ref, watch } from "vue";

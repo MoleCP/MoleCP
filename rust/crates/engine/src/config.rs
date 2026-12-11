@@ -187,7 +187,7 @@ pub const SSM_PLUGIN_CANDIDATES: &[&str] = &[
     "/home/linuxbrew/.linuxbrew/bin/session-manager-plugin",
 ];
 
-/// The installed AWS CLI and Session Manager plugin (ADR 0047; Settings → Requirements shows both).
+/// The installed AWS CLI and Session Manager plugin (ADR 0047; MoleCP → Requirements shows both).
 pub fn aws_cli() -> Option<PathBuf> {
     AWS_CANDIDATES.iter().map(PathBuf::from).find(|p| is_executable(p))
 }

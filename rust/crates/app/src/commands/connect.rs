@@ -92,6 +92,7 @@ pub const COMMANDS: &[&str] = &[
     "favorite_create",
     "favorite_rename",
     "favorite_delete",
+    "favorite_order",
     "favorite_toggle",
     // file browser
     "browser_state",
@@ -171,6 +172,7 @@ pub fn handler() -> Handler {
         favorite_create,
         favorite_rename,
         favorite_delete,
+        favorite_order,
         favorite_toggle,
         browser_state,
         browser_connect,
@@ -468,8 +470,8 @@ pub fn quit(app: &AppHandle) {
 // MARK: App / windows
 
 #[tauri::command]
-async fn open_settings(app: AppHandle, tab: Option<String>, section: Option<String>) -> CmdResult<()> {
-    windows::open_settings(&app, tab.as_deref(), section.as_deref())
+async fn open_settings(app: AppHandle, tab: Option<String>) -> CmdResult<()> {
+    windows::open_settings(&app, tab.as_deref())
 }
 
 /// Settings → General → "Run Setup Again".
@@ -494,7 +496,7 @@ async fn open_host_key_pin(
     .map_err(|e| e.to_string())?
 }
 
-/// "Test" of a saved database module in Settings → Connections (ADR 0052, `SQLite` first): connects the way the Data
+/// "Test" of a saved database module in Connections (ADR 0052, `SQLite` first): connects the way the Data
 /// tab does and counts the tables – the message names what is missing (sqlite3 on the server, the file, a login).
 #[tauri::command]
 async fn database_test(app: AppHandle, server: String, module: String) -> CmdResult<String> {
@@ -554,7 +556,7 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
     .map_err(|e| e.to_string())?
 }
 
-/// Settings → Mounts → "Show in Finder": the mount folder itself (never a mount point below it – the Finder lists
+/// Settings → Network & Mounts → "Show in Finder": the mount folder itself (never a mount point below it – the Finder lists
 /// them, the app does not touch them).
 #[tauri::command]
 async fn mount_folder_open(app: AppHandle) -> CmdResult<()> {
@@ -1212,6 +1214,19 @@ async fn favorite_rename(app: AppHandle, group: String, name: String) -> CmdResu
     .await
 }
 
+/// Favorites groups in a new order (drag and drop on the Connect page): `groups` = every group id once.
+#[tauri::command]
+async fn favorite_order(app: AppHandle, groups: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let mut result = Ok(());
+        core.update_settings(|s| {
+            result = molecp_core::order::reorder(&mut s.favorite_groups, &groups, |g| g.id.as_str());
+        });
+        result
+    })
+    .await
+}
+
 #[tauri::command]
 async fn favorite_delete(app: AppHandle, group: String) -> CmdResult<()> {
     blocking(app, move |core| {
@@ -1561,6 +1576,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 74);
+        assert_eq!(COMMANDS.len(), 75);
     }
 }

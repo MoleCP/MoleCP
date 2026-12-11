@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Connections list (ADR 0033): groups (jump host groups first), one compact row per connection with its module icons
-// (details as tooltip), personal marker, team tags, and a "Connect" checkbox per saved SSH connection.
+// (details as tooltip), personal marker, team tags, and a "Connect" checkbox per saved SSH connection. Rows sort by drag
+// and drop inside their group (handle at the left edge) – the file keeps the order, so Connect and the menu bar follow.
 import { computed } from "vue";
+import { useDragSort } from "../../lib/dragSort";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
 import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
@@ -49,6 +51,29 @@ function moduleTip(d: ConnectionDraft, m: ModuleDraft): string {
   const info = MODULE_INFO[m.type];
   return [m.name ? `${info.title} “${m.name}”` : info.title, ...moduleSummary(d, m)].join("\n");
 }
+// one sorter for every group: `sortSection` = the group of the row being moved
+let sortSection: ConnectionDraft[] = [];
+let sortName = "";
+const sorter = useDragSort((from, to) => {
+  const moving = sortSection[from];
+  const target = sortSection[to];
+  if (moving && target) cs.moveDraft(moving.id, target.id, to > from);
+});
+function startSort(e: PointerEvent, sec: { name: string; drafts: ConnectionDraft[] }, i: number) {
+  sortSection = sec.drafts;
+  sortName = sec.name;
+  sorter.start(e, i);
+}
+function keySort(e: KeyboardEvent, sec: { name: string; drafts: ConnectionDraft[] }, i: number) {
+  sortSection = sec.drafts;
+  sortName = sec.name;
+  sorter.key(e, i, sec.drafts.length);
+}
+const sortClass = (name: string, i: number) =>
+  sortName === name && sorter.state.value
+    ? { "sort-moving": sorter.state.value.from === i, "sort-before": sorter.lineBefore(i), "sort-after": sorter.lineAfter(i) }
+    : {};
+
 /** Modules shown as icons; several of one type stay separate (several databases). */
 const chips = (d: ConnectionDraft) => d.modules;
 </script>
@@ -64,7 +89,7 @@ const chips = (d: ConnectionDraft) => d.modules;
         @change="setConnect(allIds, $event)"
       />
     </div>
-    <section v-for="sec in sections" :key="sec.name">
+    <section v-for="sec in sections" :key="sec.name" data-sort-list>
       <div class="shead row">
         <span class="section-title grow">{{ sec.name }}</span>
         <TriCheckbox
@@ -76,12 +101,22 @@ const chips = (d: ConnectionDraft) => d.modules;
         />
       </div>
       <div
-        v-for="d in sec.drafts"
+        v-for="(d, i) in sec.drafts"
         :key="d.id"
         class="srow"
-        :class="{ selected: d.id === cs.selectedId }"
+        data-sort-row
+        :class="{ selected: d.id === cs.selectedId, ...sortClass(sec.name, i) }"
         @click="cs.selectedId = d.id"
       >
+        <button
+          v-if="sec.drafts.length > 1"
+          class="sort-handle"
+          v-tip="'Drag to sort inside the group (↑ / ↓) – Connect and the menu bar follow after Save'"
+          aria-label="Move connection"
+          @click.stop
+          @pointerdown.stop="startSort($event, sec, i)"
+          @keydown="keySort($event, sec, i)"
+        ><Icon name="grip" :size="12" /></button>
         <Icon :name="rowIcon(d)" class="muted" />
         <div class="col grow">
           <span class="row name">
@@ -116,7 +151,8 @@ const chips = (d: ConnectionDraft) => d.modules;
 .slist { height: 100%; padding: 4px 8px 10px; background: var(--pane); }
 .shead { padding: 10px 6px 4px; }
 .shead.all { padding: 6px 6px 4px; border-bottom: 0.5px solid var(--line-strong); }
-.srow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; }
+.srow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; position: relative; }
+.srow .sort-handle { position: absolute; left: -7px; top: 50%; transform: translateY(-50%); }
 .srow:hover { background: var(--row-hover); }
 .srow.selected { background: var(--row-select); }
 .name { gap: 4px; min-width: 0; }

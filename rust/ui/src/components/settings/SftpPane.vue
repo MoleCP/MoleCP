@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Settings → Mounts (tab id `sftp`): sshfs, the mount folder and – folded away – sshfs options. Shown only once a
-// connection has a mount module; the file browser needs none of this (user, 2026-12-01).
+// Mount settings in two parts (ADR 0061): `mounts` – the mount folder and, folded away, sshfs options (Settings →
+// Network & Mounts); `tools` – the sshfs path (Settings → Tools). Shown only once a connection has a mount module; the
+// file browser needs none of this (user, 2026-12-01).
 import { computed } from "vue";
 import { api } from "../../lib/api";
 import { isMac } from "../../lib/platform";
@@ -9,13 +10,14 @@ import Icon from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 import ToolPathField from "./ToolPathField.vue";
 
+defineProps<{ part: "mounts" | "tools" }>();
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
 </script>
 
 <template>
-  <template v-if="s && status">
+  <template v-if="s && status && part === 'tools'">
     <SettingsRow label="sshfs">
       <ToolPathField
         field="sshfsPath"
@@ -25,6 +27,8 @@ const status = computed(() => st.status);
         :install="status.tools.sshfs.install"
       />
     </SettingsRow>
+  </template>
+  <template v-if="s && status && part === 'mounts'">
     <SettingsRow label="Mount folder">
       <div class="row">
         <input class="w260" :value="s.mountBase" placeholder="~/mnt" @input="st.patch({ mountBase: ($event.target as HTMLInputElement).value })" />

@@ -225,7 +225,7 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
             <option value="status">Status only</option>
             <option value="content">Status + page text</option>
           </select>
-          <span class="muted small">Needs MCP and Settings → MCP → Monitor tools. Page text = visible text of the last check (≤ 100 KB), never headers or cookies.</span>
+          <span class="muted small">Needs MCP and AI Assistants → Access → Monitor. Page text = visible text of the last check (≤ 100 KB), never headers or cookies.</span>
         </div>
       </div>
 

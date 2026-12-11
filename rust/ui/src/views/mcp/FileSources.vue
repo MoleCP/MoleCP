@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Settings → MCP → File Sources (ADR 0037): folders AI assistants may read after your approval – Files / Mount modules with
+// AI Assistants → Sources → File Sources (ADR 0037): folders AI assistants may read after your approval – Files / Mount modules with
 // "AI assistants" turned on (SFTP, SCP) and Local folder modules (connections without SSH). Per source: access state
 // (green while accessed), stored metadata (entries, checksums, summaries), the module's options, Access / End Access,
 // Refresh (forced), Index with checksums, clear the stored metadata or only the summaries. Sources and their options
-// are edited in Settings → Connections; the general settings (metadata age, summaries) are in Settings → MCP.
+// are edited in Connections; the general settings (metadata age, summaries) are in AI Assistants → Access.
 // File content never reaches this view – only paths, sizes, times, checksums and summaries.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, type FileEntryView, type FileSourceView, type FileSourcesView } from "../../lib/api";
@@ -109,7 +109,7 @@ function more(event: MouseEvent, s: FileSourceView) {
     },
     { label: "Clear Summaries…", tip: "Removes the AI summaries, keeps metadata and checksums", action: s.summaries ? () => (confirmClear.value = { id: s.id, what: "summaries" }) : undefined },
     { label: "Clear Stored Metadata…", tip: "Removes paths, checksums and summaries of this source", action: s.updated || s.entries ? () => (confirmClear.value = { id: s.id, what: "all" }) : undefined },
-    { label: "Show Connection", tip: "Edit the module (AI access, hidden files, summaries, metadata age) in Settings → Connections", action: () => showConnection(connectionOf(s)) },
+    { label: "Show Connection", tip: "Edit the module (AI access, hidden files, summaries, metadata age) in Connections", action: () => showConnection(connectionOf(s)) },
   ]);
 }
 async function doClear() {
@@ -135,11 +135,11 @@ const sizeText = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : 
         <span class="d-caption g-sub kind">{{ kindLabel(s) }}</span>
       </div>
       <div v-if="view && !sources.length" class="d-muted d-caption empty">
-        No file sources yet. In Settings → Connections, turn on <b>AI assistants</b> in a <b>Files</b> or <b>Mount</b> module, or add a
+        No file sources yet. In Connections, turn on <b>AI assistants</b> in a <b>Files</b> or <b>Mount</b> module, or add a
         <b>Local folder</b> connection (e.g. a Dropbox folder).
       </div>
       <span class="d-grow" />
-      <span class="d-caption d-muted foot">General settings (metadata age, AI summaries) are in Settings → MCP; a module can override them.</span>
+      <span class="d-caption d-muted foot">General settings (metadata age, AI summaries) are in AI Assistants → Access; a module can override them.</span>
     </div>
 
     <div v-if="selected" class="d-col d-grow" style="min-width: 0">
@@ -164,7 +164,7 @@ const sizeText = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : 
         <span class="d-caption d-muted">
           {{ selected.kind === "local" ? selected.start : `${selected.connection} · ${selected.start || "login folder"}` }} ·
           {{ optionsText(selected) }} ·
-          <button class="d-link" v-dtip="'Edit the module in Settings → Connections'" @click="showConnection(connectionOf(selected))">Connection…</button>
+          <button class="d-link" v-dtip="'Edit the module in Connections'" @click="showConnection(connectionOf(selected))">Connection…</button>
         </span>
         <span class="d-caption d-muted">
           {{ selected.files }} files · {{ selected.hashed }} with checksum · {{ selected.summaries }} summaries
