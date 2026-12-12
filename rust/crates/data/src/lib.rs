@@ -20,6 +20,7 @@ pub mod db;
 pub mod files;
 pub mod glossary_store;
 pub mod logins;
+pub mod logs;
 pub mod mcp_data;
 pub mod mcp_log;
 pub mod mcp_sessions;

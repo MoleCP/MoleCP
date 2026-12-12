@@ -1,0 +1,650 @@
+//! Log modules (ADR 0062): the log sources of the connections, sessions over the app's file sessions (shared session
+//! master – no own login), the server mode per access, runs with limits, and the catalog files
+//! (`catalog/logs-<connection id>@<module>.json`, structure only).
+//!
+//! Modes, chosen by a probe when a source is accessed:
+//! - **full** – the server has jq ≥ 1.6: the fixed jq program (`molecp_logs::jq`) evaluates on the server, only the
+//!   result travels;
+//! - **reduced** – no jq: `grep -F` words that every match must contain, compressed with `gzip -1`; the exact check runs
+//!   here (`molecp_logs::eval`);
+//! - **minimal** – no shell (SFTP-only account): the newest part of the current file is read over SFTP and evaluated
+//!   here; no complete evaluation.
+//!
+//! `table` logs are SQL on a database module (the Data tab / MCP query path), not this runner.
+//! Nothing here writes a log line or value to disk; the catalog keeps field names, kinds and file times.
+
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use molecp_core::connections::{LogModule, ModuleKind};
+use molecp_core::log_format::LogFormat;
+use molecp_core::models::AiAccess;
+use molecp_engine::settings::Settings;
+use molecp_logs::catalog::{FileInfo, LogCatalog};
+use molecp_logs::eval::{Evaluator, Outcome, Request};
+use molecp_logs::parse::LineParser;
+use molecp_logs::query::prefilter;
+use molecp_ssh::log_cmd::{self, GrepStep, LogFile, Probe, RunLimits};
+
+use crate::access::{RemoteFiles, TunnelInfo};
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Lines a sample reads from the start / end of the current file.
+const SAMPLE_HEAD: u32 = 20;
+const SAMPLE_TAIL: u32 = 300;
+const SAMPLE_BYTES: u64 = 512 * 1024;
+/// Rotated files one run reads at most.
+const MAX_FILES: usize = 60;
+/// Output of the small commands (probe, list).
+const SMALL_OUTPUT: u64 = 256 * 1024;
+/// Time of the small commands.
+const SMALL_TIME: Duration = Duration::from_secs(60);
+
+/// One log source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSource {
+    /// `log:<connection>/<module>`.
+    pub id: String,
+    pub connection: String,
+    pub connection_id: String,
+    /// Server id of the connection (`None`: a connection without SSH – only `table` logs).
+    pub server: Option<String>,
+    pub module: LogModule,
+    pub ai: AiAccess,
+    /// Ticked for Connect.
+    pub connect: bool,
+}
+
+impl LogSource {
+    pub fn title(&self) -> String {
+        format!("{} · {}", self.connection, self.module.name)
+    }
+
+    /// The file session key (one per source – the connection's own login).
+    pub fn session_key(&self) -> String {
+        format!("logs:{}/{}", self.connection, self.module.name)
+    }
+}
+
+/// Every `logs` module (also `ai: off` ones – the Data tab reads them; MCP filters by `ai`).
+pub fn sources(app: &dyn TunnelInfo) -> Vec<LogSource> {
+    let catalog = app.servers();
+    let settings = app.settings();
+    let mut list = Vec::new();
+    for c in &catalog.file.connections {
+        let server = catalog.server(c.name());
+        for m in &c.modules {
+            let ModuleKind::Logs(module) = &m.kind else { continue };
+            if server.is_some_and(|s| settings.module_off(&s.id, &m.kind.device_key())) {
+                continue;
+            }
+            list.push(LogSource {
+                id: format!("log:{}/{}", c.name(), module.name),
+                connection: c.name().to_owned(),
+                connection_id: c.id.clone(),
+                server: server.map(|s| s.id.clone()),
+                module: module.clone(),
+                ai: module.ai,
+                connect: server.is_some_and(|s| settings.connect_servers.contains(&s.id)),
+            });
+        }
+    }
+    list
+}
+
+pub fn find(app: &dyn TunnelInfo, id: &str) -> Option<LogSource> {
+    sources(app).into_iter().find(|s| s.id == id)
+}
+
+/// The limits of one source: the general settings, the module's overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub transfer_bytes: u64,
+    pub seconds: u32,
+    pub rows: usize,
+    pub answer_bytes: usize,
+    pub grid_rows: usize,
+}
+
+pub fn limits(settings: &Settings, module: &LogModule) -> Limits {
+    let mb = u64::from(module.max_transfer_mb.unwrap_or(settings.log_max_transfer_mb).max(1));
+    Limits {
+        transfer_bytes: mb * 1024 * 1024,
+        seconds: module.max_seconds.unwrap_or(settings.log_max_seconds).clamp(5, 3600),
+        rows: usize::try_from(module.max_rows.unwrap_or(settings.log_max_rows).clamp(1, 10_000)).unwrap_or(200),
+        answer_bytes: usize::try_from(settings.log_max_answer_kb.clamp(16, 4096)).unwrap_or(256) * 1024,
+        grid_rows: usize::try_from(settings.log_max_grid_rows.clamp(100, 500_000)).unwrap_or(50_000),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Full,
+    Reduced,
+    Minimal,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Reduced => "reduced",
+            Self::Minimal => "minimal",
+        }
+    }
+
+    /// For answers and the UI badge.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Full => "evaluated on the server (jq)",
+            Self::Reduced => "no jq on the server – prefiltered there, evaluated on this computer",
+            Self::Minimal => "SFTP only – the newest part of the current file, evaluated on this computer",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Session {
+    mode: Mode,
+    probe: Probe,
+    parser: Option<LineParser>,
+}
+
+/// What one run did besides its outcome.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunReport {
+    pub outcome: Outcome,
+    pub mode: Option<Mode>,
+    pub files: Vec<String>,
+    /// Bytes that came to this computer.
+    pub transferred: u64,
+    /// Limits that were reached ("time limit of 300 s", "transfer limit of 200 MB", …) – always named in answers.
+    pub limits_reached: Vec<String>,
+    /// Only the newest part was read (minimal mode).
+    pub partial: bool,
+}
+
+/// The log runner: sessions per source, catalog files.
+pub struct Logs {
+    cache_dir: PathBuf,
+    sessions: Mutex<HashMap<String, Session>>,
+}
+
+impl std::fmt::Debug for Logs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Logs")
+            .field("cache_dir", &self.cache_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+fn file_part(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '@'
+            }
+        })
+        .collect()
+}
+
+/// A stderr text of a run as an error for the user (permission problems named with the next step).
+fn explain(stderr: &str) -> Option<String> {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty() && !l.starts_with(log_cmd::NOTE))?;
+    if line.contains("Permission denied") {
+        return Some(format!(
+            "{line} – the login needs read access to the log (e.g. the group adm); MoleCP never uses sudo"
+        ));
+    }
+    Some(line.to_owned())
+}
+
+/// Shell access refused (an SFTP-only account) – the minimal mode is the fallback.
+fn no_shell(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    [
+        "sftp connections only",
+        "only sftp",
+        "this service allows sftp",
+        "not allowed to execute",
+        "shell request failed",
+    ]
+    .iter()
+    .any(|w| e.contains(w))
+}
+
+impl Logs {
+    pub fn new(cache_dir: PathBuf) -> Self {
+        Self {
+            cache_dir,
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn catalog_path(&self, source: &LogSource) -> PathBuf {
+        self.cache_dir.join(format!(
+            "logs-{}@{}.json",
+            file_part(&source.connection_id),
+            file_part(&source.module.name)
+        ))
+    }
+
+    /// The stored structure (`None` = never read).
+    pub fn catalog(&self, source: &LogSource) -> Option<LogCatalog> {
+        std::fs::read_to_string(self.catalog_path(source))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    }
+
+    fn save_catalog(&self, source: &LogSource, catalog: &LogCatalog) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(catalog).map_err(|e| e.to_string())?;
+        molecp_platform::fs::write_private(&self.catalog_path(source), text.as_bytes())
+            .map_err(|e| format!("Could not save the catalog: {e}"))
+    }
+
+    pub fn remove_catalog(&self, source: &LogSource) {
+        let _ = std::fs::remove_file(self.catalog_path(source));
+    }
+
+    pub fn is_open(&self, files: &dyn RemoteFiles, source: &LogSource) -> bool {
+        locked(&self.sessions).contains_key(&source.id) && files.is_open(&source.session_key())
+    }
+
+    pub fn mode(&self, source: &LogSource) -> Option<Mode> {
+        locked(&self.sessions).get(&source.id).map(|s| s.mode)
+    }
+
+    /// Ends the access (the file session; the master stays while others use it).
+    pub fn close(&self, files: &dyn RemoteFiles, source: &LogSource) {
+        locked(&self.sessions).remove(&source.id);
+        files.close(&source.session_key());
+    }
+
+    /// Logs in (only after the user's click or approval) and probes the server; returns the mode.
+    pub fn open(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<Mode, String> {
+        if let Some(mode) = self.mode(source)
+            && files.is_open(&source.session_key())
+        {
+            return Ok(mode);
+        }
+        let server = source
+            .server
+            .as_deref()
+            .ok_or("This log is a database table – it is read with SQL")?;
+        if source.module.format == LogFormat::Table {
+            return Err("This log is a database table – it is read with SQL".into());
+        }
+        let key = source.session_key();
+        files.open(&key, server, "", false, true)?;
+        let probe = log_cmd::probe().and_then(|s| Self::small(files, &key, &s));
+        let (mode, probe) = match probe {
+            Ok(out) => {
+                let probe = log_cmd::parse_probe(&out);
+                let full = probe.jq.as_deref().is_some_and(molecp_logs::jq::version_ok);
+                (if full { Mode::Full } else { Mode::Reduced }, probe)
+            }
+            Err(e) if no_shell(&e) => {
+                files.close(&key);
+                files.open(&key, server, "", false, false)?;
+                (Mode::Minimal, Probe::default())
+            }
+            Err(e) => {
+                files.close(&key);
+                return Err(e);
+            }
+        };
+        locked(&self.sessions).insert(
+            source.id.clone(),
+            Session {
+                mode,
+                probe,
+                parser: None,
+            },
+        );
+        Ok(mode)
+    }
+
+    /// A small command's stdout (probe, list, sample) or its error.
+    fn small(files: &dyn RemoteFiles, key: &str, script: &log_cmd::Script) -> Result<String, String> {
+        let mut out = Vec::new();
+        let end = files.run_stream(key, &script.command, &script.stdin, SMALL_TIME, &mut |chunk| {
+            out.extend_from_slice(chunk);
+            u64::try_from(out.len()).unwrap_or(u64::MAX) < SMALL_OUTPUT
+        })?;
+        if end.code != 0 && out.is_empty() {
+            return Err(explain(&end.stderr).unwrap_or_else(|| format!("The command ended with code {}", end.code)));
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    fn path(source: &LogSource) -> Result<&str, String> {
+        source
+            .module
+            .path
+            .as_deref()
+            .ok_or_else(|| "The log module has no file".to_owned())
+    }
+
+    /// The log file and its rotated siblings, oldest first.
+    pub fn list(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<Vec<LogFile>, String> {
+        let path = Self::path(source)?;
+        let key = source.session_key();
+        if self.mode(source) == Some(Mode::Minimal) {
+            let (dir, base) = path.rsplit_once('/').ok_or("The log path needs a folder")?;
+            let mut list: Vec<LogFile> = files
+                .list(&key, if dir.is_empty() { "/" } else { dir })?
+                .into_iter()
+                .filter(|l| l.name == base || (source.module.rotated && l.name.starts_with(base)))
+                .map(|l| LogFile {
+                    path: format!("{dir}/{}", l.name),
+                    size: l.size.unwrap_or(0),
+                    modified: l.modified.unwrap_or(0),
+                })
+                .collect();
+            list.sort_by_key(|f| f.modified);
+            return Ok(list);
+        }
+        let out = Self::small(files, &key, &log_cmd::list_files(path, source.module.rotated)?)?;
+        let (list, unreadable) = log_cmd::parse_files(&out, path);
+        if unreadable {
+            return Err(format!(
+                "{path}: Permission denied – the login needs read access to the log (e.g. the group adm); MoleCP never \
+                 uses sudo"
+            ));
+        }
+        if list.is_empty() {
+            return Err(format!("{path} was not found"));
+        }
+        Ok(list)
+    }
+
+    /// Head and tail lines of the current file.
+    fn sample(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<(Vec<String>, Vec<String>), String> {
+        let path = Self::path(source)?;
+        let key = source.session_key();
+        if self.mode(source) == Some(Mode::Minimal) {
+            let mut head = Vec::new();
+            files.read_from(&key, path, 0, &mut |chunk| {
+                head.extend_from_slice(chunk);
+                head.len() < 64 * 1024
+            })?;
+            let size = files.stat(&key, path)?.size.unwrap_or(0);
+            let mut tail = Vec::new();
+            files.read_from(&key, path, size.saturating_sub(SAMPLE_BYTES / 2), &mut |chunk| {
+                tail.extend_from_slice(chunk);
+                true
+            })?;
+            let head = whole_lines(&head, false, true);
+            let tail = whole_lines(&tail, size > SAMPLE_BYTES / 2, false);
+            return Ok((head.into_iter().take(SAMPLE_HEAD as usize).collect(), tail));
+        }
+        let out = Self::small(
+            files,
+            &key,
+            &log_cmd::sample(path, SAMPLE_HEAD, SAMPLE_TAIL, SAMPLE_BYTES)?,
+        )?;
+        Ok(log_cmd::split_sample(
+            &out,
+            u64::try_from(out.len()).unwrap_or(u64::MAX) >= SAMPLE_BYTES,
+        ))
+    }
+
+    /// The parser of a source (csv header and time layout from a sample, kept for the session).
+    fn parser(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<LineParser, String> {
+        if let Some(p) = locked(&self.sessions).get(&source.id).and_then(|s| s.parser.clone()) {
+            return Ok(p);
+        }
+        let (head, tail) = self.sample(files, source)?;
+        let parser = parser_of(&source.module, &head, &tail)?;
+        if let Some(s) = locked(&self.sessions).get_mut(&source.id) {
+            s.parser = Some(parser.clone());
+        }
+        Ok(parser)
+    }
+
+    /// Reads the structure (sample + file list) and stores it in the Data Catalog.
+    pub fn refresh_catalog(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<LogCatalog, String> {
+        let mode = self.open(files, source)?;
+        if let Some(s) = locked(&self.sessions).get_mut(&source.id) {
+            s.parser = None;
+        }
+        let (head, tail) = self.sample(files, source)?;
+        let parser = parser_of(&source.module, &head, &tail)?;
+        let lines: Vec<&str> = head.iter().chain(&tail).map(String::as_str).collect();
+        let mut catalog = molecp_logs::catalog::of_sample(&parser, &lines);
+        let first = head.iter().find_map(|l| time_of(&parser, l));
+        let last = tail.iter().rev().find_map(|l| time_of(&parser, l));
+        catalog.files = self
+            .list(files, source)?
+            .into_iter()
+            .map(|f| FileInfo {
+                compressed: f.compressed(),
+                first: None,
+                last: None,
+                size: f.size,
+                path: f.path,
+            })
+            .collect();
+        if let Some(current) = catalog.files.last_mut() {
+            current.first = first;
+            current.last = last;
+        }
+        mode.as_str().clone_into(&mut catalog.mode);
+        catalog.updated = u64::try_from(molecp_platform::time::unix_now()).unwrap_or(0);
+        if let Some(s) = locked(&self.sessions).get_mut(&source.id) {
+            s.parser = Some(parser);
+        }
+        self.save_catalog(source, &catalog)?;
+        Ok(catalog)
+    }
+
+    /// One evaluation (rows or groups) over the files the time window needs.
+    pub fn run(
+        &self,
+        files: &dyn RemoteFiles,
+        source: &LogSource,
+        request: &Request,
+        limits: &Limits,
+    ) -> Result<RunReport, String> {
+        let mode = self.open(files, source)?;
+        let parser = self.parser(files, source)?;
+        let list = self.list(files, source)?;
+        let from = request.query.from.map(|ms| ms.div_euclid(1000));
+        let chosen = log_cmd::choose_files(&list, from, MAX_FILES);
+        let mut report = RunReport {
+            mode: Some(mode),
+            files: chosen.iter().map(|f| f.path.clone()).collect(),
+            ..RunReport::default()
+        };
+        if list.len() > chosen.len() && from.is_none() {
+            report
+                .limits_reached
+                .push(format!("only the newest {MAX_FILES} files were read"));
+        }
+        let key = source.session_key();
+        let run_limits = RunLimits {
+            seconds: limits.seconds,
+            max_bytes: limits.transfer_bytes,
+        };
+        let local_time = Duration::from_secs(u64::from(limits.seconds) + 30);
+        match mode {
+            Mode::Full => {
+                let params = molecp_logs::jq::params(&parser, request).to_string();
+                let script = log_cmd::jq_run(&report.files, &params, molecp_logs::jq::PROGRAM, run_limits)?;
+                let mut out = Vec::new();
+                let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
+                    out.extend_from_slice(chunk);
+                    true
+                })?;
+                report.transferred = out.len() as u64;
+                let text = String::from_utf8_lossy(&out);
+                note_end(&mut report, &end.stderr, end.timed_out, limits);
+                if text.trim().is_empty() {
+                    return Err(explain(&end.stderr).unwrap_or_else(|| "jq returned nothing".into()));
+                }
+                report.outcome = serde_json::from_str(text.trim()).map_err(|_| {
+                    if out.len() as u64 >= limits.transfer_bytes {
+                        format!(
+                            "The answer is larger than the transfer limit of {} MB",
+                            limits.transfer_bytes >> 20
+                        )
+                    } else {
+                        explain(&end.stderr).unwrap_or_else(|| "jq returned an unreadable answer".into())
+                    }
+                })?;
+            }
+            Mode::Reduced => {
+                let gzip = locked(&self.sessions).get(&source.id).is_some_and(|s| s.probe.gzip);
+                let steps: Vec<GrepStep> = prefilter(&request.query)
+                    .into_iter()
+                    .map(|s| GrepStep {
+                        words: s.words,
+                        ignore_case: s.ignore_case,
+                    })
+                    .collect();
+                let script = log_cmd::grep_run(&report.files, &steps, gzip, run_limits)?;
+                let mut raw = Vec::new();
+                let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
+                    raw.extend_from_slice(chunk);
+                    (raw.len() as u64) < limits.transfer_bytes
+                })?;
+                report.transferred = raw.len() as u64;
+                note_end(&mut report, &end.stderr, end.timed_out, limits);
+                if raw.len() as u64 >= limits.transfer_bytes {
+                    report
+                        .limits_reached
+                        .push(format!("transfer limit of {} MB", limits.transfer_bytes >> 20));
+                }
+                let text = if gzip { gunzip(&raw) } else { raw };
+                if text.is_empty()
+                    && end.code != 0
+                    && let Some(e) = explain(&end.stderr)
+                {
+                    return Err(e);
+                }
+                let cut = !text.ends_with(b"\n");
+                report.outcome = evaluate(&parser, request, &whole_lines(&text, false, !cut));
+            }
+            Mode::Minimal => {
+                let current = list.last().ok_or("The log file was not found")?;
+                let start = current.size.saturating_sub(limits.transfer_bytes);
+                let mut raw = Vec::new();
+                files.read_from(&key, &current.path, start, &mut |chunk| {
+                    raw.extend_from_slice(chunk);
+                    (raw.len() as u64) < limits.transfer_bytes
+                })?;
+                report.transferred = raw.len() as u64;
+                report.files = vec![current.path.clone()];
+                report.partial = start > 0 || list.len() > 1;
+                if start > 0 {
+                    report.limits_reached.push(format!(
+                        "transfer limit of {} MB (newest part only)",
+                        limits.transfer_bytes >> 20
+                    ));
+                }
+                report.outcome = evaluate(&parser, request, &whole_lines(&raw, start > 0, true));
+            }
+        }
+        Ok(report)
+    }
+}
+
+/// Adds the limit notes of a finished run.
+fn note_end(report: &mut RunReport, stderr: &str, timed_out: bool, limits: &Limits) {
+    if timed_out || stderr.contains("reader ended (124)") || stderr.contains("reader ended (143)") {
+        report.limits_reached.push(format!(
+            "time limit of {} s – the result covers the lines read until then",
+            limits.seconds
+        ));
+    }
+}
+
+/// Lines of a byte buffer: `skip_first` drops a cut first line, `keep_last` keeps a last line without newline.
+fn whole_lines(bytes: &[u8], skip_first: bool, keep_last: bool) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    if lines.last().is_some_and(String::is_empty) || (!keep_last && !text.ends_with('\n')) {
+        lines.pop();
+    }
+    if skip_first && !lines.is_empty() {
+        lines.remove(0);
+    }
+    lines
+}
+
+/// Everything a (possibly cut) gzip stream holds.
+fn gunzip(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = flate2::read::MultiGzDecoder::new(raw).read_to_end(&mut out);
+    out
+}
+
+fn evaluate(parser: &LineParser, request: &Request, lines: &[String]) -> Outcome {
+    let mut e = Evaluator::new(parser, request);
+    for l in lines {
+        e.feed(l);
+    }
+    e.finish()
+}
+
+fn time_of(parser: &LineParser, line: &str) -> Option<i64> {
+    match parser.parse(line) {
+        molecp_logs::parse::Parsed::Record(r) => r.time,
+        _ => None,
+    }
+}
+
+/// The parser of a module from sample lines: csv without columns takes the first line as header; the time layout is
+/// detected from the lines.
+pub fn parser_of(module: &LogModule, head: &[String], tail: &[String]) -> Result<LineParser, String> {
+    let header = (module.format == LogFormat::Csv && module.columns.is_empty())
+        .then(|| head.first().map(String::as_str))
+        .flatten();
+    let pattern = module.parsed_pattern();
+    let mut parser = LineParser::new(
+        module.format,
+        pattern.as_ref(),
+        &module.columns,
+        module.delimiter,
+        module.time_field.as_deref(),
+        header,
+    )?;
+    let lines: Vec<&str> = head.iter().chain(tail).map(String::as_str).collect();
+    parser.resolve_time(&lines);
+    Ok(parser)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_and_errors() {
+        assert_eq!(whole_lines(b"cut\na\nb\npart", true, false), vec!["a", "b"]);
+        assert_eq!(whole_lines(b"a\nb\n", false, true), vec!["a", "b"]);
+        assert!(
+            explain("cat: /var/log/x: Permission denied\nmolecp-log: reader ended (1)")
+                .is_some_and(|e| e.contains("adm"))
+        );
+        assert!(no_shell("This service allows sftp connections only."));
+        let mut gz = Vec::new();
+        {
+            use std::io::Write as _;
+            let mut w = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            w.write_all(b"one\ntwo\n").ok();
+        }
+        assert_eq!(gunzip(&gz), b"one\ntwo\n");
+        assert!(gunzip(&gz[..gz.len() - 4]).len() <= 8);
+    }
+}

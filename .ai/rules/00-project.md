@@ -213,6 +213,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
+| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
 | `app/src/main.rs` | Tauri app: windows (hidden at start), tray, single instance, startup |
@@ -255,7 +256,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
   chosen in AI Assistants → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
-  of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060);
+  of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060); `catalog/logs-<connection id>@<module>.json` – the structure of a log module (fields, kinds, files, mode – never values, ADR 0062; rebuilt on the next access);
   `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
   SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
@@ -270,7 +271,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
-  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), API modules (`apiModules`: write
+  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate / key / CA file per module – ADR 0060), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,

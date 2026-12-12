@@ -29,6 +29,19 @@ const COMMAND_WAIT: Duration = Duration::from_secs(120);
 /// Largest listing output read from a remote command.
 const MAX_LISTING: usize = 16 * 1024 * 1024;
 
+/// How a streamed command ended ([`Engine::files_run_stream`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamEnd {
+    /// Exit code (`-1` = killed).
+    pub code: i32,
+    /// stderr (≤ 64 KB).
+    pub stderr: String,
+    /// The sink asked to stop.
+    pub stopped: bool,
+    /// The local time limit ended it.
+    pub timed_out: bool,
+}
+
 /// What to log in to: a `files` module (the connection's login, or the module's personal login – ADR 0048) or the
 /// mount endpoint (`mount` module).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +353,96 @@ impl Engine {
         let mut cmd = process::command(&self.tools().ssh, &args, &self.hooks.child_env());
         cmd.stdin(Stdio::piped());
         Self::run_command(cmd, Some(stdin.to_vec()))
+    }
+
+    /// Reads `path` from byte `start` over the session's SFTP client (SFTP sessions only – log modules' SFTP-only
+    /// mode, ADR 0062).
+    pub fn files_read_from(
+        &self,
+        key: &str,
+        path: &str,
+        start: u64,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<(), String> {
+        let (_, _, client) = self.files_session(key)?;
+        let client = client.ok_or("This session has no SFTP client")?;
+        client.read_stream_from(path, start, sink).map_err(|e| e.to_string())
+    }
+
+    /// Runs `command` on the server of an open session and streams its stdout to `sink` (log modules, ADR 0062):
+    /// stops the command when `sink` returns `false` or after `limit`; stderr is collected (capped).
+    pub fn files_run_stream(
+        &self,
+        key: &str,
+        command: &str,
+        stdin: &[u8],
+        limit: Duration,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<StreamEnd, String> {
+        let (alias, master, _) = self.files_session(key)?;
+        let mut args = vec!["-F".to_owned(), self.config_arg()];
+        args.extend(self.mux_options(&master));
+        args.extend(["-o", "ClearAllForwardings=yes", "-T", &alias, "--", command].map(str::to_owned));
+        let mut cmd = process::command(&self.tools().ssh, &args, &self.hooks.child_env());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let proc = Proc::spawn(&mut cmd).map_err(|e| format!("Could not start ssh: {e}"))?;
+        let stdin_thread = proc.take_stdin().map(|mut pipe| {
+            let data = stdin.to_vec();
+            std::thread::spawn(move || {
+                use std::io::Write as _;
+                let _ = pipe.write_all(&data);
+            })
+        });
+        let stderr_thread = proc.take_stderr().map(|stream| {
+            std::thread::spawn(move || {
+                let mut buffer = Vec::new();
+                let _ = stream.take(64 * 1024).read_to_end(&mut buffer);
+                String::from_utf8_lossy(&buffer).into_owned()
+            })
+        });
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let watchdog = {
+            let proc = Arc::clone(&proc);
+            std::thread::spawn(move || {
+                let expired = matches!(done_rx.recv_timeout(limit), Err(mpsc::RecvTimeoutError::Timeout));
+                if expired {
+                    proc.terminate();
+                }
+                expired
+            })
+        };
+        let mut stopped = false;
+        if let Some(mut out) = proc.take_stdout() {
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                match out.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if !sink(&buffer[..n]) {
+                            stopped = true;
+                            proc.terminate();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let code = proc.wait_timeout(Duration::from_secs(10)).unwrap_or_else(|| {
+            proc.kill();
+            -1
+        });
+        let _ = done_tx.send(());
+        let timed_out = watchdog.join().unwrap_or(false);
+        if let Some(t) = stdin_thread {
+            let _ = t.join();
+        }
+        let stderr = stderr_thread.and_then(|t| t.join().ok()).unwrap_or_default();
+        Ok(StreamEnd {
+            code,
+            stderr,
+            stopped,
+            timed_out,
+        })
     }
 
     /// `ssh <alias> -- <command>` over the master; stdout (capped), error from stderr when it fails.

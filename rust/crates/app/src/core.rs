@@ -238,6 +238,19 @@ impl RemoteFiles for EngineFiles {
     fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String> {
         self.0.files_run(key, command, stdin)
     }
+    fn run_stream(
+        &self,
+        key: &str,
+        command: &str,
+        stdin: &[u8],
+        limit: std::time::Duration,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<molecp_data::access::StreamEnd, String> {
+        self.0.files_run_stream(key, command, stdin, limit, sink)
+    }
+    fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
+        self.0.files_read_from(key, path, start, sink)
+    }
 }
 
 /// Everything the commands need.

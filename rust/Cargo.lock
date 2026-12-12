@@ -2580,10 +2580,12 @@ version = "0.15.0"
 name = "molecp-data"
 version = "0.15.0"
 dependencies = [
+ "flate2",
  "molecp-api",
  "molecp-catalog",
  "molecp-core",
  "molecp-engine",
+ "molecp-logs",
  "molecp-platform",
  "molecp-sql",
  "molecp-ssh",

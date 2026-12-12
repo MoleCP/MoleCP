@@ -98,10 +98,10 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       the runner and MCP steps; the jq program is compared with the local evaluator in `crates/logs/tests/jq.rs`)
 - [x] `molecp-ssh::log_cmd` (quoting from `remote_cmd`): probe, list, tail, window, grep (reduced) and jq-run templates as fixed scripts with
       positional parameters; self-test cases for hostile values
-- [ ] `molecp-data::logs`: log sessions over the session master (like `engine::files`), probe + mode, run, stream,
+- [x] `molecp-data::logs` (table logs go through the database query path with the MCP/Data tab steps): log sessions over the session master (like `engine::files`), probe + mode, run, stream,
       decompress, parse, aggregate, limits, cancel; SFTP fallback (newest part, byte windows, binary search);
       `table` through `db.rs`; catalog store (`catalog/logs-*.json`); detection
-- [ ] Settings: `logMaxTransferMb`, `logMaxSeconds`, `logMaxRows`, `logMaxAnswerKb`, `logMaxGridRows`
+- [x] Settings: `logMaxTransferMb`, `logMaxSeconds`, `logMaxRows`, `logMaxAnswerKb`, `logMaxGridRows`
       (`00-project.md` → Files the app writes)
 - [ ] Control socket ops + `molecp-cli --mcp` tools `list_log_sources`, `access_logs`, `search_logs`,
       `aggregate_logs`, `tail_log`; `find_data` ranks log fields; approval dialog; MCP activity log entries; server
