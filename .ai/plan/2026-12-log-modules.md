@@ -91,10 +91,11 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
 - [ ] `molecp-core::connections`: `ModuleKind::Logs` (format + per-format settings, path + rotated / database +
       table, time-field, ai, mask-ips, limit overrides), `Connection::problem` checks, YAML read/write, round trip,
       self-test cases, `tests/fixtures/shop.yaml` + golden update, `40-connections.md` example
-- [ ] New pure crate `rust/crates/logs` (`molecp-logs`): formats + pattern parser, presets, time parsing, field model
+- [x] New pure crate `rust/crates/logs` (`molecp-logs`): formats + pattern parser, presets, time parsing, field model
       + sampling + folding, catalog model, conditions + exact filter, prefilter strings, jq templates + arguments,
       file choice by mtime, streaming aggregation with caps, IP masking, MCP tool texts; self-test cases + unit
-      tests; row in `00-project.md` Layout
+      tests; row in `00-project.md` Layout (done 2026-12-12; file choice by mtime and the MCP tool texts follow with
+      the runner and MCP steps; the jq program is compared with the local evaluator in `crates/logs/tests/jq.rs`)
 - [ ] `molecp-ssh::remote_cmd`: probe, list, tail, window, grep (reduced) and jq-run templates as fixed scripts with
       positional parameters; self-test cases for hostile values
 - [ ] `molecp-data::logs`: log sessions over the session master (like `engine::files`), probe + mode, run, stream,

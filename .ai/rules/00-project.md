@@ -65,6 +65,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
+| `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
@@ -130,6 +131,16 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `api/src/request.rs` | Building a call from the assistant's arguments (path/query/header/cookie, body), denied headers, method overrides, `excluded_by` on the built request |
 | `api/src/tools.rs` | `api_list` / `api_describe` / `api_call` definitions and texts, the neutral "not available" answer, the wrapped API answer |
 | `api/src/self_test.rs` | Self-test cases: descriptions, rules, request checks, YAML limits |
+| `logs/src/lib.rs` | Log modules, pure (ADR 0062) root: any server log in generic formats, evaluated on the server |
+| `logs/src/time.rs` | Time layouts → Unix ms (UTC), auto layouts, time fields tried, user times (`24h`, dates), RFC 3339 output |
+| `logs/src/parse.rs` | Lines → flat records (json with dotted keys, logfmt, csv, pattern, text), value typing, time of a line – the jq program's twin |
+| `logs/src/query.rs` | Conditions (`=`, `contains`, `in`, `cidr`, …) checked once, time window, line text, the `grep -F` prefilter of the reduced mode |
+| `logs/src/eval.rs` | Rows (newest matches) / groups (count, sum, avg, min, max, time buckets, top N, group cap) over a line stream; the shared `Outcome` |
+| `logs/src/jq.rs` | The one fixed jq program of the full mode (values only in `$p`, no env/files/regex, streaming) and its arguments; jq version check |
+| `logs/src/catalog.rs` | Data Catalog entry of a log module: fields (folded keys, kind, share), time field, files, mode – never values |
+| `logs/src/mask.rs` | IP masking of AI answers (`mask-ips`) |
+| `logs/src/presets.rs` | Presets (data only: Combined Log Format, nginx / Apache error, syslog, JSON / csv audit logs, MySQL log tables, …) and format detection from sample lines |
+| `logs/src/self_test.rs` | Self-test cases: hostile values stay data, field names, prefilter words, masking, catalog without values |
 | `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |

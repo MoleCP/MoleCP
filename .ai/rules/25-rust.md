@@ -24,6 +24,7 @@ general rules in `15-coding.md` apply as well.
 | `molecp-sql` | Pure: `DataQuery` (TableQuery, SQLQuote, lexer, completion, variables, result parsers), `ReadOnlySQL`, value formats, export, SQL function help | same as core |
 | `molecp-catalog` | Pure: glossary.yaml model/reader/writer, data catalog model (JSON per server), find_data ranking, favorites model, MCP scope helpers | same as core |
 | `molecp-api` | Pure: API modules (ADR 0060) – OpenAPI/Swagger parsing (`saphyr-parser` with limits), rules + review states, request building and checks, MCP tool texts | same as core |
+| `molecp-logs` | Pure: log modules (ADR 0062) – line formats, time layouts, conditions, rows/groups evaluation, the fixed jq program + arguments, catalog model, presets + detection, IP masking | same as core |
 | `molecp-platform` | Traits + `macos`/`linux` (later `windows`) impls: `SecretStore`, `SecurityKeyWatcher`, `NetworkWatcher`, `MountTable`, `PeerCheck`, `ProcessTree`, `IpcListener`, `Autostart`, `TerminalLauncher`, `Notifier`, `Paths`, `SessionStrategy` | Business logic |
 | `molecp-auth` | Askpass server + coordinator, PIN/password/one-time-code rules (`PassphraseCache`), secret store use, timeout lock, peer check | UI types, Tauri |
 | `molecp-engine` | Orchestration: settings, servers/derived state, tunnels, sessions/masters, mounts, SFTP browser, uploads | UI types, Tauri |

@@ -369,6 +369,7 @@ fn self_test() -> ExitCode {
     molecp_catalog::self_test::run(&mut checks);
     molecp_sql::self_test::run(&mut checks);
     molecp_api::self_test::run(&mut checks);
+    molecp_logs::self_test::run(&mut checks);
     output::out(&checks.report());
     if checks.failures().is_empty() {
         ExitCode::SUCCESS
