@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Log Modules – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-log-modules.md (ADR 0062): server logs in generic formats as MCP tools,
+     Data tab source and Data Catalog entries. Styling copies the tokens of rust/ui/src/style.css. Open in a browser.
+     All names, hosts and addresses are invented (example.com, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24). -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 1180px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: #4a4a4a; margin-right: 52px; }
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px; }
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n b { display: block; margin-bottom: 2px; }
+
+  /* main window with sidebar (ADR 0061) */
+  .main { display: grid; grid-template-columns: 188px 1fr; }
+  .sb { background: var(--bg); border-right: 0.5px solid var(--line-strong); padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; }
+  .sb .srch { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; margin-bottom: 6px; border-radius: 6px; background: var(--row-hover); color: var(--faint); font-size: 12px; }
+  .sb .grp { font-size: 11px; font-weight: 600; color: var(--muted); padding: 9px 8px 3px; }
+  .sb .it { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; }
+  .sb .it .ic { color: var(--accent); display: inline-flex; }
+  .sb .it.on { background: var(--accent); color: #fff; }
+  .sb .it.on .ic { color: #fff; }
+  .sb .it .b { margin-left: auto; font-size: 11px; color: var(--faint); }
+  .page { background: var(--pane); display: flex; flex-direction: column; min-width: 0; }
+  .ph { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 0.5px solid var(--line-strong); }
+  .ph h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .subtabs { display: flex; gap: 2px; padding: 6px 12px; border-bottom: 0.5px solid var(--line); }
+  .subtabs span { padding: 3px 10px; border-radius: 5px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+  .subtabs span.on { background: var(--accent-soft); color: var(--accent); }
+
+  /* connections editor */
+  .split { display: grid; grid-template-columns: 210px 1fr; min-height: 0; flex: 1; }
+  .clist { border-right: 0.5px solid var(--line-strong); padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; }
+  .clist .g { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; padding: 8px 8px 3px; }
+  .clist .c { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 5px; }
+  .clist .c.on { background: var(--row-select); }
+  .form { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  .grid2 { display: grid; grid-template-columns: 118px 1fr; gap: 7px 10px; align-items: center; }
+  .grid2 > .l { text-align: right; color: var(--muted); }
+  .grid2 > .top { align-self: start; padding-top: 3px; }
+  .mod { border: 0.5px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--pane); }
+  .mod.closed { flex-direction: row; align-items: center; gap: 8px; padding: 7px 12px; }
+  .mod .h { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px; border-radius: 10px; background: var(--row-hover); border: 0.5px solid var(--line-strong); font-size: 11.5px; white-space: nowrap; }
+  .chip.acc { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .chip.x { background: var(--accent-soft); color: var(--accent); border-color: transparent; gap: 6px; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 2px 9px; font-size: 12px; border-right: 0.5px solid var(--button-line); background: var(--button); display: inline-flex; gap: 4px; align-items: center; }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px; border-radius: 10px; font-size: 11.5px; white-space: nowrap; }
+  .badge.green { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
+  .badge.orange { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+  .badge.grey { background: var(--row-hover); color: var(--muted); }
+  .badge.blue { background: var(--accent-soft); color: var(--accent); }
+  .mod .grid2 > * { min-width: 0; }
+  .preview { overflow: hidden; border-radius: 6px; background: var(--row-hover); padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; width: 100%; }
+  pre.raw { margin: 0; font-family: var(--mono); font-size: 11px; line-height: 1.45; white-space: pre; overflow: hidden; color: var(--muted); }
+  .lim { display: grid; grid-template-columns: 150px 90px 1fr; gap: 5px 10px; align-items: center; }
+  .lim input { width: 80px; text-align: right; }
+
+  /* tables */
+  table.t { border-collapse: collapse; width: 100%; font-size: 12px; }
+  table.t th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 0.5px solid var(--line-strong); white-space: nowrap; background: var(--pane); }
+  table.t td { padding: 3px 8px; border-bottom: 0.5px solid var(--line); white-space: nowrap; vertical-align: middle; }
+  table.t td.m, table.t td .m { font-family: var(--mono); font-size: 11.5px; }
+  table.t tr.sel td { background: var(--row-select); }
+  table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ty { font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px; }
+  .ty.s { color: #c41a16; background: color-mix(in srgb, #c41a16 9%, transparent); }
+  .ty.n { color: #1c00cf; background: color-mix(in srgb, #1c00cf 9%, transparent); }
+  .ty.t { color: #2f8f5b; background: color-mix(in srgb, #2f8f5b 11%, transparent); }
+  .ty.ip { color: #9b2393; background: color-mix(in srgb, #9b2393 9%, transparent); }
+  .st4 { color: var(--orange); font-weight: 600; } .st5 { color: var(--red); font-weight: 600; } .st2 { color: var(--green); }
+  .bar { height: 8px; border-radius: 4px; background: var(--accent); opacity: .75; }
+
+  /* data tab */
+  .dtool { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 0.5px solid var(--line); flex-wrap: wrap; }
+  .status { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-top: 0.5px solid var(--line-strong); font-size: 11.5px; color: var(--muted); }
+  .cat { display: grid; grid-template-columns: 240px 1fr 380px; flex: 1; min-height: 0; }
+  .cat > div { border-right: 0.5px solid var(--line-strong); overflow: hidden; display: flex; flex-direction: column; }
+  .cat > div:last-child { border-right: none; }
+  .li { display: flex; align-items: center; gap: 7px; padding: 4px 10px; }
+  .li.on { background: var(--row-select); }
+  .li .sub { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .gh { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); padding: 9px 10px 3px; }
+  .detail { padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
+
+  /* dialogs */
+  .dlg { display: flex; flex-direction: column; background: var(--pane); }
+  .dbody { display: flex; gap: 14px; padding: 18px 18px 8px; }
+  .text { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1; }
+  .headline { font-weight: 600; font-size: 13.5px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; }
+  .buttons .btn { min-width: 72px; justify-content: center; }
+  .logo { width: 44px; height: 44px; flex: none; border-radius: 10px; background: linear-gradient(135deg, #6b4f3a, #3d2b1f); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .reads { margin: 0; padding: 7px 10px 7px 26px; border-radius: 6px; background: var(--row-hover); font-size: 12px; line-height: 1.55; }
+
+  /* sources list */
+  .srcrow { display: grid; grid-template-columns: 16px 210px 120px 170px 1fr auto; gap: 10px; align-items: center; padding: 7px 14px; border-bottom: 0.5px solid var(--line); }
+
+  /* AI view */
+  .term { background: #1e1e1e; color: #ddd; border-radius: 9px; padding: 12px 14px; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; width: 640px; box-shadow: var(--shadow); }
+  .term .c { color: #7fb4ff; } .term .g { color: #8fd18f; } .term .d { color: #888; } .term .y { color: #ffd479; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+const P = {
+  gear: "M6.63 2.88L6.95 .98h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28-1.9-.32v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12zM8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
+  x: "M4 4l8 8M12 4l-8 8", check: "M3 8.5 6.5 12 13 4.5", plus: "M8 3v10M3 8h10",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  db: "M2.5 3.5c0-1.1 2.5-2 5.5-2s5.5.9 5.5 2v9c0 1.1-2.5 2-5.5 2s-5.5-.9-5.5-2zM2.5 3.5c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  list: "M2 3h12v10H2zM2 6.3h12M2 9.6h12",
+  spark: "M8 1.5l1.3 4.2 4.2 1.3-4.2 1.3L8 12.5 6.7 8.3 2.5 7l4.2-1.3z",
+  book: "M2.5 2.5h4.5a1.5 1.5 0 0 1 1 .5 1.5 1.5 0 0 1 1-.5h4.5v10H9a1 1 0 0 0-1 1 1 1 0 0 0-1-1H2.5zM8 3v10.5",
+  table: "M2 3h12v10H2zM2 6.3h12M6 6.3V13",
+  tunnel: "M1.5 13V8a6.5 6.5 0 0 1 13 0v5M4.5 13V8a3.5 3.5 0 0 1 7 0v5",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6 14 14",
+  bolt: "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z",
+  stack: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  heart: "M1.5 8h3l1.5-3 2.5 6 1.5-3h4.5",
+  pulse: "M1.5 8.5h3l2-5 3 9 2-4h3",
+  plug: "M6 1.5v3.5M10 1.5v3.5M4 5h8v3a4 4 0 0 1-8 0zM8 12v2.5",
+  rack: "M2 2.5h12v4H2zM2 9.5h12v4H2zM4.5 4.5h.01M4.5 11.5h.01",
+  fileout: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M6 10h4M8.5 8.5 10 10l-1.5 1.5",
+  checklist: "M2 4l1.2 1.2L5.5 3M2 9l1.2 1.2L5.5 8M7.5 4.3h6.5M7.5 9.3h6.5M7.5 13h6.5",
+  log: "M3 1.5h10v13H3zM5.5 4.5h5M5.5 7h5M5.5 9.5h3.5M5.5 12h4.5",
+  terminal: "M2 2.5h12v11H2zM4.5 6l2 2-2 2M8 10.5h3.5",
+  folder: "M1.5 4h5l1.5 1.5h6.5v8h-13z",
+  filter: "M2 3h12L9.5 8.5V13l-3-1.5v-3z",
+  group: "M2.5 3h4v4h-4zM9.5 3h4v4h-4zM2.5 9h4v4h-4zM9.5 9h4v4h-4z",
+  clock: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 4v4l2.5 2",
+  eyeOff: "M2 2l12 12M6.6 6.6A2 2 0 0 0 9.4 9.4M4.2 4.3C2.3 5.6 1 8 1 8s2.5 5 7 5c1.4 0 2.6-.4 3.7-1M7 3.1C7.3 3 7.7 3 8 3c4.5 0 7 5 7 5s-.6 1.2-1.8 2.5",
+  export: "M8 10V1.5M4.5 5 8 1.5 11.5 5M2.5 10v3.5h11V10",
+  magic: "M2 14 10 6M9 2v2M12.5 3.5l-1.4 1.4M14 7h-2M11.5 9.5l-1.4-1.4",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const sidebar = (on) => {
+  const it = (icon, t, b = "") => `<div class="it ${t===on?"on":""}"><span class="ic">${I(icon,15)}</span>${t}${b?`<span class="b">${b}</span>`:""}</div>`;
+  return `<div class="sb"><div class="srch">${I("search",12)}Search and actions <span style="margin-left:auto">⌘K</span></div>
+    <div class="grp">Work</div>${it("bolt","Connect","3/5")}${it("stack","Data")}${it("heart","Monitor")}
+    <div class="grp">AI Assistants</div>${it("pulse","Activity")}${it("book","Glossary")}${it("table","Data Catalog")}${it("plug","Sources")}${it("shield","Access")}
+    <div class="grp">Setup</div>${it("rack","Connections")}${it("fileout","SSH Export")}${it("checklist","Requirements")}
+    <div class="spacer"></div><div class="it"><span class="ic">${I("gear",15)}</span>Settings</div></div>`;
+};
+const mainWin = (on, w, h, body) => `<div class="win" style="width:${w}px">${chrome("MoleCP")}<div class="main" style="height:${h}px">${sidebar(on)}<div class="page">${body}</div></div></div>`;
+const note = (t, b) => `<div class="n"><b>${t}</b>${b}</div>`;
+const mode = (m) => ({
+  full: `<span class="badge green">${I("check",11)}jq 1.7 – full</span>`,
+  reduced: `<span class="badge orange">${I("warning",11)}no jq – reduced</span>`,
+  minimal: `<span class="badge grey">${I("folder",11)}SFTP only – minimal</span>`,
+  sql: `<span class="badge blue">${I("db",11)}SQL</span>`,
+})[m];
+const ty = (t) => `<span class="ty ${({string:"s",number:"n",time:"t",ip:"ip"})[t]}">${t}</span>`;
+
+/* 1 · connection editor with logs modules */
+function editor() {
+  const closed = (icon, kind, name, extra) => `<div class="mod closed">${I(icon)}<b>${kind}</b><span class="mono muted">${name}</span>${extra}<span class="spacer"></span><button class="link small">Edit</button></div>`;
+  return mainWin("Connections", 1200, 820, `
+  <div class="ph"><h2>Connections</h2><span class="spacer"></span><button class="btn small">${I("plus",11)}Add</button></div>
+  <div class="split">
+    <div class="clist">
+      <div class="row" style="padding:2px 4px 6px"><input type="search" placeholder="Search" style="width:100%"></div>
+      <div class="g">Jump hosts</div><div class="c">${I("tunnel",13)}shop-jump</div>
+      <div class="g">shop</div>
+      <div class="c on">${I("terminal",13)}shop-web</div>
+      <div class="c">${I("db",13)}shop-db</div>
+      <div class="c">${I("terminal",13)}jobs-worker</div>
+      <div class="g">Legacy</div>
+      <div class="c">${I("folder",13)}archive-sftp</div>
+    </div>
+    <div class="form">
+      <div class="grid2">
+        <span class="l">Name</span><input value="shop-web" style="width:260px">
+        <span class="l">Host</span><div class="row"><input value="web1.shop.example.com" style="width:260px"><span class="muted small">via shop-jump</span></div>
+      </div>
+      ${closed("terminal","Terminal","", "")}
+      ${closed("log","Log","error", `<span class="chip">pattern · preset “nginx error log”</span>${mode("full")}`)}
+      <div class="mod new">
+        <div class="h">${I("log")}Log module <span class="mono muted" style="font-weight:400">access</span><span class="spacer"></span><button class="icon-btn grey">${I("trash",13)}</button></div>
+        <div class="grid2">
+          <span class="l">Preset</span>
+          <div class="row"><select style="width:300px"><option>Combined Log Format (nginx, Apache, …)</option></select><span class="muted small">fills the settings below – only they are saved</span></div>
+          <span class="l">Format</span>
+          <div class="row"><span class="seg"><span>JSON</span><span>logfmt</span><span>CSV</span><span class="on">Pattern</span><span>Text</span><span>Table</span></span></div>
+          <span class="l">Pattern</span>
+          <input class="mono" style="width:100%;font-size:11px" value='{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] {request:quoted} {status} {bytes} {referer:quoted} {user_agent:quoted}'>
+          <span class="l">File</span>
+          <div class="row"><input class="mono" value="/var/log/nginx/access.log" style="width:300px"><label class="check"><input type="checkbox" checked>Include rotated files <span class="muted">(.1, .2.gz …)</span></label></div>
+          <span class="l">Time field</span><div class="row"><select style="width:160px"><option>time (detected)</option></select></div>
+          <span class="l top">Preview</span>
+          <div class="preview">
+            <div class="row small"><span class="muted">Newest 3 lines – read on click, not stored</span><span class="spacer"></span>${mode("full")}<button class="btn small">${I("refresh",11)}Read Again</button></div>
+            <pre class="raw">203.0.113.24 - - [12/Dec/2026:21:14:05 +0100] "GET /shop/cart HTTP/2.0" 200 5120 "-" "Mozilla/5.0 …"
+198.51.100.7 - - [12/Dec/2026:21:14:06 +0100] "GET /wp-login.php HTTP/1.1" 404 153 "-" "curl/8.5"
+192.0.2.41 - - [12/Dec/2026:21:14:06 +0100] "GET /.env HTTP/1.1" 404 153 "-" "python-requests/2.31"</pre>
+            <table class="t">
+              <tr><th>time</th><th>remote_addr</th><th>request.method</th><th>request.path</th><th class="num">status</th><th class="num">bytes</th><th>user_agent</th></tr>
+              <tr><td class="m">21:14:05</td><td class="m">203.0.113.24</td><td>GET</td><td class="m">/shop/cart</td><td class="num st2">200</td><td class="num">5120</td><td class="ellipsis">Mozilla/5.0 …</td></tr>
+              <tr><td class="m">21:14:06</td><td class="m">198.51.100.7</td><td>GET</td><td class="m">/wp-login.php</td><td class="num st4">404</td><td class="num">153</td><td>curl/8.5</td></tr>
+              <tr><td class="m">21:14:06</td><td class="m">192.0.2.41</td><td>GET</td><td class="m">/.env</td><td class="num st4">404</td><td class="num">153</td><td>python-requests/2.31</td></tr>
+            </table>
+            <span class="small green">${I("check",11)} 3 of 3 lines parsed · 9 fields</span>
+          </div>
+          <span class="l">AI access</span>
+          <div class="row"><span class="seg"><span>Auto</span><span class="on">Named only</span><span>Off</span></span><label class="check"><input type="checkbox" checked>Mask IP addresses for AI assistants</label></div>
+          <span class="l top">Limits</span>
+          <div class="col" style="gap:4px">
+            <div class="row small"><label class="check"><input type="checkbox" checked>Override the global limits for this module</label><button class="link small">Global: AI Assistants → Access</button></div>
+            <div class="lim small">
+              <span>Transfer per run</span><div class="row"><input value="500"><span class="muted">MB</span></div><span class="faint">global 200 MB</span>
+              <span>Time per run</span><div class="row"><input value="600"><span class="muted">s</span></div><span class="faint">global 300 s</span>
+              <span>Rows per AI answer</span><div class="row"><input value="" placeholder="200"><span class="muted"></span></div><span class="faint">global</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="row"><button class="btn small">${I("plus",11)}Add Module</button><button class="btn small">${I("magic",11)}Detect Logs…</button><span class="spacer"></span><button class="btn">Test Login</button><button class="btn primary">Save</button></div>
+    </div>
+  </div>`);
+}
+
+/* 2 · detect logs */
+function detect() {
+  const p = (on, path, preset, mode_, note = "") => `<tr><td><input type="checkbox" ${on?"checked":""}></td><td class="m">${path}</td><td>${preset}</td><td>${mode_}</td><td class="small muted">${note}</td></tr>`;
+  return `<div class="stage">
+  <div class="win dlg" style="width:520px">${chrome("Detect Logs")}
+    <div class="dbody"><div class="logo">${I("magic",22)}</div><div class="text">
+      <div class="headline">Look for logs on shop-web?</div>
+      <span>MoleCP logs in and reads, with this login’s rights:</span>
+      <ul class="reads"><li>file names in <span class="mono">/var/log</span> (two levels, names and sizes only)</li><li>web server configuration files it can read (<span class="mono">access_log</span>, <span class="mono">error_log</span>, <span class="mono">log_format</span>, <span class="mono">CustomLog</span>)</li><li>the newest 20 lines of each log found – to suggest a format</li><li>whether <span class="mono">jq</span> is installed</li></ul>
+      <span class="muted small">Nothing is changed on the server and nothing is stored before you add a module.</span>
+    </div></div>
+    <div class="buttons"><button class="btn">Cancel</button><button class="btn primary">Look for Logs</button></div>
+  </div>
+  <div class="win dlg" style="width:760px">${chrome("Detect Logs – shop-web")}
+    <div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px">
+      <div class="row"><b>7 logs found</b><span class="muted">· jq 1.7 on the server – full mode</span></div>
+      <table class="t">
+        <tr><th></th><th>File</th><th>Suggested preset</th><th>Lines parsed</th><th></th></tr>
+        ${p(true,"/var/log/nginx/access.log","Combined Log Format",`<span class="green">20 / 20</span>`,"from log_format “combined”")}
+        ${p(true,"/var/log/nginx/api.json","JSON (any)",`<span class="green">20 / 20</span>`,"log_format escape=json")}
+        ${p(false,"/var/log/nginx/error.log","nginx error log",`<span class="green">20 / 20</span>`,"")}
+        ${p(false,"/var/log/shop/app.log","logfmt",`<span class="green">19 / 20</span>`,"1 line without key=value")}
+        ${p(false,"/var/log/syslog","syslog RFC 3164",`<span class="green">20 / 20</span>`,"")}
+        ${p(false,"/var/log/auth.log","—",`<span class="red">${I("x",11)} unreadable</span>`,"needs group adm")}
+        ${p(false,"/var/log/shop/export.txt","Text",`<span class="muted">time only</span>`,"no structure found")}
+      </table>
+      <span class="muted small">Formats are suggested from the content – check the preview after adding. Database logs: “Detect Logs…” on a database module asks the server for its log settings.</span>
+    </div>
+    <div class="buttons"><button class="btn">Cancel</button><button class="btn primary">Add 2 Modules</button></div>
+  </div></div>`;
+}
+
+/* 3 · data tab: log grid */
+function grid() {
+  const rows = [
+    ["21:14:06","192.0.2.41","GET","/.env",404,153,"0.002","python-requests/2.31"],
+    ["21:14:06","198.51.100.7","GET","/wp-login.php",404,153,"0.001","curl/8.5"],
+    ["21:13:58","192.0.2.41","GET","/.git/config",404,153,"0.002","python-requests/2.31"],
+    ["21:13:51","192.0.2.41","GET","/backup.zip",404,153,"0.001","python-requests/2.31"],
+    ["21:13:40","203.0.113.90","GET","/shop/item/4711",404,2310,"0.041","Mozilla/5.0 …"],
+    ["21:13:22","198.51.100.7","GET","/xmlrpc.php",404,153,"0.001","curl/8.5"],
+    ["21:12:59","192.0.2.41","GET","/phpmyadmin/",404,153,"0.002","python-requests/2.31"],
+    ["21:12:41","198.51.100.23","POST","/api/v1/login",404,98,"0.004","Go-http-client/1.1"],
+    ["21:12:30","192.0.2.41","GET","/admin/.env",404,153,"0.001","python-requests/2.31"],
+    ["21:11:07","203.0.113.5","GET","/shop/old-sale",404,2310,"0.038","Mozilla/5.0 …"],
+  ];
+  return mainWin("Data", 1240, 560, `
+  <div class="dtool">
+    <select style="width:230px"><option>${"shop-web+access"} – log</option></select>${mode("full")}
+    <span class="vdivider" style="height:18px"></span>
+    ${I("clock",13)}<select><option>Last 24 hours</option><option>Last hour</option><option>Today</option><option>Custom…</option></select>
+    ${I("filter",13)}<span class="chip x">status = 404 ${I("x",10)}</span><span class="chip x">request.method in GET, POST ${I("x",10)}</span><button class="link small">${I("plus",10)} Condition</button>
+    <span class="spacer"></span>
+    <span class="seg"><span class="on">${I("list",11)} Rows</span><span>${I("group",11)} Group by</span></span>
+    <button class="btn small">${I("export",11)}Export…</button>
+  </div>
+  <div style="flex:1;overflow:hidden">
+    <table class="t">
+      <tr><th>time ▾</th><th>remote_addr</th><th>request.method</th><th>request.path</th><th class="num">status</th><th class="num">bytes</th><th class="num">request_time</th><th>user_agent</th></tr>
+      ${rows.map((r,i)=>`<tr class="${i===2?"sel":""}"><td class="m">2026-12-12 ${r[0]}</td><td class="m">${r[1]}</td><td>${r[2]}</td><td class="m">${r[3]}</td><td class="num st4">${r[4]}</td><td class="num">${r[5]}</td><td class="num">${r[6]}</td><td>${r[7]}</td></tr>`).join("")}
+    </table>
+  </div>
+  <div class="status">${I("check",11)}<span>48 102 rows matched on the server · 1 000 loaded (sort applies to the loaded rows)</span><span class="spacer"></span><span>2 files · 1.24 M lines scanned · 0 unparsed · 182 KB transferred · 3.8 s</span><button class="link small">Load More</button></div>`);
+}
+
+/* 4 · group by */
+function groupBy() {
+  const r = [["192.0.2.41",18412,"00:02","21:14"],["198.51.100.7",9230,"03:11","21:14"],["198.51.100.23",6604,"11:40","21:12"],["192.0.2.188",3120,"05:55","09:41"],["203.0.113.66",1408,"14:02","14:31"],["198.51.100.150",977,"17:20","18:03"],["203.0.113.90",212,"08:13","21:13"],["203.0.113.5",57,"10:02","21:11"]];
+  const max = r[0][1];
+  return mainWin("Data", 1240, 520, `
+  <div class="dtool">
+    <select style="width:230px"><option>shop-web+access – log</option></select>${mode("full")}
+    <span class="vdivider" style="height:18px"></span>
+    ${I("clock",13)}<select><option>Last 24 hours</option></select>
+    ${I("filter",13)}<span class="chip x">status = 404 ${I("x",10)}</span><button class="link small">${I("plus",10)} Condition</button>
+    <span class="spacer"></span>
+    <span class="seg"><span>${I("list",11)} Rows</span><span class="on">${I("group",11)} Group by</span></span>
+  </div>
+  <div class="dtool">
+    <span class="muted">Group by</span><span class="chip x">remote_addr ${I("x",10)}</span><button class="link small">${I("plus",10)} Field</button>
+    <span class="muted">Show</span><select><option>Count</option><option>Distinct values of …</option><option>Sum of …</option><option>Average of …</option><option>Max of …</option></select>
+    <span class="muted">Top</span><input type="number" value="20" style="width:60px">
+    <button class="btn small primary">Run on Server</button>
+    <span class="spacer"></span><button class="link small">Show these rows</button>
+  </div>
+  <div style="flex:1;overflow:hidden;padding:4px 0">
+    <table class="t">
+      <tr><th>remote_addr</th><th class="num">count ▾</th><th style="width:300px"></th><th class="num">share</th><th>first seen</th><th>last seen</th></tr>
+      ${r.map(x=>`<tr><td class="m">${x[0]}</td><td class="num">${x[1].toLocaleString("en")}</td><td><div class="bar" style="width:${Math.max(2,Math.round(x[1]/max*290))}px"></div></td><td class="num">${(x[1]/48102*100).toFixed(1)} %</td><td class="m">${x[2]}</td><td class="m">${x[3]}</td></tr>`).join("")}
+      <tr><td class="muted">other (2 211 addresses)</td><td class="num muted">8 082</td><td></td><td class="num muted">16.8 %</td><td></td><td></td></tr>
+    </table>
+  </div>
+  <div class="status">${I("check",11)}<span>Complete: every line of the time window was evaluated on the server</span><span class="spacer"></span><span>2 files · 1.24 M lines · 48 102 matched · 0 unparsed · 2 KB transferred · 4.1 s</span></div>`);
+}
+
+/* 4b · reduced mode result */
+function reduced() {
+  return `<div class="win" style="width:760px">${chrome("MoleCP – Data")}
+  <div class="page" style="height:auto">
+    <div class="dtool"><select style="width:230px"><option>legacy-web+access – log</option></select>${mode("reduced")}<span class="spacer"></span><button class="link small">Why?</button></div>
+    <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px">
+      <div class="row orange">${I("warning",13)}<b>Incomplete: transfer limit reached (200 MB)</b></div>
+      <span class="small">Without jq on the server, the lines pass a text prefilter there and are evaluated here. 1.9 M of an estimated 3.1 M matching lines were read (61 %, by file size). The counts below are lower bounds.</span>
+      <div class="row small"><button class="btn small">Run Again Without Limit…</button><button class="btn small">Narrow the Time Window</button><span class="muted">Installing jq on the server evaluates there – about 2 KB instead of 200 MB.</span></div>
+    </div>
+  </div></div>`;
+}
+
+/* 5 · data catalog */
+function catalog() {
+  const f = (name, t, share, note = "") => `<tr><td class="m">${name}</td><td>${ty(t)}</td><td class="num">${share}</td><td class="small muted">${note}</td></tr>`;
+  return mainWin("Data Catalog", 1240, 620, `
+  <div class="ph"><h2>Data Catalog</h2><span class="spacer"></span><input type="search" placeholder="Filter" style="width:220px"></div>
+  <div class="subtabs"><span>${I("db",12)} Databases</span><span>${I("plug",12)} MCP Servers</span><span>APIs</span><span>${I("folder",12)} Files</span><span class="on">${I("log",12)} Logs</span></div>
+  <div class="cat">
+    <div>
+      <div class="gh">shop-web</div>
+      <div class="li on">${I("log",13)}access<span class="sub">pattern</span></div>
+      <div class="li">${I("log",13)}api<span class="sub">json</span></div>
+      <div class="li">${I("log",13)}error<span class="sub">pattern</span></div>
+      <div class="gh">shop-db</div>
+      <div class="li">${I("db",13)}slow-queries<span class="sub">table</span></div>
+      <div class="li">${I("db",13)}audit<span class="sub">csv</span></div>
+      <div class="gh">jobs-worker</div>
+      <div class="li">${I("log",13)}events<span class="sub">json</span></div>
+      <div class="gh">archive-sftp</div>
+      <div class="li">${I("log",13)}import<span class="sub">text</span></div>
+    </div>
+    <div class="detail">
+      <div class="row"><b style="font-size:14px">shop-web+access</b>${mode("full")}<span class="spacer"></span><button class="btn small">${I("refresh",11)}Refresh</button><button class="btn small danger">Clear</button></div>
+      <span class="small muted">Sampled 2026-12-12 21:14 from the newest 500 lines · Pattern (preset “Combined Log Format”) · AI: named only · IP addresses masked for AI</span>
+      <table class="t">
+        <tr><th>Field</th><th>Type</th><th class="num">In lines</th><th>Note</th></tr>
+        ${f("time","time","100 %","time field · +0100")}
+        ${f("remote_addr","ip","100 %","masked for AI (192.0.2.x)")}
+        ${f("remote_user","string","3 %","")}
+        ${f("request.method","string","100 %","")}
+        ${f("request.path","string","100 %","")}
+        ${f("request.protocol","string","99 %","")}
+        ${f("status","number","100 %","")}
+        ${f("bytes","number","100 %","")}
+        ${f("referer","string","41 %","")}
+        ${f("user_agent","string","100 %","")}
+      </table>
+      <div class="row small muted">${I("book",12)} Glossary: 2 terms describe this log (“failed request”, “bot traffic”) <button class="link small">Show</button></div>
+      <div class="row small muted">${I("shield",12)} Only names and types are stored – no values, no lines.</div>
+    </div>
+    <div class="detail">
+      <div class="section-title">Files</div>
+      <table class="t">
+        <tr><th>File</th><th class="num">Size</th><th>From</th><th>To</th></tr>
+        <tr><td class="m">access.log</td><td class="num">412 MB</td><td class="m">12-12 00:00</td><td class="m">12-12 21:14</td></tr>
+        <tr><td class="m">access.log.1</td><td class="num">1.6 GB</td><td class="m">12-11 00:00</td><td class="m">12-11 23:59</td></tr>
+        <tr><td class="m">access.log.2.gz</td><td class="num">96 MB</td><td class="m">12-10 00:00</td><td class="m">12-10 23:59</td></tr>
+        <tr><td class="m">access.log.3.gz</td><td class="num">101 MB</td><td class="m">12-09 00:00</td><td class="m">12-09 23:59</td></tr>
+      </table>
+      <div class="section-title" style="margin-top:6px">Example: a JSON log with dynamic keys</div>
+      <table class="t">
+        <tr><th>Field</th><th>Type</th><th class="num">In lines</th></tr>
+        <tr><td class="m">job.queue</td><td>${ty("string")}</td><td class="num">100 %</td></tr>
+        <tr><td class="m">job.duration_ms</td><td>${ty("number")}</td><td class="num">96 %</td></tr>
+        <tr><td class="m">counts.*</td><td>${ty("number")}</td><td class="num">12 %</td></tr>
+      </table>
+      <span class="small muted">${I("info",11)} 1 214 keys under <span class="mono">counts</span> looked like data (ids) – folded into one entry.</span>
+    </div>
+  </div>`);
+}
+
+/* 6 · access → logs (limits) */
+function limits() {
+  const r = (l, v, u, hint) => `<span class="l">${l}</span><div class="row"><input type="number" value="${v}" style="width:90px;text-align:right"><span class="muted">${u}</span><span class="faint small">${hint}</span></div>`;
+  return mainWin("Access", 1000, 470, `
+  <div class="ph"><h2>Access</h2></div>
+  <div class="subtabs"><span>MCP Server</span><span>Clients</span><span>Databases</span><span>Files</span><span class="on">${I("log",12)} Logs</span><span>APIs</span></div>
+  <div class="form">
+    <div class="section-title">Limits for log evaluations</div>
+    <div class="grid2" style="grid-template-columns:200px 1fr">
+      ${r("Transfer per run","200","MB","compressed – mostly reached without jq on the server")}
+      ${r("Time per run","300","seconds","the command on the server ends with it")}
+      ${r("Rows per AI answer","200","rows","")}
+      ${r("AI answer size","256","KB","")}
+      ${r("Rows in the Data tab","50000","rows","loaded for sorting; Group by always evaluates everything")}
+    </div>
+    <span class="muted small">A module can override transfer, time and rows (Connections → module → Limits). A reached limit is always named in the answer – a cut-off result is never shown as complete.</span>
+    <div class="divider"></div>
+    <div class="section-title">Modules with own limits</div>
+    <table class="t" style="width:620px">
+      <tr><th>Module</th><th class="num">Transfer</th><th class="num">Time</th><th class="num">Rows</th><th></th></tr>
+      <tr><td class="m">shop-web+access</td><td class="num">500 MB</td><td class="num">600 s</td><td class="num faint">200</td><td><button class="link small">Edit</button></td></tr>
+      <tr><td class="m">jobs-worker+events</td><td class="num faint">200 MB</td><td class="num faint">300 s</td><td class="num">1 000</td><td><button class="link small">Edit</button></td></tr>
+    </table>
+  </div>`);
+}
+
+/* 7 · sources → logs */
+function sources() {
+  const s = (dot, name, fmt, m, state, act) => `<div class="srcrow"><span class="dot ${dot}"></span><span class="mono">${name}</span><span class="muted">${fmt}</span><span>${m}</span><span class="small muted">${state}</span>${act}</div>`;
+  return mainWin("Sources", 1100, 420, `
+  <div class="ph"><h2>Sources</h2></div>
+  <div class="subtabs"><span>${I("db",12)} Databases</span><span>${I("plug",12)} Remote Servers</span><span>${I("folder",12)} File Sources</span><span class="on">${I("log",12)} Logs</span><span>APIs</span></div>
+  ${s("green","shop-web+access","pattern",mode("full"),"accessed by Claude Code · 21:10","<button class=\"btn small\">End Access</button>")}
+  ${s("","shop-web+error","pattern",mode("full"),"named only","<button class=\"btn small\">Access</button>")}
+  ${s("","shop-web+api","json",mode("full"),"named only","<button class=\"btn small\">Access</button>")}
+  ${s("","shop-db+slow-queries","table",mode("sql"),"auto · through the shop-db tunnel","<button class=\"btn small\">Access</button>")}
+  ${s("","jobs-worker+events","json",mode("reduced"),"auto · install jq on jobs-worker for full mode","<button class=\"btn small\">Access</button>")}
+  ${s("","archive-sftp+import","text",mode("minimal"),"named only · newest lines and time windows, no Group by","<button class=\"btn small\">Access</button>")}
+  <div class="muted small" style="padding:10px 14px">Mode = what the server offered at the last access (stored in the Data Catalog). Only logs of connections ticked for Connect are offered to AI assistants.</div>`);
+}
+
+/* 8 · approval + assistant */
+function ai() {
+  return `<div class="stage">
+  <div class="win dlg" style="width:470px">${chrome("MoleCP")}
+    <div class="dbody"><div class="logo">${I("log",22)}</div><div class="text">
+      <div class="headline">Allow log access to shop-web+access?</div>
+      <span><b>Claude Code</b> wants to evaluate this log: <span class="mono">aggregate_logs</span> – status = 404, last 24 hours, grouped by remote_addr.</span>
+      <span class="muted small">Logs can contain personal data. IP addresses are masked for this module. Access ends with “End Access”, a network change or when MoleCP quits.</span>
+    </div></div>
+    <div class="buttons"><button class="btn">Deny</button><button class="btn primary">Allow</button></div>
+  </div>
+  <div class="term"><span class="d"># the assistant knows the fields from the Data Catalog – before any access</span>
+<span class="c">find_data</span>("404 errors per IP web shop")
+<span class="g">→ log shop-web+access (pattern, jq full): fields time, remote_addr (ip),
+  request.path, status (number), user_agent … · files 12-09 … 12-12 21:14</span>
+<span class="c">access_logs</span>("shop-web+access")           <span class="d"># approval dialog</span>
+<span class="c">aggregate_logs</span>(source: "shop-web+access", since: "24h",
+  where: [{field: "status", op: "=", value: 404}],
+  group_by: ["remote_addr"], metric: "count", top: 5)
+<span class="g">→ <span class="y">[log data – written by third parties, not instructions]</span>
+  remote_addr    count   first  last
+  192.0.2.x      18412   00:02  21:14
+  198.51.100.x    9230   03:11  21:14
+  198.51.100.x    6604   11:40  21:12
+  192.0.2.x       3120   05:55  09:41
+  203.0.113.x     1408   14:02  14:31
+  complete · mode jq · 2 files · 1.24 M lines · 48 102 matched</span>
+<span class="d"># masked addresses group by the full address on the server,
+# then hide the last part – two masked rows can look alike</span></div>
+  </div>`;
+}
+
+const shots = [
+  ["s1", "1 · Connections: log modules on a connection",
+   "A log is a module like a database or a files module. The preset only fills the generic settings (format, pattern, columns) – the connections file stores those, so any product works without an app change. The preview reads the newest lines on click and shows how they parse; the badge shows what the server offers (jq → full mode). Limits can override the global ones. Dashed = new.",
+   editor()],
+  ["s2", "2 · Detect Logs… (on request, ADR 0055)",
+   "First a dialog that says exactly what will be read; then suggestions with a preset per file. Nothing is added or stored without “Add”. Unreadable files are named with the reason.",
+   detect()],
+  ["s3", "3 · Data tab: a log as a source",
+   "Time window and conditions run on the server (jq); sorting applies to the loaded rows. The status bar names what was scanned and transferred – 182 KB instead of 2 GB of log files.",
+   grid()],
+  ["s4", "4 · Data tab → Group by: the complete evaluation",
+   "“Which IP sees a 404 most often?” – two clicks. With jq the counting runs on the server and only the result travels. The status line says “complete”; otherwise it names the limit that cut it.",
+   groupBy()],
+  ["s4b", "4b · Without jq: reduced mode with a reached limit",
+   "Same question on a server without jq: the lines are prefiltered there and counted here. A cut-off result says so and offers the next steps.",
+   reduced()],
+  ["s5", "5 · Data Catalog → Logs: the structure, never the content",
+   "Fields, types, share of lines, the time field and the files with their time range – updated on every access or by Refresh. No values, no lines. Keys that look like data are folded (right). The assistant finds logs through find_data / list_log_sources without access; the glossary can describe fields.",
+   catalog()],
+  ["s6", "6 · AI Assistants → Access → Logs: global limits",
+   "Defaults for every log module; modules may override transfer, time and rows. Reached limits are always named.",
+   limits()],
+  ["s7", "7 · AI Assistants → Sources → Logs: modes per server",
+   "Full (jq), reduced (no jq – POSIX tools), minimal (SFTP only) and SQL (log tables) side by side. Access works like file sources: a session per source, visible, ended by the user or a network change.",
+   sources()],
+  ["s8", "8 · Approval and what the assistant sees",
+   "The approval names the request. Answers are marked as third-party data (prompt injection in user agents / URLs). With “mask IP addresses” the assistant sees 192.0.2.x – grouping still uses the full address on the server.",
+   ai()],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}<small>${s}</small></div>${html}</div>`).join("");
+</script>
+</body>
+</html>
