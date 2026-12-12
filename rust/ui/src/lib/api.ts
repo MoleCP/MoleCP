@@ -227,7 +227,7 @@ export type MainPage =
   | "export"
   | "requirements";
 /** Sources page (AI Assistants): remote MCP servers, APIs, file sources. */
-export type SourcesSection = "remote" | "apis" | "files";
+export type SourcesSection = "remote" | "apis" | "files" | "logs";
 /** Settings window (ADR 0061): app behavior only. */
 export type SettingsTab = "general" | "logins" | "network" | "tools";
 
@@ -795,6 +795,56 @@ export interface FileSourceView {
 }
 export interface FileSourcesView {
   sources: FileSourceView[];
+}
+/** One field of a log module's stored structure (ADR 0062) – names, kinds and shares only, never values. */
+export interface LogFieldInfo {
+  name: string;
+  kind: "number" | "text" | "ip" | "time" | "bool" | "list" | "object";
+  /** Share of the sampled records that have it (0–100). */
+  percent: number;
+}
+export interface LogFileInfo {
+  path: string;
+  size: number;
+  compressed: boolean;
+  /** Unix ms of the first / last line (current file only). */
+  first: number | null;
+  last: number | null;
+}
+export interface LogCatalog {
+  format: string;
+  fields: LogFieldInfo[];
+  timeField: string | null;
+  timeLayout: string | null;
+  files: LogFileInfo[];
+  mode: string;
+  sampledLines: number;
+  parsedPercent: number;
+  updated: number;
+}
+export interface LogSourceView {
+  /** log:<connection>/<module> */
+  id: string;
+  title: string;
+  connection: string;
+  module: string;
+  format: "json" | "logfmt" | "csv" | "pattern" | "text" | "table";
+  /** The log file ("" for a table log). */
+  path: string;
+  /** database/table of a table log ("" otherwise). */
+  table: string;
+  ai: "auto" | "named" | "off";
+  maskIps: boolean;
+  connect: boolean;
+  accessed: boolean;
+  /** While accessed: full (jq on the server), reduced (grep + gzip), minimal (SFTP only). */
+  mode: "full" | "reduced" | "minimal" | null;
+  maxTransferMb: number;
+  maxSeconds: number;
+  maxRows: number;
+  /** ISO time of the stored structure ("" = none). */
+  updated: string;
+  catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
 export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "other";
@@ -1475,6 +1525,10 @@ export const api = {
   fileSourceClear: (id: string) => call<FileSourcesView>("file_source_clear", { id }),
   fileSourceClearSummaries: (id: string) => call<FileSourcesView>("file_source_clear_summaries", { id }),
   fileSourceEntries: (id: string, filter: string, summaries: boolean) => call<FileEntryView[]>("file_source_entries", { id, filter, summaries }),
+  logSources: () => call<LogSourceView[]>("log_sources"),
+  logSourceRefresh: (id: string) => call<LogSourceView>("log_source_refresh", { id }),
+  logSourceEndAccess: (id: string) => call<LogSourceView>("log_source_end_access", { id }),
+  logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),

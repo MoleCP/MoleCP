@@ -4,6 +4,7 @@
 // 7 host key mismatch, 8 overwrite, 9 passphrase.
 import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { fileHandlers } from "./mock-files";
+import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
@@ -1599,7 +1600,7 @@ const mcpLog = mcpLogHandlers(() => settings);
 
 export async function mockCall<T>(cmd: string, args: Args): Promise<T> {
   await new Promise((r) => setTimeout(r, 15));
-  const h = handlers[cmd] ?? fileHandlers[cmd] ?? monitorHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
+  const h = handlers[cmd] ?? fileHandlers[cmd] ?? logHandlers[cmd] ?? monitorHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
   if (!h) throw new Error(`[mock] unknown command ${cmd}`);
   return h(args) as T;
 }
