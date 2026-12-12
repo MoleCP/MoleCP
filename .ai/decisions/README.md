@@ -67,4 +67,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0059 | Optional unlock password as a second key slot of the secrets file (Keychain only / Keychain or password / password only) |
 | 0060 | API modules: REST APIs from an OpenAPI / Swagger description (kept in the data catalog) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI |
 | 0061 | Main window with a sidebar (Work · AI Assistants · Setup) and a command palette ⌘K; connections edited in the window; Settings only app behavior (four tabs) – supersedes the placement of 0045 |
-| 0062 | Log modules (proposed): nginx / MySQL logs evaluated on the server with fixed commands, streaming aggregation, MCP tools and a Data tab source |
+| 0062 | Log modules (proposed): JSON Lines as the main format, nginx / MySQL logs evaluated on the server (jq when present, POSIX tools as fallback) through fixed templates, MCP tools and a Data tab source |
