@@ -96,7 +96,7 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       file choice by mtime, streaming aggregation with caps, IP masking, MCP tool texts; self-test cases + unit
       tests; row in `00-project.md` Layout (done 2026-12-12; file choice by mtime and the MCP tool texts follow with
       the runner and MCP steps; the jq program is compared with the local evaluator in `crates/logs/tests/jq.rs`)
-- [ ] `molecp-ssh::remote_cmd`: probe, list, tail, window, grep (reduced) and jq-run templates as fixed scripts with
+- [x] `molecp-ssh::log_cmd` (quoting from `remote_cmd`): probe, list, tail, window, grep (reduced) and jq-run templates as fixed scripts with
       positional parameters; self-test cases for hostile values
 - [ ] `molecp-data::logs`: log sessions over the session master (like `engine::files`), probe + mode, run, stream,
       decompress, parse, aggregate, limits, cancel; SFTP fallback (newest part, byte windows, binary search);

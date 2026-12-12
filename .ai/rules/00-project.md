@@ -83,6 +83,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
 | `ssh/src/remote_cmd.rs` | SCP file sources (ADR 0037): the only path quoting for the remote shell, `find`/`ls` listing parser |
+| `ssh/src/log_cmd.rs` | Log modules (ADR 0062): the fixed one-line `sh -c` scripts (probe, rotated file list, sample, jq run with the program on stdin, `grep -F` run, tail, detect) – values only as quoted positional parameters; parsers of their output; file choice by time |
 | `ssh/src/text.rs` | String helpers of the crate |
 | `ssh/src/self_test.rs` | Self-test cases: PIN errors, prompt kinds, host keys, known_hosts |
 | `sql/src/lib.rs` | Pure SQL building blocks root (Data tab and MCP share them – ADR 0027) |

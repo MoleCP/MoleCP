@@ -23,6 +23,57 @@ pub fn run(c: &mut Checks) {
     password_slot(c);
     cloud_sessions(c);
     shell_checks(c);
+    log_commands(c);
+}
+
+/// Log modules (ADR 0062): fixed scripts, every value one quoted word, the jq program on stdin.
+fn log_commands(c: &mut Checks) {
+    use crate::log_cmd::{GrepStep, RunLimits, grep_run, jq_run, list_files, parse_files, tail};
+    let limits = RunLimits {
+        seconds: 5,
+        max_bytes: 100,
+    };
+    let hostile = "/var/log/a'b $(id) `id`;x.log";
+    let base = list_files("/var/log/x.log", true).map(|s| s.command.split(" molecp-log ").next().map(str::to_owned));
+    let other = list_files(hostile, true).map(|s| s.command.split(" molecp-log ").next().map(str::to_owned));
+    c.expect(
+        matches!((&base, &other), (Ok(a), Ok(b)) if a == b)
+            && tail(hostile, 5, 100)
+                .is_ok_and(|s| s.command.ends_with(r"'/var/log/a'\''b $(id) `id`;x.log' '5' '100'")),
+        "logCommands: the script never changes, a path is one quoted word",
+    );
+    c.expect(
+        list_files("/var/log/*.log", true).is_err()
+            && list_files("/var/log/../../etc/shadow", false).is_err()
+            && list_files("/var/log/a\\b.log", true).is_err()
+            && tail("/var/log/a\nb.log", 1, 1).is_err()
+            && tail("relative.log", 1, 1).is_err(),
+        "logCommands: globs, \"..\", backslashes, control characters and relative paths are refused",
+    );
+    let word = |w: &str| GrepStep {
+        words: vec![w.to_owned()],
+        ignore_case: false,
+    };
+    c.expect(
+        grep_run(&[], &[word("a/b")], true, limits).is_err()
+            && grep_run(&[], &[word("$(id)")], true, limits).is_err()
+            && grep_run(&[], &[word("GET /x")], true, limits).is_err()
+            && grep_run(&[], &[word("status=404")], true, limits).is_ok(),
+        "logCommands: grep words hold only plain characters",
+    );
+    c.expect(
+        jq_run(&["/var/log/a.log".into()], "{}", "inputs", limits)
+            .is_ok_and(|s| s.stdin == b"inputs" && !s.command.contains("inputs")),
+        "logCommands: the jq program travels on stdin",
+    );
+    let (files, _) = parse_files(
+        "1 2 /var/log/a.log\n1 3 /var/log/a.log.d/x\n1 4 /etc/passwd\n",
+        "/var/log/a.log",
+    );
+    c.expect(
+        files.len() == 1,
+        "logCommands: listed files must lie next to the log and start with its name",
+    );
 }
 
 /// AWS Session Manager (ADR 0047): the CLI's own errors become a next step; a PIN error stays a PIN error.
