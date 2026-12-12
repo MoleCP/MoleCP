@@ -1,5 +1,5 @@
 # 0062 Log modules: any server log evaluated on the server, for AI assistants, the Data tab and the Data Catalog
-**Status:** proposed (2026-12-12, draft for the user) – plan `2026-12-log-modules.md`, mockup
+**Status:** accepted (2026-12-12, with the user) – plan `2026-12-log-modules.md`, mockup
 `../plan/mockups/log-modules.html`. Extends 0033 (modules), 0037 (file sessions, remote command quoting, file
 catalog), 0027 / 0036 (Data tab sources), 0040 (MCP log), 0042 (glossary scopes), 0046 (untrusted input), 0055 (read
 the setup only on request).

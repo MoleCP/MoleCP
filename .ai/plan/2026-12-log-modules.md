@@ -1,5 +1,5 @@
 # Log modules – any server log for AI assistants, the Data tab and the Data Catalog
-Status: planned (2026-12-12) – proposed decision record ADR 0062 (`.ai/decisions/0062-log-modules.md`), mockup
+Status: in progress (2026-12-12) – ADR 0062 accepted (`.ai/decisions/0062-log-modules.md`), mockup
 `mockups/log-modules.html`
 
 ## Goal
@@ -87,7 +87,7 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
   long values, field names like `__loc__`, `$ENV`, `"]|env|.["`, patterns with unbalanced braces.
 
 ## Steps
-- [ ] ADR 0062 accepted by the user (mockup reviewed)
+- [x] ADR 0062 accepted by the user (mockup reviewed, 2026-12-12)
 - [ ] `molecp-core::connections`: `ModuleKind::Logs` (format + per-format settings, path + rotated / database +
       table, time-field, ai, mask-ips, limit overrides), `Connection::problem` checks, YAML read/write, round trip,
       self-test cases, `tests/fixtures/shop.yaml` + golden update, `40-connections.md` example
