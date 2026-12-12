@@ -346,6 +346,15 @@ table, its structure or the schema overview load again by themselves.</p>
     <code>AND</code> / <code>OR</code> on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved
     words change – undo (⌘Z) brings the old layout back.</li>
 </ul>
+<h3>Server logs in the Data page</h3>
+<p>Log modules (section 10, <i>Server logs for your assistant</i>) show up in the source menu with a <b>LOG</b> badge.
+<b>Connect</b> opens the log in a session of the Data page – your assistant gets no access by that. <b>Rows</b> lists
+the newest matching lines (time window, conditions per field, text in the line, sort by clicking a column),
+<b>Group by</b> counts lines per field value or time bucket, or sums / averages a number field. The status line says
+whether the result is complete, how many lines were read and how much came to your computer.</p>
+<figure><img src="img/data-logs.png" alt="A log in the Data page"><figcaption>Group by: requests per client address
+over the last 24 hours, counted on the server.</figcaption></figure>
+
 <h3>MongoDB and Redis</h3>
 <p>Both are read-only too: MoleCP never runs text you type as a script – it reads the request itself and refuses
 writes, server-side JavaScript (<code>$where</code>, <code>$function</code>), <code>$out</code> / <code>$merge</code>,
@@ -527,6 +536,37 @@ three tools: <i>api_list</i> (the operations), <i>api_describe</i> (parameters a
     reached through the module's own tunnel (like an MCP server). Answers reach your
     assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.</li>
 </ul>
+
+<h3>Server logs for your assistant</h3>
+<p>A <b>Logs</b> module makes a log file on a server usable for your assistant and the Data page – web server access and
+error logs, application logs, database audit logs, anything written line by line. MoleCP does not copy the file to
+your computer: the filter, the counting and the grouping run <b>on the server</b>, and only the result travels. The
+format is generic – <b>JSON lines</b> (nested keys become dotted fields like <code>user.plan</code>), <b>logfmt</b>
+(<code>key=value</code>), <b>csv</b>, a <b>pattern</b> (<code>{remote_addr} - [{time:%d/%b/%Y:%H:%M:%S %z}] …</code>)
+or plain text – so any service that writes such lines works without a parser of its own.</p>
+<ul>
+  <li><b>Add one</b> in the connection editor (<b>+ Module → Logs</b>): pick a preset (Combined Log Format of nginx and
+    Apache, nginx error log, JSON, logfmt, csv, …) or <b>Detect Logs…</b>, which looks at the log files in a folder
+    you name and suggests a format for each. <b>Preview</b> shows the first lines as fields, so you see at once
+    whether the format fits. Rotated copies (<code>access.log.1</code>, <code>access.log.2.gz</code>) are read too.</li>
+  <li><b>What the server offers</b> decides how a log is read: with <b>jq</b> on the server everything is evaluated
+    there (<i>full</i>); without jq the server only narrows the lines down with <code>grep</code> and compresses them,
+    and MoleCP checks the rest (<i>reduced</i>); a login that only allows SFTP reads the newest part of the current
+    file (<i>SFTP only</i> – answers then say “partial”).</li>
+  <li><b>Access</b>: your assistant first lists the logs (<i>list_log_sources</i>) and asks for one with
+    <i>access_logs</i> – MoleCP asks you before it opens it (or open it yourself in <b>AI Assistants → Sources →
+    Logs</b>). Then it searches (<i>search_logs</i>), counts and groups (<i>aggregate_logs</i>, e.g. “which addresses
+    got the most 404 responses today”) or reads the newest lines (<i>tail_log</i>).</li>
+  <li><b>Limits</b>: how much a run may read (200 MB), how long it may take (300 s) and how many rows an answer holds
+    are set in <b>AI Assistants → Access → Logs</b>; a module can override them (<code>max-transfer</code>,
+    <code>max-time</code>, <code>max-rows</code>). An answer always names the limit it reached.</li>
+  <li><b>Mask IP addresses</b> (<code>mask-ips</code>) hides addresses in your assistant's answers – the Data page
+    shows them unmasked.</li>
+  <li><b>Data Catalog → Logs</b> keeps a log's structure – fields, their kind and share, the time field, the files –
+    so your assistant knows where to look. It never stores values from the log.</li>
+</ul>
+<figure><img src="img/mcp-logs.png" alt="AI Assistants → Sources → Logs"><figcaption>AI Assistants → Sources → Logs:
+the structure of a log, its mode and limits; <b>Access</b> opens it for your assistant.</figcaption></figure>
 
 <h3>Files for your assistant</h3>
 <figure><img src="img/mcp-files.png" alt="File sources">

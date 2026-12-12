@@ -46,6 +46,27 @@ const SHOTS = {
   "import-review": { url: "#/?tab=connections", w: 1100, h: 680, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
   "wizard-type": { url: "#/?tab=connections", w: 1100, h: 620, steps: [click("New…", "button")] },
   "mcp-remote": { url: "#/?tab=sources&section=remote", w: 1100, h: 520, steps: [] },
+  // log modules (ADR 0062): AI Assistants → Sources → Logs and a log in the Data page, grouped
+  "mcp-logs": { url: "#/?tab=sources", w: 1100, h: 560, steps: [click("Logs", "button"), `new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
+  "data-logs": {
+    url: "#/?tab=data",
+    w: 1100,
+    h: 640,
+    steps: [
+      `new Promise((r) => setTimeout(r, 2500)).then(() => true)`,
+      click("", "button.d-pulldown"),
+      click("web1 · access", "*"),
+      click("Connect", "button.d-btn"),
+      `new Promise((r) => setTimeout(r, 1200)).then(() => true)`,
+      click("Group by", "button"),
+      `(() => { const i = document.querySelector("input[placeholder='field']"); i.value = "remote_addr"; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`,
+      click("Run", "button"),
+      `new Promise((r) => setTimeout(r, 1200)).then(() => true)`,
+      // the source menu may still be open – close it like a click elsewhere
+      `(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".d-tooltip-off, main, body").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); return true; })()`,
+      `new Promise((r) => setTimeout(r, 300)).then(() => true)`,
+    ],
+  },
   "mcp-files": { url: "#/?tab=sources&section=files", w: 1100, h: 620, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
   // the mock simulates an assistant session – wait until a few calls ran
   "mcp-activity": { url: "#/?tab=activity", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 15000)).then(() => true)`] },

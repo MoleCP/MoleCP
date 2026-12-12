@@ -121,7 +121,7 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       answers – it found two bugs: BusyBox without `nice`, and an SFTP-only login that accepts a command but runs
       none was taken for a shell. Still open (backlog): database log tables in the containers, hostile lines, a real
       nginx, the Cancel check in the container)
-- [ ] Docs: user guide section + screenshots (mock data), CHANGELOG, ADR index
+- [x] Docs: user guide section + screenshots (mock data), CHANGELOG, ADR index (done 2026-12-12)
 
 ### Test environment (`testenv/`)
 - `testenv/logs/generate.py` (deterministic, seeded): three days of synthetic activity of invented sources – a web

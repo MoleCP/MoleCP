@@ -5,6 +5,23 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-12
+
+- **Server logs for AI assistants and the Data page** (new module type **Logs**): web server access and error logs,
+  application logs, database audit logs – any log written line by line as JSON, logfmt, csv, a pattern or plain text.
+  Filters, counts and groupings run **on the server** (with jq; without jq the server narrows the lines down with
+  grep; an SFTP-only login reads the newest part), only the result comes to your computer. Your assistant asks
+  before it opens a log and gets five tools: list, access, search, aggregate (“which addresses got the most 404s
+  today?”) and the newest lines.
+- In the connection editor: presets (nginx / Apache access log, nginx error log, JSON, logfmt, csv, …), **Detect
+  Logs…** for a folder on the server, and a **Preview** of the first lines as fields.
+- **AI Assistants → Sources → Logs** shows each log's mode, structure and files; **Data Catalog → Logs** keeps the
+  structure (fields, time field, files – never values) so your assistant knows where to look.
+- **AI Assistants → Access → Logs**: limits for transfer, time, rows and answer size – a module can override them.
+  Optional IP masking in your assistant's answers (`mask-ips`).
+- **Data page**: logs appear as sources with a LOG badge – rows of the newest matches or “Group by” with counts,
+  sums and averages.
+
 ### Build 2026-12-11
 
 - **New main window layout**: a sidebar replaces the tabs and holds everything you use – **Work** (Connect ⌘1,
