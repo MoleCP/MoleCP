@@ -12,6 +12,7 @@ import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { showConnection } from "../../stores/navigation";
 import DIcon from "../../components/data/DIcon.vue";
 import Icon from "../../components/ui/Icon.vue";
+import LogCatalogView from "./LogCatalogView.vue";
 
 const mcp = useMcpCatalog();
 const list = ref<LogSourceView[] | null>(null);
@@ -65,8 +66,6 @@ function optionsText(s: LogSourceView): string {
   parts.push(`limits ${s.maxTransferMb} MB · ${s.maxSeconds} s · ${s.maxRows} rows`);
   return parts.join(" · ");
 }
-const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-const timeText = (ms: number | null) => (ms === null ? "" : dateText(new Date(ms).toISOString()));
 
 function more(event: MouseEvent, s: LogSourceView) {
   openMenuBelow(event.currentTarget as HTMLElement, [
@@ -134,27 +133,7 @@ function more(event: MouseEvent, s: LogSourceView) {
           Only {{ selected.catalog.parsedPercent }} % of the sampled lines fit the format – check the module's format or pattern.
         </span>
       </div>
-      <div v-if="selected.format === 'table'" class="d-center d-muted d-caption" style="padding: 20px">
-        A log table is read with read-only SQL through the database module – its columns are in the Data Catalog of the database.
-      </div>
-      <div v-else-if="selected.catalog" class="d-grow body">
-        <div class="d-caption d-muted section">
-          Fields · {{ selected.catalog.sampledLines }} sampled lines<template v-if="selected.catalog.timeField"> · time field {{ selected.catalog.timeField }}</template>
-        </div>
-        <div v-for="f in selected.catalog.fields" :key="f.name" class="d-row line">
-          <span class="d-ellipsis d-grow selectable mono">{{ f.name }}</span>
-          <span class="d-caption d-muted">{{ f.kind }}</span>
-          <span class="d-caption d-muted d-num share">{{ f.percent }} %</span>
-        </div>
-        <div class="d-caption d-muted section">Files</div>
-        <div v-for="f in selected.catalog.files" :key="f.path" class="d-row line">
-          <span class="d-ellipsis d-grow selectable mono">{{ f.path }}</span>
-          <span v-if="f.compressed" class="d-caption d-muted">gz</span>
-          <span v-if="f.first !== null" class="d-caption d-muted">{{ timeText(f.first) }} – {{ timeText(f.last) }}</span>
-          <span class="d-caption d-muted d-num">{{ sizeText(f.size) }}</span>
-        </div>
-      </div>
-      <div v-else class="d-center d-muted d-caption" style="padding: 20px">No structure yet – Access reads the file list and a few lines.</div>
+      <LogCatalogView :source="selected" />
     </div>
     <div v-else class="d-center d-muted d-grow">Choose a log</div>
   </div>
@@ -169,10 +148,5 @@ function more(event: MouseEvent, s: LogSourceView) {
 .foot { flex: none; padding: 10px 8px 4px; line-height: 1.35; border-top: 1px solid var(--d-line); }
 .head { flex: none; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--d-line); }
 .head > * { flex: none; }
-.body { overflow-y: auto; padding: 4px 14px 12px; }
-.section { padding: 10px 0 4px; }
-.line { gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--d-line); }
-.share { width: 44px; text-align: right; }
-.mono { font-family: var(--d-mono, ui-monospace, monospace); font-size: 12px; }
 .selectable { user-select: text; }
 </style>
