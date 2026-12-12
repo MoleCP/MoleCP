@@ -88,7 +88,7 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
 
 ## Steps
 - [x] ADR 0062 accepted by the user (mockup reviewed, 2026-12-12)
-- [ ] `molecp-core::connections`: `ModuleKind::Logs` (format + per-format settings, path + rotated / database +
+- [x] `molecp-core::connections`: `ModuleKind::Logs` (format + per-format settings, path + rotated / database +
       table, time-field, ai, mask-ips, limit overrides), `Connection::problem` checks, YAML read/write, round trip,
       self-test cases, `tests/fixtures/shop.yaml` + golden update, `40-connections.md` example
 - [x] New pure crate `rust/crates/logs` (`molecp-logs`): formats + pattern parser, presets, time parsing, field model
@@ -103,9 +103,10 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       `table` through `db.rs`; catalog store (`catalog/logs-*.json`); detection
 - [x] Settings: `logMaxTransferMb`, `logMaxSeconds`, `logMaxRows`, `logMaxAnswerKb`, `logMaxGridRows`
       (`00-project.md` → Files the app writes)
-- [ ] Control socket ops + `molecp-cli --mcp` tools `list_log_sources`, `access_logs`, `search_logs`,
+- [x] Control socket ops + `molecp-cli --mcp` tools `list_log_sources`, `access_logs`, `search_logs`,
       `aggregate_logs`, `tail_log`; `find_data` ranks log fields; approval dialog; MCP activity log entries; server
-      instructions
+      instructions (done 2026-12-12: ops `logTools` / `logFind` / `logs`; `find_data` appends matching log sources
+      after the tables; the approval uses the file access dialog with "log <source>" until the UI step)
 - [ ] App commands + UI (mockup): connection editor (module form with presets and live preview of parsed sample
       lines, "Detect Logs…", mode badge), AI Assistants → Sources → Logs, AI Assistants → Access → Logs (limits),
       Data Catalog → Logs, Data tab source `log:` (grid, time window, field filters, sort, export, Group by)

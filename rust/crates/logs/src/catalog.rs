@@ -29,6 +29,20 @@ pub enum FieldKind {
     Object,
 }
 
+impl FieldKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Text => "text",
+            Self::Ip => "ip",
+            Self::Time => "time",
+            Self::Bool => "bool",
+            Self::List => "list",
+            Self::Object => "object",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldInfo {
     pub name: String,

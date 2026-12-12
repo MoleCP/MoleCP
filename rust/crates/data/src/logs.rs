@@ -29,7 +29,13 @@ use molecp_logs::parse::LineParser;
 use molecp_logs::query::prefilter;
 use molecp_ssh::log_cmd::{self, GrepStep, LogFile, Probe, RunLimits};
 
+use std::sync::Arc;
+
+use molecp_logs::tools as log_tools;
+use serde_json::Value;
+
 use crate::access::{RemoteFiles, TunnelInfo};
+use crate::files::Asker;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -557,6 +563,225 @@ impl Logs {
             }
         }
         Ok(report)
+    }
+}
+
+/// The log tools of the control socket (ADR 0062): access with the user's approval, then runs through [`Logs`].
+pub struct LogAccess {
+    app: Arc<dyn TunnelInfo>,
+    remote: Arc<dyn RemoteFiles>,
+    pub logs: Arc<Logs>,
+}
+
+impl std::fmt::Debug for LogAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogAccess").finish_non_exhaustive()
+    }
+}
+
+/// What a tool call did (for the activity log).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallDetail {
+    pub source: Option<String>,
+    pub mode: Option<String>,
+    pub files: usize,
+    pub transferred: u64,
+}
+
+impl LogAccess {
+    pub fn new(app: Arc<dyn TunnelInfo>, remote: Arc<dyn RemoteFiles>, logs: Arc<Logs>) -> Self {
+        Self { app, remote, logs }
+    }
+
+    /// Every log source (Sources page, Data tab).
+    pub fn sources(&self) -> Vec<LogSource> {
+        sources(self.app.as_ref())
+    }
+
+    pub fn source_by_id(&self, id: &str) -> Result<LogSource, String> {
+        find(self.app.as_ref(), id).ok_or_else(|| format!("Unknown log source {id}"))
+    }
+
+    pub fn is_open(&self, source: &LogSource) -> bool {
+        self.logs.is_open(self.remote.as_ref(), source)
+    }
+
+    /// The user's click "Access" / "Refresh": logs in, probes and stores the structure.
+    pub fn refresh(&self, source: &LogSource) -> Result<LogCatalog, String> {
+        self.logs.refresh_catalog(self.remote.as_ref(), source)
+    }
+
+    /// "End Access".
+    pub fn close(&self, source: &LogSource) {
+        self.logs.close(self.remote.as_ref(), source);
+    }
+
+    pub fn tools(&self) -> Vec<Value> {
+        if sources(self.app.as_ref()).iter().any(|s| s.ai != AiAccess::Off) {
+            log_tools::tools()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn source(&self, arguments: &Value) -> Result<LogSource, String> {
+        let id = arguments
+            .get("source")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        let id = if id.starts_with("log:") {
+            id.to_owned()
+        } else {
+            format!("log:{id}")
+        };
+        find(self.app.as_ref(), &id)
+            .filter(|s| s.ai != AiAccess::Off)
+            .ok_or_else(|| format!("Unknown log source {id} – list_log_sources shows the shared ones"))
+    }
+
+    /// Log sources whose title, path or field names hold a `find_data` keyword (one word is enough – the question's
+    /// words rarely all appear in one field) – from the stored structure, no access. `ai: auto` sources only.
+    pub fn find(&self, keywords: &str) -> Vec<(String, String)> {
+        let words: Vec<String> = keywords
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|w| w.chars().count() >= 3)
+            .map(str::to_lowercase)
+            .collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let hit = |text: &str| {
+            let text = text.to_lowercase();
+            words.iter().any(|w| text.contains(w.as_str()))
+        };
+        let mut hits = Vec::new();
+        for s in sources(self.app.as_ref())
+            .into_iter()
+            .filter(|s| s.ai == AiAccess::Auto)
+        {
+            let fields: Vec<String> = self
+                .logs
+                .catalog(&s)
+                .map(|c| c.fields.into_iter().map(|f| f.name).collect())
+                .unwrap_or_default();
+            let place = format!(
+                "{} {} {}",
+                s.id,
+                s.module.path.as_deref().unwrap_or_default(),
+                s.module.table.as_deref().unwrap_or_default()
+            );
+            let matching: Vec<&str> = fields.iter().filter(|f| hit(f)).map(String::as_str).take(12).collect();
+            if hit(&place) || !matching.is_empty() {
+                let shown: Vec<&str> = if matching.is_empty() {
+                    fields.iter().map(String::as_str).take(12).collect()
+                } else {
+                    matching
+                };
+                hits.push((
+                    s.id.clone(),
+                    format!("{} log, fields: {}", s.module.format.as_str(), shown.join(", ")),
+                ));
+            }
+        }
+        hits
+    }
+
+    fn require_access(&self, source: &LogSource, asker: &Asker<'_>) -> Result<(), String> {
+        if self.logs.is_open(self.remote.as_ref(), source) {
+            return Ok(());
+        }
+        let note = (!source.connect).then(|| {
+            format!(
+                "{} is not ticked for Connect – you may have no access to it.",
+                source.connection
+            )
+        });
+        let allowed = {
+            let _dialog = locked(asker.dialog);
+            asker
+                .approver
+                .ask_log_access(&source.title(), asker.client, note.as_deref())
+        };
+        if !allowed {
+            return Err(format!("The user did not allow access to {}.", source.title()));
+        }
+        self.logs.open(self.remote.as_ref(), source).map(|_| ())
+    }
+
+    fn listed(&self, s: &LogSource) -> log_tools::Listed {
+        log_tools::Listed {
+            id: s.id.clone(),
+            format: s.module.format.as_str().to_owned(),
+            path: s.module.path.clone(),
+            table: match (&s.module.database, &s.module.table) {
+                (Some(db), Some(t)) => Some((format!("{}/{db}", s.connection), t.clone())),
+                _ => None,
+            },
+            accessed: self.logs.is_open(self.remote.as_ref(), s),
+            mode: self.logs.mode(s).map(|m| m.as_str().to_owned()),
+            catalog: self.logs.catalog(s),
+        }
+    }
+
+    /// One tool call. `Ok` = the answer text, `Err` = an error answer.
+    pub fn call(
+        &self,
+        name: &str,
+        arguments: &Value,
+        asker: &Asker<'_>,
+        detail: &mut CallDetail,
+    ) -> Result<String, String> {
+        if name == log_tools::LIST {
+            let all = sources(self.app.as_ref());
+            let shown: Vec<log_tools::Listed> = all
+                .iter()
+                .filter(|s| {
+                    s.ai == AiAccess::Auto || (s.ai == AiAccess::Named && self.logs.is_open(self.remote.as_ref(), s))
+                })
+                .map(|s| self.listed(s))
+                .collect();
+            let others = all
+                .iter()
+                .filter(|s| s.ai == AiAccess::Named)
+                .count()
+                .saturating_sub(shown.iter().filter(|l| l.accessed).count());
+            return Ok(log_tools::list_text(&shown, others));
+        }
+        let source = self.source(arguments)?;
+        detail.source = Some(source.id.clone());
+        if source.module.format == LogFormat::Table {
+            return Ok(log_tools::list_text(&[self.listed(&source)], 0));
+        }
+        self.require_access(&source, asker)?;
+        if name == log_tools::ACCESS {
+            self.logs.refresh_catalog(self.remote.as_ref(), &source)?;
+            detail.mode = self.logs.mode(&source).map(|m| m.as_str().to_owned());
+            let mode = self.logs.mode(&source).map_or("", Mode::describe);
+            return Ok(format!(
+                "Access to {} granted – {mode}.\n{}",
+                source.id,
+                log_tools::list_text(&[self.listed(&source)], 0)
+            ));
+        }
+        let settings = self.app.settings();
+        let lim = limits(&settings, &source.module);
+        let now = molecp_platform::time::unix_now() * 1000;
+        let request = log_tools::request(name, arguments, now, lim.rows)?;
+        let report = self.logs.run(self.remote.as_ref(), &source, &request, &lim)?;
+        detail.mode = report.mode.map(|m| m.as_str().to_owned());
+        detail.files = report.files.len();
+        detail.transferred = report.transferred;
+        let info = log_tools::RunInfo {
+            source: source.id.clone(),
+            mode: report.mode.map_or("", Mode::describe).to_owned(),
+            files: report.files.clone(),
+            transferred: report.transferred,
+            limits_reached: report.limits_reached.clone(),
+            partial: report.partial,
+            mask: source.module.mask_ips,
+        };
+        Ok(log_tools::answer(&request, &report.outcome, &info, lim.answer_bytes))
     }
 }
 

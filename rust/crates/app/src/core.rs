@@ -270,6 +270,8 @@ pub struct AppCore {
     pub apis: Arc<molecp_data::api::Apis>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
+    /// Log modules (ADR 0062).
+    pub logs: Arc<molecp_data::logs::LogAccess>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
@@ -370,6 +372,13 @@ impl AppCore {
             Arc::new(EngineFiles(engine.clone())),
             molecp_platform::paths::data_dir().join("catalog"),
         ));
+        let logs = Arc::new(molecp_data::logs::LogAccess::new(
+            access.clone(),
+            Arc::new(EngineFiles(engine.clone())),
+            Arc::new(molecp_data::logs::Logs::new(
+                molecp_platform::paths::data_dir().join("catalog"),
+            )),
+        ));
         let file_events = app.clone();
         files.set_on_change(Box::new(move || {
             let _ = file_events.emit("files-changed", serde_json::json!({}));
@@ -425,6 +434,7 @@ impl AppCore {
         control_handler.set_log(mcp_log.clone());
         control_handler.set_monitor(monitor.clone());
         control_handler.set_apis(apis.clone());
+        control_handler.set_logs(logs.clone());
         let session_events = app.clone();
         control_handler.sessions.set_on_change(Box::new(move || {
             let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
@@ -442,6 +452,7 @@ impl AppCore {
             remote,
             apis,
             files,
+            logs,
             mcp_log,
             app_update,
             monitor,

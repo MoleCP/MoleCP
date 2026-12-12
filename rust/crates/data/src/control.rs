@@ -33,6 +33,9 @@
 //!                                   offers an operation (ADR 0060)
 //! {"op":"api","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – excluded operations get
 //!                                   the answer of an unknown one and are recorded as `excluded`
+//! {"op":"logTools"}              → {"ok":true,"tools":[…]} – the log tools while a log module is shared (ADR 0062)
+//! {"op":"logs","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – asks before access
+//! {"op":"logFind","keywords":"…"} → {"ok":true,"hits":[[source, "format log, fields: …"],…]} – for find_data
 //! {"op":"apiFind","keywords":"…"} → {"ok":true,"hits":[[api, "operationId GET /path – summary"],…]} – visible
 //!                                   operations for a find_data answer (never excluded ones)
 //! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
@@ -160,6 +163,8 @@ pub struct ControlHandler {
     monitor: Mutex<Option<Arc<crate::monitor::Monitor>>>,
     /// API modules (ADR 0060) – set by the app after start.
     apis: Mutex<Option<Arc<crate::api::Apis>>>,
+    /// Log modules (ADR 0062) – set by the app after start.
+    logs: Mutex<Option<Arc<crate::logs::LogAccess>>>,
     /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
     pub sessions: Arc<McpSessions>,
     denied_at: Mutex<HashMap<String, Instant>>,
@@ -191,6 +196,7 @@ impl ControlHandler {
             log: Mutex::new(None),
             monitor: Mutex::new(None),
             apis: Mutex::new(None),
+            logs: Mutex::new(None),
             sessions: Arc::new(McpSessions::default()),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
@@ -207,6 +213,10 @@ impl ControlHandler {
 
     pub fn set_apis(&self, apis: Arc<crate::api::Apis>) {
         *locked(&self.apis) = Some(apis);
+    }
+
+    pub fn set_logs(&self, logs: Arc<crate::logs::LogAccess>) {
+        *locked(&self.logs) = Some(logs);
     }
 
     pub fn set_log(&self, log: Arc<McpLog>) {
@@ -480,7 +490,61 @@ impl ControlHandler {
                 }
                 self.api_call(request, requester)
             }
+            Some("logTools") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let tools = locked(&self.logs).as_ref().map(|l| l.tools()).unwrap_or_default();
+                json!({"ok": true, "tools": tools})
+            }
+            Some("logFind") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let keywords = request.get("keywords").and_then(Value::as_str).unwrap_or_default();
+                let hits = locked(&self.logs)
+                    .as_ref()
+                    .map(|l| l.find(keywords))
+                    .unwrap_or_default();
+                json!({"ok": true, "hits": hits})
+            }
+            Some("logs") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                self.log_call(request, requester)
+            }
             _ => error("Unknown request"),
+        }
+    }
+
+    /// A log tool (ADR 0062): approval and runs in [`crate::logs::LogAccess`]; the activity log gets the source, mode,
+    /// file count and transferred bytes – never log lines.
+    fn log_call(&self, request: &Value, requester: Option<&str>) -> Value {
+        let Some(logs) = locked(&self.logs).clone() else {
+            return json!({"ok": true, "text": "Logs are not available in this MoleCP", "isError": true});
+        };
+        let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let asker = crate::files::Asker {
+            approver: self.approver.as_ref(),
+            dialog: &self.dialog,
+            client: requester,
+        };
+        let mut detail = crate::logs::CallDetail::default();
+        let result = logs.call(name, &arguments, &asker, &mut detail);
+        self.log_update(request, |e| {
+            if let Some(mode) = &detail.mode {
+                e.detail("mode", mode);
+            }
+            if detail.files > 0 {
+                e.detail("files", &detail.files.to_string());
+                e.detail("transferred", &detail.transferred.to_string());
+            }
+        });
+        match result {
+            Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+            Err(text) => json!({"ok": true, "text": text, "isError": true}),
         }
     }
 

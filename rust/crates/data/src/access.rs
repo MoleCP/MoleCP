@@ -160,6 +160,12 @@ pub trait Approver: Send + Sync {
         false
     }
 
+    /// An AI assistant asks for access to a log source (ADR 0062): like file access. Default: the file access dialog
+    /// with the log's title.
+    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        self.ask_file_access(&format!("log {source}"), client, note)
+    }
+
     /// An AI assistant wants to store a file summary. `first`: nothing chosen yet – the one-time dialog with
     /// "Yes" / "Yes, ask once per session" / "Never"; otherwise (session mode) "Allow for this session?".
     fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {

@@ -18,6 +18,7 @@ pub mod drafts;
 pub mod editor;
 pub mod export;
 pub mod file_sources;
+pub mod log_sources;
 pub mod mcp_log;
 pub mod monitor;
 pub mod pin_retries;
@@ -55,6 +56,10 @@ pub const COMMANDS: &[&str] = &[
     "remote_mcp_review",
     "remote_mcp_write_access",
     "file_sources",
+    "log_sources",
+    "log_source_refresh",
+    "log_source_end_access",
+    "log_source_forget",
     "file_source_access",
     "file_source_end_access",
     "file_source_refresh",
@@ -152,6 +157,10 @@ pub fn handler() -> Handler {
         remote_mcp::remote_mcp_review,
         remote_mcp::remote_mcp_write_access,
         file_sources::file_sources,
+        log_sources::log_sources,
+        log_sources::log_source_refresh,
+        log_sources::log_source_end_access,
+        log_sources::log_source_forget,
         file_sources::file_source_access,
         file_sources::file_source_end_access,
         file_sources::file_source_refresh,

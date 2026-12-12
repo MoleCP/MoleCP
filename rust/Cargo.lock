@@ -2515,6 +2515,7 @@ dependencies = [
  "molecp-core",
  "molecp-data",
  "molecp-engine",
+ "molecp-logs",
  "molecp-platform",
  "molecp-sql",
  "molecp-ssh",
