@@ -297,19 +297,20 @@ impl Logs {
         files.open(&key, server, "", false, true)?;
         let probe = log_cmd::probe().and_then(|s| Self::small(files, &key, &s));
         let (mode, probe) = match probe {
-            Ok(out) => {
+            Ok(out) if log_cmd::parse_probe(&out).shell => {
                 let probe = log_cmd::parse_probe(&out);
                 let full = probe.jq.as_deref().is_some_and(molecp_logs::jq::version_ok);
                 (if full { Mode::Full } else { Mode::Reduced }, probe)
             }
-            Err(e) if no_shell(&e) => {
+            Err(e) if !no_shell(&e) => {
+                files.close(&key);
+                return Err(e);
+            }
+            // no shell: refused with a message, or an SFTP-only login that ran no command at all
+            _ => {
                 files.close(&key);
                 files.open(&key, server, "", false, false)?;
                 (Mode::Minimal, Probe::default())
-            }
-            Err(e) => {
-                files.close(&key);
-                return Err(e);
             }
         };
         locked(&self.sessions).insert(

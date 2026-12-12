@@ -46,8 +46,10 @@ pub fn path_ok(path: &str) -> Result<(), String> {
 }
 
 /// The time limit function `to` (GNU / `BusyBox` `timeout`; without it the local side's limit ends the run).
-const TO: &str =
-    "if command -v timeout >/dev/null 2>&1; then to() { timeout \"$t\" \"$@\"; }; else to() { \"$@\"; }; fi";
+/// Also `$ni`: `nice -n 10` where the server has it (`BusyBox` builds without the applet exist – seen 2026-12-12 with
+/// Debian's busybox) – expanded unquoted on purpose, a fixed text.
+const TO: &str = "if command -v timeout >/dev/null 2>&1; then to() { timeout \"$t\" \"$@\"; }; else to() { \"$@\"; }; fi; \
+if command -v nice >/dev/null 2>&1; then ni='nice -n 10'; else ni=; fi";
 
 /// The reader: every file in order, `.gz` decompressed – a parameter of the run scripts (`sh -c "$r"`).
 const READER: &str =
@@ -57,7 +59,7 @@ const READER: &str =
 
 const PROBE: &str = "if command -v jq >/dev/null 2>&1; then echo \"jq=$(jq --version 2>&1 | head -n 1)\"; fi; \
 for x in gzip timeout; do if command -v \"$x\" >/dev/null 2>&1; then echo \"$x=yes\"; fi; done; \
-echo \"os=$(uname -s 2>/dev/null)\"";
+echo \"os=$(uname -s 2>/dev/null)\"; echo shell=yes";
 
 /// What the server offers (decides the mode: jq ≥ 1.6 full, else reduced).
 pub fn probe() -> Result<Script, String> {
@@ -71,6 +73,9 @@ pub struct Probe {
     pub gzip: bool,
     pub timeout: bool,
     pub os: String,
+    /// The script's last line arrived: a shell ran it. An SFTP-only account (`ForceCommand internal-sftp`) accepts
+    /// the command and answers nothing a shell would print (seen 2026-12-12 in the e2e test) – minimal mode then.
+    pub shell: bool,
 }
 
 pub fn parse_probe(output: &str) -> Probe {
@@ -81,6 +86,7 @@ pub fn parse_probe(output: &str) -> Probe {
             Some(("gzip", "yes")) => p.gzip = true,
             Some(("timeout", "yes")) => p.timeout = true,
             Some(("os", v)) => p.os = v.trim().chars().take(40).collect(),
+            Some(("shell", "yes")) => p.shell = true,
             _ => {}
         }
     }
@@ -210,8 +216,8 @@ pub struct RunLimits {
 }
 
 const JQ_RUN: &str = "r=$1; t=$2; m=$3; p=$4; shift 4; prog=$(cat); TO; \
-{ to nice -n 10 sh -c \"$r\" molecp-reader \"$@\" || echo \"NOTE reader ended ($?)\" >&2; } \
-| HOME=/nonexistent nice -n 10 jq -n -R -c --argjson p \"$p\" \"$prog\" | head -c \"$m\"";
+{ to $ni sh -c \"$r\" molecp-reader \"$@\" || echo \"NOTE reader ended ($?)\" >&2; } \
+| HOME=/nonexistent $ni jq -n -R -c --argjson p \"$p\" \"$prog\" | head -c \"$m\"";
 
 /// The full mode: the files through the fixed jq `program` (on stdin) with its `$p` argument (`params`, one line of
 /// JSON). The reader is stopped at the time limit; jq then prints what it counted so far.
@@ -242,7 +248,7 @@ const GREP_RUN: &str = "r=$1; t=$2; m=$3; z=$4; c1=$5; w1=$6; c2=$7; w2=$8; c3=$
 shift 3; TO; g() { if [ -z \"$2\" ]; then cat; else set -- \"$1\" \"$(printf %s \"$2\" | tr / '\\n')\"; \
 if [ \"$1\" = i ]; then LC_ALL=C grep -F -i -e \"$2\"; else LC_ALL=C grep -F -e \"$2\"; fi; fi; }; \
 z() { if [ \"$z\" = yes ]; then gzip -1c; else cat; fi; }; \
-{ to nice -n 10 sh -c \"$r\" molecp-reader \"$@\" || echo \"NOTE reader ended ($?)\" >&2; } \
+{ to $ni sh -c \"$r\" molecp-reader \"$@\" || echo \"NOTE reader ended ($?)\" >&2; } \
 | g \"$c1\" \"$w1\" | g \"$c2\" \"$w2\" | g \"$c3\" \"$w3\" | g \"$c4\" \"$w4\" | z | head -c \"$m\"";
 
 /// The reduced mode (no jq): the files through up to four `grep -F` steps (words of plain characters only, never
@@ -449,9 +455,12 @@ mod tests {
 
     #[test]
     fn parses() {
-        let p = parse_probe("jq=jq-1.7.1\ngzip=yes\ntimeout=yes\nos=Linux\n");
+        let p = parse_probe("jq=jq-1.7.1\ngzip=yes\ntimeout=yes\nos=Linux\nshell=yes\n");
         assert_eq!(p.jq.as_deref(), Some("jq-1.7.1"));
-        assert!(p.gzip && p.timeout && p.os == "Linux");
+        assert!(p.gzip && p.timeout && p.os == "Linux" && p.shell);
+        // an SFTP-only login prints nothing a shell would: no shell
+        assert!(!parse_probe("").shell);
+        assert!(!parse_probe("\0\0\0\x05\x02").shell);
         let out = "10 1700000100.5 /var/log/a.log\n5 1700000000.1 /var/log/a.log.1\n5 1700000000.1 /var/log/a.log.1\n\
                    7 1700000000 /var/log/other/a.log.2\n1 2 /var/log/b.log\n";
         let (files, _) = parse_files(out, "/var/log/a.log");

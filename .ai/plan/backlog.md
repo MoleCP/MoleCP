@@ -61,6 +61,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Table logs (`format: table`) in the Data tab open their database module's table today; a log view with the time
   window over the table's time column would be the same pane with SQL behind it.
 - A device-level AI access override for log modules (like `fileModuleSettings`).
+- `testenv` for log modules, second cut: database log tables (MySQL `slow_log` / `general_log` with
+  `log_output=TABLE`, a PostgreSQL audit table, MariaDB `server_audit`), hostile lines (control characters, a 1 MB
+  line, prompt-injection user agents) with a check that nothing ran, one real nginx writing JSON lines, and a Cancel
+  check (`ps` in the container after the run was stopped).
 
 ## App
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
