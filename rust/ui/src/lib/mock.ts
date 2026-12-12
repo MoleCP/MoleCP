@@ -845,6 +845,7 @@ const dialogs = new Map<number, Dialog>([
   [10, { id: 10, kind: "confirm", icon: "app", message: "Unlock the saved SSH passwords, key passphrase and PIN?" }],
   [11, { id: 11, kind: "mcpLogin", requester: "claude-code", server: "team-mcp · common" }],
   [12, { id: 12, kind: "fileAccess", requester: "Claude Code", source: "reports-sftp1 · files", note: null }],
+  [16, { id: 16, kind: "logAccess", requester: "Claude Code", source: "web1 · access", note: "IP addresses are masked in the answers for this log." }],
   [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
   [14, { id: 14, kind: "unlockPassword", context: "Tunnel stats1 (2/2 via SalesJump)", wrong: false, keychain: true, confirmOnly: false }],
   [15, { id: 15, kind: "unlockPassword", context: "MCP query on bi-dwh1", wrong: true, keychain: false, confirmOnly: false }],

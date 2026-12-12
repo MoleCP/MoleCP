@@ -820,12 +820,17 @@ impl LogAccess {
         if self.logs.is_open(self.remote.as_ref(), source) {
             return Ok(());
         }
-        let note = (!source.connect).then(|| {
-            format!(
+        let mut notes = Vec::new();
+        if !source.connect {
+            notes.push(format!(
                 "{} is not ticked for Connect – you may have no access to it.",
                 source.connection
-            )
-        });
+            ));
+        }
+        if source.module.mask_ips {
+            notes.push("IP addresses are masked in the answers for this log.".to_owned());
+        }
+        let note = (!notes.is_empty()).then(|| notes.join(" "));
         let allowed = {
             let _dialog = locked(asker.dialog);
             asker

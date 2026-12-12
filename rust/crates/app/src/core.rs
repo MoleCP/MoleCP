@@ -190,6 +190,12 @@ impl Approver for DialogApprover {
         }))
     }
 
+    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "logAccess", "requester": client, "source": source, "note": note,
+        }))
+    }
+
     fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
         let answer = self.0.ask_choice(serde_json::json!({
             "kind": "fileSummaries", "requester": client, "source": source, "first": first,

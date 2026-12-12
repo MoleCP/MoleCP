@@ -156,6 +156,7 @@ const icon = computed<IconName>(() => {
     case "mcpWrite": return "warning";
     case "mcpLogin": return "person";
     case "fileAccess": return "folder";
+    case "logAccess": return "log";
     case "fileSummaries": return "log";
     default: return "lock";
   }
@@ -173,6 +174,7 @@ const title = computed(() => {
     case "mcpWrite": return "Allow a write action?";
     case "mcpLogin": return "Log in to the MCP server?";
     case "fileAccess": return "Allow file access?";
+    case "logAccess": return "Allow log access?";
     case "fileSummaries": return d.first ? "Store AI summaries of files?" : "Allow AI summaries in this session?";
     case "overwrite": return `“${d.name}” already exists ${d.location}.`;
     case "confirm": return "MoleCP";
@@ -264,6 +266,12 @@ const title = computed(() => {
             <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
           </template>
 
+          <template v-else-if="dialog.kind === 'logAccess'">
+            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to evaluate the server log <b>{{ dialog.source }}</b> – filtered and counted on the server where possible. Nothing is changed.</span>
+            <span class="msg">Logs can contain personal data (addresses, user names). MoleCP logs in with the connection, possibly with your security key; access ends with “End Access” in AI Assistants → Sources → Logs, a network change or when MoleCP quits.</span>
+            <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
+          </template>
+
           <template v-else-if="dialog.kind === 'fileSummaries'">
             <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to save a short summary of a file in <b>{{ dialog.source }}</b> to your file catalog (kept only on this computer and tied to this version of the file).</span>
             <span class="msg orange">Summaries must not contain personal or confidential data (GDPR). The assistant is instructed accordingly, and summaries with email addresses, IBANs, phone numbers or secrets are rejected – but this is no guarantee.</span>
@@ -348,7 +356,7 @@ const title = computed(() => {
           <button class="btn" @click="answer({ kind: 'deny' })">Not Now</button>
           <button class="btn" @click="answer({ kind: 'allow' })"><Icon name="person" :size="12" />Log in…</button>
         </template>
-        <template v-else-if="dialog.kind === 'fileAccess'">
+        <template v-else-if="dialog.kind === 'fileAccess' || dialog.kind === 'logAccess'">
           <button class="btn" @click="answer({ kind: 'deny' })">Don't Allow</button>
           <button class="btn" @click="answer({ kind: 'allow' })"><Icon name="lockOpen" :size="12" />Allow Access</button>
         </template>

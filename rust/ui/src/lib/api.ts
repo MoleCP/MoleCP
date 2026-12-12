@@ -1368,6 +1368,7 @@ export type Dialog =
   /** an AI assistant called a tool of a remote MCP server that needs a login (OAuth) */
   | { id: number; kind: "mcpLogin"; requester: string | null; server: string }
   | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
+  | { id: number; kind: "logAccess"; requester: string | null; source: string; note: string | null }
   | { id: number; kind: "fileSummaries"; requester: string | null; source: string; first: boolean }
   | { id: number; kind: "overwrite"; name: string; location: string }
   | { id: number; kind: "notice"; title: string; message: string }
