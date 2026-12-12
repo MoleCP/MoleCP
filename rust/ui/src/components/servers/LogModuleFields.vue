@@ -3,7 +3,7 @@
 // – connections.yaml stores those, never the preset, so any product works without an app change. "Preview" (on click,
 // ADR 0055) logs in with the saved connection and shows how the newest lines are read; the lines stay in this window.
 import { computed, onMounted, ref } from "vue";
-import { api, type ConnectionDraft, type LogPresetView, type LogPreview, type ModuleDraft } from "../../lib/api";
+import { api, type ConnectionDraft, type LogDetected, type LogPresetView, type LogPreview, type ModuleDraft } from "../../lib/api";
 import { useConnections } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import Icon from "../ui/Icon.vue";
@@ -67,6 +67,30 @@ async function runPreview() {
     previewing.value = false;
   }
 }
+// "Detect Logs…" (ADR 0055): only after the user read what is read – then a list to pick from, nothing stored
+const detectStep = ref<"off" | "ask" | "reading" | "done">("off");
+const detected = ref<LogDetected[]>([]);
+const detectError = ref<string | null>(null);
+async function detect() {
+  detectStep.value = "reading";
+  detectError.value = null;
+  try {
+    detected.value = await api.logDetect(saved.value);
+    detectStep.value = "done";
+  } catch (e) {
+    detectError.value = String(e);
+    detectStep.value = "ask";
+  }
+}
+function useDetected(d: LogDetected) {
+  m.value.path = d.path;
+  if (d.preset) applyPreset(d.preset);
+  m.value.path = d.path;
+  detectStep.value = "off";
+  cs.touch();
+}
+const sizeText = (n: number | null) => (n === null ? "" : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
 const fieldText = (v: unknown) => (v === null ? "–" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const MODE_TEXT = {
   full: "jq on the server – full mode",
@@ -84,8 +108,32 @@ const aiHelp =
       <option value="" disabled>Choose a preset…</option>
       <option v-for="p in presets" :key="p.id" :value="p.id">{{ p.label }}</option>
     </select>
+    <button class="btn" :disabled="!saved" v-tip="saved ? 'Find log files on the server and the preset that fits them' : 'Save the connection first – detection logs in with it'" @click="detectStep = 'ask'"><Icon name="search" :size="12" />Detect Logs…</button>
   </FormRow>
   <span v-if="note" class="muted small hint">{{ note }}</span>
+  <div v-if="detectStep !== 'off'" class="detect">
+    <template v-if="detectStep === 'ask' || detectStep === 'reading'">
+      <span class="small">Detect Logs reads, with this connection's login: the list of files in <span class="mono">/var/log</span> (two
+        levels), whether the usual log places are readable, and the first and last lines of up to 24 files – to suggest a
+        preset. The lines are shown only here; nothing is stored.</span>
+      <span v-if="detectError" class="small orange">{{ detectError }}</span>
+      <div class="row" style="gap: 6px; justify-content: flex-end">
+        <button class="btn" @click="detectStep = 'off'">Cancel</button>
+        <button class="btn" :disabled="detectStep === 'reading'" @click="detect"><Icon name="search" :size="12" />{{ detectStep === "reading" ? "Reading…" : "Read" }}</button>
+      </div>
+    </template>
+    <template v-else>
+      <div v-if="!detected.length" class="small muted">No log files found – enter the path yourself.</div>
+      <div v-for="d in detected" :key="d.path" class="row drow">
+        <span class="mono ellipsis" v-tip="d.path">{{ d.path }}</span>
+        <span class="small muted">{{ sizeText(d.size) }}</span>
+        <span v-if="d.error" class="small orange ellipsis" v-tip="d.error">not readable</span>
+        <span v-else class="small muted ellipsis">{{ d.label ?? "no preset fits – plain text" }}</span>
+        <button class="btn" :disabled="!!d.error" @click="useDetected(d)">Use</button>
+      </div>
+      <div class="row" style="justify-content: flex-end"><button class="btn" @click="detectStep = 'off'">Close</button></div>
+    </template>
+  </div>
   <FormRow label="Format">
     <select v-model="module.logs.format" class="short" @change="preview = null; cs.touch()">
       <option v-for="f in FORMATS" :key="f.value" :value="f.value">{{ f.label }}</option>
@@ -163,6 +211,9 @@ const aiHelp =
 .mono { font-family: ui-monospace, monospace; font-size: 11px; }
 .pattern { flex: 1 1 auto; width: 100%; min-width: 0; }
 .previewbox { margin: 6px 0; }
+.detect { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; padding: 8px 10px; border: 0.5px solid var(--line-strong); border-radius: 6px; }
+.drow { display: grid; grid-template-columns: minmax(0, 1fr) 70px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.drow .small { text-align: left; }
 .lines { margin-top: 6px; max-height: 260px; overflow: auto; border: 0.5px solid var(--line-strong); border-radius: 6px; }
 .pline { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; border-bottom: 0.5px solid var(--line-strong); user-select: text; }
 .pline.unread .raw { opacity: 0.7; }

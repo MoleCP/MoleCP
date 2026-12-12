@@ -553,6 +553,16 @@ export interface LogPresetView {
   path: string;
   note: string;
 }
+/** A file "Detect Logs…" found, with the preset that fits its lines (null = none fits, or not readable). */
+export interface LogDetected {
+  path: string;
+  size: number | null;
+  modified: number | null;
+  preset: string | null;
+  label: string | null;
+  percent: number;
+  error: string | null;
+}
 /** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
 export interface LogCondition {
   field: string;
@@ -1626,6 +1636,7 @@ export const api = {
   logSourceEndAccess: (id: string) => call<LogSourceView>("log_source_end_access", { id }),
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   logPresets: () => call<LogPresetView[]>("log_presets"),
+  logDetect: (connection: string) => call<LogDetected[]>("log_detect", { connection }),
   logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),

@@ -56,6 +56,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
   description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
 
+## Log modules (ADR 0062 – built 2026-12-12)
+- Export of Data tab log results (CSV / JSON) through the existing export sheet.
+- Table logs (`format: table`) in the Data tab open their database module's table today; a log view with the time
+  window over the table's time column would be the same pane with SQL behind it.
+- A device-level AI access override for log modules (like `fileModuleSettings`).
+
 ## App
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
   color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel

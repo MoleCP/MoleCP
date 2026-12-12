@@ -166,6 +166,12 @@ export const logHandlers: Record<string, (a: Args) => unknown> = {
     s.updated = new Date().toISOString();
     return s;
   },
+  log_detect: () => [
+    { path: "/var/log/nginx/access.log", size: 12_004_771, modified: 1_797_064_800, preset: "combined", label: "Web access log – Combined Log Format (nginx, Apache)", percent: 100, error: null },
+    { path: "/var/log/nginx/error.log", size: 220_118, modified: 1_797_063_000, preset: "nginx-error", label: "nginx error log", percent: 100, error: null },
+    { path: "/var/log/app/events.json", size: 4_880_002, modified: 1_797_060_000, preset: "json", label: "JSON lines (any service)", percent: 100, error: null },
+    { path: "/var/log/auth.log", size: 88_100, modified: 1_797_064_000, preset: null, label: null, percent: 0, error: "Permission denied – the login may need the group adm" },
+  ],
   log_data_state: (a) => dataState(a),
   log_data_open: (a) => {
     dataOpen.add(find(a).id);

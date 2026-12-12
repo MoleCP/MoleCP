@@ -266,3 +266,10 @@ pub async fn log_data_run(app: AppHandle, id: String, kind: String, args: serde_
     })
     .await
 }
+
+/// "Detect Logs…" (on click, after the dialog that says what is read – ADR 0055): log-like files of the saved
+/// connection with the preset that fits them. Nothing is stored.
+#[tauri::command]
+pub async fn log_detect(app: AppHandle, connection: String) -> CmdResult<Vec<molecp_data::logs::Detected>> {
+    blocking(app, move |core, _| core.logs.detect(&connection)).await
+}

@@ -568,6 +568,35 @@ impl Logs {
     }
 }
 
+/// Files "Detect Logs…" samples at most.
+const DETECT_FILES: usize = 24;
+
+/// `access.log.1`, `syslog.2.gz`: a rotated copy of a file the module reads with `rotated` anyway. Case-sensitive like
+/// the reader's `case "$f" in *.gz)`.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn is_rotated_copy(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = name.strip_suffix(".gz").unwrap_or(name);
+    name.rsplit_once('.')
+        .is_some_and(|(_, last)| !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()))
+        || path.ends_with(".gz")
+}
+
+/// One file "Detect Logs…" found: size and time when listed, the best preset when a few lines fit one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detected {
+    pub path: String,
+    pub size: Option<u64>,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+    pub preset: Option<&'static str>,
+    pub label: Option<&'static str>,
+    pub percent: u8,
+    /// Not readable with this login (and why).
+    pub error: Option<String>,
+}
+
 /// Lines the editor's preview shows (the newest ones) and their length.
 const PREVIEW_LINES: usize = 12;
 const PREVIEW_CHARS: usize = 600;
@@ -681,6 +710,94 @@ impl LogAccess {
         let request = log_tools::request(kind, arguments, now, lim.grid_rows)?;
         let report = self.logs.run(self.remote.as_ref(), &source, &request, &lim)?;
         Ok((request, report))
+    }
+
+    /// "Detect Logs…" (on click, ADR 0055 – the dialog says what is read): log-like files in `/var/log` (depth 2) and
+    /// the well-known places of the presets the login can read; for each (newest first, rotated copies left out) a
+    /// few lines decide the matching preset. Nothing is stored; the user picks what becomes a module.
+    pub fn detect(&self, connection: &str) -> Result<Vec<Detected>, String> {
+        let catalog = self.app.servers();
+        let server = catalog
+            .server(connection)
+            .ok_or_else(|| format!("Save the connection {connection} first – detection logs in with it"))?;
+        let mut source = LogSource {
+            id: format!("log-detect:{connection}"),
+            connection: connection.to_owned(),
+            connection_id: String::new(),
+            server: Some(server.id.clone()),
+            ai: AiAccess::Off,
+            connect: false,
+            module: LogModule {
+                name: "detect".into(),
+                format: LogFormat::Text,
+                path: Some("/var/log/syslog".into()),
+                rotated: false,
+                pattern: None,
+                columns: Vec::new(),
+                delimiter: molecp_core::log_format::CsvDelimiter::Comma,
+                database: None,
+                table: None,
+                time_field: None,
+                ai: AiAccess::Off,
+                mask_ips: false,
+                max_transfer_mb: None,
+                max_seconds: None,
+                max_rows: None,
+            },
+        };
+        let result = self.detect_on(&mut source);
+        self.logs.close(self.remote.as_ref(), &source);
+        result
+    }
+
+    fn detect_on(&self, source: &mut LogSource) -> Result<Vec<Detected>, String> {
+        let mode = self.logs.open(self.remote.as_ref(), source)?;
+        if mode == Mode::Minimal {
+            return Err("This login has no shell (SFTP only) – enter the log file's path yourself".into());
+        }
+        let known: Vec<&str> = molecp_logs::presets::PRESETS
+            .iter()
+            .flat_map(|p| p.paths.iter().copied())
+            .collect();
+        let out = Logs::small(self.remote.as_ref(), &source.session_key(), &log_cmd::detect(&known)?)?;
+        let (found, readable) = log_cmd::parse_detect(&out);
+        let mut files: Vec<(String, Option<u64>, Option<i64>)> = found
+            .into_iter()
+            .filter(|f| !is_rotated_copy(&f.path) && f.size > 0)
+            .map(|f| (f.path, Some(f.size), Some(f.modified)))
+            .collect();
+        files.sort_by(|a, b| b.2.cmp(&a.2));
+        for path in readable {
+            if !files.iter().any(|f| f.0 == path) {
+                files.push((path, None, None));
+            }
+        }
+        let mut list = Vec::new();
+        for (path, size, modified) in files.into_iter().take(DETECT_FILES) {
+            source.module.path = Some(path.clone());
+            let mut entry = Detected {
+                path,
+                size,
+                modified,
+                preset: None,
+                label: None,
+                percent: 0,
+                error: None,
+            };
+            match self.logs.sample(self.remote.as_ref(), source) {
+                Ok((head, tail)) => {
+                    let lines: Vec<&str> = head.iter().chain(&tail).map(String::as_str).collect();
+                    if let Some(fit) = molecp_logs::presets::detect(&lines).first() {
+                        entry.preset = Some(fit.preset);
+                        entry.label = molecp_logs::presets::find(fit.preset).map(|p| p.label);
+                        entry.percent = fit.percent;
+                    }
+                }
+                Err(e) => entry.error = Some(e),
+            }
+            list.push(entry);
+        }
+        Ok(list)
     }
 
     /// The editor's "Preview" (on click): reads the newest lines of the module's file with the connection's login and
@@ -987,6 +1104,15 @@ pub fn parser_of(module: &LogModule, head: &[String], tail: &[String]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotated_copies() {
+        assert!(is_rotated_copy("/var/log/nginx/access.log.1"));
+        assert!(is_rotated_copy("/var/log/syslog.2.gz"));
+        assert!(is_rotated_copy("/var/log/old.log.gz"));
+        assert!(!is_rotated_copy("/var/log/nginx/access.log"));
+        assert!(!is_rotated_copy("/var/log/app/events.json"));
+    }
 
     #[test]
     fn lines_and_errors() {

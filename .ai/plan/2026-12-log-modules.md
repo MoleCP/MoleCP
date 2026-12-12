@@ -107,10 +107,13 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       `aggregate_logs`, `tail_log`; `find_data` ranks log fields; approval dialog; MCP activity log entries; server
       instructions (done 2026-12-12: ops `logTools` / `logFind` / `logs`; `find_data` appends matching log sources
       after the tables; the approval uses the file access dialog with "log <source>" until the UI step)
-- [ ] App commands + UI (mockup): connection editor (module form with presets and live preview of parsed sample
+- [x] App commands + UI (mockup): connection editor (module form with presets and live preview of parsed sample
       lines, "Detect Logs…", mode badge), AI Assistants → Sources → Logs, AI Assistants → Access → Logs (limits),
       Data Catalog → Logs, Data tab source `log:` (grid, time window, field filters, sort, export, Group by)
-- [ ] Mocks (`lib/mock*.ts`); Reset: nothing new beyond the catalog folder and settings keys
+      (done 2026-12-12 without export of log results – backlog; the Data tab, the editor preview and detection each
+      use a session of their own, so only the approval or "Access" opens a log for AI assistants; the Data tab
+      shows unmasked values – masking is for AI answers only)
+- [x] Mocks (`lib/mock*.ts`, `lib/mock-logs.ts`); Reset: nothing new beyond the catalog folder and settings keys
 - [ ] `testenv/`: see below; connections `dev-logs-jq-key`, `dev-logs-nojq-key`, `dev-logs-sftp-key`,
       `dev-mysql-logs`, `dev-postgres-logs`; checks in `check_all`; README rows
 - [ ] Docs: user guide section + screenshots (mock data), CHANGELOG, ADR index
