@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use crate::log_format::{CsvDelimiter, LogFormat, LogPattern, is_field_name, is_table_name, path_problem};
 use crate::models::{
     AddressFamily, AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files,
     ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, SshOptions, is_host_name,
@@ -298,6 +299,134 @@ pub enum ModuleKind {
     Folder(FolderModule),
     /// A REST API for AI assistants (ADR 0060) – directly by URL or through a tunnel.
     Api(ApiModule),
+    /// A log for AI assistants and the Data tab (ADR 0062) – files on the host or a table of a database module.
+    Logs(LogModule),
+}
+
+/// Largest `max-transfer` (MB) of a log module and of the general setting.
+pub const MAX_LOG_TRANSFER_MB: u32 = 10_000;
+/// Largest `max-time` (seconds).
+pub const MAX_LOG_SECONDS: u32 = 3600;
+/// Largest `max-rows` (rows per AI answer).
+pub const MAX_LOG_ROWS: u32 = 10_000;
+
+/// A log module (ADR 0062): the format says how lines are written, never which product wrote them – presets in the
+/// app only fill these generic values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LogModule {
+    pub name: String,
+    pub format: LogFormat,
+    /// The log file on the host (file formats) – absolute, checked by `log_format::path_problem`.
+    pub path: Option<String>,
+    /// Also the rotated files next to it (`access.log.1`, `access.log.2.gz`) – default yes.
+    pub rotated: bool,
+    /// `format: pattern` – literals with `{field}` placeholders.
+    pub pattern: Option<String>,
+    /// `format: csv` – column names (empty = the file's first line).
+    pub columns: Vec<String>,
+    pub delimiter: CsvDelimiter,
+    /// `format: table` – a database module of the same connection and its table.
+    pub database: Option<String>,
+    pub table: Option<String>,
+    /// The field with the line's time (`None` = detected).
+    pub time_field: Option<String>,
+    /// Default `named`: logs hold personal data.
+    pub ai: AiAccess,
+    /// AI answers get masked addresses (the Data tab shows the real ones).
+    pub mask_ips: bool,
+    /// Overrides of the general limits.
+    pub max_transfer_mb: Option<u32>,
+    pub max_seconds: Option<u32>,
+    pub max_rows: Option<u32>,
+}
+
+impl LogModule {
+    /// The parsed pattern of a `pattern` log (checked on load – `None` for other formats).
+    pub fn parsed_pattern(&self) -> Option<LogPattern> {
+        self.pattern.as_deref().and_then(|p| LogPattern::parse(p).ok())
+    }
+
+    fn problem(&self, c: &Connection) -> Option<String> {
+        if let Some(path) = &self.path
+            && let Some(p) = path_problem(path)
+        {
+            return Some(format!("the file {p}"));
+        }
+        if self.format == LogFormat::Table {
+            if self.path.is_some() {
+                return Some("a table log has no path".into());
+            }
+            let Some(db) = &self.database else {
+                return Some("format table needs “database” (a database module of this connection)".into());
+            };
+            if !c
+                .modules
+                .iter()
+                .any(|m| matches!(&m.kind, ModuleKind::Database(d) if &d.name == db))
+            {
+                return Some(format!("“database: {db}” names no database module of this connection"));
+            }
+            match &self.table {
+                Some(t) if is_table_name(t) => {}
+                Some(t) => return Some(format!("table “{t}” may only be name or schema.name ([A-Za-z0-9_$])")),
+                None => return Some("format table needs “table”".into()),
+            }
+        } else {
+            if self.path.is_none() {
+                return Some(format!("format {} needs the log file's “path”", self.format.as_str()));
+            }
+            if self.database.is_some() || self.table.is_some() {
+                return Some("“database” / “table” belong to format table".into());
+            }
+            if !c.has_ssh() {
+                return Some("a log file needs a connection with a host".into());
+            }
+        }
+        match (&self.pattern, self.format) {
+            (Some(p), LogFormat::Pattern) => {
+                if let Err(e) = LogPattern::parse(p) {
+                    return Some(e);
+                }
+            }
+            (None, LogFormat::Pattern) => return Some("format pattern needs “pattern”".into()),
+            (Some(_), _) => return Some("“pattern” belongs to format pattern".into()),
+            (None, _) => {}
+        }
+        if self.format != LogFormat::Csv && (!self.columns.is_empty() || self.delimiter != CsvDelimiter::Comma) {
+            return Some("“columns” / “delimiter” belong to format csv".into());
+        }
+        if self.columns.len() > crate::log_format::MAX_FIELDS {
+            return Some("too many columns".into());
+        }
+        let mut seen = HashSet::new();
+        for col in &self.columns {
+            if !is_field_name(col) {
+                return Some(format!(
+                    "column “{col}” may only contain letters, digits, “_”, “@”, “-” and “.”"
+                ));
+            }
+            if !seen.insert(col) {
+                return Some(format!("column “{col}” is listed twice"));
+            }
+        }
+        if let Some(t) = &self.time_field
+            && !is_field_name(t)
+        {
+            return Some(format!("time-field “{t}” is not a field name"));
+        }
+        for (key, value, max) in [
+            ("max-transfer", self.max_transfer_mb, MAX_LOG_TRANSFER_MB),
+            ("max-time", self.max_seconds, MAX_LOG_SECONDS),
+            ("max-rows", self.max_rows, MAX_LOG_ROWS),
+        ] {
+            if let Some(v) = value
+                && !(1..=max).contains(&v)
+            {
+                return Some(format!("{key} {v} is not between 1 and {max}"));
+            }
+        }
+        None
+    }
 }
 
 /// A local folder (Dropbox, shared drive …) AI assistants may read after the user's approval.
@@ -437,6 +566,7 @@ impl ModuleKind {
             Self::Mcp(_) => "mcp",
             Self::Folder(_) => "folder",
             Self::Api(_) => "api",
+            Self::Logs(_) => "logs",
         }
     }
 
@@ -448,6 +578,7 @@ impl ModuleKind {
             Self::Mcp(m) => Some(&m.name),
             Self::Folder(f) => Some(&f.name),
             Self::Api(a) => Some(&a.name),
+            Self::Logs(l) => Some(&l.name),
             Self::Files { name, .. } => name.as_deref(),
             _ => None,
         }
@@ -611,6 +742,15 @@ impl Connection {
                             .map(|v| ("API rule", Some(v.as_str()))),
                     );
                 }
+                ModuleKind::Logs(l) => {
+                    values.push(("log name", Some(&l.name)));
+                    values.push(("log path", l.path.as_deref()));
+                    values.push(("log pattern", l.pattern.as_deref()));
+                    values.push(("log database", l.database.as_deref()));
+                    values.push(("log table", l.table.as_deref()));
+                    values.push(("log time field", l.time_field.as_deref()));
+                    values.extend(l.columns.iter().map(|v| ("log column", Some(v.as_str()))));
+                }
             }
         }
         for (field, value) in values {
@@ -667,11 +807,12 @@ impl Connection {
             let without_ssh = matches!(&module.kind, ModuleKind::Mcp(m) if m.local_port.is_none())
                 || matches!(&module.kind, ModuleKind::Api(a) if a.local_port.is_none())
                 || matches!(module.kind, ModuleKind::Folder(_))
+                || matches!(&module.kind, ModuleKind::Logs(l) if l.format == LogFormat::Table)
                 || local_sqlite;
             if !self.has_ssh() && !without_ssh {
                 return Some(format!(
-                    "{label}: without a host only MCP servers and APIs reached by URL, local folders and SQLite \
-                     files are possible ({type_name})"
+                    "{label}: without a host only MCP servers and APIs reached by URL, local folders, SQLite \
+                     files and their log tables are possible ({type_name})"
                 ));
             }
             // a SQLite file on this computer is read there – nothing to fetch or cache (ADR 0052)
@@ -704,6 +845,7 @@ impl Connection {
                 | ModuleKind::Forward(_)
                 | ModuleKind::Mcp(_)
                 | ModuleKind::Api(_)
+                | ModuleKind::Logs(_)
                 | ModuleKind::Folder(_)
                 | ModuleKind::Files { name: Some(_), .. } => {
                     let name = module.kind.name().unwrap_or_default();
@@ -820,6 +962,11 @@ impl Connection {
                 ModuleKind::Api(a) => {
                     if let Some(problem) = api_problem(a) {
                         return Some(format!("{label}: API “{}”: {problem}", a.name));
+                    }
+                }
+                ModuleKind::Logs(l) => {
+                    if let Some(problem) = l.problem(self) {
+                        return Some(format!("{label}: log “{}”: {problem}", l.name));
                     }
                 }
                 ModuleKind::Mcp(m) => {
@@ -970,7 +1117,7 @@ impl Connection {
                     tls: DatabaseTls::Prefer,
                     sqlite: None,
                 }),
-                ModuleKind::Folder(_) => {}
+                ModuleKind::Folder(_) | ModuleKind::Logs(_) => {}
                 ModuleKind::Api(a) => {
                     if let (Some(port), Some(target)) = (a.local_port, url_host_port(&a.base_url)) {
                         forwards.push(ForwardEntry {
@@ -1725,6 +1872,7 @@ fn module(item: &Value) -> Result<Module, String> {
             },
         }),
         "api" => ModuleKind::Api(api_module(item, name().ok_or("an API module needs a “name”")?)?),
+        "logs" => ModuleKind::Logs(log_module(item, name().ok_or("a log module needs a “name”")?)?),
         other => return Err(format!("unknown module type “{other}”")),
     };
     Ok(Module { scope, kind })
@@ -1972,6 +2120,97 @@ fn render_connection(out: &mut String, c: &Connection) {
                 write_file_ai(out, &f.ai, Some(AiAccess::Auto));
             }
             ModuleKind::Api(a) => render_api(out, a),
+            ModuleKind::Logs(l) => render_logs(out, l),
+        }
+    }
+}
+
+fn log_module(item: &Value, name: String) -> Result<LogModule, String> {
+    let opt = |key: &str| str_of(item, key).filter(|v| !trim_blank(v).is_empty());
+    let format = match str_of(item, "format") {
+        None => return Err("a log module needs a “format” (json, logfmt, csv, pattern, text, table)".into()),
+        Some(f) => LogFormat::parse(&f)
+            .ok_or_else(|| format!("unknown log format “{f}” (json, logfmt, csv, pattern, text, table)"))?,
+    };
+    let number = |key: &str| -> Result<Option<u32>, String> {
+        match port_of(item, key)? {
+            None => Ok(None),
+            Some(v) => Ok(Some(
+                u32::try_from(v).map_err(|_| format!("{key} {v} is not a positive number"))?,
+            )),
+        }
+    };
+    Ok(LogModule {
+        name,
+        format,
+        path: opt("path"),
+        rotated: bool_of(item, "rotated")?.unwrap_or(true),
+        pattern: opt("pattern"),
+        columns: string_list(item.get("columns")),
+        delimiter: match str_of(item, "delimiter") {
+            None => CsvDelimiter::Comma,
+            Some(d) => CsvDelimiter::parse(&d)
+                .ok_or_else(|| format!("unknown delimiter “{d}” (comma, semicolon, tab, pipe)"))?,
+        },
+        database: opt("database"),
+        table: opt("table"),
+        time_field: opt("time-field"),
+        ai: match str_of(item, "ai") {
+            None => AiAccess::Named,
+            Some(a) => AiAccess::parse(&a).ok_or_else(|| format!("unknown ai access “{a}” (auto, named, off)"))?,
+        },
+        mask_ips: bool_of(item, "mask-ips")?.unwrap_or(false),
+        max_transfer_mb: number("max-transfer")?,
+        max_seconds: number("max-time")?,
+        max_rows: number("max-rows")?,
+    })
+}
+
+fn render_logs(out: &mut String, l: &LogModule) {
+    let _ = writeln!(out, "        name: {}", quote(&l.name));
+    let _ = writeln!(out, "        format: {}", l.format.as_str());
+    if let Some(path) = &l.path {
+        let _ = writeln!(out, "        path: {}", quote(path));
+    }
+    if !l.rotated {
+        out.push_str("        rotated: no\n");
+    }
+    if let Some(p) = &l.pattern {
+        // patterns quote fields with `"` – `yaml::quote` would turn them into `'` (its double quotes have no escapes)
+        if !p.contains('"') {
+            let _ = writeln!(out, "        pattern: {}", quote(p));
+        } else if !p.contains('\'') {
+            let _ = writeln!(out, "        pattern: '{p}'");
+        } else {
+            let _ = writeln!(out, "        pattern: |-\n          {p}");
+        }
+    }
+    write_list(out, "columns", &l.columns);
+    if l.delimiter != CsvDelimiter::Comma {
+        let _ = writeln!(out, "        delimiter: {}", l.delimiter.as_str());
+    }
+    for (key, v) in [
+        ("database", &l.database),
+        ("table", &l.table),
+        ("time-field", &l.time_field),
+    ] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "        {key}: {}", quote(v));
+        }
+    }
+    if l.ai != AiAccess::Named {
+        let _ = writeln!(out, "        ai: {}", l.ai.as_str());
+    }
+    if l.mask_ips {
+        out.push_str("        mask-ips: yes\n");
+    }
+    for (key, v) in [
+        ("max-transfer", l.max_transfer_mb),
+        ("max-time", l.max_seconds),
+        ("max-rows", l.max_rows),
+    ] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "        {key}: {v}");
         }
     }
 }
@@ -2187,6 +2426,56 @@ mod tests {
         let again = load(&text).unwrap();
         assert_eq!(file, again);
         assert_eq!(render(&again), text);
+    }
+
+    /// ADR 0062: log modules – every format round-trips; defaults are not written.
+    #[test]
+    fn log_modules() {
+        let text = "format: molecp-connections\nversion: 1\nconnections:\n- name: web\n  host: web.example.com\n  modules:\n\
+                    \x20   - type: database\n      name: db\n      engine: mysql\n      target: /run/mysqld.sock\n\
+                    \x20   - type: logs\n      name: access\n      format: pattern\n      path: /var/log/web/access.log\n\
+                    \x20     pattern: \"{ip} - - [{time:%d/%b/%Y:%H:%M:%S %z}] {request:quoted} {status}\"\n\
+                    \x20     ai: auto\n      mask-ips: yes\n      max-transfer: 500\n\
+                    \x20   - type: logs\n      name: audit\n      format: csv\n      path: /var/log/db/audit.log\n\
+                    \x20     rotated: no\n      columns:\n        - time\n        - user\n      delimiter: semicolon\n\
+                    \x20   - type: logs\n      name: slow\n      format: table\n      database: db\n      table: mysql.slow_log\n\
+                    \x20     time-field: start_time\n";
+        let file = load(text).unwrap();
+        let rendered = render(&file);
+        assert_eq!(load(&rendered).unwrap(), file);
+        assert_eq!(render(&load(&rendered).unwrap()), rendered);
+        let logs: Vec<&LogModule> = file.connections[0]
+            .modules
+            .iter()
+            .filter_map(|m| match &m.kind {
+                ModuleKind::Logs(l) => Some(l),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(logs.len(), 3);
+        assert!(logs[0].rotated && logs[0].mask_ips && logs[0].ai == AiAccess::Auto);
+        assert_eq!(logs[1].delimiter, CsvDelimiter::Semicolon);
+        assert_eq!(logs[2].ai, AiAccess::Named, "logs default to named");
+        assert!(!rendered.contains("rotated: yes"));
+        // quotes of both kinds survive the round trip (single quotes, else a literal block)
+        for pattern in [r#"{a} "{b}" x"#, r#"{a} "{b}" 'c'"#] {
+            let mut changed = file.clone();
+            if let ModuleKind::Logs(l) = &mut changed.connections[0].modules[1].kind {
+                l.pattern = Some(pattern.to_owned());
+            }
+            assert_eq!(load(&render(&changed)).unwrap(), changed, "{pattern}");
+        }
+        // a log file needs SSH, a table log the database module
+        let bad = |module: &str| {
+            load(&format!(
+                "format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  modules:\n    - type: logs\n      name: x\n{module}"
+            ))
+            .unwrap_err()
+            .0
+        };
+        assert!(bad("      format: json\n      path: /a.log\n").contains("host"));
+        assert!(bad("      format: table\n      database: db\n      table: t\n").contains("database module"));
+        assert!(bad("      path: /a.log\n").contains("format"));
     }
 
     /// ADR 0060: API modules – direct by URL (no host) or through a tunnel; round trip and refused values.

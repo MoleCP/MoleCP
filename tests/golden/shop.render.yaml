@@ -65,6 +65,25 @@ connections:
         exclude:
           - DELETE /**
           - tag:admin
+      - type: logs
+        name: access
+        format: pattern
+        path: /var/log/nginx/access.log
+        pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
+        mask-ips: yes
+        max-transfer: 500
+      - type: logs
+        name: events
+        format: json
+        path: /var/log/shop/events.json
+        time-field: ts
+        ai: auto
+      - type: logs
+        name: slow-queries
+        format: table
+        database: mysql
+        table: mysql.slow_log
+        time-field: start_time
   - id: 0A1B2C3D-0000-4000-8000-000000000004
     name: shop-replica1
     group: shop

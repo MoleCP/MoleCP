@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use molecp_core::connections::{
     self, ApiAuth, ApiKeyIn, ApiModule, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi,
-    FileProtocol, FileScope, FolderModule, ForwardModule, McpAuth, McpModule, Module, ModuleKind, MountEndpoint, Scope,
-    SummaryPolicy,
+    FileProtocol, FileScope, FolderModule, ForwardModule, LogModule, McpAuth, McpModule, Module, ModuleKind,
+    MountEndpoint, Scope, SummaryPolicy,
 };
+use molecp_core::log_format::{CsvDelimiter, LogFormat};
 use molecp_core::models::{
     AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile,
     SqliteProcess, SshOptions, is_valid_alias,
@@ -66,6 +67,8 @@ pub enum ModuleType {
     Folder,
     /// REST API for AI assistants (ADR 0060).
     Api,
+    /// A log for AI assistants and the Data tab (ADR 0062).
+    Logs,
 }
 
 /// `summaries:` of a file module – `general` = the user's setting (AI Assistants → Access).
@@ -183,6 +186,30 @@ pub struct ApiDraft {
     pub include: String,
 }
 
+/// `LogDraft` in ui/src/lib/api.ts – the fields of a log module (ADR 0062); name, path and AI access use the draft's
+/// `name`, `path` and `ai`. Empty text = not set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LogDraft {
+    /// `json`, `logfmt`, `csv`, `pattern`, `text`, `table` (`LogFormat::as_str`).
+    pub format: String,
+    /// Include rotated files (default on – a new draft from the UI sets it).
+    pub rotated: bool,
+    pub pattern: String,
+    /// csv column names separated by commas or spaces ("" = the file's first line).
+    pub columns: String,
+    /// `comma` | `semicolon` | `tab` | `pipe`.
+    pub delimiter: String,
+    pub database: String,
+    pub table: String,
+    pub time_field: String,
+    pub mask_ips: bool,
+    /// Limit overrides, whole numbers ("" = the general setting).
+    pub max_transfer: String,
+    pub max_time: String,
+    pub max_rows: String,
+}
+
 /// `ModuleDraft` in ui/src/lib/api.ts – one flat shape for every module type (the form shows the fields of `type`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -235,6 +262,8 @@ pub struct ModuleDraft {
     pub endpoint_host_key: String,
     /// API module fields (ADR 0060).
     pub api: ApiDraft,
+    /// Log module fields (ADR 0062).
+    pub logs: LogDraft,
 }
 
 /// Login of a mount's own host: `inherit` = like the connection.
@@ -539,8 +568,89 @@ impl ModuleDraft {
                     include: a.include.join("\n"),
                 };
             }
+            ModuleKind::Logs(l) => {
+                d.kind = ModuleType::Logs;
+                d.name.clone_from(&l.name);
+                d.path = l.path.clone().unwrap_or_default();
+                d.ai = AiDraft::from(l.ai);
+                let text = |v: &Option<String>| v.clone().unwrap_or_default();
+                let number = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_default();
+                d.logs = LogDraft {
+                    format: l.format.as_str().to_owned(),
+                    rotated: l.rotated,
+                    pattern: text(&l.pattern),
+                    columns: l.columns.join(", "),
+                    delimiter: l.delimiter.as_str().to_owned(),
+                    database: text(&l.database),
+                    table: text(&l.table),
+                    time_field: text(&l.time_field),
+                    mask_ips: l.mask_ips,
+                    max_transfer: number(l.max_transfer_mb),
+                    max_time: number(l.max_seconds),
+                    max_rows: number(l.max_rows),
+                };
+            }
         }
         d
+    }
+
+    /// The log module of this draft (ADR 0062).
+    fn log_module(&self, name: String, label: &str, problems: &mut Vec<String>) -> LogModule {
+        let l = &self.logs;
+        let format = match trim_blank(&l.format) {
+            "" => LogFormat::Json,
+            v => LogFormat::parse(v).unwrap_or_else(|| {
+                problems.push(format!("{label}: unknown format “{v}”"));
+                LogFormat::Json
+            }),
+        };
+        let mut number = |v: &str, what: &str| -> Option<u32> {
+            match trim_blank(v) {
+                "" => None,
+                t => t.parse().ok().or_else(|| {
+                    problems.push(format!("{label}: {what} must be a whole number"));
+                    None
+                }),
+            }
+        };
+        let max_transfer_mb = number(&l.max_transfer, "transfer limit");
+        let max_seconds = number(&l.max_time, "time limit");
+        let max_rows = number(&l.max_rows, "row limit");
+        let file = format.is_file();
+        LogModule {
+            name,
+            format,
+            path: if file { text(&self.path) } else { None },
+            rotated: l.rotated,
+            pattern: if format == LogFormat::Pattern {
+                text(&l.pattern)
+            } else {
+                None
+            },
+            columns: if format == LogFormat::Csv {
+                l.columns
+                    .split([',', ' ', '\n'])
+                    .map(trim_blank)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            delimiter: if format == LogFormat::Csv {
+                CsvDelimiter::parse(&l.delimiter).unwrap_or_default()
+            } else {
+                CsvDelimiter::Comma
+            },
+            database: if file { None } else { text(&l.database) },
+            table: if file { None } else { text(&l.table) },
+            time_field: text(&l.time_field),
+            ai: self.ai.into(),
+            mask_ips: l.mask_ips,
+            max_transfer_mb,
+            max_seconds,
+            max_rows,
+        }
     }
 
     /// The API module of this draft (ADR 0060).
@@ -776,6 +886,7 @@ impl ModuleDraft {
                 ai: self.file_ai(&label, problems),
             }),
             ModuleType::Api => ModuleKind::Api(self.api_module(name, &label, problems)),
+            ModuleType::Logs => ModuleKind::Logs(self.log_module(name, &label, problems)),
         };
         Module {
             scope: match self.scope {

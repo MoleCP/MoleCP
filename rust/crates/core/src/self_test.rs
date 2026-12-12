@@ -23,6 +23,38 @@ pub fn run(c: &mut Checks) {
     update_check(c);
     search_texts(c);
     monitor_checks(c);
+    log_modules(c);
+}
+
+/// Log modules (ADR 0062): a shared file names files and patterns – never a glob, `..`, a pattern with an unknown
+/// placeholder or a table name that needs quoting; table logs need a database module of the same connection.
+fn log_modules(c: &mut Checks) {
+    let head =
+        "format: molecp-connections\nversion: 1\nconnections:\n- name: web\n  host: web.example.com\n  modules:\n";
+    let load = |module: &str| {
+        connections::load(&format!(
+            "{head}    - type: database\n      name: db\n      engine: mysql\n      local-port: 33990\n      target: 127.0.0.1:3306\n    - type: logs\n      name: l\n{module}"
+        ))
+    };
+    c.expect(
+        load("      format: json\n      path: /var/log/app/events.json\n").is_ok()
+            && load("      format: pattern\n      path: /var/log/a.log\n      pattern: \"{ip} [{time:%d/%b/%Y:%H:%M:%S %z}] {rest}\"\n").is_ok()
+            && load("      format: table\n      database: db\n      table: mysql.slow_log\n").is_ok(),
+        "logs: json / pattern / table modules load",
+    );
+    c.expect(
+        load("      format: json\n      path: /var/log/*.log\n").is_err()
+            && load("      format: json\n      path: /var/log/../../etc/shadow\n").is_err()
+            && load("      format: json\n      path: var/log/a\n").is_err()
+            && load("      format: pattern\n      path: /a\n      pattern: \"{a}{b}\"\n").is_err()
+            && load("      format: pattern\n      path: /a\n      pattern: \"{$(id)}\"\n").is_err()
+            && load("      format: table\n      database: db\n      table: \"x; drop\"\n").is_err()
+            && load("      format: table\n      database: nope\n      table: t\n").is_err()
+            && load("      format: json\n      path: /a\n      time-field: \"a b\"\n").is_err()
+            && load("      format: json\n      path: /a\n      max-time: 999999\n").is_err()
+            && load("      format: shell\n      path: /a\n").is_err(),
+        "logs: globs, .., relative paths, bad patterns / tables / fields / limits are refused",
+    );
 }
 
 /// Monitor (ADR 0058): a shared file never brings secrets, headers or other URL schemes; imported checks start paused;

@@ -5,6 +5,7 @@ pub mod api_rule;
 pub mod check;
 pub mod config;
 pub mod connections;
+pub mod log_format;
 pub mod models;
 pub mod monitor;
 pub mod order;
