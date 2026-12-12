@@ -1,5 +1,6 @@
 // Browser mock of the log modules (ADR 0062, AI Assistants → Sources → Logs) – neutral demo connections only.
-import type { LogCatalog, LogPresetView, LogPreview, LogSourceView, ModuleDraft } from "./api";
+import type { LogCatalog, LogDataState, LogPresetView, LogPreview, LogRunArgs, LogRunView, LogSourceView, ModuleDraft } from "./api";
+import type { DataServer } from "./api-data";
 
 type Args = Record<string, unknown>;
 const str = (a: Args, k: string) => String(a[k] ?? "");
@@ -102,6 +103,52 @@ function preview(m: ModuleDraft): LogPreview {
   };
 }
 
+/** Log sources in the Data tab's server list (files only; connected = the Data tab's own session). */
+const dataOpen = new Set<string>();
+export function mockLogServers(): DataServer[] {
+  return sources
+    .filter((s) => s.format !== "table")
+    .map((s) => ({ id: s.id, server: s.connection, title: s.title, kind: "log" as const, engine: null, tunnel: dataOpen.has(s.id) ? { state: "connected" as const } : { state: "disconnected" as const, blocker: null } }));
+}
+const dataState = (a: Args): LogDataState => {
+  const s = find(a);
+  return { connected: dataOpen.has(s.id), mode: dataOpen.has(s.id) ? (s.catalog?.mode === "reduced" ? "reduced" : "full") : null, source: s };
+};
+const ADDRS = ["192.0.2.10", "198.51.100.7", "192.0.2.44", "203.0.113.9", "198.51.100.23"];
+const PATHS = ["/shop/plans", "/wp-login.php", "/api/cart", "/shop/plans/pro", "/.env", "/api/orders"];
+function accessRows(n: number) {
+  const base = Date.parse("2026-12-12T08:40:00Z");
+  return Array.from({ length: n }, (_, i) => {
+    const path = PATHS[(i * 7) % PATHS.length] ?? "/";
+    const status = path === "/wp-login.php" || path === "/.env" ? 404 : i % 11 === 0 ? 500 : 200;
+    return {
+      t: base - i * 37_000,
+      r: { remote_addr: ADDRS[(i * 3) % ADDRS.length], remote_user: null, time_local: "", request: `GET ${path} HTTP/1.1`, status, body_bytes_sent: 120 + ((i * 97) % 5000), http_referer: "", http_user_agent: status === 404 ? "scanner/1.0" : "Mozilla/5.0" } as Record<string, unknown>,
+    };
+  });
+}
+function run(kind: string, args: LogRunArgs): LogRunView {
+  let rows = accessRows(1800);
+  for (const c of args.conditions ?? []) rows = rows.filter((r) => (c.op === "!=" ? r.r[c.field] !== c.value : c.op === "contains" ? String(r.r[c.field] ?? "").includes(String(c.value)) : r.r[c.field] === c.value));
+  if (args.text) rows = rows.filter((r) => JSON.stringify(r.r).includes(args.text ?? ""));
+  const outcome = { scanned: 48_102, parsed: 48_102, unparsed: 0, matched: rows.length, first: rows.at(-1)?.t ?? null, last: rows[0]?.t ?? null, rows: [] as LogRunView["outcome"]["rows"], groups: [] as LogRunView["outcome"]["groups"], other: 0, capped: false, samples: [] };
+  if (kind === "search") outcome.rows = rows.slice(0, args.limit ?? 500);
+  else {
+    const counts = new Map<string, { k: unknown[]; n: number }>();
+    for (const r of rows) {
+      const k = (args.group_by ?? []).map((f) => r.r[f] ?? null);
+      const key = JSON.stringify(k);
+      const g = counts.get(key) ?? { k, n: 0 };
+      g.n++;
+      counts.set(key, g);
+    }
+    const all = [...counts.values()].sort((a, b) => b.n - a.n).map((g) => ({ ...g, v: g.n }));
+    outcome.groups = all.slice(0, args.top ?? 20);
+    outcome.other = all.slice(args.top ?? 20).reduce((sum, g) => sum + g.n, 0);
+  }
+  return { mode: "full", files: ["/var/log/nginx/access.log", "/var/log/nginx/access.log.1"], transferred: kind === "search" ? 186_000 : 2_300, limitsReached: [], partial: false, columns: kind === "search" ? ["remote_addr", "remote_user", "request", "status", "body_bytes_sent", "http_referer", "http_user_agent"] : [], outcome };
+}
+
 export const logHandlers: Record<string, (a: Args) => unknown> = {
   log_sources: () => sources,
   log_presets: () => presets,
@@ -118,6 +165,19 @@ export const logHandlers: Record<string, (a: Args) => unknown> = {
     s.catalog ??= { ...accessCatalog, format: s.format, files: [{ path: s.path, size: 2_400_118, compressed: false, first: null, last: null }], mode: s.mode };
     s.updated = new Date().toISOString();
     return s;
+  },
+  log_data_state: (a) => dataState(a),
+  log_data_open: (a) => {
+    dataOpen.add(find(a).id);
+    return dataState(a);
+  },
+  log_data_close: (a) => {
+    dataOpen.delete(find(a).id);
+    return dataState(a);
+  },
+  log_data_run: (a) => {
+    dataOpen.add(find(a).id);
+    return run(str(a, "kind"), (a["args"] ?? {}) as LogRunArgs);
   },
   log_source_end_access: (a) => Object.assign(find(a), { accessed: false, mode: null }),
   log_source_forget: (a) => Object.assign(find(a), { catalog: null, updated: "" }),

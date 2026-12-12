@@ -127,7 +127,7 @@ pub fn limits(settings: &Settings, module: &LogModule) -> Limits {
         seconds: module.max_seconds.unwrap_or(settings.log_max_seconds).clamp(5, 3600),
         rows: usize::try_from(module.max_rows.unwrap_or(settings.log_max_rows).clamp(1, 10_000)).unwrap_or(200),
         answer_bytes: usize::try_from(settings.log_max_answer_kb.clamp(16, 4096)).unwrap_or(256) * 1024,
-        grid_rows: usize::try_from(settings.log_max_grid_rows.clamp(100, 500_000)).unwrap_or(50_000),
+        grid_rows: usize::try_from(settings.log_max_grid_rows.clamp(100, 50_000)).unwrap_or(50_000),
     }
 }
 
@@ -635,6 +635,52 @@ impl LogAccess {
     /// The user's click "Access" / "Refresh": logs in, probes and stores the structure.
     pub fn refresh(&self, source: &LogSource) -> Result<LogCatalog, String> {
         self.logs.refresh_catalog(self.remote.as_ref(), source)
+    }
+
+    /// The Data tab's view of a source: a session of its own (`log-data:…`), so reading a log in the Data tab never
+    /// counts as access for AI assistants (that needs their own approval).
+    fn data_source(&self, id: &str) -> Result<LogSource, String> {
+        let mut source = self.source_by_id(id)?;
+        source.id = format!("log-data:{}", &source.id["log:".len()..]);
+        Ok(source)
+    }
+
+    /// The Data tab's session is open.
+    pub fn data_is_open(&self, id: &str) -> bool {
+        self.data_source(id)
+            .is_ok_and(|s| self.logs.is_open(self.remote.as_ref(), &s))
+    }
+
+    /// The Data tab's mode while its session is open.
+    pub fn data_mode(&self, id: &str) -> Option<Mode> {
+        self.data_source(id).ok().and_then(|s| self.logs.mode(&s))
+    }
+
+    /// The Data tab's "Connect": logs in and probes the server.
+    pub fn data_open(&self, id: &str) -> Result<Mode, String> {
+        let source = self.data_source(id)?;
+        self.logs.open(self.remote.as_ref(), &source)
+    }
+
+    pub fn data_close(&self, id: &str) {
+        if let Ok(source) = self.data_source(id) {
+            self.logs.close(self.remote.as_ref(), &source);
+        }
+    }
+
+    /// One Data tab request – `search_logs` / `aggregate_logs` arguments (one checked request format for both).
+    /// Rows up to the Data tab's row limit; the module's transfer and time limits apply.
+    pub fn data_run(&self, id: &str, kind: &str, arguments: &Value) -> Result<(Request, RunReport), String> {
+        let source = self.data_source(id)?;
+        if source.module.format == LogFormat::Table {
+            return Err("This log is a database table – open its database module".into());
+        }
+        let settings = self.app.settings();
+        let lim = limits(&settings, &source.module);
+        let now = molecp_platform::time::unix_now() * 1000;
+        let request = log_tools::request(kind, arguments, now, lim.grid_rows)?;
+        let report = self.logs.run(self.remote.as_ref(), &source, &request, &lim)?;
+        Ok((request, report))
     }
 
     /// The editor's "Preview" (on click): reads the newest lines of the module's file with the connection's login and

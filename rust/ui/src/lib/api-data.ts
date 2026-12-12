@@ -121,7 +121,7 @@ export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb
 /** MongoDB / Redis: no SQL editor features (completion, function help, Format, WHERE quick filters). */
 export const isNoSql = (engine: Engine | null | undefined) => engine === "mongodb" || engine === "redis";
 /** Badge of a Data server: MY / PG / SQL (engine of the forward, ADR 0027) */
-export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "sql" | "mcp";
+export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "sql" | "mcp" | "log";
 export type ColumnKind = "integer" | "decimal" | "text" | "date" | "json" | "binary" | "enumeration" | "bool" | "other";
 
 export type TunnelStatus =

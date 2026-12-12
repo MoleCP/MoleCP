@@ -165,3 +165,104 @@ pub async fn log_preview(
     })
     .await
 }
+
+/// What a Data tab run returns: the outcome (rows / groups, counts) and what the run did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogRunView {
+    /// `full`, `reduced`, `minimal`.
+    pub mode: &'static str,
+    pub files: Vec<String>,
+    pub transferred: u64,
+    pub limits_reached: Vec<String>,
+    pub partial: bool,
+    /// Fields of the rows in a stable order: the catalog's order first, then new ones as they appear.
+    pub columns: Vec<String>,
+    pub outcome: molecp_logs::eval::Outcome,
+}
+
+/// Data tab: a log source's own session is open (`connected`), and its mode.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogDataState {
+    pub connected: bool,
+    pub mode: Option<&'static str>,
+    pub source: LogSourceView,
+}
+
+fn data_state(core: &AppCore, id: &str) -> CmdResult<LogDataState> {
+    let source = core.logs.source_by_id(id)?;
+    Ok(LogDataState {
+        connected: core.logs.data_is_open(id),
+        mode: core.logs.data_mode(id).map(molecp_data::logs::Mode::as_str),
+        source: view(core, &source),
+    })
+}
+
+#[tauri::command]
+pub async fn log_data_state(app: AppHandle, id: String) -> CmdResult<LogDataState> {
+    blocking(app, move |core, _| data_state(core, &id)).await
+}
+
+/// Data tab "Connect" (the user's click): logs in with the connection and probes the server.
+#[tauri::command]
+pub async fn log_data_open(app: AppHandle, id: String) -> CmdResult<LogDataState> {
+    blocking(app, move |core, _| {
+        core.logs.data_open(&id)?;
+        data_state(core, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn log_data_close(app: AppHandle, id: String) -> CmdResult<LogDataState> {
+    blocking(app, move |core, _| {
+        core.logs.data_close(&id);
+        data_state(core, &id)
+    })
+    .await
+}
+
+/// Data tab request: `kind` = `search` (rows) or `aggregate` (Group by); `args` = the arguments of `search_logs` /
+/// `aggregate_logs` – one checked request format for the Data tab and AI assistants.
+#[tauri::command]
+pub async fn log_data_run(app: AppHandle, id: String, kind: String, args: serde_json::Value) -> CmdResult<LogRunView> {
+    blocking(app, move |core, _| {
+        let tool = match kind.as_str() {
+            "search" => molecp_logs::tools::SEARCH,
+            "aggregate" => molecp_logs::tools::AGGREGATE,
+            _ => return Err("Unknown log request".into()),
+        };
+        if serde_json::to_string(&args).map_or(true, |t| t.len() > 64 * 1024) {
+            return Err("The request is too large".into());
+        }
+        let (_, report) = core.logs.data_run(&id, tool, &args)?;
+        let mut columns: Vec<String> = core
+            .logs
+            .source_by_id(&id)
+            .ok()
+            .and_then(|s| core.logs.logs.catalog(&s))
+            .map(|c| c.fields.into_iter().map(|f| f.name).collect())
+            .unwrap_or_default();
+        let mut seen: std::collections::HashSet<String> = columns.iter().cloned().collect();
+        for row in &report.outcome.rows {
+            for key in row.r.keys() {
+                if seen.insert(key.clone()) {
+                    columns.push(key.clone());
+                }
+            }
+        }
+        // only columns some row has (the catalog may name fields of other lines)
+        columns.retain(|c| report.outcome.rows.iter().any(|r| r.r.contains_key(c)));
+        Ok(LogRunView {
+            mode: report.mode.map_or("", molecp_data::logs::Mode::as_str),
+            files: report.files,
+            transferred: report.transferred,
+            limits_reached: report.limits_reached,
+            partial: report.partial,
+            columns,
+            outcome: report.outcome,
+        })
+    })
+    .await
+}

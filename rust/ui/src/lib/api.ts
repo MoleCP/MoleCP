@@ -553,6 +553,52 @@ export interface LogPresetView {
   path: string;
   note: string;
 }
+/** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
+export interface LogCondition {
+  field: string;
+  op: "=" | "!=" | "contains" | "not contains" | "prefix" | "<" | "<=" | ">" | ">=" | "in" | "cidr";
+  value: unknown;
+}
+/** Arguments of a Data tab log request (the same as the MCP tools take). */
+export interface LogRunArgs {
+  conditions?: LogCondition[];
+  from?: string;
+  to?: string;
+  text?: string;
+  limit?: number;
+  group_by?: string[];
+  bucket?: "minute" | "hour" | "day";
+  metric?: "count" | "sum" | "avg" | "min" | "max";
+  metric_field?: string;
+  top?: number;
+}
+export interface LogOutcome {
+  scanned: number;
+  parsed: number;
+  unparsed: number;
+  matched: number;
+  first: number | null;
+  last: number | null;
+  rows: { t: number | null; r: Record<string, unknown> }[];
+  groups: { k: unknown[]; n: number; v: number | null }[];
+  other: number;
+  capped: boolean;
+  samples: string[];
+}
+export interface LogRunView {
+  mode: "full" | "reduced" | "minimal" | "";
+  files: string[];
+  transferred: number;
+  limitsReached: string[];
+  partial: boolean;
+  columns: string[];
+  outcome: LogOutcome;
+}
+export interface LogDataState {
+  connected: boolean;
+  mode: "full" | "reduced" | "minimal" | null;
+  source: LogSourceView;
+}
 /** The editor's preview of a log module: the newest lines and what the form's settings read from them. */
 export interface LogPreview {
   mode: "full" | "reduced" | "minimal";
@@ -1579,6 +1625,10 @@ export const api = {
   logSourceEndAccess: (id: string) => call<LogSourceView>("log_source_end_access", { id }),
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   logPresets: () => call<LogPresetView[]>("log_presets"),
+  logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
+  logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
+  logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
+  logDataRun: (id: string, kind: "search" | "aggregate", args: LogRunArgs) => call<LogRunView>("log_data_run", { id, kind, args }),
   logPreview: (connection: string, module: ModuleDraft) => call<LogPreview>("log_preview", { connection, module }),
   chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */

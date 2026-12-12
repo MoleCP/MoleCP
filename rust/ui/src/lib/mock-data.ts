@@ -1885,6 +1885,8 @@ const str = (args: Args, key: string) => (typeof args[key] === "string" ? (args[
 const optStr = (args: Args, key: string) => (typeof args[key] === "string" ? (args[key] as string) : null);
 const num = (args: Args, key: string, fallback = 0) => (typeof args[key] === "number" ? (args[key] as number) : fallback);
 
+import { mockLogServers } from "./mock-logs";
+
 export async function mockInvoke(command: string, args: Args): Promise<unknown> {
   await latency();
   switch (command) {
@@ -1898,7 +1900,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         engine: s.engine,
         tunnel: s.tunnel,
         ...(s.kind === "mcp" ? { mcp: mcpInfo() } : {}),
-      }));
+      })).concat(mockLogServers());
     case "data_mcp_tools":
     case "data_mcp_refresh_tools":
       return mcpTools();

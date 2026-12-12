@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { isNoSql, type DataPaneKind, type DataWindowState } from "../../lib/api-data";
 import { useDataBrowser } from "../../stores/dataBrowser";
+import { useDataShared } from "../../stores/dataShared";
 import { browserKey } from "./browserKey";
 import { vDtip } from "./tooltip";
 import DataPane from "./DataPane.vue";
@@ -12,6 +13,7 @@ import DIcon from "./DIcon.vue";
 import DModal from "./DModal.vue";
 import DSplitter from "./DSplitter.vue";
 import ExportSheet from "./ExportSheet.vue";
+import LogPane from "./LogPane.vue";
 import McpNoQueryTool from "./McpNoQueryTool.vue";
 import QueryPane from "./QueryPane.vue";
 import SchemaPane from "./SchemaPane.vue";
@@ -22,6 +24,7 @@ import "./data.css";
 
 const props = withDefaults(defineProps<{ windowId: string; initial?: DataWindowState | null }>(), { initial: null });
 const browser = useDataBrowser(props.windowId);
+const shared = useDataShared();
 provide(browserKey, browser);
 
 const sidebarWidth = ref(270);
@@ -61,8 +64,10 @@ function openInQuery() {
       <div v-if="!browser.serverId" class="d-empty">
         <DIcon name="cylinder" :size="34" />
         <h3>No database server</h3>
-        <p>In Connections, tick “Connect” for a connection with a MySQL, PostgreSQL or MCP server module.</p>
+        <p>In Connections, tick “Connect” for a connection with a database, MCP server or Logs module.</p>
       </div>
+      <!-- a log (ADR 0062): its own pane – time window, conditions, Rows / Group by -->
+      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" @changed="shared.loadServers()" />
       <template v-else>
         <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">
           <template v-if="browser.pane === 'query'">

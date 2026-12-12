@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 use crate::parse::{LineParser, Parsed, capped};
 use crate::query::Query;
 
-/// Most rows one request returns.
-pub const MAX_LIMIT: usize = 10_000;
+/// Most rows one request returns (the Data tab's row limit; AI answers use the much lower `logMaxRows`).
+pub const MAX_LIMIT: usize = 50_000;
 /// Most groups counted before new keys go to "other" (memory guard on the server).
 pub const MAX_GROUPS: usize = 10_000;
 /// Most groups returned.

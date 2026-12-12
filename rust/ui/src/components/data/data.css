@@ -50,6 +50,7 @@
   --d-badge-mongo: #13834f;
   --d-badge-redis: #c4372c;
   --d-badge-mcp: #8a4fc7;
+  --d-badge-log: #5f7a3a;
 }
 :root[data-theme="dark"] {
   --d-bg: #1e1e1f;

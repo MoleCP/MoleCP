@@ -123,7 +123,7 @@ const regText = (r: McpRegistration | null, name: string) =>
         <span>answer size up to</span>
         <input type="number" min="16" max="4096" class="hours" :value="s.logMaxAnswerKb" :disabled="off" @change="setLimit('logMaxAnswerKb', $event, 256, 16, 4096)" />
         <span>KB, Data tab rows up to</span>
-        <input type="number" min="100" max="500000" class="hours wide" :value="s.logMaxGridRows" :disabled="off" @change="setLimit('logMaxGridRows', $event, 50000, 100, 500000)" />
+        <input type="number" min="100" max="50000" class="hours wide" :value="s.logMaxGridRows" :disabled="off" @change="setLimit('logMaxGridRows', $event, 50000, 100, 50000)" />
         <button class="btn" :disabled="off" @click="goTo('sources', 'logs')">Logs…</button>
       </div>
       <span class="muted">Server logs of the connections (Logs modules). A module can override transfer, time and rows.
