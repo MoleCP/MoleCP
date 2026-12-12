@@ -2,7 +2,7 @@
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api, type ApiAuthKind, type ApiDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
+import { api, type ApiAuthKind, type ApiDraft, type LogDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { useOverview } from "./overview";
 import { useSettings } from "./settings";
@@ -26,6 +26,7 @@ export const MODULE_INFO: Record<ModuleType, { icon: IconName; title: string; hi
   mcp: { icon: "sparkles", title: "MCP server", hint: "Remote MCP server for AI assistants (through MoleCP)" },
   folder: { icon: "folderLocal", title: "Local folder", hint: "A folder on this computer for AI assistants (e.g. Dropbox)" },
   api: { icon: "braces", title: "API", hint: "REST API from an OpenAPI / Swagger description for AI assistants" },
+  logs: { icon: "log", title: "Logs", hint: "A server log (nginx, JSON, csv, syslog, …) or a log table – evaluated on the server, Data tab and AI assistants" },
 };
 
 /** Login kinds of an API module with their labels (ADR 0060). */
@@ -48,6 +49,13 @@ export function emptyApi(): ApiDraft {
   return {
     spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "",
     discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
+  };
+}
+
+export function emptyLogs(): LogDraft {
+  return {
+    format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "",
+    maskIps: false, maxTransfer: "", maxTime: "", maxRows: "",
   };
 }
 
@@ -92,6 +100,11 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
     const rules = m.api.exclude.split("\n").filter((l) => l.trim()).length;
     if (rules) lines.push(`${rules} excluded by the team`);
   }
+  if (m.type === "logs") {
+    lines.push(m.logs.format === "table" ? `table ${m.logs.database ? `${m.logs.database}/` : ""}${m.logs.table || "–"}` : `${m.logs.format || "json"} · ${m.path || "–"}${m.logs.rotated ? " + rotated" : ""}`);
+    const limits = [m.logs.maxTransfer && `${m.logs.maxTransfer} MB`, m.logs.maxTime && `${m.logs.maxTime} s`, m.logs.maxRows && `${m.logs.maxRows} rows`].filter(Boolean);
+    lines.push(`AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}${m.logs.maskIps ? " · IP addresses masked" : ""}${limits.length ? ` · limits ${limits.join(", ")}` : ""}`);
+  }
   if (m.type === "mount") {
     lines.push(`${m.path || "/"} → ${m.mount || "(name of the folder)"}`);
     if (m.endpoint) lines.push(`on ${m.endpointHost || "–"}${m.endpointPort ? `:${m.endpointPort}` : ""}${m.endpointVia ? ` via ${m.endpointVia}` : ""}${m.endpointUser ? ` as ${m.endpointUser}` : ""}`);
@@ -110,6 +123,7 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
     dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
+    logs: emptyLogs(),
   };
   const used = new Set((d?.modules ?? []).map((x) => x.name));
   const unique = (base: string) => {
@@ -122,6 +136,8 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
   if (type === "mcp") Object.assign(m, { name: unique("mcp"), auth: "oauth" });
   if (type === "mount") m.path = "/";
   if (type === "api") Object.assign(m, { name: unique("api"), url: "https://" });
+  // a log may hold personal data (IP addresses, user names): used only when named until the user decides otherwise
+  if (type === "logs") Object.assign(m, { name: unique("log"), ai: "named" });
   // not every server is a file source for AI assistants – the user turns it on per module (ADR 0037)
   if (type === "files" || type === "mount") m.ai = "off";
   if (type === "folder") Object.assign(m, { name: unique("folder"), path: "~/" });

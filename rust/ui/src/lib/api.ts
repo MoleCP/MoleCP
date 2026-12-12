@@ -494,7 +494,7 @@ export interface LogText {
 }
 
 // ---------- Servers editor ----------
-export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api";
+export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api" | "logs";
 /** Login of an API module (ADR 0060) – Rust `ApiAuth::as_str`. */
 export type ApiAuthKind =
   | "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate"
@@ -520,6 +520,46 @@ export interface ApiDraft {
   /** Team rules, one per line. */
   exclude: string;
   include: string;
+}
+/** Log module fields (ADR 0062); name, file path and AI access are the draft's `name`, `path`, `ai`. Empty = not set. */
+export interface LogDraft {
+  format: "json" | "logfmt" | "csv" | "pattern" | "text" | "table" | "";
+  /** Rotated files (access.log.1, .2.gz) too. */
+  rotated: boolean;
+  pattern: string;
+  /** csv column names, separated by commas ("" = the file's first line). */
+  columns: string;
+  delimiter: "comma" | "semicolon" | "tab" | "pipe" | "";
+  /** table: the database module and the table. */
+  database: string;
+  table: string;
+  timeField: string;
+  maskIps: boolean;
+  /** Overrides of the general limits, whole numbers ("" = AI Assistants → Access). */
+  maxTransfer: string;
+  maxTime: string;
+  maxRows: string;
+}
+/** A preset of the log module form – fills the generic settings (`log_presets`). */
+export interface LogPresetView {
+  id: string;
+  label: string;
+  format: Exclude<LogDraft["format"], "">;
+  pattern: string;
+  columns: string;
+  delimiter: Exclude<LogDraft["delimiter"], "">;
+  timeField: string;
+  table: string;
+  path: string;
+  note: string;
+}
+/** The editor's preview of a log module: the newest lines and what the form's settings read from them. */
+export interface LogPreview {
+  mode: "full" | "reduced" | "minimal";
+  timeField: string | null;
+  parsedPercent: number;
+  fields: LogFieldInfo[];
+  lines: { line: string; fields: Record<string, unknown> | null; time: string | null }[];
 }
 export type ConnectionScope = "team" | "personal";
 export type FileScope = "team" | "personal" | "complete";
@@ -572,6 +612,8 @@ export interface ModuleDraft {
   endpointHostKey: string;
   /** api: the API module's fields (ADR 0060). */
   api: ApiDraft;
+  /** logs: the log module's fields (ADR 0062). */
+  logs: LogDraft;
 }
 /** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
 export interface ConnectionDraft {
@@ -1536,6 +1578,8 @@ export const api = {
   logSourceRefresh: (id: string) => call<LogSourceView>("log_source_refresh", { id }),
   logSourceEndAccess: (id: string) => call<LogSourceView>("log_source_end_access", { id }),
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
+  logPresets: () => call<LogPresetView[]>("log_presets"),
+  logPreview: (connection: string, module: ModuleDraft) => call<LogPreview>("log_preview", { connection, module }),
   chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),

@@ -529,6 +529,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
     api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    logs: { format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
     ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
 }
@@ -580,6 +581,21 @@ function drafts(): ConnectionDraft[] {
       name: "billing", url: "https://api.example.com/v2",
       api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
     })],
+  });
+  // Log modules (ADR 0062): an nginx access log (Combined Log Format) and its error log
+  rest.push({
+    ...emptyDraft(), uid: "L1", originalName: "web1", group: "shop", aliasList: ["web1"], host: "web1.example.com", teams: ["sales"],
+    modules: [
+      mod("terminal"),
+      mod("logs", {
+        name: "access", path: "/var/log/nginx/access.log", ai: "auto",
+        logs: { format: "pattern", rotated: true, pattern: '{remote_addr} - {remote_user} [{time_local:%d/%b/%Y:%H:%M:%S %z}] "{request}" {status} {body_bytes_sent} {http_referer:quoted} {http_user_agent:quoted}', columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: true, maxTransfer: "", maxTime: "", maxRows: "" },
+      }),
+      mod("logs", {
+        name: "errors", path: "/var/log/nginx/error.log", ai: "named",
+        logs: { format: "pattern", rotated: true, pattern: "{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
+      }),
+    ],
   });
   // AWS Session Manager + RDS PostgreSQL with a checked certificate (ADR 0047)
   rest.push({

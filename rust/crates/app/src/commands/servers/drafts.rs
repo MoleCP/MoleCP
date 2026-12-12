@@ -594,6 +594,17 @@ impl ModuleDraft {
         d
     }
 
+    /// The log module of a draft for the editor's preview – refused while the form has a problem.
+    pub fn preview_log_module(&self) -> Result<LogModule, String> {
+        let mut problems = Vec::new();
+        let name = trim_blank(&self.name).to_owned();
+        let module = self.log_module(name, "Logs", &mut problems);
+        match problems.first() {
+            Some(p) => Err(p.clone()),
+            None => Ok(module),
+        }
+    }
+
     /// The log module of this draft (ADR 0062).
     fn log_module(&self, name: String, label: &str, problems: &mut Vec<String>) -> LogModule {
         let l = &self.logs;

@@ -32,6 +32,7 @@ use molecp_ssh::log_cmd::{self, GrepStep, LogFile, Probe, RunLimits};
 use std::sync::Arc;
 
 use molecp_logs::tools as log_tools;
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::access::{RemoteFiles, TunnelInfo};
@@ -72,9 +73,10 @@ impl LogSource {
         format!("{} · {}", self.connection, self.module.name)
     }
 
-    /// The file session key (one per source – the connection's own login).
+    /// The file session key (one per source – the connection's own login; the editor's preview has an id of its own,
+    /// so a preview never counts as access for AI assistants).
     pub fn session_key(&self) -> String {
-        format!("logs:{}/{}", self.connection, self.module.name)
+        format!("session-{}", self.id)
     }
 }
 
@@ -376,7 +378,7 @@ impl Logs {
     }
 
     /// Head and tail lines of the current file.
-    fn sample(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<(Vec<String>, Vec<String>), String> {
+    pub fn sample(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<(Vec<String>, Vec<String>), String> {
         let path = Self::path(source)?;
         let key = source.session_key();
         if self.mode(source) == Some(Mode::Minimal) {
@@ -566,6 +568,30 @@ impl Logs {
     }
 }
 
+/// Lines the editor's preview shows (the newest ones) and their length.
+const PREVIEW_LINES: usize = 12;
+const PREVIEW_CHARS: usize = 600;
+
+/// One line of the editor's preview: the text and what the draft's settings read from it (`None` = not read).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLine {
+    pub line: String,
+    pub fields: Option<serde_json::Map<String, Value>>,
+    /// RFC 3339 time of the line.
+    pub time: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub mode: &'static str,
+    pub time_field: Option<String>,
+    pub parsed_percent: u8,
+    pub fields: Vec<molecp_logs::catalog::FieldInfo>,
+    pub lines: Vec<PreviewLine>,
+}
+
 /// The log tools of the control socket (ADR 0062): access with the user's approval, then runs through [`Logs`].
 pub struct LogAccess {
     app: Arc<dyn TunnelInfo>,
@@ -609,6 +635,63 @@ impl LogAccess {
     /// The user's click "Access" / "Refresh": logs in, probes and stores the structure.
     pub fn refresh(&self, source: &LogSource) -> Result<LogCatalog, String> {
         self.logs.refresh_catalog(self.remote.as_ref(), source)
+    }
+
+    /// The editor's "Preview" (on click): reads the newest lines of the module's file with the connection's login and
+    /// shows how the draft's settings read them. Its own session, ended right after – never access for AI assistants.
+    pub fn preview(&self, connection: &str, module: LogModule) -> Result<Preview, String> {
+        let catalog = self.app.servers();
+        let server = catalog
+            .server(connection)
+            .ok_or_else(|| format!("Save the connection {connection} first – the preview logs in with it"))?;
+        let source = LogSource {
+            id: format!("log-preview:{connection}/{}", module.name),
+            connection: connection.to_owned(),
+            connection_id: String::new(),
+            server: Some(server.id.clone()),
+            ai: AiAccess::Off,
+            connect: false,
+            module,
+        };
+        let result = self.preview_of(&source);
+        self.logs.close(self.remote.as_ref(), &source);
+        result
+    }
+
+    fn preview_of(&self, source: &LogSource) -> Result<Preview, String> {
+        let mode = self.logs.open(self.remote.as_ref(), source)?;
+        let (head, tail) = self.logs.sample(self.remote.as_ref(), source)?;
+        let parser = parser_of(&source.module, &head, &tail)?;
+        let lines: Vec<&str> = head.iter().chain(&tail).map(String::as_str).collect();
+        let catalog = molecp_logs::catalog::of_sample(&parser, &lines);
+        let shown: Vec<&String> = if tail.is_empty() {
+            head.iter().collect()
+        } else {
+            tail.iter().collect()
+        };
+        let skip = shown.len().saturating_sub(PREVIEW_LINES);
+        let lines = shown
+            .into_iter()
+            .skip(skip)
+            .map(|line| {
+                let (fields, time) = match parser.parse(line) {
+                    molecp_logs::parse::Parsed::Record(r) => (Some(r.fields), r.time),
+                    _ => (None, None),
+                };
+                PreviewLine {
+                    line: line.chars().take(PREVIEW_CHARS).collect(),
+                    fields,
+                    time: time.map(molecp_logs::time::format),
+                }
+            })
+            .collect();
+        Ok(Preview {
+            mode: mode.as_str(),
+            time_field: catalog.time_field,
+            parsed_percent: catalog.parsed_percent,
+            fields: catalog.fields,
+            lines,
+        })
     }
 
     /// "End Access".

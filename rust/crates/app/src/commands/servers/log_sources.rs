@@ -7,6 +7,7 @@ use molecp_logs::time;
 use serde::Serialize;
 use tauri::AppHandle;
 
+use super::drafts::ModuleDraft;
 use super::{CmdResult, blocking};
 use crate::core::AppCore;
 
@@ -107,6 +108,60 @@ pub async fn log_source_forget(app: AppHandle, id: String) -> CmdResult<LogSourc
         let source = core.logs.source_by_id(&id)?;
         core.logs.logs.remove_catalog(&source);
         Ok(view(core, &source))
+    })
+    .await
+}
+
+/// A preset of the module form: the generic settings it fills (connections.yaml stores those, never the preset).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogPresetView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub format: &'static str,
+    pub pattern: &'static str,
+    pub columns: String,
+    pub delimiter: &'static str,
+    pub time_field: &'static str,
+    pub table: &'static str,
+    /// The first well-known place, as a suggestion for the path.
+    pub path: &'static str,
+    pub note: &'static str,
+}
+
+#[tauri::command]
+pub fn log_presets() -> Vec<LogPresetView> {
+    molecp_logs::presets::PRESETS
+        .iter()
+        .map(|p| LogPresetView {
+            id: p.id,
+            label: p.label,
+            format: p.format.as_str(),
+            pattern: p.pattern.unwrap_or_default(),
+            columns: p.columns.join(", "),
+            delimiter: p.delimiter.as_str(),
+            time_field: p.time_field.unwrap_or_default(),
+            table: p.table.unwrap_or_default(),
+            path: p.paths.first().copied().unwrap_or_default(),
+            note: p.note,
+        })
+        .collect()
+}
+
+/// The editor's "Preview" (on click, ADR 0055): logs in with the saved connection, reads the newest lines of the file
+/// and shows how the form's settings read them – the lines stay in this window.
+#[tauri::command]
+pub async fn log_preview(
+    app: AppHandle,
+    connection: String,
+    module: ModuleDraft,
+) -> CmdResult<molecp_data::logs::Preview> {
+    blocking(app, move |core, _| {
+        let module = module.preview_log_module()?;
+        if !module.format.is_file() {
+            return Err("A log table is read with SQL – open it in the Data tab".into());
+        }
+        core.logs.preview(&connection, module)
     })
     .await
 }
