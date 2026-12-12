@@ -93,6 +93,12 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
     settings.file_read_max_mb = settings
         .file_read_max_mb
         .clamp(1, molecp_core::connections::MAX_FILE_SIZE_MB);
+    // Log modules (ADR 0062): the same ranges `molecp_data::logs::limits` applies.
+    settings.log_max_transfer_mb = settings.log_max_transfer_mb.clamp(1, 10_000);
+    settings.log_max_seconds = settings.log_max_seconds.clamp(5, 3600);
+    settings.log_max_rows = settings.log_max_rows.clamp(1, 10_000);
+    settings.log_max_answer_kb = settings.log_max_answer_kb.clamp(16, 4096);
+    settings.log_max_grid_rows = settings.log_max_grid_rows.clamp(100, 500_000);
     validate_identities(&settings)?;
     Ok(settings)
 }

@@ -159,6 +159,11 @@ const settings: Settings = {
   mcpEnabled: true,
   fileCatalogMaxAgeHours: 24,
   fileReadMaxMb: 10,
+  logMaxTransferMb: 200,
+  logMaxSeconds: 300,
+  logMaxRows: 200,
+  logMaxAnswerKb: 256,
+  logMaxGridRows: 50000,
   // on in the mock (off by default in the app) so the Activity tab shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,

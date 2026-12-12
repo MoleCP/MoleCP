@@ -1048,6 +1048,13 @@ export interface Settings {
   fileCatalogMaxAgeHours: number;
   fileReadMaxMb: number;
   fileSummaries: "always" | "session" | "never" | null;
+  /** Log modules (ADR 0062): transfer (MB), run time (s) and rows per run – a module may override these three –,
+   *  the answer size for AI assistants (KB) and the rows of a Data tab result */
+  logMaxTransferMb: number;
+  logMaxSeconds: number;
+  logMaxRows: number;
+  logMaxAnswerKb: number;
+  logMaxGridRows: number;
   /** MCP activity log (ADR 0040) – off by default */
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
