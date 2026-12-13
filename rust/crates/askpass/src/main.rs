@@ -12,7 +12,9 @@
 //! 3 sshfs mounts reconnecting).
 
 mod client;
+#[cfg(unix)]
 mod dialog;
+#[cfg(unix)]
 mod fallback;
 mod output;
 
@@ -43,13 +45,32 @@ fn main() -> ExitCode {
         Some(client::Asked::Answer(answer)) => answer,
         // The app ended the touch notice ("Cancel" / ssh gone): done – no own dialog
         Some(client::Asked::NoticeEnded) => Answer::Ok(None),
-        Some(client::Asked::Unreachable) | None => fallback::respond_without_app(kind, &prompt, socket.as_deref()),
+        Some(client::Asked::Unreachable) | None => without_app(kind, &prompt, socket.as_deref()),
     };
     match answer {
         Answer::Ok(Some(value)) => exit(output::print_value(value.expose().as_bytes())),
         Answer::Ok(None) => ExitCode::SUCCESS,
         Answer::Cancel => ExitCode::from(1),
     }
+}
+
+/// App not reachable: own serialized dialogs (`fallback`).
+#[cfg(unix)]
+fn without_app(kind: askpass::Kind, prompt: &str, socket: Option<&std::path::Path>) -> Answer {
+    fallback::respond_without_app(kind, prompt, socket)
+}
+
+/// App not reachable on Windows: no own dialogs (ADR 0064 addendum 2026-12-13). There is no ControlMaster/sshfs that
+/// outlives the app and asks later, so a request without app is unexpected – cancel it instead of a lock file in
+/// `%TEMP%` and console dialogs. A touch notice has nothing to answer: it ends at once (waiting for the parent ssh
+/// to end would need its pid, which std cannot read on Windows).
+#[cfg(not(unix))]
+fn without_app(kind: askpass::Kind, _prompt: &str, _socket: Option<&std::path::Path>) -> Answer {
+    if kind == askpass::Kind::Notice {
+        return Answer::Ok(None);
+    }
+    eprintln!("molecp-askpass: MoleCP is not reachable – start MoleCP and try again");
+    Answer::Cancel
 }
 
 fn exit(printed: bool) -> ExitCode {

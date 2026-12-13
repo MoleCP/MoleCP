@@ -53,3 +53,29 @@ alternative later." A Windows PC for tests exists; Claude Code runs there too.
 **Rejected:** Cygwin/MSYS2 OpenSSH as the first choice (second ssh stack, own paths, no Windows Hello keys – kept as
 the fallback above); `russh` (no SSH library); AF_UNIX sockets on Windows (no std support, no documented peer pid);
 roaming `%APPDATA%`; MSI via WiX (needs a Windows build host); Windows versions before 10 22H2.
+
+## Addendum 2026-12-13 – askpass spike: go for Win32-OpenSSH
+
+Spike item (1) on the user's test PC (Windows 11 25H2, the built-in `OpenSSH_for_Windows_9.5p2`, a test helper in
+place of `molecp-askpass`):
+- With `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` the host key prompt and the key passphrase prompt reach the helper;
+  "no" / an empty answer are honored like on Unix, and ssh asks the same process again after a rejection.
+- The helper's parent is `ssh.exe`, its full command line is readable – the peer check (ADR 0022) and `LoginContext`
+  can work as on Unix once the pipe server reads the client pid.
+- `ssh-keygen -y` with the askpass value mode works (local passphrase check).
+- Without `SSH_ASKPASS_REQUIRE=force` ssh asks on the console and hangs without one: the variable is mandatory –
+  `Auth::child_env` sets it for every child already (`auth` tests check it).
+
+Decision: **stay with Win32-OpenSSH**; the MSYS2/Cygwin alternative is not needed for now.
+
+Fixed from the findings: the helper has no fallback on Windows – no own dialogs, no `%TEMP%\molecp-askpass.lock`; a
+request without app answers CANCEL with a line on stderr, a touch notice ends at once (the Unix notice waits for the
+parent ssh to end, which std cannot read on Windows – it looped forever). `ssh_pid` stays 0 on Windows: the app takes
+the pipe client's pid and its parent from the process list.
+
+Still open from the spike: password and keyboard-interactive prompts, security keys (Windows Hello lines), items
+(2)–(6), `Microsoft.OpenSSH.Preview`, Windows 10's ssh 8.1. An end-to-end test on Windows can run without admin
+rights: `sshd.exe -i -f <cfg>` as `ProxyCommand` (as on macOS/Linux, `10-workflow.md`).
+
+Dev note: the GNU toolchain on Windows needs MinGW's `dlltool.exe` on `PATH` (`windows-sys` links with
+`raw-dylib`) – on the test PC use the MSVC toolchain (the CI runner's default).

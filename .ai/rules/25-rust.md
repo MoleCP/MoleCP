@@ -116,6 +116,8 @@ general rules in `15-coding.md` apply as well.
     (Tauri's resource step needs `windres` + `gcc`), an existing `ui/dist` (`mkdir -p ui/dist` is enough), then
     `cargo clippy --target x86_64-pc-windows-gnu --workspace --all-targets -- -D warnings`. Only compiles – tests run
     on the Windows runner / the test PC.
+    On the Windows PC itself use the MSVC toolchain: the GNU one fails with "dlltool.exe not found" (`windows-sys`
+    links with `raw-dylib`) unless MinGW's binutils are on `PATH`.
   - `rust/docker/linux.sh cargo test|clippy …` – headless Linux checks.
 - Arch / CachyOS (checked in an `archlinux` container): Requirements shows `pacman -S --needed …` (`Distro::Pacman`);
   only MariaDB's client exists (`mariadb-clients`) – it reads MySQL 8.4 with the app's arguments; invoked as `mysql`

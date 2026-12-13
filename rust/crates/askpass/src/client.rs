@@ -19,7 +19,8 @@ pub enum Asked {
 }
 
 /// The asking ssh: our parent (ssh forks the askpass program) – lets the app give one ssh at a time access to the
-/// key; the app's peer check compares it with the real parent.
+/// key; the app's peer check compares it with the real parent. Windows: 0 – std cannot read the parent there; the
+/// app takes the pipe client's pid and its parent from the process list (ADR 0064 addendum 2026-12-13).
 pub fn ssh_pid() -> i32 {
     #[cfg(unix)]
     {

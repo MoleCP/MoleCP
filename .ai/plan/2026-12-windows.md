@@ -216,6 +216,9 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 ### Phase 1 – spike, then core features
 - [ ] **Spike on the test PC** (see SSH): askpass, `-F` with spaces, ProxyJump, ProxyCommand, Windows Hello lines,
       permissions – result into the ADR; stop and re-plan if askpass does not work.
+  - [x] (1) askpass with Win32-OpenSSH 9.5 on Windows 11: go (ADR 0064 addendum 2026-12-13); helper without
+        fallback on Windows (CANCEL, no lock file, notice ends at once).
+  - [ ] (1) password / keyboard-interactive prompts, items (2)–(6), Windows 10's ssh 8.1, OpenSSH.Preview.
 - [ ] `paths`, `fs` (DACL, atomic replace), `command` (`CREATE_NO_WINDOW`, Job Object), `procs` (Toolhelp, image
       path, PEB argv, terminate).
 - [ ] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe`; `connections.conf` checked with
@@ -259,6 +262,6 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 - Only the user can test: Windows Hello with a YubiKey, a real network switch, toasts and SmartScreen.
 
 ## Open points
-- After the spike: stay with Win32-OpenSSH or switch to the alternative above.
+- ~~After the spike: stay with Win32-OpenSSH or switch to the alternative above.~~ Stay (addendum 2026-12-13).
 - ClickHouse HTTP / own Redis client: confirm in the ADR (they change how those modules connect on every OS).
 - Code signing certificate (SmartScreen) – same topic as the macOS Developer ID.
