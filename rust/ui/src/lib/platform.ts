@@ -13,6 +13,8 @@ export function loadAppInfo(): Promise<void> {
 
 export const isMac = () => appInfo.value.os === "macos";
 export const isWindows = () => appInfo.value.os === "windows";
+/** sshfs mounts exist on macOS and Linux; Windows has the file browser only for now (ADR 0064). */
+export const mountsAvailable = () => !isWindows();
 /** Secret store name in UI texts ("Remember in Keychain"). */
 export const storeName = () => (isMac() ? "Keychain" : isWindows() ? "Credential Manager" : "secret store");
 /** Settings tab title. */

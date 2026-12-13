@@ -6,6 +6,7 @@
 import { computed, onMounted, ref } from "vue";
 import { api, type Appearance, type McpClientRow, type Requirement, type SecretsStatus } from "../lib/api";
 import { closeCurrentWindow } from "../lib/backend";
+import { mountsAvailable } from "../lib/platform";
 import { useConnections } from "../stores/connections";
 import { useSettings } from "../stores/settings";
 import ImportDialog from "../components/servers/ImportDialog.vue";
@@ -146,7 +147,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           </div>
           <div class="feat">
             <div class="box row top"><Icon name="boltHorizontal" :size="16" class="accent" /><div class="col"><b>Port forwards</b><span class="muted small">One click per tunnel, reconnects after a network change</span></div></div>
-            <div class="box row top"><Icon name="folder" :size="16" class="accent" /><div class="col"><b>Files &amp; mounts</b><span class="muted small">File browser over SFTP, sshfs mounts</span></div></div>
+            <div class="box row top"><Icon name="folder" :size="16" class="accent" /><div class="col"><b>{{ mountsAvailable() ? "Files & mounts" : "Files" }}</b><span class="muted small">{{ mountsAvailable() ? "File browser over SFTP, sshfs mounts" : "File browser over SFTP" }}</span></div></div>
             <div class="box row top"><Icon name="database" :size="16" class="accent" /><div class="col"><b>Read-only data</b><span class="muted small">MySQL, PostgreSQL, ClickHouse, SQLite, MongoDB, Redis</span></div></div>
             <div class="box row top"><Icon name="sparkles" :size="16" class="accent" /><div class="col"><b>AI assistants</b><span class="muted small">MCP server – you approve every tunnel</span></div></div>
           </div>
