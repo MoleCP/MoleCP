@@ -222,6 +222,9 @@ general rules in `15-coding.md` apply as well.
 - Windows treats an executable without a manifest whose name contains `update`, `setup`, `install` or `patch` as an
   installer and asks for elevation – the test binary `tests/updater.rs` never ran on the test PC (os error 740; the
   CI runner is an administrator). Keep those words out of test and binary names (ADR 0064 addendum 2).
+- Windows sockets reset a connection closed with unread data – a test HTTP server must read the whole request
+  before answering, or curl loses the answer. Windows' curl writes stderr in text mode (`\n` → `\r\n`): parsers of
+  tool output split lines tolerantly (`monitor::parse_write_out`, seen 2026-12-13 on the Windows runner).
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.

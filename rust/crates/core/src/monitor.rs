@@ -1229,6 +1229,10 @@ pub struct WriteOut {
 }
 
 pub fn parse_write_out(stderr: &str) -> WriteOut {
+    // Windows' curl writes stderr in text mode: every `\n` of the write-out arrives as `\r\n` (seen 2026-12-13 on
+    // the Windows CI runner – the marker was never found, every check read "No HTTP answer")
+    let stderr = stderr.replace("\r\n", "\n");
+    let stderr = stderr.as_str();
     let (error, values) = match stderr.rfind(WRITE_OUT_MARKER) {
         Some(p) => (&stderr[..p], &stderr[p + WRITE_OUT_MARKER.len()..]),
         None => (stderr, ""),
@@ -1566,6 +1570,16 @@ checks:
         );
         let failed = parse_write_out("curl: (7) Failed to connect\nMOLECP-MONITOR-END\n000\nhttp://x/\n0.001\n");
         assert_eq!((failed.status, failed.cert), (None, None));
+        let windows = parse_write_out("\r\nMOLECP-MONITOR-END\r\n200\r\nhttp://127.0.0.1:8080/status\r\n0.042380\r\n");
+        assert_eq!(
+            (
+                windows.status,
+                windows.final_url.as_deref(),
+                windows.ms,
+                windows.error.as_str()
+            ),
+            (Some(200), Some("http://127.0.0.1:8080/status"), 42, "")
+        );
     }
 
     #[test]
