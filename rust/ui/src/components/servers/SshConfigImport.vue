@@ -4,6 +4,7 @@
 // into connection blocks (Rust) and hands them to the normal import review, which validates them like a file.
 import { computed, ref } from "vue";
 import { api, type SshConfigCandidate, type SshConfigChoice, type SshConfigRead } from "../../lib/api";
+import { isWindows } from "../../lib/platform";
 import { useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
@@ -94,7 +95,8 @@ async function next() {
     <template v-if="!read">
       <p>Takes over servers you already reach with <span class="mono">ssh</span>: name, host, port, user, key, jump host and port forwards.</p>
       <p class="muted small">
-        MoleCP reads <span class="mono">~/.ssh/config</span> and the files it includes when you click – nothing else, and nothing is changed there.
+        MoleCP reads <span class="mono">~/.ssh/config</span><template v-if="isWindows()"> (<span class="mono">%USERPROFILE%\.ssh\config</span>, the file
+        the Windows OpenSSH client reads)</template> and the files it includes when you click – nothing else, and nothing is changed there.
         Commands in the file (ProxyCommand, LocalCommand, …) are never taken over.
       </p>
       <p v-if="error" class="red selectable">{{ error }}</p>
