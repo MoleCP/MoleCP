@@ -106,8 +106,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 ## Platforms (ADR 0028)
 - Master key rotation ("New master key": seal with a new key, keep the old one until the file reads back; the backup
   copy in a password manager is then outdated – say so) – ADR 0043 left it out.
-- Windows build (plan: `2026-11-windows.md`, on hold; prepared, not built): `platform/windows` (Credential Manager, named pipe IPC, `GetNamedPipeClientProcessId`), no shared
-  connections (`SessionStrategy::Direct`), mounts via SSHFS-Win/WinFsp, FIDO via Windows Hello (Windows asks the PIN).
+- Windows build (plan: `2026-12-windows.md`, planned; prepared, not built). Mounts on Windows come after the first
+  Windows release (user, 2026-12-13): WinFsp with the own SFTP client or SSHFS-Win with its own login – own plan.
 - Linux: Flatpak/Snap only if ssh/sshfs can run on the host (`flatpak-spawn --host`) – not planned.
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).

@@ -1,0 +1,255 @@
+# Windows version
+Status: planned (2026-12-13) – supersedes `2026-11-windows.md` (on hold since 2026-11-29; the secrets question it
+waited for is settled by ADR 0043/0059). Extends ADR 0028 ("Windows prepared, not built"); a new ADR records the
+decisions below when phase 0 starts. The user has a Windows PC for testing and runs Claude Code on it too.
+
+User answers 2026-12-13 (translated): "I'm building a general app, so the features are needed" – every module works
+on Windows, no feature is dropped for good; "ideally all Windows versions still supported"; mounts "add later";
+"I'll test with Windows OpenSSH first. Maybe we need an alternative later." 
+
+## Goal
+"Make the app run on Windows as well. There too I'd like – if possible – the tray menu like on Linux and macOS."
+(translated, 2026-11-29). Same code base and UI, OS code only in `molecp-platform` (ADR 0028).
+
+**Supported Windows = every version Microsoft still supports** (state 2026-12): Windows 11 23H2+ / 24H2 / 25H2,
+Windows 11 LTSC 2024, Windows 10 22H2 (ESU), Windows 10 Enterprise LTSC 2021 and LTSC 2019 (1809, until 2029).
+x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences of the old versions:
+- Windows 10 1809 ships Win32-OpenSSH **7.7** – no FIDO keys, no `(user@host)` prefix on server prompts (ADR 0046
+  needs ≥ 8.4). Requirements flags ssh < 8.4 as today and names the newer Win32-OpenSSH (MSI from its GitHub
+  release; winget is missing on LTSC). The app runs, logins with such an ssh are refused with that hint.
+- LTSC editions have no WebView2 and no winget preinstalled → the NSIS installer bootstraps WebView2; Requirements
+  shows a download link where `winget` is absent.
+- Windows Hello, toasts, `NotifyIpInterfaceChange`, `CM_Register_Notification`, named pipes, Job Objects exist on all
+  of them; the phase checklists run on Windows 11 and Windows 10 22H2 (VM on the test PC).
+
+## Starting point (inventory 2026-12-13, main `aef53f7`)
+- `cargo check --target x86_64-pc-windows-gnu` (this session, Linux host): the **six pure crates** (`molecp-core`,
+  `-ssh`, `-sql`, `-catalog`, `-api`, `-logs`) **compile for Windows including their tests**. The first blocker is
+  `molecp-platform` (`ffi.rs`: `localtime_r`, `getuid`; `peer.rs`: `std::os::unix`); everything above it is blocked
+  behind it, so the full error list appears only after phase 0 step 2.
+- `molecp-platform` has no `windows` code. Stubs for non-macOS/Linux exist in `fido`, `mounts`, `net`, `notify`,
+  `procs`, `secrets`, `memfile`, `localauth`, `terminal`; missing or Unix-only: `peer`, `fs`, `ffi`, `autostart`
+  (`cfg(any(macos, linux))`), `paths` (everything non-macOS is XDG), `desktop` (AppImage only, fine).
+- Unix APIs / paths **outside** the platform crate (move behind platform helpers – ADR 0028 rule):
+  - permissions `PermissionsExt` 0600/0700: `engine/src/config.rs`, `engine/src/logs.rs`, `engine/src/browser.rs`,
+    `app/…/connect/diagnostics.rs`, `app/…/servers/ssh_export.rs` → `molecp_platform::fs::set_private`.
+  - signals / exit status: `auth/src/coordinator.rs` (`ExitStatusExt`, SIGTERM), `engine/src/process.rs`,
+    `engine/src/tunnels.rs` → `procs::terminate`, `procs::exit_reason`.
+  - fixed Unix tool paths: `engine/src/config.rs` (`ssh`, `curl`, `sshfs`, `aws`, `session-manager-plugin`, the
+    `/usr/bin/env PATH=…` wrapper of the AWS SSM `ProxyCommand`), `app/src/auth_setup.rs` (`ssh-keygen`),
+    `app/…/pin_retries.rs` (`fido2-token`), `app/…/diagnostics.rs` (`uname`, `sw_vers`), `app/…/settings.rs`
+    (terminal picker in `/usr/bin`, `/usr/bin/open`), `engine/src/mounts.rs` (`/usr/bin/open`),
+    `app/…/requirements.rs` (apt/dnf/pacman/brew, fusermount), `data/src/registration.rs` (client detection paths)
+    → `Tools::detect` per OS, `molecp_platform::open_path`.
+  - askpass helper: `askpass/src/client.rs` (`UnixStream`), `askpass/src/fallback.rs` (lock file mode),
+    `askpass/src/dialog.rs` (osascript / zenity / kdialog).
+  - tests: `/bin/sh`, `/bin/sleep`, `symlink` in engine/app/ssh tests (`ssh/src/log_cmd.rs` runs the server scripts
+    locally) → `cfg(unix)`, Windows twins only where the logic matters (paths, ACL, atomic replace).
+- Already prepared: `SessionStrategy::Direct` (`engine/src/config.rs`, `cfg!(windows)`) with its branches in
+  `engine/src/sessions.rs`; tray `placement::place` + `model` are `cfg(any(linux, test))`; Tauri's `tray-icon`
+  feature; `core::update::Package::detect` returns `None` for Windows (links the release page only).
+- Windows API crates are **already in `Cargo.lock`** through Tauri: `windows` 0.62, `windows-sys` 0.61,
+  `windows-core`, `webview2-com`, `winreg`. Using them in `molecp-platform` adds nothing to the build (rule
+  `25-rust.md` → Dependencies, ADR 0001 addendum 2026-12-06) – still named in the ADR.
+- Features added since the former plan that need a Windows answer: sealed secrets + unlock password (ADR 0043/0059),
+  update check + What's new window (ADR 0057), setup wizard + ssh config import (ADR 0055), AWS SSM (ADR 0047),
+  ClickHouse / SQLite / MongoDB / Redis (ADR 0052/0054), Monitor (ADR 0058), API modules with curl logins incl.
+  NTLM / Negotiate / mTLS (ADR 0060), log modules (ADR 0062), sidebar + command palette (ADR 0061).
+
+## Decisions (proposed – confirm before phase 0)
+### SSH
+- **Win32-OpenSSH** that ships with Windows (`C:\Windows\System32\OpenSSH\ssh.exe`, 9.5p1 on Windows 11 24H2); a
+  newer one from `winget install Microsoft.OpenSSH.Preview` (`C:\Program Files\OpenSSH\`) first in `Tools::detect`.
+  Same binaries for `sftp.exe`, `ssh-keygen.exe`. No ControlMaster → `SessionStrategy::Direct` (ADR 0028, user
+  decision): every tunnel module, terminal, browser, file and log session logs in on its own. With a security key that
+  is one touch per login – documented, not worked around.
+- **Security keys:** Win32-OpenSSH uses Windows' WebAuthn API; **Windows** shows PIN and touch dialogs, ssh never asks
+  askpass for the PIN. The PIN rules of `30-ssh-security-keys.md` don't apply on Windows: MoleCP never sees or saves
+  a key PIN, `fido2-token` / PIN retries are hidden. Passphrases of normal keys, server passwords, one-time codes and
+  host key prompts still go through askpass.
+- **Phase 1 spike – go/no-go before more work** (the user tests Windows OpenSSH first): with the real `ssh.exe` on the test PC check (1) `SSH_ASKPASS` +
+  `SSH_ASKPASS_REQUIRE=force` reach our helper for passphrase, password, keyboard-interactive and host key prompts;
+  (2) `-F <path>` with a space in it survives `ProxyJump` (ssh passes it unquoted on Unix); (3) `ProxyCommand` of
+  AWS SSM without `/usr/bin/env`; (4) `ssh -v` lines for a cancelled Windows Hello dialog (new `ssh_output` cases);
+  (5) `~/.ssh/...` and `C:/…` in `IdentityFile` / `UserKnownHostsFile`; (6) the "Bad permissions" check of
+  Win32-OpenSSH on our `connections.conf` with the ACL from `fs::set_private`. If (1) fails, the plan stops there
+  (no way to show dialogs, pins and saved values).
+- **Alternative if Win32-OpenSSH fails the spike or proves too limited later** (decided then, own ADR): a bundled or
+  required OpenSSH built on MSYS2/Cygwin (as in Git for Windows) – real `SSH_ASKPASS`, possibly ControlMaster over
+  emulated unix sockets, but its own paths (`/c/Users/…`), no Windows Hello security keys and a second ssh stack;
+  or a newer Win32-OpenSSH release pinned by Requirements. No SSH library (`25-rust.md`) either way.
+
+### Files, paths, permissions
+- **Everything under `%LOCALAPPDATA%\MoleCP\`** – `Data\` (connections.yaml, settings.json, glossary, catalog,
+  monitors.yaml, secrets.bin), `Logs\`, `Run\` (connections.conf, test-login files, SQLite cache, mongosh home).
+  Not `%APPDATA%` (roaming): a roaming `secrets.bin` would reach a PC whose Credential Manager has no master key.
+- `-F` path: if spike (2) shows the space problem, the 8.3 short form (`GetShortPathNameW`) or a clear error when
+  8.3 names are off on the volume.
+- 0600/0700 → a protected DACL with only the current user (+ SYSTEM) on our folders/files (`fs::set_private`,
+  also what Win32-OpenSSH expects for config and key files); atomic writes via `MoveFileExW(REPLACE_EXISTING |
+  WRITE_THROUGH)`; writing through symlinks of `~/.ssh/config` stays (rare on Windows).
+- SSH export: `%USERPROFILE%\.ssh\conf.d\generated-servers.conf` + `Include` in `%USERPROFILE%\.ssh\config`
+  (Win32-OpenSSH supports `Include` with globs – checked in the spike).
+- Paths in a shared connections.yaml stay as today (`~/…`, absolute Unix paths on servers). Local paths of folder
+  modules and local SQLite files accept `C:\…` / `C:/…` on Windows (`Connection::problem` per OS rule in core, with
+  self-test cases); a team file with a Unix local path shows "path not found" on Windows, not a refusal.
+
+### Secrets and unlock (ADR 0043/0059 unchanged)
+- `secrets.bin` as on every OS; the 32-byte master key as a generic credential in **Credential Manager**
+  (`CredWriteW`/`CredReadW`, target `MoleCP/master-key`, `CRED_PERSIST_LOCAL_MACHINE`). Same rules: read once per run,
+  never write while unread, never a new key while an unreadable file exists. Like Linux, every process of the user
+  can read the credential – documented.
+- Unlock password modes work unchanged (pure logic). Unlock after the timeout lock: **Windows Hello**
+  (`UserConsentVerifier`, WinRT through the `windows` crate) where available, else the own password-less "Unlock"
+  dialog like Linux; with a password slot the password (as `secretLockPassword`).
+
+### IPC (askpass, MCP control)
+- Named pipes `\\.\pipe\molecp-askpass-<SID>` / `molecp-control-<SID>`, DACL current user only,
+  `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE` (no hijack by an earlier pipe of another process).
+  Server in `molecp-platform::peer` behind the existing listener abstraction; the helper side stays std-only (a pipe
+  opens with `std::fs::OpenOptions`).
+- Peer check (ADR 0022) unchanged in meaning: `GetNamedPipeClientProcessId` → `QueryFullProcessImageNameW`
+  (= bundled `molecp-askpass.exe`), parent pid via Toolhelp snapshot, parent image `ssh.exe`, argv for `LoginContext`
+  from the PEB (`NtQueryInformationProcess`). Same-user check for the control pipe via the client's token SID.
+- **No fallback dialogs in the helper on Windows:** nothing ssh-like outlives the app there (no mounts, Job Object
+  below), so the helper answers CANCEL with a stderr line when the app is not reachable (no lock file, no dialog).
+
+### Processes
+- `molecp_platform::command` adds `CREATE_NO_WINDOW` (else every ssh/curl/psql flashes a console) and puts children
+  into one Job Object with `KILL_ON_JOB_CLOSE`: they end with the app even after a crash → `end_orphaned_tunnels`
+  has nothing to do on Windows. SIGTERM → `TerminateProcess` (no graceful stop for `ssh.exe`; the coordinator's
+  "cancel login" uses it).
+
+### External tools (Requirements with `winget` commands)
+- `curl.exe` ships with Windows (Schannel): Monitor, remote MCP, API modules, update check. NTLM / Negotiate work
+  through SSPI. **To verify:** Schannel takes client certificates as PFX/P12 or from the certificate store, not a PEM
+  pair → API module mTLS on Windows asks for a `.p12` (or names curl with OpenSSL from winget as requirement);
+  `curl -V` features decide, a module shows the problem instead of failing in the call.
+- Database clients: `mysql.exe` (MySQL / MariaDB), `psql.exe`, `mongosh.exe`, `sqlite3.exe` from winget.
+  **No official Windows builds** of `clickhouse-client` and `redis-cli`, but every module is needed (user) →
+  proposal, decided in the ADR before phase 1 ends:
+  - **ClickHouse over its HTTP interface** (`8123`, through the module's tunnel) with the system curl: query in the
+    body, `readonly=1` as a URL setting (the server refuses writes – same role as the read-only transaction),
+    `molecp_sql::read_only::check` stays the second line, `FORMAT TabSeparatedWithNamesAndTypes` → the existing
+    tabular parser. Needs the HTTP port as module target (connections.yaml: optional `http-port`, or a second
+    target) – usable on every OS, not a Windows special case.
+  - **Redis:** an own minimal RESP2/RESP3 client in `molecp-data` over the tunnel's TCP port (protocol only, no new
+    crate), the existing command allowlist (`molecp_sql::redis`) unchanged in front of it; the codec is pure and gets
+    self-test cases. Alternative: community `redis-cli.exe` builds (Memurai / unofficial ports) via Requirements –
+    rejected as primary (unofficial binaries the app would recommend).
+- AWS SSM: `aws.exe` + `session-manager-plugin.exe` (official Windows installers).
+- Terminal: Windows Terminal (`wt.exe new-tab -- ssh.exe -F … <alias>`), fallback `conhost.exe ssh.exe …` –
+  argument arrays, no `.cmd` scripts; the no-shell check (`2026-12-terminal-no-shell.md`) runs before as today.
+- SQLite memory file (`memfile`): a temp file with `FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE` and the
+  private DACL (no memfd on Windows).
+
+### Features added later
+- **Mounts** (sshfs) – later (user): SSHFS-Win/WinFsp brings its own Cygwin ssh without our config, askpass and pins;
+  a later plan decides (WinFsp with our own SFTP client, or SSHFS-Win with its own login). Until then the mount
+  module says "Mounts come later on Windows" (Connect and panel hide its switch); file browser and AI file access
+  (own SFTP client over `ssh -s … sftp`) cover the use case.
+- PIN retries: not applicable – Windows manages the key's PIN (no `fido2-token`); the row is hidden.
+- File browser drag out to Explorer: delayed-render `IDataObject` (the Windows twin of file promises) in phase 3;
+  until then Download + "Show in Explorer".
+
+### Tray, windows, UI (the user's wish)
+- Tauri's own tray works fully on Windows (click events with position + icon rect, native menus). Same behavior as
+  Linux (ADR 0032): **left click** → the panel window (frameless, always on top, skip task bar, hides on focus loss)
+  at the icon rect via `placement::place` (above for a bottom task bar, below for a top one); **right click** → the
+  flat native menu from the shared `model`; `model`/`placement` become `cfg(any(linux, windows, test))`.
+- Icons: the colored `tray-linux/*.png` state icons (no template icons on Windows), status "done/target ⚠︎" in the
+  tooltip, attention icon + toast for prompts. Windows 11 puts new icons into the overflow ("^") – the guide says how
+  to pin it; the app stays fully usable from the main window.
+- Rule 00 windows: the setup wizard at a real first start; the What's new window **without activation**
+  (`focused(false)` + `SW_SHOWNOACTIVATE`; Windows' foreground lock helps) – checked on the test PC.
+- Web view: WebView2 (preinstalled on Windows 10/11, the installer bootstraps it otherwise). `data-os="windows"` for
+  font (`system-ui` → Segoe UI Variable) and field look; shortcuts show Ctrl (as on Linux).
+- Notifications: WinRT toasts with a click action (needs the AppUserModelID the installer registers).
+- Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `MoleCP`.
+- Network watcher `NotifyIpInterfaceChange` (same signature + 3 s debounce); security key watcher
+  `CM_Register_Notification` on the HID interface class, usage page `0xF1D0` from the device properties – never
+  opening the device.
+
+### AI clients, update check, reset
+- `data/src/registration.rs`: Windows config paths and detection per client in the one `Client` table (Claude Desktop
+  `%APPDATA%\Claude\claude_desktop_config.json`, Claude Code `%USERPROFILE%\.claude.json`, VS Code
+  `%APPDATA%\Code\User\mcp.json`, Codex `%USERPROFILE%\.codex\config.toml`, …), command `…\molecp-cli.exe --mcp`.
+- Update check: `Package::WindowsSetup(Arch)` → `MoleCP_<version>_windows_x64-setup.exe` (still only a link –
+  never downloads, ADR 0057).
+- Reset (ADR 0039): Windows list – data/log/run folders, the Credential Manager item, the Run value, SSH export and
+  MCP entries; the Start menu entry belongs to the uninstaller.
+
+### Build, CI, release
+- `rust/build.sh --windows` (reserved today) cross-builds on Linux/macOS in Docker: `cargo-xwin` for
+  `x86_64-pc-windows-msvc` + Tauri's NSIS bundler (supported from Linux) → **per-user NSIS installer** (no admin) +
+  portable ZIP + `SHA256SUMS` in `rust/release/`. Keeps the rule "workflow = thin caller of `build.sh`".
+- CI: new job `Windows (clippy, tests)` on `windows-latest`, native cargo (`fmt`, clippy `-D warnings`,
+  `cargo test --locked`); `tests/regression.sh` stays Linux/macOS (zsh) – golden output must not change by Windows
+  work. Release workflow (ADR 0038): a Windows job calling `build.sh --windows` on `ubuntu-24.04`.
+- Unsigned → SmartScreen "Windows protected your PC" → "More info" → "Run anyway" (guide). A code signing certificate
+  is the same open topic as the macOS Developer ID.
+- **Rejected:** Cygwin/MSYS2 OpenSSH to keep ControlMaster (second ssh stack, own paths, no Windows Hello keys);
+  `russh` (no SSH library – `25-rust.md`); AF_UNIX sockets on Windows (no std support, no documented peer pid);
+  `%APPDATA%` roaming (see Files); MSI via WiX (needs a Windows host to build; NSIS cross-builds).
+
+## Steps
+### Phase 0 – compiles and is tested on Windows (no features yet)
+- [ ] ADR 0064 "Windows support" with the decisions above; ADR 0028 status → "Windows: see ADR 0064".
+- [ ] `rust/docker/windows.sh cargo clippy|test --target x86_64-pc-windows-msvc` (cargo-xwin; tests compile only)
+      and the `x86_64-pc-windows-msvc` target in `rust-toolchain.toml`.
+- [ ] `molecp-platform`: `ffi` split into `ffi/unix` + `ffi/windows`; `windows` impls of every module, stubs
+      returning `Unsupported` where a feature comes later (never `unimplemented!()`).
+- [ ] Move the Unix APIs of "Starting point" behind platform helpers (`fs::set_private`, `procs::terminate`,
+      `procs::exit_reason`, `procs::parent_id`, `peer::is_served`, `open_path`); tool paths into `Tools::detect`.
+- [ ] Tests: Unix-only ones `cfg(unix)`, Windows twins for paths, ACL, atomic replace, pipe peer check.
+- [ ] CI job `Windows (clippy, tests)` in `.github/workflows/ci.yml`; branch ruleset gets it as a required check
+      (the user's click).
+### Phase 1 – spike, then core features
+- [ ] **Spike on the test PC** (see SSH): askpass, `-F` with spaces, ProxyJump, ProxyCommand, Windows Hello lines,
+      permissions – result into the ADR; stop and re-plan if askpass does not work.
+- [ ] `paths`, `fs` (DACL, atomic replace), `command` (`CREATE_NO_WINDOW`, Job Object), `procs` (Toolhelp, image
+      path, PEB argv, terminate).
+- [ ] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe`; `connections.conf` checked with
+      `ssh.exe -G` per alias.
+- [ ] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone.
+- [ ] Master key in Credential Manager, timeout lock, unlock dialog / password.
+- [ ] Tunnels, Test Login, file browser, uploads, AI file and log sessions with `SessionStrategy::Direct`, end to end
+      against `testenv/`.
+- [ ] Terminal launcher, Data tab (MySQL/MariaDB, PostgreSQL, SQLite, MongoDB), Monitor, API modules, remote MCP,
+      MCP control pipe + `--mcp` + registration paths.
+- [ ] ClickHouse over HTTP + curl, Redis over the own RESP client (both with e2e tests against `testenv/`, also on
+      macOS/Linux); mount module "comes later on Windows"; Requirements with winget entries / download links.
+### Phase 2 – tray like macOS/Linux
+- [ ] `tray::install` for Windows: `TrayIconBuilder`, colored icons, tooltip status, `show_menu_on_left_click(false)`.
+- [ ] Left click → panel at the icon rect; right click → native menu from `model`, rebuilt on state changes.
+- [ ] Attention icon + toast for askpass prompts; panel focus (`panel_hid_just_now`); What's new window without
+      activation; setup wizard at first start.
+### Phase 3 – watchers and polish
+- [ ] Network watcher, security key watcher (removal → disconnect/lock), Windows Hello unlock, toasts with actions,
+      autostart, light/dark task bar icon.
+- [ ] Windows Hello security key login: `ssh_output` cases, cancel = "Login cancelled" (never a PIN rejection).
+- [ ] WebView2 look (`data-os="windows"`), high DPI (150 %), file browser drag out to Explorer.
+### Phase 4 – packaging and docs
+- [ ] `rust/build.sh --windows` (NSIS + ZIP, x64 + arm64, WebView2 bootstrapper), `SHA256SUMS`, release workflow
+      job, `Package::WindowsSetup(Arch)`.
+- [ ] Reset covers the Windows files; `00-project.md` (files the app writes), `10-workflow.md`, `25-rust.md` toolchain.
+- [ ] Guide chapter "Windows" (install, SmartScreen, tray overflow, one login per module, what is missing),
+      mock screenshots, CHANGELOG.
+
+## Verification
+- Every phase: `cargo fmt --check`, clippy `-D warnings` for macOS, Linux (Docker) **and** Windows (cross + CI),
+  `cargo test --locked`, `tests/regression.sh` with unchanged `tests/golden/`.
+- On the user's Windows PC: `testenv/` servers either in Docker Desktop (WSL2) on the PC or on the Linux/Mac dev
+  machine over the LAN. Checklist per phase: tunnels, Test Login, Data tab, file browser, log modules, Monitor, API
+  module, MCP from Claude Desktop / Claude Code, tray left/right click, panel with the task bar at the bottom and at
+  the top, 100 % / 150 % scaling, light/dark.
+- Windows versions: Windows 11 (test PC) and a Windows 10 22H2 VM; spot checks on LTSC 2019 (old ssh, no WebView2)
+  for the Requirements hints and the installer.
+- Faster loop: Claude Code on the Windows PC (the user installs it) runs the spike, `cargo test` / clippy natively
+  and starts the app between iterations; cloud sessions keep doing the cross-checks.
+- Only the user can test: Windows Hello with a YubiKey, a real network switch, toasts and SmartScreen.
+
+## Open points
+- After the spike: stay with Win32-OpenSSH or switch to the alternative above.
+- ClickHouse HTTP / own Redis client: confirm in the ADR (they change how those modules connect on every OS).
+- Code signing certificate (SmartScreen) – same topic as the macOS Developer ID.
