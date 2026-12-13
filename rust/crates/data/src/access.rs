@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+pub use molecp_engine::files::StreamEnd;
 use molecp_engine::servers::Catalog;
 use molecp_engine::settings::Settings;
 pub use molecp_ssh::remote_cmd::{Listed, ListedKind};
@@ -88,6 +89,24 @@ pub trait RemoteFiles: Send + Sync {
     fn read(&self, key: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String>;
     /// Runs a command on the server of an open session with `stdin` (`sqlite3`, ADR 0052); stdout or the error.
     fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String>;
+    /// Runs a command like [`Self::run`] and streams stdout to `sink` (log modules, ADR 0062): ended when `sink`
+    /// returns `false` or after `limit`.
+    fn run_stream(
+        &self,
+        key: &str,
+        command: &str,
+        stdin: &[u8],
+        limit: std::time::Duration,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<StreamEnd, String> {
+        let _ = (key, command, stdin, limit, sink);
+        Err("Streaming is not available".into())
+    }
+    /// Reads a file of an SFTP session from byte `start` (log modules without shell access, ADR 0062).
+    fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
+        let _ = (key, path, start, sink);
+        Err("Reading from an offset is not available".into())
+    }
 }
 
 /// The user's answer to "store file summaries?" (ADR 0037).
@@ -139,6 +158,12 @@ pub trait Approver: Send + Sync {
     fn ask_file_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
         let _ = (source, client, note);
         false
+    }
+
+    /// An AI assistant asks for access to a log source (ADR 0062): like file access. Default: the file access dialog
+    /// with the log's title.
+    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        self.ask_file_access(&format!("log {source}"), client, note)
     }
 
     /// An AI assistant wants to store a file summary. `first`: nothing chosen yet – the one-time dialog with

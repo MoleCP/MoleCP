@@ -321,6 +321,8 @@ export function useDataBrowser(windowId: string) {
       if (pane.value === "query" && !hasQueryPane.value) pane.value = "data";
       rememberWindow();
       if (!id) return;
+      // a log (ADR 0062) has its own pane – no table list, no query tabs
+      if (server.value?.kind === "log") return;
       await Promise.all([loadCatalog(true), loadQueries()]);
     }
 

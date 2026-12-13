@@ -12,7 +12,7 @@ use molecp_sql::format::{self, ValueFormat};
 use molecp_sql::kind::ColumnKind;
 use molecp_sql::structure::TableStructure;
 use molecp_sql::table::{self, SortKey, TableQuery};
-use tauri::State;
+use tauri::{Manager as _, State};
 
 use super::cache::KeptResult;
 use super::dto::{
@@ -92,6 +92,28 @@ pub async fn data_servers(data: State<'_, Data>) -> CmdResult<Vec<DataServerDto>
                 mcp: Some(super::mcp_tools::info(&state, &source)),
                 id: source.id,
             });
+        }
+        // log modules (ADR 0062) – files only (a log table is read through its database); the Data tab has a session
+        // of its own per log, "connected" while it is open
+        if let Some(core) = state.app.try_state::<crate::core::AppCore>() {
+            for source in core.logs.sources() {
+                if !source.connect || source.module.format == molecp_core::log_format::LogFormat::Table {
+                    continue;
+                }
+                list.push(DataServerDto {
+                    kind: "log",
+                    engine: None,
+                    tunnel: if core.logs.data_is_open(&source.id) {
+                        TunnelDto::Connected
+                    } else {
+                        TunnelDto::Disconnected { blocker: None }
+                    },
+                    title: source.title(),
+                    server: source.connection.clone(),
+                    mcp: None,
+                    id: source.id,
+                });
+            }
         }
         list
     })

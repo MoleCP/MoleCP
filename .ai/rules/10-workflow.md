@@ -18,12 +18,12 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `ss -xlp | grep molecp-` that the new pid serves both sockets.
 - Release builds for sharing: `rust/build.sh` = full build of every platform this machine can build (Mac: macOS
   universal disk image (DMG, ADR 0057) + Linux amd64/arm64; Linux host: Linux amd64/arm64 – a foreign architecture is emulated and skipped
-  when Docker cannot run it), plus the user guide PDF and `SHA256SUMS` in `rust/release/` (emptied first). One
+  when Docker cannot run it), plus `SHA256SUMS` in `rust/release/` (emptied first). One
   platform: `--macos` / `--linux` (`MOLECP_LINUX_PLATFORM=amd64|arm64` for one architecture); `--windows` is
   reserved (ADR 0028).
 - GitHub releases (ADR 0038): a pushed tag `v<version>[-<suffix>]` runs `.github/workflows/release.yml` – one job per
   platform calls `rust/build.sh` (`MOLECP_BUILD_TIME` from the first job, Linux arm64 on the native arm64 runner),
-  then a **draft** release with packages, guide PDF, `SHA256SUMS` and the newest `### Build` section of
+  then a **draft** release with packages, `SHA256SUMS`, a link to the user guide and the newest `### Build` section of
   `CHANGELOG.md` as notes. Tag or push only when the user asks; publishing the draft is the user's click.
   Keep the workflow a thin caller of `build.sh` – build steps belong in the script, not in YAML.
 - `rust/build.sh` removes `rust/ui/node_modules` after a successful run (the project lives in a synced folder); while
@@ -114,8 +114,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   container uses the MySQL socket instead (shared volume `mysql-run`).
 - Guide screenshots / the Activity GIF in a Linux container running as root (cloud sessions): Chromium refuses to
   start without `--no-sandbox` – start it yourself (`--headless=new --no-sandbox --remote-debugging-port=9333
-  --remote-allow-origins='*'`) and run `shots.mjs` / `activity-gif.mjs` with `MOLECP_DEVTOOLS=1`; for
-  `render.sh` point `MOLECP_CHROME` at a two-line wrapper script that adds `--no-sandbox`.
+  --remote-allow-origins='*'`) and run `shots.mjs` / `activity-gif.mjs` with `MOLECP_DEVTOOLS=1`.
 - Linux: `rust/docker/linux.sh cargo test|clippy …` headless; GUI, tray, FUSE and security keys need a real desktop
   (`docs/linux-cachyos-dev.md`).
 - Check CPU after UI changes (`ps -o pcpu= -p <pid>`) – event floods and re-render loops show up there first.

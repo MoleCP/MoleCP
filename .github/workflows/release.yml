@@ -1,5 +1,6 @@
 # Release builds on GitHub (ADR 0038): the same rust/build.sh as on the Mac, one job per platform, then a **draft**
-# release with every package, the user guide PDF and SHA256SUMS. Nothing is published until you press "Publish
+# release with every package and SHA256SUMS (the user guide is
+# docs/guide/user-guide.md, linked from the notes). Nothing is published until you press "Publish
 # release" on GitHub.
 #
 #   git tag v0.10.0 && git push origin v0.10.0         release 0.10.0
@@ -144,13 +145,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Guide PDF and checksums
+      - name: Checksums
         run: |
-          cp docs/MoleCP-User-Guide.pdf dist/
           cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       - name: Release notes (newest "### Build" section of CHANGELOG.md + install notes)
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           {
             awk '/^### Build /{ if (found) exit; found = 1; next } found && /^## /{ exit } found' CHANGELOG.md
@@ -175,7 +177,7 @@ jobs:
           - **Linux**: \`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`, or save the AppImage as
             \`~/Applications/MoleCP.AppImage\` (\`chmod +x\`) and replace it under that name on updates: "Open at
             login" and the MCP setup store its path.
-          - User guide: \`MoleCP-User-Guide.pdf\`. Checksums: \`sha256sum -c SHA256SUMS\`.
+          - User guide: https://github.com/${REPO}/blob/${TAG}/docs/guide/user-guide.md. Checksums: \`sha256sum -c SHA256SUMS\`.
           EOF
           } > notes.md
           cat notes.md

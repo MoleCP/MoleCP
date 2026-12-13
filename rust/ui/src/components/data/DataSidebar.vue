@@ -16,10 +16,12 @@ const browser = useBrowser();
 const shared = useDataShared();
 const searching = computed(() => browser.search.trim().length > 0);
 const statusTitle = { connected: "connected", connecting: "connecting", failed: "failed", disconnected: "not connected" } as const;
-const sourceTitle = (s: { kind: string; engine: Parameters<typeof engineTitle>[0] }) => (s.kind === "mcp" ? "MCP server" : engineTitle(s.engine));
+const sourceTitle = (s: { kind: string; engine: Parameters<typeof engineTitle>[0] }) => (s.kind === "mcp" ? "MCP server" : s.kind === "log" ? "Log" : engineTitle(s.engine));
 // an MCP server is connected while a session is open (ADR 0036 addendum) – "tunnel connected" would be wrong there
 const connectionTip = (s: DataServer) =>
-  s.kind === "mcp" ? `${statusTitle[s.tunnel.state]}${s.mcp?.direct ? " · direct, no tunnel" : " · through a tunnel"}` : `tunnel ${statusTitle[s.tunnel.state]}`;
+  s.kind === "log"
+    ? (s.tunnel.state === "connected" ? "session open" : "not connected")
+    : s.kind === "mcp" ? `${statusTitle[s.tunnel.state]}${s.mcp?.direct ? " · direct, no tunnel" : " · through a tunnel"}` : `tunnel ${statusTitle[s.tunnel.state]}`;
 const isMcp = computed(() => browser.server?.kind === "mcp");
 /** "Connect & Log In" when the Connect will open the browser login */
 const connectLabel = computed(() => (isMcp.value && browser.server?.mcp?.oauth && !browser.server.mcp.loggedIn ? "Connect & Log In" : "Connect"));
@@ -101,7 +103,7 @@ function tableMenu(event: MouseEvent, table: string) {
           <DIcon name="window-plus" :size="15" />
         </button>
       </div>
-      <template v-if="browser.server">
+      <template v-if="browser.server && browser.server.kind !== 'log'">
         <div v-if="browser.server.tunnel.state === 'connected'" class="d-row d-caption" style="gap: 4px">
           <span class="d-row" style="color: var(--d-ok); gap: 4px">
             <DIcon name="dot" :size="9" fill /> {{ isMcp ? (browser.server.mcp?.direct ? "Connected" : "Connected via tunnel") : browser.engine === "sqlite" ? "File – no tunnel needed" : "Tunnel connected" }}
@@ -132,7 +134,7 @@ function tableMenu(event: MouseEvent, table: string) {
           <button class="d-link" :disabled="browser.collecting" @click="browser.collectCatalog()">Fetch fresh</button>
         </div>
       </template>
-      <div class="d-row">
+      <div v-if="browser.server?.kind !== 'log'" class="d-row">
         <input v-model="browser.search" class="d-input d-grow" placeholder="Filter tables or columns" />
         <button v-dtip="copy ? 'Fetch a fresh copy of the file and read its tables again' : 'Reload the list of databases and tables'" class="d-icon-btn" :disabled="!browser.tunnelConnected || browser.collecting" @click="browser.collectCatalog()">
           <span v-if="browser.collecting" class="d-spinner" />
@@ -140,7 +142,10 @@ function tableMenu(event: MouseEvent, table: string) {
         </button>
       </div>
     </div>
-    <div class="d-tree d-grow">
+    <div v-if="browser.server?.kind === 'log'" class="d-caption d-muted" style="padding: 4px 10px; line-height: 1.4">
+      A server log: choose a time window and conditions on the right. Fields and files are in AI Assistants → Sources → Logs.
+    </div>
+    <div v-else class="d-tree d-grow">
       <template v-for="schema in browser.schemas" :key="schema.name">
         <div
           v-dtip="browser.server?.kind === 'mcp' ? 'Click: fold' : 'Click: overview of the tables (engine, rows, sizes, collations) · arrow: fold'"

@@ -2515,6 +2515,7 @@ dependencies = [
  "molecp-core",
  "molecp-data",
  "molecp-engine",
+ "molecp-logs",
  "molecp-platform",
  "molecp-sql",
  "molecp-ssh",
@@ -2566,6 +2567,7 @@ dependencies = [
  "molecp-core",
  "molecp-data",
  "molecp-engine",
+ "molecp-logs",
  "molecp-platform",
  "molecp-sql",
  "molecp-ssh",
@@ -2579,10 +2581,12 @@ version = "0.15.0"
 name = "molecp-data"
 version = "0.15.0"
 dependencies = [
+ "flate2",
  "molecp-api",
  "molecp-catalog",
  "molecp-core",
  "molecp-engine",
+ "molecp-logs",
  "molecp-platform",
  "molecp-sql",
  "molecp-ssh",
@@ -2598,6 +2602,15 @@ dependencies = [
  "molecp-core",
  "molecp-platform",
  "molecp-ssh",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "molecp-logs"
+version = "0.15.0"
+dependencies = [
+ "molecp-core",
  "serde",
  "serde_json",
 ]

@@ -77,6 +77,17 @@ connections:
         url: http://mcp.example.test:8080/mcp
         local-port: 48980         # set = through a tunnel of this connection; without host = direct only
         auth: oauth               # none | oauth
+      - type: logs                # a server log (ADR 0062), evaluated on the server – never copied whole
+        name: access
+        format: pattern           # json | logfmt | csv | pattern | text | table
+        path: /var/log/nginx/access.log   # absolute; rotated copies (`.1`, `.2.gz`) read too (`rotated: no` = only this file)
+        pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
+                                  # csv: `columns` (else the header line), `delimiter` , ; tab |
+                                  # table: `database` (a database module of this connection) + `table`, read with SQL
+        time-field: time          # optional – else the first field that parses as a time
+        ai: named                 # auto | named (default) | off
+        mask-ips: yes             # optional: IP addresses masked in AI answers (the Data tab shows them)
+        max-transfer: 500         # optional MB / max-time s / max-rows – override AI Assistants → Access → Logs
       - type: api                 # REST API from an OpenAPI / Swagger description (ADR 0060)
         name: billing
         base-url: http://127.0.0.1:8081/v2   # http(s), no query; with local-port through a tunnel of this connection
@@ -94,6 +105,12 @@ connections:
         include:                  # exceptions to exclude
           - getInvoice
 ```
+
+- Log modules (ADR 0062): every value reaches the server only as a quoted positional parameter of a fixed script
+  (`molecp_ssh::log_cmd`); patterns, field names and paths are checked by `molecp_core::log_format`
+  (`Connection::problem`). The mode is decided per run from what the server offers (jq ≥ 1.6 full, else reduced,
+  no shell → SFTP only). The scripts must run with GNU, BusyBox **and** BSD tools (macOS / FreeBSD
+  servers; the macOS CI runs `logs_local` against them): no `find -printf` / `stat -c` without a BSD fallback. The catalog (`catalog/logs-*.json`) holds structure only, never values.
 
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /

@@ -14,6 +14,12 @@ const off = computed(() => !s.value?.mcpEnabled);
 function setSummaries(v: string) {
   void st.patch({ fileSummaries: v === "ask" ? null : (v as "always" | "session" | "never") });
 }
+type LogLimit = "logMaxTransferMb" | "logMaxSeconds" | "logMaxRows" | "logMaxAnswerKb" | "logMaxGridRows";
+/** A log limit field: whole numbers in the range the backend clamps to, the default for an empty field. */
+function setLimit(key: LogLimit, event: Event, fallback: number, min: number, max: number) {
+  const value = Math.round(Number((event.target as HTMLInputElement).value)) || fallback;
+  void st.patch({ [key]: Math.min(Math.max(value, min), max) });
+}
 const logDays = computed(() => {
   const choices = [1, 3, 7, 14, 30]; // molecp_catalog::mcp_log::DAY_CHOICES
   const days = s.value?.mcpLogDays ?? 1;
@@ -101,6 +107,28 @@ const regText = (r: McpRegistration | null, name: string) =>
         turned on and Local folder modules (Connections). A module can override both settings – e.g. no summaries for a
         folder with customer data. Summaries stay on this computer; summaries with personal data or secrets are rejected.</span>
     </SettingsRow>
+    <SettingsRow label="Logs">
+      <div class="row" :class="{ dim: off }">
+        <span>Per evaluation: transfer up to</span>
+        <input type="number" min="1" max="10000" class="hours" :value="s.logMaxTransferMb" :disabled="off"
+          v-tip="'What may travel from the server per evaluation (compressed in the reduced mode). With jq on the server only results travel.'"
+          @change="setLimit('logMaxTransferMb', $event, 200, 1, 10000)" />
+        <span>MB, run up to</span>
+        <input type="number" min="5" max="3600" class="hours" :value="s.logMaxSeconds" :disabled="off" @change="setLimit('logMaxSeconds', $event, 300, 5, 3600)" />
+        <span>s</span>
+      </div>
+      <div class="row" :class="{ dim: off }">
+        <span>Rows per answer</span>
+        <input type="number" min="1" max="10000" class="hours" :value="s.logMaxRows" :disabled="off" @change="setLimit('logMaxRows', $event, 200, 1, 10000)" />
+        <span>answer size up to</span>
+        <input type="number" min="16" max="4096" class="hours" :value="s.logMaxAnswerKb" :disabled="off" @change="setLimit('logMaxAnswerKb', $event, 256, 16, 4096)" />
+        <span>KB, Data tab rows up to</span>
+        <input type="number" min="100" max="50000" class="hours wide" :value="s.logMaxGridRows" :disabled="off" @change="setLimit('logMaxGridRows', $event, 50000, 100, 50000)" />
+        <button class="btn" :disabled="off" @click="goTo('sources', 'logs')">Logs…</button>
+      </div>
+      <span class="muted">Server logs of the connections (Logs modules). A module can override transfer, time and rows.
+        A reached limit is always named in the answer – never a silently cut result.</span>
+    </SettingsRow>
     <SettingsRow label="Activity log">
       <div class="row" :class="{ dim: off }">
         <label class="check">
@@ -168,5 +196,6 @@ const regText = (r: McpRegistration | null, name: string) =>
 <style scoped>
 .dim { opacity: 0.5; }
 .hours { width: 70px; }
+.hours.wide { width: 84px; }
 .cmd { max-width: 520px; white-space: pre-wrap; word-break: break-all; color: var(--muted); }
 </style>

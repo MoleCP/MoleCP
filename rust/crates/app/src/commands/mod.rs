@@ -105,7 +105,7 @@ pub const MAIN_PAGES: &[&str] = &[
 /// Sections of a page (`SourcesSection` in api.ts) – only "sources" has some.
 fn page_sections(page: &str) -> &'static [&'static str] {
     if page == "sources" {
-        &["remote", "apis", "files"]
+        &["remote", "apis", "files", "logs"]
     } else {
         &[]
     }

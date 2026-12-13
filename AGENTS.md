@@ -22,8 +22,8 @@ Further context:
 - `.ai/prompts/` – reusable task descriptions (release, add server, …)
 - `.ai/plan/` – plans (template, history, backlog)
 - `CHANGELOG.md` – user-facing changes (Alpha / Beta, one section per build); add an entry for every release
-- `docs/guide/` – English user guide (HTML + mock-UI screenshots) → `docs/guide/render.sh` →
-  `docs/MoleCP-User-Guide.pdf`; update it with user-visible changes and ship the PDF with every release.
+- `docs/guide/user-guide.md` – English user guide (Markdown + mock-UI screenshots in `docs/guide/img`); update it
+  with user-visible changes.
 
 Golden rules (short version):
 - Build with `rust/cargo` / `rust/build.sh`; run `tests/regression.sh`, `cargo fmt --check`, clippy `-D warnings`,

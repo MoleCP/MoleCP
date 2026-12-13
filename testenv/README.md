@@ -21,6 +21,8 @@ your security key).
   │ ssh-noforward    :42127 no forwards │        │             ── socket ──▶ db-mysql-authsocket (auth_socket only) │
   │ ssh-otp          :42128 key + code  │        │ ssh-noforward ── (every forward refused) ✕ web-internal         │
   │ ssh-nologin      :42129 nologin     │        │ ssh-nologin ── tcp ──▶ web-internal                             │
+  │ ssh-logs         :42130 logs + jq   │        │                                                               │
+  │ ssh-logs-nojq    :42131 logs, no jq │        │                                                               │
   │ mcp-oauth-public :42180 MCP (OAuth) │        └───────────────────────────────────────────────────────────────┘
   │ mcp-open-public  :42181 MCP, no auth│
   │ api-rest-public  :42190 REST API    │
@@ -89,6 +91,9 @@ the next `up`); keys and `.env` stay.
 | `dev-web-noforward` (dev-forward) | test key | **login without port forwarding** (`ssh-noforward`, `AllowTcpForwarding no`): the tunnel logs in and listens; "Open" (or any connection to `127.0.0.1:48311`) is refused by the server (`open failed: administratively prohibited`) → the app ends the tunnel with "Port forwarding not allowed for this login". The terminal works |
 | `dev-web-nologin` (dev-forward) | test key | **login shell `/sbin/nologin`** (`ssh-nologin`): tunnel ("Open" on `127.0.0.1:48312`), file browser and Test Login work; the terminal is checked over the master before a window opens → no window, the row shows "The server allows no shell for this login" with the server's message, Test Login adds the same note. Variant: `SFTP_SUBSYSTEM=external` on the container (sftp-server binary started through the login shell) – then SFTP fails too |
 | `dev-otp-code` (dev-otp) | test key **and** a one-time code | **one-time code** (`ssh-otp`, PAM with `pam_google_authenticator`, TOTP): after the key the server asks "Verification code" → askpass kind `code` (ADR 0024): the dialog has no "Remember", the code is never saved or sent automatically – every login asks again. Current code: `testenv/setup.sh --otp-code` (or the secret `DEV_OTP_SECRET` from `.env` in an authenticator app) |
+| `dev-logs-jq-key` (dev-logs) | test key | **log modules** (ADR 0062), full mode (jq on the server): dummy logs in `/var/log` (readable through the group `adm`, generated around the container's start) – `access` (nginx Combined Log Format, `access.log.1` + `access.log.2.gz`, scanner hits from 198.51.100.x on `/.env` / `/wp-login.php`, `ai: auto`, `mask-ips`), `errors` (nginx error log, pattern), `events` (JSON lines with nested `user.plan`, `client.ip`), `audit` (csv with `;` and a header), `jobs` (logfmt). `/var/log/secure.log` is root's 0600 file – the access must fail with a clear message. "Detect Logs…" in the module editor finds all of them |
+| `dev-logs-nojq-key` (dev-logs) | test key | the same logs on a server **without jq** (`ssh-logs-nojq`): reduced mode – `grep -F` + `gzip` there, the exact check in the app; the counts must match the full mode |
+| `dev-logs-sftp-key` (dev-logs) | test key, user `upload` (chroot) | the same logs on the **SFTP-only** account (`sftp-only`, `/upload/logs`): minimal mode – only the newest part of the current file is read over SFTP and evaluated in the app (answers say "partial") |
 | `dev-wrong-hostkey` (dev-hostkey) | test key | pinned host key mismatch → critical alert with only "Reject" |
 
 All hosts have pinned host keys (`hostkey:`), so the first connect needs no host key dialog – except the wrong one.
@@ -163,6 +168,20 @@ The server runs without Docker as well (one test value for everything):
 P=test-secret; API_PASSWORD=$P API_KEY=$P API_TOKEN=$P API_CLIENT_SECRET=$P API_AWS_SECRET=$P python3 testenv/api/server.py
 MOLECP_TEST_API_URL=http://127.0.0.1:8080 MOLECP_TEST_API_PASSWORD=$P rust/cargo test -p molecp-data --test api_e2e
 ```
+
+## Log hosts (log modules)
+
+`sshd/entrypoint.sh` writes the dummy logs with BusyBox `awk` when `LOG_SAMPLES=yes` (`JQ=no` removes jq). The end to
+end test runs the engine's file sessions against the three hosts and compares the modes:
+
+```bash
+MOLECP_TEST_LOGS_KEY=testenv/keys/id_ed25519_dev MOLECP_TEST_LOGS_KNOWN_HOSTS=<known_hosts with the hosts' keys> \
+  rust/cargo test -p molecp-data --test logs_e2e
+```
+
+`MOLECP_TEST_LOGS_TARGETS` (default `full=dev@42130:/var/log reduced=dev@42131:/var/log minimal=upload@42125:/upload/logs`)
+points it at other hosts – e.g. local `sshd`s with a `ForceCommand` that runs commands with a BusyBox-only `PATH` when
+Docker cannot build the Alpine image.
 
 ## Linux desktop in a VM, Docker on the Mac
 

@@ -1,0 +1,401 @@
+# MoleCP – User Guide
+
+Connections to your servers, databases, files and team MCP servers – from the menu bar.
+
+Beta · macOS and Linux. Screenshots show demo data in dark mode.
+
+1. [What MoleCP does](#1-what-molecp-does)
+2. [Install](#2-install)
+3. [First start: import your team's connections](#3-first-start-import-your-teams-connections)
+4. [Connect page and menu bar](#4-connect-page-and-menu-bar)
+5. [Connections and modules](#5-connections-and-modules)
+6. [Creating a connection (wizard)](#6-creating-a-connection-wizard)
+7. [Team, personal and sharing](#7-team-personal-and-sharing)
+8. [Data page](#8-data-page)
+9. [Monitor: watch web pages](#9-monitor-watch-web-pages)
+10. [AI assistants (MCP)](#10-ai-assistants-mcp)
+11. [Security](#11-security)
+12. [Troubleshooting](#12-troubleshooting)
+
+## 1. What MoleCP does
+
+MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Grok Build (formerly Cursor), GitHub Copilot, Codex, LM Studio, …). It uses the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own dialogs and can keep them in the Keychain.
+
+Everything is organized as **connections**: a connection says *how* you reach something (a host, maybe through a jump host), its **modules** say *what* you do there – terminal, files, mount, database, port forward or a remote MCP server.
+
+The main window has a **sidebar** with three groups. **Work**: Connect (⌘1), Data (⌘2) and Monitor (⌘3, while switched on). **AI Assistants** (while AI assistants are allowed): Activity (⌘4), Glossary, Data Catalog, Sources (remote MCP servers, APIs, file sources) and Access (what assistants may do, where they are set up). **Setup**: Connections (⌘5 – your connection list, import and export), SSH Export and Requirements. Badges show what needs a look: active tunnels, failing Monitor checks, running assistant calls, unsaved connections, a missing tool. On Linux and Windows every shortcut uses Ctrl instead of ⌘. The button at the bottom of the sidebar shows icons only; a narrow window does that by itself. Right click a sidebar item → **Open in New Window** to keep a page in a window of its own, e.g. Monitor next to the Connect page.
+
+**Sorting**: favorite groups, Monitor checks and connections within a group can be dragged into another order. Point at a row and grab the handle (⋮⋮) at its left; with the keyboard, focus the handle (Tab) and press ↑/↓. Sorting is off while a filter is active. A new order of connections is part of your unsaved changes – click **Save**.
+
+**Search and actions** (⌘K, or the search field at the top of the sidebar) finds pages, settings, favorites and connections and runs their actions directly: “shop term” opens a terminal on shop-db1, “grafana” opens its forward, “mount” lists every mount. ↑/↓ choose, Return runs, Esc closes.
+
+![Search and actions](img/command-palette.png)
+
+*Search and actions: one field for pages, settings and the actions of your connections.*
+
+**Settings** (⌘, or the gear at the bottom of the sidebar) keeps only how this computer behaves, in four tabs: **General**, **Logins & Keychain** (SSH identities, security key, saved secrets, database logins; called “Logins & Secrets” on Linux), **Network & Mounts** (network changes, dropped tunnels, lost mounts, the mount folder) and **Tools** (paths of sshfs and the database clients).
+
+## 2. Install
+
+### macOS (14 or newer)
+
+1.  Open the disk image `MoleCP_<version>_macos_universal.dmg` and drag `MoleCP` onto `Applications`.
+
+2.  The app is not notarized. On the first start macOS says it “cannot verify” the app – open **System Settings → Privacy & Security → Open Anyway**, or run once:
+
+        xattr -dr com.apple.quarantine /Applications/MoleCP.app
+
+3.  MoleCP lives in the menu bar (mole icon). It starts at login and opens no window on its own.
+
+### Linux
+
+Install the `.deb` package or start the AppImage. Save the AppImage without the version in its name, as `~/Applications/MoleCP.AppImage` (made executable with `chmod +x`): “Open at login” and the AI assistants’ setup store its path, so replace the file under the same name when you update. GNOME needs the AppIndicator extension for the tray icon; without a tray everything works from the main window.
+
+### Requirements
+
+**MoleCP → Requirements** lists only what the connections you use need – a connection ticked for Connect, with the module switched on. A missing tool shows its install command like in a terminal: copy it, click **Open Terminal** and paste it there (MoleCP never runs it itself). With no such connection the list is empty; MoleCP then needs nothing else (e.g. when it only serves remote MCP servers or local folders). A missing tool you don't need (e.g. the MCP setup of an AI client you don't use) can be **ignored**: it stays in the list as “ignored” but no longer raises the badge or the panel's Attention block; **Don't Ignore** brings the warning back.
+
+| Tool                                                                                                                                             | Needed for                                                                                |
+|--------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| OpenSSH client (Linux) / OpenSSH from Homebrew (macOS)                                                                                           | any SSH connection / logins with a security key – Apple's ssh can't use them              |
+| libfido2 (Linux)                                                                                                                                 | logins with a security key                                                                |
+| sshfs + macFUSE or FUSE-T (Linux: FUSE 3)                                                                                                        | a mount module                                                                            |
+| `mysql` (or `mariadb`) / `psql` / `clickhouse-client`                                                                                            | a MySQL / MariaDB / PostgreSQL / ClickHouse database module (Data page and AI assistants) |
+| `mongosh` / `redis-cli`                                                                                                                          | a MongoDB / Redis database module (Data page and AI assistants)                           |
+| `curl`                                                                                                                                           | remote MCP servers and the update check (built into macOS)                                |
+| AWS CLI + Session Manager plugin                                                                                                                 | connections through AWS Session Manager                                                   |
+| MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode | shown while AI access is on and that assistant is installed                               |
+
+### Updates
+
+MoleCP asks GitHub for new versions at launch and once a day (**Settings → General → Updates → Check for new versions**, on by default; **Check Now** asks right away). When a newer version is published it shows **Version … is available** with a **Download** link for exactly the file your computer needs – the disk image on a Mac, the AppImage or the `.deb` on Linux, for your processor – plus a link to the release notes. The panel shows a small **Update …** link next to the version. MoleCP never downloads or installs anything itself: your browser downloads the file, you quit MoleCP and replace the app as described above. Beta builds and pre-releases are not offered.
+
+Once per new version, shortly after MoleCP starts, a small **Update Available** window shows what changed in every version newer than yours, with **Download Update** and **Release Notes**. It does not take the keyboard – you can keep typing in the app you are in – and it does not come back for the same version. Tick **Don't show update notices in a popup** in it (or untick **Show new versions in a popup at app start** in Settings) to switch it off; the link in the panel and Settings stay. **What's new** in Settings opens the window any time.
+
+On a Mac the window and Settings also show the Terminal command that removes the quarantine flag from the new version (`xattr -dr com.apple.quarantine …`, with the path of your installed app) – copy it, click **Open Terminal** and paste it after you replaced the app. MoleCP never runs it itself.
+
+### Reset and uninstall
+
+**Settings → General → Reset** shows a list (with sizes) before anything is removed:
+
+- **Clear Cache…** – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.
+- **Clear Cache & Config…** – everything MoleCP wrote on this computer: connections, settings, saved passwords and PINs, logs, the login item, the SSH export and its entries in the AI assistants' config files (Claude Desktop, VS Code, Grok Build, OpenCode, …). Every connection ends, then MoleCP quits. Export your connections first if you want to keep them (Connections → Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.
+
+Afterwards delete the app itself: move `MoleCP.app` to the Trash, delete the AppImage, or `sudo apt remove molecp`. Not touched: `~/.ssh/known_hosts`, your mount folder, a glossary file you chose elsewhere and exported files. If the app does not start any more: `molecp-cli --reset all` (add `--dry-run` to only see the list).
+
+## 3. First start: import your team's connections
+
+At the very first start MoleCP opens a **setup wizard**: requirements, your SSH login, your connections (import a file, take over servers from `~/.ssh/config`, create one or later), security, how the app runs and AI assistants. Every option is explained in a sentence (the **(i)** icon has the details) and applies right away; **Skip setup** keeps the defaults. **Settings → General → Run Setup Again** opens it again later.
+
+Without connections the Connect page offers **Open Connections…** – it opens **Connections**. Click **Import…** and choose the file you got from your team (for example `connections_team_sales.yaml`). MoleCP asks how to treat it:
+
+- **My file – import**: your own export (e.g. from your other Mac) – imported right away.
+- **Foreign file – review**: from a colleague or chat – you see every connection with what is new, what changes and what to look at before anything is imported.
+
+**Replace all connections** (a checkbox in the import) makes the file the complete list: connections that are not in it are removed. Missing team connections are listed and removed; your personal ones are listed with a checkbox each – none is ticked, **Select all** ticks them all – and only the ticked ones are removed.
+
+![Import review](img/import-review.png)
+
+*Review of a foreign file: new and changed connections, points to check (missing host keys, jump hosts, addresses that are opened), and a connection that only carries personal modules – skip it or take it over as your own copy. The document icon opens a connection as YAML to adjust it before importing.*
+
+Then tick **Connect** next to the connections you use – they appear in the Connect page and in the menu bar. Each module tile of a connection has a checkbox of its own: untick a module you don't use (another team's database, a mount you don't need) and it disappears from Connect and the menu bar, opens no tunnel and is not offered to AI assistants – only for you on this computer. A connection with some modules off shows a minus; a click on it switches all its modules on again, and unticking every module unticks the connection. Your SSH user and key are set once in **Settings → Logins & Keychain** (identities). Light or dark windows: **Settings → General → Appearance** (System follows your Mac or desktop).
+
+## 4. Connect page and menu bar
+
+![Connect page](img/connect.png)
+
+*Connect page: one row per connection with one button per module. A connection with several databases or forwards gets one row per module – each connects on its own. The SFTP row below a server mounts its folder.*
+
+- **Connect / Disconnect** starts or ends a tunnel. The local port is shown next to it – AI assistants, the Data page and your own tools (DBeaver, browser) use it. The copy icon copies a ready command or JDBC URL.
+- **Modules each have their own tunnel**: on a server with `mysql` and `grafana` you can connect just one of them. Each tunnel logs in on its own – with a security key that is one touch per module.
+- **Search and filter fields** (here and everywhere else in MoleCP) take several alternatives separated by `|`: `prod|stage` shows everything that contains “prod” or “stage”.
+- **Mount** mounts the SFTP folder (Finder icon opens it, upload by button or drag & drop on the row).
+- The **file browser** (arrows icon) and the **terminal** open over the same login – one touch for both. On a server with **SCP only** the arrows icon is grey: the file browser needs SFTP, your assistant reads the files over SCP.
+- The **☆** on a row puts exactly that into a favorites group: one module tunnel or one mount – each ☆ on its own. Favorites connect with one click (Connect page and menu bar, “2/3 connected”).
+
+![Menu bar panel](img/panel.png)
+
+*Menu bar panel: **Attention** (failing Monitor checks, a missing tool – click to open it), favorites, active connections, groups. Return in the search field connects the first hit. With connections of several teams a drop-down shows one team or all.*
+
+### Security key
+
+While ssh waits for your key, MoleCP shows “Touch your security key” with the step (“1/2 Jump host …”). Pull the key and MoleCP ends its connections (Settings → Logins & Keychain). Network changes (LAN ↔ Wi-Fi) reconnect the tunnels that ran. When the server of a mount restarts, MoleCP mounts it again with one login once the server answers – how many attempts and how far apart is set in Settings → Network & Mounts → Lost mount (default 10 attempts, 10 seconds apart; *Cancel* next to the mount stops it).
+
+### Jump hosts
+
+Jump hosts have their own row: open a terminal or the file browser on them directly.
+
+### Map: which way a login takes
+
+![Connect page, Map view](img/connect-map.png)
+
+*Map: this computer on the left, then jump hosts, servers and their databases, forwards, MCP servers and mounts. A selected node shows its path at the bottom and the actions of its row.*
+
+- **List \| Map** next to the search field switches the view (remembered). The map shows the connections ticked for Connect and every jump host on their way; **All connections** shows the others too, **Only active** only what is connecting or connected.
+- Colors are the list's states: grey not connected, blue connecting, orange waiting for your security key, green connected, red failed. A jump host is green while anything behind it is connected. Dashed lines are a mount's own SFTP login, MCP servers reached directly and folders on this computer.
+- **Hover** a node: its path (*This computer → jump host → server*) and everything that depends on it light up – handy when several tunnels dropped at once (they usually share a jump host). **Click** it for the same actions as its row: Connect / Disconnect, Open, Mount, Terminal, Files, Log.
+- ⌘/Ctrl + scroll zooms, **Fit** shows everything. The search field dims what does not match.
+
+## 5. Connections and modules
+
+Connections are configuration: they live in **Connections**. The editor saves with **Save** (⌘S); leaving the page or closing the window with unsaved changes asks whether to save them.
+
+![Connections](img/connections.png)
+
+*Connections: the list shows each connection with its module icons (hover for details), team tags and a person icon for personal parts. On the right the overview – fields only appear when you click Edit or the pencil of a module.*
+
+| Module       | What it does                                                                                                                                                                                                                                                                                                               |
+|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Terminal     | ssh session in your terminal app                                                                                                                                                                                                                                                                                           |
+| Files        | file browser over the SSH login (start folder optional)                                                                                                                                                                                                                                                                    |
+| Mount        | SFTP folder in the Finder – on the connection's host or on **another host** (own port, jump host, user, host key)                                                                                                                                                                                                          |
+| Database     | MySQL, MariaDB, PostgreSQL, ClickHouse, MongoDB or Redis through its own tunnel, or a SQLite file on the server (read there, or as an encrypted copy on this computer – **Test** checks it); choose whether it appears in the Data page and whether AI assistants may use it automatically, only when named, or not at all |
+| Port forward | any port, optionally with a web address for “Open” (http/https only)                                                                                                                                                                                                                                                       |
+| MCP server   | a remote MCP server for AI assistants – directly by URL or through the connection                                                                                                                                                                                                                                          |
+
+**Your identity** (first row of **Login** under **Edit**): pick one of your SSH identities from **Settings → Logins & Keychain** instead of typing user and key – it replaces the login written into the connection, only for you on this computer, and is never saved in the connection or exported. The written login below it (user, key or password) is what colleagues use. A saved connection uses the identity right away, a new one after Save.
+
+**Personal settings on this Mac** (below the overview) are yours only and never exported: the Connect selection. Settings of a single module are in the module itself, under **Your settings**: the database login, your own local port, the SFTP user and mount point. Files and Mount modules also take your own **Login** (an SSH identity – user plus key or password – for just this module), your own **Start folder** / **Remote path** and whether **AI assistants** may use the module on this computer. Both apply immediately, without Save, and never go into exports.
+
+A connection can have **several Files modules**: the first may stay unnamed, every further one needs a **Name** (e.g. `logs` with the start folder `/var/log/app`). Each gets its own file browser button in Connect (the name is in its tooltip) and is a file source of its own for AI assistants.
+
+**SSH Options** (when editing a connection) set a few ssh settings for this connection only: **Address family** (*IPv4 only* helps when a `.local` name answers on IPv6 first and the login hangs), **Compression**, **Connect timeout**, **Keepalive** and older algorithms for servers that offer nothing newer. Algorithms are always added to ssh's defaults; the import review points them out.
+
+**Test Login** logs in once with the current values (also unsaved) and offers to **pin** the host key it saw.
+
+### Cloud: AWS and Azure
+
+Cloud servers, databases and file storage are connections like any other. What fits which case:
+
+| You want                                                   | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+|------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| An EC2 instance without open SSH port                      | Edit the connection → **Reached: through AWS Session Manager**. Host = the instance id (`i-0123456789abcdef0`), plus the AWS region and – if not the default – the profile from `~/.aws/config`. Needs the AWS CLI and the Session Manager plugin (MoleCP → Requirements) and your AWS login: run `aws sso login` in a terminal when it expired.                                                                                                                                                                  |
+| Amazon RDS / Aurora, Azure Database for MySQL / PostgreSQL | A **Database** module on a connection inside the network (an SSH VM, or an instance reached through AWS Session Manager – mark it “Offer as jump host” to share it). Target = the database endpoint, e.g. `billing.c1a2b3.eu-central-1.rds.amazonaws.com:5432`. Set **TLS: required** – cloud databases usually demand it. For PostgreSQL, **required + check certificate** also checks that the certificate is the endpoint's (needs psql 16 or newer and the provider's CA in your system's certificate store). |
+| Azure Blob Storage                                         | Turn on the storage account's **SFTP** endpoint and create a local user. Then a connection with host `<account>.blob.core.windows.net`, user `<account>.<container>.<user>` and a **Files** module (and a Mount if you want the folder in the Finder).                                                                                                                                                                                                                                                            |
+| Amazon S3                                                  | Through an **AWS Transfer Family** SFTP server: a connection with its host name and a **Files** module.                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+![A connection reached through AWS Session Manager](img/connection-aws.png)
+
+*A connection reached through AWS Session Manager, with an Amazon RDS PostgreSQL database whose certificate is checked.*
+
+Not possible yet: Azure Bastion (use an Azure VM with SSH as jump host), databases reached without any SSH connection, and database logins with IAM / Entra ID tokens.
+
+## 6. Creating a connection (wizard)
+
+![New connection wizard](img/wizard-type.png)
+
+*New… opens the wizard: choose what you connect, then name and login (with Test Login), the modules and finally group, teams and whether it is a team or personal connection.*
+
+The type only preselects modules – everything stays editable. A **jump host** is a normal connection with “Offer as jump host”: other connections can log in through it. The steps follow the type: a **local folder**, an **MCP server**, an **API** and a **SQLite file on this computer** need no SSH login and no modules step (an MCP server or API behind a server gets a host for its tunnel); **Database** asks first whether it is on a server or a local file. **From ~/.ssh/config** lists the hosts of your ssh config (read when you click) and imports the ones you tick – each as Team or Personal, with tags and a group; commands in that file are never taken over. **Group** only arranges the list; **Teams** decide which connections a team export contains.
+
+## 7. Team, personal and sharing
+
+- **Team** connections are what your team shares; editing one is a team change.
+- **Personal**: a whole connection or single modules (e.g. your own forward to a web UI on a team server). The connection's choice is inherited by its modules and can be switched per module.
+- **Teams** are tags on connections (one connection can belong to several teams). **Groups** only arrange the list.
+- Passwords, PINs and tokens are never part of a file – they stay in the Keychain (Linux: Secret Service).
+
+![Export dialog](img/export.png)
+
+*Export: pick connections (filter by team), then Personal, Team or Complete. The file name follows the suffix you type, e.g. `connections_team_sales.yaml`. Jump hosts the connections need travel along.*
+
+## 8. Data page
+
+Browse tables, filter, sort and run SELECT queries on the databases of your connections – always read-only (read-only transaction plus a check of every statement). Database logins are set per database in its module (*Your settings → Login*). If the database's tunnel is not connected yet, the Data page offers to connect just that one – once it is up, the table, its structure or the schema overview load again by themselves.
+
+- **Schema overview**: click a schema (MySQL database / PostgreSQL schema) in the sidebar to see all its tables with engine, estimated rows, data and index size, collation, auto increment, created / updated and comment. Click a column header to sort, a row to open the table. The collations in use are listed on top – mixed collations are marked, because joining text columns of different collations may need `COLLATE` and skip indexes. The arrow only folds the schema.
+- **Structure** shows each column's collation (other than the table's: orange) and a line with engine, table collation, rows, sizes and times.
+- **Export** of a query result you sorted by clicking a column header keeps that order – for the shown rows, the selected ones and “All rows”.
+- **Query**: **Run** (⌘↩ / F9) frames what was sent in the editor – the query and the `SET @…` lines it used; the frame is red when the query failed or was refused.
+- **Temporary queries** (clock icon, name in italics) are not saved and are gone when MoleCP quits. Create one with the clock button next to **+**; **Keep** in the query bar (or *Keep (Save Query)* in the tab's context menu) saves it like any other tab, *Make Temporary* does the opposite.
+- **Format** (⇧⌘F) lays out the selection or the whole tab: each clause keyword (`SELECT`, `FROM`, `WHERE`, …) on its own line with its content indented below, one column per line, `AND` / `OR` on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved words change – undo (⌘Z) brings the old layout back.
+
+### Server logs in the Data page
+
+Log modules (section 10, *Server logs for your assistant*) show up in the source menu with a **LOG** badge. **Connect** opens the log in a session of the Data page – your assistant gets no access by that. **Rows** lists the newest matching lines (time window, conditions per field, text in the line, sort by clicking a column), **Group by** counts lines per field value or time bucket, or sums / averages a number field. The status line says whether the result is complete, how many lines were read and how much came to your computer.
+
+![A log in the Data page](img/data-logs.png)
+
+*Group by: requests per client address over the last 24 hours, counted on the server.*
+
+**Live** follows the log while it grows – an access or error log you want to watch. Choose how often MoleCP looks (every 1–10 seconds) and **Start**: it shows the last part of the file, then every new line that matches your conditions and text. Errors are red, warnings and 4xx answers orange. The view stays at the newest line until you scroll up (**Jump to newest** brings you back); **Pause** holds new rows back without losing them, **Clear** empties the view. A rotated file (logrotate) is followed from its new start; when more was written between two looks than MoleCP reads at once, it skips ahead and says how much it skipped. Live stops with **Stop**, **Disconnect**, the module's transfer limit, or a minute after the window closed.
+
+![Live view of an access log](img/data-logs-live.png)
+
+*Live: new lines of an access log as they arrive; errors and warnings stand out.*
+
+### MongoDB and Redis
+
+Both are read-only too: MoleCP never runs text you type as a script – it reads the request itself and refuses writes, server-side JavaScript (`$where`, `$function`), `$out` / `$merge`, `KEYS` and Lua scripts before anything is sent. A database user with read rights only is still the best protection (MongoDB role `read`, Redis ACL `+@read -@dangerous`). The login's **Database** is MongoDB's authentication database (empty = `admin`) or the Redis database number.
+
+- **MongoDB**: collections appear as tables under their database. The filter is a document like `{status: "paid", total: {$gt: 10}}`; click headers to sort. Nested values open in the value viewer as JSON. **Structure** lists the fields of sampled documents (with their types and how often they occur) and the indexes. In a query tab write `db.orders.find({…}).sort({…}).limit(20)`, `db.orders.aggregate([…])`, `countDocuments`, `distinct`, `show collections` – ⌘↩ runs the request under the cursor (blank lines separate requests); pick the database above the editor or write `db.getSiblingDB("shop").orders…`.
+- **Redis**: keys are grouped by the part before the first colon (`user:*`) per database (`db0`). The key browser shows type, time to live, size, memory and a preview of the value (a string's first 4 KB, the first 50 elements of a hash, list, set, sorted set or stream). The filter is a key pattern like `user:1*`. Redis has no Query pane – the key browser covers it; AI assistants can still send single read commands.
+
+### MCP servers in the Data page
+
+![Tools pane of an MCP server](img/data-mcp-tools.png)
+
+*An MCP server in the Data page (badge **MCP**): the Tools pane builds a form from each tool's input schema and shows the answer as a table, JSON or text.*
+
+The MCP server modules of your connections show up in the server list too. MoleCP uses the server's tools where it can recognize them: a tool that **lists tables** fills the sidebar, one that **describes a table** fills **Structure**, and a **query** tool runs the **Data** pages, Count and the **Query** tab – still SELECT only. What works depends on the server; the **Tools** pane always lets you call any tool by hand. The database chosen in the Query tab goes to the query tool – as its database argument, or as the prefix of the table names after FROM/JOIN (visible in the sent statement).
+
+- Only tools you confirmed for **reading** run – review new tools right in the Tools pane, in Connections (connection → **MCP login and tools**) or under AI Assistants → Sources → Remote Servers (the same decision applies to AI assistants). Tools that write never run from the Data page.
+- An MCP server starts **not connected** (grey dot), also when it is reachable by its URL. **Connect** in the sidebar starts its tunnel (if it has one), opens the login in your browser when the server needs one and none is saved (**Connect & Log In**), and opens a session – then the dot turns green. **Disconnect** ends the session (a tunnel stays; disconnect it in the Connect page). Opening a table while not connected asks **Connect to …?** first.
+- **Log in…** also appears right next to a login error in the Data page; the login fetches the tools too. **Fetch Tools** reads the tool list again.
+- If no tool names MySQL or PostgreSQL, MoleCP assumes MySQL quoting (shown in the Tools pane).
+
+## 9. Monitor: watch web pages
+
+Monitor calls status and HTML pages on a schedule and tells you when something breaks – an “uptime robot” inside MoleCP. It is off by default: switch it on in **Settings → General → Monitor** (the setup wizard asks once). Then the main window has a **Monitor** page and the menu bar panel a Monitor button in the color of the worst check.
+
+- **New Check**: name, URL (http or https), interval and timeout, and optionally a module it **depends on** – pick it in the searchable list (e.g. `shop-prod+grafana`). `{port}` in the URL is that module's local port. A check through a tunnel runs only while the tunnel is connected; MoleCP never opens a tunnel for a check. If the module is removed later, the check shows **Broken** – choose another module or delete it.
+- **Login**: none, bearer token, user + password, or OAuth client credentials (token URL, client id, scope). The token, password or client secret is saved in your secret store, never in a file and never exported, and is sent only to the check's host.
+- **Rules** (**+ Add Rule**): each sets a level – **notice**, **warning**, **failure** or **blocker** – when its condition matches: unreachable, text contains / text missing (several words separated by commas), HTTP status (`5xx`, `404`), slower than, redirected elsewhere (a login or maintenance page that still answers 200), certificate expires in less than N days, page changed. Several rules may lead to the same level; the highest matching level wins. Text is matched in the page's **visible text** – without scripts, styles and HTML tags, upper/lower case ignored. Pages built only with JavaScript show almost no text; check a status or API URL there.
+- **Notifications** per check (bell icon): from which level, after how many failed checks in a row, and “when OK again”. Only a change notifies, not every check. **Mute** silences a check for 1 hour, 4 hours or until tomorrow morning.
+- **Right-click** a check for **Edit**, **Use as Template for a New Check** (a copy with everything but the login value – enter it again), Check Now, Show Page Text, **Open in Browser**, Copy URL, Pause and Mute. **Double-click** shows its result and page text (the URL on top opens the page in your browser) – or opens the editor when the check cannot run (login missing, module gone). The URL below the list opens the page in your browser; `{port}` needs the tunnel to be connected. **Show Page Text** keeps the page's lines (paragraphs, list items, table rows, headings).
+- **Export / Import** (icons next to New Check): pick the checks; a file never contains login values or what you share with AI assistants. The import shows what is new or changed and which hosts will be called – new checks start **paused** until you switch them on.
+- **AI assistants** (sparkles icon per check): off (default), status only, or status and page text. With MCP and **AI Assistants → Access → Monitor** on, an assistant can ask “which servers have certificate problems?” (*monitor_status*) or read the text of a page as fetched by its last check (*monitor_page*) – it never triggers a request itself.
+
+## 10. AI assistants (MCP)
+
+Under **AI Assistants → Access** MoleCP registers itself with one click in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build (formerly Cursor), Antigravity, Gemini CLI, Windsurf or OpenCode – assistants that are not installed are listed under “Show … more”. For Claude Code and Codex MoleCP copies the command to run in a terminal; for the others it adds its entry to the assistant's config file (listed there as **MoleCP**; other assistants: see below). The assistant can then list your databases, find the right tables (*find_data*, using the team **glossary** and your **data catalog**) and run read-only queries. Before it opens a tunnel, MoleCP asks you. When a table is missing from the catalog, the assistant can collect it again for a connected server (*refresh_catalog*).
+
+- *describe_table* answers from the catalog; when the server is connected it adds the table's keys and foreign keys, read live (they are not stored in the catalog).
+- *browse_table* reads rows of one table with a filter, sort order and limit – the same read-only statement the Data page builds, without the assistant writing SQL.
+- *query* accepts `SET @name = value;` lines before the statement on MySQL, like the Query tab: MoleCP puts the values in and sends only the one checked statement.
+- Turning MCP access on or off in AI Assistants → Access applies at once – no restart. Only processes of your own user account can talk to the app.
+
+### Glossary
+
+**AI Assistants → Glossary** (shown while AI assistants are allowed) explains the words your team uses in questions: what a term means, which tables hold the data and instructions for the assistant (with **Apply to every question** they become team rules). The servers that have a table are found in your data catalog, so a moved table needs no change.
+
+- **Used for** – a term that means something on certain databases only (e.g. a status code of one system): pick the connections or databases. The assistant sees the term and its team rule only when one of them is involved; without a choice the term counts everywhere.
+- The button next to a table binds it to one database (**Any server** = found automatically). The assistant is pointed to that database first; when the table is no longer there (moved), it is still found on the others and the assistant is told so.
+- In `glossary.yaml` this is `scope:` (a connection or `connection/module`, one value or a list) and a table entry `table:` + `source:`.
+- **Several glossaries** – the file button at the top lists your glossary files: **New Glossary File…** or **Add Existing Glossary File…** (e.g. one kept by the team that owns a database). **Used for** next to it dedicates the whole file to connections or databases – its terms count only there; a term can still narrow it to one database of them. The assistant reads all glossaries.
+- Tables mostly move inside one server: when a table is no longer on its database, another database of the same server is named first.
+
+### Other assistants
+
+Any assistant that can start a local (“stdio”) MCP server works the same way: name the server **MoleCP** and let it start `molecp-cli` with the argument `--mcp` – no environment variables, no API key. The command – or a ready `mcpServers` entry to paste – is copied by **AI Assistants → Access → Other assistants**: on macOS `/Applications/MoleCP.app/Contents/MacOS/molecp-cli`, with the Linux .deb `/usr/bin/molecp-cli`, with the AppImage the AppImage file itself.
+
+- **GitHub Copilot** in VS Code: *MCP: Open User Configuration* (or `code --add-mcp`); **Copilot CLI**: `/mcp add`.
+- **OpenAI Codex** (CLI, IDE extension and ChatGPT desktop app share one config): `codex mcp add MoleCP -- <command> --mcp`. ChatGPT in the browser cannot start local servers.
+- **LM Studio** (local models): Program → Install → *Edit mcp.json*, entry under `mcpServers`. **Goose** (local models via Ollama): `goose configure` → Add Extension → Command-line Extension.
+
+With local models, choose one trained for tool calls – small models often call tools badly. Read-only access and your approval before a tunnel apply to every assistant.
+
+**OpenCode** (shown in AI Assistants → Access when it is installed) works with any model provider – cloud or local. **Add to OpenCode** writes the entry into its global config (`~/.config/opencode/opencode.json`); start OpenCode again afterwards. A config file with comments is left as it is – MoleCP then shows the entry to paste. Keep in mind that what MoleCP answers (query results, file contents) goes to the provider you chose in OpenCode.
+
+### Remote MCP servers
+
+![Remote MCP servers](img/mcp-remote.png)
+
+*AI Assistants → Sources → Remote Servers: MoleCP passes the tools of your team's MCP servers on to your assistant.*
+
+The same card is in Connections under each connection with an MCP module (**MCP login and tools**); each place links to the other (**Connection …** / **All MCP servers**).
+
+- **Log in…** opens the server's login page in your browser (OAuth) – only when you click it – and fetches the tools afterwards. When your assistant calls a tool and you are not logged in, MoleCP asks you in a dialog (like before a tunnel): **Log in…** continues the request after the login, **Not Now** declines it.
+- **Fetch tools**, then decide per tool: **Read**, **Write** or **Excluded**. The server's own “read only” note is only a suggestion. Only tools you confirmed are offered; if the server changes a tool, it is excluded until you confirm it again. An assistant that calls an excluded tool anyway gets “not available”; with the activity log on, the attempt shows up in the Activity page as **Excluded**.
+- **Allow writing tools on this Mac** (Linux: *this computer*) offers Write tools – and MoleCP still asks before every single call.
+- After a login or review MoleCP tells your assistant that its tool list changed – a running session picks up the tools by itself (if an older assistant does not, restart its MCP connection).
+- **AI Assistants → Data Catalog** lists the remote servers too, with the tables read through their confirmed tools (*find_data* does not search them – the assistant uses the server's own tools). **Update Now** reads them again; servers behind a tunnel have a **Connect** button right there.
+
+### APIs for your assistant
+
+An **API** module makes a REST API usable for your assistant – your team's internal services as well as external ones. MoleCP reads the API's description (**OpenAPI 3** or **Swagger 2**, JSON or YAML) and offers your assistant three tools: *api_list* (the operations), *api_describe* (parameters and answer of one operation) and *api_call*. *find_data* finds matching operations too.
+
+- **Description**: a path on the API (`/openapi.json`), a URL – also an external documentation site – or a file you upload (**Upload File…**). It is stored in the data catalog: **AI Assistants → Data Catalog → APIs** shows the operations, their AI access and exactly what *api_describe* tells your assistant.
+- **Login** (AI Assistants → Sources → APIs → the module): API key (header, query parameter or cookie), bearer token, user + password (Basic, Digest, NTLM), Kerberos (your system's ticket), OAuth 2 (client credentials, browser login, device code, OpenID Connect discovery), AWS Signature V4, optionally with a client certificate. Values are saved in your secret store – never in the connection or an export – and your assistant never sees them.
+- **Read by default**: decide per operation – **Read**, **Write** or **Excluded**. Write operations are offered only after you turn on **Allow writing operations on this Mac** (Linux: *this computer*) for the module, and MoleCP asks before every single call. Operations you have not reviewed yet are not offered.
+- **Excluded** operations – by you or by the connection's `exclude` list – are invisible to your assistant, and calls to them are refused before anything is sent (also a request that only looks like another operation). With the activity log on, the Activity page shows such attempts as **Excluded**.
+- **New… → API** creates a connection with just the API, reached by its base URL. An API behind a server is reached through the module's own tunnel (like an MCP server). Answers reach your assistant marked as data, cut at 2 MB; at most 60 calls a minute per module.
+
+### Server logs for your assistant
+
+A **Logs** module makes a log file on a server usable for your assistant and the Data page – web server access and error logs, application logs, database audit logs, anything written line by line. MoleCP does not copy the file to your computer: the filter, the counting and the grouping run **on the server**, and only the result travels. The format is generic – **JSON lines** (nested keys become dotted fields like `user.plan`), **logfmt** (`key=value`), **csv**, a **pattern** (`{remote_addr} - [{time:%d/%b/%Y:%H:%M:%S %z}] …`) or plain text – so any service that writes such lines works without a parser of its own.
+
+- **Add one** in the connection editor (**+ Module → Logs**): pick a preset (Combined Log Format of nginx and Apache, nginx error log, JSON, logfmt, csv, …) or **Detect Logs…**, which looks at the log files in a folder you name and suggests a format for each. **Preview** shows the first lines as fields, so you see at once whether the format fits. Rotated copies (`access.log.1`, `access.log.2.gz`) are read too.
+- **What the server offers** decides how a log is read: with **jq** on the server everything is evaluated there (*full*); without jq the server only narrows the lines down with `grep` and compresses them, and MoleCP checks the rest (*reduced*); a login that only allows SFTP reads the newest part of the current file (*SFTP only* – answers then say “partial”).
+- **Access**: your assistant first lists the logs (*list_log_sources*) and asks for one with *access_logs* – MoleCP asks you before it opens it (or open it yourself in **AI Assistants → Sources → Logs**). Then it searches (*search_logs*), counts and groups (*aggregate_logs*, e.g. “which addresses got the most 404 responses today”) or reads the newest lines (*tail_log*).
+- **Limits**: how much a run may read (200 MB), how long it may take (300 s) and how many rows an answer holds are set in **AI Assistants → Access → Logs**; a module can override them (`max-transfer`, `max-time`, `max-rows`). An answer always names the limit it reached.
+- **Mask IP addresses** (`mask-ips`) hides addresses in your assistant's answers – the Data page shows them unmasked.
+- **Data Catalog → Logs** keeps a log's structure – fields, their kind and share, the time field, the files – so your assistant knows where to look. It never stores values from the log.
+
+![AI Assistants → Sources → Logs](img/mcp-logs.png)
+
+*AI Assistants → Sources → Logs: the structure of a log, its mode and limits; **Access** opens it for your assistant.*
+
+### Files for your assistant
+
+![File sources](img/mcp-files.png)
+
+*AI Assistants → Sources → File Sources: what your assistant may read – with the stored metadata and AI summaries.*
+
+Your assistant can find and read files of the **Files** and **Mount** modules of your connections (SFTP, or **SCP only** for servers without SFTP) and of **Local folder** modules – a connection without SSH, like an MCP server by URL (**New… → Local folder**, e.g. a Dropbox folder). A Files or Mount module is no file source until you turn on **AI assistants** in the module.
+
+To let an assistant read a server's **log files** without opening up the rest of it, add a further Files module with the log folder as start folder (e.g. `logs`, `/var/log/app`) and share only that one. Symbolic links are never followed – a link into a shared folder does not make its target readable.
+
+- Per module: **Files: offered / only when named / not shared**, **Include hidden files and folders** (names starting with a dot such as `.env` are left out by default), **AI summaries**, **Metadata age** and **Max file size** – they override the general settings in **AI Assistants → Access → Files**.
+- Nothing is read before you allow it: the assistant asks with **Allow file access?**, or you click **Access** in **AI Assistants → Sources → File Sources**. **End Access** stops it. Remote folders log in like the file browser and are read over SFTP – never through a mount.
+- On access MoleCP reads the folder list again when it is older than the limit (default 24 hours); **Refresh** forces it. Reading a file stores its SHA-256; **Index with Checksums** does it for all files.
+- Text files are read in windows. **Images** reach the assistant as an image; **PDF, Word, Excel** and other files as an attached file the assistant opens in its work environment (Claude Desktop). Files larger than **Hand files to assistants up to** (AI Assistants → Access → Files, default 10 MB, at most 100 MB) – or the module's **Max file size** – return only their size, date and checksum.
+- **AI summaries**: the assistant may store a short summary of a file it read. Unless the module decides, MoleCP asks once: **Yes**, **Ask Each Session** or **Never** (change it in AI Assistants → Access). Summaries stay on your computer, belong to that version of the file and must not contain personal or confidential data – texts with e-mail addresses, phone numbers, IBANs, card numbers or passwords are refused. **Clear Summaries…** removes them, **Clear Stored Metadata…** everything of a source; **Data Catalog → Clear All…** removes every stored catalog.
+
+### Activity
+
+![MCP activity](img/mcp-activity.png)
+
+*The Activity page: what your assistants do through MoleCP, live – as a data flow and as a list.*
+
+While AI assistants are allowed (AI Assistants → Access → Access), the **Activity** page shows live what they do – no setting needed; the calls are kept in memory only. Its header says **Live** and whether log files are written; **Log Settings…** opens AI Assistants → Access. Its icon shows a pulsing dot while a call runs and the number of new calls since you last looked (red when one was not OK); the window button opens it in its own window, next to the Connect page. The **Activity** button in the menu bar panel opens that window directly (on Linux also the tray's right-click menu). While a call runs, the menu bar icon shows the MCP sparkle in its bottom left corner (Linux: a violet badge, bottom left). It shows which tools your assistant calls and what it asks for: the SQL it sends (as MoleCP sent it after the read-only check), what it searches, which files it reads (with size and SHA-256), which remote MCP tools it uses, and your answer to approval dialogs. **Answers are never recorded** – only their size, and the error message of a failed call. **Log files** (AI Assistants → Access → Activity log → **Write log files**) are off by default because requests can contain personal data (for example values in SQL).
+
+After updating MoleCP, an assistant that was already running keeps using the former version of MoleCP's MCP part until it reconnects – its calls do not show up here. The Activity page then says so ("…uses an older MoleCP version") and **End Old Sessions** ends those processes; reconnect MoleCP in the assistant afterwards (Claude Code: `/mcp`, Claude Desktop: restart it).
+
+- The **data flow** shows your assistants on the left, MoleCP in the middle and databases, file sources, remote MCP servers and the catalog on the right. A running call moves along its line; when it ends, the line flashes green (OK), orange (you denied it, or the read-only check rejected it) or red (error). Thicker lines = more calls in the last minute. Boxes with a running call come first, then the others by their latest call; a box with a running call is never folded into **+n more**. Hovering a box outlines its calls in the list; a click filters by it, **Ctrl-click** (**⌘-click** on the Mac) adds or removes a box – also **+n more**, which stands for everything it hides.
+- Click a row for the whole request and the details; a failed call shows its error message there and as a tooltip over **Error**. The size column says how big the answer was (its content is not recorded). **Pause** freezes the list while recording goes on.
+- **Open in Query** (the arrow button in a database call's row, or in the opened row) copies the SQL the assistant sent into a temporary query tab of that database in the Data page – to run, change or keep it yourself. When the main window shows another database, the tab opens in an extra Data window, so your work there stays as it is. The editor gets the caret right away; nothing runs until you run it. Very long statements the log kept only in part cannot be opened. The copy button next to it copies the request. A Redis key browser call offers **Open in Data** instead: the key group with the assistant's pattern in the filter field, read right away.
+- With **Write log files** on, the calls also go to your computer (log folder (`~/Library/Logs/MoleCP`, Linux `~/.local/state/molecp/log`), `mcp-<date>.jsonl`) and are kept for the days you choose in AI Assistants → Access (today only – the default –, 3, 7, 14 or 30 days); older days can be opened from the **Live** menu. The trash button deletes the files and the calls shown.
+
+## 11. Security
+
+- MoleCP uses OpenSSH with its own config (`connections.conf` in `~/Library/Caches/MoleCP`, Linux `/run/user/<uid>/molecp`); your `~/.ssh/config` is only touched by the optional SSH Export.
+- MoleCP does not look around on your computer or your servers by itself: the key files in `~/.ssh` are listed only when you click **Keys → Show Keys in ~/.ssh** (only their names, every time anew), and nothing is probed on a server except what you start (Test Login, connecting).
+- Saved passphrases, PINs and passwords live in an encrypted file (`secrets.bin`); only its master key is in the Keychain (Linux: the secret store of your desktop – GNOME Keyring, KWallet or KeePassXC; Settings → Logins & Keychain shows which one). A timeout lock forgets the values after inactivity (unlock with Touch ID / password). A PIN that was rejected is never retried automatically.
+- **Show Master Key** (after Touch ID / your password) shows the key to copy into your password manager as a backup. With it, **Unlock with Key** recovers the saved values after a new Keychain or on another computer (copy `secrets.bin` along). Without the key they cannot be read – **Discard Saved Values** starts over.
+- **Unlock password** (Settings → Logins & Keychain → **Unlock with**, also in the setup wizard): besides **Keychain only** (the default) you can add a password of at least 12 characters that your password manager saves under the account **MoleCP unlock** and fills in later (1Password: ⌘\\ KeePassXC: auto-type). Password managers that fill only in the browser (e.g. Proton Pass) cannot fill the app's dialog – copy the password there and paste it. Every password field has an eye button to show the typed text for a moment.
+  - **Keychain or unlock password**: everything works as before; the password also opens the saved values when the Keychain is unavailable or on another computer (copy `secrets.bin` along – no master key needed).
+  - **Unlock password only**: the key is removed from the Keychain. MoleCP asks for the password once per app session, when a saved value is first needed (never at launch); the timeout lock forgets the key, so the next login asks again. **Continue without saved values** stops these questions until you click **Unlock…** (next to the lock in the window or the menu bar panel). On Linux without a secret store this is the way to save values at all.
+
+  A wrong password changes nothing – just try again. If both the password and the master key are lost, the saved values cannot be recovered.
+- Pinned host keys: a matching key is trusted without asking, a different one is refused. **Show Pinned Key…** in that warning (and next to a `known_hosts` conflict in Connect) opens the connection in Settings with the pinned key marked – change it only if you know the server's key really changed.
+- Files from colleagues are checked on import: no shell commands, only http/https addresses, names without special characters. Review foreign files before importing them.
+- Databases are read-only for the Data page and AI assistants. Still use a read-only database user where you can.
+- Files: AI assistants read only after you allowed access, and never change files. Paths cannot leave the shared folder; local folders on network mounts are refused.
+
+![Settings → Logins & Keychain → Unlock with](img/unlock-mode.png)
+
+*Settings → Logins & Keychain → Unlock with: setting an unlock password.*
+
+![Unlock dialog](img/unlock-dialog.png)
+
+*The unlock dialog – your password manager fills in the “MoleCP unlock” entry.*
+
+## 12. Troubleshooting
+
+First step for any connection problem: the **log** icon of the row (full ssh output). **Settings → General → Support → Copy Diagnostics** collects versions, setup and recent logs without secrets – send it to the team.
+
+| Message                                              | Cause and fix                                                                                                                                                                                                                                                                                                         |
+|------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Local port … is already in use                       | another program holds the port: `lsof -nP -iTCP:<port> -sTCP:LISTEN` shows which one.                                                                                                                                                                                                                                 |
+| the server is not reachable                          | the host can't be reached: connect the VPN, check the network.                                                                                                                                                                                                                                                        |
+| your AWS login has expired                           | a connection through AWS Session Manager: run `aws sso login` (with `--profile` of the connection) in a terminal, then connect again.                                                                                                                                                                                 |
+| certificate verify failed / does not match host name | a database with **TLS: required + check certificate**: add the provider's CA to your system's certificate store, or use **TLS: required**.                                                                                                                                                                            |
+| Permission denied (publickey)                        | on macOS with a security key: install OpenSSH from Homebrew (Settings → Requirements); otherwise the key is not authorized on the server.                                                                                                                                                                             |
+| Port forwarding not allowed for this login           | the server refused the first connection through the tunnel (*open failed: administratively prohibited*) and the app ended the tunnel: the login may not forward ports – a server setting (`restrict` / `no-port-forwarding` / `AllowTcpForwarding no`). Ask the server's admin; a jump host needs forwarding as well. |
+| Terminal: The server allows no shell for this login  | the login works for tunnels and files, but its shell is `nologin` / `false` or the server forces SFTP (`ForceCommand internal-sftp`) – MoleCP checks this before it opens the terminal window. Remove the terminal module of the connection, or ask the server's admin for a shell.                                   |
+| Terminal window: Session ended with exit status …    | the ssh session ended with an error; the window stays open so you can read the message above the line. Press Return to close it.                                                                                                                                                                                      |
+| Terminal: PTY allocation request failed              | the login allows no terminal (sftp-only, `no-pty`); use files and mount instead.                                                                                                                                                                                                                                      |
+| Remote MCP: not logged in                            | click **Log in…** next to the message in the Data page, in Settings → Connections (MCP login and tools) or in AI Assistants → Sources → Remote Servers (connect the tunnel first if the server is reached through one).                                                                                               |
+| Remote MCP: the saved login could not be read        | the saved passwords are locked and the unlock prompt was cancelled (or the keychain access denied): click **Try again** and confirm the prompt – no new login needed.                                                                                                                                                 |
+| Remote tools don't show up                           | log in, review and confirm them – the assistant is told within a few seconds; an assistant that ignores the notice needs its MCP connection restarted.                                                                                                                                                                |

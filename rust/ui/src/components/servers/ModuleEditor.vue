@@ -8,6 +8,7 @@ import { api, type ConnectionDraft, type DraftEngine, type ModuleDraft } from ".
 import { isMac } from "../../lib/platform";
 import { API_AUTH, MODULE_INFO, useConnections } from "../../stores/connections";
 import KeyFileField from "./KeyFileField.vue";
+import LogModuleFields from "./LogModuleFields.vue";
 import ModulePersonal from "./ModulePersonal.vue";
 import ModuleSwitch from "./ModuleSwitch.vue";
 import FormRow from "../ui/FormRow.vue";
@@ -461,6 +462,8 @@ const tlsTip =
         <Icon name="warning" :size="12" />http:// is not encrypted – requests and login values can be read on the network. Use https:// or reach it through this server.
       </span>
     </template>
+
+    <LogModuleFields v-else-if="module.type === 'logs'" :draft="draft" :module="module" />
 
     <ModulePersonal :draft="draft" :module="module" />
   </div>

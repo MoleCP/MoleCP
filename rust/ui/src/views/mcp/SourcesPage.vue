@@ -10,11 +10,12 @@ import Segmented from "../../components/ui/Segmented.vue";
 import RemoteServers from "./RemoteServers.vue";
 import ApiModules from "./ApiModules.vue";
 import FileSources from "./FileSources.vue";
+import LogSources from "./LogSources.vue";
 import "../../components/data/data.css";
 
 const st = useSettings();
 const catalog = useMcpCatalog();
-const SECTIONS: SourcesSection[] = ["remote", "apis", "files"];
+const SECTIONS: SourcesSection[] = ["remote", "apis", "files", "logs"];
 const section = computed<SourcesSection>({
   // settings of builds before ADR 0061 may hold "general" (the former MCP settings section) under this key
   get: () => {
@@ -27,6 +28,7 @@ const options: { value: SourcesSection; label: string }[] = [
   { value: "remote", label: "Remote Servers" },
   { value: "apis", label: "APIs" },
   { value: "files", label: "File Sources" },
+  { value: "logs", label: "Logs" },
 ];
 const off = computed(() => !st.settings?.mcpEnabled);
 </script>
@@ -41,13 +43,16 @@ const off = computed(() => !st.settings?.mcpEnabled);
           ? "Remote MCP servers of your connections: MoleCP passes their tools on to your AI assistant – only reviewed tools, and read-only by default."
           : section === "apis"
             ? "REST APIs of your connections: AI assistants see only the operations you reviewed – read-only by default; excluded operations stay invisible and are refused."
-            : "Folders AI assistants may read once you allow access. Stored here: paths, sizes, times, checksums and AI summaries – never file contents."
+            : section === "files"
+              ? "Folders AI assistants may read once you allow access. Stored here: paths, sizes, times, checksums and AI summaries – never file contents."
+              : "Server logs AI assistants may evaluate once you allow access – filtered and counted on the server where possible. Stored here: fields and files – never log lines."
       }}</span>
     </div>
     <div class="d-root" :class="{ dim: off }" style="flex-direction: column">
       <RemoteServers v-if="section === 'remote'" />
       <ApiModules v-else-if="section === 'apis'" />
-      <FileSources v-else />
+      <FileSources v-else-if="section === 'files'" />
+      <LogSources v-else />
       <div v-if="catalog.error" class="d-float d-toast" @click="catalog.error = null">{{ catalog.error }}</div>
     </div>
   </div>

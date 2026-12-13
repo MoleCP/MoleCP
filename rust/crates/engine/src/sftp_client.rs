@@ -312,9 +312,19 @@ impl SftpClient {
     /// (AI file access, ADR 0037: hashing and text windows without a temp file). One request at a time – these files
     /// are capped (text windows, checksum size limit).
     pub fn read_stream(&self, remote: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), SftpError> {
+        self.read_stream_from(remote, 0, sink)
+    }
+
+    /// [`Self::read_stream`] from byte `start` (log modules in the SFTP-only mode read the newest part, ADR 0062).
+    pub fn read_stream_from(
+        &self,
+        remote: &str,
+        start: u64,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<(), SftpError> {
         let handle = self.open_handle(&Request::OpenRead(remote), remote)?;
         let chunk = u32::try_from(sftp::CHUNK).unwrap_or(32 * 1024);
-        let mut offset: u64 = 0;
+        let mut offset: u64 = start;
         let result = loop {
             match self.request(&Request::Read {
                 handle: &handle,

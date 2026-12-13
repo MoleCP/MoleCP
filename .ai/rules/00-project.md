@@ -65,6 +65,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
+| `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
@@ -82,6 +83,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
 | `ssh/src/remote_cmd.rs` | SCP file sources (ADR 0037): the only path quoting for the remote shell, `find`/`ls` listing parser |
+| `ssh/src/log_cmd.rs` | Log modules (ADR 0062): the fixed one-line `sh -c` scripts (probe, rotated file list, sample, jq run with the program on stdin, `grep -F` run, tail, follow (live view), detect) – values only as quoted positional parameters; parsers of their output; file choice by time |
 | `ssh/src/text.rs` | String helpers of the crate |
 | `ssh/src/self_test.rs` | Self-test cases: PIN errors, prompt kinds, host keys, known_hosts |
 | `sql/src/lib.rs` | Pure SQL building blocks root (Data tab and MCP share them – ADR 0027) |
@@ -130,6 +132,18 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `api/src/request.rs` | Building a call from the assistant's arguments (path/query/header/cookie, body), denied headers, method overrides, `excluded_by` on the built request |
 | `api/src/tools.rs` | `api_list` / `api_describe` / `api_call` definitions and texts, the neutral "not available" answer, the wrapped API answer |
 | `api/src/self_test.rs` | Self-test cases: descriptions, rules, request checks, YAML limits |
+| `logs/src/lib.rs` | Log modules, pure (ADR 0062) root: any server log in generic formats, evaluated on the server |
+| `logs/src/time.rs` | Time layouts → Unix ms (UTC), auto layouts, time fields tried, user times (`24h`, dates), RFC 3339 output |
+| `logs/src/parse.rs` | Lines → flat records (json with dotted keys, logfmt, csv, pattern, text), value typing, time of a line – the jq program's twin |
+| `logs/src/query.rs` | Conditions (`=`, `contains`, `in`, `cidr`, …) checked once, time window, line text, the `grep -F` prefilter of the reduced mode |
+| `logs/src/eval.rs` | Rows (newest matches) / groups (count, sum, avg, min, max, time buckets, top N, group cap) over a line stream; the shared `Outcome` |
+| `logs/src/jq.rs` | The one fixed jq program of the full mode (values only in `$p`, no env/files/regex, streaming) and its arguments; jq version check |
+| `logs/src/catalog.rs` | Data Catalog entry of a log module: fields (folded keys, kind, share), time field, files, mode – never values |
+| `logs/src/live.rs` | Live view of the Data tab (ADR 0062 addendum): read position (rotation, falling behind), bytes → whole lines → matching rows in a ring buffer with sequence numbers |
+| `logs/src/mask.rs` | IP masking of AI answers (`mask-ips`) |
+| `logs/src/presets.rs` | Presets (data only: Combined Log Format, nginx / Apache error, syslog, JSON / csv audit logs, MySQL log tables, …) and format detection from sample lines |
+| `logs/src/tools.rs` | MCP log tools (`list_log_sources`, `access_logs`, `search_logs`, `aggregate_logs`, `tail_log`): definitions, arguments → `Request`, the answer text (counts, limits, rows/groups as JSON lines between data markers, budget) |
+| `logs/src/self_test.rs` | Self-test cases: hostile values stay data, field names, prefilter words, masking, catalog without values |
 | `platform/src/lib.rs` | OS layer root: everything that differs between macOS/Linux/(Windows) |
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
@@ -201,6 +215,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
+| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
+| `data/src/log_live.rs` | Live views of logs in the Data tab (ADR 0062 addendum): one polling thread per view (`log_cmd::follow` / SFTP `read_from`), stops on Stop, Disconnect, error, transfer limit or a minute without a window asking |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
 | `app/src/main.rs` | Tauri app: windows (hidden at start), tray, single instance, startup |
@@ -210,7 +226,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
@@ -243,7 +259,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
   chosen in AI Assistants → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
-  of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060);
+  of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060); `catalog/logs-<connection id>@<module>.json` – the structure of a log module (fields, kinds, files, mode – never values, ADR 0062; rebuilt on the next access);
   `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
   SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
@@ -258,7 +274,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
-  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), API modules (`apiModules`: write
+  (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate / key / CA file per module – ADR 0060), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,

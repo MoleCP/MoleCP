@@ -190,6 +190,12 @@ impl Approver for DialogApprover {
         }))
     }
 
+    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
+        self.0.ask_value(serde_json::json!({
+            "kind": "logAccess", "requester": client, "source": source, "note": note,
+        }))
+    }
+
     fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
         let answer = self.0.ask_choice(serde_json::json!({
             "kind": "fileSummaries", "requester": client, "source": source, "first": first,
@@ -238,6 +244,19 @@ impl RemoteFiles for EngineFiles {
     fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String> {
         self.0.files_run(key, command, stdin)
     }
+    fn run_stream(
+        &self,
+        key: &str,
+        command: &str,
+        stdin: &[u8],
+        limit: std::time::Duration,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<molecp_data::access::StreamEnd, String> {
+        self.0.files_run_stream(key, command, stdin, limit, sink)
+    }
+    fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
+        self.0.files_read_from(key, path, start, sink)
+    }
 }
 
 /// Everything the commands need.
@@ -257,6 +276,8 @@ pub struct AppCore {
     pub apis: Arc<molecp_data::api::Apis>,
     /// File sources for AI assistants (ADR 0037) – shared with the control socket.
     pub files: Arc<molecp_data::files::FileAccess>,
+    /// Log modules (ADR 0062).
+    pub logs: Arc<molecp_data::logs::LogAccess>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
@@ -357,6 +378,13 @@ impl AppCore {
             Arc::new(EngineFiles(engine.clone())),
             molecp_platform::paths::data_dir().join("catalog"),
         ));
+        let logs = Arc::new(molecp_data::logs::LogAccess::new(
+            access.clone(),
+            Arc::new(EngineFiles(engine.clone())),
+            Arc::new(molecp_data::logs::Logs::new(
+                molecp_platform::paths::data_dir().join("catalog"),
+            )),
+        ));
         let file_events = app.clone();
         files.set_on_change(Box::new(move || {
             let _ = file_events.emit("files-changed", serde_json::json!({}));
@@ -412,6 +440,7 @@ impl AppCore {
         control_handler.set_log(mcp_log.clone());
         control_handler.set_monitor(monitor.clone());
         control_handler.set_apis(apis.clone());
+        control_handler.set_logs(logs.clone());
         let session_events = app.clone();
         control_handler.sessions.set_on_change(Box::new(move || {
             let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
@@ -429,6 +458,7 @@ impl AppCore {
             remote,
             apis,
             files,
+            logs,
             mcp_log,
             app_update,
             monitor,

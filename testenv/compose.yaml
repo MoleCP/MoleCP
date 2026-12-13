@@ -5,7 +5,8 @@
 #
 #   edge network (ports on ${BIND}):  ssh-jump (42122), ssh-multidb (42124, password + passphrase key, three databases),
 #   sftp-only (42125), scp-only (42126), ssh-noforward (42127, no port forwarding), ssh-otp (42128, key + one-time
-#   code), ssh-nologin (42129, login shell /sbin/nologin), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
+#   code), ssh-nologin (42129, login shell /sbin/nologin), ssh-logs (42130, dummy logs + jq), ssh-logs-nojq (42131,
+#   dummy logs without jq), mcp-oauth-public (42180, OAuth MCP without a tunnel), mcp-open-public (42181,
 #   MCP without any login), api-rest-public (42190, REST test API – every login kind, ADR 0060)
 #   backend network (internal, no ports, no internet): ssh-mysql + ssh-postgres (SSH hosts behind the jump host), the
 #   databases (MySQL, PostgreSQL, ClickHouse), mcp-oauth (the "common" MCP server behind SSH), web-internal,
@@ -111,6 +112,7 @@ services:
       <<: *sshd-env
       SSH_USERS: "upload:sftp"
       SAMPLE_FILES: "yes"
+      LOG_SAMPLES: "yes"
     volumes:
       - ./keys/authorized_keys:/keys/authorized_keys:ro
       - ./keys/hostkeys/sftp-only:/hostkeys:ro
@@ -174,6 +176,41 @@ services:
     networks:
       edge:
       backend:
+
+  # Log modules (ADR 0062): dummy logs in /var/log (nginx access log with rotated copies, error log, JSON lines, csv,
+  # logfmt, an unreadable file); the login dev reads them through the group adm. ssh-logs has jq (full mode: evaluated
+  # on the server), ssh-logs-nojq has only BusyBox tools (reduced mode: grep + gzip there, the rest in the app);
+  # sftp-only carries the same logs for the minimal mode (SFTP only).
+  ssh-logs:
+    <<: *sshd
+    hostname: ssh-logs
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+      LOG_SAMPLES: "yes"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-logs:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42130:22"
+    networks:
+      edge: {}
+
+  ssh-logs-nojq:
+    <<: *sshd
+    hostname: ssh-logs-nojq
+    environment:
+      <<: *sshd-env
+      SSH_USERS: "dev:key"
+      LOG_SAMPLES: "yes"
+      JQ: "no"
+    volumes:
+      - ./keys/authorized_keys:/keys/authorized_keys:ro
+      - ./keys/hostkeys/ssh-logs-nojq:/hostkeys:ro
+    ports:
+      - "${BIND:-127.0.0.1}:42131:22"
+    networks:
+      edge: {}
 
   # One-time code host: test key AND a TOTP code (keyboard-interactive over PAM, "Verification code:") – the askpass
   # kind `code` (ADR 0024: never saved, never sent automatically). `testenv/setup.sh --otp-code` prints the code.

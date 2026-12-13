@@ -18,6 +18,7 @@ pub mod drafts;
 pub mod editor;
 pub mod export;
 pub mod file_sources;
+pub mod log_sources;
 pub mod mcp_log;
 pub mod monitor;
 pub mod pin_retries;
@@ -55,6 +56,20 @@ pub const COMMANDS: &[&str] = &[
     "remote_mcp_review",
     "remote_mcp_write_access",
     "file_sources",
+    "log_sources",
+    "log_source_refresh",
+    "log_source_end_access",
+    "log_source_forget",
+    "log_presets",
+    "log_preview",
+    "log_data_state",
+    "log_data_open",
+    "log_data_close",
+    "log_data_run",
+    "log_detect",
+    "log_live_start",
+    "log_live_poll",
+    "log_live_stop",
     "file_source_access",
     "file_source_end_access",
     "file_source_refresh",
@@ -152,6 +167,20 @@ pub fn handler() -> Handler {
         remote_mcp::remote_mcp_review,
         remote_mcp::remote_mcp_write_access,
         file_sources::file_sources,
+        log_sources::log_sources,
+        log_sources::log_source_refresh,
+        log_sources::log_source_end_access,
+        log_sources::log_source_forget,
+        log_sources::log_presets,
+        log_sources::log_preview,
+        log_sources::log_data_state,
+        log_sources::log_data_open,
+        log_sources::log_data_close,
+        log_sources::log_data_run,
+        log_sources::log_detect,
+        log_sources::log_live_start,
+        log_sources::log_live_poll,
+        log_sources::log_live_stop,
         file_sources::file_source_access,
         file_sources::file_source_end_access,
         file_sources::file_source_refresh,

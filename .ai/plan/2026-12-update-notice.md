@@ -67,8 +67,7 @@ build cannot know the new version's changes); a markdown library in the web view
 - [x] Docs: ADR 0057 addendum (notice window without focus, the rule 00 exception, release notes as untrusted
       text), rule 00 (name the exception next to the setup wizard), CHANGELOG, user guide (Updates section text),
       `00-project.md` (settings keys).
-- [ ] User guide screenshot of the window (needs `docs/guide/shots.mjs` + Chrome) and the PDF render – with the next
-      release build.
+- [ ] User guide screenshot of the window (needs `docs/guide/shots.mjs` + Chrome) – with the next release build.
 - [ ] Real-app check that the window takes no focus (macOS + KDE/GNOME) – see Verification.
 
 ## Verification

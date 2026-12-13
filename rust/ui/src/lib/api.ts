@@ -227,7 +227,7 @@ export type MainPage =
   | "export"
   | "requirements";
 /** Sources page (AI Assistants): remote MCP servers, APIs, file sources. */
-export type SourcesSection = "remote" | "apis" | "files";
+export type SourcesSection = "remote" | "apis" | "files" | "logs";
 /** Settings window (ADR 0061): app behavior only. */
 export type SettingsTab = "general" | "logins" | "network" | "tools";
 
@@ -494,7 +494,7 @@ export interface LogText {
 }
 
 // ---------- Servers editor ----------
-export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api";
+export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api" | "logs";
 /** Login of an API module (ADR 0060) – Rust `ApiAuth::as_str`. */
 export type ApiAuthKind =
   | "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate"
@@ -520,6 +520,127 @@ export interface ApiDraft {
   /** Team rules, one per line. */
   exclude: string;
   include: string;
+}
+/** Log module fields (ADR 0062); name, file path and AI access are the draft's `name`, `path`, `ai`. Empty = not set. */
+export interface LogDraft {
+  format: "json" | "logfmt" | "csv" | "pattern" | "text" | "table" | "";
+  /** Rotated files (access.log.1, .2.gz) too. */
+  rotated: boolean;
+  pattern: string;
+  /** csv column names, separated by commas ("" = the file's first line). */
+  columns: string;
+  delimiter: "comma" | "semicolon" | "tab" | "pipe" | "";
+  /** table: the database module and the table. */
+  database: string;
+  table: string;
+  timeField: string;
+  maskIps: boolean;
+  /** Overrides of the general limits, whole numbers ("" = AI Assistants → Access). */
+  maxTransfer: string;
+  maxTime: string;
+  maxRows: string;
+}
+/** A preset of the log module form – fills the generic settings (`log_presets`). */
+export interface LogPresetView {
+  id: string;
+  label: string;
+  format: Exclude<LogDraft["format"], "">;
+  pattern: string;
+  columns: string;
+  delimiter: Exclude<LogDraft["delimiter"], "">;
+  timeField: string;
+  table: string;
+  path: string;
+  note: string;
+}
+/** A file "Detect Logs…" found, with the preset that fits its lines (null = none fits, or not readable). */
+export interface LogDetected {
+  path: string;
+  size: number | null;
+  modified: number | null;
+  preset: string | null;
+  label: string | null;
+  percent: number;
+  error: string | null;
+}
+/** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
+export interface LogCondition {
+  field: string;
+  op: "=" | "!=" | "contains" | "not contains" | "prefix" | "<" | "<=" | ">" | ">=" | "in" | "cidr";
+  value: unknown;
+}
+/** Arguments of a Data tab log request (the same as the MCP tools take). */
+export interface LogRunArgs {
+  conditions?: LogCondition[];
+  from?: string;
+  to?: string;
+  text?: string;
+  limit?: number;
+  group_by?: string[];
+  bucket?: "minute" | "hour" | "day";
+  metric?: "count" | "sum" | "avg" | "min" | "max";
+  metric_field?: string;
+  top?: number;
+  /** Live view: seconds between two reads of the file (1–30). */
+  interval?: number;
+}
+export interface LogOutcome {
+  scanned: number;
+  parsed: number;
+  unparsed: number;
+  matched: number;
+  first: number | null;
+  last: number | null;
+  rows: { t: number | null; r: Record<string, unknown> }[];
+  groups: { k: unknown[]; n: number; v: number | null }[];
+  other: number;
+  capped: boolean;
+  samples: string[];
+}
+export interface LogRunView {
+  mode: "full" | "reduced" | "minimal" | "";
+  files: string[];
+  transferred: number;
+  limitsReached: string[];
+  partial: boolean;
+  columns: string[];
+  outcome: LogOutcome;
+}
+/** One line of a live view: sequence number (counts every matching line since Start), time, fields. */
+export interface LogLiveRow {
+  seq: number;
+  t: number | null;
+  r: Record<string, unknown>;
+}
+/** A live view of a log in the Data tab (ADR 0062 addendum): rows after the asked sequence number and the counts. */
+export interface LogLivePoll {
+  running: boolean;
+  error: string | null;
+  note: string | null;
+  rows: LogLiveRow[];
+  last: number;
+  gap: boolean;
+  lines: number;
+  matched: number;
+  unparsed: number;
+  transferred: number;
+  skipped: number;
+  rotations: number;
+  mode: "full" | "reduced" | "minimal";
+  interval: number;
+}
+export interface LogDataState {
+  connected: boolean;
+  mode: "full" | "reduced" | "minimal" | null;
+  source: LogSourceView;
+}
+/** The editor's preview of a log module: the newest lines and what the form's settings read from them. */
+export interface LogPreview {
+  mode: "full" | "reduced" | "minimal";
+  timeField: string | null;
+  parsedPercent: number;
+  fields: LogFieldInfo[];
+  lines: { line: string; fields: Record<string, unknown> | null; time: string | null }[];
 }
 export type ConnectionScope = "team" | "personal";
 export type FileScope = "team" | "personal" | "complete";
@@ -572,6 +693,8 @@ export interface ModuleDraft {
   endpointHostKey: string;
   /** api: the API module's fields (ADR 0060). */
   api: ApiDraft;
+  /** logs: the log module's fields (ADR 0062). */
+  logs: LogDraft;
 }
 /** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
 export interface ConnectionDraft {
@@ -796,6 +919,56 @@ export interface FileSourceView {
 export interface FileSourcesView {
   sources: FileSourceView[];
 }
+/** One field of a log module's stored structure (ADR 0062) – names, kinds and shares only, never values. */
+export interface LogFieldInfo {
+  name: string;
+  kind: "number" | "text" | "ip" | "time" | "bool" | "list" | "object";
+  /** Share of the sampled records that have it (0–100). */
+  percent: number;
+}
+export interface LogFileInfo {
+  path: string;
+  size: number;
+  compressed: boolean;
+  /** Unix ms of the first / last line (current file only). */
+  first: number | null;
+  last: number | null;
+}
+export interface LogCatalog {
+  format: string;
+  fields: LogFieldInfo[];
+  timeField: string | null;
+  timeLayout: string | null;
+  files: LogFileInfo[];
+  mode: string;
+  sampledLines: number;
+  parsedPercent: number;
+  updated: number;
+}
+export interface LogSourceView {
+  /** log:<connection>/<module> */
+  id: string;
+  title: string;
+  connection: string;
+  module: string;
+  format: "json" | "logfmt" | "csv" | "pattern" | "text" | "table";
+  /** The log file ("" for a table log). */
+  path: string;
+  /** database/table of a table log ("" otherwise). */
+  table: string;
+  ai: "auto" | "named" | "off";
+  maskIps: boolean;
+  connect: boolean;
+  accessed: boolean;
+  /** While accessed: full (jq on the server), reduced (grep + gzip), minimal (SFTP only). */
+  mode: "full" | "reduced" | "minimal" | null;
+  maxTransferMb: number;
+  maxSeconds: number;
+  maxRows: number;
+  /** ISO time of the stored structure ("" = none). */
+  updated: string;
+  catalog: LogCatalog | null;
+}
 /** What a logged MCP call works on – the flow view groups its targets by it. */
 export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
@@ -998,6 +1171,13 @@ export interface Settings {
   fileCatalogMaxAgeHours: number;
   fileReadMaxMb: number;
   fileSummaries: "always" | "session" | "never" | null;
+  /** Log modules (ADR 0062): transfer (MB), run time (s) and rows per run – a module may override these three –,
+   *  the answer size for AI assistants (KB) and the rows of a Data tab result */
+  logMaxTransferMb: number;
+  logMaxSeconds: number;
+  logMaxRows: number;
+  logMaxAnswerKb: number;
+  logMaxGridRows: number;
   /** MCP activity log (ADR 0040) – off by default */
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
@@ -1223,6 +1403,7 @@ export type Dialog =
   /** an AI assistant called a tool of a remote MCP server that needs a login (OAuth) */
   | { id: number; kind: "mcpLogin"; requester: string | null; server: string }
   | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
+  | { id: number; kind: "logAccess"; requester: string | null; source: string; note: string | null }
   | { id: number; kind: "fileSummaries"; requester: string | null; source: string; first: boolean }
   | { id: number; kind: "overwrite"; name: string; location: string }
   | { id: number; kind: "notice"; title: string; message: string }
@@ -1475,6 +1656,20 @@ export const api = {
   fileSourceClear: (id: string) => call<FileSourcesView>("file_source_clear", { id }),
   fileSourceClearSummaries: (id: string) => call<FileSourcesView>("file_source_clear_summaries", { id }),
   fileSourceEntries: (id: string, filter: string, summaries: boolean) => call<FileEntryView[]>("file_source_entries", { id, filter, summaries }),
+  logSources: () => call<LogSourceView[]>("log_sources"),
+  logSourceRefresh: (id: string) => call<LogSourceView>("log_source_refresh", { id }),
+  logSourceEndAccess: (id: string) => call<LogSourceView>("log_source_end_access", { id }),
+  logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
+  logPresets: () => call<LogPresetView[]>("log_presets"),
+  logDetect: (connection: string) => call<LogDetected[]>("log_detect", { connection }),
+  logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
+  logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
+  logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
+  logDataRun: (id: string, kind: "search" | "aggregate", args: LogRunArgs) => call<LogRunView>("log_data_run", { id, kind, args }),
+  logLiveStart: (id: string, args: LogRunArgs) => call<LogLivePoll>("log_live_start", { id, args }),
+  logLivePoll: (id: string, after: number) => call<LogLivePoll | null>("log_live_poll", { id, after }),
+  logLiveStop: (id: string) => call<void>("log_live_stop", { id }),
+  logPreview: (connection: string, module: ModuleDraft) => call<LogPreview>("log_preview", { connection, module }),
   chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),

@@ -16,8 +16,9 @@ import DIcon from "../../components/data/DIcon.vue";
 import DSplitter from "../../components/data/DSplitter.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
 import DModal from "../../components/data/DModal.vue";
-import { api, type ApiModuleView } from "../../lib/api";
+import { api, type ApiModuleView, type LogSourceView } from "../../lib/api";
 import ApiCatalog from "./ApiCatalog.vue";
+import LogCatalogView from "./LogCatalogView.vue";
 
 const store = useMcpCatalog();
 const glossary = useGlossary();
@@ -28,7 +29,30 @@ onMounted(() => {
   void store.start();
   void glossary.start();
   void loadApis();
+  void loadLogs();
 });
+
+// Log modules (ADR 0062): their structure (fields, files) is part of the catalog – a selected log replaces the
+// server view.
+const logs = ref<LogSourceView[]>([]);
+const logId = ref<string | null>(null);
+const logSource = computed(() => logs.value.find((l) => l.id === logId.value) ?? null);
+async function loadLogs() {
+  try {
+    logs.value = (await api.logSources()).filter((l) => l.ai !== "off");
+  } catch {
+    logs.value = [];
+  }
+}
+function selectLog(id: string) {
+  apiKey.value = null;
+  logId.value = id;
+}
+function logStatus(l: LogSourceView): string {
+  if (l.format === "table") return `table ${l.table}`;
+  if (!l.catalog) return "no structure yet";
+  return `${l.catalog.fields.length} fields · ${dateText(l.updated)}`;
+}
 
 // API modules (ADR 0060): their descriptions are part of the catalog – a selected API replaces the server view.
 const apis = ref<ApiModuleView[]>([]);
@@ -43,6 +67,7 @@ async function loadApis() {
 }
 function selectServer(id: string) {
   apiKey.value = null;
+  logId.value = null;
   store.select(id);
 }
 function apiChanged(view: ApiModuleView) {
@@ -99,7 +124,7 @@ function addToGlossary(table: string) {
 <template>
   <div class="d-row d-grow" style="align-items: stretch">
     <div class="d-col" :style="{ width: `${listWidth}px`, flex: 'none', background: 'var(--d-side)', overflowY: 'auto', padding: '6px' }">
-      <div v-for="server in store.servers" :key="server.id" class="g-list-row" :class="{ 'g-on': !apiModule && server.id === store.serverId }" @click="selectServer(server.id)">
+      <div v-for="server in store.servers" :key="server.id" class="g-list-row" :class="{ 'g-on': !apiModule && !logSource && server.id === store.serverId }" @click="selectServer(server.id)">
         <span
           v-dtip="tunnelTip(server)"
           :style="{ color: server.tunnel.state === 'connected' ? 'var(--d-ok)' : 'var(--d-faint)' }"
@@ -115,7 +140,7 @@ function addToGlossary(table: string) {
       <div v-if="!store.servers.length" class="d-center d-muted d-caption">No server with a MySQL or PostgreSQL forward or an MCP server.</div>
       <template v-if="apis.length">
         <div class="d-caption g-sub" style="padding: 10px 6px 4px; font-weight: 600">APIs</div>
-        <div v-for="a in apis" :key="a.key" class="g-list-row" :class="{ 'g-on': a.key === apiKey }" @click="apiKey = a.key">
+        <div v-for="a in apis" :key="a.key" class="g-list-row" :class="{ 'g-on': a.key === apiKey }" @click="apiKey = a.key; logId = null">
           <span class="g-sub"><DIcon name="link" :size="12" /></span>
           <div class="d-col d-grow">
             <span class="d-ellipsis">{{ a.title }}</span>
@@ -124,13 +149,31 @@ function addToGlossary(table: string) {
           <span v-if="a.ai === 'named'" v-dtip="'Only used when you name this API'" class="g-sub"><DIcon name="hand" :size="13" /></span>
         </div>
       </template>
+      <template v-if="logs.length">
+        <div class="d-caption g-sub" style="padding: 10px 6px 4px; font-weight: 600">Logs</div>
+        <div v-for="l in logs" :key="l.id" class="g-list-row" :class="{ 'g-on': l.id === logId }" @click="selectLog(l.id)">
+          <span class="g-sub"><DIcon name="lines" :size="12" /></span>
+          <div class="d-col d-grow">
+            <span class="d-ellipsis">{{ l.title }}</span>
+            <span class="d-caption g-sub">{{ logStatus(l) }}</span>
+          </div>
+          <span v-if="l.ai === 'named'" v-dtip="'Only used when you name this log'" class="g-sub"><DIcon name="hand" :size="13" /></span>
+        </div>
+      </template>
       <span class="d-grow" />
       <button class="d-btn" style="margin: 8px 4px 4px" v-dtip="'Delete every stored catalog: the tables of all servers, the table lists of MCP servers and the file catalogs (paths, checksums, AI summaries). Databases are collected again on the next connect.'" @click="confirmClearAll = true">
         <DIcon name="trash" :size="13" />Clear All…
       </button>
     </div>
     <DSplitter v-model:size="listWidth" axis="x" :min="220" :max="380" />
-    <ApiCatalog v-if="apiModule" :module="apiModule" @changed="apiChanged" />
+    <div v-if="logSource" class="d-col d-grow" style="min-width: 0">
+      <div class="d-col" style="flex: none; padding: 12px; gap: 4px; border-bottom: 1px solid var(--d-line)">
+        <b style="font-size: 15px">{{ logSource.title }}</b>
+        <span class="d-caption d-muted">{{ logSource.format === "table" ? `table ${logSource.table}` : `${logSource.format} · ${logSource.path}` }}{{ logSource.catalog ? ` · ${logSource.catalog.parsedPercent} % of the sampled lines read` : "" }} – what AI assistants find through find_data and list_log_sources, never log lines</span>
+      </div>
+      <LogCatalogView :source="logSource" />
+    </div>
+    <ApiCatalog v-else-if="apiModule" :module="apiModule" @changed="apiChanged" />
     <div v-else-if="store.server" class="d-col d-grow">
       <!-- flex: none – with 250 tables the header shrank and the table was drawn over the login line (2026-11-25) -->
       <div class="d-col" style="flex: none; padding: 12px; gap: 4px; border-bottom: 1px solid var(--d-line)">

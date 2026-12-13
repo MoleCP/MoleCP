@@ -263,11 +263,14 @@ fn serve<W: Write>(
                     monitor_call(name, &arguments, env, tag)
                 } else if molecp_api::tools::is_api_tool(name) {
                     api_call(name, &arguments, env, tag)
+                } else if molecp_logs::tools::is_log_tool(name) {
+                    log_tool_call(name, &arguments, env, tag)
                 } else {
                     let mut answer = call_tagged(name, &arguments, env, tag);
                     if name == "find_data" && !answer.is_error {
                         answer.text.push_str(&remote_hint(&arguments, env));
                         answer.text.push_str(&api_hint(&arguments, env));
+                        answer.text.push_str(&log_hint(&arguments, env));
                     }
                     json!({
                         "content": [{"type": "text", "text": answer.text}],
@@ -300,6 +303,7 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
     let mut tools = list("fileTools");
     tools.extend(list("monitorTools"));
     tools.extend(list("apiTools"));
+    tools.extend(list("logTools"));
     tools.extend(list("remoteTools"));
     tools
 }
@@ -479,6 +483,46 @@ fn api_hint(arguments: &Value, env: &McpEnv) -> String {
         let _ = write!(text, "\n- {api}: {short}");
     }
     text
+}
+
+/// Log sources whose stored structure matches the keywords (ADR 0062) – appended to `find_data`.
+fn log_hint(arguments: &Value, env: &McpEnv) -> String {
+    let keywords = arguments.get("keywords").and_then(Value::as_str).unwrap_or_default();
+    if keywords.trim().is_empty() {
+        return String::new();
+    }
+    let hits: Vec<(String, String)> =
+        control::send(&env.control_socket, &json!({"op": "logFind", "keywords": keywords}))
+            .and_then(|r| r.get("hits").cloned())
+            .and_then(|h| serde_json::from_value(h).ok())
+            .unwrap_or_default();
+    if hits.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\n\nLogs that may help (access_logs, then aggregate_logs / search_logs):");
+    for (source, line) in hits.into_iter().take(8) {
+        let short: String = line.chars().take(200).collect();
+        let _ = write!(text, "\n- {source}: {short}");
+    }
+    text
+}
+
+/// A log tool (ADR 0062): answered by the app – access, login and the run on the server stay there.
+fn log_tool_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
+    let Some(reply) = control::send(
+        &env.control_socket,
+        &tagged(json!({"op": "logs", "name": name, "arguments": arguments}), call),
+    ) else {
+        return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
+    };
+    let text = reply
+        .get("text")
+        .or_else(|| reply.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("MoleCP sent no answer");
+    let is_error = reply.get("isError").and_then(Value::as_bool).unwrap_or(true)
+        || reply.get("ok").and_then(Value::as_bool) == Some(false);
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
 fn prefixed(prefix: &str, answer: &Answer) -> Answer {

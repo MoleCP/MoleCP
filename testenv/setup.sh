@@ -62,7 +62,7 @@ Database logins: $db_login
 
   WHERE                                   ENTER
   ─────────────────────────────────────── ──────────────────────────────────────────────────────────
-  dev-mysql-key, dev-jump-key, dev-sftp-only, dev-scp-only, dev-web-*
+  dev-mysql-key, dev-jump-key, dev-sftp-only, dev-scp-only, dev-web-*, dev-logs-*
     SSH login                             nothing (test key is set in the file)
     database mysql                        nothing (database user dev has no password)
     MCP module common (browser page)      user dev   password $(v DEV_MCP_PASSWORD)
@@ -163,7 +163,7 @@ check_all() {
     addr=$(env_value BIND)
     case "$addr" in ""|0.0.0.0) addr=127.0.0.1 ;; esac
     tmp=$(mktemp -d)
-    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126 ssh-noforward:42127 ssh-otp:42128 ssh-nologin:42129; do
+    for host in ssh-jump:42122 ssh-multidb:42124 sftp-only:42125 scp-only:42126 ssh-noforward:42127 ssh-otp:42128 ssh-nologin:42129 ssh-logs:42130 ssh-logs-nojq:42131; do
         printf '[%s]:%s %s\n' "$addr" "${host#*:}" "$(cut -d' ' -f1,2 "keys/hostkeys/${host%%:*}/ssh_host_ed25519_key.pub")"
     done > "$tmp/known_hosts"
     for host in ssh-mysql ssh-postgres; do
@@ -225,6 +225,16 @@ check_all() {
             < <(printf 'GET / HTTP/1.0\r\n\r\n') 2>/dev/null | grep -q 'Internal dashboard' \
         && echo "ls files/docs" | sftp "${sftp_base[@]}" -P 42129 -b - "dev@$addr" 2>/dev/null | grep -q plans.md
     result $? "dev-web-nologin: shell /sbin/nologin – command refused (exit $nologin_code), forward and SFTP work"
+    # log modules (ADR 0062): jq there or not, the logs readable through the group adm, the 0600 file not
+    ssh "${base[@]}" "${devkey[@]}" -p 42130 "dev@$addr" \
+        'command -v jq && test -r /var/log/nginx/access.log && gzip -dc /var/log/nginx/access.log.2.gz | head -1 && ! test -r /var/log/secure.log' \
+        </dev/null >/dev/null 2>&1
+    result $? "dev-logs-jq-key: jq, readable nginx logs (rotated .1, .2.gz), unreadable secure.log"
+    ssh "${base[@]}" "${devkey[@]}" -p 42131 "dev@$addr" '! command -v jq && test -r /var/log/app/events.json' \
+        </dev/null >/dev/null 2>&1
+    result $? "dev-logs-nojq-key: no jq (reduced mode), readable logs"
+    echo "ls /upload/logs/nginx" | sftp "${sftp_base[@]}" -P 42125 -b - "upload@$addr" 2>/dev/null | grep -q access.log.2.gz
+    result $? "dev-logs-sftp: the same logs over SFTP only (minimal mode)"
     # wrong code refused, the current one (computed in the container) accepted; the code goes through SSH_ASKPASS
     local code
     code=$(otp_code 2>/dev/null)
@@ -329,7 +339,7 @@ chmod 700 keys
 [ -f keys/id_ed25519_dev ] || ssh-keygen -q -t ed25519 -N "" -C "molecp-dev" -f keys/id_ed25519_dev
 [ -f keys/id_ed25519_dev_pass ] || ssh-keygen -q -t ed25519 -N "$passphrase" -C "molecp-dev-passphrase" \
     -f keys/id_ed25519_dev_pass
-for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only ssh-noforward ssh-otp ssh-nologin; do
+for host in ssh-jump ssh-mysql ssh-postgres ssh-multidb sftp-only scp-only ssh-noforward ssh-otp ssh-nologin ssh-logs ssh-logs-nojq; do
     mkdir -p "keys/hostkeys/$host"
     [ -f "keys/hostkeys/$host/ssh_host_ed25519_key" ] || \
         ssh-keygen -q -t ed25519 -N "" -C "$host.molecp.test" -f "keys/hostkeys/$host/ssh_host_ed25519_key"
@@ -390,6 +400,8 @@ FP_SCP=$(fp keys/hostkeys/scp-only/ssh_host_ed25519_key.pub)
 FP_NOFORWARD=$(fp keys/hostkeys/ssh-noforward/ssh_host_ed25519_key.pub)
 FP_OTP=$(fp keys/hostkeys/ssh-otp/ssh_host_ed25519_key.pub)
 FP_NOLOGIN=$(fp keys/hostkeys/ssh-nologin/ssh_host_ed25519_key.pub)
+FP_LOGS=$(fp keys/hostkeys/ssh-logs/ssh_host_ed25519_key.pub)
+FP_LOGS_NOJQ=$(fp keys/hostkeys/ssh-logs-nojq/ssh_host_ed25519_key.pub)
 FP_WRONG=$(fp keys/wrong-hostkey.pub)
 
 cat > dev-connections.yaml <<YAML
@@ -640,6 +652,126 @@ connections:
         protocol: scp
         ai: auto
         summaries: never
+  # dev-logs: log modules (ADR 0062) – full mode (jq), reduced mode (no jq), minimal mode (SFTP only)
+  - id: DEV-LOGS-JQ
+    name: dev-logs-jq-key
+    group: dev-logs
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42130
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_LOGS}
+    modules:
+      - type: terminal
+      - type: logs
+        name: access
+        format: pattern
+        path: /var/log/nginx/access.log
+        pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
+        ai: auto
+        mask-ips: yes
+      - type: logs
+        name: errors
+        format: pattern
+        path: /var/log/nginx/error.log
+        rotated: no
+        pattern: '{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}'
+      - type: logs
+        name: events
+        format: json
+        path: /var/log/app/events.json
+        ai: auto
+      - type: logs
+        name: audit
+        format: csv
+        path: /var/log/app/audit.csv
+        delimiter: ';'
+      - type: logs
+        name: jobs
+        format: logfmt
+        path: /var/log/app/jobs.log
+        time-field: ts
+  - id: DEV-LOGS-NOJQ
+    name: dev-logs-nojq-key
+    group: dev-logs
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42131
+    user: dev
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_LOGS_NOJQ}
+    modules:
+      - type: terminal
+      - type: logs
+        name: access
+        format: pattern
+        path: /var/log/nginx/access.log
+        pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
+        ai: auto
+        mask-ips: yes
+      - type: logs
+        name: errors
+        format: pattern
+        path: /var/log/nginx/error.log
+        rotated: no
+        pattern: '{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}'
+      - type: logs
+        name: events
+        format: json
+        path: /var/log/app/events.json
+        ai: auto
+      - type: logs
+        name: audit
+        format: csv
+        path: /var/log/app/audit.csv
+        delimiter: ';'
+      - type: logs
+        name: jobs
+        format: logfmt
+        path: /var/log/app/jobs.log
+        time-field: ts
+  - id: DEV-LOGS-SFTP
+    name: dev-logs-sftp-key
+    group: dev-logs
+    teams:
+      - dev
+    host: ${HOST_ADDR}
+    port: 42125
+    user: upload
+    key: ${KEYDIR}/id_ed25519_dev
+    hostkey: ${FP_SFTP}
+    modules:
+      - type: logs
+        name: access
+        format: pattern
+        path: /upload/logs/nginx/access.log
+        pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
+        ai: auto
+        mask-ips: yes
+      - type: logs
+        name: errors
+        format: pattern
+        path: /upload/logs/nginx/error.log
+        rotated: no
+        pattern: '{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}'
+      - type: logs
+        name: events
+        format: json
+        path: /upload/logs/app/events.json
+        ai: auto
+      - type: logs
+        name: audit
+        format: csv
+        path: /upload/logs/app/audit.csv
+        delimiter: ';'
+      - type: logs
+        name: jobs
+        format: logfmt
+        path: /upload/logs/app/jobs.log
+        time-field: ts
   - id: DEV-LOCAL-FOLDER
     name: dev-local-folder
     group: dev-files

@@ -226,6 +226,21 @@ fn default_remount_pause() -> u32 {
 fn default_file_read_mb() -> u32 {
     molecp_catalog::files::DEFAULT_READ_MAX_MB
 }
+fn default_log_transfer_mb() -> u32 {
+    200
+}
+fn default_log_seconds() -> u32 {
+    300
+}
+fn default_log_rows() -> u32 {
+    200
+}
+fn default_log_answer_kb() -> u32 {
+    256
+}
+fn default_log_grid_rows() -> u32 {
+    50_000
+}
 
 /// Light or dark windows (Settings → General). `System` follows the OS – the default; the forced variants exist
 /// because a colleague's Linux desktop theme and the wish for the app differed (2026-11-28).
@@ -411,6 +426,19 @@ pub struct Settings {
     /// Days the MCP log keeps its day files (1–365).
     #[serde(default = "default_mcp_log_days")]
     pub mcp_log_days: u32,
+    /// Log modules (ADR 0062, AI Assistants → Access → Logs; a module's `max-transfer` / `max-time` / `max-rows`
+    /// override the first three): bytes one run may bring to this computer (compressed), its time on the server, rows
+    /// of one AI answer, size of one AI answer, rows the Data tab loads.
+    #[serde(default = "default_log_transfer_mb")]
+    pub log_max_transfer_mb: u32,
+    #[serde(default = "default_log_seconds")]
+    pub log_max_seconds: u32,
+    #[serde(default = "default_log_rows")]
+    pub log_max_rows: u32,
+    #[serde(default = "default_log_answer_kb")]
+    pub log_max_answer_kb: u32,
+    #[serde(default = "default_log_grid_rows")]
+    pub log_max_grid_rows: u32,
     /// UI-only state (tabs, Data tab queries, hidden columns, export options, filter history, …), owned by the
     /// frontend; the engine stores it verbatim.
     #[serde(default)]
@@ -486,6 +514,11 @@ fn unreachable_defaults() -> Settings {
         file_summaries: None,
         mcp_log_enabled: false,
         mcp_log_days: default_mcp_log_days(),
+        log_max_transfer_mb: default_log_transfer_mb(),
+        log_max_seconds: default_log_seconds(),
+        log_max_rows: default_log_rows(),
+        log_max_answer_kb: default_log_answer_kb(),
+        log_max_grid_rows: default_log_grid_rows(),
         ui: BTreeMap::new(),
     }
 }

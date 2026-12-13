@@ -14,7 +14,9 @@ molecp-engine.workspace = true                # Settings (database logins, `ui` 
 molecp-sql = { path = "../sql" }              # client argv/scripts, read-only check, TableQuery, parsers, export
 molecp-api = { path = "../api" }              # API modules: descriptions, request checks, tool texts (ADR 0060)
 molecp-catalog = { path = "../catalog" }      # catalog model/collect, glossary, find_data, MCP tool texts
+molecp-logs = { path = "../logs" }            # log modules: formats, conditions, jq program, catalog model (ADR 0062)
 molecp-ssh = { path = "../ssh" }              # Secret / StoredSecret (passwords never printed)
+flate2 = "1"                                 # reduced log mode: gzip -1 output (already in the app build via png – ADR 0062)
 serde_json = "1"                             # control socket and MCP JSON, config files
 serde = { version = "1", features = ["derive"] }   # remote MCP tool cache file (ADR 0034)
 

@@ -6,8 +6,9 @@ FROM alpine:3.20
 # openssh-server-pam + google-authenticator + oathtool: the one-time code host (ssh-otp, sshd.pam with a TOTP PAM
 # module; oathtool prints the current code for the setup check)
 # sqlite: SQLite modules read on the server (ADR 0052) – sample database in ~/files/data/shop.db
+# jq: the full mode of log modules (ADR 0062) – removed again on hosts with JQ=no (reduced mode on BusyBox tools)
 RUN apk add --no-cache openssh-server openssh-sftp-server openssh-client-common \
-    openssh-server-pam google-authenticator oath-toolkit-oathtool sqlite \
+    openssh-server-pam google-authenticator oath-toolkit-oathtool sqlite jq \
     # the database hosts share the MySQL socket folder of the database container (named volume); the folder must be
     # usable even if this container creates the volume first
     && mkdir -p /var/run/mysqld && chmod 1777 /var/run/mysqld \

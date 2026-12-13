@@ -6,7 +6,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Developer ID signing + notarization (needs an Apple developer account) → no Gatekeeper warning, stable
   Keychain access across updates (fewer macOS password prompts).
 - GitHub (prepared 2026-11-28: CI, templates, SECURITY/CONTRIBUTING): license MIT (2026-11-28); open – public or private, release
-  builds as GitHub release assets (ZIP, deb, AppImage, user guide PDF) instead of files in the repo, a release
+  builds as GitHub release assets (ZIP, deb, AppImage; the user guide is Markdown in the repo) instead of files in the repo, a release
   workflow.
 - Self-installing updates (postponed by the user 2026-12-08, ADR 0057 only suggests): for the Linux AppImage a
   download over curl, a signature check with `ssh-keygen -Y verify` against a public key built into the app (signing
@@ -55,6 +55,16 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   two combined header keys are not in `testenv/api` yet; NTLM / Kerberos need a domain – only the user can test them.
 - Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
   description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
+
+## Log modules (ADR 0062 – built 2026-12-12)
+- Export of Data tab log results (CSV / JSON) through the existing export sheet.
+- Table logs (`format: table`) in the Data tab open their database module's table today; a log view with the time
+  window over the table's time column would be the same pane with SQL behind it.
+- A device-level AI access override for log modules (like `fileModuleSettings`).
+- `testenv` for log modules, second cut: database log tables (MySQL `slow_log` / `general_log` with
+  `log_output=TABLE`, a PostgreSQL audit table, MariaDB `server_audit`), hostile lines (control characters, a 1 MB
+  line, prompt-injection user agents) with a check that nothing ran, one real nginx writing JSON lines, and a Cancel
+  check (`ps` in the container after the run was stopped).
 
 ## App
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's

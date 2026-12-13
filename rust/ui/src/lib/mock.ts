@@ -4,6 +4,7 @@
 // 7 host key mismatch, 8 overwrite, 9 passphrase.
 import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { fileHandlers } from "./mock-files";
+import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
@@ -158,6 +159,11 @@ const settings: Settings = {
   mcpEnabled: true,
   fileCatalogMaxAgeHours: 24,
   fileReadMaxMb: 10,
+  logMaxTransferMb: 200,
+  logMaxSeconds: 300,
+  logMaxRows: 200,
+  logMaxAnswerKb: 256,
+  logMaxGridRows: 50000,
   // on in the mock (off by default in the app) so the Activity tab shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,
@@ -523,6 +529,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
     api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    logs: { format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
     ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
 }
@@ -574,6 +581,21 @@ function drafts(): ConnectionDraft[] {
       name: "billing", url: "https://api.example.com/v2",
       api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
     })],
+  });
+  // Log modules (ADR 0062): an nginx access log (Combined Log Format) and its error log
+  rest.push({
+    ...emptyDraft(), uid: "L1", originalName: "web1", group: "shop", aliasList: ["web1"], host: "web1.example.com", teams: ["sales"],
+    modules: [
+      mod("terminal"),
+      mod("logs", {
+        name: "access", path: "/var/log/nginx/access.log", ai: "auto",
+        logs: { format: "pattern", rotated: true, pattern: '{remote_addr} - {remote_user} [{time_local:%d/%b/%Y:%H:%M:%S %z}] "{request}" {status} {body_bytes_sent} {http_referer:quoted} {http_user_agent:quoted}', columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: true, maxTransfer: "", maxTime: "", maxRows: "" },
+      }),
+      mod("logs", {
+        name: "errors", path: "/var/log/nginx/error.log", ai: "named",
+        logs: { format: "pattern", rotated: true, pattern: "{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
+      }),
+    ],
   });
   // AWS Session Manager + RDS PostgreSQL with a checked certificate (ADR 0047)
   rest.push({
@@ -823,6 +845,7 @@ const dialogs = new Map<number, Dialog>([
   [10, { id: 10, kind: "confirm", icon: "app", message: "Unlock the saved SSH passwords, key passphrase and PIN?" }],
   [11, { id: 11, kind: "mcpLogin", requester: "claude-code", server: "team-mcp · common" }],
   [12, { id: 12, kind: "fileAccess", requester: "Claude Code", source: "reports-sftp1 · files", note: null }],
+  [16, { id: 16, kind: "logAccess", requester: "Claude Code", source: "web1 · access", note: "IP addresses are masked in the answers for this log." }],
   [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
   [14, { id: 14, kind: "unlockPassword", context: "Tunnel stats1 (2/2 via SalesJump)", wrong: false, keychain: true, confirmOnly: false }],
   [15, { id: 15, kind: "unlockPassword", context: "MCP query on bi-dwh1", wrong: true, keychain: false, confirmOnly: false }],
@@ -1599,7 +1622,7 @@ const mcpLog = mcpLogHandlers(() => settings);
 
 export async function mockCall<T>(cmd: string, args: Args): Promise<T> {
   await new Promise((r) => setTimeout(r, 15));
-  const h = handlers[cmd] ?? fileHandlers[cmd] ?? monitorHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
+  const h = handlers[cmd] ?? fileHandlers[cmd] ?? logHandlers[cmd] ?? monitorHandlers[cmd] ?? mcpLog[cmd] ?? resetHandlers[cmd];
   if (!h) throw new Error(`[mock] unknown command ${cmd}`);
   return h(args) as T;
 }
