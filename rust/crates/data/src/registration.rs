@@ -753,9 +753,11 @@ mod tests {
             command("/Applications/MoleCP.app/Contents/MacOS/x", &none),
             "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/x' --mcp"
         );
+        // the shell the copied command is pasted into: POSIX, on Windows `PowerShell` (ADR 0064)
+        let quoted = if cfg!(windows) { "'/it''s'" } else { r"'/it'\''s'" };
         assert_eq!(
             command("/it's", &none),
-            r"claude mcp add --scope user MoleCP -- '/it'\''s' --mcp"
+            format!("claude mcp add --scope user MoleCP -- {quoted} --mcp")
         );
         // app moved: `claude mcp add` refuses an existing name
         let moved = Entries {
