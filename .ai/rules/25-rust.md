@@ -55,7 +55,9 @@ general rules in `15-coding.md` apply as well.
   panel window (ADR 0032: placed at the click on X11, by the compositor on Wayland, focus via the host's XDG
   activation token), right click = a flat native DBusMenu (see the mapping in the plan), attention icon for touch notices, tooltip for status. No Qt (a second GUI
   toolkit/event loop next to WebKitGTK). GNOME needs the AppIndicator extension → Requirements; the app must be fully
-  usable from the main window when no tray exists.
+  usable from the main window when no tray exists. Windows (ADR 0064): Tauri tray with the colored Linux icons (the
+  SF Symbols PNGs are compiled into the macOS build only), left click = panel at the icon, right click = a native
+  menu built from the Linux tray's `model` – rebuilt only when the model changed (a rebuild closes an open menu).
 - **Security key hot-plug**: macOS IOKit matching notification (usage page `0xF1D0`, never open the device); Linux
   udev monitor on `hidraw`, usage page from the report descriptor in sysfs (never open `/dev/hidraw*`).
 - **Askpass peer check**: macOS `LOCAL_PEERPID` + `proc_pidpath`; Linux `SO_PEERCRED` + `/proc/<pid>/exe`

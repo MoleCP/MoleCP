@@ -248,10 +248,14 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 - [ ] ClickHouse over HTTP + curl, Redis over the own RESP client (both with e2e tests against `testenv/`, also on
       macOS/Linux) – changes every OS, waits for the user's OK; until then Requirements says "no Windows client yet".
 ### Phase 2 – tray like macOS/Linux
-- [ ] `tray::install` for Windows: `TrayIconBuilder`, colored icons, tooltip status, `show_menu_on_left_click(false)`.
-- [ ] Left click → panel at the icon rect; right click → native menu from `model`, rebuilt on state changes.
-- [ ] Attention icon + toast for askpass prompts; panel focus (`panel_hid_just_now`); What's new window without
-      activation; setup wizard at first start.
+- [x] `tray::install` for Windows: `TrayIconBuilder`, the colored Linux tray icons (32 px; the SF Symbols templates
+      are built into the macOS app only), tooltip status (≤ 127 characters), `show_menu_on_left_click(false)`.
+- [x] Left click → panel at the icon rect (`placement::place`: above a bottom task bar, growing upwards); right click
+      → native menu from `model` (ids `<action>:<argument>`, `&` doubled), rebuilt on state changes (only when the
+      model changed – a rebuild closes an open menu). Attention icon while a touch waits; `panel_hid_just_now`.
+- [ ] Toast for askpass prompts (WinRT `ToastNotification` over the `windows` crate Tauri already builds – needs the
+      AppUserModelID of the installer's shortcut, phase 4); dialog focus against the foreground lock, What's new
+      window without activation, setup wizard at first start – all on the PC.
 ### Phase 3 – watchers and polish
 - [ ] Network watcher, security key watcher (removal → disconnect/lock), Windows Hello unlock, toasts with actions,
       autostart, light/dark task bar icon.

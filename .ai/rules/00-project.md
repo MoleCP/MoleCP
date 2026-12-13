@@ -225,7 +225,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/core.rs` | Central app state: engine, auth, data |
 | `app/src/auth_setup.rs` / `app/src/dialogs.rs` | Askpass layer with dialog windows as presenter; MCP approval dialog |
 | `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
-| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
+| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux / Windows left click, ADR 0032 / 0064), Linux `ksni` menu and Windows native menu from one model (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
