@@ -11,16 +11,17 @@ on Windows, no feature is dropped for good; "ideally all Windows versions still 
 "Make the app run on Windows as well. There too I'd like – if possible – the tray menu like on Linux and macOS."
 (translated, 2026-11-29). Same code base and UI, OS code only in `molecp-platform` (ADR 0028).
 
-**Supported Windows = every version Microsoft still supports** (state 2026-12): Windows 11 23H2+ / 24H2 / 25H2,
-Windows 11 LTSC 2024, Windows 10 22H2 (ESU), Windows 10 Enterprise LTSC 2021 and LTSC 2019 (1809, until 2029).
-x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences of the old versions:
-- Windows 10 1809 ships Win32-OpenSSH **7.7** – no FIDO keys, no `(user@host)` prefix on server prompts (ADR 0046
-  needs ≥ 8.4). Requirements flags ssh < 8.4 as today and names the newer Win32-OpenSSH (MSI from its GitHub
-  release; winget is missing on LTSC). The app runs, logins with such an ssh are refused with that hint.
-- LTSC editions have no WebView2 and no winget preinstalled → the NSIS installer bootstraps WebView2; Requirements
-  shows a download link where `winget` is absent.
-- Windows Hello, toasts, `NotifyIpInterfaceChange`, `CM_Register_Notification`, named pipes, Job Objects exist on all
-  of them; the phase checklists run on Windows 11 and Windows 10 22H2 (VM on the test PC).
+**Supported Windows: Windows 10 22H2 (build 19045) and later** (user, 2026-12-13: "Windows 10 22H2 and later
+should be enough – we should not go back to LTSC 2019", translated) – Windows 11 23H2 / 24H2 / 25H2 and LTSC 2024
+included; older builds (LTSC 2019 / 2021) are not a target. The installer refuses older builds with a clear message.
+x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
+- Windows 10 22H2 ships Win32-OpenSSH **8.1** (Windows 11: 8.6 … 9.5) – no FIDO keys (need ≥ 8.9) and no
+  `(user@host)` prefix on server prompts (ADR 0046 needs ≥ 8.4). Requirements flags ssh < 8.4 as today and shows
+  `winget install Microsoft.OpenSSH.Preview` (winget ships with Windows 10 22H2 via App Installer); `Tools::detect`
+  prefers that install. Logins with an older ssh are refused with that hint.
+- WebView2 is preinstalled on both; the NSIS installer still bootstraps it if it was removed.
+- Windows Hello, toasts, `NotifyIpInterfaceChange`, `CM_Register_Notification`, named pipes, Job Objects exist on
+  both; the phase checklists run on Windows 11 (test PC) and Windows 10 22H2 (VM on the test PC).
 
 ## Starting point (inventory 2026-12-13, main `aef53f7`)
 - `cargo check --target x86_64-pc-windows-gnu` (this session, Linux host): the **six pure crates** (`molecp-core`,
@@ -243,8 +244,8 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences of the old 
   machine over the LAN. Checklist per phase: tunnels, Test Login, Data tab, file browser, log modules, Monitor, API
   module, MCP from Claude Desktop / Claude Code, tray left/right click, panel with the task bar at the bottom and at
   the top, 100 % / 150 % scaling, light/dark.
-- Windows versions: Windows 11 (test PC) and a Windows 10 22H2 VM; spot checks on LTSC 2019 (old ssh, no WebView2)
-  for the Requirements hints and the installer.
+- Windows versions: Windows 11 (test PC) and a Windows 10 22H2 VM – there also with the built-in ssh 8.1 for the
+  Requirements hint and the refused login.
 - Faster loop: Claude Code on the Windows PC (the user installs it) runs the spike, `cargo test` / clippy natively
   and starts the app between iterations; cloud sessions keep doing the cross-checks.
 - Only the user can test: Windows Hello with a YubiKey, a real network switch, toasts and SmartScreen.
