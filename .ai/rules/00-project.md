@@ -150,8 +150,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/memfile.rs` | Memory file for a decrypted `SQLite` copy (Linux memfd, macOS 0600 temp file – ADR 0052) |
 | `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service / Windows Credential Manager (ADR 0064), the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
-| `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
-| `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
+| `platform/src/fido.rs` | Security key plugged in? (IOKit / udev / Windows device manager, usage page `0xF1D0`, never opens the device) |
+| `platform/src/net.rs` | Network change detection (LAN ↔ WLAN; Windows: adapter list polled) |
 | `platform/src/mounts.rs` | Mount table (`getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo`) and unmount helpers |
 | `platform/src/peer.rs` | IPC sockets and peer lookups for the askpass peer check (ADR 0022) |
 | `platform/src/command.rs` | `command()` for external tools: children get no AppImage library/data paths |
@@ -159,7 +159,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/procs.rs` | Parent pid, executable path, argv, process list, descendants, signals |
 | `platform/src/terminal.rs` | Opens a terminal running a command script (Windows: Windows Terminal or a console window with an argument array – ADR 0064) |
 | `platform/src/tools.rs` | Where external programs are installed per OS: ssh, curl, AWS CLI candidates, `.exe` names, Windows database client folders (ADR 0064) |
-| `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart) |
+| `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart / Windows Run value) |
 | `platform/src/notify.rs` | Notifications with a click action (dropped tunnels) |
 | `platform/src/time.rs` | Local timestamps without a date crate |
 | `platform/src/ids.rs` | UUID text for connections/logins/query tabs; OS randomness (`/dev/urandom`) for OAuth |

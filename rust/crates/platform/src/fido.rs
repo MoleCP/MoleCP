@@ -10,6 +10,9 @@
 //! - Linux: kernel uevents (`NETLINK_KOBJECT_UEVENT`, plain socket, no libudev) for the `hidraw` subsystem as a
 //!   trigger, then the usage page from `/sys/class/hidraw/*/device/report_descriptor` (sysfs, world readable) – never
 //!   `/dev/hidraw*`. Without the uevent socket (container, restricted kernel) sysfs is polled every 2 s.
+//! - Windows (ADR 0064): the device manager's list of present HID devices, polled every 2 s – a FIDO interface carries
+//!   the usage page in its compatible ids (`HID_DEVICE_UP:F1D0_U:0001`); Windows refuses to open FIDO devices to
+//!   non-admin processes anyway (`WebAuthn` owns them).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -165,6 +168,12 @@ pub fn scan_hidraw(root: &Path) -> BTreeSet<String> {
             is_fido_descriptor(&descriptor).then_some(name)
         })
         .collect()
+}
+
+/// Windows: a HID device whose compatible ids name the FIDO usage page (`HID_DEVICE_UP:F1D0_U:0001`).
+pub fn is_fido_compatible_id(ids: &[String]) -> bool {
+    ids.iter()
+        .any(|id| id.to_ascii_uppercase().starts_with("HID_DEVICE_UP:F1D0"))
 }
 
 /// The identity is a security key: its public key type starts with `sk-` (e.g. `sk-ssh-ed25519@openssh.com`).
@@ -574,7 +583,61 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+mod imp {
+    use super::{DeviceTracker, FidoError, KeyCallbacks, is_fido_compatible_id};
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::Sender;
+    use std::time::{Duration, Instant};
+
+    const POLL_INTERVAL: Duration = Duration::from_secs(2);
+    const STOP_CHECK: Duration = Duration::from_millis(500);
+
+    fn scan() -> std::io::Result<BTreeSet<String>> {
+        Ok(crate::ffi::windows::hid_devices()?
+            .into_iter()
+            .filter(|(_, ids)| is_fido_compatible_id(ids))
+            .map(|(id, _)| id)
+            .collect())
+    }
+
+    pub fn run(
+        present: &AtomicBool,
+        stop: &AtomicBool,
+        callbacks: &KeyCallbacks,
+        ready: &Sender<Result<(), FidoError>>,
+    ) {
+        let mut tracker = DeviceTracker::default();
+        match scan() {
+            Ok(devices) => {
+                tracker.replace(devices);
+            }
+            Err(e) => {
+                let _ = ready.send(Err(FidoError::Io(e)));
+                return;
+            }
+        }
+        present.store(tracker.is_present(), Ordering::Relaxed);
+        let _ = ready.send(Ok(()));
+        let mut last_scan = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(STOP_CHECK);
+            if last_scan.elapsed() < POLL_INTERVAL {
+                continue;
+            }
+            last_scan = Instant::now();
+            // a failed scan changes nothing (never a "removed" on a read error – it could end connections)
+            if let Ok(devices) = scan() {
+                let transition = tracker.replace(devices);
+                present.store(tracker.is_present(), Ordering::Relaxed);
+                callbacks.emit(transition);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use super::{FidoError, KeyCallbacks};
     use std::sync::atomic::AtomicBool;
@@ -694,7 +757,23 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn windows_compatible_ids() {
+        let yubikey = [
+            "HID_DEVICE_SYSTEM_FIDO".to_owned(),
+            "HID_DEVICE_UP:F1D0_U:0001".to_owned(),
+        ];
+        assert!(is_fido_compatible_id(&yubikey));
+        assert!(is_fido_compatible_id(&["hid_device_up:f1d0_u:0001".to_owned()]));
+        let keyboard = [
+            "HID_DEVICE_SYSTEM_KEYBOARD".to_owned(),
+            "HID_DEVICE_UP:0001_U:0006".to_owned(),
+        ];
+        assert!(!is_fido_compatible_id(&keyboard));
+        assert!(!is_fido_compatible_id(&[]));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn watcher_starts_and_stops() {
         let w = SecurityKeyWatcher::start(KeyCallbacks {

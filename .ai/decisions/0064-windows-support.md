@@ -117,3 +117,9 @@ installers' version folders, winget's `Links`, `PATH`). Terminals: Windows Termi
 with an argument array (no script file) and outside the job, so they stay open when the app quits. Requirements copy
 `winget install --exact --id …` commands joined with `;` (Windows `PowerShell` 5.1 has no `&&`). Mounts report "not
 available on Windows yet"; ClickHouse and Redis have no Windows client until their own protocol clients exist.
+
+Phase 3 (watchers): the network signature comes from `GetAdaptersAddresses` (adapters that are up; virtual switches
+of Hyper-V / WSL, VirtualBox, VMware and loopback left out), the security key watcher reads the device manager's
+present HID devices and their compatible ids (`HID_DEVICE_UP:F1D0`) – both polled every 2 s, no device is opened.
+"Open at login" is the `MoleCP` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Task Manager lists it
+under Startup apps); Reset removes it.

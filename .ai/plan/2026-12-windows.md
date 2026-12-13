@@ -257,8 +257,14 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
       AppUserModelID of the installer's shortcut, phase 4); dialog focus against the foreground lock, What's new
       window without activation, setup wizard at first start – all on the PC.
 ### Phase 3 – watchers and polish
-- [ ] Network watcher, security key watcher (removal → disconnect/lock), Windows Hello unlock, toasts with actions,
-      autostart, light/dark task bar icon.
+- [x] Network watcher: `GetAdaptersAddresses` polled every 2 s (adapters that are up, their addresses and default
+      gateways; Hyper-V / WSL / VirtualBox / VMware switches and loopback left out), same signature + debounce.
+- [x] Security key watcher: the device manager's present HID devices (SetupAPI), FIDO by the compatible id
+      `HID_DEVICE_UP:F1D0`, polled every 2 s – never opened; a failed scan changes nothing.
+- [x] Autostart: the `MoleCP` value of `HKCU\…\CurrentVersion\Run` (quoted command line); Reset removes it.
+- [ ] Windows Hello unlock (`UserConsentVerifier`) and toasts with actions – WinRT, i.e. the `windows` crate that
+      Tauri already builds as a direct dependency of `molecp-platform`: needs the user's OK (ADR 0001); light/dark
+      task bar icon.
 - [ ] Windows Hello security key login: `ssh_output` cases, cancel = "Login cancelled" (never a PIN rejection).
 - [ ] WebView2 look (`data-os="windows"`), high DPI (150 %), file browser drag out to Explorer.
 ### Phase 4 – packaging and docs

@@ -500,3 +500,299 @@ pub mod credentials {
         }
     }
 }
+
+/// One network adapter that is up (`net::NetworkWatcher`, ADR 0064).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adapter {
+    /// The adapter's GUID name – stable, unlike the friendly name the user can change.
+    pub name: String,
+    /// Loopback, or a virtual switch of Hyper-V / WSL, `VirtualBox` or `VMware`: comes and goes with VMs, never a
+    /// network change (the `docker0` / `vboxnet` rule of Unix).
+    pub virtual_switch: bool,
+    pub addresses: Vec<std::net::IpAddr>,
+    pub gateways: Vec<std::net::IpAddr>,
+}
+
+/// Every adapter whose state is up, with its unicast addresses and default gateways (`GetAdaptersAddresses`).
+pub fn network_adapters() -> std::io::Result<Vec<Adapter>> {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 16 * 1024;
+    // u64 elements keep the buffer aligned for IP_ADAPTER_ADDRESSES_LH; a few tries – adapters may appear between
+    // the size query and the read
+    for _ in 0..4 {
+        let mut buffer = vec![0u64; usize::try_from(size).unwrap_or(16 * 1024).div_ceil(8)];
+        let first: *mut IP_ADAPTER_ADDRESSES_LH = buffer.as_mut_ptr().cast();
+        // SAFETY: the buffer holds `size` bytes, aligned; GetAdaptersAddresses writes a linked list into it whose
+        // pointers stay inside the buffer, which lives until the list was copied into owned values below.
+        let status =
+            unsafe { GetAdaptersAddresses(u32::from(AF_UNSPEC), flags, std::ptr::null(), first, &raw mut size) };
+        match status {
+            ERROR_SUCCESS => {}
+            ERROR_NO_DATA => return Ok(Vec::new()),
+            ERROR_BUFFER_OVERFLOW => continue,
+            code => {
+                return Err(std::io::Error::from_raw_os_error(
+                    i32::try_from(code).unwrap_or(i32::MAX),
+                ));
+            }
+        }
+        let mut adapters = Vec::new();
+        let mut current = first;
+        // SAFETY: walks the list GetAdaptersAddresses returned (NULL-terminated `Next` chains); strings are
+        // NUL-terminated and read through `wide_text`.
+        unsafe {
+            while let Some(a) = current.as_ref() {
+                current = a.Next;
+                if a.OperStatus != IfOperStatusUp {
+                    continue;
+                }
+                let name = if a.AdapterName.is_null() {
+                    String::new()
+                } else {
+                    std::ffi::CStr::from_ptr(a.AdapterName.cast())
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let description = wide_text(a.Description).to_ascii_lowercase();
+                let friendly = wide_text(a.FriendlyName).to_ascii_lowercase();
+                let virtual_switch = a.IfType == IF_TYPE_SOFTWARE_LOOPBACK
+                    || friendly.starts_with("vethernet")
+                    || ["hyper-v virtual", "virtualbox host-only", "vmware virtual", "loopback"]
+                        .iter()
+                        .any(|v| description.contains(v));
+                let mut addresses = Vec::new();
+                let mut unicast = a.FirstUnicastAddress;
+                while let Some(u) = unicast.as_ref() {
+                    addresses.extend(socket_address(&u.Address));
+                    unicast = u.Next;
+                }
+                let mut gateways = Vec::new();
+                let mut gateway = a.FirstGatewayAddress;
+                while let Some(g) = gateway.as_ref() {
+                    gateways.extend(socket_address(&g.Address));
+                    gateway = g.Next;
+                }
+                adapters.push(Adapter {
+                    name,
+                    virtual_switch,
+                    addresses,
+                    gateways,
+                });
+            }
+        }
+        return Ok(adapters);
+    }
+    Err(std::io::Error::other("the adapter list kept growing"))
+}
+
+/// A NUL-terminated wide string (NULL → empty).
+///
+/// # Safety
+/// `text` is NULL or points to a NUL-terminated UTF-16 string.
+unsafe fn wide_text(text: *const u16) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    // SAFETY: the caller guarantees the NUL terminator.
+    unsafe {
+        let mut length = 0;
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
+    }
+}
+
+/// IPv4 / IPv6 address of a `SOCKET_ADDRESS` (None for other families or a short buffer).
+///
+/// # Safety
+/// `address.lpSockaddr` is NULL or points to `iSockaddrLength` readable bytes.
+unsafe fn socket_address(
+    address: &windows_sys::Win32::Networking::WinSock::SOCKET_ADDRESS,
+) -> Option<std::net::IpAddr> {
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+    let length = usize::try_from(address.iSockaddrLength).ok()?;
+    // SAFETY: the family is read only after checking the pointer; each struct is read only when the length the
+    // system reported covers it (read_unaligned: no alignment assumption).
+    unsafe {
+        let raw = address.lpSockaddr.as_ref()?;
+        match raw.sa_family {
+            AF_INET if length >= std::mem::size_of::<SOCKADDR_IN>() => {
+                let v4 = std::ptr::read_unaligned(address.lpSockaddr.cast::<SOCKADDR_IN>());
+                Some(std::net::IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(
+                    v4.sin_addr.S_un.S_addr,
+                ))))
+            }
+            AF_INET6 if length >= std::mem::size_of::<SOCKADDR_IN6>() => {
+                let v6 = std::ptr::read_unaligned(address.lpSockaddr.cast::<SOCKADDR_IN6>());
+                Some(std::net::IpAddr::V6(std::net::Ipv6Addr::from(v6.sin6_addr.u.Byte)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Present HID devices as (instance id, compatible ids) – `fido` picks the FIDO ones by the usage page in the ids
+/// (`HID_DEVICE_UP:F1D0_U:0001`). Registry data of the device manager only: the device is never opened (Windows
+/// refuses that to non-admin processes for FIDO keys anyway, and it would compete with ssh's `WebAuthn` call).
+pub fn hid_devices() -> std::io::Result<Vec<(String, Vec<String>)>> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_COMPATIBLEIDS, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
+    };
+
+    let enumerator = wide(std::ffi::OsStr::new("HID"));
+    // SAFETY: the enumerator is a NUL-terminated wide string; the returned set is destroyed below on every path.
+    let set = unsafe {
+        SetupDiGetClassDevsW(
+            std::ptr::null(),
+            enumerator.as_ptr(),
+            std::ptr::null_mut(),
+            DIGCF_PRESENT | DIGCF_ALLCLASSES,
+        )
+    };
+    if set == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut devices = Vec::new();
+    for index in 0u32..4096 {
+        let mut data = SP_DEVINFO_DATA {
+            cbSize: u32::try_from(std::mem::size_of::<SP_DEVINFO_DATA>()).unwrap_or(0),
+            ..SP_DEVINFO_DATA::default()
+        };
+        // SAFETY: `data` is initialized with its size; the set is valid until destroyed below.
+        if unsafe { SetupDiEnumDeviceInfo(set, index, &raw mut data) } == 0 {
+            break; // ERROR_NO_MORE_ITEMS (or a broken entry – the rest is not reachable either)
+        }
+        let mut id = [0u16; 512];
+        let mut needed = 0u32;
+        // SAFETY: the buffer length is passed in wide characters, as the API expects.
+        let ok = unsafe {
+            SetupDiGetDeviceInstanceIdW(
+                set,
+                &raw const data,
+                id.as_mut_ptr(),
+                u32::try_from(id.len()).unwrap_or(0),
+                &raw mut needed,
+            )
+        };
+        if ok == 0 {
+            continue;
+        }
+        let id_len = id.iter().position(|c| *c == 0).unwrap_or(id.len());
+        // u16 elements keep the REG_MULTI_SZ buffer aligned; the length is passed in bytes
+        let mut ids = [0u16; 2048];
+        // SAFETY: the buffer size in bytes matches the array; the property is a REG_MULTI_SZ of wide strings.
+        let ok = unsafe {
+            SetupDiGetDeviceRegistryPropertyW(
+                set,
+                &raw const data,
+                SPDRP_COMPATIBLEIDS,
+                std::ptr::null_mut(),
+                ids.as_mut_ptr().cast(),
+                u32::try_from(ids.len() * 2).unwrap_or(0),
+                &raw mut needed,
+            )
+        };
+        let compatible = if ok == 0 {
+            Vec::new()
+        } else {
+            ids.split(|c| *c == 0)
+                .take_while(|s| !s.is_empty())
+                .map(String::from_utf16_lossy)
+                .collect()
+        };
+        devices.push((String::from_utf16_lossy(&id[..id_len]), compatible));
+    }
+    // SAFETY: `set` came from SetupDiGetClassDevsW and is destroyed once.
+    unsafe { SetupDiDestroyDeviceInfoList(set) };
+    Ok(devices)
+}
+
+/// One string value below `HKEY_CURRENT_USER` – "Open at login" is the value `MoleCP` of
+/// `Software\Microsoft\Windows\CurrentVersion\Run` (ADR 0064).
+pub mod user_registry {
+    use std::io;
+
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    };
+
+    use super::wide;
+
+    fn error(code: WIN32_ERROR) -> io::Error {
+        io::Error::from_raw_os_error(i32::try_from(code).unwrap_or(i32::MAX))
+    }
+
+    /// `Ok(None)` when the value does not exist.
+    pub fn get(key: &str, name: &str) -> io::Result<Option<String>> {
+        let (key, name) = (wide(key.as_ref()), wide(name.as_ref()));
+        let mut buffer = vec![0u16; 1024];
+        for _ in 0..3 {
+            let mut bytes = u32::try_from(buffer.len() * 2).unwrap_or(u32::MAX);
+            // SAFETY: key and name are NUL-terminated; the buffer holds `bytes` bytes; RRF_RT_REG_SZ makes the
+            // system NUL-terminate the string it writes.
+            let status = unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    buffer.as_mut_ptr().cast(),
+                    &raw mut bytes,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => {
+                    let length = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+                    return Ok(Some(String::from_utf16_lossy(&buffer[..length])));
+                }
+                ERROR_FILE_NOT_FOUND => return Ok(None),
+                ERROR_MORE_DATA => buffer.resize(usize::try_from(bytes).unwrap_or(0) / 2 + 1, 0),
+                code => return Err(error(code)),
+            }
+        }
+        Err(io::Error::other("registry value keeps growing"))
+    }
+
+    pub fn set(key: &str, name: &str, value: &str) -> io::Result<()> {
+        let (key, name, data) = (wide(key.as_ref()), wide(name.as_ref()), wide(value.as_ref()));
+        // SAFETY: all strings are NUL-terminated; the size covers the data including its terminator.
+        let status = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                data.as_ptr().cast(),
+                u32::try_from(data.len() * 2).unwrap_or(u32::MAX),
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(error(status))
+        }
+    }
+
+    /// Removes the value; a missing one is fine.
+    pub fn delete(key: &str, name: &str) -> io::Result<()> {
+        let (key, name) = (wide(key.as_ref()), wide(name.as_ref()));
+        // SAFETY: both strings are NUL-terminated.
+        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
+        match status {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            code => Err(error(code)),
+        }
+    }
+}
