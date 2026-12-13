@@ -30,3 +30,8 @@ publishing automatically (a wrong tag would ship at once); QEMU-emulated arm64 (
 **Addendum 2026-12-08 (ADR 0057):** macOS ships as a disk image `MoleCP_<version>_macos_universal.dmg` (local builds
 `release/MoleCP.dmg`), no ZIP any more. The release notes start with a "which file do I need" table; the app's update
 check links the file for the user's computer by its exact name.
+
+**Addendum 2026-12-13:** the user guide is Markdown (`docs/guide/user-guide.md`, screenshots in `docs/guide/img`),
+no PDF any more – GitHub renders it, nothing has to be rendered or committed before a tag, and the release has no
+guide file. The release notes link the guide at the tagged commit. (User, translated: "we can probably drop the PDF
+guide. A Markdown file is enough.")

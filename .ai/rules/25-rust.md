@@ -95,7 +95,7 @@ general rules in `15-coding.md` apply as well.
   - `MOLECP_BIN=$HOME/Library/Caches/molecp-cargo/debug/molecp-cli tests/regression.sh` – the regression suite (default:
     the debug CLI; must stay green, also with the bundled `rust/dist/MoleCP.app/Contents/MacOS/molecp-cli`).
   - `cd rust/ui && npm run build` (vue-tsc strict + vite); `npm run dev` + browser = UI against the mocks.
-  - `rust/build.sh` – full build: every platform this machine can build + guide PDF + `SHA256SUMS` in `rust/release/`
+  - `rust/build.sh` – full build: every platform this machine can build + `SHA256SUMS` in `rust/release/`
     (the steps below; skipped platforms are listed at the end). Unknown options exit 2.
   - `rust/build.sh --macos` – universal release app → `rust/dist/MoleCP.app` + `rust/release/MoleCP.dmg` (`hdiutil create`, ADR 0057)
     (helpers `molecp-askpass`, `molecp-cli` in `Contents/MacOS`, ad-hoc + hardened runtime via Tauri's signer).

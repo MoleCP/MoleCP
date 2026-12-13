@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds the Rust + Tauri app (ADR 0028) into rust/release/ (and the macOS app into rust/dist/).
-#   rust/build.sh              full build: every platform this machine can build, plus the user guide PDF and
-#                              SHA256SUMS – on a Mac: macOS universal ZIP + Linux amd64 and arm64; on Linux: Linux
+#   rust/build.sh              full build: every platform this machine can build, plus SHA256SUMS –
+#                              on a Mac: macOS universal ZIP + Linux amd64 and arm64; on Linux: Linux
 #                              amd64 and arm64. A foreign Linux architecture runs emulated in Docker and is skipped
 #                              (with a hint) when Docker cannot emulate it.
 #   rust/build.sh --macos      macOS only: universal "MoleCP.app" (arm64 + x86_64) → rust/dist/, ZIP → rust/release/
@@ -210,10 +210,6 @@ build_linux() {
 (( LINUX )) && build_linux
 (( FULL && ! ON_MAC )) && SKIPPED+=("macOS (needs a Mac)")
 
-if (( FULL )); then
-    # The user guide ships with every release (rendered separately: docs/guide/render.sh).
-    cp ../docs/MoleCP-User-Guide.pdf release/
-fi
 # Checksums of everything in rust/release/ (also after a partial build – the file lists what is there now).
 (
     cd release

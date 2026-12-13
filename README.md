@@ -272,7 +272,7 @@ every assistant alike.
 
 <p align="center"><img src="docs/guide/img/connections.png" width="860" alt="Connections: connections with their modules"></p>
 
-The [user guide](docs/MoleCP-User-Guide.pdf) explains every tab with screenshots.
+The [user guide](docs/guide/user-guide.md) explains every tab with screenshots.
 
 ## Install
 
@@ -374,8 +374,7 @@ Project rules (toolchain, coding, SSH and security-key pitfalls), decision recor
 
 ## Documentation
 
-- [User guide (PDF)](docs/MoleCP-User-Guide.pdf) – source `docs/guide/user-guide.html`, dark-mode screenshots from the
-  mock UI (`docs/guide/shots.mjs`)
+- [User guide](docs/guide/user-guide.md) – dark-mode screenshots from the mock UI (`docs/guide/shots.mjs`)
 - [CHANGELOG.md](CHANGELOG.md) – changes per build
 - [Troubleshooting](.ai/troubleshooting.md) – error messages → cause → fix
 - [Decision records](.ai/decisions/) – why things are built the way they are

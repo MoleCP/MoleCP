@@ -22,8 +22,8 @@ building the app (toolchain, SSH/security-key pitfalls, verification workflow, f
 - `.ai/plan/` – plans: template (`README.md`), history (`2026-10-molecp.md`), ideas (`backlog.md` –
   check before proposing new features).
 - `CHANGELOG.md` – user-facing changes (English); add an entry for every release.
-- `docs/guide/` – English user guide (HTML + mock-UI screenshots) → `docs/guide/render.sh` →
-  `docs/MoleCP-User-Guide.pdf`; update it with user-visible changes and ship the PDF with every release.
+- `docs/guide/user-guide.md` – English user guide (Markdown + mock-UI screenshots in `docs/guide/img`); update it
+  with user-visible changes.
 - `AGENTS.md` – the same pointers for other AI tools; keep both files in sync.
 
 ## Keeping this up to date

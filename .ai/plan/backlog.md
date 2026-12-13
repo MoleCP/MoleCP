@@ -6,7 +6,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Developer ID signing + notarization (needs an Apple developer account) → no Gatekeeper warning, stable
   Keychain access across updates (fewer macOS password prompts).
 - GitHub (prepared 2026-11-28: CI, templates, SECURITY/CONTRIBUTING): license MIT (2026-11-28); open – public or private, release
-  builds as GitHub release assets (ZIP, deb, AppImage, user guide PDF) instead of files in the repo, a release
+  builds as GitHub release assets (ZIP, deb, AppImage; the user guide is Markdown in the repo) instead of files in the repo, a release
   workflow.
 - Self-installing updates (postponed by the user 2026-12-08, ADR 0057 only suggests): for the Linux AppImage a
   download over curl, a signature check with `ssh-keygen -Y verify` against a public key built into the app (signing

@@ -24,7 +24,7 @@ or explicit discard), migration from the former single item.
       `secrets_recover`, `secrets_discard`, `secrets_key_source`, Reset removes the key.
 - [x] UI: Settings → Keychain → "Master key" (`MasterKeyPane.vue`), mocks.
 - [x] Docs: ADR 0043, rules, troubleshooting, changelog, guide text.
-- [ ] User test on the work Mac (below); guide screenshot + PDF with the next release.
+- [ ] User test on the work Mac (below); guide screenshot with the next release.
 
 ## Verification
 - Automatic (Linux container): unit tests of `sealed` and `sealed_store` (migration, missing/wrong key never

@@ -12,6 +12,8 @@ entries are sorted by build date, newest first.
   4xx orange. Log rotation is followed; Pause holds the view while reading goes on; scrolling up stops following.
   Works with every login, also SFTP-only ones. Reading stops with Stop, Disconnect, the module's transfer limit, or
   a minute after the window was closed or hidden.
+- **User guide in Markdown**: the guide is now `docs/guide/user-guide.md` (readable on GitHub, linked from the
+  release notes) instead of a PDF attached to each release.
 
 ### Build 2026-12-12
 

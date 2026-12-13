@@ -19,7 +19,7 @@
 
 ## Release / distribution
 - `rust/build.sh` (full build) → `rust/release/`: `MoleCP.dmg` (macOS disk image, universal arm64 + x86_64, ad-hoc signed
-  with hardened runtime, `ditto` keeps the signature; no ZIP since 2026-12-08 – ADR 0057), `.deb` + AppImage per Linux architecture, the guide PDF and
+  with hardened runtime, `ditto` keeps the signature; no ZIP since 2026-12-08 – ADR 0057), `.deb` + AppImage per Linux architecture and
   `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Connections → Export → Team); the colleague imports it in Connections (an empty Connect tab offers
   "Open Connections…"; the first import is saved automatically).
 - GitHub Releases (ADR 0038): tag `v<version>` → the release workflow builds a draft release with the same files
@@ -30,8 +30,8 @@
   `xattr -dr com.apple.quarantine "/Applications/MoleCP.app"` or System Settings → Privacy &
   Security → Open Anyway (right-click → Open no longer works since macOS 15).
 - Real fix would be a Developer ID certificate + notarization (company Apple developer account) – not available yet.
-- User guide: `docs/guide/user-guide.html` (English, screenshots in `docs/guide/img` from the mock UI – never real
-  hosts) → `docs/guide/render.sh` → `docs/MoleCP-User-Guide.pdf`. Ship the PDF with every release; update text and
+- User guide: `docs/guide/user-guide.md` (English Markdown, screenshots in `docs/guide/img` from the mock UI – never
+  real hosts; no PDF since 2026-12-13, ADR 0038 addendum). The release notes link it; update text and
   screenshots when the UI changes.
 - Defaults for new users: tray (menu bar) icon on, open at login on (login item / autostart), Keychain auto-fill on.
 - MoleCP → Requirements shows each external tool's status and copies its install command; keep it in sync when a
