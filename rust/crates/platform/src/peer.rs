@@ -340,11 +340,7 @@ mod tests {
         let path = socket_path("askpass");
         let text = path.to_string_lossy();
         assert!(text.starts_with(r"\\.\pipe\molecp-askpass-S-1-"), "{text}");
-        assert!(
-            matches!(bind_private(&path), Err(BindError::Io(..))),
-            "no pipe server before phase 1"
-        );
-        assert!(!is_served(&path));
+        // binding is tested in `pipe` with own names – tests never bind the app's pipes (`10-workflow.md`)
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
