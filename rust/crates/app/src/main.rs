@@ -70,9 +70,10 @@ fn main() {
     // the bundled molecp-cli cannot be registered – 2026-11-29): hand over to it before anything of the app starts.
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "--mcp") {
-        let cli = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("molecp-cli")));
+        let cli = std::env::current_exe().ok().and_then(|exe| {
+            exe.parent()
+                .map(|dir| dir.join(molecp_platform::tools::executable_name("molecp-cli")))
+        });
         if let Some(cli) = cli {
             let error = molecp_platform::procs::exec(&cli, &args);
             eprintln!("molecp-cli could not be started: {error}");

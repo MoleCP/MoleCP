@@ -34,9 +34,14 @@ pub enum Status {
     Outdated,
 }
 
-/// `'…'` for a POSIX shell (a `'` inside becomes `'\''`).
+/// `'…'` for the shell the user pastes the copied command into: a POSIX shell (a `'` inside becomes `'\''`), on
+/// Windows `PowerShell` (`''` – ADR 0064).
 fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+    if std::env::consts::OS == "windows" {
+        format!("'{}'", text.replace('\'', "''"))
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
 }
 
 /// How a client's config file lists MCP servers.
@@ -142,51 +147,66 @@ pub fn cursor_config() -> PathBuf {
     molecp_platform::paths::home().join(".cursor/mcp.json")
 }
 
-/// Claude Desktop's config file (macOS `~/Library/Application Support/Claude`, Linux `$XDG_CONFIG_HOME/Claude`).
+/// Claude Desktop's config file (macOS `~/Library/Application Support/Claude`, Linux `$XDG_CONFIG_HOME/Claude`,
+/// Windows `%APPDATA%\Claude`).
 pub fn claude_desktop_config() -> PathBuf {
-    let home = molecp_platform::paths::home();
-    if std::env::consts::OS == "macos" {
-        home.join("Library/Application Support/Claude/claude_desktop_config.json")
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|d| !d.is_empty())
-            .map_or_else(|| home.join(".config"), PathBuf::from)
-            .join("Claude/claude_desktop_config.json")
-    }
+    molecp_platform::paths::app_settings_root()
+        .join("Claude")
+        .join("claude_desktop_config.json")
 }
 
+/// Installed as a macOS bundle, one of the Linux binaries or (Windows) one of the files below `%LOCALAPPDATA%`.
 fn app_installed(name: &str, linux_binaries: &[&str]) -> bool {
+    app_installed_with(name, linux_binaries, &[])
+}
+
+fn app_installed_with(name: &str, linux_binaries: &[&str], windows_local: &[&str]) -> bool {
     let home = molecp_platform::paths::home();
     let mut candidates = vec![
         PathBuf::from(format!("/Applications/{name}.app")),
         home.join(format!("Applications/{name}.app")),
     ];
     candidates.extend(linux_binaries.iter().map(PathBuf::from));
+    if let Some(local) = molecp_platform::paths::local_app_data() {
+        candidates.extend(windows_local.iter().map(|rel| local.join(rel)));
+    }
     candidates.iter().any(|p| p.exists())
 }
 
 /// Cursor was renamed Grok Build on 2026-11-30; installs may still carry the former bundle name, so both count.
 pub fn cursor_installed() -> bool {
-    app_installed(
+    app_installed_with(
         "Cursor",
         &["/usr/bin/cursor", "/opt/Cursor/cursor", "/usr/share/cursor/cursor"],
+        &["Programs/cursor/Cursor.exe"],
     ) || app_installed("Grok Build", &[])
 }
 
+/// Windows: the per-user installer puts Claude Desktop below `%LOCALAPPDATA%\AnthropicClaude`.
 pub fn claude_desktop_installed() -> bool {
-    app_installed("Claude", &["/usr/bin/claude-desktop", "/opt/Claude/claude-desktop"])
+    app_installed_with(
+        "Claude",
+        &["/usr/bin/claude-desktop", "/opt/Claude/claude-desktop"],
+        &["AnthropicClaude/claude.exe"],
+    )
 }
 
-/// Claude Desktop runs (its main executable `…/Claude.app/Contents/MacOS/Claude`, Linux `claude-desktop`).
+/// Claude Desktop runs (its main executable `…/Claude.app/Contents/MacOS/Claude`, Linux `claude-desktop`, Windows
+/// `claude.exe` below `AnthropicClaude` or the Store package `Claude_…` – the Claude Code CLI is `claude.exe` too,
+/// so the folder decides).
 pub fn claude_desktop_running() -> bool {
     molecp_platform::procs::list_processes().is_ok_and(|list| {
         list.iter().any(|p| {
-            p.argv
-                .first()
-                .is_some_and(|a| a.ends_with("/Claude.app/Contents/MacOS/Claude"))
-                || p.program_name() == Some("claude-desktop")
+            p.argv.first().is_some_and(|a| is_claude_desktop_program(a)) || p.program_name() == Some("claude-desktop")
         })
     })
+}
+
+fn is_claude_desktop_program(argv0: &str) -> bool {
+    let lower = argv0.to_ascii_lowercase().replace('\\', "/");
+    argv0.ends_with("/Claude.app/Contents/MacOS/Claude")
+        || (lower.ends_with("/claude.exe")
+            && (lower.contains("/anthropicclaude/") || lower.contains("/windowsapps/claude_")))
 }
 
 /// Status of our entry in a config file with `mcpServers` at the top level.
@@ -246,6 +266,7 @@ pub fn claude_code_installed() -> bool {
         PathBuf::from("/usr/bin/claude"),
         home.join(".local/bin/claude"),
         home.join(".claude/local/claude"),
+        home.join(".local").join("bin").join("claude.exe"),
     ]
     .iter()
     .any(|p| p.exists())
@@ -348,7 +369,10 @@ pub fn is_our_command(command: &str, binary: &str) -> bool {
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    command == binary || name == "molecp-cli" || (name.starts_with("molecp") && name.ends_with(".appimage"))
+    command == binary
+        || name == "molecp-cli"
+        || name == "molecp-cli.exe"
+        || (name.starts_with("molecp") && name.ends_with(".appimage"))
 }
 
 /// Reset (ADR 0039): removes our entry from a client's config file (Claude Desktop, Cursor), keeping every other key;
@@ -524,13 +548,10 @@ impl Client {
             Self::Codex => env_dir("CODEX_HOME")
                 .unwrap_or_else(|| home.join(".codex"))
                 .join("config.toml"),
-            Self::VsCode => {
-                if std::env::consts::OS == "macos" {
-                    home.join("Library/Application Support/Code/User/mcp.json")
-                } else {
-                    xdg_config().join("Code/User/mcp.json")
-                }
-            }
+            Self::VsCode => molecp_platform::paths::app_settings_root()
+                .join("Code")
+                .join("User")
+                .join("mcp.json"),
             Self::CopilotCli => env_dir("COPILOT_HOME")
                 .unwrap_or_else(|| home.join(".copilot"))
                 .join("mcp-config.json"),
@@ -559,9 +580,10 @@ impl Client {
             Self::ClaudeDesktop => claude_desktop_installed(),
             Self::Codex => bin_exists("codex") || app_installed("Codex", &[]) || home.join(".codex").is_dir(),
             Self::VsCode => {
-                app_installed(
+                app_installed_with(
                     "Visual Studio Code",
                     &["/usr/bin/code", "/usr/share/code/code", "/snap/bin/code"],
+                    &["Programs/Microsoft VS Code/Code.exe"],
                 ) || bin_exists("code")
             }
             Self::CopilotCli => bin_exists("copilot") || home.join(".copilot").is_dir(),
@@ -641,10 +663,6 @@ fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from)
 }
 
-fn xdg_config() -> PathBuf {
-    env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| molecp_platform::paths::home().join(".config"))
-}
-
 /// A CLI in the usual install folders (Homebrew, distro, `~/.local/bin`, npm/bun/volta globals).
 fn bin_exists(name: &str) -> bool {
     let home = molecp_platform::paths::home();
@@ -657,7 +675,15 @@ fn bin_exists(name: &str) -> bool {
         home.join(".bun/bin"),
         home.join(".volta/bin"),
     ];
+    // Windows: npm's global wrappers (`%APPDATA%\npm\<name>.cmd`) and the native installers' `~/.local/bin`
+    let windows = [
+        molecp_platform::paths::app_settings_root()
+            .join("npm")
+            .join(format!("{name}.cmd")),
+        home.join(".local").join("bin").join(format!("{name}.exe")),
+    ];
     dirs.iter().any(|d| d.join(name).exists())
+        || (molecp_platform::paths::local_app_data().is_some() && windows.iter().any(|p| p.exists()))
 }
 
 /// `command` of `[mcp_servers.MoleCP]` in a Codex `config.toml` – a line reader for the status only (no TOML

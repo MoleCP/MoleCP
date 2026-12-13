@@ -125,6 +125,36 @@ pub fn config_dir() -> PathBuf {
     }
 }
 
+/// Where desktop apps keep their per-user settings – the folder below which other apps' config files sit (MCP
+/// registration: Claude Desktop, VS Code). macOS `~/Library/Application Support`, Linux `$XDG_CONFIG_HOME` (else
+/// `~/.config`), Windows `%APPDATA%` (roaming – where those apps write, not where MoleCP keeps its own files).
+pub fn app_settings_root() -> PathBuf {
+    #[cfg(windows)]
+    return std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home().join("AppData").join("Roaming"), PathBuf::from);
+    #[allow(unreachable_code)]
+    if cfg!(target_os = "macos") {
+        home().join("Library").join("Application Support")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| home().join(".config"), PathBuf::from)
+    }
+}
+
+/// Windows: `%LOCALAPPDATA%` (programs installed per user live in `Programs` below it); `None` elsewhere.
+pub fn local_app_data() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return Some(
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| home().join("AppData").join("Local"), PathBuf::from),
+    );
+    #[allow(unreachable_code)]
+    None
+}
+
 /// The web view's own folders (storage, caches), named after the bundle id `local.molecp` – removed by the reset's
 /// "Clear Cache & Config" (ADR 0039). macOS: `WebKit` data, caches and HTTP storage below `~/Library`; Linux (`WebKitGTK`):
 /// `$XDG_DATA_HOME/local.molecp` and `$XDG_CACHE_HOME/local.molecp`.

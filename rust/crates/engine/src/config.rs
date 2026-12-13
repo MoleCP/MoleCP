@@ -2,6 +2,7 @@
 //! login. Everything comes from [`EngineConfig`], so tests can point the engine at a temp dir and a local sshd –
 //! they must never touch the user's real runtime / log folders or the running app.
 
+use molecp_platform::tools;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -124,17 +125,16 @@ pub struct Tools {
 impl Tools {
     /// Detects the tools now – call it again when needed (`brew install openssh` without restarting the app).
     pub fn detect() -> Self {
-        let ssh = ["/opt/homebrew/bin/ssh", "/usr/local/bin/ssh", "/usr/bin/ssh"]
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| is_executable(p))
-            .unwrap_or_else(|| PathBuf::from("/usr/bin/ssh"));
+        let candidates = tools::ssh_candidates();
+        let ssh = tools::first_executable(&candidates)
+            .or_else(|| candidates.last().cloned())
+            .unwrap_or_else(|| PathBuf::from(tools::executable_name("ssh")));
         Self::with_ssh(ssh)
     }
 
     pub fn with_ssh(ssh: PathBuf) -> Self {
-        let sftp = ssh.with_file_name("sftp");
-        let scp = ssh.with_file_name("scp");
+        let sftp = ssh.with_file_name(tools::executable_name("sftp"));
+        let scp = ssh.with_file_name(tools::executable_name("scp"));
         Self { ssh, sftp, scp }
     }
 
@@ -145,15 +145,7 @@ impl Tools {
 
     /// `curl` – the HTTP transport of remote MCP servers (ADR 0034; macOS ships it, Linux: distribution package).
     pub fn curl() -> Option<PathBuf> {
-        [
-            "/usr/bin/curl",
-            "/opt/homebrew/opt/curl/bin/curl",
-            "/usr/local/bin/curl",
-            "/bin/curl",
-        ]
-        .iter()
-        .map(PathBuf::from)
-        .find(|p| is_executable(p))
+        tools::first_executable(&tools::curl_candidates())
     }
 
     /// sshfs from the settings, else the usual install locations (macFUSE / FUSE-T / distribution package).
@@ -170,33 +162,13 @@ impl Tools {
     }
 }
 
-/// AWS CLI v2 install locations (official pkg / installer, Homebrew, distribution package).
-pub const AWS_CANDIDATES: &[&str] = &[
-    "/opt/homebrew/bin/aws",
-    "/usr/local/bin/aws",
-    "/usr/bin/aws",
-    "/home/linuxbrew/.linuxbrew/bin/aws",
-];
-
-/// Session Manager plugin – the AWS CLI looks it up in `PATH` (pkg / deb: `/usr/local/…`, Homebrew cask).
-pub const SSM_PLUGIN_CANDIDATES: &[&str] = &[
-    "/opt/homebrew/bin/session-manager-plugin",
-    "/usr/local/bin/session-manager-plugin",
-    "/usr/local/sessionmanagerplugin/bin/session-manager-plugin",
-    "/usr/bin/session-manager-plugin",
-    "/home/linuxbrew/.linuxbrew/bin/session-manager-plugin",
-];
-
 /// The installed AWS CLI and Session Manager plugin (ADR 0047; MoleCP → Requirements shows both).
 pub fn aws_cli() -> Option<PathBuf> {
-    AWS_CANDIDATES.iter().map(PathBuf::from).find(|p| is_executable(p))
+    tools::first_executable(&tools::aws_candidates())
 }
 
 pub fn ssm_plugin() -> Option<PathBuf> {
-    SSM_PLUGIN_CANDIDATES
-        .iter()
-        .map(PathBuf::from)
-        .find(|p| is_executable(p))
+    tools::first_executable(&tools::ssm_plugin_candidates())
 }
 
 /// AWS CLI command of a `cloud: aws-ssm` `ProxyCommand` in the app-internal config (`None` = not installed – the
@@ -207,7 +179,14 @@ pub fn ssm_plugin() -> Option<PathBuf> {
 /// first. Never `$PATH`: ssh runs the command with the user's shell, and fish expands a list variable inside a word
 /// into several words. The candidate paths contain no spaces, so nothing needs quoting.
 pub fn aws_command() -> Option<String> {
-    Some(aws_command_for(&aws_cli()?, ssm_plugin().as_deref()))
+    let aws = aws_cli()?;
+    if cfg!(windows) {
+        // Win32-OpenSSH starts the command without a Unix shell (no `/usr/bin/env`); a GUI app on Windows has the
+        // full `PATH` from the registry, where the plugin's installer put its folder. The path has a space
+        // (`Program Files`) – quoted, which ssh keeps for the proxy command (spike 2026-12-13).
+        return Some(format!("\"{}\"", aws.to_string_lossy()));
+    }
+    Some(aws_command_for(&aws, ssm_plugin().as_deref()))
 }
 
 /// [`aws_command`] for the given binaries (tests).

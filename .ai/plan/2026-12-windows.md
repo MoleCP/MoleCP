@@ -226,17 +226,27 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
       atomically), `command` (`CREATE_NO_WINDOW`, run folder as working folder), Job Object with
       `KILL_ON_JOB_CLOSE` joined at app start, `procs` (Toolhelp, image path, argv via
       `ProcessCommandLineInformation`, terminate).
-- [ ] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe`; `connections.conf` checked with
-      `ssh.exe -G` per alias.
+- [x] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe` / AWS CLI (`platform::tools`:
+      `%ProgramFiles%\OpenSSH` before `System32\OpenSSH`); database clients below Program Files, winget's links and
+      `PATH` (`tools::windows_client_candidates`); `ProcessEntry::program_name` drops `.exe`.
+- [ ] `connections.conf` checked with `ssh.exe -G` per alias (on the PC).
 - [x] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone (unit tests for
       round trip, second bind, timeout and shutdown run on the Windows CI job; end to end on the PC still open).
-- [ ] Master key in Credential Manager, timeout lock, unlock dialog / password.
+- [x] Master key in Credential Manager (generic credential `MoleCP/master-key`, `CRED_PERSIST_LOCAL_MACHINE`; round
+      trip test on the Windows CI job). Timeout lock and the unlock password work as on Linux (own dialog, no system
+      prompt) until Windows Hello (phase 3).
 - [ ] Tunnels, Test Login, file browser, uploads, AI file and log sessions with `SessionStrategy::Direct`, end to end
       against `testenv/`.
-- [ ] Terminal launcher, Data tab (MySQL/MariaDB, PostgreSQL, SQLite, MongoDB), Monitor, API modules, remote MCP,
-      MCP control pipe + `--mcp` + registration paths.
+- [x] Terminal launcher: Windows Terminal (`wt.exe -w new new-tab --title … -d … -- ssh …`, `;` escaped) or a new
+      console window – an argument array, no script file; "Open Shell" = `PowerShell`.
+- [x] Registration paths: Claude Desktop / VS Code below `%APPDATA%`, installed checks below `%LOCALAPPDATA%`, the
+      copied `claude mcp add` command quoted for `PowerShell`, `molecp-cli.exe` counts as ours.
+- [ ] Data tab (MySQL/MariaDB, PostgreSQL, SQLite, MongoDB), Monitor, API modules, remote MCP, MCP control pipe +
+      `--mcp` end to end on the PC.
+- [x] Mount module "not available on Windows yet" (`mount_blocker` with `SessionStrategy::Direct`); Requirements
+      with winget commands (`;`-joined for Windows `PowerShell`), no udev / Secret Service / AppIndicator / sshfs rows.
 - [ ] ClickHouse over HTTP + curl, Redis over the own RESP client (both with e2e tests against `testenv/`, also on
-      macOS/Linux); mount module "comes later on Windows"; Requirements with winget entries / download links.
+      macOS/Linux) – changes every OS, waits for the user's OK; until then Requirements says "no Windows client yet".
 ### Phase 2 – tray like macOS/Linux
 - [ ] `tray::install` for Windows: `TrayIconBuilder`, colored icons, tooltip status, `show_menu_on_left_click(false)`.
 - [ ] Left click → panel at the icon rect; right click → native menu from `model`, rebuilt on state changes.

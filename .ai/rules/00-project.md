@@ -148,7 +148,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
 | `platform/src/memfile.rs` | Memory file for a decrypted `SQLite` copy (Linux memfd, macOS 0600 temp file – ADR 0052) |
-| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
+| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service / Windows Credential Manager (ADR 0064), the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
 | `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
 | `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
@@ -157,7 +157,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/command.rs` | `command()` for external tools: children get no AppImage library/data paths |
 | `platform/src/desktop.rs` | Linux AppImage: desktop entry + hicolor icon so Wayland shows the logo as window icon |
 | `platform/src/procs.rs` | Parent pid, executable path, argv, process list, descendants, signals |
-| `platform/src/terminal.rs` | Opens a terminal running a command script |
+| `platform/src/terminal.rs` | Opens a terminal running a command script (Windows: Windows Terminal or a console window with an argument array – ADR 0064) |
+| `platform/src/tools.rs` | Where external programs are installed per OS: ssh, curl, AWS CLI candidates, `.exe` names, Windows database client folders (ADR 0064) |
 | `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart) |
 | `platform/src/notify.rs` | Notifications with a click action (dropped tunnels) |
 | `platform/src/time.rs` | Local timestamps without a date crate |

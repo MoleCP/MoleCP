@@ -29,9 +29,23 @@ pub struct ProcessEntry {
 }
 
 impl ProcessEntry {
-    /// File name of `argv[0]` (`/opt/homebrew/bin/ssh` → `ssh`).
+    /// File name of `argv[0]` (`/opt/homebrew/bin/ssh` → `ssh`). Windows (ADR 0064): `\` separates too and a
+    /// trailing `.exe` is dropped (`C:\Program Files\OpenSSH\ssh.exe` → `ssh`), so callers compare one name on
+    /// every OS.
     pub fn program_name(&self) -> Option<&str> {
-        self.argv.first().map(|a| a.rsplit('/').next().unwrap_or(a))
+        self.argv.first().map(|a| {
+            #[cfg(windows)]
+            {
+                let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
+                let cut = name.len().saturating_sub(4);
+                match name.get(cut..) {
+                    Some(ext) if ext.eq_ignore_ascii_case(".exe") => name.get(..cut).unwrap_or(name),
+                    _ => name,
+                }
+            }
+            #[cfg(not(windows))]
+            a.rsplit('/').next().unwrap_or(a)
+        })
     }
 }
 

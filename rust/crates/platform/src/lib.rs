@@ -25,3 +25,4 @@ pub mod net;
 pub mod notify;
 pub mod procs;
 pub mod terminal;
+pub mod tools;

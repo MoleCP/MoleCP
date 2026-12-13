@@ -150,6 +150,20 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
             let bin = molecp_platform::paths::home().join(".local").join("bin");
             names.iter().map(|n| bin.join(n)).find(|p| is_executable(p))
         })
+        .or_else(|| {
+            // Windows (ADR 0064): the installers' version folders, winget's links, `PATH`; ClickHouse has no
+            // native Windows client
+            let (vendors, names): (&[&str], &[&str]) = match engine {
+                DatabaseEngine::Mysql => (&["MySQL", "MariaDB"], &["mysql", "mariadb"]),
+                DatabaseEngine::Mariadb => (&["MariaDB", "MySQL"], &["mariadb", "mysql"]),
+                DatabaseEngine::Postgresql => (&["PostgreSQL"], &["psql"]),
+                DatabaseEngine::Sqlite => (&["SQLite"], &["sqlite3"]),
+                DatabaseEngine::Mongodb => (&["mongosh", "MongoDB"], &["mongosh"]),
+                DatabaseEngine::Redis => (&["Redis"], &["redis-cli"]),
+                DatabaseEngine::Clickhouse => (&[], &[]),
+            };
+            molecp_platform::tools::first_executable(&molecp_platform::tools::windows_client_candidates(vendors, names))
+        })
 }
 
 /// The path from the Settings if it is executable, otherwise the detected client.

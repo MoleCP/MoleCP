@@ -109,3 +109,11 @@ of `molecp-platform` on Windows (its only dependency beyond std there) and finds
 list; the peer check accepts `ssh.exe` in any letter case (`askpass::is_ssh_program`, self-test cases). The app joins
 a Job Object with `KILL_ON_JOB_CLOSE` at start, so every child ends with it (`BREAKAWAY_OK` for the terminal).
 To check on the PC: WebView2's processes inside that job, pipes under load.
+
+Also phase 1: the master key is a generic credential `MoleCP/master-key` in the Credential Manager
+(`CRED_PERSIST_LOCAL_MACHINE` – it never roams, like `secrets.bin` in `%LOCALAPPDATA%`). Program locations live in
+`platform::tools` (`ssh.exe` of the Win32-OpenSSH package before the one Windows ships; database clients in the
+installers' version folders, winget's `Links`, `PATH`). Terminals: Windows Terminal or a new console window, started
+with an argument array (no script file) and outside the job, so they stay open when the app quits. Requirements copy
+`winget install --exact --id …` commands joined with `;` (Windows `PowerShell` 5.1 has no `&&`). Mounts report "not
+available on Windows yet"; ClickHouse and Redis have no Windows client until their own protocol clients exist.

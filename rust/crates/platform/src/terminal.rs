@@ -6,7 +6,10 @@
 //! - Linux: the script is `<name>.sh` with `#!/bin/sh` (zsh is often missing) and is started as the terminal's
 //!   command (`gnome-terminal -- script`, `konsole -e script`, …).
 //!
-//! The command text is built by the caller from [`shell_quote`]d values – never interpolate unquoted input.
+//! - Windows (ADR 0064): no script – Windows Terminal (`wt.exe new-tab -d <folder> -- <program> <args>`) or a new
+//!   console window running the program, both from an argument array ([`open`]).
+//!
+//! The command text is built from [`shell_quote`]d values – never interpolate unquoted input.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -54,6 +57,26 @@ pub enum ArgumentForm {
     WeztermStart,
     /// macOS: `open -a <app> script`
     MacOpen,
+    /// Windows Terminal: `wt.exe -w new new-tab -d <folder> -- <program> <args>` – keeps the tab open with the exit
+    /// code when the program fails (its default `closeOnExit`).
+    WindowsTerminal,
+    /// Windows: the program in a new console window (the system's default terminal decides how it looks).
+    WindowsConsole,
+}
+
+/// What a terminal window runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCommand {
+    /// A program with its arguments (ssh to a server), started in `folder` (Windows: ssh finds `connections.conf`
+    /// there – `paths::ssh_config_arg`). Unix: quoted into the script.
+    Program {
+        program: PathBuf,
+        args: Vec<String>,
+        folder: PathBuf,
+    },
+    /// The user's shell (Requirements → "Open Terminal": the user pastes an install command there). Windows:
+    /// `PowerShell`.
+    Shell,
 }
 
 /// A terminal the user can pick in Settings.
@@ -135,6 +158,21 @@ pub fn installed_terminals() -> Vec<TerminalApp> {
                 })
             })
             .collect()
+    } else if cfg!(windows) {
+        let mut found: Vec<TerminalApp> = find_in_path("wt.exe")
+            .map(|path| TerminalApp {
+                name: "Windows Terminal".to_owned(),
+                path,
+                form: ArgumentForm::WindowsTerminal,
+            })
+            .into_iter()
+            .collect();
+        found.push(TerminalApp {
+            name: "Console".to_owned(),
+            path: PathBuf::new(),
+            form: ArgumentForm::WindowsConsole,
+        });
+        found
     } else {
         Vec::new()
     }
@@ -221,6 +259,40 @@ pub fn write_script(dir: &Path, name: &str, command: &str) -> Result<PathBuf, Te
     Ok(path)
 }
 
+/// `wt.exe` reads `;` in its own arguments as a command separator – `\;` keeps it in the argument.
+pub fn wt_escape(arg: &str) -> String {
+    arg.replace(';', "\\;")
+}
+
+/// Program and arguments of a Windows launch (pure): Windows Terminal gets the program after `--`; a console window
+/// runs the program itself.
+pub fn windows_launch(
+    app: &TerminalApp,
+    title: &str,
+    program: &Path,
+    args: &[String],
+    folder: &Path,
+) -> (PathBuf, Vec<String>) {
+    match app.form {
+        ArgumentForm::WindowsTerminal => {
+            let mut all = vec![
+                "-w".to_owned(),
+                "new".to_owned(),
+                "new-tab".to_owned(),
+                "--title".to_owned(),
+                wt_escape(title),
+                "-d".to_owned(),
+                wt_escape(&folder.to_string_lossy()),
+                "--".to_owned(),
+                wt_escape(&program.to_string_lossy()),
+            ];
+            all.extend(args.iter().map(|a| wt_escape(a)));
+            (app.path.clone(), all)
+        }
+        _ => (program.to_owned(), args.to_vec()),
+    }
+}
+
 /// Program and arguments that open `script` in `app` (pure).
 pub fn launch_command(app: &TerminalApp, script: &Path) -> (PathBuf, Vec<String>) {
     let s = script.to_string_lossy().into_owned();
@@ -232,9 +304,64 @@ pub fn launch_command(app: &TerminalApp, script: &Path) -> (PathBuf, Vec<String>
         ArgumentForm::DashE => (app.path.clone(), vec!["-e".into(), s]),
         ArgumentForm::DoubleDash => (app.path.clone(), vec!["--".into(), s]),
         ArgumentForm::DashX => (app.path.clone(), vec!["-x".into(), s]),
-        ArgumentForm::Plain => (app.path.clone(), vec![s]),
+        // Windows starts programs, never scripts (`open`)
+        ArgumentForm::Plain | ArgumentForm::WindowsTerminal | ArgumentForm::WindowsConsole => {
+            (app.path.clone(), vec![s])
+        }
         ArgumentForm::WeztermStart => (app.path.clone(), vec!["start".into(), "--".into(), s]),
     }
+}
+
+/// Opens a terminal window running `command`. Unix: writes `<dir>/<name>.command|.sh` (0700) and opens it; Windows:
+/// starts it directly – outside the app's Job Object, so the window outlives the app.
+pub fn open(app: &TerminalApp, dir: &Path, name: &str, command: &TerminalCommand) -> Result<(), TerminalError> {
+    if !valid_name(name) {
+        return Err(TerminalError::InvalidName(name.to_owned()));
+    }
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        let (program, args, folder) = match command {
+            TerminalCommand::Program { program, args, folder } => (program.clone(), args.clone(), folder.clone()),
+            TerminalCommand::Shell => (
+                PathBuf::from(crate::tools::executable_name("powershell")),
+                vec!["-NoLogo".to_owned()],
+                crate::paths::home(),
+            ),
+        };
+        let (launch, launch_args) = windows_launch(app, name, &program, &args, &folder);
+        open_windows(app, &launch, &launch_args, &folder)
+    }
+    #[cfg(not(windows))]
+    {
+        let text = match command {
+            TerminalCommand::Program { program, args, .. } => std::iter::once(program.to_string_lossy().into_owned())
+                .chain(args.iter().cloned())
+                .map(|a| shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" "),
+            TerminalCommand::Shell => r#"exec "${SHELL:-/bin/sh}" -l"#.to_owned(),
+        };
+        let script = write_script(dir, name, &text)?;
+        open_script(app, &script)
+    }
+}
+
+#[cfg(windows)]
+fn open_windows(app: &TerminalApp, program: &Path, args: &[String], folder: &Path) -> Result<(), TerminalError> {
+    use std::os::windows::process::CommandExt as _;
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE};
+    let mut command = crate::command::command(program);
+    command
+        .args(args)
+        .current_dir(folder)
+        .creation_flags(CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB);
+    let mut child = command.spawn().map_err(|e| TerminalError::Launch {
+        terminal: app.name.clone(),
+        message: e.to_string(),
+    })?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Opens `script` in `app`. Waits up to 3 s for an early failure (`open` reports a missing app; terminals that
@@ -343,6 +470,43 @@ mod tests {
         assert_eq!(args, vec!["-a", "/Applications/iTerm.app", "/x/ssh-a.command"]);
         assert_eq!(mac.id(), "/Applications/iTerm.app");
         assert_eq!(mac_app_name(Path::new(MACOS_DEFAULT)), "Terminal");
+    }
+
+    #[test]
+    fn windows_launches_are_argument_arrays() {
+        let wt = TerminalApp {
+            name: "Windows Terminal".into(),
+            path: PathBuf::from("wt.exe"),
+            form: ArgumentForm::WindowsTerminal,
+        };
+        let args = vec!["-F".to_owned(), "connections.conf".to_owned(), "a;b".to_owned()];
+        let (program, all) = windows_launch(&wt, "ssh-a", Path::new("ssh.exe"), &args, Path::new("Run dir"));
+        assert_eq!(program, PathBuf::from("wt.exe"));
+        assert_eq!(
+            all,
+            [
+                "-w",
+                "new",
+                "new-tab",
+                "--title",
+                "ssh-a",
+                "-d",
+                "Run dir",
+                "--",
+                "ssh.exe",
+                "-F",
+                "connections.conf",
+                r"a\;b"
+            ]
+        );
+        let console = TerminalApp {
+            name: "Console".into(),
+            path: PathBuf::new(),
+            form: ArgumentForm::WindowsConsole,
+        };
+        let (program, all) = windows_launch(&console, "ssh-a", Path::new("ssh.exe"), &args, Path::new("Run dir"));
+        assert_eq!(program, PathBuf::from("ssh.exe"));
+        assert_eq!(all, args);
     }
 
     #[cfg(target_os = "macos")]

@@ -490,7 +490,10 @@ pub mod credentials {
                 while *item.TargetName.add(length) != 0 {
                     length += 1;
                 }
-                names.push(String::from_utf16_lossy(std::slice::from_raw_parts(item.TargetName, length)));
+                names.push(String::from_utf16_lossy(std::slice::from_raw_parts(
+                    item.TargetName,
+                    length,
+                )));
             }
             CredFree(items.cast());
             Ok(names)

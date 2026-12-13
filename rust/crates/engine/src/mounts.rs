@@ -257,6 +257,10 @@ impl Engine {
         if let Some(blocker) = self.blocker(st) {
             return Some(blocker);
         }
+        // sshfs runs over the session master's socket – without masters (Windows, ADR 0064) there are no mounts yet
+        if self.strategy() == crate::config::SessionStrategy::Direct {
+            return Some("SFTP mounts are not available on Windows yet – the file browser works".to_owned());
+        }
         Tools::sshfs(&st.settings.sshfs_path).is_none().then(|| {
             "sshfs not found – install macFUSE + sshfs (or FUSE-T; Linux: sshfs) and set the path in Settings"
                 .to_owned()
