@@ -109,7 +109,8 @@ connections:
 - Log modules (ADR 0062): every value reaches the server only as a quoted positional parameter of a fixed script
   (`molecp_ssh::log_cmd`); patterns, field names and paths are checked by `molecp_core::log_format`
   (`Connection::problem`). The mode is decided per run from what the server offers (jq ≥ 1.6 full, else reduced,
-  no shell → SFTP only). The catalog (`catalog/logs-*.json`) holds structure only, never values.
+  no shell → SFTP only). The scripts must run with GNU, BusyBox **and** BSD tools (macOS / FreeBSD
+  servers; the macOS CI runs `logs_local` against them): no `find -printf` / `stat -c` without a BSD fallback. The catalog (`catalog/logs-*.json`) holds structure only, never values.
 
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /

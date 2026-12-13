@@ -95,9 +95,14 @@ pub fn parse_probe(output: &str) -> Probe {
 
 // ---------------------------------------------------------------------------------------------------------------- files
 
+/// Size, modification time and path of each file `find` selects: GNU find's `-printf`, else `stat -c` (`BusyBox`),
+/// else BSD `stat -f` (macOS / FreeBSD servers – seen 2026-12-13 on the macOS CI: neither of the first two exists).
+const FILE_INFO: &str = "i() { LC_ALL=C find \"$@\" -printf '%s %T@ %p\\n' 2>/dev/null \
+|| LC_ALL=C find \"$@\" -exec stat -c '%s %Y %n' {} + 2>/dev/null \
+|| LC_ALL=C find \"$@\" -exec stat -f '%z %m %N' {} + 2>/dev/null; }; ";
+
 const LIST: &str = "d=$1; b=$2; if [ \"$3\" = yes ]; then n=\"$b*\"; else n=$b; fi; \
-LC_ALL=C find \"$d\" -maxdepth 1 -type f -name \"$n\" -printf '%s %T@ %p\\n' 2>/dev/null \
-|| LC_ALL=C find \"$d\" -maxdepth 1 -type f -name \"$n\" -exec stat -c '%s %Y %n' {} + 2>/dev/null; \
+i \"$d\" -maxdepth 1 -type f -name \"$n\"; \
 if [ ! -r \"$d/$b\" ] && [ -e \"$d/$b\" ]; then echo \"unreadable $d/$b\"; fi";
 
 /// The log file and (with `rotated`) its rotated siblings `<name>*` in the same folder.
@@ -105,7 +110,10 @@ pub fn list_files(path: &str, rotated: bool) -> Result<Script, String> {
     path_ok(path)?;
     let (dir, base) = path.rsplit_once('/').ok_or("The log path needs a folder")?;
     let dir = if dir.is_empty() { "/" } else { dir };
-    script(LIST, &[dir, base, if rotated { "yes" } else { "no" }])
+    script(
+        &format!("{FILE_INFO}{LIST}"),
+        &[dir, base, if rotated { "yes" } else { "no" }],
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,8 +349,8 @@ pub fn parse_follow(output: &[u8]) -> Result<Followed<'_>, String> {
 
 // ---------------------------------------------------------------------------------------------------------------- detect
 
-const DETECT: &str = "LC_ALL=C find /var/log -maxdepth 2 -type f \\( -name '*log' -o -name '*.json' -o -name '*.csv' \
--o -name syslog -o -name messages \\) -printf '%s %T@ %p\\n' 2>/dev/null | head -n 500; \
+const DETECT: &str = "i /var/log -maxdepth 2 -type f \\( -name '*log' -o -name '*.json' -o -name '*.csv' \
+-o -name syslog -o -name messages \\) | head -n 500; \
 for f in \"$@\"; do if [ -f \"$f\" ] && [ -r \"$f\" ]; then echo \"readable $f\"; fi; done";
 
 /// "Detect Logs…" (on request only, ADR 0055): log-like files in `/var/log` (depth 2) and which well-known places
@@ -351,7 +359,7 @@ pub fn detect(known: &[&str]) -> Result<Script, String> {
     for p in known {
         path_ok(p)?;
     }
-    script(DETECT, known)
+    script(&format!("{FILE_INFO}{DETECT}"), known)
 }
 
 /// Found files (size, time unknown for the known places) and readable known places, untrusted paths checked.
