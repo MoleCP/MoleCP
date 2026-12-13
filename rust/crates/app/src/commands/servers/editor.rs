@@ -180,10 +180,21 @@ pub struct ReviewEntry {
     pub changes: Vec<String>,
     pub risks: Vec<String>,
     pub problems: Vec<String>,
+    /// Local modules of other teams the file leaves alone (ADR 0063).
+    pub kept: Vec<String>,
 }
 
 fn file_scope(value: &str) -> CmdResult<FileScope> {
     FileScope::parse(value).ok_or_else(|| format!("Unknown file scope “{value}”"))
+}
+
+/// A team name from the web view (the file's `team:` header, the export's team) – the same rule as team tags.
+fn team_name(value: Option<String>) -> CmdResult<Option<String>> {
+    match value.as_deref().map(trim_blank).filter(|t| !t.is_empty()) {
+        None => Ok(None),
+        Some(t) if molecp_core::models::is_valid_alias(t) => Ok(Some(t.to_owned())),
+        Some(t) => Err(format!("Team “{t}” may only contain letters, digits, “.”, “_” and “-”")),
+    }
 }
 
 /// Parses the (possibly edited) blocks; a broken block is reported per index instead of failing the whole import.
@@ -234,14 +245,16 @@ fn parse_import(text: &str) -> CmdResult<ConnectionsFile> {
 pub async fn connections_import_review(
     drafts: Vec<ConnectionDraft>,
     scope: String,
+    team: Option<String>,
     blocks: Vec<String>,
 ) -> CmdResult<Vec<ReviewEntry>> {
     let scope = file_scope(&scope)?;
+    let team = team_name(team)?;
     let local = drafts::to_file(&drafts);
     let parsed = parse_blocks(&blocks);
     let incoming = ConnectionsFile {
         scope,
-        team: None,
+        team,
         connections: parsed.iter().filter_map(|p| p.as_ref().ok().cloned()).collect(),
     };
     let mut review = sharing::review(&local, &incoming).into_iter();
@@ -258,6 +271,7 @@ pub async fn connections_import_review(
                     changes: Vec::new(),
                     risks: Vec::new(),
                     problems: vec![e.clone()],
+                    kept: Vec::new(),
                 };
             }
             let item = review.next();
@@ -274,6 +288,7 @@ pub async fn connections_import_review(
                 local,
                 changes,
                 risks: item.as_ref().map(|i| i.risks.clone()).unwrap_or_default(),
+                kept: item.as_ref().map(|i| i.kept.clone()).unwrap_or_default(),
                 problems: item.map(|i| i.problems).unwrap_or_default(),
             }
         })
@@ -294,16 +309,18 @@ pub enum DecisionInput {
 pub async fn connections_import_apply(
     drafts: Vec<ConnectionDraft>,
     scope: String,
+    team: Option<String>,
     blocks: Vec<String>,
     decisions: Vec<DecisionInput>,
 ) -> CmdResult<Vec<ConnectionDraft>> {
     let scope = file_scope(&scope)?;
+    let team = team_name(team)?;
     if decisions.len() != blocks.len() {
         return Err("Every connection needs a decision".into());
     }
     let mut incoming = ConnectionsFile {
         scope,
-        team: None,
+        team,
         connections: Vec::new(),
     };
     let mut chosen = Vec::new();
@@ -341,28 +358,36 @@ pub async fn connections_import_apply(
 }
 
 /// Export of saved connections: Team / Personal / Complete with the file name `connections_<scope>[_<suffix>].yaml`
-/// (native save panel). `None` = cancelled.
+/// (native save panel). `team` = the team chosen in the dialog: a team export then takes only that team's modules
+/// and names it in the file's `team:` header (ADR 0063). `None` = cancelled.
 #[tauri::command]
 pub async fn connections_export(
     app: AppHandle,
     ids: Vec<String>,
     scope: String,
     suffix: String,
+    team: Option<String>,
 ) -> CmdResult<Option<String>> {
     let scope = file_scope(&scope)?;
     let suffix = trim_blank(&suffix).to_owned();
     if has_control_characters(&suffix) || suffix.len() > 64 {
         return Err("The name suffix must be a short single line".into());
     }
+    let for_team = team_name(team)?.filter(|_| scope == FileScope::Team);
     blocking(app, move |core, _| {
         let catalog = core.catalog();
         let selected: HashSet<String> = ids.into_iter().collect();
-        let team = (scope != FileScope::Complete && !suffix.is_empty()).then(|| suffix.clone());
-        let file = sharing::export(&catalog.file.connections, &selected, scope, team);
+        let header = for_team
+            .clone()
+            .or_else(|| (scope != FileScope::Complete && !suffix.is_empty()).then(|| suffix.clone()));
+        let file = sharing::export(&catalog.file.connections, &selected, scope, header, for_team.as_deref());
         if file.connections.is_empty() {
             return Err(match scope {
                 FileScope::Personal => "The selection has no personal connections or modules.".to_owned(),
-                FileScope::Team => "The selection has no team connections.".to_owned(),
+                FileScope::Team => match &for_team {
+                    Some(t) => format!("The selection has no modules for team {t}."),
+                    None => "The selection has no team connections.".to_owned(),
+                },
                 FileScope::Complete => "Select at least one connection.".to_owned(),
             });
         }

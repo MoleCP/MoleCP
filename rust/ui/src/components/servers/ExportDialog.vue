@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Share connections (ADR 0033): pick saved connections (filter by team), then Personal / Team / Complete. The file
 // name is prefilled (`connections_team.yaml`) and follows the suffix as you type. Personal modules travel with their
-// connection; jump hosts the selection uses are added by Rust. Passwords are never in a file.
+// connection; jump hosts the selection uses are added by Rust. Passwords are never in a file. With a team chosen, the
+// team export takes only that team's modules (ADR 0063) and names the team in the file – the rows say how many.
 import { computed, ref } from "vue";
-import type { FileScope } from "../../lib/api";
-import { hasPersonal, hostlessIcon, titleOf, useConnections } from "../../stores/connections";
+import type { ConnectionDraft, FileScope } from "../../lib/api";
+import { hasPersonal, hostlessIcon, moduleForTeam, moduleScope, titleOf, useConnections } from "../../stores/connections";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
@@ -31,18 +32,36 @@ function setTeam(t: string) {
 const clean = computed(() => suffix.value.trim().replace(/[^\p{L}\p{N}._-]/gu, "_").replace(/^[_.]+|[_.]+$/g, ""));
 const fileName = (scope: FileScope) => `connections_${scope}${clean.value ? `_${clean.value}` : ""}.yaml`;
 const selection = computed(() => saved.value.filter((d) => picked.value.has(d.uid)));
+/** Modules of `d` in a team export for the chosen team (`null` = no team chosen: every team module) – the same rule as
+ *  `sharing::export` in Rust. */
+function teamPart(d: ConnectionDraft): { modules: number; included: boolean } | null {
+  if (!team.value || d.scope !== "team") return null;
+  const teamModules = d.modules.filter((m) => moduleScope(d, m) === "team");
+  const modules = teamModules.filter((m) => moduleForTeam(d, m, team.value)).length;
+  return { modules, included: modules > 0 || (teamModules.length === 0 && d.teams.includes(team.value)) };
+}
+function partText(d: ConnectionDraft): string {
+  const p = teamPart(d);
+  if (!p) return "";
+  if (!p.included) return `no module for ${team.value}`;
+  return d.modules.length ? `${p.modules} of ${d.modules.length} module${d.modules.length === 1 ? "" : "s"}` : "";
+}
+function partTip(d: ConnectionDraft): string {
+  const other = d.modules.filter((m) => !moduleForTeam(d, m, team.value)).map((m) => (m.name ? `${m.type} “${m.name}”` : m.type));
+  return other.length ? `Not in the team file for ${team.value}: ${other.join(", ")}` : `Every module goes into the team file for ${team.value}`;
+}
 const counts = computed(() => ({
-  team: selection.value.filter((d) => d.scope === "team").length,
+  team: selection.value.filter((d) => d.scope === "team" && (teamPart(d)?.included ?? true)).length,
   personal: selection.value.filter(hasPersonal).length,
   complete: selection.value.length,
 }));
 const buttons: { scope: FileScope; icon: IconName; label: string; tip: string }[] = [
   { scope: "personal", icon: "person", label: "Personal", tip: "Only your personal connections and modules (with the connections they belong to) – e.g. for your other computer" },
-  { scope: "team", icon: "people", label: "Team", tip: "Team connections without your personal modules – send this to colleagues" },
+  { scope: "team", icon: "people", label: "Team", tip: "Team connections without your personal modules – with a team chosen, only the modules for that team. Send it to colleagues" },
   { scope: "complete", icon: "stack3d", label: "Complete", tip: "Personal and team – everything selected" },
 ];
 async function run(scope: FileScope) {
-  const path = await cs.exportFile(selection.value.map((d) => d.uid), scope, clean.value);
+  const path = await cs.exportFile(selection.value.map((d) => d.uid), scope, clean.value, team.value || null);
   if (path) done.value = path;
 }
 </script>
@@ -53,7 +72,7 @@ async function run(scope: FileScope) {
     <div class="row filter">
       <span class="muted">Team</span>
       <select :value="team" @change="setTeam(($event.target as HTMLSelectElement).value)">
-        <option value="">all connections</option>
+        <option value="">all teams</option>
         <option v-for="t in cs.allTeams" :key="t" :value="t">{{ t }}</option>
       </select>
       <span class="grow" />
@@ -69,6 +88,7 @@ async function run(scope: FileScope) {
         <Icon :name="d.jumpHost ? 'branch' : d.host ? 'server' : hostlessIcon(d)" class="muted" />
         <span class="grow ellipsis">{{ titleOf(d) }}</span>
         <Icon v-if="hasPersonal(d)" name="person" :size="12" class="muted" v-tip="d.scope === 'personal' ? 'Personal connection' : 'Has personal modules'" />
+        <span v-if="partText(d)" class="muted small part" :class="{ out: !teamPart(d)?.included }" v-tip="partTip(d)">{{ partText(d) }}</span>
         <span class="muted small">{{ d.group }}</span>
       </label>
       <p v-if="!saved.length" class="muted">No saved connections{{ team ? ` with team ${team}` : "" }}.</p>
@@ -101,4 +121,6 @@ async function run(scope: FileScope) {
 .item:hover { background: var(--row-hover); }
 .name { gap: 8px; margin-top: 10px; }
 .suffix { max-width: 180px; }
+.part { flex: none; }
+.part.out { color: var(--faint); }
 </style>

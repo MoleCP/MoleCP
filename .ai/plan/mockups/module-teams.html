@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Teams per Module – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-module-teams.md: a module can be assigned to some of its connection's teams.
+     Styling copies the tokens of rust/ui/src/style.css and the icon paths of components/ui/Icon.vue. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 980px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  /* window chrome */
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: #4a4a4a; margin-right: 52px; }
+  /* new parts */
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; }
+  /* connections page */
+  .page { display: grid; grid-template-columns: 270px 1fr; height: 690px; }
+  .clist { border-right: 0.5px solid var(--line-strong); display: flex; flex-direction: column; background: var(--bg); }
+  .clist .tools { display: flex; gap: 6px; padding: 8px; border-bottom: 0.5px solid var(--line-strong); align-items: center; }
+  .clist .grp { padding: 8px 10px 3px; }
+  .crow { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: 6px; margin: 0 6px; }
+  .crow.sel { background: var(--row-select); }
+  .crow .name { font-weight: 500; }
+  .chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 5px; border-radius: 4px; background: var(--pane); border: 0.5px solid var(--line-strong); font-size: 11px; color: var(--fg); white-space: nowrap; }
+  .chip.team { color: var(--muted); background: transparent; }
+  .chip.personal { border-style: dashed; color: var(--muted); }
+  .chip .mt { color: var(--accent); display: inline-flex; align-items: center; gap: 2px; }
+  .chip.dim { opacity: .35; }
+  .form { background: var(--pane); overflow: hidden; display: flex; flex-direction: column; }
+  .form .fhead { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 0.5px solid var(--line-strong); }
+  .form .fbody { padding: 10px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  .fsec { display: flex; flex-direction: column; gap: 6px; }
+  .frow { display: grid; grid-template-columns: 110px 1fr; column-gap: 10px; align-items: center; min-height: 22px; }
+  .frow > .l { text-align: right; color: var(--muted); }
+  .frow > .c { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+  .tag { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 3px 0 6px; border-radius: 10px; background: var(--accent-soft); color: var(--fg); font-size: 12px; }
+  .tag .x { color: var(--muted); display: inline-flex; padding: 0 2px; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; height: 20px; }
+  .seg span { padding: 0 8px; display: inline-flex; align-items: center; font-size: 11.5px; background: var(--button); border-right: 0.5px solid var(--button-line); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .module { border: 0.5px solid var(--line-strong); border-radius: 7px; background: var(--pane); }
+  .module.personal { border-style: dashed; }
+  .module.problem { border-color: var(--orange); box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 20%, transparent); }
+  .mhead { display: flex; align-items: center; gap: 7px; padding: 6px 8px; }
+  .mhead .mtitle { font-weight: 600; }
+  .mbody { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 6px; border-top: 0.5px solid var(--line); }
+  .sw { width: 26px; height: 15px; border-radius: 8px; background: var(--green); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; }
+  .mteams { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .mteams.own { color: var(--accent); }
+  .warnline { display: flex; gap: 6px; align-items: flex-start; color: var(--orange); font-size: 12px; padding: 0 10px 8px; }
+  .savebar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 0.5px solid var(--line-strong); margin-top: auto; }
+  /* modal */
+  .modal { width: 560px; background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+  .modal .mh { padding: 12px 16px 6px; font-weight: 600; font-size: 13.5px; }
+  .modal .mb { padding: 4px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .modal .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 0.5px solid var(--line-strong); }
+  .elist { border: 0.5px solid var(--line-strong); border-radius: 6px; padding: 4px; display: flex; flex-direction: column; }
+  .eitem { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 5px; }
+  .eitem.out { color: var(--faint); }
+  .count { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .count b { color: var(--fg); font-weight: 500; }
+  .rv { border: 0.5px solid var(--line-strong); border-radius: 7px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .rv .accent { color: var(--accent); }
+  .risk { color: var(--orange); gap: 5px; }
+  .keep { color: var(--green); gap: 5px; align-items: flex-start; }
+  /* panel */
+  .panel { width: 340px; background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+  .panel .ph { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  .panel .search { flex: 1; height: 24px; border-radius: 6px; border: 0.5px solid var(--field-line); display: flex; align-items: center; gap: 6px; padding: 0 7px; color: var(--faint); }
+  .panel .team { padding: 0 10px 8px; display: flex; align-items: center; gap: 6px; }
+  .prow { display: flex; align-items: center; gap: 8px; padding: 5px 10px; }
+  .prow.sub { padding-left: 30px; font-size: 12px; }
+  .prow .nm { font-weight: 500; }
+  /* yaml */
+  pre.yaml { margin: 0; background: #1e1f24; color: #d6d6dc; border-radius: 10px; padding: 12px 14px; font: 12px/1.5 var(--mono); box-shadow: var(--shadow); }
+  pre.yaml .k { color: #8ab4f8; }
+  pre.yaml .c { color: #7d8590; }
+  pre.yaml .n { background: rgba(61,139,255,.22); border-radius: 3px; outline: 1px dashed rgba(61,139,255,.7); }
+  pre.yaml .gone { color: #6b6f78; text-decoration: line-through; }
+  /* annotations */
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n.q { background: #eaf2ff; border-color: #a9c6f5; }
+  .num { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: #e0a800; color: #fff; font-weight: 700; font-size: 11px; align-items: center; justify-content: center; margin-right: 5px; }
+  .q .num { background: #3d7be0; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+// icon paths from rust/ui/src/components/ui/Icon.vue
+const P = {
+  grip: "M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01",
+  terminal: "M1.5 2.5h13v11h-13zM4 6l2.5 2L4 10M8 10.5h4",
+  folder: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  transfer: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6 4.5v7M4 6.5l2-2 2 2M10 11.5v-7M8 9.5l2 2 2-2",
+  database: "M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  people: "M5.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1 14c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M11 7.5a2 2 0 1 0 0-4M12 10c1.8.3 3 1.6 3 3.5",
+  tag: "M1.5 1.5h6l7 7-6 6-7-7zM5 5h.01",
+  person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  server: "M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  branch: "M4.5 2v12M4.5 9c0-3 7-2 7-5.5M11.5 2v1.5",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  check: "M3 8.5 6.5 12 13 4.5",
+  checkCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  x: "M4 4l8 8M12 4l-8 8",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  download: "M8 2.5V11M4.5 7.5 8 11l3.5-3.5M2.5 11v3h11v-3",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  stack3d: "M8 1.5 14 4.5 8 7.5 2 4.5zM2 8l6 3 6-3M2 11.5l6 3 6-3",
+  plus: "M8 3v10M3 8h10",
+  search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
+  star: "M8 1.5l1.9 4.1 4.4.5-3.3 3 .9 4.4L8 11.3l-3.9 2.2.9-4.4-3.3-3 4.4-.5z",
+  skip: "M3 3l6 5-6 5zM11 3v10",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const seg = (opts, on) => `<span class="seg">${opts.map((o) => `<span class="${o === on ? "on" : ""}">${o}</span>`).join("")}</span>`;
+const frow = (l, c, cls = "") => `<div class="frow ${cls}"><span class="l">${l}</span><span class="c">${c}</span></div>`;
+const side = (notes) => `<div class="side">${notes.map(([n, t, q]) => `<div class="n ${q ? "q" : ""}"><span class="num">${n}</span>${t}</div>`).join("")}</div>`;
+
+// The example: one connection on a shop server used by two teams (fictional names – rule 50)
+const MODS = [
+  { t: "terminal", title: "Terminal", hint: "Interactive shell (ssh) in your terminal app" },
+  { t: "folder", title: "Files", hint: "SFTP file browser" },
+  { t: "database", title: "Database", name: "billing", hint: "PostgreSQL · local port 48320", teams: ["finance"] },
+  { t: "transfer", title: "Port forward", name: "grafana", hint: "127.0.0.1:3000 → local port 48300", teams: ["sales"] },
+  { t: "transfer", title: "Port forward", name: "crm-admin", hint: "127.0.0.1:8080 → local port 48310", personal: true },
+];
+const teamsLabel = (m, all = ["finance", "sales"]) => m.personal ? "" :
+  m.teams ? `<span class="mteams own">${I("tag", 11)}${m.teams.join(", ")}</span>` : `<span class="mteams">${I("people", 12)}all teams</span>`;
+
+function moduleCard(m, { open = false, problem = false, connTeams = ["finance", "sales"] } = {}) {
+  const head = `<div class="mhead"><span class="sw"></span>${I(m.t)}<span class="mtitle">${m.title}${m.name ? ` <span class="mono" style="font-weight:400">${m.name}</span>` : ""}</span>
+    <span class="muted small ellipsis grow">${m.hint}</span>
+    ${m.personal ? "" : `<span class="${open ? "" : "new"}" style="padding:1px 4px">${teamsLabel(m)}</span>`}
+    ${seg(["Team", "Personal"], m.personal ? "Personal" : "Team")}
+    <button class="icon-btn grey">${I("trash")}</button></div>`;
+  if (problem) {
+    return `<div class="module problem">${head}<div class="warnline">${I("warning", 13)}<span>Only for team <b>sales</b>, which this connection no longer has. Choose its teams or make it personal – it is not shared with all teams on its own.</span></div>
+      <div class="mbody"><div class="frow new" style="padding:4px 0"><span class="l">Teams</span><span class="c">${seg(["All teams", "Selected"], "Selected")}
+        <label class="check"><input type="checkbox" checked>finance</label>
+        <label class="check" style="color:var(--orange)"><input type="checkbox" checked disabled><s>sales</s></label></span></div></div></div>`;
+  }
+  if (!open) return `<div class="module ${m.personal ? "personal" : ""}">${head}</div>`;
+  return `<div class="module">${head}<div class="mbody">
+    ${frow("Name", `<input value="${m.name}" style="width:140px">`)}
+    ${frow("Engine", `<select style="width:140px"><option>PostgreSQL</option></select>`)}
+    ${frow("Target", `<input value="127.0.0.1:5432" style="width:200px">`)}
+    <div class="frow new" style="padding:5px 0"><span class="l">Teams</span><span class="c">
+      ${seg(["All teams", "Selected"], "Selected")}
+      ${connTeams.map((t) => `<label class="check"><input type="checkbox" ${m.teams.includes(t) ? "checked" : ""}>${t}</label>`).join("")}
+      <span class="muted small" style="flex-basis:100%">Only colleagues of <b>finance</b> get this module in a team export. “All teams” = every team of the connection (finance, sales).</span>
+    </span></div>
+    ${frow("AI assistants", `<select style="width:140px"><option>named</option></select>`)}
+  </div></div>`;
+}
+
+function editor({ problem = false } = {}) {
+  const teams = problem ? ["finance"] : ["finance", "sales"];
+  return `<div class="win" style="width:1000px">${chrome("MoleCP – Connections")}
+  <div class="page">
+    <div class="clist">
+      <div class="tools"><input type="search" placeholder="Filter" style="flex:1"><select><option>All teams</option></select></div>
+      <div class="grp section-title">Shop</div>
+      ${listRow("shop-app1", "app1.shop.example.com · via ShopJump", true)}
+      ${listRow("shop-crm", "crm.shop.example.com · via ShopJump", false, [["transfer", "crm", "sales"]])}
+      <div class="grp section-title">Jump hosts</div>
+      ${listRow("ShopJump", "jump.shop.example.com", false, [["terminal", "", null]], "branch")}
+    </div>
+    <div class="form">
+      <div class="fhead">${I("server")}<b>shop-app1</b><span class="muted small">app1.shop.example.com</span><span class="spacer"></span><button class="btn">Test Login</button></div>
+      <div class="fbody">
+        <div class="fsec">
+          ${frow("Name", `<input value="shop-app1" style="width:180px">`)}
+          ${frow("Group", `<select style="width:180px"><option>Shop</option></select>`)}
+          ${frow("Teams", `${teams.map((t) => `<span class="tag">${I("tag", 11)}${t}<span class="x">${I("x", 10)}</span></span>`).join("")}${problem ? `<span class="tag" style="opacity:.4;text-decoration:line-through">${I("tag", 11)}sales</span>` : ""}<input placeholder="add team…" style="width:110px"><span class="muted small">tags for team exports – modules can narrow them</span>`)}
+          ${frow("Scope", `${seg(["Team", "Personal"], "Team")}<span class="muted small">Changes are team changes; single modules can be personal or for some teams only.</span>`)}
+        </div>
+        <div class="divider"></div>
+        <div class="row"><span class="section-title">Modules</span><span class="spacer"></span><button class="link small">${I("plus", 12)} Add module</button></div>
+        ${moduleCard(MODS[0])}
+        ${moduleCard(MODS[1])}
+        ${problem ? moduleCard(MODS[2]) : moduleCard(MODS[2], { open: true })}
+        ${problem ? moduleCard(MODS[3], { problem: true }) : moduleCard(MODS[3])}
+        ${moduleCard(MODS[4])}
+      </div>
+      <div class="savebar">${problem ? `<span class="orange row small">${I("warning", 13)}1 problem – not saved</span>` : `<span class="muted small">Unsaved changes</span>`}<span class="spacer"></span><button class="btn">Revert</button><button class="btn primary" ${problem ? "disabled" : ""}>${I("check", 12)}Save</button></div>
+    </div>
+  </div></div>`;
+}
+
+function listRow(name, sub, sel, chips, icon = "server") {
+  const c = chips ?? [["terminal", "", null], ["folder", "", null], ["database", "billing", "finance"], ["transfer", "grafana", "sales"], ["transfer", "crm-admin", "personal"]];
+  return `<div class="crow ${sel ? "sel" : ""}"><span class="muted">${I(icon)}</span><div class="col grow"><span class="name">${name}</span><span class="muted small ellipsis">${sub}</span>
+    <span class="chips">${chipsHtml(c)}${(icon === "branch" ? ["finance", "sales"] : ["finance", "sales"]).map((t) => `<span class="chip team">${I("tag", 11)}${t}</span>`).join("")}</span></div></div>`;
+}
+const chipsHtml = (c, filter = "") => c.map(([i, n, t]) => {
+  const dim = filter && t !== null && t !== filter;
+  if (t === "personal") return `<span class="chip personal ${filter ? "dim" : ""}">${I(i, 11)}${n}</span>`;
+  return `<span class="chip ${dim ? "dim" : ""} ${t ? "new" : ""}">${I(i, 11)}${n}${t ? ` <span class="mt">· ${t}</span>` : ""}</span>`;
+}).join("");
+
+function listCompare() {
+  const rows = (filter) => `<div class="win" style="width:330px">${chrome("Connections")}<div class="clist" style="border:none">
+    <div class="tools"><input type="search" placeholder="Filter" style="flex:1"><select class="${filter ? "focus" : ""}"><option>${filter || "All teams"}</option></select></div>
+    <div class="grp section-title">Shop</div>
+    <div class="crow"><span class="muted">${I("server")}</span><div class="col grow"><span class="name">shop-app1</span><span class="muted small">app1.shop.example.com · via ShopJump</span>
+      <span class="chips">${chipsHtml([["terminal", "", null], ["folder", "", null], ["database", "billing", "finance"], ["transfer", "grafana", "sales"], ["transfer", "crm-admin", "personal"]], filter)}<span class="chip team">${I("tag", 11)}finance</span><span class="chip team">${I("tag", 11)}sales</span></span></div></div>
+    <div class="crow"><span class="muted">${I("server")}</span><div class="col grow"><span class="name">shop-crm</span><span class="muted small">crm.shop.example.com · via ShopJump</span>
+      <span class="chips">${chipsHtml([["transfer", "crm", "sales"]], filter)}<span class="chip team">${I("tag", 11)}finance</span><span class="chip team">${I("tag", 11)}sales</span></span></div></div>
+    <div class="grp section-title">Jump hosts</div>
+    <div class="crow"><span class="muted">${I("branch")}</span><div class="col grow"><span class="name">ShopJump</span><span class="muted small">jump.shop.example.com</span>
+      <span class="chips">${chipsHtml([["terminal", "", null]])}<span class="chip team">${I("tag", 11)}finance</span><span class="chip team">${I("tag", 11)}sales</span></span></div></div>
+    <div style="height:12px"></div></div></div>`;
+  return `<div class="stage">${rows("")}${rows("sales")}${side([
+    [1, "A module with its own teams shows them in its chip (<span class='mono'>· finance</span>). Without own teams the chip stays as today – it follows the connection's tags."],
+    [2, "Filter <b>sales</b>: modules for other teams are dimmed, not hidden – you still see what the connection has. Personal modules are dimmed too (they never go to a team)."],
+    [3, "Open point: dim or hide? Dimming keeps the row stable while switching the filter; the panel (picture 6) hides them, there you only want to connect.", true],
+  ])}</div>`;
+}
+
+function exportDialog() {
+  const items = [
+    ["server", "shop-app1", "Shop", `<b>3</b> of 5 modules`, "terminal, files, database billing – not grafana (sales), crm-admin (personal)"],
+    ["server", "shop-crm", "Shop", `no module for finance`, "left out", true],
+    ["branch", "ShopJump", "Jump hosts", `jump host`, "travels along: shop-app1 logs in through it"],
+  ];
+  return `<div class="stage"><div class="modal"><div class="mh">Export connections</div><div class="mb">
+    <div class="row"><span class="muted">Team</span><select class="new" style="padding:0 6px"><option>finance</option></select><span class="spacer"></span><label class="check"><input type="checkbox" checked>All</label></div>
+    <div class="elist">${items.map(([i, n, g, cnt, tip, out]) => `<label class="eitem ${out ? "out" : ""}" title="${tip}"><input type="checkbox" ${out ? "disabled" : "checked"}><span class="muted">${I(i)}</span><span class="grow ellipsis">${n}</span>${n === "shop-app1" ? `<span class="muted">${I("person", 12)}</span>` : ""}<span class="count new" style="padding:0 4px">${cnt}</span><span class="muted small" style="width:70px;text-align:right">${g}</span></label>`).join("")}</div>
+    <div class="muted small row" style="align-items:flex-start;gap:5px">${I("info", 12)}<span>With a team chosen, the team export takes only the modules for <b>finance</b>: modules without own teams and modules marked finance. Hover a count for the list.</span></div>
+    <div class="row"><span class="muted">File name</span><input value="finance" style="max-width:150px"><span class="mono small muted">connections_team_finance.yaml</span></div>
+  </div><div class="mf"><button class="btn">Close</button><button class="btn">${I("person")}Personal (1)</button><button class="btn primary">${I("people")}Team (2)</button><button class="btn">${I("stack3d")}Complete (3)</button></div></div>
+  ${side([
+    [1, "The team selection was only a list filter so far. Now it also filters <b>modules</b> and becomes the file's <span class='mono'>team: finance</span> header. “all connections” = today's behavior (every team module)."],
+    [2, "<b>shop-crm</b> is tagged finance, but its only module is for sales: greyed with “no module for finance” and left out of the file (open point: leave out, or export it without modules?).", true],
+    [3, "Jump hosts travel along like today – with their modules for finance only (maybe none)."],
+  ])}</div>`;
+}
+
+function importReview() {
+  return `<div class="stage"><div class="modal" style="width:600px"><div class="mh">Import connections_team_finance.yaml</div><div class="mb">
+    <div class="muted small">Foreign file – review · team <b>finance</b> · 2 connections</div>
+    <div class="rv">
+      <div class="row"><span class="muted">${I("server")}</span><b>shop-app1</b><span class="row accent">${I("refresh")}changes</span><span class="spacer"></span><button class="btn">${I("skip", 12)}Skip</button><button class="btn primary">${I("download", 12)}Import</button></div>
+      <div class="small"><span class="muted">Changes: </span>changes database “billing”</div>
+      <div class="row small keep new" style="padding:2px 4px">${I("checkCircle", 12)}<span>Keeps your modules of other teams: forward “grafana” (sales) · and your personal forward “crm-admin”</span></div>
+    </div>
+    <div class="rv">
+      <div class="row"><span class="muted">${I("branch")}</span><b>ShopJump</b><span class="row muted">${I("check")}unchanged</span><span class="spacer"></span><button class="btn" disabled>${I("download", 12)}Import</button></div>
+    </div>
+  </div><div class="mf"><button class="btn">Cancel</button><button class="btn primary">${I("download")}Import 1</button></div></div>
+  ${side([
+    [1, "Today a team file replaces <b>all</b> team modules of a connection – importing finance's file would have removed sales' <span class='mono'>grafana</span>. Now modules for other teams stay, like personal modules already do."],
+    [2, "Removed is only what belongs to finance and is missing in the file (shown as “removes …” in Changes)."],
+    [3, "A file without <span class='mono'>team:</span> header (export with “all connections”) behaves as today."],
+  ])}</div>`;
+}
+
+function panels() {
+  const panel = (filter) => {
+    const sub = (i, n, t, on) => (filter && t && t !== filter) ? "" :
+      `<div class="prow sub"><span class="sw" style="${on ? "" : "background:var(--line-strong)"}"></span>${I(i, 13)}<span class="grow">${n}</span>${t && !filter ? `<span class="mteams own">${I("tag", 10)}${t}</span>` : ""}</div>`;
+    return `<div class="panel"><div class="ph"><span class="search">${I("search", 13)}Search connections</span></div>
+      <div class="team"><span class="muted">${I("people")}</span><select class="${filter ? "focus" : ""}"><option>${filter || "All teams"}</option></select></div><div class="divider"></div>
+      <div class="prow"><span class="dot green"></span><span class="nm grow">shop-app1</span><span class="muted small">${filter ? "1/2" : "2/3"}</span><span class="muted">${I("terminal")}</span><span class="muted">${I("folder")}</span><span class="faint">${I("star")}</span></div>
+      ${sub("database", "billing", "finance", true)}${sub("transfer", "grafana", "sales", true)}${sub("transfer", "crm-admin", null, false)}
+      <div class="prow"><span class="dot"></span><span class="nm grow">shop-crm</span>${filter === "sales" || !filter ? `<span class="muted small">0/1</span>` : ""}<span class="faint">${I("star")}</span></div>
+      ${sub("transfer", "crm", "sales", false)}
+      <div class="prow"><span class="dot green"></span><span class="nm grow">ShopJump</span><span class="muted">${I("terminal")}</span><span class="faint">${I("star")}</span></div>
+      <div style="height:8px"></div></div>`;
+  };
+  return `<div class="stage">${panel("")}${panel("sales")}${side([
+    [1, "Menu bar panel, filter <b>sales</b>: rows of other teams' modules are left out (billing). Modules for all teams and your personal modules (crm-admin) stay.", true],
+    [2, "Favorites, active connections and the search stay complete, as today."],
+    [3, "The tag chip in the sub-row appears only with “All teams” and only on modules with own teams."],
+  ])}</div>`;
+}
+
+function yaml() {
+  return `<div class="stage"><pre class="yaml"><span class="c"># your connections.yaml (scope: complete)</span>
+  - name: shop-app1
+    <span class="k">teams</span>:
+      - finance
+      - sales
+    host: app1.shop.example.com
+    via: ShopJump
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: billing
+        <span class="n"><span class="k">teams</span>:
+          - finance</span>
+        engine: postgresql
+        …
+      - type: forward
+        name: grafana
+        <span class="n"><span class="k">teams</span>:
+          - sales</span>
+        …
+      - type: forward
+        name: crm-admin
+        scope: personal
+        …</pre>
+  <pre class="yaml"><span class="c"># connections_team_finance.yaml</span>
+format: molecp-connections
+version: 1
+scope: team
+<span class="n">team: finance</span>
+connections:
+  - name: shop-app1
+    teams:
+      - finance
+      - sales
+    host: app1.shop.example.com
+    via: ShopJump
+    modules:
+      - type: terminal
+      - type: files
+      - type: database
+        name: billing
+        teams:
+          - finance
+        …
+<span class="gone">      - type: forward     # grafana (sales)</span>
+<span class="gone">      - type: forward     # crm-admin (personal)</span>
+  - name: ShopJump
+    …</pre>
+  ${side([
+    [1, "New key <span class='mono'>teams:</span> on a module – same rules as on the connection. Absent = all teams of the connection (existing files unchanged)."],
+    [2, "A module's teams must be tags of its connection; with <span class='mono'>scope: personal</span> it is refused."],
+    [3, "Older app versions ignore the key: they import the already filtered modules correctly – only re-exporting from them loses the assignment."],
+  ])}</div>`;
+}
+
+const shots = [
+  ["s1", "1 · Connections → module: new row “Teams”",
+   "The module card shows its teams in the header (“all teams” or the own ones). In the opened module, “Selected” narrows it to some of the connection's teams. Dashed = new.",
+   `<div class="stage">${editor()}</div>`],
+  ["s2", "2 · Removing a team from the connection never widens a module",
+   "sales was removed from the connection. grafana was only for sales – it is not silently shared with finance; saving is blocked until its teams are chosen again or it is made personal.",
+   `<div class="stage">${editor({ problem: true })}</div>`],
+  ["s3", "3 · Connections list: module chips with teams, team filter", "Left: all teams. Right: filter sales.", listCompare()],
+  ["s4", "4 · Export → Team for finance", "Per connection: how many modules go into the file.", exportDialog()],
+  ["s5", "5 · Import of finance's file on a device that also has sales' modules", "", importReview()],
+  ["s6", "6 · Menu bar panel with the team filter", "Left: all teams. Right: sales.", panels()],
+  ["s7", "7 · The file", "Left: the store. Right: the team export for finance (struck out = not in the file).", yaml()],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div>${html}</div>`).join("");
+</script>
+</body>
+</html>

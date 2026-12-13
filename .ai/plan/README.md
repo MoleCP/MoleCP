@@ -37,4 +37,5 @@ Files:
 - `2026-12-update-notice.md` – small "What's new" window with the release notes, shown once per version without focus at app start, switch-off checkbox, "Download Update" button (done in code 2026-12-10; extends ADR 0057, exception to rule 00; mockup `mockups/update-notice.html`).
 - `2026-12-sidebar-navigation.md` – main window with a sidebar (Work · AI Assistants · Setup), command palette ⌘K, connections edited in the window, Settings with four tabs for app behavior (ADR 0061; mockup: design canvas "MoleCP – 3 menu proposals", proposal 2).
 - `2026-12-log-modules.md` – log modules: any server log in generic formats with presets, evaluated on the server (jq, fallback POSIX tools / SFTP), complete evaluations, structure in the Data Catalog, MCP tools and a Data tab source (in progress, ADR 0062; mockup `mockups/log-modules.html`).
+- `2026-12-module-teams.md` – teams per module: a module can be assigned to some of its connection's teams; team export and import filter and keep modules per team (done in code 2026-12-13, ADR 0063; mockup `mockups/module-teams.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

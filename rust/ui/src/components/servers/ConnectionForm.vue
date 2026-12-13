@@ -161,7 +161,12 @@ function addTeam() {
 function scope(v: "team" | "personal") {
   d.value.scope = v;
   // a personal connection cannot contain team modules – they all become personal
-  if (v === "personal") for (const m of d.value.modules) m.scope = "inherit";
+  if (v === "personal")
+    for (const m of d.value.modules) {
+      m.scope = "inherit";
+      m.ownTeams = false; // a personal module is for no team (ADR 0063)
+      m.teams = [];
+    }
   cs.touch();
 }
 </script>
@@ -325,7 +330,13 @@ function scope(v: "team" | "personal") {
               <Icon :name="MODULE_INFO[m.type].icon" :size="16" />
               <span class="ttitle grow ellipsis">{{ MODULE_INFO[m.type].title }}<span v-if="m.name" class="muted"> · {{ m.name }}</span></span>
               <Icon v-if="moduleScope(d, m) === 'personal'" name="person" :size="11" class="muted" v-tip="'Personal module'" />
-              <button v-if="m.type !== 'terminal'" class="icon-btn" v-tip="'Edit module'" @click="editModule(m.id, true)"><Icon name="pencil" /></button>
+              <span
+                v-else-if="m.ownTeams"
+                class="row tteams"
+                :class="{ orange: m.teams.some((t) => !d.teams.includes(t)) || !m.teams.length }"
+                v-tip="m.teams.some((t) => !d.teams.includes(t)) || !m.teams.length ? 'Its teams are not all teams of this connection – edit the module' : `Only for team ${m.teams.join(', ')} – team exports for other teams leave it out`"
+              ><Icon name="tag" :size="11" />{{ m.teams.join(", ") || "no team" }}</span>
+              <button v-if="m.type !== 'terminal' || d.teams.length > 1 || m.ownTeams" class="icon-btn" v-tip="'Edit module'" @click="editModule(m.id, true)"><Icon name="pencil" /></button>
               <button class="icon-btn" v-tip="'Remove module'" @click="removeModule(m.id)"><Icon name="trash" /></button>
             </div>
             <span v-for="line in moduleSummary(d, m).filter((l) => !l.startsWith('Personal'))" :key="line" class="muted small ellipsis selectable">{{ line }}</span>
@@ -406,6 +417,8 @@ function scope(v: "team" | "personal") {
 .tile.add { justify-content: center; align-items: flex-start; border-style: dashed; }
 .thead { gap: 6px; }
 .ttitle { font-weight: 600; }
+.tteams { gap: 2px; font-size: 11px; color: var(--accent); flex: none; }
+.tteams.orange { color: var(--orange); }
 .wide { grid-column: 1 / -1; }
 .tag { gap: 2px; padding: 0 2px 0 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; }
 .tiny { padding: 1px; }

@@ -353,6 +353,7 @@ function serverView(s: MockServer): ServerView {
     personal: false,
     // two teams in the mock, so the panel's team filter shows up
     teams: s.group === "research" ? [] : [s.group === "finance" ? "finance" : "sales"],
+    moduleTeams: {},
     modulesOff: settings.disabledModules.filter((k) => k.startsWith(`${s.id}/`)).map((k) => k.slice(s.id.length + 1)),
     modules: {
       terminal: !moduleOff(s.id, ":terminal"),
@@ -524,7 +525,7 @@ let draftSeq = 0;
 const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
-    id: newId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    id: newId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
@@ -597,6 +598,17 @@ function drafts(): ConnectionDraft[] {
       }),
     ],
   });
+  // one server, two teams: billing is finance's, grafana is sales', crm-admin is personal (ADR 0063)
+  rest.push({
+    ...emptyDraft(), uid: "T1", originalName: "shop-app1", group: "shop", aliasList: ["shop-app1"], host: "app1.shop.example.com", teams: ["finance", "sales"],
+    modules: [
+      mod("terminal"),
+      mod("files"),
+      mod("database", { name: "billing", engine: "postgresql", localPort: "48320", target: "127.0.0.1:5432", ownTeams: true, teams: ["finance"] }),
+      mod("forward", { name: "grafana", localPort: "48300", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/", ownTeams: true, teams: ["sales"] }),
+      mod("forward", { name: "crm-admin", localPort: "48310", target: "127.0.0.1:8080", scope: "personal" }),
+    ],
+  });
   // AWS Session Manager + RDS PostgreSQL with a checked certificate (ADR 0047)
   rest.push({
     ...emptyDraft(), uid: "A1", originalName: "billing-aws", group: "finance", aliasList: ["billing-aws"], host: "i-0123456789abcdef0", port: "22",
@@ -645,6 +657,13 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
     });
     if (d.via.trim() && !jumpAliases.has(d.via.trim())) p.push(`Jump host “${d.via.trim()}” does not exist`);
     if (d.user.trim().includes(" ")) p.push("User must not contain spaces");
+    d.modules.forEach((m) => {
+      if (!m.ownTeams || m.scope === "personal" || d.scope === "personal") return;
+      const which = m.name ? `${m.type} “${m.name}”` : m.type;
+      if (!m.teams.length) p.push(`${aliasesOf(d)[0]}: ${which}: choose at least one team, or “All teams” of the connection`);
+      const stray = m.teams.find((t) => !d.teams.includes(t));
+      if (stray) p.push(`${aliasesOf(d)[0]}: ${which} is for team “${stray}”, which the connection does not have – choose its teams or make it personal`);
+    });
     if (p.length) result[d.id] = p;
   }
   return result;
@@ -1285,11 +1304,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
   connections_import_review: (a) => {
     const blocks = a["blocks"] as string[];
     return blocks.map((b, index) => {
-      if (!b.trimStart().startsWith("- id:")) return { index, name: `Connection ${index + 1}`, action: "invalid", local: null, changes: [], risks: [], problems: ["Not a connection block"] };
+      if (!b.trimStart().startsWith("- id:")) return { index, name: `Connection ${index + 1}`, action: "invalid", local: null, changes: [], risks: [], problems: ["Not a connection block"], kept: [] };
       const name = /name: (\S+)/.exec(b)?.[1] ?? "?";
-      if (index === 1) return { index, name, action: "update", local: name, changes: ["adds forward “jupyter”"], risks: [], problems: [] };
-      if (index === 2) return { index, name, action: "missingParent", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows"], problems: [] };
-      return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [] };
+      if (index === 1) return { index, name, action: "update", local: name, changes: ["adds forward “jupyter”"], risks: [], problems: [], kept: ["forward “grafana” (sales)"] };
+      if (index === 2) return { index, name, action: "missingParent", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows"], problems: [], kept: [] };
+      return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [], kept: [] };
     });
   },
   connections_import_apply: (a) => {

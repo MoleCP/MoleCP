@@ -687,6 +687,9 @@ pub struct ServerEntry {
     pub file_modules: Vec<FileModuleEntry>,
     /// Team tags of the connection (ADR 0033) – the panel filters by them when more than one team is loaded.
     pub teams: Vec<String>,
+    /// Modules with own teams (ADR 0063): device key (`ModuleKind::device_key`) → teams. Modules not listed are for
+    /// every team of the connection – the panel's team filter hides the others.
+    pub module_teams: std::collections::BTreeMap<String, Vec<String>>,
     /// Personal connection (not part of team exports).
     pub personal: bool,
 }

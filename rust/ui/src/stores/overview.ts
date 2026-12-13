@@ -31,6 +31,32 @@ export function connectView(s: ServerView): ServerView {
   };
 }
 
+/** The menu bar's team filter (ADR 0063): modules with own teams that do not name `team` are left out of the row.
+ *  Modules without own teams (every team of the connection) and personal modules stay. */
+export function teamView(s: ServerView, team: string): ServerView {
+  const own = s.moduleTeams ?? {};
+  if (!team || !Object.keys(own).length) return s;
+  const hidden = (deviceKey: string) => {
+    const teams = own[deviceKey];
+    return !!teams && !teams.includes(team);
+  };
+  // a file module's key is "files", "mount" or its name; the device keys of the single ones start with ":"
+  const fileKey = (key: string) => (key === "files" || key === "mount" ? `:${key}` : key);
+  const sftp = hidden(":mount") ? null : s.sftp;
+  return {
+    ...s,
+    forwards: s.forwards.filter((f) => !hidden(f.key.slice(f.key.lastIndexOf("+") + 1))),
+    fileModules: s.fileModules.filter((f) => !hidden(fileKey(f.key))),
+    sftp,
+    modules: {
+      ...s.modules,
+      terminal: s.modules.terminal && !hidden(":terminal"),
+      files: s.modules.files && (!hidden(":files") || !!sftp),
+      mount: s.modules.mount && !!sftp,
+    },
+  };
+}
+
 export const useOverview = defineStore("overview", () => {
   const data = ref<Overview | null>(null);
   const error = ref<string | null>(null);

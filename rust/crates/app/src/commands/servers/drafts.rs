@@ -219,6 +219,9 @@ pub struct ModuleDraft {
     #[serde(rename = "type")]
     pub kind: ModuleType,
     pub scope: ModuleScopeDraft,
+    /// Teams of the module (ADR 0063): `false` = all teams of the connection; `true` = only `teams`.
+    pub own_teams: bool,
+    pub teams: Vec<String>,
     pub name: String,
     pub path: String,
     pub mount: String,
@@ -446,6 +449,8 @@ impl ModuleDraft {
                 Some(Scope::Team) => ModuleScopeDraft::Team,
                 Some(Scope::Personal) => ModuleScopeDraft::Personal,
             },
+            own_teams: !m.teams.is_empty(),
+            teams: m.teams.clone(),
             data_tab: true,
             ..Self::default()
         };
@@ -899,14 +904,28 @@ impl ModuleDraft {
             ModuleType::Api => ModuleKind::Api(self.api_module(name, &label, problems)),
             ModuleType::Logs => ModuleKind::Logs(self.log_module(name, &label, problems)),
         };
-        Module {
-            scope: match self.scope {
-                ModuleScopeDraft::Inherit => None,
-                ModuleScopeDraft::Team => Some(Scope::Team),
-                ModuleScopeDraft::Personal => Some(Scope::Personal),
-            },
-            kind,
+        let scope = match self.scope {
+            ModuleScopeDraft::Inherit => None,
+            ModuleScopeDraft::Team => Some(Scope::Team),
+            ModuleScopeDraft::Personal => Some(Scope::Personal),
+        };
+        // ADR 0063: "Selected" with nothing ticked must not fall back to all teams; a personal module has none.
+        let teams: Vec<String> = if self.own_teams && scope != Some(Scope::Personal) {
+            let mut seen = BTreeSet::new();
+            self.teams
+                .iter()
+                .map(|t| trim_blank(t).to_owned())
+                .filter(|t| !t.is_empty() && seen.insert(t.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if self.own_teams && scope != Some(Scope::Personal) && teams.is_empty() {
+            problems.push(format!(
+                "{label}: choose at least one team, or “All teams” of the connection"
+            ));
         }
+        Module { scope, teams, kind }
     }
 }
 
@@ -1275,6 +1294,33 @@ mod tests {
         let mut d = drafts();
         d[1].modules[2].open = "file:///etc/passwd".into();
         assert!(validate(&d)[&d[1].id].iter().any(|x| x.contains("http")));
+    }
+
+    /// ADR 0063: "Selected" with no team ticked and a team the connection lost both block saving – neither turns the
+    /// module into one for all teams.
+    #[test]
+    fn module_teams_never_widen() {
+        let mut d = drafts();
+        d[1].teams = vec!["finance".into(), "sales".into()];
+        d[1].modules[0].own_teams = true;
+        d[1].modules[0].teams = vec!["sales".into()];
+        assert_eq!(validate(&d).get(&d[1].id), None);
+        let (c, _) = d[1].to_connection();
+        assert_eq!(c.modules[0].teams, ["sales"]);
+        d[1].teams = vec!["finance".into()];
+        assert!(
+            validate(&d)[&d[1].id]
+                .iter()
+                .any(|x| x.contains("“sales”, which the connection does not have"))
+        );
+        d[1].modules[0].teams.clear();
+        assert!(
+            validate(&d)[&d[1].id]
+                .iter()
+                .any(|x| x.contains("choose at least one team"))
+        );
+        d[1].modules[0].own_teams = false;
+        assert_eq!(validate(&d).get(&d[1].id), None, "All teams again");
     }
 
     #[test]

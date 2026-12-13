@@ -54,7 +54,7 @@ onMounted(async () => {
 });
 
 async function refresh() {
-  review.value = await api.connectionsImportReview(cs.drafts, scope.value, blocks.value);
+  review.value = await api.connectionsImportReview(cs.drafts, scope.value, team.value, blocks.value);
 }
 let timer: number | undefined;
 watch(blocks, () => {
@@ -101,7 +101,7 @@ async function apply() {
   busy.value = true;
   error.value = null;
   try {
-    const merged = await api.connectionsImportApply(cs.drafts, scope.value, blocks.value, decisions.value);
+    const merged = await api.connectionsImportApply(cs.drafts, scope.value, team.value, blocks.value, decisions.value);
     const gone = new Set(removing.value);
     await cs.applyImport(gone.size ? merged.filter((d) => !gone.has(nameOf(d))) : merged);
     emit("close");
@@ -184,6 +184,7 @@ const scopeText = computed(() =>
         </div>
         <div v-if="r.action === 'missingParent'" class="muted small">This connection is not in your app – the file only carries personal modules for it.</div>
         <div v-if="r.changes.length" class="small"><span class="muted">Changes: </span>{{ r.changes.join(", ") }}</div>
+        <div v-if="r.kept.length" class="row small green kept" v-tip="'The file is team ' + (team ?? '') + '\'s – it leaves the modules of other teams alone'"><Icon name="checkCircle" :size="12" />Keeps your modules of other teams: {{ r.kept.join(" · ") }}</div>
         <div v-for="risk in r.risks" :key="risk" class="row small risk"><Icon name="shield" :size="12" />{{ risk }}</div>
         <div v-for="p in r.problems" :key="p" class="row small red"><Icon name="xOctagon" :size="12" />{{ p }}</div>
         <textarea v-if="editing === i" v-model="blocks[i]" class="mono block" spellcheck="false" rows="12" />
