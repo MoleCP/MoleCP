@@ -7,13 +7,25 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
-/// Creates `dir` (and parents) with 0700 for newly created folders.
+/// Creates `dir` (and parents) with 0700 for newly created folders. Windows: the newly created folders get the
+/// protected DACL of this user + SYSTEM (ADR 0064); files created inside inherit it.
 pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     builder.mode(0o700);
-    builder.create(dir)
+    #[cfg(windows)]
+    let first_new = dir
+        .ancestors()
+        .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
+        .last()
+        .map(Path::to_owned);
+    builder.create(dir)?;
+    #[cfg(windows)]
+    if let Some(first_new) = first_new {
+        crate::ffi::windows::set_private_acl(&first_new, true)?;
+    }
+    Ok(())
 }
 
 /// A file that can be started: Unix – any execute bit; Windows – a file (whether it runs is decided by the
@@ -32,14 +44,18 @@ pub fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Makes an existing file private again (0600; Windows: the DACL for this user only – ADR 0064, phase 1, until then
-/// the folder's inherited ACL of the user profile applies). Errors are the caller's to ignore or show.
+/// Makes an existing file private again (0600; Windows: the protected DACL of this user + SYSTEM – ADR 0064). Errors
+/// are the caller's to ignore or show.
 pub fn set_private_file(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        crate::ffi::windows::set_private_acl(path, false)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         Ok(())
@@ -66,11 +82,17 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         #[cfg(unix)]
         options.mode(0o600);
         let mut file = options.open(&tmp)?;
-        file.write_all(data)?;
-        file.sync_all()?;
+        // the folder may be a user folder (`~/.ssh`) with a wider ACL / umask: private before any byte is written;
+        // the rename in the same folder keeps it (Windows: `MoveFileExW` with `REPLACE_EXISTING` inside std)
+        let written = set_private_file(&tmp)
+            .and_then(|()| file.write_all(data))
+            .and_then(|()| file.sync_all());
+        if let Err(e) = written {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
     }
-    #[cfg(unix)]
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     std::fs::rename(&tmp, &target).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -85,5 +107,12 @@ pub fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
     options.append(true).create(true);
     #[cfg(unix)]
     options.mode(0o600);
-    options.open(path)
+    #[cfg(windows)]
+    let new = !path.exists();
+    let file = options.open(path)?;
+    #[cfg(windows)]
+    if new {
+        set_private_file(path)?;
+    }
+    Ok(file)
 }

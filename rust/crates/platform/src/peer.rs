@@ -1,8 +1,8 @@
 //! Local IPC sockets and process lookups for the askpass peer check (ADR 0022) and `LoginContext`.
 //!
 //! Peer pid: macOS `LOCAL_PEERPID`, Linux `SO_PEERCRED`; process lookups (exe, parent, argv, signals) come from
-//! [`crate::procs`]. Windows (ADR 0064): named pipes behind the same names (`pipe.rs`) – phase 0 has the types only,
-//! every bind/connect answers `Unsupported` until the pipe server exists (plan `2026-12-windows.md`, phase 1).
+//! [`crate::procs`]. Windows (ADR 0064): named pipes behind the same names (`pipe.rs`; peer pid
+//! `GetNamedPipeClientProcessId`, same user = same token SID).
 //!
 //! The auth crate only uses [`LocalListener`] / [`LocalStream`] and the functions here – no Unix API outside this
 //! crate.
@@ -133,6 +133,18 @@ pub struct SocketIdentity {
     dev: u64,
     ino: u64,
     born: std::time::SystemTime,
+}
+
+#[cfg(windows)]
+impl SocketIdentity {
+    /// Pipes have no file to identify (`pipe::bind_private`); nothing is ever removed by it.
+    pub(crate) fn none() -> Self {
+        Self {
+            dev: 0,
+            ino: 0,
+            born: std::time::UNIX_EPOCH,
+        }
+    }
 }
 
 /// Identity of the file at `path` (no symlink following), None if missing.

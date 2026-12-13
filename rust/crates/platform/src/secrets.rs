@@ -2,7 +2,7 @@
 //! password (service "MoleCP", account "secrets"), Linux Freedesktop Secret Service (ADR 0028). Policy (read once,
 //! never write while unread, lock) lives in `molecp-auth`; this module only reads, writes and deletes the item.
 //!
-//! No Secret Service on Linux → [`StoreError::Unavailable`]: the auth layer keeps secrets in memory only – there is
+//! Windows: Credential Manager (ADR 0064). No Secret Service on Linux → [`StoreError::Unavailable`]: the auth layer keeps secrets in memory only – there is
 //! deliberately no file fallback.
 
 use std::fmt;
@@ -118,7 +118,11 @@ pub fn system_store(id: StoreId) -> Box<dyn SecretStore> {
     {
         Box::new(secret_service::SecretServiceStore { id })
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        Box::new(credential_manager::CredentialStore { id })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         Box::new(UnsupportedStore { id })
     }
@@ -134,7 +138,11 @@ pub fn store_provider() -> Option<String> {
     {
         secret_service::provider_process().map(|name| provider_label(&name))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        Some("Windows Credential Manager".to_owned())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         None
     }
@@ -355,6 +363,94 @@ mod keychain {
                 .limit(Limit::Max(1))
                 .search()
                 .is_ok_and(|items| !items.is_empty())
+        }
+    }
+}
+
+/// Windows (ADR 0064): a generic credential in Credential Manager, target `<service>/<account>` (`MoleCP/master-key`),
+/// persisted for this computer only. Like Linux' Secret Service, every process of the user can read it – no per-app
+/// ACL; reading never prompts.
+#[cfg(windows)]
+mod credential_manager {
+    use super::{SecretBytes, SecretStore, StoreError, StoreId, StoreRead};
+    use crate::ffi::windows::credentials;
+    use std::time::Instant;
+
+    #[derive(Debug)]
+    pub struct CredentialStore {
+        pub id: StoreId,
+    }
+
+    impl CredentialStore {
+        fn target(&self) -> String {
+            format!("{}/{}", self.id.service, self.id.account)
+        }
+    }
+
+    fn map(code: u32) -> StoreError {
+        match code {
+            // ERROR_NO_SUCH_LOGON_SESSION: no credential store for this logon (service accounts, some remote sessions)
+            1312 => StoreError::Unavailable("Credential Manager has no store for this logon session".to_owned()),
+            5 => StoreError::Denied, // ERROR_ACCESS_DENIED
+            code => StoreError::Other(format!("Win32 error {code}")),
+        }
+    }
+
+    impl SecretStore for CredentialStore {
+        fn read(&self) -> Result<StoreRead, StoreError> {
+            let start = Instant::now();
+            let data = credentials::read(&self.target()).map_err(map)?;
+            Ok(StoreRead {
+                data: data.map(SecretBytes::new),
+                took: start.elapsed(),
+            })
+        }
+
+        fn write(&self, data: &[u8]) -> Result<(), StoreError> {
+            credentials::write(&self.target(), &self.id.account, &self.id.label, data).map_err(map)
+        }
+
+        fn delete_all(&self) -> Result<(), StoreError> {
+            for target in credentials::list(&format!("{}/*", self.id.service)).map_err(map)? {
+                credentials::delete(&target).map_err(map)?;
+            }
+            Ok(())
+        }
+
+        fn delete_item(&self) -> Result<(), StoreError> {
+            credentials::delete(&self.target()).map_err(map)
+        }
+
+        fn exists(&self) -> bool {
+            credentials::list(&self.target()).is_ok_and(|names| !names.is_empty())
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn round_trip_in_a_throwaway_service() {
+            let service = format!("MoleCP-test-{}", std::process::id());
+            let store = CredentialStore {
+                id: StoreId {
+                    service: service.clone(),
+                    account: "master-key".to_owned(),
+                    label: "MoleCP test".to_owned(),
+                },
+            };
+            assert!(store.read().unwrap().data.is_none());
+            assert!(!store.exists());
+            store.write(b"MCPK1-test").unwrap();
+            assert!(store.exists());
+            assert_eq!(store.read().unwrap().data.unwrap().expose(), b"MCPK1-test");
+            store.write(b"MCPK1-other").unwrap();
+            assert_eq!(store.read().unwrap().data.unwrap().expose(), b"MCPK1-other");
+            store.delete_all().unwrap();
+            assert!(store.read().unwrap().data.is_none());
+            store.delete_item().unwrap(); // missing is fine
         }
     }
 }

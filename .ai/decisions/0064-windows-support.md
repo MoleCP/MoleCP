@@ -79,3 +79,33 @@ rights: `sshd.exe -i -f <cfg>` as `ProxyCommand` (as on macOS/Linux, `10-workflo
 
 Dev note: the GNU toolchain on Windows needs MinGW's `dlltool.exe` on `PATH` (`windows-sys` links with
 `raw-dylib`) – on the test PC use the MSVC toolchain (the CI runner's default).
+
+## Addendum 2026-12-13 (2) – spike items 1–6, consequences
+
+Second run on the test PC (Windows 11 25H2, `OpenSSH_for_Windows_9.5p2`, MSVC toolchain, own `sshd.exe -i` as
+`ProxyCommand` and a user-level `sshd.exe -D` as jump target – no admin rights):
+- **Passwords** reach askpass like on Unix: `user@alias's password: `, empty `SSH_ASKPASS_PROMPT`, ssh asks the same
+  pid again after a rejection – the "at most once per ssh pid" rule and the cancel rule hold unchanged.
+  Keyboard-interactive could not be triggered (Win32 `sshd` has no kbdint devices) – open, needs a PAM server.
+- **`-F` with a space breaks ProxyJump** exactly as on Unix (the child gets the path unquoted). Decision: every
+  external tool starts in the app's run folder (`command::command`, Windows only) and ssh gets the bare name
+  `connections.conf` when the full path has a space; any other config path its 8.3 short form
+  (`paths::ssh_config_arg`). `%LOCALAPPDATA%\MoleCP\Run` has a space whenever the user name has one.
+- **Paths** `~/…`, `%d/…`, `C:/…`, `C:\…` (quoted, with spaces) all work in `IdentityFile` / `UserKnownHostsFile`;
+  `~` is the profile of the user's token – ssh ignores `USERPROFILE` / `HOME`.
+- **Permissions:** a `-F` file is never checked. Key files are refused when anyone but the user (+ SYSTEM) can read
+  them (`Load key "…": bad permissions` – match that line, the account names are localized). The private DACL is
+  user + SYSTEM, protected (`fs::set_private_file`, `create_private_dir`).
+- **Process start:** console programs started by a process without a console opened a window / Windows Terminal tab
+  each – `CREATE_NO_WINDOW` for every external tool, children inherit the hidden console.
+- **Tests:** a test binary whose name contains `update` / `setup` / `install` / `patch` needs elevation (UAC
+  installer detection) and never ran without admin – `data/tests/updater.rs` is now `catalog_refresh.rs`; keep such
+  words out of binary and test names.
+
+Implemented with it (phase 1): named pipes with a user-only DACL, `PIPE_REJECT_REMOTE_CLIENTS` and
+`FILE_FLAG_FIRST_PIPE_INSTANCE`; clients check that the server runs as this user (the pipe name is predictable) and
+open with `SECURITY_IDENTIFICATION`; servers take the client's pid and SID. The askpass helper uses the pipe client
+of `molecp-platform` on Windows (its only dependency beyond std there) and finds its parent ssh from the process
+list; the peer check accepts `ssh.exe` in any letter case (`askpass::is_ssh_program`, self-test cases). The app joins
+a Job Object with `KILL_ON_JOB_CLOSE` at start, so every child ends with it (`BREAKAWAY_OK` for the terminal).
+To check on the PC: WebView2's processes inside that job, pipes under load.

@@ -1,14 +1,14 @@
 //! `SSH_ASKPASS` helper of MoleCP (ADR 0004).
 //!
 //! ssh starts this binary for every prompt (passphrase/PIN, password, one-time code, host key, confirm, touch
-//! notice). It forwards `<kind> <ssh pid> <base64 prompt>` over the app's unix socket (`MOLECP_ASKPASS_SOCKET`) and
-//! prints the answer for ssh. The running app shows the dialog – a background helper cannot bring its own window to
-//! the front on current macOS.
+//! notice). It forwards `<kind> <ssh pid> <base64 prompt>` over the app's unix socket (Windows: named pipe, ADR
+//! 0064; `MOLECP_ASKPASS_SOCKET`) and prints the answer for ssh. The running app shows the dialog – a background
+//! helper cannot bring its own window to the front on current macOS.
 //!
 //! Exit codes: 0 answered (value on stdout, if any), 1 cancelled, 2 not started as askpass helper (usage).
 //!
-//! Std only (+ the pure protocol from `molecp-ssh`): it starts on every prompt. This helper never touches the secret
-//! store – each helper process would cause its own OS password prompt (seen: 6–8 prompts after killing the app with
+//! Std only (+ the pure protocol from `molecp-ssh`; Windows: + the pipe client of `molecp-platform`): it starts on
+//! every prompt. This helper never touches the secret store – each helper process would cause its own OS password prompt (seen: 6–8 prompts after killing the app with
 //! 3 sshfs mounts reconnecting).
 
 mod client;
@@ -62,8 +62,7 @@ fn without_app(kind: askpass::Kind, prompt: &str, socket: Option<&std::path::Pat
 
 /// App not reachable on Windows: no own dialogs (ADR 0064 addendum 2026-12-13). There is no ControlMaster/sshfs that
 /// outlives the app and asks later, so a request without app is unexpected – cancel it instead of a lock file in
-/// `%TEMP%` and console dialogs. A touch notice has nothing to answer: it ends at once (waiting for the parent ssh
-/// to end would need its pid, which std cannot read on Windows).
+/// `%TEMP%` and console dialogs. A touch notice has nothing to answer and nobody to show it: it ends at once.
 #[cfg(not(unix))]
 fn without_app(kind: askpass::Kind, _prompt: &str, _socket: Option<&std::path::Path>) -> Answer {
     if kind == askpass::Kind::Notice {

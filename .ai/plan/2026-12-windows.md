@@ -218,12 +218,18 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
       permissions – result into the ADR; stop and re-plan if askpass does not work.
   - [x] (1) askpass with Win32-OpenSSH 9.5 on Windows 11: go (ADR 0064 addendum 2026-12-13); helper without
         fallback on Windows (CANCEL, no lock file, notice ends at once).
-  - [ ] (1) password / keyboard-interactive prompts, items (2)–(6), Windows 10's ssh 8.1, OpenSSH.Preview.
-- [ ] `paths`, `fs` (DACL, atomic replace), `command` (`CREATE_NO_WINDOW`, Job Object), `procs` (Toolhelp, image
-      path, PEB argv, terminate).
+  - [x] (1) passwords, (2) `-F` with a space (fixed: run folder + bare name / 8.3 path), (5) paths, (6) permissions
+        – ADR 0064 addendum 2.
+  - [ ] keyboard-interactive (needs a PAM server), (3) AWS SSM `ProxyCommand`, (4) Windows Hello cancel lines (needs
+        a key), Windows 10's ssh 8.1, OpenSSH.Preview.
+- [x] `paths`, `fs` (protected DACL user + SYSTEM on new folders / private files; std's rename already replaces
+      atomically), `command` (`CREATE_NO_WINDOW`, run folder as working folder), Job Object with
+      `KILL_ON_JOB_CLOSE` joined at app start, `procs` (Toolhelp, image path, argv via
+      `ProcessCommandLineInformation`, terminate).
 - [ ] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe`; `connections.conf` checked with
       `ssh.exe -G` per alias.
-- [ ] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone.
+- [x] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone (unit tests for
+      round trip, second bind, timeout and shutdown run on the Windows CI job; end to end on the PC still open).
 - [ ] Master key in Credential Manager, timeout lock, unlock dialog / password.
 - [ ] Tunnels, Test Login, file browser, uploads, AI file and log sessions with `SessionStrategy::Direct`, end to end
       against `testenv/`.

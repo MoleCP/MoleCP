@@ -62,6 +62,21 @@ impl fmt::Display for ProcError {
 
 impl std::error::Error for ProcError {}
 
+/// Windows (ADR 0064): every child the app starts from now on ends with the app, also after a crash (a Job Object
+/// with `KILL_ON_JOB_CLOSE` that the app joins – children inherit it). There are no `ControlMaster`s or sshfs that
+/// should outlive the app on Windows, and `end_orphaned_tunnels` has nothing left to find. Elsewhere a no-op: tunnels
+/// end on a normal quit, orphans are ended at the next launch.
+pub fn end_children_with_app() -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        crate::ffi::windows::join_kill_on_close_job()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
 /// The app's own pid.
 pub fn current_pid() -> Pid {
     Pid::try_from(std::process::id()).unwrap_or(Pid::MAX)
@@ -485,8 +500,8 @@ mod imp {
 }
 
 /// Windows (ADR 0064): Toolhelp snapshot (parent, name), `QueryFullProcessImageNameW`, `GetExitCodeProcess`,
-/// `TerminateProcess`. argv needs the target's PEB (phase 1 of the plan) – until then `None`, so `LoginContext`
-/// falls back to the plain prompt.
+/// `TerminateProcess`, argv from `NtQueryInformationProcess(ProcessCommandLineInformation)` split like the C runtime
+/// (`CommandLineToArgvW`) – processes of another user or protected ones have none (`None` / empty).
 #[cfg(windows)]
 mod imp {
     use super::{Pid, ProcError, ProcessEntry, Signal};
@@ -505,8 +520,8 @@ mod imp {
     pub fn executable_path(pid: Pid) -> Option<PathBuf> {
         ffi::image_path(unsigned(pid)?)
     }
-    pub fn arguments(_pid: Pid) -> Option<Vec<String>> {
-        None
+    pub fn arguments(pid: Pid) -> Option<Vec<String>> {
+        ffi::command_line(unsigned(pid)?)
     }
     pub fn process_name(pid: Pid) -> Option<String> {
         let pid = unsigned(pid)?;
@@ -523,7 +538,7 @@ mod imp {
                 Some(ProcessEntry {
                     pid: Pid::try_from(pid).ok()?,
                     ppid: Pid::try_from(ppid).ok()?,
-                    argv: Vec::new(),
+                    argv: ffi::command_line(pid).unwrap_or_default(),
                 })
             })
             .collect())
@@ -598,12 +613,11 @@ mod tests {
             exe.display()
         );
         assert_eq!(process_name(pid).map(|n| n.to_lowercase()).as_deref(), Some("ping.exe"));
-        assert!(
-            list_processes()
-                .unwrap()
-                .iter()
-                .any(|e| e.pid == pid && e.ppid == current_pid())
-        );
+        let argv = arguments(pid).unwrap();
+        assert_eq!(argv[1..], ["-n", "30", "127.0.0.1"], "{argv:?}");
+        assert!(list_processes().unwrap().iter().any(|e| e.pid == pid
+            && e.ppid == current_pid()
+            && e.argv.last().map(String::as_str) == Some("127.0.0.1")));
         send_signal(pid, Signal::Term).unwrap();
         let _ = child.wait();
         assert!(!alive(pid));

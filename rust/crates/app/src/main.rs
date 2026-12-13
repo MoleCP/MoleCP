@@ -79,6 +79,11 @@ fn main() {
         }
         std::process::exit(1);
     }
+    // Windows (ADR 0064): every child (ssh, curl, database clients) ends with the app – also after a crash, no
+    // orphaned tunnels holding ports. A no-op elsewhere.
+    if let Err(error) = molecp_platform::procs::end_children_with_app() {
+        eprintln!("MoleCP: children are not tied to the app: {error}");
+    }
     let handlers = handlers();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

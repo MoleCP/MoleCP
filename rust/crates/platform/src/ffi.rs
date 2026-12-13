@@ -10,6 +10,10 @@ pub mod auth;
 #[cfg(windows)]
 pub mod windows;
 
+/// Win32 named pipes (ADR 0064) – `ffi/pipe.rs`.
+#[cfg(windows)]
+pub mod pipe;
+
 /// Local broken-down time of `secs` (Unix time) as (year, month 1-12, day, hour, minute, second).
 #[cfg(unix)]
 pub fn local_time(secs: i64) -> Option<(i32, u32, u32, u32, u32, u32)> {

@@ -31,13 +31,20 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # Win32 API bindings (ADR 0064). Already in the build through Tauri (tao, wry) – no new crate (ADR 0001 addendum
 # 2026-12-06). Features grow with the Windows impls; keep them to what the code calls.
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
     "Win32_System_Time",
+    "Win32_UI_Shell",
 ]  }
 
 [lints]

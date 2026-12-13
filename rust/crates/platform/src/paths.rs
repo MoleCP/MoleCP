@@ -58,6 +58,26 @@ pub fn app_runtime_dir() -> PathBuf {
     }
 }
 
+/// The `-F` argument for ssh. ssh passes it unquoted to the ProxyJump child, so a path with a space breaks every
+/// login behind a jump host ("Can't open user config file …\\spike", Win32-OpenSSH 9.5 as on Unix – spike 2026-12-13).
+/// Unix paths of the app have no space (ADR 0041). Windows: `%LOCALAPPDATA%\MoleCP\Run` has one when the user name
+/// has one – a file in the run folder becomes its bare name (every external tool starts there,
+/// `command::command`), any other path its 8.3 short form; without one the path stays and ssh reports the problem.
+pub fn ssh_config_arg(config: &Path) -> String {
+    #[cfg(windows)]
+    if config.to_string_lossy().contains(' ') {
+        if config.parent() == Some(app_runtime_dir().as_path())
+            && let Some(name) = config.file_name()
+        {
+            return name.to_string_lossy().into_owned();
+        }
+        if let Some(short) = crate::ffi::windows::short_path(config) {
+            return short.to_string_lossy().into_owned();
+        }
+    }
+    config.to_string_lossy().into_owned()
+}
+
 /// Log folder (ADR 0041): macOS `~/Library/Logs/MoleCP` (where Console looks), Linux `$XDG_STATE_HOME/molecp/log`
 /// (`~/.local/state`).
 pub fn log_dir() -> PathBuf {

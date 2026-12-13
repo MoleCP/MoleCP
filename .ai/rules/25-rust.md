@@ -215,6 +215,9 @@ general rules in `15-coding.md` apply as well.
   `molecp-askpass` `tests/end_to_end.rs`, other tests each run). Copy with `cp` in a child process
   (`copy_executable` there); the engine tests write their fake scripts the same way (`common::script`).
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
+- Windows treats an executable without a manifest whose name contains `update`, `setup`, `install` or `patch` as an
+  installer and asks for elevation – the test binary `tests/updater.rs` never ran on the test PC (os error 740; the
+  CI runner is an administrator). Keep those words out of test and binary names (ADR 0064 addendum 2).
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.

@@ -81,7 +81,7 @@ pub fn mux_options(strategy: SessionStrategy, control_path: &Path) -> Vec<String
 /// Arguments of the terminal's ssh before the alias: over the control socket, without port forwards (they belong
 /// to the tunnels).
 pub fn attach_args(strategy: SessionStrategy, config: &Path, control_path: &Path) -> Vec<String> {
-    let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
+    let mut args = vec!["-F".to_owned(), molecp_platform::paths::ssh_config_arg(config)];
     args.extend(mux_options(strategy, control_path));
     args.extend(["-o".to_owned(), "ClearAllForwardings=yes".to_owned()]);
     args

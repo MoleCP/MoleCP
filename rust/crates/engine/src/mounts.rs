@@ -130,7 +130,7 @@ pub fn sshfs_args(
     vec![
         "-f".into(),
         "-F".into(),
-        config.to_string_lossy().into_owned(),
+        molecp_platform::paths::ssh_config_arg(config),
         remote.to_owned(),
         mount_path.to_string_lossy().into_owned(),
         "-o".into(),
