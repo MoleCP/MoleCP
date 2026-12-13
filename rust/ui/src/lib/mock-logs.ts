@@ -1,5 +1,5 @@
 // Browser mock of the log modules (ADR 0062, AI Assistants → Sources → Logs) – neutral demo connections only.
-import type { LogCatalog, LogDataState, LogPresetView, LogPreview, LogRunArgs, LogRunView, LogSourceView, ModuleDraft } from "./api";
+import type { LogCatalog, LogDataState, LogLivePoll, LogLiveRow, LogPresetView, LogPreview, LogRunArgs, LogRunView, LogSourceView, ModuleDraft } from "./api";
 import type { DataServer } from "./api-data";
 
 type Args = Record<string, unknown>;
@@ -149,6 +149,29 @@ function run(kind: string, args: LogRunArgs): LogRunView {
   return { mode: "full", files: ["/var/log/nginx/access.log", "/var/log/nginx/access.log.1"], transferred: kind === "search" ? 186_000 : 2_300, limitsReached: [], partial: false, columns: kind === "search" ? ["remote_addr", "remote_user", "request", "status", "body_bytes_sent", "http_referer", "http_user_agent"] : [], outcome };
 }
 
+// live view: a few new lines per second while "running" (sequence numbers count every matching line)
+interface MockLive { started: number; interval: number; made: number; rows: LogLiveRow[]; args: LogRunArgs; running: boolean; note: string | null }
+const live = new Map<string, MockLive>();
+function liveRows(l: MockLive) {
+  const due = Math.floor(((Date.now() - l.started) / 1000) * 3) + 40;
+  while (l.made < due) {
+    const i = l.made++;
+    const path = PATHS[(i * 5) % PATHS.length] ?? "/";
+    const status = path === "/.env" || path === "/wp-login.php" ? 404 : i % 13 === 0 ? 502 : 200;
+    const r: Record<string, unknown> = { remote_addr: ADDRS[(i * 3) % ADDRS.length], remote_user: null, request: `GET ${path} HTTP/1.1`, status, body_bytes_sent: 120 + ((i * 97) % 5000), http_user_agent: status === 404 ? "scanner/1.0" : "Mozilla/5.0" };
+    const ok = (l.args.conditions ?? []).every((c) => (c.op === "!=" ? r[c.field] !== c.value : c.op === "contains" ? String(r[c.field] ?? "").includes(String(c.value)) : r[c.field] === c.value)) && (!l.args.text || JSON.stringify(r).includes(l.args.text));
+    if (ok) l.rows.push({ seq: (l.rows.at(-1)?.seq ?? 0) + 1, t: Date.now() - 1500 + (i % 3) * 400, r });
+  }
+  if (l.rows.length > 5000) l.rows.splice(0, l.rows.length - 5000);
+}
+function livePoll(id: string, after: number): LogLivePoll | null {
+  const l = live.get(id);
+  if (!l) return null;
+  if (l.running) liveRows(l);
+  const rows = l.rows.filter((r) => r.seq > after).slice(-1000);
+  return { running: l.running, error: null, note: l.note, rows, last: l.rows.at(-1)?.seq ?? 0, gap: false, lines: l.made, matched: l.rows.at(-1)?.seq ?? 0, unparsed: 0, transferred: l.made * 180, skipped: 0, rotations: 0, mode: "full", interval: l.interval };
+}
+
 export const logHandlers: Record<string, (a: Args) => unknown> = {
   log_sources: () => sources,
   log_presets: () => presets,
@@ -179,11 +202,24 @@ export const logHandlers: Record<string, (a: Args) => unknown> = {
   },
   log_data_close: (a) => {
     dataOpen.delete(find(a).id);
+    live.delete(find(a).id);
     return dataState(a);
   },
   log_data_run: (a) => {
     dataOpen.add(find(a).id);
     return run(str(a, "kind"), (a["args"] ?? {}) as LogRunArgs);
+  },
+  log_live_start: (a) => {
+    const s = find(a);
+    if (!dataOpen.has(s.id)) throw new Error("Connect first");
+    const args = (a["args"] ?? {}) as LogRunArgs;
+    live.set(s.id, { started: Date.now(), interval: args.interval ?? 2, made: 0, rows: [], args, running: true, note: null });
+    return livePoll(s.id, 0);
+  },
+  log_live_poll: (a) => livePoll(find(a).id, Number(a["after"] ?? 0)),
+  log_live_stop: (a) => {
+    const l = live.get(find(a).id);
+    if (l) Object.assign(l, { running: false, note: "Stopped" });
   },
   log_source_end_access: (a) => Object.assign(find(a), { accessed: false, mode: null }),
   log_source_forget: (a) => Object.assign(find(a), { catalog: null, updated: "" }),

@@ -291,6 +291,54 @@ pub fn tail(path: &str, lines: u32, max_bytes: u64) -> Result<Script, String> {
     script(TAIL, &[path, &lines.to_string(), &max_bytes.to_string()])
 }
 
+// ---------------------------------------------------------------------------------------------------------------- follow
+
+const FOLLOW: &str = "f=$1; s=$2; m=$3; set -- $(LC_ALL=C ls -iLn \"$f\" 2>/dev/null); \
+if [ $# -lt 6 ]; then echo none; elif [ ! -r \"$f\" ]; then echo unreadable; \
+else echo \"pos $1 $6\"; if [ \"$m\" -gt 0 ]; then tail -c +\"$s\" <\"$f\" | head -c \"$m\"; fi; fi";
+
+/// The live view (ADR 0062 addendum): one line `pos <inode> <size>` of the current file (`ls -iLn`, POSIX), then at
+/// most `max_bytes` from byte `start` (0-based). `max_bytes` 0 = only the position.
+pub fn follow(path: &str, start: u64, max_bytes: u64) -> Result<Script, String> {
+    path_ok(path)?;
+    script(
+        FOLLOW,
+        &[path, &start.saturating_add(1).to_string(), &max_bytes.to_string()],
+    )
+}
+
+/// What [`follow`] printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Followed<'a> {
+    /// Inode, size, then the bytes read.
+    At {
+        file: String,
+        size: u64,
+        data: &'a [u8],
+    },
+    Missing,
+    Unreadable,
+}
+
+pub fn parse_follow(output: &[u8]) -> Result<Followed<'_>, String> {
+    let (head, data) = match output.iter().position(|b| *b == b'\n') {
+        Some(i) => (&output[..i], &output[i + 1..]),
+        None => (output, &output[output.len()..]),
+    };
+    let head = String::from_utf8_lossy(head);
+    let words: Vec<&str> = head.split_whitespace().collect();
+    match words.as_slice() {
+        ["none"] => Ok(Followed::Missing),
+        ["unreadable"] => Ok(Followed::Unreadable),
+        ["pos", inode, size] if inode.chars().all(|c| c.is_ascii_digit()) => Ok(Followed::At {
+            file: (*inode).to_owned(),
+            size: size.parse().map_err(|_| "The server answered an unknown file size")?,
+            data,
+        }),
+        _ => Err("The server's answer is not a file position".into()),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- detect
 
 const DETECT: &str = "LC_ALL=C find /var/log -maxdepth 2 -type f \\( -name '*log' -o -name '*.json' -o -name '*.csv' \
@@ -451,6 +499,25 @@ mod tests {
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follows() {
+        let s = follow("/var/log/a b.log", 99, 4096).unwrap();
+        assert!(s.command.contains("'/var/log/a b.log' '100' '4096'"), "{}", s.command);
+        assert!(follow("relative.log", 0, 1).is_err());
+        assert_eq!(
+            parse_follow(b"pos 12 5000\nline 1\nline").unwrap(),
+            Followed::At {
+                file: "12".into(),
+                size: 5000,
+                data: b"line 1\nline"
+            }
+        );
+        assert_eq!(parse_follow(b"none\n").unwrap(), Followed::Missing);
+        assert_eq!(parse_follow(b"unreadable\n").unwrap(), Followed::Unreadable);
+        assert!(parse_follow(b"pos x 1\n").is_err());
+        assert!(parse_follow(b"").is_err());
     }
 
     #[test]

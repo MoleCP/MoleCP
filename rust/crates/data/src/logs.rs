@@ -337,7 +337,7 @@ impl Logs {
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
-    fn path(source: &LogSource) -> Result<&str, String> {
+    pub(crate) fn path(source: &LogSource) -> Result<&str, String> {
         source
             .module
             .path
@@ -410,7 +410,7 @@ impl Logs {
     }
 
     /// The parser of a source (csv header and time layout from a sample, kept for the session).
-    fn parser(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<LineParser, String> {
+    pub(crate) fn parser(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<LineParser, String> {
         if let Some(p) = locked(&self.sessions).get(&source.id).and_then(|s| s.parser.clone()) {
             return Ok(p);
         }
@@ -627,6 +627,8 @@ pub struct LogAccess {
     app: Arc<dyn TunnelInfo>,
     remote: Arc<dyn RemoteFiles>,
     pub logs: Arc<Logs>,
+    /// Live views of the Data tab.
+    live: crate::log_live::LiveTails,
 }
 
 impl std::fmt::Debug for LogAccess {
@@ -646,7 +648,12 @@ pub struct CallDetail {
 
 impl LogAccess {
     pub fn new(app: Arc<dyn TunnelInfo>, remote: Arc<dyn RemoteFiles>, logs: Arc<Logs>) -> Self {
-        Self { app, remote, logs }
+        Self {
+            app,
+            remote,
+            logs,
+            live: crate::log_live::LiveTails::default(),
+        }
     }
 
     /// Every log source (Sources page, Data tab).
@@ -693,6 +700,7 @@ impl LogAccess {
     }
 
     pub fn data_close(&self, id: &str) {
+        self.live.stop(id);
         if let Ok(source) = self.data_source(id) {
             self.logs.close(self.remote.as_ref(), &source);
         }
@@ -711,6 +719,55 @@ impl LogAccess {
         let request = log_tools::request(kind, arguments, now, lim.grid_rows)?;
         let report = self.logs.run(self.remote.as_ref(), &source, &request, &lim)?;
         Ok((request, report))
+    }
+
+    /// The Data tab's "Live" (the user's click; ADR 0062 addendum): follows the current file over the Data tab's
+    /// session with the conditions / text of `search_logs` (no time window). `interval` 1–30 s (default 2).
+    pub fn live_start(&self, id: &str, arguments: &Value) -> Result<crate::log_live::LivePoll, String> {
+        let source = self.data_source(id)?;
+        if !source.module.format.is_file() {
+            return Err("A log table has no live view – it is read with SQL".into());
+        }
+        if !self.logs.is_open(self.remote.as_ref(), &source) {
+            return Err("Connect first".into());
+        }
+        let mode = self.logs.mode(&source).ok_or("Connect first")?;
+        let path = Logs::path(&source)?.to_owned();
+        let parser = self.logs.parser(self.remote.as_ref(), &source)?;
+        let now = molecp_platform::time::unix_now() * 1000;
+        let query = log_tools::request(log_tools::SEARCH, arguments, now, 1)?.query;
+        let interval = arguments
+            .get("interval")
+            .and_then(Value::as_u64)
+            .unwrap_or(2)
+            .clamp(1, 30);
+        let settings = self.app.settings();
+        let request = crate::log_live::LiveRequest {
+            transfer_cap: limits(&settings, &source.module).transfer_bytes,
+            source,
+            path,
+            mode,
+            parser,
+            query,
+            interval: Duration::from_secs(interval),
+        };
+        self.live.start(id, self.remote.clone(), request)?;
+        self.live_poll(id, 0)
+            .ok_or_else(|| "The live view ended at once".into())
+    }
+
+    /// New rows of a live view after `after` (`None` = no live view).
+    pub fn live_poll(&self, id: &str, after: u64) -> Option<crate::log_live::LivePoll> {
+        self.live.poll(id, after)
+    }
+
+    pub fn live_stop(&self, id: &str) {
+        self.live.stop(id);
+    }
+
+    /// Network change, lock, quit: every live view ends (their sessions end too).
+    pub fn live_stop_all(&self) {
+        self.live.stop_all();
     }
 
     /// "Detect Logs…" (on click, ADR 0055 – the dialog says what is read): log-like files in `/var/log` (depth 2) and

@@ -3,11 +3,12 @@
 // prefiltered there and checked here); "Rows" shows the newest matching lines, "Group by" counts over the whole window
 // – the complete evaluation ("which IP sees a 404 most often?"). Sorting applies to the loaded rows. The status line
 // names what was scanned and transferred and every limit that cut the result. The Data tab has a session of its own:
-// reading a log here never counts as access for AI assistants.
+// reading a log here never counts as access for AI assistants. "Live" follows the end of the current file (LogLive).
 import { computed, ref, watch } from "vue";
 import { api, type LogCondition, type LogDataState, type LogRunArgs, type LogRunView } from "../../lib/api";
 import { vDtip } from "./tooltip";
 import DIcon from "./DIcon.vue";
+import LogLive from "./LogLive.vue";
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ changed: [] }>();
@@ -18,7 +19,21 @@ const error = ref<string | null>(null);
 const result = ref<LogRunView | null>(null);
 const resultKind = ref<"search" | "aggregate">("search");
 
-const view = ref<"search" | "aggregate">("search");
+const view = ref<"search" | "aggregate" | "live">("search");
+const liveView = ref<InstanceType<typeof LogLive> | null>(null);
+/** The live view's arguments: the conditions and text (no window, no limit). */
+const liveArgs = (): LogRunArgs => {
+  const a = args("search");
+  delete a.from;
+  delete a.to;
+  delete a.limit;
+  return a;
+};
+/** Return in the text or a value field: Run, or restart the live view with the new conditions. */
+function submit() {
+  if (view.value === "live") void liveView.value?.start();
+  else void run();
+}
 const window_ = ref("24h");
 const from = ref("");
 const to = ref("");
@@ -98,7 +113,7 @@ function args(kind: "search" | "aggregate"): LogRunArgs {
 }
 
 async function run() {
-  const kind = view.value;
+  const kind = view.value === "live" ? "search" : view.value;
   busy.value = "run";
   error.value = null;
   try {
@@ -212,12 +227,13 @@ function filterOn(field: string, v: unknown) {
       <span class="d-segmented">
         <button :class="{ 'd-active': view === 'search' }" style="min-width: 76px" @click="view = 'search'">Rows</button>
         <button :class="{ 'd-active': view === 'aggregate' }" style="min-width: 76px" @click="view = 'aggregate'">Group by</button>
+        <button :class="{ 'd-active': view === 'live' }" style="min-width: 76px" v-dtip="'Follow the end of the file as lines are written'" @click="view = 'live'">Live</button>
       </span>
     </div>
 
     <div class="d-col controls">
       <div class="d-row" style="gap: 6px; flex-wrap: wrap">
-        <select v-model="window_" class="d-input" v-dtip="timeField ? `Time window over the field ${timeField}` : 'Time window (the time of each line)'">
+        <select v-if="view !== 'live'" v-model="window_" class="d-input" v-dtip="timeField ? `Time window over the field ${timeField}` : 'Time window (the time of each line)'">
           <option value="15m">last 15 minutes</option>
           <option value="1h">last hour</option>
           <option value="24h">last 24 hours</option>
@@ -226,23 +242,23 @@ function filterOn(field: string, v: unknown) {
           <option value="">whole files</option>
           <option value="custom">from … to …</option>
         </select>
-        <template v-if="window_ === 'custom'">
+        <template v-if="window_ === 'custom' && view !== 'live'">
           <input v-model="from" class="d-input" placeholder="2026-12-12 08:00 or 2h" style="width: 170px" />
           <input v-model="to" class="d-input" placeholder="to (empty = now)" style="width: 140px" />
         </template>
-        <input v-model="text" class="d-input d-grow" placeholder="Text in the line (exact, case sensitive)" style="min-width: 160px" @keydown.enter="run" />
+        <input v-model="text" class="d-input d-grow" placeholder="Text in the line (exact, case sensitive)" style="min-width: 160px" @keydown.enter="submit" />
         <template v-if="view === 'search'">
           <span class="d-caption d-muted">newest</span>
           <input v-model.number="limit" type="number" min="1" max="50000" class="d-input" style="width: 80px" v-dtip="'Rows: the newest matching lines (at most the Data tab row limit in AI Assistants → Access)'" />
         </template>
-        <button class="d-btn d-primary" :disabled="busy !== null" @click="run"><span v-if="busy === 'run'" class="d-spinner" /><DIcon v-else name="play" :size="11" />Run</button>
+        <button v-if="view !== 'live'" class="d-btn d-primary" :disabled="busy !== null" @click="run"><span v-if="busy === 'run'" class="d-spinner" /><DIcon v-else name="play" :size="11" />Run</button>
       </div>
       <div v-for="(c, i) in conditions" :key="i" class="d-row" style="gap: 6px">
         <input v-model="c.field" class="d-input" list="log-fields" placeholder="field" style="width: 200px" />
         <select v-model="c.op" class="d-input" style="width: 120px">
           <option v-for="o in OPS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <input v-model="c.value" class="d-input d-grow" :placeholder="c.op === 'in' ? 'a, b, c' : c.op === 'cidr' ? '192.0.2.0/24' : 'value'" @keydown.enter="run" />
+        <input v-model="c.value" class="d-input d-grow" :placeholder="c.op === 'in' ? 'a, b, c' : c.op === 'cidr' ? '192.0.2.0/24' : 'value'" @keydown.enter="submit" />
         <button class="d-icon-btn" v-dtip="'Remove'" @click="conditions.splice(i, 1)"><DIcon name="x" :size="11" /></button>
       </div>
       <div v-if="view === 'aggregate'" class="d-row" style="gap: 6px; flex-wrap: wrap">
@@ -270,6 +286,8 @@ function filterOn(field: string, v: unknown) {
       <datalist id="log-fields"><option v-for="f in fields" :key="f" :value="f" /></datalist>
     </div>
 
+    <LogLive v-if="view === 'live'" ref="liveView" :id="id" :connected="state?.connected === true" :args="liveArgs" :fields="fields" @filter="filterOn" />
+    <template v-else>
     <div v-if="error" class="d-error-text selectable" style="padding: 8px 12px; white-space: pre-wrap">{{ error }}</div>
     <div v-if="!result && !error" class="d-empty">
       <DIcon name="lines" :size="34" />
@@ -325,6 +343,7 @@ function filterOn(field: string, v: unknown) {
       <span v-if="result.partial" class="limit">only the newest part of the current file was read (SFTP only)</span>
       <span v-if="result.outcome.capped" class="limit">too many different values – later ones are counted in “all other values”</span>
     </div>
+    </template>
   </div>
 </template>
 

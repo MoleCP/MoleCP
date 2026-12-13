@@ -581,6 +581,8 @@ export interface LogRunArgs {
   metric?: "count" | "sum" | "avg" | "min" | "max";
   metric_field?: string;
   top?: number;
+  /** Live view: seconds between two reads of the file (1–30). */
+  interval?: number;
 }
 export interface LogOutcome {
   scanned: number;
@@ -603,6 +605,29 @@ export interface LogRunView {
   partial: boolean;
   columns: string[];
   outcome: LogOutcome;
+}
+/** One line of a live view: sequence number (counts every matching line since Start), time, fields. */
+export interface LogLiveRow {
+  seq: number;
+  t: number | null;
+  r: Record<string, unknown>;
+}
+/** A live view of a log in the Data tab (ADR 0062 addendum): rows after the asked sequence number and the counts. */
+export interface LogLivePoll {
+  running: boolean;
+  error: string | null;
+  note: string | null;
+  rows: LogLiveRow[];
+  last: number;
+  gap: boolean;
+  lines: number;
+  matched: number;
+  unparsed: number;
+  transferred: number;
+  skipped: number;
+  rotations: number;
+  mode: "full" | "reduced" | "minimal";
+  interval: number;
 }
 export interface LogDataState {
   connected: boolean;
@@ -1641,6 +1666,9 @@ export const api = {
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
   logDataRun: (id: string, kind: "search" | "aggregate", args: LogRunArgs) => call<LogRunView>("log_data_run", { id, kind, args }),
+  logLiveStart: (id: string, args: LogRunArgs) => call<LogLivePoll>("log_live_start", { id, args }),
+  logLivePoll: (id: string, after: number) => call<LogLivePoll | null>("log_live_poll", { id, after }),
+  logLiveStop: (id: string) => call<void>("log_live_stop", { id }),
   logPreview: (connection: string, module: ModuleDraft) => call<LogPreview>("log_preview", { connection, module }),
   chooseFolder: (purpose?: "mount") => call<string | null>("choose_folder", { purpose: purpose ?? null }),
   /** A SQLite file on this computer (connection without host, ADR 0052). */

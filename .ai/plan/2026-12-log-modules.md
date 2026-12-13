@@ -123,6 +123,10 @@ logs as files – the table variant is proposed by detection; MySQL Enterprise a
       nginx, the Cancel check in the container)
 - [x] Docs: user guide section + screenshots (mock data), CHANGELOG, ADR index (done 2026-12-12)
 
+- [x] Live view in the Data tab (user, 2026-12-13; ADR 0062 addendum): polling `log_cmd::follow` / SFTP `read_from`,
+      `molecp_logs::live` (positions, ring buffer), `molecp_data::log_live` (thread per view), `LogLive.vue`;
+      tested with local shells and SFTP reads in `logs_local.rs` (appends, a line written in two parts, rotation)
+
 ### Test environment (`testenv/`)
 - `testenv/logs/generate.py` (deterministic, seeded): three days of synthetic activity of invented sources – a web
   shop (requests, 404 bursts from known addresses in 192.0.2.0/24 and 198.51.100.0/24, slow requests, errors) and a

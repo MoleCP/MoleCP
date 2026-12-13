@@ -67,6 +67,22 @@ const SHOTS = {
       `new Promise((r) => setTimeout(r, 300)).then(() => true)`,
     ],
   },
+  "data-logs-live": {
+    url: "#/?tab=data",
+    w: 1100,
+    h: 640,
+    steps: [
+      `new Promise((r) => setTimeout(r, 2500)).then(() => true)`,
+      click("", "button.d-pulldown"),
+      click("web1 · access", "*"),
+      click("Connect", "button.d-btn"),
+      `new Promise((r) => setTimeout(r, 1200)).then(() => true)`,
+      `(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector("body").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); return true; })()`,
+      click("Live", "button"),
+      click("Start", "button"),
+      `new Promise((r) => setTimeout(r, 6000)).then(() => true)`,
+    ],
+  },
   "mcp-files": { url: "#/?tab=sources&section=files", w: 1100, h: 620, steps: [`new Promise((r) => setTimeout(r, 600)).then(() => true)`] },
   // the mock simulates an assistant session – wait until a few calls ran
   "mcp-activity": { url: "#/?tab=activity", w: 1100, h: 600, steps: [`new Promise((r) => setTimeout(r, 15000)).then(() => true)`] },

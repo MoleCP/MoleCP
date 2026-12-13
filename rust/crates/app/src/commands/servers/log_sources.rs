@@ -273,3 +273,40 @@ pub async fn log_data_run(app: AppHandle, id: String, kind: String, args: serde_
 pub async fn log_detect(app: AppHandle, connection: String) -> CmdResult<Vec<molecp_data::logs::Detected>> {
     blocking(app, move |core, _| core.logs.detect(&connection)).await
 }
+
+/// Data tab "Live" (the user's click, ADR 0062 addendum): follows the current file with the conditions / text of
+/// `search_logs` (no time window) and `interval` (1–30 s). Restarting replaces the running view.
+#[tauri::command]
+pub async fn log_live_start(
+    app: AppHandle,
+    id: String,
+    args: serde_json::Value,
+) -> CmdResult<molecp_data::log_live::LivePoll> {
+    blocking(app, move |core, _| {
+        if serde_json::to_string(&args).map_or(true, |t| t.len() > 64 * 1024) {
+            return Err("The request is too large".into());
+        }
+        core.logs.live_start(&id, &args)
+    })
+    .await
+}
+
+/// The window's poll (about once a second while it is visible): rows after `after`. `None` = no live view (stopped
+/// by Disconnect or never started).
+#[tauri::command]
+pub async fn log_live_poll(
+    app: AppHandle,
+    id: String,
+    after: u64,
+) -> CmdResult<Option<molecp_data::log_live::LivePoll>> {
+    blocking(app, move |core, _| Ok(core.logs.live_poll(&id, after))).await
+}
+
+#[tauri::command]
+pub async fn log_live_stop(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(app, move |core, _| {
+        core.logs.live_stop(&id);
+        Ok(())
+    })
+    .await
+}

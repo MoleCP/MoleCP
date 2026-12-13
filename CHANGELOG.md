@@ -5,6 +5,14 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-13
+
+- **Live view of server logs** in the Data page: a log's new **Live** view follows the end of the current file –
+  new lines appear every 1–10 seconds, filtered by the conditions and text above, errors and 5xx red, warnings and
+  4xx orange. Log rotation is followed; Pause holds the view while reading goes on; scrolling up stops following.
+  Works with every login, also SFTP-only ones. Reading stops with Stop, Disconnect, the module's transfer limit, or
+  a minute after the window was closed or hidden.
+
 ### Build 2026-12-12
 
 - **Server logs for AI assistants and the Data page** (new module type **Logs**): web server access and error logs,

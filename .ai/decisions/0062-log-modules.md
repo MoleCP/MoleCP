@@ -177,3 +177,30 @@ no counting, and a 2 GB log is far over the read limit.
 - Masking in the Data tab / exports: the user sees the logs anyway; masking protects what reaches the AI
   (user, 2026-12-12).
 - Binary logs (user, 2026-12-12: not needed for now).
+
+## Addendum 2026-12-13: live view in the Data tab
+
+**Context:** The user wants to watch access / error logs as they are written (translated: "Can the logs be streamed
+in the Data browser, e.g. to watch the access / error logs?").
+
+**Decision:**
+- A third view **Live** of a log in the Data tab follows the end of the current file. The app **polls**: every 1–30 s
+  (default 2) one fixed script (`log_cmd::follow`: `ls -iLn` for inode + size, then `tail -c +<offset> | head -c
+  <max>`) over the Data tab's session; an SFTP-only login uses `stat` + `read_from`. Where to read is pure logic
+  (`molecp_logs::live::step`): a new inode or a smaller file = rotated → read the new file from its start; more than
+  4 MB written between two reads → only the newest 4 MB, the rest named as "skipped". The first read shows the last
+  64 KB.
+- `molecp_logs::live::LiveFeed` cuts the bytes into whole lines (an unfinished line waits, at most 256 KB per line),
+  filters with the conditions and text of the pane (no time window), and keeps the newest 5000 rows with a sequence
+  number; a line the format cannot read is shown as text while no field condition is set.
+- The window asks for the new rows about once a second while it is visible (`log_live_poll` with the last sequence
+  number) – no event stream. The reading thread (`molecp_data::log_live`) ends on Stop, Disconnect, an error, the
+  module's transfer limit, or when no window asked for a minute.
+- Live is a Data tab feature only: AI assistants keep `tail_log` (request / answer); masking does not apply (Data tab).
+
+**Rejected:**
+- A long-running `tail -F` streamed to the app: a process on the server that outlives a closed window, stops only on
+  the next line, and needs an own path for SFTP-only logins. Polling ends by itself and works the same everywhere.
+- Engine events per line to the UI: CPU and event floods (`25-rust.md`); the window pulls in batches instead.
+- `inotify` / `tail -f` on the server: not on every system, BusyBox differences – a short request every few seconds
+  costs one mux session.

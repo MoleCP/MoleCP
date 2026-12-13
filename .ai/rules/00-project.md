@@ -83,7 +83,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `ssh/src/sha1.rs` | SHA-1 / HMAC-SHA1 – only for hashed `known_hosts` names |
 | `ssh/src/sftp.rs` | SFTP v3 codec and `SFTPPath` (`is_safe_name`) for the own client (ADR 0026) |
 | `ssh/src/remote_cmd.rs` | SCP file sources (ADR 0037): the only path quoting for the remote shell, `find`/`ls` listing parser |
-| `ssh/src/log_cmd.rs` | Log modules (ADR 0062): the fixed one-line `sh -c` scripts (probe, rotated file list, sample, jq run with the program on stdin, `grep -F` run, tail, detect) – values only as quoted positional parameters; parsers of their output; file choice by time |
+| `ssh/src/log_cmd.rs` | Log modules (ADR 0062): the fixed one-line `sh -c` scripts (probe, rotated file list, sample, jq run with the program on stdin, `grep -F` run, tail, follow (live view), detect) – values only as quoted positional parameters; parsers of their output; file choice by time |
 | `ssh/src/text.rs` | String helpers of the crate |
 | `ssh/src/self_test.rs` | Self-test cases: PIN errors, prompt kinds, host keys, known_hosts |
 | `sql/src/lib.rs` | Pure SQL building blocks root (Data tab and MCP share them – ADR 0027) |
@@ -139,6 +139,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `logs/src/eval.rs` | Rows (newest matches) / groups (count, sum, avg, min, max, time buckets, top N, group cap) over a line stream; the shared `Outcome` |
 | `logs/src/jq.rs` | The one fixed jq program of the full mode (values only in `$p`, no env/files/regex, streaming) and its arguments; jq version check |
 | `logs/src/catalog.rs` | Data Catalog entry of a log module: fields (folded keys, kind, share), time field, files, mode – never values |
+| `logs/src/live.rs` | Live view of the Data tab (ADR 0062 addendum): read position (rotation, falling behind), bytes → whole lines → matching rows in a ring buffer with sequence numbers |
 | `logs/src/mask.rs` | IP masking of AI answers (`mask-ips`) |
 | `logs/src/presets.rs` | Presets (data only: Combined Log Format, nginx / Apache error, syslog, JSON / csv audit logs, MySQL log tables, …) and format detection from sample lines |
 | `logs/src/tools.rs` | MCP log tools (`list_log_sources`, `access_logs`, `search_logs`, `aggregate_logs`, `tail_log`): definitions, arguments → `Request`, the answer text (counts, limits, rows/groups as JSON lines between data markers, budget) |
@@ -215,6 +216,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
 | `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
+| `data/src/log_live.rs` | Live views of logs in the Data tab (ADR 0062 addendum): one polling thread per view (`log_cmd::follow` / SFTP `read_from`), stops on Stop, Disconnect, error, transfer limit or a minute without a window asking |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
 | `app/src/main.rs` | Tauri app: windows (hidden at start), tray, single instance, startup |

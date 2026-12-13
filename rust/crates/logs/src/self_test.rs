@@ -20,6 +20,7 @@ pub fn run(c: &mut Checks) {
     values(c);
     formats(c);
     catalog(c);
+    live(c);
 }
 
 fn values(c: &mut Checks) {
@@ -123,13 +124,40 @@ fn catalog(c: &mut Checks) {
     );
 }
 
+fn live(c: &mut Checks) {
+    use crate::live::{LiveFeed, Position, step};
+    let at = Position {
+        offset: Some(9_000),
+        file: Some("7".into()),
+    };
+    let rotated = step(&at, 200, Some("8"), 4096, 1000);
+    let behind = step(&at, 1_000_000, Some("7"), 4096, 1000);
+    c.expect(
+        rotated.rotated && rotated.start == 0 && behind.start == 1_000_000 - 4096 && behind.skipped > 0,
+        "logs: live view reads a replaced file from its start and only the newest part when behind",
+    );
+    let Ok(parser) = LineParser::new(LogFormat::Json, None, &[], CsvDelimiter::Comma, None, None) else {
+        return;
+    };
+    let Ok(query) = Query::new(Vec::new(), None, None, None) else {
+        return;
+    };
+    let mut feed = LiveFeed::new(parser, query, 10);
+    feed.feed(format!("{HOSTILE}\n").as_bytes(), false);
+    let (rows, _) = feed.after(0, 10);
+    c.expect(
+        rows.len() == 1 && rows[0].r.get("line") == Some(&Value::String(HOSTILE.to_owned())),
+        "logs: a live line the format cannot read is shown as text, never run",
+    );
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 11);
+        assert_eq!(c.results.len(), 13);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }
