@@ -268,8 +268,11 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 - [ ] Windows Hello security key login: `ssh_output` cases, cancel = "Login cancelled" (never a PIN rejection).
 - [ ] WebView2 look (`data-os="windows"`), high DPI (150 %), file browser drag out to Explorer.
 ### Phase 4 – packaging and docs
-- [ ] `rust/build.sh --windows` (NSIS + ZIP, x64 + arm64, WebView2 bootstrapper), `SHA256SUMS`, release workflow
-      job, `Package::WindowsSetup(Arch)`.
+- [x] `rust/build.sh --windows`: x64 per-user NSIS installer, cross-built with the GNU target in the Linux build
+      container (MinGW + NSIS – the MSVC route needs Microsoft's SDK downloaded into the build), WebView2 bootstrapper
+      when missing; release workflow job "Windows x64 (preview)" that never holds back the macOS / Linux release;
+      `Package::WindowsSetup(Arch)` (`MoleCP_<version>_x64-setup.exe`) for the update check.
+- [ ] arm64 installer (`aarch64-pc-windows-gnullvm` needs llvm-mingw), portable ZIP.
 - [ ] Reset covers the Windows files; `00-project.md` (files the app writes), `10-workflow.md`, `25-rust.md` toolchain.
 - [ ] Guide chapter "Windows" (install, SmartScreen, tray overflow, one login per module, what is missing),
       mock screenshots, CHANGELOG.

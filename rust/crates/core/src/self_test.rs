@@ -1028,6 +1028,8 @@ fn update_check(c: &mut Checks) {
             format!("MoleCP_{v}_aarch64.AppImage"),
             format!("MoleCP_{v}_amd64.deb"),
             format!("MoleCP_{v}_arm64.deb"),
+            format!("MoleCP_{v}_x64-setup.exe"),
+            format!("MoleCP_{v}_arm64-setup.exe"),
         ]
     };
     let files_014 = all("0.14.0");
@@ -1064,7 +1066,9 @@ fn update_check(c: &mut Checks) {
         file(Package::AppImage(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.AppImage")
             && file(Package::AppImage(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_aarch64.AppImage")
             && file(Package::Deb(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.deb")
-            && file(Package::Deb(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64.deb"),
+            && file(Package::Deb(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64.deb")
+            && file(Package::WindowsSetup(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_x64-setup.exe")
+            && file(Package::WindowsSetup(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64-setup.exe"),
         "update: the Linux file matches architecture and package type",
     );
     c.expect(
@@ -1072,7 +1076,8 @@ fn update_check(c: &mut Checks) {
             && Package::detect("linux", "aarch64", false) == Some(Package::Deb(Arch::Aarch64))
             && Package::detect("macos", "aarch64", false) == mac
             && Package::detect("linux", "riscv64", false).is_none()
-            && Package::detect("windows", "x86_64", false).is_none(),
+            && Package::detect("windows", "x86_64", false) == Some(Package::WindowsSetup(Arch::X86_64))
+            && Package::detect("windows", "x86", false).is_none(),
         "update: the package is detected from OS, architecture and $APPIMAGE",
     );
     let mut foreign = r014.clone();

@@ -123,3 +123,13 @@ of Hyper-V / WSL, VirtualBox, VMware and loopback left out), the security key wa
 present HID devices and their compatible ids (`HID_DEVICE_UP:F1D0`) – both polled every 2 s, no device is opened.
 "Open at login" is the `MoleCP` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Task Manager lists it
 under Startup apps); Reset removes it.
+
+Phase 4 (packaging): `build.sh --windows` cross-builds `x86_64-pc-windows-gnu` in the Linux build container (MinGW
+links it; `windows-sys`' raw-dylib imports need MinGW's `dlltool`) and runs Tauri's NSIS bundler with the system
+`makensis`, instead of `cargo-xwin` + MSVC as first planned: that route downloads Microsoft's CRT and SDK into the
+build under Microsoft's license on every fresh image. The GNU build links `WebView2Loader.dll` dynamically; the
+bundler puts it beside `molecp.exe` in the installer (checked 2026-12-13 with `objdump -p` and the generated
+`installer.nsi`). Tauri's bundler downloads its NSIS plugin (`nsis-tauri-utils`, hash-checked) from GitHub on the
+first run – the one network access of this build. The installer is per user (`tauri.windows.conf.json`: `installMode: currentUser`, WebView2
+bootstrapper when missing); the release workflow runs it as "Windows x64 (preview)", which never holds back the
+macOS / Linux release. The CI job `Windows (clippy, tests)` keeps the MSVC toolchain, so both ABIs compile.

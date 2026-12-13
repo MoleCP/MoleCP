@@ -51,6 +51,18 @@ The main window has a **sidebar** with three groups. **Work**: Connect (⌘1), D
 
 Install the `.deb` package or start the AppImage. Save the AppImage without the version in its name, as `~/Applications/MoleCP.AppImage` (made executable with `chmod +x`): “Open at login” and the AI assistants’ setup store its path, so replace the file under the same name when you update. GNOME needs the AppIndicator extension for the tray icon; without a tray everything works from the main window.
 
+### Windows (preview – 10 22H2 or 11)
+
+Run `MoleCP_<version>_x64-setup.exe`. It installs for your user only – no administrator needed. The installer is not signed yet: when SmartScreen says “Windows protected your PC”, choose **More info → Run anyway**. MoleCP lives in the notification area next to the clock (Windows may put a new icon in the overflow **^** – drag it onto the task bar to keep it visible): a left click opens the panel, a right click the menu.
+
+What differs from macOS and Linux:
+
+- **One login per module.** Windows' OpenSSH cannot share one login between connections, so every tunnel, file browser and terminal logs in on its own – with a security key that is one touch each.
+- **No mounts yet.** The mount module says so; the file browser and AI file access work.
+- **OpenSSH**: Windows 10 ships OpenSSH 8.1, which cannot use security keys and is older than MoleCP needs – Requirements offers `winget install --exact --id Microsoft.OpenSSH.Preview` (Windows 11 ships a current one).
+- **ClickHouse and Redis** have no Windows client yet – use these databases from macOS or Linux.
+- Saved passwords and PINs are sealed like on the other systems; their key is in the **Windows Credential Manager** (generic credential `MoleCP/master-key`). Terminals open in Windows Terminal (else a console window).
+
 ### Requirements
 
 **MoleCP → Requirements** lists only what the connections you use need – a connection ticked for Connect, with the module switched on. A missing tool shows its install command like in a terminal: copy it, click **Open Terminal** and paste it there (MoleCP never runs it itself). With no such connection the list is empty; MoleCP then needs nothing else (e.g. when it only serves remote MCP servers or local folders). A missing tool you don't need (e.g. the MCP setup of an AI client you don't use) can be **ignored**: it stays in the list as “ignored” but no longer raises the badge or the panel's Attention block; **Don't Ignore** brings the warning back.
@@ -81,7 +93,7 @@ On a Mac the window and Settings also show the Terminal command that removes the
 - **Clear Cache…** – data catalogs, file catalogs and AI summaries, logs and leftovers of early builds. MoleCP collects them again when needed; your connections, settings and saved passwords stay, tunnels stay connected.
 - **Clear Cache & Config…** – everything MoleCP wrote on this computer: connections, settings, saved passwords and PINs, logs, the login item, the SSH export and its entries in the AI assistants' config files (Claude Desktop, VS Code, Grok Build, OpenCode, …). Every connection ends, then MoleCP quits. Export your connections first if you want to keep them (Connections → Export… → Complete). Claude Code keeps its own list – the dialog shows the command to remove MoleCP there.
 
-Afterwards delete the app itself: move `MoleCP.app` to the Trash, delete the AppImage, or `sudo apt remove molecp`. Not touched: `~/.ssh/known_hosts`, your mount folder, a glossary file you chose elsewhere and exported files. If the app does not start any more: `molecp-cli --reset all` (add `--dry-run` to only see the list).
+Afterwards delete the app itself: move `MoleCP.app` to the Trash, delete the AppImage, `sudo apt remove molecp`, or on Windows uninstall it in **Settings → Apps**. Not touched: `~/.ssh/known_hosts`, your mount folder, a glossary file you chose elsewhere and exported files. If the app does not start any more: `molecp-cli --reset all` (add `--dry-run` to only see the list).
 
 ## 3. First start: import your team's connections
 

@@ -13,3 +13,6 @@ RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.94.1 -c clippy,rustfmt
 ENV PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=/target
 WORKDIR /src/rust
+# Windows cross-build (ADR 0064, `build.sh --windows`): MinGW (linker, dlltool, windres) + NSIS for Tauri's installer
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis \
+    && rm -rf /var/lib/apt/lists/* && rustup target add x86_64-pc-windows-gnu

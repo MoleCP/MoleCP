@@ -112,7 +112,9 @@ general rules in `15-coding.md` apply as well.
     `…-<arch>`) – Docker Desktop on the Mac emulates out of the box, a Linux host needs QEMU user emulation
     (`qemu-user-static` + binfmt). `MOLECP_LINUX_PLATFORM=amd64|arm64` builds only that one. Most Linux desktops
     (CachyOS, Ubuntu) are x86_64. Dev install guide for CachyOS: `docs/linux-cachyos-dev.md`.
-  - `rust/build.sh --windows` – reserved, exits with a message until Windows is built (ADR 0028).
+  - `rust/build.sh --windows` – Windows x64 (ADR 0064): `x86_64-pc-windows-gnu` in the Linux build container (MinGW
+    links it – MSVC would need Microsoft's SDK downloaded into the build), Tauri's NSIS bundler with the system
+    `makensis` → `rust/release/MoleCP_<version>_x64-setup.exe` (per user, `tauri.windows.conf.json`). arm64 later.
   - Windows cross-check from Linux (ADR 0064; the CI job `Windows (clippy, tests)` is the real check):
     `rustup target add x86_64-pc-windows-gnu`, `apt-get install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64`
     (Tauri's resource step needs `windres` + `gcc`), an existing `ui/dist` (`mkdir -p ui/dist` is enough), then

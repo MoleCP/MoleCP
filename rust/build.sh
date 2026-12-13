@@ -7,12 +7,13 @@
 #   rust/build.sh --macos      macOS only: universal "MoleCP.app" (arm64 + x86_64) → rust/dist/, ZIP → rust/release/
 #   rust/build.sh --linux      Linux only: .deb + AppImage per architecture → rust/release/ (via docker/linux.sh)
 #                              MOLECP_LINUX_PLATFORM=amd64|arm64 → only that architecture
-#   rust/build.sh --windows    reserved – Windows is prepared but not built yet (ADR 0028)
+#   rust/build.sh --windows    Windows x64 (ADR 0064): per-user NSIS installer → rust/release/, cross-built in the Linux
+#                              build container (MinGW + NSIS; Docker on the Mac or Linux) – not part of a full build yet
 #   rust/build.sh --native     macOS, for installing on this Mac only: this Mac's architecture, thin LTO, own target
 #                              dir (≈1 min instead of ≈5 once its cache is warm) → rust/dist/, no ZIP (never share it)
 #   --keep-build               keep rust/ui/node_modules (~100 MB, the project lives in a synced folder) – removed otherwise
 #   MOLECP_BUILD_TIME="YYYY-MM-DD HH:MM"   build time in UTC shown in Settings → Version (default: now)
-# --macos and --linux can be combined. Unknown options exit with code 2.
+# --macos, --linux and --windows can be combined. Unknown options exit with code 2.
 # Helpers (molecp-askpass, molecp-cli) are bundled next to the app binary (Contents/MacOS) and signed with it.
 # Nothing is installed – see .ai/rules/10-workflow.md (quit the app, replace it, start it in the background).
 set -euo pipefail
@@ -28,7 +29,7 @@ for arg in "$@"; do
         --windows) WINDOWS=1 ;;
         --native) NATIVE=1; MACOS=1 ;;
         --keep-build) KEEP_BUILD=1 ;;
-        -h|--help) sed -n '2,17p' "$HERE/build.sh"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$HERE/build.sh"; exit 0 ;;
         *) echo "Unknown option $arg (see rust/build.sh --help)"; exit 2 ;;
     esac
 done
@@ -36,10 +37,6 @@ FULL=0
 (( MACOS || LINUX || WINDOWS )) || FULL=1
 ON_MAC=0; [[ "$(uname)" == Darwin ]] && ON_MAC=1
 
-if (( WINDOWS )); then
-    echo "Windows builds are prepared but not available yet (ADR 0028)."
-    exit 1
-fi
 if (( MACOS && ! ON_MAC )); then
     echo "macOS builds need a Mac (Xcode Command Line Tools: codesign, lipo)."
     exit 1
@@ -204,10 +201,37 @@ build_linux() {
     done
 }
 
+# MARK: Windows
+
+# x64 in the Linux build container (ADR 0064): the GNU target (MinGW links it; MSVC would need Microsoft's SDK
+# downloaded into the build) and Tauri's NSIS bundler with the system makensis. The installer is per user (no admin,
+# `tauri.windows.conf.json`); WebView2 is installed by its bootstrapper when missing.
+build_windows() {
+    [[ "$(docker_arch)" != unknown ]] || { echo "Docker is not running (Windows packages are built in a container)."; exit 1; }
+    rm -f release/*-setup.exe(N)
+    docker/linux.sh sh -c '
+        set -e
+        rm -rf /tmp/ui && mkdir -p /tmp/ui && tar -C ui --exclude node_modules --exclude dist -cf - . | tar -C /tmp/ui -xf -
+        (cd /tmp/ui && npm ci --no-audit --no-fund && npm run build)
+        export MOLECP_BUILD_TIME="${1:?build time}"
+        target=x86_64-pc-windows-gnu
+        cargo build --release --locked -p molecp-askpass -p molecp-cli --target "$target"
+        mkdir -p crates/app/binaries
+        cp "/target/$target/release/molecp-askpass.exe" "crates/app/binaries/molecp-askpass-$target.exe"
+        cp "/target/$target/release/molecp-cli.exe" "crates/app/binaries/molecp-cli-$target.exe"
+        cd crates/app && /tmp/ui/node_modules/.bin/tauri build --target "$target" --bundles nsis \
+            --config "{\"build\":{\"frontendDist\":\"/tmp/ui/dist\"},\"bundle\":{\"externalBin\":[\"binaries/molecp-askpass\",\"binaries/molecp-cli\"]}}"
+        mkdir -p /src/rust/release && cp /target/$target/release/bundle/nsis/*-setup.exe /src/rust/release/
+        chown "$2:$3" /src/rust/release/*-setup.exe /src/rust/crates/app/binaries/*
+    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)"
+    echo "Built the Windows x64 installer in rust/release/"
+}
+
 # MARK: Run
 
 (( MACOS )) && build_macos
 (( LINUX )) && build_linux
+(( WINDOWS )) && build_windows
 (( FULL && ! ON_MAC )) && SKIPPED+=("macOS (needs a Mac)")
 
 # Checksums of everything in rust/release/ (also after a partial build – the file lists what is there now).
