@@ -25,7 +25,7 @@ Files:
 - `2026-11-linux.md` – Linux support with (almost) the same feature set, Windows prepared (ADR 0028).
 - `2026-11-connections.md` – Servers tab → Connections with modules, team/personal sharing, remote MCP gateway (planned).
 - `2026-11-reset.md` – Reset: Clear Cache / Clear Cache & Config (all app files, secrets and foreign entries; done, ADR 0039).
-- `2026-11-windows.md` – Windows support with tray (left click panel, right click menu), Direct logins, no mounts (on hold).
+- `2026-11-windows.md` – first Windows analysis (superseded by `2026-12-windows.md`).
 - `2026-11-secret-vault.md` – encrypted secrets file with a master key in the OS store (ADR 0043; the password manager source was removed again 2026-11-30).
 - `2026-11-mcp-log.md` – MCP activity log with live list and data flow view (opt-in, retention; done, ADR 0040).
 - `2026-12-terminal-no-shell.md` – terminal on a login without a shell (nologin): check before opening, window stays open on failure (done).
@@ -38,4 +38,5 @@ Files:
 - `2026-12-sidebar-navigation.md` – main window with a sidebar (Work · AI Assistants · Setup), command palette ⌘K, connections edited in the window, Settings with four tabs for app behavior (ADR 0061; mockup: design canvas "MoleCP – 3 menu proposals", proposal 2).
 - `2026-12-log-modules.md` – log modules: any server log in generic formats with presets, evaluated on the server (jq, fallback POSIX tools / SFTP), complete evaluations, structure in the Data Catalog, MCP tools and a Data tab source (in progress, ADR 0062; mockup `mockups/log-modules.html`).
 - `2026-12-module-teams.md` – teams per module: a module can be assigned to some of its connection's teams; team export and import filter and keep modules per team (done in code 2026-12-13, ADR 0063; mockup `mockups/module-teams.html`).
+- `2026-12-windows.md` – Windows version: Win32-OpenSSH with Direct logins, named-pipe askpass, Credential Manager master key, tray like Linux, Windows 10 22H2 and later, mounts later, ClickHouse over HTTP + own Redis client, NSIS cross-build (planned).
 - `backlog.md` – ideas and known gaps not implemented yet.

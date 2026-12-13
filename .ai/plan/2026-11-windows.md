@@ -1,5 +1,6 @@
 # Windows support (with tray)
-Status: on hold (2026-11-29, user: the secrets question first – `2026-11-secret-vault.md`) – extends ADR 0028
+Status: superseded by `2026-12-windows.md` (2026-12-13) – kept as the record of the first analysis.
+Former status: on hold (2026-11-29, user: the secrets question first – `2026-11-secret-vault.md`) – extends ADR 0028
 ("Windows prepared, not built"); a new ADR records the decisions below when phase 0 starts.
 
 ## Goal
