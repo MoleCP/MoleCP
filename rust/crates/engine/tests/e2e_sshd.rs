@@ -3,6 +3,7 @@
 //! with a working forward, session master start/stop via the file browser, SFTP list/upload/mkdir/rename/download/
 //! delete, `sftp -b` upload and the login test. ssh runs through a wrapper that adds the temp `known_hosts` and key,
 //! so nothing reads or writes the user's real `~/.ssh`. Skipped when Homebrew OpenSSH is not installed.
+#![cfg(unix)] // a local sshd and fake ssh shell scripts
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;

@@ -204,7 +204,13 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 - [ ] Move the Unix APIs of "Starting point" behind platform helpers – done: `fs::is_executable` (was in four
       crates), `fs::set_private_file`, `ids::user_key`; the rest compiles on Windows already (`cfg(unix)` with a
       fallback) and moves with its Windows impl in phase 1 (`procs::terminate`, tool paths in `Tools::detect`).
-- [ ] Tests: Unix-only ones `cfg(unix)`, Windows twins for paths, ACL, atomic replace, pipe peer check.
+- [ ] Tests: Unix-only ones `cfg(unix)` with the reason in the code (fake ssh shell scripts, `/bin/sh` server
+      scripts, unix sockets) – done; Windows twins so far for pipe names, process lookups, `Include` paths; ACL,
+      atomic replace and the pipe peer check come with their phase 1 code.
+- [x] Found by the first Windows CI run and fixed for every OS: random bytes (`BCryptGenRandom`, the secrets file
+      and SQLite cache needed `/dev/urandom`), `Include` detection with `\` / `/` and quoted paths with spaces
+      (`ssh_config::tokenize` reused), drive paths `C:\…` for local folders / local SQLite files (core + self-test),
+      Windows process lookups (Toolhelp, image path, alive, `TerminateProcess` – argv in phase 1).
 - [ ] CI job `Windows (clippy, tests)` in `.github/workflows/ci.yml`; branch ruleset gets it as a required check
       (the user's click).
 ### Phase 1 – spike, then core features

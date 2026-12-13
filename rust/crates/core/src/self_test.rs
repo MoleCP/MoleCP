@@ -364,6 +364,11 @@ fn sqlite_modules(c: &mut Checks) {
             && connections::load(&local("      cache-hours: 2\n")).is_err(),
         "sqlite: a file on this computer needs no host, never an ssh entry, no process / cache",
     );
+    c.expect(
+        connections::load(&local("").replace("~/notes.db", r"C:\Users\max\notes.db")).is_ok()
+            && connections::load(&file("      target: C:\\d.db\n")).is_err(),
+        "sqlite: a Windows drive path only for a file on this computer, never on a server",
+    );
 }
 
 /// MariaDB (ADR 0051): its own name in the file, the MySQL dialect and client everywhere else.
@@ -896,6 +901,20 @@ fn connections_file(c: &mut Checks) {
             && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: docs\n")
             && !rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: ~/docs\n"),
         "connections: folder modules only without SSH, with an absolute path",
+    );
+    // Windows drive paths (ADR 0064): only for files on this computer, and they survive a save unchanged
+    let drive =
+        "- name: a\n  modules:\n    - type: folder\n      name: f\n      path: C:\\Users\\Max Mustermann\\Docs\n";
+    c.expect(
+        !rejected(drive)
+            && !rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: D:/shared\n")
+            && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: C:docs\n")
+            && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: \\\\server\\share\n")
+            && connections::load(&file(drive))
+                .ok()
+                .map(|f| connections::render(&f))
+                .is_some_and(|text| text.contains(r"path: C:\Users\Max Mustermann\Docs")),
+        "connections: folder modules take Windows drive paths, kept verbatim on save",
     );
     let files = file("- id: A\n  name: a\n  host: h\n  modules:\n    - type: files\n");
     c.expect(

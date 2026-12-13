@@ -484,7 +484,60 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows (ADR 0064): Toolhelp snapshot (parent, name), `QueryFullProcessImageNameW`, `GetExitCodeProcess`,
+/// `TerminateProcess`. argv needs the target's PEB (phase 1 of the plan) – until then `None`, so `LoginContext`
+/// falls back to the plain prompt.
+#[cfg(windows)]
+mod imp {
+    use super::{Pid, ProcError, ProcessEntry, Signal};
+    use crate::ffi::windows as ffi;
+    use std::path::PathBuf;
+
+    fn unsigned(pid: Pid) -> Option<u32> {
+        u32::try_from(pid).ok()
+    }
+
+    pub fn parent_pid(pid: Pid) -> Option<Pid> {
+        let pid = unsigned(pid)?;
+        let (_, parent, _) = ffi::processes()?.into_iter().find(|(p, _, _)| *p == pid)?;
+        Pid::try_from(parent).ok()
+    }
+    pub fn executable_path(pid: Pid) -> Option<PathBuf> {
+        ffi::image_path(unsigned(pid)?)
+    }
+    pub fn arguments(_pid: Pid) -> Option<Vec<String>> {
+        None
+    }
+    pub fn process_name(pid: Pid) -> Option<String> {
+        let pid = unsigned(pid)?;
+        ffi::processes()?
+            .into_iter()
+            .find(|(p, _, _)| *p == pid)
+            .map(|(_, _, name)| name)
+    }
+    pub fn list_processes() -> Result<Vec<ProcessEntry>, ProcError> {
+        let rows = ffi::processes().ok_or_else(|| ProcError::Io(std::io::Error::last_os_error()))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(pid, ppid, _)| {
+                Some(ProcessEntry {
+                    pid: Pid::try_from(pid).ok()?,
+                    ppid: Pid::try_from(ppid).ok()?,
+                    argv: Vec::new(),
+                })
+            })
+            .collect())
+    }
+    pub fn alive(pid: Pid) -> bool {
+        unsigned(pid).is_some_and(ffi::alive)
+    }
+    pub fn send_signal(pid: Pid, _signal: Signal) -> Result<(), ProcError> {
+        let pid = unsigned(pid).ok_or(ProcError::RefusedPid(pid))?;
+        ffi::terminate(pid).map_err(ProcError::Io)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use super::{Pid, ProcError, ProcessEntry, Signal};
     use std::path::PathBuf;
@@ -523,6 +576,37 @@ mod tests {
             ppid,
             argv: vec![],
         }
+    }
+
+    /// Windows (ADR 0064): a child is alive, has this process as parent and its image path, and is gone after
+    /// `send_signal` (`TerminateProcess`).
+    #[cfg(windows)]
+    #[test]
+    fn windows_child_lookups_and_terminate() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = Pid::try_from(child.id()).unwrap();
+        assert!(alive(pid));
+        assert_eq!(parent_pid(pid), Some(current_pid()));
+        let exe = executable_path(pid).unwrap();
+        assert!(
+            exe.to_string_lossy().to_lowercase().ends_with("ping.exe"),
+            "{}",
+            exe.display()
+        );
+        assert_eq!(process_name(pid).map(|n| n.to_lowercase()).as_deref(), Some("ping.exe"));
+        assert!(
+            list_processes()
+                .unwrap()
+                .iter()
+                .any(|e| e.pid == pid && e.ppid == current_pid())
+        );
+        send_signal(pid, Signal::Term).unwrap();
+        let _ = child.wait();
+        assert!(!alive(pid));
     }
 
     #[test]

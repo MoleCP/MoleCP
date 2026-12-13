@@ -287,6 +287,7 @@ mod tests {
         assert_eq!(upload_dir("/home/u", None).unwrap(), None);
         assert!(upload_dir("/home/u", Some("../x")).is_err());
         assert!(check_local_paths(&["relative.txt".into()]).is_err());
-        assert_eq!(check_local_paths(&["/tmp/a.txt".into()]).unwrap().len(), 1);
+        let absolute = std::env::temp_dir().join("a.txt").to_string_lossy().into_owned(); // C:\… on Windows
+        assert_eq!(check_local_paths(&[absolute]).unwrap().len(), 1);
     }
 }

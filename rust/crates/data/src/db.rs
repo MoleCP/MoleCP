@@ -1159,6 +1159,7 @@ mod tests {
         assert!(empty.psql_command("SELECT 1", "x", 1, false).secret_env.is_none());
     }
 
+    #[cfg(unix)] // /bin/sh children
     #[test]
     fn runner_timeout_errors_and_env() {
         let spec = |program: &str, args: &[&str], timeout: u64| CommandSpec {

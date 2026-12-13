@@ -139,6 +139,17 @@ pub fn webview_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// A path as text with `/` separators – Windows paths mix `\\` (from the OS) and `/` (from ssh config lines such as
+/// `Include ~/.ssh/conf.d/*.conf`, which Win32-OpenSSH accepts); comparisons and globs run on this form (ADR 0064).
+/// Unix: unchanged (a backslash is an ordinary name character there).
+pub fn slashes(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// `/Users/x/.ssh/a` → `~/.ssh/a`.
 pub fn tilde(path: &Path) -> String {
     let home = home();

@@ -54,12 +54,18 @@ pub fn new_uuid() -> String {
     )
 }
 
-/// Cryptographically random bytes from the OS (`/dev/urandom`) – for OAuth PKCE verifiers and `state` (ADR 0034).
-/// Fails visibly instead of falling back to weaker randomness.
+/// Cryptographically random bytes from the OS (`/dev/urandom`; Windows `BCryptGenRandom` – ADR 0064) – for OAuth
+/// PKCE verifiers and `state` (ADR 0034), the master key and seals. Fails visibly instead of falling back to weaker
+/// randomness.
 pub fn random_bytes(count: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
     let mut buffer = vec![0u8; count];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    }
+    #[cfg(windows)]
+    crate::ffi::windows::random_fill(&mut buffer)?;
     Ok(buffer)
 }
 

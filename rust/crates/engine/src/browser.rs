@@ -1990,6 +1990,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("top/sub")).unwrap();
         std::fs::write(dir.join("top/a.txt"), "a").unwrap();
         std::fs::write(dir.join("top/sub/b.txt"), "bb").unwrap();
+        #[cfg(unix)] // Windows refuses such a name already when the file is created
         std::fs::write(dir.join("top/bad\nname"), "x").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc", dir.join("top/link")).unwrap();
@@ -2005,9 +2006,8 @@ mod tests {
                 "/remote/top/sub/b.txt"
             ]
         );
-        assert!(skipped.contains(&"bad\nname".to_owned()));
         #[cfg(unix)]
-        assert!(skipped.contains(&"link".to_owned()));
+        assert!(skipped.contains(&"bad\nname".to_owned()) && skipped.contains(&"link".to_owned()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

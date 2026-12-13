@@ -950,7 +950,11 @@ impl Connection {
                             d.name
                         ));
                     }
-                    if !(d.target.starts_with('/') || d.target.starts_with("~/")) {
+                    // a drive path only for a file on this computer (Windows, ADR 0064) – a server path stays Unix
+                    if !(d.target.starts_with('/')
+                        || d.target.starts_with("~/")
+                        || !self.has_ssh() && is_drive_path(&d.target))
+                    {
                         return Some(format!(
                             "{label}: SQLite database “{}” needs the file's path as target (/… or ~/…)",
                             d.name
@@ -1010,9 +1014,9 @@ impl Connection {
                 }
                 ModuleKind::Folder(f) => {
                     let path = f.path.trim();
-                    if !(path.starts_with('/') || path.starts_with("~/") || path == "~") {
+                    if !(path.starts_with('/') || path.starts_with("~/") || path == "~" || is_drive_path(path)) {
                         return Some(format!(
-                            "{label}: folder “{}” needs an absolute path (/… or ~/…)",
+                            "{label}: folder “{}” needs an absolute path (/…, ~/… or C:\\…)",
                             f.name
                         ));
                     }
@@ -1290,6 +1294,14 @@ pub fn url_host(url: &str) -> String {
 pub fn is_loopback_url(url: &str) -> bool {
     let host = url_host(url);
     host == "localhost" || host.ends_with(".localhost") || host == "::1" || host.starts_with("127.")
+}
+
+/// A Windows drive path `C:\…` or `C:/…` (ADR 0064) – valid for paths on this computer only (local folders and `SQLite`
+/// files of a connection without host), never for a server: the file is read by the computer that has it, a team
+/// file with another person's drive path just finds nothing there.
+pub fn is_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
 }
 
 /// A remote MCP URL that sends requests – and with OAuth the bearer token – unencrypted over the network: `http://`
