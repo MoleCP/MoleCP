@@ -86,6 +86,9 @@ general rules in `15-coding.md` apply as well.
 - The tray/panel and the main window are created hidden at start; the app starts without a window (menu bar mode).
 - Synchronous Tauri commands run on the main thread: anything that blocks (processes, files, secret store, native
   panels) goes into an `async` command with `tauri::async_runtime::spawn_blocking`.
+- A command that may create a window is `async`: a synchronous command runs on the main thread, and building a web
+  view there deadlocks on Windows (WebView2 – "Open Connect" in the setup did nothing, 2026-12-13). Internal callers
+  use a plain helper (`commands::open_main`).
 - Tauri cannot tell a missing argument from `null` for `Option<T>` parameters – where the contract distinguishes them
   ("unchanged" vs "default"), read the raw payload.
 - Engine event handlers must not call back into the engine synchronously (it may emit while holding its lock) –
