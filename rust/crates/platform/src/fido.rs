@@ -215,6 +215,7 @@ impl fmt::Debug for KeyCallbacks {
 }
 
 impl KeyCallbacks {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))] // Windows watcher: phase 3
     fn emit(&self, transition: Option<Transition>) {
         let callback = match transition {
             Some(Transition::Plugged) => self.on_plugged.as_ref(),
@@ -227,6 +228,7 @@ impl KeyCallbacks {
     }
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 const STOP_CHECK: Duration = Duration::from_millis(500);
 
 impl SecurityKeyWatcher {

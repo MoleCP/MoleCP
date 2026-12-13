@@ -1,6 +1,6 @@
 [package]
 name = "molecp-platform"
-description = "OS layer of MoleCP: paths, time, secrets, watchers, IPC (macOS, Linux; Windows later)"
+description = "OS layer of MoleCP: paths, time, secrets, watchers, IPC (macOS, Linux, Windows – ADR 0064)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,6 +26,17 @@ secret-service = { version = "5", default-features = false, features = ["rt-asyn
 # Desktop notifications with click actions (org.freedesktop.Notifications, notify.rs): pure-Rust D-Bus, blocking API
 # with its own internal executor (async-io) – no tokio in the platform crate. Already in the tree via Tauri/WebKitGTK.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(windows)'.dependencies]
+# Win32 API bindings (ADR 0064). Already in the build through Tauri (tao, wry) – no new crate (ADR 0001 addendum
+# 2026-12-06). Features grow with the Windows impls; keep them to what the code calls.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+]  }
 
 [lints]
 workspace = true

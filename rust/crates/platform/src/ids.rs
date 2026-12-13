@@ -8,6 +8,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// This user as text for per-user file and pipe names: the uid on Unix, the SID on Windows (ADR 0064). Not a secret
+/// and not a security check on its own – ownership checks use the OS (`peer`, `fs`).
+pub fn user_key() -> String {
+    #[cfg(unix)]
+    {
+        crate::ffi::uid().to_string()
+    }
+    #[cfg(windows)]
+    {
+        crate::ffi::windows::user_sid().unwrap_or_else(|| "unknown".into())
+    }
+}
+
 /// A random (version 4 layout) UUID in upper case. `RandomState` is seeded from the OS's randomness per process;
 /// time and a counter keep ids of one process distinct.
 pub fn new_uuid() -> String {

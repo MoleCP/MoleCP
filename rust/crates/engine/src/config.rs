@@ -226,17 +226,7 @@ pub fn aws_command_for(aws: &Path, plugin: Option<&Path>) -> String {
     format!("/usr/bin/env PATH={} {}", dirs.join(":"), aws.to_string_lossy())
 }
 
-pub(crate) fn is_executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::metadata(path).is_ok_and(|m| m.is_file())
-    }
-}
+pub(crate) use molecp_platform::fs::is_executable;
 
 /// Intervals of the background loops (shorter in tests).
 #[derive(Debug, Clone, Copy)]

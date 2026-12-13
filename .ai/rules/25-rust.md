@@ -111,6 +111,11 @@ general rules in `15-coding.md` apply as well.
     (`qemu-user-static` + binfmt). `MOLECP_LINUX_PLATFORM=amd64|arm64` builds only that one. Most Linux desktops
     (CachyOS, Ubuntu) are x86_64. Dev install guide for CachyOS: `docs/linux-cachyos-dev.md`.
   - `rust/build.sh --windows` – reserved, exits with a message until Windows is built (ADR 0028).
+  - Windows cross-check from Linux (ADR 0064; the CI job `Windows (clippy, tests)` is the real check):
+    `rustup target add x86_64-pc-windows-gnu`, `apt-get install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64`
+    (Tauri's resource step needs `windres` + `gcc`), an existing `ui/dist` (`mkdir -p ui/dist` is enough), then
+    `cargo clippy --target x86_64-pc-windows-gnu --workspace --all-targets -- -D warnings`. Only compiles – tests run
+    on the Windows runner / the test PC.
   - `rust/docker/linux.sh cargo test|clippy …` – headless Linux checks.
 - Arch / CachyOS (checked in an `archlinux` container): Requirements shows `pacman -S --needed …` (`Distro::Pacman`);
   only MariaDB's client exists (`mariadb-clients`) – it reads MySQL 8.4 with the app's arguments; invoked as `mysql`

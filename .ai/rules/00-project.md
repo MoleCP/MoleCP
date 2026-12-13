@@ -1,6 +1,6 @@
 # Project: MoleCP
 
-Desktop app for macOS and Linux (Rust + Tauri 2, Vue 3 frontend; ADR 0001; Windows prepared, not built – ADR 0028) to manage
+Desktop app for macOS and Linux (Rust + Tauri 2, Vue 3 frontend; ADR 0001; Windows in progress – ADR 0028, 0064) to manage
 SSH port forwards, SFTP mounts, a file browser, terminal sessions and read-only database access (Data tab, MCP server
 for AI assistants) for the connections in `connections.yaml` (ADR 0033: connections with modules – terminal, files,
 mount, database, port forward, remote MCP server), and to generate an SSH config from them.
@@ -162,7 +162,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/notify.rs` | Notifications with a click action (dropped tunnels) |
 | `platform/src/time.rs` | Local timestamps without a date crate |
 | `platform/src/ids.rs` | UUID text for connections/logins/query tabs; OS randomness (`/dev/urandom`) for OAuth |
-| `platform/src/ffi.rs` / `platform/src/ffi/auth.rs` | The only `unsafe`: thin libc / framework wrappers |
+| `platform/src/ffi.rs` / `platform/src/ffi/auth.rs` / `platform/src/ffi/windows.rs` | The only `unsafe`: thin libc / framework / Win32 wrappers (Windows: user SID, local time – ADR 0064) |
+| `platform/src/pipe.rs` | Windows IPC (ADR 0064): named pipes `molecp-<name>-<SID>` behind the `LocalListener` / `LocalStream` API – types only until the pipe server (phase 1) |
 | `auth/src/lib.rs` | Askpass server and secrets layer root (security critical – `30-ssh-security-keys.md`) |
 | `auth/src/server.rs` | Askpass unix socket, peer check (ADR 0004, 0022) |
 | `auth/src/coordinator.rs` | One dialog at a time, one ssh per security key operation, touch notices, cancelled logins |

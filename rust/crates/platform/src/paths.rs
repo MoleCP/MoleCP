@@ -2,9 +2,25 @@
 
 use std::path::{Path, PathBuf};
 
-/// The user's home folder (`$HOME`).
+/// The user's home folder (`$HOME`; Windows `%USERPROFILE%`, where Win32-OpenSSH looks for `.ssh`).
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    #[cfg(windows)]
+    let var = "USERPROFILE";
+    #[cfg(not(windows))]
+    let var = "HOME";
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+/// Windows (ADR 0064): every app folder lives below `%LOCALAPPDATA%\MoleCP` – never `%APPDATA%` (roaming): a roaming
+/// `secrets.bin` would reach a computer whose Credential Manager has no master key.
+#[cfg(windows)]
+fn windows_base() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| home().join("AppData").join("Local"), PathBuf::from)
+        .join("MoleCP")
 }
 
 pub fn ssh_dir() -> PathBuf {
@@ -23,11 +39,15 @@ pub fn generated_config() -> PathBuf {
 /// (`/run/user/<uid>/molecp`, emptied at logout – masters end with the session anyway); macOS:
 /// `~/Library/Caches/MoleCP` (`Application Support` has a space, `$TMPDIR` is too long for sockets).
 pub fn app_runtime_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        windows_base().join("Run")
+    }
     #[cfg(target_os = "macos")]
     {
         home().join("Library/Caches/MoleCP")
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let base = crate::peer::user_runtime_dir();
         if base.starts_with("/tmp") {
@@ -41,6 +61,9 @@ pub fn app_runtime_dir() -> PathBuf {
 /// Log folder (ADR 0041): macOS `~/Library/Logs/MoleCP` (where Console looks), Linux `$XDG_STATE_HOME/molecp/log`
 /// (`~/.local/state`).
 pub fn log_dir() -> PathBuf {
+    #[cfg(windows)]
+    return windows_base().join("Logs");
+    #[allow(unreachable_code)]
     if cfg!(target_os = "macos") {
         home().join("Library/Logs/MoleCP")
     } else {
@@ -59,6 +82,9 @@ pub fn former_app_ssh_dir() -> PathBuf {
 
 /// Own data folder: connections.yaml, glossary, catalog.
 pub fn data_dir() -> PathBuf {
+    #[cfg(windows)]
+    return windows_base().join("Data");
+    #[allow(unreachable_code)]
     if cfg!(target_os = "macos") {
         home().join("Library/Application Support/MoleCP")
     } else {
@@ -70,7 +96,7 @@ pub fn data_dir() -> PathBuf {
 
 /// Settings file folder.
 pub fn config_dir() -> PathBuf {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         data_dir()
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
@@ -84,6 +110,15 @@ pub fn config_dir() -> PathBuf {
 /// `$XDG_DATA_HOME/local.molecp` and `$XDG_CACHE_HOME/local.molecp`.
 pub fn webview_dirs() -> Vec<PathBuf> {
     const ID: &str = "local.molecp";
+    #[cfg(windows)]
+    {
+        // WebView2's user data folder (Tauri: the app's local data folder, named after the identifier)
+        let local = windows_base()
+            .parent()
+            .map_or_else(|| home().join("AppData").join("Local"), Path::to_owned);
+        return vec![local.join(ID)];
+    }
+    #[allow(unreachable_code)]
     if cfg!(target_os = "macos") {
         let library = home().join("Library");
         vec![
@@ -116,9 +151,12 @@ pub fn tilde(path: &Path) -> String {
     }
 }
 
-/// `~/x` → `/Users/me/x`.
+/// `~/x` → `/Users/me/x` (Windows also `~\\x`).
 pub fn expand_tilde(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
+    match path
+        .strip_prefix("~/")
+        .or_else(|| if cfg!(windows) { path.strip_prefix("~\\") } else { None })
+    {
         Some(rest) => home().join(rest),
         None => PathBuf::from(path),
     }

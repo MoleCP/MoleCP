@@ -1,5 +1,5 @@
 # Windows version
-Status: planned (2026-12-13) – supersedes `2026-11-windows.md` (on hold since 2026-11-29; the secrets question it
+Status: in progress (2026-12-13: phase 0 – compiles, CI job; ADR 0064) – supersedes `2026-11-windows.md` (on hold since 2026-11-29; the secrets question it
 waited for is settled by ADR 0043/0059). Extends ADR 0028 ("Windows prepared, not built"); a new ADR records the
 decisions below when phase 0 starts. The user has a Windows PC for testing and runs Claude Code on it too.
 
@@ -195,13 +195,15 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 
 ## Steps
 ### Phase 0 – compiles and is tested on Windows (no features yet)
-- [ ] ADR 0064 "Windows support" with the decisions above; ADR 0028 status → "Windows: see ADR 0064".
-- [ ] `rust/docker/windows.sh cargo clippy|test --target x86_64-pc-windows-msvc` (cargo-xwin; tests compile only)
-      and the `x86_64-pc-windows-msvc` target in `rust-toolchain.toml`.
-- [ ] `molecp-platform`: `ffi` split into `ffi/unix` + `ffi/windows`; `windows` impls of every module, stubs
-      returning `Unsupported` where a feature comes later (never `unimplemented!()`).
-- [ ] Move the Unix APIs of "Starting point" behind platform helpers (`fs::set_private`, `procs::terminate`,
-      `procs::exit_reason`, `procs::parent_id`, `peer::is_served`, `open_path`); tool paths into `Tools::detect`.
+- [x] ADR 0064 "Windows support" with the decisions above; ADR 0028 status → "Windows: see ADR 0064".
+- [x] Local cross-check `cargo clippy --target x86_64-pc-windows-gnu` (MinGW for Tauri's resource step, `25-rust.md`)
+      instead of a Docker helper; `cargo-xwin` (MSVC) stays for the release build in phase 4.
+- [x] `molecp-platform`: `ffi/windows.rs` (SID, local time), `pipe.rs` (pipe types, `Unsupported` until phase 1),
+      paths below `%LOCALAPPDATA%\MoleCP`, `ids::user_key`; the other modules already had non-Unix stubs
+      (`Unsupported` / none) – never `unimplemented!()`.
+- [ ] Move the Unix APIs of "Starting point" behind platform helpers – done: `fs::is_executable` (was in four
+      crates), `fs::set_private_file`, `ids::user_key`; the rest compiles on Windows already (`cfg(unix)` with a
+      fallback) and moves with its Windows impl in phase 1 (`procs::terminate`, tool paths in `Tools::detect`).
 - [ ] Tests: Unix-only ones `cfg(unix)`, Windows twins for paths, ACL, atomic replace, pipe peer check.
 - [ ] CI job `Windows (clippy, tests)` in `.github/workflows/ci.yml`; branch ruleset gets it as a required check
       (the user's click).

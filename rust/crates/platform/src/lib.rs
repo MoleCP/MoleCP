@@ -1,4 +1,4 @@
-//! OS layer: everything that differs between macOS, Linux and (later) Windows lives here behind small APIs/traits.
+//! OS layer: everything that differs between macOS, Linux and Windows (ADR 0064) lives here behind small APIs/traits.
 //! `cfg(target_os)` is allowed only in this crate (and minimal window tweaks in the app).
 
 pub mod ffi;
@@ -11,6 +11,8 @@ pub mod time;
 // Secrets and askpass peer checks (owned by the auth port)
 pub mod localauth;
 pub mod peer;
+#[cfg(windows)]
+mod pipe;
 pub mod secrets;
 
 // Watchers and system integration (owned by the platform port)

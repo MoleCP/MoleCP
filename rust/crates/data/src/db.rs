@@ -123,20 +123,7 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
     }
 }
 
-pub fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
+pub use molecp_platform::fs::is_executable;
 
 /// First installed client of the engine.
 pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
@@ -397,7 +384,7 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 /// is not a plain file" in front of every message).
 fn no_pgpass_path() -> String {
     std::env::temp_dir()
-        .join(format!("molecp-no-pgpass-{}", molecp_platform::ffi::uid()))
+        .join(format!("molecp-no-pgpass-{}", molecp_platform::ids::user_key()))
         .to_string_lossy()
         .into_owned()
 }

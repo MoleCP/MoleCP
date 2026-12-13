@@ -40,11 +40,7 @@ pub fn clean(dir: &Path) {
         if extension != "log" {
             continue;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        let _ = molecp_platform::fs::set_private_file(&path);
         if meta.len() > MAX_LOG_SIZE {
             let _ = truncate(&path);
         }

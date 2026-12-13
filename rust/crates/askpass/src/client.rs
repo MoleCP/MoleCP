@@ -1,4 +1,7 @@
 //! Helper → app: one request per connection over the askpass socket.
+// Windows: the pipe client comes with the pipe server (ADR 0064, phase 1) – until then `ask` answers Unreachable
+// and the request parts below are unused there.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use molecp_ssh::askpass::{self, Answer, Kind, Request};
 use std::path::Path;
@@ -97,7 +100,7 @@ pub fn ask(socket: &Path, kind: Kind, prompt: &str) -> Asked {
     }
 }
 
-/// Windows (later): named pipe – not built yet.
+/// Windows: named pipe client in phase 1 of ADR 0064 – until then the helper finds no app (ssh gets no answer).
 #[cfg(not(unix))]
 pub fn ask(_socket: &Path, _kind: Kind, _prompt: &str) -> Asked {
     Asked::Unreachable
