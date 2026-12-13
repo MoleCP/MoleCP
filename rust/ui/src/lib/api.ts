@@ -65,9 +65,10 @@
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
 //   connections_save      { drafts: ConnectionDraft[] }      → DraftsPayload  (writes connections.yaml, applies renames)
 //   connections_import_pick                                  → ImportPick  (native open panel; either format, checked)
-//   connections_import_review { drafts, scope, blocks }      → ReviewEntry[]  (what importing the blocks would do)
-//   connections_import_apply  { drafts, scope, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
-//   connections_export    { ids, scope, suffix }             → string | null  (saved connections; native save panel)
+//   connections_import_review { drafts, scope, team, blocks } → ReviewEntry[]  (what importing the blocks would do)
+//   connections_import_apply  { drafts, scope, team, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
+//   connections_export    { ids, scope, suffix, team }       → string | null  (saved connections; native save panel;
+//                         team = only that team's modules in a team export – ADR 0063)
 //   choose_key_file                                  → string | null  (native panel in ~/.ssh, "~/…" path)
 //   ssh_config_read                                  → SshConfigRead  (~/.ssh/config + includes – only on the user's click, ADR 0055)
 //   ssh_config_blocks     { candidates, choices }    → string[]  (connection blocks for the import review)
@@ -442,6 +443,8 @@ export interface ServerView {
   personal: boolean;
   /** Team tags (ADR 0033) – the panel's team filter. */
   teams: string[];
+  /** Modules with own teams (ADR 0063): device key → teams; the others are for every team of the connection. */
+  moduleTeams: Record<string, string[]>;
   /** Device keys of the modules switched off on this device (ADR 0053) – `deviceKey` in stores/connections. */
   modulesOff: string[];
   /** Buttons of the row: one per module (switched-off modules left out). */
@@ -649,6 +652,9 @@ export interface ModuleDraft {
   id: string;
   type: ModuleType;
   scope: "inherit" | ConnectionScope;
+  /** Teams of the module (ADR 0063): false = all teams of the connection, true = only `teams`. */
+  ownTeams: boolean;
+  teams: string[];
   name: string;
   path: string;
   mount: string;
@@ -772,6 +778,8 @@ export interface ReviewEntry {
   changes: string[];
   risks: string[];
   problems: string[];
+  /** Local modules of other teams the file leaves alone (ADR 0063), e.g. `forward “grafana” (sales)`. */
+  kept: string[];
 }
 export type ImportDecision = "import" | "skip" | "takeOver";
 /** A host of ~/.ssh/config the user may import (ADR 0055 – read only on the user's click). */
@@ -1624,12 +1632,12 @@ export const api = {
   connectionsValidate: (drafts: ConnectionDraft[]) => call<Record<string, string[]>>("connections_validate", { drafts }),
   connectionsSave: (drafts: ConnectionDraft[]) => call<DraftsPayload>("connections_save", { drafts }),
   connectionsImportPick: () => call<ImportPick>("connections_import_pick"),
-  connectionsImportReview: (drafts: ConnectionDraft[], scope: FileScope, blocks: string[]) =>
-    call<ReviewEntry[]>("connections_import_review", { drafts, scope, blocks }),
-  connectionsImportApply: (drafts: ConnectionDraft[], scope: FileScope, blocks: string[], decisions: ImportDecision[]) =>
-    call<ConnectionDraft[]>("connections_import_apply", { drafts, scope, blocks, decisions }),
-  connectionsExport: (ids: string[], scope: FileScope, suffix: string) =>
-    call<string | null>("connections_export", { ids, scope, suffix }),
+  connectionsImportReview: (drafts: ConnectionDraft[], scope: FileScope, team: string | null, blocks: string[]) =>
+    call<ReviewEntry[]>("connections_import_review", { drafts, scope, team, blocks }),
+  connectionsImportApply: (drafts: ConnectionDraft[], scope: FileScope, team: string | null, blocks: string[], decisions: ImportDecision[]) =>
+    call<ConnectionDraft[]>("connections_import_apply", { drafts, scope, team, blocks, decisions }),
+  connectionsExport: (ids: string[], scope: FileScope, suffix: string, team: string | null) =>
+    call<string | null>("connections_export", { ids, scope, suffix, team }),
   apiModules: () => call<ApiModuleView[]>("api_modules"),
   apiOperationText: (key: string, operation: string) => call<string>("api_operation_text", { key, operation }),
   apiLoad: (key: string) => call<ApiModuleView>("api_load", { key }),

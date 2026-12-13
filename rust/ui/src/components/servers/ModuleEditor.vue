@@ -36,9 +36,34 @@ const scope = computed({
   get: () => (m.value.scope === "personal" ? "personal" : "team"),
   set: (v: string) => {
     m.value.scope = v === "personal" ? "personal" : "inherit";
+    if (v === "personal") {
+      // a personal module is for no team (ADR 0063)
+      m.value.ownTeams = false;
+      m.value.teams = [];
+    }
     cs.touch();
   },
 });
+/** Teams per module (ADR 0063): offered for team modules of a team connection with more than one team – and always
+ *  while the module still names teams, so a team removed from the connection can be fixed here. */
+const teamsChoice = computed(
+  () => props.draft.scope === "team" && scope.value === "team" && (props.draft.teams.length > 1 || m.value.ownTeams),
+);
+/** The connection's teams plus the ones only the module still names (removed from the connection – struck out). */
+const teamChoices = computed(() => [...props.draft.teams, ...m.value.teams.filter((t) => !props.draft.teams.includes(t))]);
+const teamsMode = computed({
+  get: () => (m.value.ownTeams ? "selected" : "all"),
+  set: (v: "all" | "selected") => {
+    m.value.ownTeams = v === "selected";
+    // "Selected" starts with every team ticked – unticking narrows it; "All teams" forgets the list
+    m.value.teams = v === "selected" ? [...props.draft.teams] : [];
+    cs.touch();
+  },
+});
+function toggleTeam(team: string, on: boolean) {
+  m.value.teams = on ? [...m.value.teams.filter((t) => t !== team), team].sort((a, b) => teamChoices.value.indexOf(a) - teamChoices.value.indexOf(b)) : m.value.teams.filter((t) => t !== team);
+  cs.touch();
+}
 const jumpChoices = computed(() => cs.drafts.filter((x) => x.jumpHost && x.id !== props.draft.id).flatMap((x) => x.aliasList.filter(Boolean)));
 const databaseTargets = {
   mysql: "/var/run/mysqld/mysqld.sock",
@@ -122,6 +147,26 @@ const tlsTip =
       <button class="icon-btn" v-tip="'Remove module'" @click="emit('remove')"><Icon name="trash" /></button>
       <button v-if="closable" class="btn" v-tip="'Back to the overview'" @click="emit('close')"><Icon name="check" />Done</button>
     </div>
+
+    <FormRow v-if="teamsChoice" label="Teams">
+      <Segmented
+        v-model="teamsMode"
+        :options="[{ value: 'all', label: 'All teams' }, { value: 'selected', label: 'Selected' }]"
+        v-tip="'All teams: every team of the connection gets this module in its team export. Selected: only the ticked ones.'"
+      />
+      <template v-if="module.ownTeams">
+        <label v-for="t in teamChoices" :key="t" class="check" :class="{ stray: !draft.teams.includes(t) }" v-tip="draft.teams.includes(t) ? '' : `The connection no longer has team ${t} – untick it`">
+          <input type="checkbox" :checked="module.teams.includes(t)" @change="toggleTeam(t, ($event.target as HTMLInputElement).checked)" />{{ t }}
+        </label>
+      </template>
+      <span class="muted small teams-hint">{{
+        module.ownTeams
+          ? module.teams.length
+            ? `Only colleagues of ${module.teams.join(", ")} get this module in a team export.`
+            : "Tick at least one team – or choose All teams."
+          : `Every team of the connection: ${draft.teams.join(", ") || "none yet"}.`
+      }}</span>
+    </FormRow>
 
     <template v-if="module.type === 'files'">
       <FormRow label="Name" hint="optional – a further files module of the connection needs one (e.g. logs)">
@@ -479,4 +524,6 @@ const tlsTip =
 .hint { display: block; margin: 2px 0 6px; }
 .info { color: var(--faint); cursor: help; flex: none; }
 .info:hover { color: var(--accent); }
+.stray { color: var(--orange); text-decoration: line-through; }
+.teams-hint { flex-basis: 100%; }
 </style>

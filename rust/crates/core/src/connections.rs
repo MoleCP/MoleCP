@@ -263,6 +263,9 @@ impl ApiModule {
 pub struct Module {
     /// `None` = the connection's scope.
     pub scope: Option<Scope>,
+    /// Teams this module is for (ADR 0063) – a subset of the connection's `teams`; empty = all of them. A team export
+    /// for one team takes only the modules for it, and importing it keeps the modules of the other teams.
+    pub teams: Vec<String>,
     pub kind: ModuleKind,
 }
 
@@ -649,6 +652,29 @@ impl Connection {
         module.scope.unwrap_or(self.scope)
     }
 
+    /// Teams of a module after inheritance (ADR 0063): its own, else all of the connection's.
+    pub fn module_teams<'a>(&'a self, module: &'a Module) -> &'a [String] {
+        if module.teams.is_empty() {
+            &self.teams
+        } else {
+            &module.teams
+        }
+    }
+
+    /// The modules with own teams, by device key – what the panel's team filter needs (`ServerEntry::module_teams`).
+    pub fn module_teams_map(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        self.modules
+            .iter()
+            .filter(|m| !m.teams.is_empty() && self.module_scope(m) == Scope::Team)
+            .map(|m| (m.kind.device_key(), m.teams.clone()))
+            .collect()
+    }
+
+    /// Does a team export for `team` take this module? Team modules whose (inherited) teams name it.
+    pub fn module_for_team(&self, module: &Module, team: &str) -> bool {
+        self.module_scope(module) == Scope::Team && self.module_teams(module).iter().any(|t| t == team)
+    }
+
     /// Why the connection must not be used (`None` = fine). Checks the connection on its own – references to other
     /// connections (`via`) are checked by [`ConnectionsFile::problem`].
     pub fn problem(&self) -> Option<String> {
@@ -793,6 +819,35 @@ impl Connection {
         self.module_problem(label)
     }
 
+    /// The module's own teams (ADR 0063): valid names, only for team modules, and only teams of the connection – a
+    /// module never reaches a team the connection is not shared with, and a team removed from the connection never
+    /// turns a module into one for all teams.
+    fn module_teams_problem(&self, module: &Module) -> Option<String> {
+        let which = module.kind.name().map_or_else(
+            || module.kind.type_name().to_owned(),
+            |name| format!("{} “{name}”", module.kind.type_name()),
+        );
+        for team in &module.teams {
+            if !is_valid_alias(team) {
+                return Some(format!(
+                    "team “{team}” of {which} may only contain letters, digits, “.”, “_” and “-” (not at the start)"
+                ));
+            }
+        }
+        if module.teams.is_empty() {
+            return None;
+        }
+        if self.module_scope(module) == Scope::Personal {
+            return Some(format!("{which} is personal and cannot be for teams"));
+        }
+        module.teams.iter().find(|t| !self.teams.contains(t)).map(|team| {
+            format!(
+                "{which} is for team “{team}”, which the connection does not have – choose its teams or make it \
+                     personal"
+            )
+        })
+    }
+
     fn module_problem(&self, label: &str) -> Option<String> {
         let mut seen_names = HashSet::new();
         let mut seen_single = HashSet::new();
@@ -802,6 +857,9 @@ impl Connection {
                 return Some(format!(
                     "{label}: a personal connection cannot contain team modules ({type_name})"
                 ));
+            }
+            if let Some(problem) = self.module_teams_problem(module) {
+                return Some(format!("{label}: {problem}"));
             }
             let local_sqlite = matches!(&module.kind, ModuleKind::Database(d) if d.engine == DatabaseEngine::Sqlite);
             let without_ssh = matches!(&module.kind, ModuleKind::Mcp(m) if m.local_port.is_none())
@@ -1057,6 +1115,7 @@ impl Connection {
             names: vec![self.name().to_owned()],
             forwards,
             teams: self.teams.clone(),
+            module_teams: self.module_teams_map(),
             personal: self.scope == Scope::Personal,
             ..ServerEntry::default()
         })
@@ -1188,6 +1247,7 @@ impl Connection {
             files,
             file_modules,
             teams: self.teams.clone(),
+            module_teams: self.module_teams_map(),
             jump_host: self.jump_host,
             terminal,
             personal: self.scope == Scope::Personal,
@@ -1875,7 +1935,11 @@ fn module(item: &Value) -> Result<Module, String> {
         "logs" => ModuleKind::Logs(log_module(item, name().ok_or("a log module needs a “name”")?)?),
         other => return Err(format!("unknown module type “{other}”")),
     };
-    Ok(Module { scope, kind })
+    Ok(Module {
+        scope,
+        teams: string_list(item.get("teams")),
+        kind,
+    })
 }
 
 /// Writes a connections file. Connections keep their order, grouped by `group` (jump host groups first); a
@@ -2009,6 +2073,7 @@ fn render_connection(out: &mut String, c: &Connection) {
         if let Some(scope) = m.scope {
             let _ = writeln!(out, "        scope: {}", scope.as_str());
         }
+        write_list(out, "teams", &m.teams);
         match &m.kind {
             ModuleKind::Terminal => {}
             ModuleKind::Files {

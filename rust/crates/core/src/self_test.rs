@@ -686,6 +686,7 @@ fn servers_file(c: &mut Checks) {
     c.expect(survived, "servers: quoted values survive the writer");
     connections_file(c);
     sharing_rules(c);
+    module_teams(c);
     tunnel_keys(c);
 }
 
@@ -717,7 +718,7 @@ fn sharing_rules(c: &mut Checks) {
         return;
     };
     let only_a: std::collections::HashSet<String> = ["A".to_owned()].into();
-    let team = export(&store.connections, &only_a, FileScope::Team, None);
+    let team = export(&store.connections, &only_a, FileScope::Team, None, None);
     c.expect(
         team.connections.len() == 2
             && team
@@ -727,7 +728,7 @@ fn sharing_rules(c: &mut Checks) {
         "sharing: team export leaves personal modules out and takes the jump host along",
     );
     let all: std::collections::HashSet<String> = ["J", "A", "P"].map(str::to_owned).into();
-    let personal = export(&store.connections, &all, FileScope::Personal, None);
+    let personal = export(&store.connections, &all, FileScope::Personal, None, None);
     c.expect(
         personal.connections.iter().any(|x| x.id == "A" && x.modules.len() == 1)
             && personal.connections.iter().any(|x| x.id == "P"),
@@ -740,6 +741,102 @@ fn sharing_rules(c: &mut Checks) {
             .iter()
             .any(|x| x.id == "A" && x.modules.iter().any(|m| m.kind.name() == Some("web"))),
         "sharing: a team import keeps local personal modules",
+    );
+}
+
+/// Teams per module (ADR 0063): a team export for one team takes only its modules; importing it keeps the modules of
+/// the other teams; a module never reaches a team its connection is not shared with.
+fn module_teams(c: &mut Checks) {
+    use crate::connections::FileScope;
+    use crate::sharing::{Decision, export, merge, review};
+    let store = connections::load(
+        "format: molecp-connections\nversion: 1\nconnections:\n\
+         - id: J\n  name: j\n  teams:\n    - finance\n    - sales\n  host: j\n  jump-host: yes\n\
+         \x20 modules:\n    - type: terminal\n      teams:\n        - sales\n\
+         - id: A\n  name: a\n  teams:\n    - finance\n    - sales\n  host: a\n  via: j\n  modules:\n\
+         \x20   - type: terminal\n\
+         \x20   - type: database\n      name: billing\n      teams:\n        - finance\n      engine: postgresql\n\
+         \x20     local-port: 48320\n      target: 127.0.0.1:5432\n\
+         \x20   - type: forward\n      name: grafana\n      teams:\n        - sales\n      local-port: 48300\n\
+         \x20     target: 127.0.0.1:3000\n\
+         - id: C\n  name: crm\n  teams:\n    - finance\n    - sales\n  host: c\n  modules:\n\
+         \x20   - type: forward\n      name: crm\n      teams:\n        - sales\n      local-port: 48310\n\
+         \x20     target: 127.0.0.1:80\n",
+    );
+    let Ok(store) = store else {
+        c.expect(false, "module teams: fixture loads");
+        return;
+    };
+    let all: std::collections::HashSet<String> = ["J", "A", "C"].map(str::to_owned).into();
+    let finance = export(
+        &store.connections,
+        &all,
+        FileScope::Team,
+        Some("finance".into()),
+        Some("finance"),
+    );
+    let names = |f: &connections::ConnectionsFile, id: &str| -> Vec<String> {
+        f.connections
+            .iter()
+            .filter(|x| x.id == id)
+            .flat_map(|x| x.modules.iter().map(|m| m.kind.device_key()))
+            .collect()
+    };
+    c.expect(
+        names(&finance, "A") == [":terminal", "billing"],
+        "module teams: a team export takes the modules for that team only",
+    );
+    c.expect(
+        !finance.connections.iter().any(|x| x.id == "C")
+            && finance.connections.iter().any(|x| x.id == "J" && x.modules.is_empty()),
+        "module teams: a connection without a module for the team stays out, its jump host travels without them",
+    );
+    // a colleague of finance changed billing; this device also has sales' grafana – it must survive the import
+    let mut incoming = finance.clone();
+    if let Some(a) = incoming.connections.iter_mut().find(|x| x.id == "A")
+        && let Some(m) = a.modules.iter_mut().find(|m| m.kind.name() == Some("billing"))
+        && let connections::ModuleKind::Database(d) = &mut m.kind
+    {
+        d.target = "127.0.0.1:5433".into();
+    }
+    let decisions = vec![Decision::Import; incoming.connections.len()];
+    let merged = merge(&store, &incoming, &decisions);
+    c.expect(
+        names(&merged, "A") == [":terminal", "billing", "grafana"]
+            && names(&merged, "J") == [":terminal"]
+            && merged.problem().is_none(),
+        "module teams: importing one team's file keeps the other teams' modules in their place",
+    );
+    c.expect(
+        review(&store, &incoming)
+            .iter()
+            .any(|r| r.kept.iter().any(|k| k.contains("grafana") && k.contains("sales"))),
+        "module teams: the import review names the modules it keeps",
+    );
+    let mut no_header = incoming.clone();
+    no_header.team = None;
+    c.expect(
+        names(&merge(&store, &no_header, &decisions), "A") == [":terminal", "billing"],
+        "module teams: a file without team header replaces every team module (as before)",
+    );
+    let file = |body: &str| format!("format: molecp-connections\nversion: 1\nconnections:\n{body}");
+    let rejected = |body: &str| connections::load(&file(body)).is_err();
+    c.expect(
+        rejected("- name: a\n  teams:\n    - finance\n  host: h\n  modules:\n    - type: terminal\n      teams:\n        - sales\n"),
+        "module teams: only teams of the connection",
+    );
+    c.expect(
+        rejected("- name: a\n  teams:\n    - finance\n  host: h\n  modules:\n    - type: terminal\n      scope: personal\n      teams:\n        - finance\n"),
+        "module teams: a personal module has no teams",
+    );
+    c.expect(
+        rejected("- name: a\n  teams:\n    - finance\n  host: h\n  modules:\n    - type: terminal\n      teams:\n        - \"-x\"\n"),
+        "module teams: team names follow the tag rule",
+    );
+    let text = connections::render(&store);
+    c.expect(
+        connections::load(&text).is_ok_and(|f| connections::render(&f) == text && f == store),
+        "module teams: round trip",
     );
 }
 

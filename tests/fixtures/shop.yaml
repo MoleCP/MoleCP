@@ -20,6 +20,8 @@ connections:
       persist: 1h
     modules:
       - type: terminal
+        teams:
+          - shop
   - id: 0A1B2C3D-0000-4000-8000-000000000002
     name: LabJump
     group: Jump hosts

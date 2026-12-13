@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { useDragSort } from "../../lib/dragSort";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
-import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
+import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleForTeam, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
@@ -49,8 +49,11 @@ const rowIcon = (d: ConnectionDraft) =>
 
 function moduleTip(d: ConnectionDraft, m: ModuleDraft): string {
   const info = MODULE_INFO[m.type];
-  return [m.name ? `${info.title} “${m.name}”` : info.title, ...moduleSummary(d, m)].join("\n");
+  const teams = m.ownTeams && moduleScope(d, m) === "team" ? [`Only for team${m.teams.length === 1 ? "" : "s"} ${m.teams.join(", ")}`] : [];
+  return [m.name ? `${info.title} “${m.name}”` : info.title, ...moduleSummary(d, m), ...teams].join("\n");
 }
+/** Team filter (ADR 0063): modules of other teams – and personal ones – are dimmed, so the row keeps its shape. */
+const otherTeam = (d: ConnectionDraft, m: ModuleDraft) => !!cs.teamFilter && !moduleForTeam(d, m, cs.teamFilter);
 // one sorter for every group: `sortSection` = the group of the row being moved
 let sortSection: ConnectionDraft[] = [];
 let sortName = "";
@@ -129,9 +132,9 @@ const chips = (d: ConnectionDraft) => d.modules;
               v-for="m in chips(d)"
               :key="m.id"
               class="chip"
-              :class="{ personal: moduleScope(d, m) === 'personal', off: moduleOff(d, m) }"
+              :class="{ personal: moduleScope(d, m) === 'personal', off: moduleOff(d, m), other: otherTeam(d, m) }"
               v-tip="moduleOff(d, m) ? `${moduleTip(d, m)}\nSwitched off on this computer` : moduleTip(d, m)"
-            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'api' || m.type === 'folder' || m.type === 'logs'">{{ m.name }}</span></span>
+            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'api' || m.type === 'folder' || m.type === 'logs'">{{ m.name }}</span><span v-if="m.ownTeams && moduleScope(d, m) === 'team' && m.teams.length" class="mteams">· {{ m.teams.join(", ") }}</span></span>
             <span v-for="t in d.teams" :key="`t-${t}`" class="chip team" v-tip="`Team ${t}`"><Icon name="tag" :size="11" />{{ t }}</span>
           </span>
         </div>
@@ -164,4 +167,6 @@ const chips = (d: ConnectionDraft) => d.modules;
 .chip.personal { outline: 0.5px dashed var(--muted); }
 .chip.team { background: none; }
 .chip.off { opacity: 0.45; text-decoration: line-through; }
+.chip.other { opacity: 0.35; }
+.chip .mteams { color: var(--accent); }
 </style>

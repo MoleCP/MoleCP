@@ -195,6 +195,8 @@ pub struct ServerView {
     pub personal: bool,
     /// Team tags (panel team filter).
     pub teams: Vec<String>,
+    /// Modules with own teams (ADR 0063): device key → teams; the others are for every team of the connection.
+    pub module_teams: std::collections::BTreeMap<String, Vec<String>>,
     /// What Connect and the menu bar show – modules switched off on this device are left out (ADR 0053).
     pub modules: ModuleFlags,
     /// Device keys (`ModuleKind::device_key`) of the modules switched off on this device (ADR 0053).
@@ -661,6 +663,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 jump_host: server.jump_host,
                 personal: server.personal,
                 teams: server.teams.clone(),
+                module_teams: server.module_teams.clone(),
                 modules_off: modules_off(settings, &server.id),
                 modules: ModuleFlags {
                     terminal: server.terminal && !view.module_off(server, TERMINAL_MODULE_KEY),

@@ -6,21 +6,26 @@
 //! - An export always includes the parent connection of a personal module, and the jump hosts its connections use.
 //! - An import never removes local personal modules; a personal module whose connection does not exist locally is
 //!   skipped or taken over as a personal copy – the user decides per connection.
+//! - Teams per module (ADR 0063): a team export for one team takes only the modules for that team; importing a file
+//!   of team T (`team: T`) keeps the local modules that are not for T – the file of one team never deletes another
+//!   team's modules.
 
 use std::collections::HashSet;
 
 use crate::connections::{Connection, ConnectionsFile, FileScope, Module, ModuleKind, Scope};
 
-/// Builds the file for an export of the `selected` connections (by id).
+/// Builds the file for an export of the `selected` connections (by id). `team` is the file's `team:` header;
+/// `for_team` narrows a team export to the modules for that team (ADR 0063) – `None` = every team module.
 pub fn export<S: std::hash::BuildHasher>(
     all: &[Connection],
     selected: &HashSet<String, S>,
     scope: FileScope,
     team: Option<String>,
+    for_team: Option<&str>,
 ) -> ConnectionsFile {
     let mut picked: Vec<Connection> = Vec::new();
     for c in all.iter().filter(|c| selected.contains(&c.id)) {
-        if let Some(part) = part_of(c, scope) {
+        if let Some(part) = part_of(c, scope, for_team) {
             picked.push(part);
         }
     }
@@ -31,7 +36,7 @@ pub fn export<S: std::hash::BuildHasher>(
             && !picked.iter().any(|p| p.names.contains(&via))
             && let Some(jump) = all.iter().find(|j| j.names.contains(&via))
         {
-            let mut jump = part_of(jump, scope).unwrap_or_else(|| Connection {
+            let mut jump = part_of(jump, scope, for_team).unwrap_or_else(|| Connection {
                 modules: Vec::new(),
                 ..jump.clone()
             });
@@ -52,18 +57,29 @@ pub fn export<S: std::hash::BuildHasher>(
 }
 
 /// The part of a connection that goes into a file of `scope` (`None` = nothing of it).
-fn part_of(c: &Connection, scope: FileScope) -> Option<Connection> {
+fn part_of(c: &Connection, scope: FileScope, for_team: Option<&str>) -> Option<Connection> {
     match scope {
         FileScope::Complete => Some(c.clone()),
-        FileScope::Team => (c.scope == Scope::Team).then(|| Connection {
-            modules: c
-                .modules
+        FileScope::Team => {
+            if c.scope != Scope::Team {
+                return None;
+            }
+            let team_modules: Vec<&Module> = c.modules.iter().filter(|m| c.module_scope(m) == Scope::Team).collect();
+            let modules: Vec<Module> = team_modules
                 .iter()
-                .filter(|m| c.module_scope(m) == Scope::Team)
-                .cloned()
-                .collect(),
-            ..c.clone()
-        }),
+                .filter(|m| for_team.is_none_or(|t| c.module_for_team(m, t)))
+                .map(|m| (*m).clone())
+                .collect();
+            // for one team: a connection whose team modules are all for other teams is not that team's (ADR 0063) –
+            // one without team modules goes along when it carries the team's tag
+            if let Some(team) = for_team
+                && modules.is_empty()
+                && (!team_modules.is_empty() || !c.teams.iter().any(|t| t == team))
+            {
+                return None;
+            }
+            Some(Connection { modules, ..c.clone() })
+        }
         FileScope::Personal => {
             if c.scope == Scope::Personal {
                 return Some(c.clone());
@@ -74,6 +90,7 @@ fn part_of(c: &Connection, scope: FileScope) -> Option<Connection> {
                 .filter(|m| c.module_scope(m) == Scope::Personal)
                 .map(|m| Module {
                     scope: Some(Scope::Personal),
+                    teams: Vec::new(),
                     kind: m.kind.clone(),
                 })
                 .collect();
@@ -105,6 +122,9 @@ pub struct ReviewItem {
     pub risks: Vec<String>,
     /// Problems that block importing this connection.
     pub problems: Vec<String>,
+    /// Local team modules the file leaves alone because they are for other teams (ADR 0063), e.g.
+    /// `forward “grafana” (sales)` – shown so nobody fears losing them.
+    pub kept: Vec<String>,
 }
 
 /// Is the incoming connection only a carrier of personal modules (parent of a personal export)?
@@ -127,11 +147,20 @@ pub fn review(local: &ConnectionsFile, incoming: &ConnectionsFile) -> Vec<Review
         .enumerate()
         .map(|(index, c)| {
             let existing = local_match(&local.connections, c);
+            let kept = match existing {
+                Some(l) if !carries_personal_modules(c, incoming.scope) => {
+                    kept_for_other_teams(l, c, incoming.scope, incoming.team.as_deref())
+                        .into_iter()
+                        .map(|m| format!("{} ({})", module_label(m), l.module_teams(m).join(", ")))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
             let action = match existing {
                 None if carries_personal_modules(c, incoming.scope) => ImportAction::MissingParent,
                 None => ImportAction::New,
                 Some(l) => {
-                    let merged = merge_one(l, c, incoming.scope);
+                    let merged = merge_one(l, c, incoming.scope, incoming.team.as_deref());
                     let changes = changes(l, &merged);
                     if changes.is_empty() {
                         ImportAction::Unchanged
@@ -162,6 +191,7 @@ pub fn review(local: &ConnectionsFile, incoming: &ConnectionsFile) -> Vec<Review
                 risks: risks(c, existing),
                 action,
                 problems,
+                kept,
             }
         })
         .collect()
@@ -347,14 +377,38 @@ pub enum Decision {
     TakeOver,
 }
 
+/// The local team modules a team file of `team` does not touch (ADR 0063): not in the file and not for that team.
+/// A file without `team:` header (an export of every team module) touches them all, as before.
+fn kept_for_other_teams<'a>(
+    local: &'a Connection,
+    incoming: &Connection,
+    file: FileScope,
+    team: Option<&str>,
+) -> Vec<&'a Module> {
+    let Some(team) = team.filter(|_| file == FileScope::Team) else {
+        return Vec::new();
+    };
+    local
+        .modules
+        .iter()
+        .filter(|m| {
+            local.module_scope(m) == Scope::Team
+                && !local.module_for_team(m, team)
+                && !incoming.modules.iter().any(|n| same_module(n, m))
+        })
+        .collect()
+}
+
 /// One incoming connection merged into an existing local one: team parts follow the file, local personal modules
-/// stay (a personal file only adds / replaces personal modules).
-fn merge_one(local: &Connection, incoming: &Connection, file: FileScope) -> Connection {
+/// stay (a personal file only adds / replaces personal modules), and so do the local modules of other teams when the
+/// file is one team's (ADR 0063).
+fn merge_one(local: &Connection, incoming: &Connection, file: FileScope, team: Option<&str>) -> Connection {
     if carries_personal_modules(incoming, file) {
         let mut result = local.clone();
         for m in &incoming.modules {
             let module = Module {
                 scope: Some(Scope::Personal),
+                teams: Vec::new(),
                 kind: m.kind.clone(),
             };
             match result.modules.iter().position(|o| same_module(o, m)) {
@@ -368,15 +422,50 @@ fn merge_one(local: &Connection, incoming: &Connection, file: FileScope) -> Conn
     let mut result = incoming.clone();
     result.id.clone_from(&local.id);
     if file == FileScope::Team {
-        // the file has no personal parts – keep the local ones
+        // The file has no personal parts and, for one team, no modules of other teams – keep the local ones, in the
+        // local order (forward keys `<id>#<n>` count in module order): file modules replace their local twin, the
+        // file's new modules come last.
+        let kept = kept_for_other_teams(local, incoming, file, team);
+        let mut modules = Vec::new();
         for m in &local.modules {
-            if local.module_scope(m) == Scope::Personal && !result.modules.iter().any(|n| same_module(n, m)) {
-                result.modules.push(Module {
+            if let Some(n) = incoming.modules.iter().find(|n| same_module(n, m)) {
+                modules.push(n.clone());
+            } else if local.module_scope(m) == Scope::Personal {
+                modules.push(Module {
                     scope: Some(Scope::Personal),
+                    teams: Vec::new(),
+                    kind: m.kind.clone(),
+                });
+            } else if kept.iter().any(|k| std::ptr::eq(*k, m)) {
+                // A module that inherited its teams would now inherit the file's team too: spell its teams out, so it
+                // stays out of that team's exports; the connection keeps those teams (subset rule).
+                let inherits_file_team =
+                    m.teams.is_empty() && team.is_some_and(|t| result.teams.iter().any(|x| x == t));
+                let teams = if inherits_file_team {
+                    local.teams.clone()
+                } else {
+                    m.teams.clone()
+                };
+                for t in &teams {
+                    if !result.teams.contains(t) {
+                        result.teams.push(t.clone());
+                    }
+                }
+                modules.push(Module {
+                    scope: m.scope,
+                    teams,
                     kind: m.kind.clone(),
                 });
             }
         }
+        modules.extend(
+            incoming
+                .modules
+                .iter()
+                .filter(|n| !local.modules.iter().any(|m| same_module(n, m)))
+                .cloned(),
+        );
+        result.modules = modules;
     }
     result
 }
@@ -396,7 +485,7 @@ pub fn merge(local: &ConnectionsFile, incoming: &ConnectionsFile, decisions: &[D
         match (decision, position) {
             (Decision::Skip, _) => {}
             (Decision::Import | Decision::TakeOver, Some(i)) => {
-                let merged = merge_one(&result.connections[i], c, incoming.scope);
+                let merged = merge_one(&result.connections[i], c, incoming.scope, incoming.team.as_deref());
                 result.connections[i] = merged;
             }
             (Decision::Import, None) => {
@@ -414,6 +503,7 @@ pub fn merge(local: &ConnectionsFile, incoming: &ConnectionsFile, decisions: &[D
                 copy.scope = Scope::Personal;
                 for m in &mut copy.modules {
                     m.scope = None;
+                    m.teams.clear();
                 }
                 if result.connections.iter().any(|x| x.id == copy.id) {
                     copy.id.clear();
@@ -466,15 +556,15 @@ mod tests {
     fn export_scopes() {
         let store = load(STORE).unwrap();
         let all: HashSet<String> = ["J", "A", "P"].map(str::to_owned).into();
-        let team = export(&store.connections, &all, FileScope::Team, Some("x".into()));
+        let team = export(&store.connections, &all, FileScope::Team, Some("x".into()), None);
         assert_eq!(ids(&team), ["J", "A"]);
         assert_eq!(team.connections[1].modules.len(), 1, "personal module left out");
-        let personal = export(&store.connections, &all, FileScope::Personal, None);
+        let personal = export(&store.connections, &all, FileScope::Personal, None, None);
         assert_eq!(ids(&personal), ["J", "A", "P"], "parent and its jump host included");
         assert_eq!(personal.connections[1].modules.len(), 1);
         assert!(personal.connections[0].modules.is_empty());
         let only_a: HashSet<String> = ["A".to_owned()].into();
-        let team_a = export(&store.connections, &only_a, FileScope::Team, None);
+        let team_a = export(&store.connections, &only_a, FileScope::Team, None, None);
         assert_eq!(ids(&team_a), ["J", "A"], "jump host follows");
         let text = connections::render(&team_a);
         assert!(load(&text).is_ok(), "an export loads on its own");
@@ -484,10 +574,17 @@ mod tests {
     fn import_merge() {
         let store = load(STORE).unwrap();
         // a colleague changed the team part of A and added a team module
-        let mut incoming = export(&store.connections, &["A".to_owned()].into(), FileScope::Team, None);
+        let mut incoming = export(
+            &store.connections,
+            &["A".to_owned()].into(),
+            FileScope::Team,
+            None,
+            None,
+        );
         incoming.connections[1].host = "a2".into();
         incoming.connections[1].modules.push(Module {
             scope: None,
+            teams: Vec::new(),
             kind: ModuleKind::Forward(ForwardModule {
                 name: "api".into(),
                 local_port: Some(2),
@@ -518,7 +615,13 @@ mod tests {
     #[test]
     fn missing_parent() {
         let store = load(STORE).unwrap();
-        let personal = export(&store.connections, &["A".to_owned()].into(), FileScope::Personal, None);
+        let personal = export(
+            &store.connections,
+            &["A".to_owned()].into(),
+            FileScope::Personal,
+            None,
+            None,
+        );
         let empty = ConnectionsFile::default();
         let items = review(&empty, &personal);
         assert_eq!(

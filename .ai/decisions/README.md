@@ -68,3 +68,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0060 | API modules: REST APIs from an OpenAPI / Swagger description (kept in the data catalog) as MCP tools, many login kinds, read by default, excluded operations invisible to the AI |
 | 0061 | Main window with a sidebar (Work · AI Assistants · Setup) and a command palette ⌘K; connections edited in the window; Settings only app behavior (four tabs) – supersedes the placement of 0045 |
 | 0062 | Log modules: any server log in generic formats (JSON, logfmt, CSV, pattern, text, table) evaluated on the server – jq, fallback POSIX tools / SFTP – through fixed templates; structure in the Data Catalog, MCP tools, Data tab source |
+| 0063 | Teams per module: a module can be for some of its connection's teams; a team export takes only that team's modules, importing it keeps the other teams' modules |

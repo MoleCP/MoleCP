@@ -9,7 +9,7 @@ import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
 import { useMonitor } from "../stores/monitor";
-import { useOverview } from "../stores/overview";
+import { teamView, useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import PanelGroup from "../components/panel/PanelGroup.vue";
 import PanelFavoriteRow from "../components/panel/PanelFavoriteRow.vue";
@@ -51,7 +51,9 @@ function chooseTeam(value: string) {
 const serverGroups = computed(() =>
   groupServers(
     d.value?.groups ?? [],
-    o.servers.filter((s) => (s.inConnect || o.isActive(s)) && (!team.value || s.teams.includes(team.value))),
+    o.servers
+      .filter((s) => (s.inConnect || o.isActive(s)) && (!team.value || s.teams.includes(team.value)))
+      .map((s) => teamView(s, team.value)),
   ),
 );
 const results = computed(() => (search.value.trim() ? o.servers.filter((s) => matchesSearch(s, search.value)) : []));

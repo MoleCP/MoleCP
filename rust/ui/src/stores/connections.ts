@@ -14,6 +14,11 @@ export const aliases = (d: ConnectionDraft) => d.aliasList.map((a) => a.trim()).
 export const titleOf = (d: ConnectionDraft) => aliases(d)[0] ?? "(unnamed)";
 export const keyList = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 export const moduleScope = (d: ConnectionDraft, m: ModuleDraft) => (m.scope === "inherit" ? d.scope : m.scope);
+/** Teams of a module after inheritance (ADR 0063): its own (`ownTeams`), else all of the connection's. */
+export const moduleTeams = (d: ConnectionDraft, m: ModuleDraft): string[] => (m.ownTeams ? m.teams : d.teams);
+/** Is the module part of `team`'s export? Team modules whose (inherited) teams name it. */
+export const moduleForTeam = (d: ConnectionDraft, m: ModuleDraft, team: string) =>
+  moduleScope(d, m) === "team" && moduleTeams(d, m).includes(team);
 export const hasPersonal = (d: ConnectionDraft) => d.scope === "personal" || d.modules.some((m) => moduleScope(d, m) === "personal");
 
 /** One icon per module type – the same in the list, Connect, the panel and the Data tab (rules/00). */
@@ -119,7 +124,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
-    id: draftId(), type, scope: "inherit", name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    id: draftId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
@@ -399,9 +404,9 @@ export const useConnections = defineStore("connections", () => {
   }
 
   // sharing
-  async function exportFile(ids: string[], scope: FileScope, suffix: string): Promise<string | null> {
+  async function exportFile(ids: string[], scope: FileScope, suffix: string, team: string | null): Promise<string | null> {
     try {
-      return await api.connectionsExport(ids, scope, suffix);
+      return await api.connectionsExport(ids, scope, suffix, team);
     } catch (e) {
       message.value = { title: "Export failed", text: String(e) };
       return null;

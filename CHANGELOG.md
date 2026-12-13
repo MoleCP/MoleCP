@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-13
 
+- **Teams per module**: a module of a connection can belong to some of its teams – e.g. the database for
+  *finance* and the Grafana forward for *sales* on the same server. In the module choose **Teams → Selected** and
+  tick the teams. A team export for one team (choose the team in **Export**) contains only that team's modules and
+  shows per connection how many go into the file; importing it keeps the modules of the other teams (the review
+  lists them). The Connections list shows a module's teams, the menu bar's team filter hides other teams' modules.
+  Colleagues need this build to keep the assignment when they export again.
 - **Live view of server logs** in the Data page: a log's new **Live** view follows the end of the current file –
   new lines appear every 1–10 seconds, filtered by the conditions and text above, errors and 5xx red, warnings and
   4xx orange. Log rotation is followed; Pause holds the view while reading goes on; scrolling up stops following.

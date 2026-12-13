@@ -28,6 +28,8 @@ connections:
       host-key-algorithms: ssh-rsa  # also pubkey-algorithms, kex-algorithms, ciphers – written as `+…` (only add)
     modules:
       - type: terminal
+        teams:                    # optional (ADR 0063): only these teams of the connection – absent = all of them
+          - finance
       - type: files
   - id: 91B20D4F-…
     name: reports1
@@ -111,6 +113,11 @@ connections:
   (`Connection::problem`). The mode is decided per run from what the server offers (jq ≥ 1.6 full, else reduced,
   no shell → SFTP only). The scripts must run with GNU, BusyBox **and** BSD tools (macOS / FreeBSD
   servers; the macOS CI runs `logs_local` against them): no `find -printf` / `stat -c` without a BSD fallback. The catalog (`catalog/logs-*.json`) holds structure only, never values.
+
+- Teams per module (ADR 0063): a module's `teams` must be tags of its connection, never on a personal module
+  (`Connection::problem`). A team export for team T (`sharing::export(…, for_team)`) takes only T's modules and leaves
+  out connections without one (jump hosts still travel); importing a file with `team: T` keeps the local modules of
+  other teams in their order (`sharing::merge_one`). Keep the `module teams:` self-test cases.
 
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /
