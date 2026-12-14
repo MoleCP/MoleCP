@@ -70,7 +70,7 @@ Database logins: $db_login
   dev-postgres-key
     SSH login                             nothing (test key is set in the file)
     database postgres, shop-sqlite*       nothing
-    database clickhouse                   database login: user dev   password $(v DEV_DB_PASSWORD)
+    database clickhouse, clickhouse-http  database login: user dev   password $(v DEV_DB_PASSWORD)
     database mongodb                      database login: user dev   password $(v DEV_DB_PASSWORD)
     database redis                        database login: user dev   password $(v DEV_DB_PASSWORD)
 
@@ -538,6 +538,12 @@ connections:
         engine: clickhouse
         local-port: 48902
         target: db-clickhouse.molecp.test:9000
+      - type: database
+        name: clickhouse-http
+        engine: clickhouse
+        local-port: 48905
+        target: db-clickhouse.molecp.test:8123
+        protocol: http
       - type: database
         name: mongodb
         engine: mongodb

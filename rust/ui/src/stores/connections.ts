@@ -125,7 +125,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
     id: draftId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
     logs: emptyLogs(),

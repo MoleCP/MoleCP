@@ -14,9 +14,9 @@ use std::fmt::Write as _;
 
 use crate::log_format::{CsvDelimiter, LogFormat, LogPattern, is_field_name, is_table_name, path_problem};
 use crate::models::{
-    AddressFamily, AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseTls, FileModuleEntry, Files,
-    ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, SshOptions, is_host_name,
-    is_valid_alias, target_host,
+    AddressFamily, AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseProtocol, DatabaseTls, FileModuleEntry,
+    Files, ForwardEntry, ForwardKind, LoginAuth, ServerEntry, SftpEntry, SqliteFile, SqliteProcess, SshOptions,
+    is_host_name, is_valid_alias, target_host,
 };
 use crate::text::{has_control_characters, last_path_component, lower, trim_blank};
 use crate::yaml::{self, Value, quote};
@@ -537,6 +537,8 @@ pub struct DatabaseModule {
     pub tls: DatabaseTls,
     /// `engine: sqlite` (ADR 0052): `process: server | local`, `cache-hours` – the file is `target`.
     pub sqlite: Option<SqliteFile>,
+    /// `protocol: http` (`ClickHouse` only, ADR 0052 addendum 2026-12-14): the target is the HTTP port.
+    pub protocol: DatabaseProtocol,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -967,6 +969,23 @@ impl Connection {
                         ));
                     }
                 }
+                // ADR 0052 addendum 2026-12-14: only ClickHouse has an HTTP interface the app speaks; curl connects to
+                // the tunnel's 127.0.0.1:<local port>
+                ModuleKind::Database(d)
+                    if d.protocol == DatabaseProtocol::Http && d.engine != DatabaseEngine::Clickhouse =>
+                {
+                    return Some(format!(
+                        "{label}: database “{}”: protocol: http works only for ClickHouse",
+                        d.name
+                    ));
+                }
+                ModuleKind::Database(d) if d.protocol == DatabaseProtocol::Http && target_host(&d.target).is_none() => {
+                    return Some(format!(
+                        "{label}: ClickHouse database “{}” with protocol: http needs a target host:port (the HTTP \
+                         port, usually 8123), not a socket",
+                        d.name
+                    ));
+                }
                 // ADR 0054: the clients connect to 127.0.0.1:<local port> – the tunnel's target is host:port
                 ModuleKind::Database(d) if d.engine.is_nosql() && target_host(&d.target).is_none() => {
                     return Some(format!(
@@ -1105,6 +1124,7 @@ impl Connection {
                     ai: d.ai,
                     tls: d.tls,
                     sqlite: d.sqlite,
+                    protocol: d.protocol,
                 }),
                 _ => None,
             })
@@ -1168,6 +1188,7 @@ impl Connection {
                     ai: d.ai,
                     tls: d.tls,
                     sqlite: d.sqlite,
+                    protocol: d.protocol,
                 }),
                 ModuleKind::Forward(f) => forwards.push(ForwardEntry {
                     name: Some(f.name.clone()),
@@ -1179,6 +1200,7 @@ impl Connection {
                     ai: AiAccess::Off,
                     tls: DatabaseTls::Prefer,
                     sqlite: None,
+                    protocol: DatabaseProtocol::Native,
                 }),
                 ModuleKind::Folder(_) | ModuleKind::Logs(_) => {}
                 ModuleKind::Api(a) => {
@@ -1193,6 +1215,7 @@ impl Connection {
                             ai: AiAccess::Off,
                             tls: DatabaseTls::Prefer,
                             sqlite: None,
+                            protocol: DatabaseProtocol::Native,
                         });
                     }
                 }
@@ -1208,6 +1231,7 @@ impl Connection {
                             ai: AiAccess::Off,
                             tls: DatabaseTls::Prefer,
                             sqlite: None,
+                            protocol: DatabaseProtocol::Native,
                         });
                     }
                 }
@@ -1911,6 +1935,11 @@ fn module(item: &Value) -> Result<Module, String> {
                     Some(t) => DatabaseTls::parse(&t)
                         .ok_or_else(|| format!("unknown database tls “{t}” (prefer, require, verify)"))?,
                 },
+                protocol: match str_of(item, "protocol") {
+                    None => DatabaseProtocol::Native,
+                    Some(p) => DatabaseProtocol::parse(&p)
+                        .ok_or_else(|| format!("unknown database protocol “{p}” (native, http)"))?,
+                },
                 sqlite: if engine == DatabaseEngine::Sqlite {
                     Some(SqliteFile {
                         process: match str_of(item, "process") {
@@ -2161,6 +2190,9 @@ fn render_connection(out: &mut String, c: &Connection) {
                 }
                 if d.tls != DatabaseTls::Prefer {
                     let _ = writeln!(out, "        tls: {}", d.tls.as_str());
+                }
+                if d.protocol != DatabaseProtocol::Native {
+                    let _ = writeln!(out, "        protocol: {}", d.protocol.as_str());
                 }
                 if let Some(s) = d.sqlite {
                     if s.process != SqliteProcess::Server {

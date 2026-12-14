@@ -29,8 +29,8 @@ platform. Releases on GitHub: push a tag `v<version>` – `.github/workflows/rel
 ## Pull requests
 
 `main` changes only through pull requests: branch off `main`, push, open a PR (the template lists the checks). The CI
-jobs `Linux (fmt, clippy, tests, regression)` and `macOS (clippy, tests)` must pass; the maintainer reviews and
-merges. Workflow runs of first-time contributors start after the maintainer's approval.
+jobs `Linux (fmt, clippy, tests, regression)` and `Windows (clippy, tests)` must pass (`macOS (clippy, tests)` runs
+only on `main`); the maintainer reviews and merges. Workflow runs of first-time contributors start after the maintainer's approval.
 
 ## Rules that matter most
 

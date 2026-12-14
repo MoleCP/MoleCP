@@ -1,6 +1,7 @@
 //! End to end against `Redis` (ADR 0054): runs only when `MOLECP_TEST_REDIS_PORT` (a local port that reaches the
-//! server, like the tunnel), `MOLECP_TEST_REDIS_PASSWORD` (ACL user `dev`) and `MOLECP_TEST_REDIS_CLI` (the `redis-cli`
-//! binary) are set. Data: `testenv/redis/start.sh` – the user may run every command on purpose, the allowlist must
+//! server, like the tunnel) and `MOLECP_TEST_REDIS_PASSWORD` (ACL user `dev`) are set. The module has no TLS, so every
+//! request goes through the own RESP client (addendum 2026-12-14); `MOLECP_TEST_REDIS_CLI` (optional) also checks the
+//! `redis-cli` arguments that TLS modules use. Data: `testenv/redis/start.sh` – the user may run every command on purpose, the allowlist must
 //! stop writes.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -45,20 +46,21 @@ fn query(ctx: &DataContext, script: &str) -> molecp_data::browser::QueryOutcome 
 
 #[test]
 fn redis_end_to_end() {
-    let (Ok(port), Ok(password), Ok(client)) = (
+    let (Ok(port), Ok(password)) = (
         std::env::var("MOLECP_TEST_REDIS_PORT"),
         std::env::var("MOLECP_TEST_REDIS_PASSWORD"),
-        std::env::var("MOLECP_TEST_REDIS_CLI"),
     ) else {
-        eprintln!("skipped: MOLECP_TEST_REDIS_PORT / _PASSWORD / _CLI not set");
+        eprintln!("skipped: MOLECP_TEST_REDIS_PORT / _PASSWORD not set");
         return;
     };
+    let client = std::env::var("MOLECP_TEST_REDIS_CLI").ok();
     let dir = common::temp_dir("redis-e2e");
     let app = FakeApp::new(SERVERS);
     {
         let mut settings = app.settings.lock().unwrap();
         settings.port_overrides.insert("redissrv".into(), port.parse().unwrap());
-        settings.redis_cli_path = client;
+        // a configured redis-cli is not used without TLS
+        settings.redis_cli_path = client.clone().unwrap_or_default();
     }
     app.set_state("redissrv", TunnelStatus::Connected);
     let secrets = Arc::new(FakeSecrets::default());
@@ -83,9 +85,12 @@ fn redis_end_to_end() {
     let server = app.catalog.server("redissrv").unwrap().clone();
     let source = server.database_source("redissrv").unwrap();
     let connection = db::database_connection(app.as_ref(), secrets.as_ref(), &server, &source, false).unwrap();
-    let spec = connection.redis_command(None, "PING\n", false);
-    assert!(spec.args.iter().all(|a| !a.contains(&password)));
-    assert_eq!(spec.secret_env.as_ref().map(|(n, _)| *n), Some("REDISCLI_AUTH"));
+    assert_eq!(connection.wire, db::Wire::Resp);
+    if client.is_some() {
+        let spec = connection.redis_command(None, "PING\n", false);
+        assert!(spec.args.iter().all(|a| !a.contains(&password)));
+        assert_eq!(spec.secret_env.as_ref().map(|(n, _)| *n), Some("REDISCLI_AUTH"));
+    }
 
     // catalog: key groups of both databases, hash fields as columns – no values
     let schema = updater.run_update("redissrv", &connection).unwrap();

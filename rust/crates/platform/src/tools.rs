@@ -100,6 +100,39 @@ pub fn ssm_plugin_candidates() -> Vec<PathBuf> {
     }
 }
 
+/// sshfs: macFUSE / FUSE-T (Homebrew, the macFUSE package), the distribution's package; Windows: SSHFS-Win (a
+/// Cygwin build of sshfs on `WinFsp`, ADR 0064 addendum 2026-12-14).
+pub fn sshfs_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        vec![
+            env_dir("ProgramFiles", r"C:\Program Files").join(r"SSHFS-Win\bin\sshfs.exe"),
+            env_dir("ProgramFiles(x86)", r"C:\Program Files (x86)").join(r"SSHFS-Win\bin\sshfs.exe"),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        ["/usr/local/bin/sshfs", "/opt/homebrew/bin/sshfs", "/usr/bin/sshfs"]
+            .map(PathBuf::from)
+            .to_vec()
+    }
+}
+
+/// `WinFsp`'s DLL – SSHFS-Win's sshfs cannot mount without it (Windows only; empty elsewhere).
+pub fn winfsp_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        vec![
+            env_dir("ProgramFiles(x86)", r"C:\Program Files (x86)").join(r"WinFsp\bin\winfsp-x64.dll"),
+            env_dir("ProgramFiles", r"C:\Program Files").join(r"WinFsp\bin\winfsp-x64.dll"),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// Windows (ADR 0064): where installers put a command-line client the app's `PATH` usually lacks – below
 /// `%ProgramFiles%` and `%LOCALAPPDATA%\Programs` every folder starting with a vendor name, its `bin` and the `bin` of
 /// each version folder in it (MySQL `MySQL\MySQL Server 8.4\bin`, PostgreSQL `PostgreSQL\17\bin`, MariaDB

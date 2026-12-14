@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use molecp_core::models::{AiAccess, DatabaseEngine, ServerEntry};
+use molecp_data::db::Wire;
 use molecp_data::registration::{Client, Setup, Status};
 use molecp_engine::config::Tools;
 use molecp_engine::servers::{Catalog, View};
@@ -99,7 +100,8 @@ pub const MAC_SSHFS: &str = concat!(
 /// Install command of sshfs (Settings → Network & Mounts "not found"). Windows has no mounts yet (ADR 0064).
 pub fn sshfs_install() -> String {
     if WINDOWS {
-        String::new()
+        // SSHFS-Win needs WinFsp (ADR 0064 addendum 2026-12-14)
+        winget(&["WinFsp.WinFsp", "SSHFS-Win.SSHFS-Win"])
     } else if cfg!(target_os = "macos") {
         MAC_SSHFS.to_owned()
     } else {
@@ -158,9 +160,15 @@ pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
     }
     if WINDOWS {
         return match engine {
-            DatabaseEngine::Clickhouse | DatabaseEngine::Redis => Some(
-                "No Windows client yet – use this database from macOS or Linux, or set the path of a client in \
-                 Settings → Tools."
+            // listed only for modules that need the client (ADR 0052 / 0054 addenda 2026-12-14)
+            DatabaseEngine::Clickhouse => Some(
+                "No Windows client – switch the module to HTTP (Connections → the module → Protocol, target = the \
+                 HTTP port 8123); MoleCP then uses curl."
+                    .to_owned(),
+            ),
+            DatabaseEngine::Redis => Some(
+                "Only Redis modules with TLS need redis-cli, which has no official Windows build – set the path of a \
+                 redis-cli.exe in Settings → Tools."
                     .to_owned(),
             ),
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Postgresql => Some(
@@ -202,7 +210,9 @@ fn any_exists(paths: &[PathBuf]) -> bool {
 
 /// macFUSE or FUSE-T (macOS) / fusermount (Linux) – sshfs needs one of them.
 fn fuse_installed() -> bool {
-    if cfg!(target_os = "macos") {
+    if WINDOWS {
+        any_exists(&molecp_platform::tools::winfsp_candidates())
+    } else if cfg!(target_os = "macos") {
         any_exists(&[
             "/Library/Filesystems/macfuse.fs".into(),
             "/Library/Application Support/fuse-t".into(),
@@ -275,8 +285,12 @@ struct Usage {
     /// `MariaDB` modules: the same client row as MySQL, named and installed as `MariaDB`'s when no MySQL needs it.
     mariadb: bool,
     postgresql: bool,
+    /// `ClickHouse` modules over the native protocol (`clickhouse-client`).
     clickhouse: bool,
-    /// `MongoDB` / `Redis` modules (ADR 0054): `mongosh` / `redis-cli`.
+    /// `ClickHouse` modules with `protocol: http` – curl (ADR 0052 addendum 2026-12-14).
+    clickhouse_http: bool,
+    /// `MongoDB` / `Redis` modules (ADR 0054): `mongosh`; `redis-cli` only for `Redis` with TLS – the app speaks RESP
+    /// itself otherwise (addendum 2026-12-14).
     mongodb: bool,
     redis: bool,
     /// A `SQLite` module reads its copy on this computer (ADR 0052) – sqlite3 on the server is the server's business.
@@ -310,15 +324,17 @@ impl Usage {
             active.push(s);
         }
         let is_sk = |key: &str| molecp_platform::fido::is_security_key_identity(key);
-        let database = |engine: DatabaseEngine| {
+        let database_over = |engine: DatabaseEngine, wire: Wire| {
             active.iter().any(|s| {
                 s.database_sources().iter().any(|d| {
                     d.engine == engine
+                        && Wire::of(d) == wire
                         && (d.data_tab || d.ai != AiAccess::Off)
                         && view.forward_port(s, d.forward).is_some()
                 })
             })
         };
+        let database = |engine: DatabaseEngine| database_over(engine, Wire::Client);
         let connect_ids: Vec<&str> = active.iter().map(|s| s.id.as_str()).collect();
         Self {
             ssh: !active.is_empty(),
@@ -333,6 +349,7 @@ impl Usage {
             mariadb: database(DatabaseEngine::Mariadb),
             postgresql: database(DatabaseEngine::Postgresql),
             clickhouse: database(DatabaseEngine::Clickhouse),
+            clickhouse_http: database_over(DatabaseEngine::Clickhouse, Wire::Http),
             mongodb: database(DatabaseEngine::Mongodb),
             redis: database(DatabaseEngine::Redis),
             sqlite_local: active.iter().any(|s| {
@@ -472,15 +489,23 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             list.push(udev);
         }
     }
-    // Windows: no mounts yet (ADR 0064) – the module shows that itself, there is nothing to install
-    if usage.mount && !WINDOWS {
+    // Windows: SSHFS-Win (a Cygwin sshfs) on WinFsp (ADR 0064 addendum 2026-12-14)
+    if usage.mount {
         let sshfs = Tools::sshfs(&settings.sshfs_path).is_some();
         let fuse = fuse_installed();
         let mut sshfs_item = Requirement::new(
             "sshfs",
-            if mac { "sshfs + FUSE-T" } else { "sshfs + FUSE 3" },
+            if mac {
+                "sshfs + FUSE-T"
+            } else if WINDOWS {
+                "SSHFS-Win + WinFsp"
+            } else {
+                "sshfs + FUSE 3"
+            },
             if mac {
                 "SFTP mounts in Finder (the file browser works without)"
+            } else if WINDOWS {
+                "SFTP mounts in File Explorer (the file browser works without)"
             } else {
                 "SFTP mounts (the file browser works without)"
             },
@@ -491,6 +516,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             sshfs_item.detail = Some(
                 if mac {
                     "sshfs found, but neither FUSE-T nor macFUSE"
+                } else if WINDOWS {
+                    "SSHFS-Win found, but not WinFsp"
                 } else {
                     "sshfs found, but no fusermount"
                 }
@@ -569,7 +596,7 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
         let mut item = Requirement::new(
             "redis-cli",
             "Redis client",
-            "Data tab and MCP: Redis commands",
+            "Data tab and MCP: Redis commands with TLS",
             molecp_data::db::client_path(DatabaseEngine::Redis, &settings.redis_cli_path).is_some(),
             Some(client_install(DatabaseEngine::Redis)),
         );
@@ -590,8 +617,11 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
     // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
     // Linux has it in most installs
     // and Monitor (ADR 0058)
-    if usage.remote_mcp || usage.api || settings.update_check || settings.monitor_enabled {
+    if usage.remote_mcp || usage.api || usage.clickhouse_http || settings.update_check || settings.monitor_enabled {
         let mut uses = Vec::new();
+        if usage.clickhouse_http {
+            uses.push("ClickHouse over HTTP (Data tab and MCP)");
+        }
         if usage.remote_mcp {
             uses.push("remote MCP servers (gateway for AI assistants)");
         }
@@ -816,6 +846,7 @@ mod tests {
             mariadb: true,
             postgresql: true,
             clickhouse: true,
+            clickhouse_http: true,
             mongodb: true,
             redis: true,
             sqlite_local: true,

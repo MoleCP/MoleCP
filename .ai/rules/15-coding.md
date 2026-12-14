@@ -70,7 +70,9 @@ distilled from the existing code and from bugs that happened.
   team exports) – check `git status` for anything private before a commit.
 - **`main` changes only through pull requests** (user, 2026-11-29; the repository is public since then): work on a
   branch (`fix/…`, `feat/…`, `docs/…`, `ci/…`), push it, open a PR; the CI jobs `Linux (fmt, clippy, tests,
-  regression)` and `macOS (clippy, tests)` must pass. Only the user merges – never merge a PR, never push to `main`,
+  regression)` and `Windows (clippy, tests)` must pass. `macOS (clippy, tests)` runs only on `main` (user, 2026-12-14
+  – skipped on PRs); macOS-only code (`cfg(target_os = "macos")`) is therefore first checked after the merge – watch
+  that run. Only the user merges – never merge a PR, never push to `main`,
   never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
   Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
 - Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real

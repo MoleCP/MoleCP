@@ -456,6 +456,33 @@ impl SqliteProcess {
     }
 }
 
+/// How the app reaches a database module (ADR 0052 addendum 2026-12-14): `ClickHouse`'s own client protocol
+/// (`clickhouse-client`, default) or its HTTP interface with curl (`protocol: http` – the target is the HTTP port,
+/// usually 8123; `clickhouse-client` has no Windows build, ADR 0064). Only `ClickHouse` has a choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DatabaseProtocol {
+    #[default]
+    Native,
+    Http,
+}
+
+impl DatabaseProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Http => "http",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match lower(value).as_str() {
+            "native" => Some(Self::Native),
+            "http" => Some(Self::Http),
+            _ => None,
+        }
+    }
+}
+
 /// How a `SQLite` database module reads its file (ADR 0052; the path is the module's `target`). Such a module has no
 /// tunnel – its "forward" never gets a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -484,6 +511,8 @@ pub struct ForwardEntry {
     pub tls: DatabaseTls,
     /// `SQLite`: how the file (`target`) is read – `Some` only for `engine: sqlite`.
     pub sqlite: Option<SqliteFile>,
+    /// Database: native client or HTTP (`ClickHouse` only).
+    pub protocol: DatabaseProtocol,
 }
 
 impl ForwardEntry {
@@ -539,6 +568,8 @@ pub struct DatabaseSource {
     pub tls_name: String,
     /// `SQLite` (ADR 0052): the file's path and how it is read; such a source has no tunnel.
     pub sqlite: Option<(String, SqliteFile)>,
+    /// `protocol: http` of a `ClickHouse` module.
+    pub protocol: DatabaseProtocol,
 }
 
 impl DatabaseSource {
@@ -767,6 +798,7 @@ impl ServerEntry {
                 tls: forward.tls,
                 tls_name: target_host(&forward.target).unwrap_or_default().to_owned(),
                 sqlite: forward.sqlite.map(|f| (forward.target.clone(), f)),
+                protocol: forward.protocol,
             });
         }
         sources

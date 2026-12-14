@@ -407,6 +407,76 @@ impl Reply {
     }
 }
 
+/// A server reply of the own client (`resp`) as the [`Reply`] the grids read – the same shapes `redis-cli --json`
+/// printed: strings as text (`raw_keys`: in the `--quoted-json` form [`key_bytes`] reads back byte for byte), maps as
+/// objects, `INFO`'s text as [`Reply::Text`].
+pub fn reply_of(command: &Command, resp: crate::resp::Resp, raw_keys: bool) -> Reply {
+    use crate::resp::Resp;
+    match resp {
+        Resp::Error(e) => Reply::Error(e),
+        Resp::Verbatim(bytes) => Reply::Text(String::from_utf8_lossy(&bytes).replace("\r\n", "\n")),
+        Resp::Bulk(bytes) if command.is_multiline() => {
+            Reply::Text(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
+        }
+        other => Reply::Value(doc_of(other, raw_keys)),
+    }
+}
+
+fn doc_of(resp: crate::resp::Resp, raw_keys: bool) -> Value {
+    use crate::resp::Resp;
+    let text = |bytes: &[u8]| {
+        if raw_keys {
+            repr(bytes)
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+    };
+    match resp {
+        Resp::Simple(b) | Resp::Bulk(b) | Resp::Verbatim(b) => Value::String(text(&b)),
+        Resp::Error(e) => Value::String(e),
+        Resp::Int(n) => Value::int(n),
+        Resp::Null => Value::Null,
+        Resp::Bool(b) => Value::Bool(b),
+        // `inf` / `nan` are no JSON numbers
+        Resp::Number(n) if n.parse::<f64>().is_ok_and(f64::is_finite) => Value::Number(n),
+        Resp::Number(n) => Value::String(n),
+        Resp::Array(items) => Value::Array(items.into_iter().map(|i| doc_of(i, raw_keys)).collect()),
+        Resp::Map(pairs) => Value::Object(
+            pairs
+                .into_iter()
+                .map(|(k, v)| {
+                    let key = match doc_of(k, raw_keys) {
+                        Value::String(s) | Value::Number(s) => s,
+                        other => other.to_string(),
+                    };
+                    (key, doc_of(v, raw_keys))
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// Bytes the way `redis-cli` shows them (`sdscatrepr` without the quotes) – [`key_bytes`] is the inverse.
+pub fn repr(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            7 => out.push_str("\\a"),
+            8 => out.push_str("\\b"),
+            0x20..=0x7e => out.push(char::from(b)),
+            _ => {
+                let _ = write!(out, "\\x{b:02x}");
+            }
+        }
+    }
+    out
+}
+
 /// A grid cell: strings as they are (`redis-cli` shows other bytes as `\xHH`), numbers as text, nested arrays and maps
 /// as compact JSON.
 pub fn cell(value: &Value) -> Option<String> {
@@ -932,5 +1002,48 @@ mod tests {
         assert!(is_access_denied(
             "AUTH failed: WRONGPASS invalid username-password pair"
         ));
+    }
+
+    #[test]
+    fn own_client_replies_read_like_redis_cli_json() {
+        use crate::resp::Resp;
+        let hgetall = Command::new(&[b"HGETALL", b"user:1"]);
+        let map = Resp::Map(vec![(
+            Resp::Bulk(b"name".to_vec()),
+            Resp::Bulk(b"M\xc3\xbcller".to_vec()),
+        )]);
+        assert_eq!(
+            reply_of(&hgetall, map, false),
+            Reply::Value(Value::Object(vec![("name".into(), Value::String("Müller".into()))]))
+        );
+        let info = Command::new(&[b"INFO"]);
+        assert_eq!(
+            reply_of(
+                &info,
+                Resp::Verbatim(b"# Server\r\nredis_version:7\r\n".to_vec()),
+                false
+            ),
+            Reply::Text("# Server\nredis_version:7\n".into())
+        );
+        assert_eq!(
+            reply_of(&info, Resp::Bulk(b"# Server\r\n".to_vec()), false),
+            Reply::Text("# Server\n".into())
+        );
+        let scan = Command::new(&[b"SCAN", b"0"]);
+        let keys = Resp::Array(vec![
+            Resp::Bulk(b"0".to_vec()),
+            Resp::Array(vec![Resp::Bulk(b"a\xffb".to_vec())]),
+        ]);
+        let reply = reply_of(&scan, keys, true);
+        let (cursor, found) = scan_reply(&reply).unwrap();
+        assert_eq!((cursor.as_str(), key_bytes(&found[0])), ("0", b"a\xffb".to_vec()));
+        assert_eq!(
+            reply_of(&scan, Resp::Error("NOAUTH x".into()), false),
+            Reply::Error("NOAUTH x".into())
+        );
+        assert_eq!(
+            reply_of(&scan, Resp::Number("inf".into()), false),
+            Reply::Value(Value::String("inf".into()))
+        );
     }
 }

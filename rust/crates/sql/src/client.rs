@@ -130,6 +130,41 @@ pub fn clickhouse_arguments(
     arguments
 }
 
+/// The URL of a `ClickHouse` HTTP request (`protocol: http`, ADR 0052 addendum 2026-12-14) with the settings of
+/// [`clickhouse_arguments`]: `readonly=2`, the row limit that breaks instead of failing, the server's time limit, the
+/// MySQL-like batch output. `tls` other than prefer = `https` (`ClickHouse`'s HTTPS port; the certificate cannot be
+/// checked through the tunnel – curl runs with `insecure`, like the native client).
+pub fn clickhouse_http_url(port: u16, database: Option<&str>, max_rows: i64, tls: &ClientTls) -> String {
+    let scheme = if tls.mode == DatabaseTls::Prefer {
+        "http"
+    } else {
+        "https"
+    };
+    let mut url = format!(
+        "{scheme}://127.0.0.1:{port}/?readonly=2&max_result_rows={max_rows}&result_overflow_mode=break\
+         &max_execution_time=110&wait_end_of_query=1&default_format=TabSeparatedWithNames\
+         &format_tsv_null_representation=NULL&output_format_tsv_crlf_end_of_line=0"
+    );
+    if let Some(database) = database.filter(|d| !d.is_empty()) {
+        url.push_str("&database=");
+        url.push_str(&percent_encode(database));
+    }
+    url
+}
+
+/// URL query value: everything but unreserved characters as `%HH` (a database name never adds a parameter).
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
 /// The statement goes through stdin, wrapped in a read-only transaction.
 pub fn mysql_script(statement: &str, max_rows: i64) -> String {
     format!(
@@ -405,6 +440,17 @@ mod tests {
             "a\n1\n2\n\n(row limit 2 reached – add LIMIT/WHERE or raise max_rows)"
         );
         assert_eq!(finish_output("", 2, None, true), "(no rows)");
+        let url = clickhouse_http_url(48902, Some("a&b=c"), 5, &ClientTls::default());
+        assert!(
+            url.starts_with("http://127.0.0.1:48902/?readonly=2&max_result_rows=5&"),
+            "{url}"
+        );
+        assert!(url.ends_with("&database=a%26b%3Dc"), "{url}");
+        let tls = ClientTls {
+            mode: DatabaseTls::Require,
+            name: String::new(),
+        };
+        assert!(clickhouse_http_url(1, None, 1, &tls).starts_with("https://"));
         assert!(is_unknown_object(
             DatabaseEngine::Postgresql,
             "ERROR:  relation \"x.y\" does not exist"

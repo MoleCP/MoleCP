@@ -148,17 +148,14 @@ impl Tools {
         tools::first_executable(&tools::curl_candidates())
     }
 
-    /// sshfs from the settings, else the usual install locations (macFUSE / FUSE-T / distribution package).
+    /// sshfs from the settings, else the usual install locations (macFUSE / FUSE-T / distribution package, SSHFS-Win).
     pub fn sshfs(configured: &str) -> Option<PathBuf> {
         let configured = configured.trim();
         if !configured.is_empty() {
             let path = molecp_platform::paths::expand_tilde(configured);
             return is_executable(&path).then_some(path);
         }
-        ["/usr/local/bin/sshfs", "/opt/homebrew/bin/sshfs", "/usr/bin/sshfs"]
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| is_executable(p))
+        tools::sshfs_candidates().into_iter().find(|p| is_executable(p))
     }
 }
 

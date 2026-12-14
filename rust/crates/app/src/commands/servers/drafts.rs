@@ -12,8 +12,8 @@ use molecp_core::connections::{
 };
 use molecp_core::log_format::{CsvDelimiter, LogFormat};
 use molecp_core::models::{
-    AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseTls, LoginAuth, ServerEntry, SqliteFile,
-    SqliteProcess, SshOptions, is_valid_alias,
+    AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseProtocol, DatabaseTls, LoginAuth, ServerEntry,
+    SqliteFile, SqliteProcess, SshOptions, is_valid_alias,
 };
 use molecp_core::text::{last_path_component, trim_blank};
 use serde::{Deserialize, Serialize};
@@ -235,6 +235,8 @@ pub struct ModuleDraft {
     pub sqlite_local: bool,
     /// `SQLite`: hours the local copy is cached, whole number; empty = the default (24).
     pub cache_hours: String,
+    /// `ClickHouse`: `protocol: http` – curl and the HTTP port instead of `clickhouse-client` (ADR 0052 addendum).
+    pub clickhouse_http: bool,
     /// Database, files and mount modules: use by AI assistants (ADR 0033, 0037).
     pub ai: AiDraft,
     /// Files module: `scp` = the server has no SFTP subsystem – AI file access uses `scp -O` (ADR 0037).
@@ -517,6 +519,7 @@ impl ModuleDraft {
                     DatabaseTls::Require => TlsDraft::Require,
                     DatabaseTls::Verify => TlsDraft::Verify,
                 };
+                d.clickhouse_http = db.protocol == DatabaseProtocol::Http;
                 if let Some(s) = db.sqlite {
                     d.sqlite_local = s.process == SqliteProcess::Local;
                     d.cache_hours = s.cache_hours.to_string();
@@ -864,6 +867,11 @@ impl ModuleDraft {
                         TlsDraft::Prefer => DatabaseTls::Prefer,
                         TlsDraft::Require => DatabaseTls::Require,
                         TlsDraft::Verify => DatabaseTls::Verify,
+                    },
+                    protocol: if engine == DatabaseEngine::Clickhouse && self.clickhouse_http {
+                        DatabaseProtocol::Http
+                    } else {
+                        DatabaseProtocol::Native
                     },
                     sqlite: (engine == DatabaseEngine::Sqlite).then(|| SqliteFile {
                         process: if self.sqlite_local {

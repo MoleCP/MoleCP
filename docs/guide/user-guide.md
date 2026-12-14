@@ -58,9 +58,9 @@ Run `MoleCP_<version>_x64-setup.exe`. It installs for your user only – no admi
 What differs from macOS and Linux:
 
 - **One login per module.** Windows' OpenSSH cannot share one login between connections, so every tunnel, file browser and terminal logs in on its own – with a security key that is one touch each.
-- **No mounts yet.** The mount module says so; the file browser and AI file access work.
+- **Mounts** need WinFsp and SSHFS-Win (Requirements shows the `winget` commands). A mount appears in File Explorer at its mount folder and logs in with MoleCP's own login; it ends when MoleCP quits. When the connection drops, MoleCP mounts it again under the **Lost mount** settings (Settings → Network & Mounts), like on macOS and Linux.
 - **OpenSSH**: Windows 10 ships OpenSSH 8.1, which cannot use security keys and is older than MoleCP needs – Requirements offers `winget install --exact --id Microsoft.OpenSSH.Preview` (Windows 11 ships a current one).
-- **ClickHouse and Redis** have no Windows client yet – use these databases from macOS or Linux.
+- **ClickHouse** has no Windows client: set the database module's **Protocol** to **HTTP** (target usually `host:8123`) – curl, which Windows ships, reads it. **Redis** needs no client (MoleCP has its own), except for a module with TLS.
 - Saved passwords and PINs are sealed like on the other systems; their key is in the **Windows Credential Manager** (generic credential `MoleCP/master-key`). Terminals open in Windows Terminal (else a console window).
 
 ### Requirements
@@ -71,10 +71,10 @@ What differs from macOS and Linux:
 |--------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | OpenSSH client (Linux) / OpenSSH from Homebrew (macOS)                                                                                           | any SSH connection / logins with a security key – Apple's ssh can't use them              |
 | libfido2 (Linux)                                                                                                                                 | logins with a security key                                                                |
-| sshfs + macFUSE or FUSE-T (Linux: FUSE 3)                                                                                                        | a mount module                                                                            |
+| sshfs + macFUSE or FUSE-T (Linux: FUSE 3; Windows: SSHFS-Win + WinFsp)                                                                           | a mount module                                                                            |
 | `mysql` (or `mariadb`) / `psql` / `clickhouse-client`                                                                                            | a MySQL / MariaDB / PostgreSQL / ClickHouse database module (Data page and AI assistants) |
-| `mongosh` / `redis-cli`                                                                                                                          | a MongoDB / Redis database module (Data page and AI assistants)                           |
-| `curl`                                                                                                                                           | remote MCP servers and the update check (built into macOS)                                |
+| `mongosh` / `redis-cli`                                                                                                                          | a MongoDB / a Redis module with TLS (Data page and AI assistants)                         |
+| `curl`                                                                                                                                           | remote MCP servers, ClickHouse over HTTP and the update check (built into macOS)          |
 | AWS CLI + Session Manager plugin                                                                                                                 | connections through AWS Session Manager                                                   |
 | MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode | shown while AI access is on and that assistant is installed                               |
 
