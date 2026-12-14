@@ -261,6 +261,20 @@ pub enum Appearance {
     Dark,
 }
 
+/// Areas AI assistants may propose changes to (ADR 0065) – off = the area is not offered at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // one switch per area – the keys are the file format
+pub struct AiChanges {
+    #[serde(default)]
+    pub connections: bool,
+    /// Monitor checks – effective only while Monitor is on.
+    #[serde(default)]
+    pub monitor: bool,
+    #[serde(default)]
+    pub glossary: bool,
+}
+
 /// All settings. Unknown keys are kept (`ui`) so a newer UI's state survives an older engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -397,6 +411,10 @@ pub struct Settings {
     /// decides what it shares – default nothing). Effective only while MCP and Monitor are on.
     #[serde(default = "yes")]
     pub monitor_mcp: bool,
+    /// AI Assistants → Access → "Changes" (ADR 0065): areas whose items AI assistants may *propose* to add or change –
+    /// every proposal is shown in a dialog and applied only by the user's click. All off by default.
+    #[serde(default)]
+    pub ai_changes: AiChanges,
     #[serde(default = "yes")]
     pub reconnect_on_network_change: bool,
     #[serde(default = "yes")]
@@ -508,6 +526,7 @@ fn unreachable_defaults() -> Settings {
         mcp_enabled: true,
         monitor_enabled: false,
         monitor_mcp: true,
+        ai_changes: AiChanges::default(),
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
         auto_reconnect_tunnels: true,

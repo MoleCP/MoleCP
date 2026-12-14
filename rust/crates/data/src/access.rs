@@ -62,6 +62,17 @@ pub trait TunnelInfo: Send + Sync {
     fn files(&self) -> Option<Arc<dyn RemoteFiles>> {
         None
     }
+    /// Writes the connections store (atomically, 0600) and reloads the servers – a change an AI assistant proposed
+    /// and the user applied (ADR 0065). `renames`: old → new name of a renamed connection (settings keyed by it
+    /// follow, as when saving in Connections).
+    fn save_connections(
+        &self,
+        file: &molecp_core::connections::ConnectionsFile,
+        renames: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let _ = (file, renames);
+        Err("Saving connections is not available".into())
+    }
 }
 
 /// Saved secrets of database logins (account `database <id>`), implemented on top of `molecp-auth`.
@@ -122,6 +133,29 @@ pub enum SummaryAnswer {
     NotNow,
 }
 
+/// The user's decision on a configuration change an AI assistant proposed (ADR 0065).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProposalDecision {
+    Apply,
+    Decline,
+    /// "Decline All from <assistant>": this one and the other waiting proposals of the same assistant.
+    DeclineAll,
+    /// "Open in Editor…": the proposal goes into the editor as an unsaved draft.
+    Editor,
+    /// No answer in time, or the window was closed.
+    Expired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalAnswer {
+    pub decision: ProposalDecision,
+    /// "Answer with a note…" – sent back to the assistant.
+    pub note: Option<String>,
+    /// The dialog's checkbox: "Use in Connect and the menu bar" (new connection) / "Start checking right away" (new
+    /// Monitor check).
+    pub option: bool,
+}
+
 /// The approval dialog before an MCP client opens a tunnel (ADR 0015): no Return/Escape shortcuts, on all Spaces.
 pub trait Approver: Send + Sync {
     /// `client`: "Claude Code", "Cursor", … (`None` = unknown MCP client); `note`: extra text for the dialog, e.g.
@@ -171,6 +205,24 @@ pub trait Approver: Send + Sync {
     fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
         let _ = (source, first, client);
         SummaryAnswer::NotNow
+    }
+
+    /// A configuration change an AI assistant proposed (ADR 0065): `proposal` is the dialog's content (kind
+    /// `configChange`, built by `proposals`). Blocks until decided or `timeout`; default: declined.
+    fn ask_config_change(&self, proposal: &serde_json::Value, timeout: std::time::Duration) -> ProposalAnswer {
+        let _ = (proposal, timeout);
+        ProposalAnswer {
+            decision: ProposalDecision::Decline,
+            note: None,
+            option: false,
+        }
+    }
+
+    /// "Open in Editor…" of a proposed connection: the main window's Connections page gets `block` as an unsaved
+    /// draft (ADR 0065).
+    fn open_proposal_in_editor(&self, block: &str) -> Result<(), String> {
+        let _ = block;
+        Err("No editor available".into())
     }
 
     /// Opens the login page in the system browser (after `ask_remote_login`).

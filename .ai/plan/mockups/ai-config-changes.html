@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Configuration Changes by AI Assistants – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-ai-config-changes.md: assistants propose changes to connections, Monitor checks and
+     glossary terms over MCP; MoleCP shows each proposal with its differences in a dialog. Styling copies the tokens of
+     rust/ui/src/style.css and the icon paths of components/ui/Icon.vue. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 1100px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  /* window chrome */
+  .win { background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  [data-theme="dark"] .tbar { background: linear-gradient(#3a3a3c, #323234); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: var(--muted); margin-right: 52px; }
+
+  /* the dark tokens again for one window of the board (the app sets them on :root) */
+  .win[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    color: var(--fg);
+  }
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; }
+
+  /* the proposal dialog (DialogView kind configChange, 560 px) */
+  .dlg { width: 560px; display: flex; flex-direction: column; background: var(--pane); color: var(--fg); }
+  .dlg .body { display: flex; gap: 14px; padding: 18px 18px 8px; }
+  .dlg .text { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+  .dlg .title { font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+  .dlg .ico { color: var(--accent); flex: none; }
+  .dlg .ico.orange { color: var(--orange); }
+  .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .kind { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 600; }
+  .kind.add { background: color-mix(in srgb, var(--green) 16%, transparent); color: color-mix(in srgb, var(--green) 75%, var(--fg)); }
+  .kind.extend { background: var(--accent-soft); color: var(--accent); }
+  .kind.change { background: color-mix(in srgb, var(--orange) 18%, transparent); color: color-mix(in srgb, var(--orange) 80%, var(--fg)); }
+  .note { border-left: 2.5px solid var(--line-strong); padding: 3px 0 3px 9px; color: var(--muted); font-size: 12px; }
+  .note b { font-weight: 600; color: var(--muted); }
+  .risks { display: flex; flex-direction: column; gap: 3px; }
+  .risk { display: flex; gap: 6px; align-items: flex-start; color: var(--orange); font-size: 12px; }
+  .risk svg, .ok svg, .info svg { flex: none; margin-top: 1px; }
+  .ok { display: flex; gap: 6px; align-items: flex-start; color: var(--green); font-size: 12px; }
+  .info { display: flex; gap: 6px; align-items: flex-start; color: var(--muted); font-size: 12px; }
+  .box { border: 0.5px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+  .boxhead { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 0.5px solid var(--line); background: var(--row-hover); }
+  .boxhead .section-title { flex: 1; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; height: 19px; }
+  .seg span { padding: 0 8px; display: inline-flex; align-items: center; font-size: 11px; background: var(--button); border-right: 0.5px solid var(--button-line); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  /* summary rows */
+  .kv { display: grid; grid-template-columns: 96px 1fr; column-gap: 10px; row-gap: 3px; padding: 7px 10px; font-size: 12px; }
+  .kv .l { color: var(--muted); text-align: right; }
+  .kv .v { min-width: 0; overflow-wrap: anywhere; }
+  .mods { display: flex; flex-direction: column; border-top: 0.5px solid var(--line); }
+  .mod { display: grid; grid-template-columns: 16px 18px 1fr; gap: 6px; align-items: start; padding: 5px 10px; font-size: 12px; border-bottom: 0.5px solid var(--line); }
+  .mod:last-child { border-bottom: none; }
+  .mod .mk { font-family: var(--mono); font-weight: 700; text-align: center; }
+  .mod .mi { color: var(--accent); display: inline-flex; padding-top: 1px; }
+  .mod .mn { font-weight: 500; }
+  .mod .md { color: var(--muted); font-size: 11.5px; }
+  .mod.add { background: color-mix(in srgb, var(--green) 8%, transparent); }
+  .mod.add .mk { color: var(--green); }
+  .mod.del { background: color-mix(in srgb, var(--red) 7%, transparent); }
+  .mod.del .mk { color: var(--red); }
+  .mod.del .mn, .mod.del .md { text-decoration: line-through; color: var(--muted); }
+  .mod.chg .mk { color: var(--orange); }
+  .mod.same { color: var(--muted); }
+  .mod.same .mi { color: var(--faint); }
+  /* diff table */
+  table.diff { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.diff th { text-align: left; font-weight: 600; font-size: 10.5px; text-transform: uppercase; color: var(--muted); padding: 4px 10px; border-bottom: 0.5px solid var(--line); }
+  table.diff td { padding: 4px 10px; border-bottom: 0.5px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  table.diff tr:last-child td { border-bottom: none; }
+  table.diff td.f { color: var(--muted); white-space: nowrap; width: 90px; }
+  .was { color: var(--red); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); }
+  .now { color: color-mix(in srgb, var(--green) 80%, var(--fg)); }
+  .none { color: var(--faint); font-style: italic; }
+  /* word diff */
+  .wd del { background: color-mix(in srgb, var(--red) 16%, transparent); color: var(--red); text-decoration: line-through; border-radius: 2px; }
+  .wd ins { background: color-mix(in srgb, var(--green) 18%, transparent); color: color-mix(in srgb, var(--green) 75%, var(--fg)); text-decoration: none; border-radius: 2px; }
+  /* yaml line diff */
+  .ydiff { margin: 0; font: 11.5px/1.55 var(--mono); padding: 6px 0; max-height: 440px; overflow: hidden; }
+  .ydiff div { padding: 0 10px; white-space: pre; }
+  .ydiff .a { background: color-mix(in srgb, var(--green) 14%, transparent); }
+  .ydiff .d { background: color-mix(in srgb, var(--red) 12%, transparent); }
+  .ydiff .s { color: var(--muted); }
+  .ydiff .gap { color: var(--faint); background: var(--row-hover); }
+  /* footer */
+  .dlg .buttons { display: flex; align-items: center; gap: 8px; padding: 10px 18px 16px; }
+  .dlg .buttons .btn { min-width: 72px; justify-content: center; }
+  .notefield { display: flex; flex-direction: column; gap: 4px; padding: 0 18px 4px 62px; }
+  .notefield input { width: 100%; height: 24px; }
+  .queue { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 6px 18px; border-bottom: 0.5px solid var(--line); background: var(--row-hover); }
+  .banner { display: flex; gap: 7px; align-items: flex-start; padding: 7px 10px; border-radius: 7px; font-size: 12px; }
+  .banner.warn { background: color-mix(in srgb, var(--orange) 14%, transparent); color: color-mix(in srgb, var(--orange) 70%, var(--fg)); }
+  .banner svg { flex: none; margin-top: 1px; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 5px; border-radius: 4px; background: var(--pane); border: 0.5px solid var(--line-strong); font-size: 11px; color: var(--fg); white-space: nowrap; }
+  .chip.team { color: var(--muted); background: transparent; }
+
+  /* settings / pages */
+  .page { width: 820px; display: grid; grid-template-columns: 190px 1fr; height: 470px; }
+  .sb { background: var(--bg); border-right: 0.5px solid var(--line-strong); padding: 10px 8px; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; }
+  .sb .g { font-size: 10.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); padding: 10px 8px 3px; }
+  .sb .it { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; }
+  .sb .it svg { color: var(--accent); }
+  .sb .it.sel { background: var(--row-select); }
+  .content { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .content h2 { margin: 0; font-size: 17px; }
+  .srow { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 8px 0; border-bottom: 0.5px solid var(--line); }
+  .srow > .l { text-align: right; color: var(--muted); padding-top: 1px; }
+  .srow > .c { display: flex; flex-direction: column; gap: 5px; }
+  .dim { opacity: .5; }
+  .act { display: grid; grid-template-columns: 56px 110px 1fr 92px 60px; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 0.5px solid var(--line); font-size: 12px; }
+  .act.head { font-size: 10.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); }
+  .st { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 500; }
+  .st.g { background: color-mix(in srgb, var(--green) 15%, transparent); color: color-mix(in srgb, var(--green) 75%, var(--fg)); }
+  .st.r { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
+  .st.o { background: color-mix(in srgb, var(--orange) 16%, transparent); color: color-mix(in srgb, var(--orange) 80%, var(--fg)); }
+  .st.b { background: var(--accent-soft); color: var(--accent); }
+
+  /* chat transcript (generic MCP client) */
+  pre.chat { margin: 0; width: 640px; background: #1e1f24; color: #d6d6dc; border-radius: 10px; padding: 12px 14px; font: 12px/1.55 var(--mono); box-shadow: var(--shadow); white-space: pre-wrap; }
+  pre.chat .u { color: #f0f0f4; font-weight: 600; }
+  pre.chat .t { color: #8ab4f8; }
+  pre.chat .r { color: #ff8a80; }
+  pre.chat .g { color: #81c995; }
+  pre.chat .m { color: #7d8590; }
+  pre.json { margin: 0; background: #1e1f24; color: #d6d6dc; border-radius: 10px; padding: 10px 12px; font: 11.5px/1.5 var(--mono); box-shadow: var(--shadow); width: 360px; white-space: pre-wrap; }
+  pre.json .k { color: #8ab4f8; }
+  pre.json .s { color: #c3e88d; }
+  pre.json .c { color: #7d8590; }
+  .jcol { display: flex; flex-direction: column; gap: 6px; }
+  .jcol .h { font-weight: 600; font-size: 12.5px; color: #333; }
+
+  /* annotations */
+  .side { display: flex; flex-direction: column; gap: 10px; width: 320px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n.q { background: #eaf2ff; border-color: #a9c6f5; }
+  .num { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: #e0a800; color: #fff; font-weight: 700; font-size: 11px; align-items: center; justify-content: center; margin-right: 5px; }
+  .q .num { background: #3d7be0; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; max-width: 1100px; }
+  .toc a { color: #0a66d9; text-decoration: none; }
+  h1 { margin: 0; font-size: 20px; color: #1d1d1f; }
+  .lead { font-size: 13px; color: #444; max-width: 1100px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+// icon paths from rust/ui/src/components/ui/Icon.vue
+const P = {
+  terminal: "M1.5 2.5h13v11h-13zM4 6l2.5 2L4 10M8 10.5h4",
+  folder: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  transfer: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6 4.5v7M4 6.5l2-2 2 2M10 11.5v-7M8 9.5l2 2 2-2",
+  database: "M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  tag: "M1.5 1.5h6l7 7-6 6-7-7zM5 5h.01",
+  server: "M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  check: "M3 8.5 6.5 12 13 4.5",
+  checkCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  x: "M4 4l8 8M12 4l-8 8",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  pencil: "M11 2.5l2.5 2.5L6 12.5H3.5V10zM9.5 4l2.5 2.5",
+  book: "M1.5 3h4.5A2 2 0 0 1 8 5v8.5A1.5 1.5 0 0 0 6.5 12h-5zM14.5 3H10a2 2 0 0 0-2 2v8.5A1.5 1.5 0 0 1 9.5 12h5z",
+  undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",
+  pulse: "M1 8.5h3l2-5 4 9 2-4h3",
+  heartbeat: "M8 14 2.4 8.4A3.3 3.3 0 0 1 8 3.9a3.3 3.3 0 0 1 5.6 4.5L8 14zM1.5 8.5h3l1.2-2 1.6 3.5 1.2-1.5h6",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  stack3d: "M8 1.5 14 4.5 8 7.5 2 4.5zM2 8l6 3 6-3M2 11.5l6 3 6-3",
+  plus: "M8 3v10M3 8h10",
+  key: "M10.5 8a3.5 3.5 0 1 0-3.3-2.3L1.5 11.5v3h3v-1.5H6V11.5h1.5l1.2-1.2A3.5 3.5 0 0 0 10.5 8zM11 4.5h.01",
+  lock: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  bell: "M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.5H2.8zM6.5 13.5a1.5 1.5 0 0 0 3 0",
+  link: "M6.5 9.5l3-3M7 4.5l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5 7.5 13a2.5 2.5 0 0 1-3.5-3.5L5.5 8",
+  arrowRight: "M2.5 8h11M9 3.5 13.5 8 9 12.5",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const seg = (opts, on) => `<span class="seg">${opts.map((o) => `<span class="${o === on ? "on" : ""}">${o}</span>`).join("")}</span>`;
+const side = (notes) => `<div class="side">${notes.map(([n, t, q]) => `<div class="n ${q ? "q" : ""}"><span class="num">${n}</span>${t}</div>`).join("")}</div>`;
+const kind = (k) => ({
+  add: `<span class="kind add">${I("plus", 10)}Add</span>`,
+  extend: `<span class="kind extend">${I("plus", 10)}Extend</span>`,
+  change: `<span class="kind change">${I("pencil", 10)}Change</span>`,
+}[k]);
+const risk = (t) => `<div class="risk">${I("warning", 13)}<span>${t}</span></div>`;
+const ok = (t) => `<div class="ok">${I("checkCircle", 13)}<span>${t}</span></div>`;
+const info = (t) => `<div class="info">${I("info", 13)}<span>${t}</span></div>`;
+const note = (t, who = "Claude") => `<div class="note"><b>${who}'s note:</b> “${t}”</div>`;
+const kv = (rows) => `<div class="kv">${rows.map(([l, v]) => `<span class="l">${l}</span><span class="v">${v}</span>`).join("")}</div>`;
+const mod = (k, icon, name, detail) => `<div class="mod ${k}"><span class="mk">${{ add: "+", del: "–", chg: "~", same: "" }[k]}</span><span class="mi">${I(icon, 13)}</span><span><span class="mn">${name}</span>${detail ? ` <span class="md">${detail}</span>` : ""}</span></div>`;
+const diffRow = (f, was, now) => `<tr><td class="f">${f}</td><td>${was === null ? `<span class="none">–</span>` : `<span class="was">${was}</span>`}</td><td>${now === null ? `<span class="none">–</span>` : `<span class="now">${now}</span>`}</td></tr>`;
+const table = (rows) => `<table class="diff"><tr><th>Field</th><th>Now</th><th>Proposed</th></tr>${rows.join("")}</table>`;
+const box = (title, view, inner, cls = "") => `<div class="box ${cls}"><div class="boxhead"><span class="section-title">${title}</span>${view ? seg(["Summary", "YAML"], view) : ""}</div>${inner}</div>`;
+const yd = (lines) => `<div class="ydiff">${lines.map((l) => {
+  const c = l[0] === "+" ? "a" : l[0] === "-" ? "d" : l[0] === "…" ? "gap" : "s";
+  return `<div class="${c}">${l.replace(/</g, "&lt;")}</div>`;
+}).join("")}</div>`;
+
+/** One proposal dialog. o: { icon, iconCls, title, meta, body, apply, queue, conflict, noteOpen, disabled, theme } */
+function dialog(o) {
+  const btns = o.conflict || o.disabled
+    ? `<button class="btn">Decline</button><button class="btn">${I("pencil", 12)}Open in Editor…</button><button class="btn" disabled>${I("check", 12)}${o.apply}</button>`
+    : `<button class="btn">Decline</button><button class="btn">${I("pencil", 12)}Open in Editor…</button><button class="btn">${I("check", 12)}${o.apply}</button>`;
+  return `<div class="win" ${o.theme ? `data-theme="${o.theme}"` : ""}>${chrome("MoleCP")}<div class="dlg">
+    ${o.queue ? `<div class="queue">${I("sparkles", 12)}<span>Proposal ${o.queue} from “Claude Code”</span><span class="spacer"></span><button class="link small">Decline All from Claude Code</button></div>` : ""}
+    <div class="body"><span class="ico ${o.iconCls ?? ""}">${I(o.icon ?? "sparkles", 30)}</span>
+      <div class="text"><span class="title">${o.title}</span><div class="meta">${o.meta}</div>${o.body}</div></div>
+    ${o.noteOpen ? `<div class="notefield"><span class="small muted">Note to Claude (sent back with your answer – optional)</span><input type="text" value="${o.noteOpen}"></div>` : ""}
+    <div class="buttons">${o.noteOpen ? "" : `<button class="link small">Answer with a note…</button>`}<span class="spacer"></span>${btns}</div>
+  </div></div>`;
+}
+
+// ---------------------------------------------------------------- 1 add a connection
+function addConnection() {
+  return dialog({
+    title: "“Claude Code” wants to add the connection “shop-web2” to MoleCP",
+    meta: `${kind("add")}<span>Connections</span><span>·</span><span>11:42</span>`,
+    apply: "Add Connection",
+    body: `${note("Adds the new web server from the deployment ticket so you can open its admin UI through the jump host.")}
+      <div class="risks">
+        ${risk("New host <b>web2.shop.example.com:2222</b> via ShopJump – no host key pinned, you confirm it at the first login")}
+        ${risk("Team connection (shop) – it goes into your next team export for shop")}
+      </div>
+      ${box("Connection", "Summary", `${kv([
+        ["Name", "<b>shop-web2</b>"],
+        ["Group", "shop"],
+        ["Teams", `<span class="chip team">${I("tag", 11)}shop</span>`],
+        ["Host", '<span class="mono">web2.shop.example.com</span> port 2222'],
+        ["Via", "ShopJump (jump host)"],
+        ["Login", "your default identity (no user / key in the proposal)"],
+      ])}<div class="mods">
+        ${mod("add", "terminal", "Terminal")}
+        ${mod("add", "folder", "Files", "browser, AI access off")}
+        ${mod("add", "transfer", "Forward “admin”", "localhost:48310 → 127.0.0.1:8080 · opens http://127.0.0.1:48310/")}
+      </div>`)}
+      <label class="check new" style="padding:4px 6px"><input type="checkbox" checked> Use in Connect and the menu bar</label>`,
+  });
+}
+
+// ---------------------------------------------------------------- 2 extend
+function extendConnection() {
+  return dialog({
+    title: "“Claude Code” wants to extend the connection “shop-db1”",
+    meta: `${kind("extend")}<span>Connections</span><span>·</span><span>only additions – nothing existing changes</span>`,
+    apply: "Apply",
+    body: `${note("Adds a forward for Grafana on shop-db1 so the dashboards can be opened from the menu bar.")}
+      <div class="risks">${ok("Nothing existing is changed or removed")}${risk("Team connection (shop) – the new module goes into your next team export")}</div>
+      ${box("Modules", "Summary", `<div class="mods" style="border-top:none">
+        ${mod("same", "terminal", "Terminal")}
+        ${mod("same", "folder", "Files")}
+        ${mod("same", "database", "Database “mysql”", "MySQL · localhost:33101")}
+        ${mod("same", "sparkles", "MCP “common”", "through tunnel 48901")}
+        ${mod("add", "transfer", "Forward “grafana”", "localhost:48300 → 127.0.0.1:3000 · opens http://127.0.0.1:48300/")}
+      </div>`)}`,
+  });
+}
+
+// ---------------------------------------------------------------- 3 change (summary + yaml)
+const changeRisks = `<div class="risks">
+  ${risk("Logins of <b>shop-db1</b> go to another server: <span class='mono'>db1-new.shop.example.com:22</span> (was db1.shop.example.com:2222)")}
+  ${risk("Pinned host key replaced – the key of the old server is no longer accepted")}
+  ${risk("Removes the module <b>Files</b> (file browser and AI file access)")}
+  ${risk("Team connection (shop) – the change goes into your next team export")}
+</div>`;
+function changeConnection(view = "Summary", extra = {}) {
+  const summary = `${table([
+    diffRow("Host", "db1.shop.example.com", "db1-new.shop.example.com"),
+    diffRow("Port", "2222", "22"),
+    diffRow("Host keys", "SHA256:Qm4bVx8Z…Mr6<br>ssh-ed25519 AAAAC3Nz…0000", "SHA256:Zt7cKq2W…Pa9"),
+  ])}<div class="mods">
+    ${mod("same", "terminal", "Terminal")}
+    ${mod("del", "folder", "Files", "browser, AI access")}
+    ${mod("chg", "database", "Database “mysql”", `local port <span class="was">33101</span> → <span class="now">33102</span>`)}
+    ${mod("same", "sparkles", "MCP “common”")}
+  </div>`;
+  const yaml = yd([
+    "   - id: 0A1B2C3D-0000-4000-8000-000000000003",
+    "     name: shop-db1",
+    "     group: shop",
+    "…  (2 unchanged lines)",
+    "-    host: db1.shop.example.com",
+    "-    port: 2222",
+    "+    host: db1-new.shop.example.com",
+    "+    port: 22",
+    "     via: ShopJump",
+    "     hostkey:",
+    "-      - SHA256:Qm4bVx8ZtR2nLp6Wc9Yd3Ke7Ug1Hs5Ja0Fo2Ti4Mr6",
+    "-      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyForTests…",
+    "+      - SHA256:Zt7cKq2WmV9xLb4Rn8Ty1Ue6Hd3Js5Fa0Go2Pi4Pa9",
+    "     modules:",
+    "       - type: terminal",
+    "-      - type: files",
+    "       - type: database",
+    "         name: mysql",
+    "         engine: mysql",
+    "-        local-port: 33101",
+    "+        local-port: 33102",
+    "         target: /var/run/mysqld/mysqld.sock",
+    "…  (4 unchanged lines)",
+  ]);
+  return dialog({
+    icon: "warning", iconCls: "orange",
+    title: "“Claude Code” wants to change the connection “shop-db1”",
+    meta: `${kind("change")}<span>Connections</span><span>·</span><span>5 differences</span>`,
+    apply: "Apply Changes",
+    body: `${extra.conflict ? `<div class="banner warn">${I("warning", 13)}<span><b>Changed meanwhile.</b> shop-db1 was saved in Connections after Claude read it. Applying would undo your edit – open it in the editor, or decline and let Claude read it again.</span></div>` : ""}
+      ${note("The database moves to the new host tonight; the files module is no longer needed there.")}
+      ${changeRisks}
+      ${box("Differences", view, view === "YAML" ? yaml : summary)}`,
+    ...extra,
+  });
+}
+
+// ---------------------------------------------------------------- 4 monitor
+function monitorCheck() {
+  return dialog({
+    icon: "heartbeat",
+    title: "“Claude Code” wants to add the Monitor check “Shop checkout”",
+    meta: `${kind("add")}<span>Monitor</span>`,
+    apply: "Add Check",
+    body: `${note("Watches the checkout health endpoint and warns two weeks before the certificate expires.")}
+      <div class="risks">${risk("MoleCP will call <b>https://shop.example.com</b> every 5 minutes once the check runs")}</div>
+      ${box("Check", "Summary", `${kv([
+        ["Name", "<b>Shop checkout</b>"],
+        ["Request", '<span class="mono">GET https://shop.example.com/checkout/health</span>'],
+        ["Every", "5 min · timeout 10 s"],
+        ["Login", "none"],
+        ["Rules", `<div class="col" style="gap:2px">
+            <span><span style="color:var(--lvl-failure)">● Failure</span> status is not 200</span>
+            <span><span style="color:var(--lvl-warning)">● Warning</span> page text does not contain “ok”</span>
+            <span><span style="color:var(--lvl-warning)">● Warning</span> response slower than 2 s</span>
+            <span><span style="color:var(--lvl-notice)">● Notice</span> certificate expires in less than 14 days</span></div>`],
+        ["AI access", "status only"],
+      ])}`)}
+      <label class="check new" style="padding:4px 6px"><input type="checkbox"> Start checking right away</label>
+      ${info("Like imported checks it starts paused otherwise – switch it on in Monitor.")}`,
+  });
+}
+
+// ---------------------------------------------------------------- 5 glossary
+function glossaryChange() {
+  return dialog({
+    icon: "book",
+    title: "“Claude Code” wants to change the glossary term “MRR”",
+    meta: `${kind("change")}<span>Glossary</span><span>·</span><span class="mono">glossary.yaml</span><span>(main file)</span>`,
+    apply: "Apply Changes",
+    body: `${note("You corrected me in chat: one-time fees are not part of MRR. Also binds the term to the subscriptions table.")}
+      ${box("Differences", "Summary", `${table([
+        `<tr><td class="f">Aliases</td><td>monthly revenue</td><td>monthly revenue, <span class="now">+ monthly recurring revenue</span></td></tr>`,
+        `<tr><td class="f">Description</td><td colspan="2" class="wd">Sum of <del>all active subscriptions per month.</del><ins>the monthly prices of all active subscriptions, without one-time fees (setup, shipping).</ins> Yearly plans count with a twelfth of their price.</td></tr>`,
+        diffRow("Tables", null, "subscriptions <span class='muted'>(shop-db1/mysql)</span>"),
+      ])}`)}`,
+  });
+}
+function glossaryRule() {
+  return dialog({
+    icon: "book", iconCls: "orange",
+    title: "“Claude Code” wants to add the glossary term “Customer data”",
+    meta: `${kind("add")}<span>Glossary</span><span>·</span><span class="mono">glossary-shop.yaml</span><span>(scope shop-db1)</span>`,
+    apply: "Add Term",
+    body: `<div class="risks">${risk("<b>Team rule</b> (always: yes) – every assistant gets this text with each request on shop-db1")}</div>
+      ${box("Term", "Summary", kv([
+        ["Term", "<b>Customer data</b>"],
+        ["Scope", "shop-db1"],
+        ["Instructions", "Never show e-mail addresses or phone numbers of customers; count or group them instead."],
+      ]))}`,
+  });
+}
+
+// ---------------------------------------------------------------- 6 states
+function queued() {
+  return dialog({
+    queue: "2 of 3",
+    title: "“Claude Code” wants to add the connection “shop-web3” to MoleCP",
+    meta: `${kind("add")}<span>Connections</span>`,
+    apply: "Add Connection",
+    noteOpen: "Use port 48320 – 48310 is reserved for web2's admin UI",
+    body: `${box("Connection", "Summary", `${kv([["Name", "<b>shop-web3</b>"], ["Host", '<span class="mono">web3.shop.example.com</span> port 2222'], ["Via", "ShopJump"]])}
+      <div class="mods">${mod("add", "terminal", "Terminal")}${mod("add", "transfer", "Forward “admin”", "localhost:48310 → 127.0.0.1:8080")}</div>`)}`,
+  });
+}
+
+// ---------------------------------------------------------------- 7 refused before a dialog (chat)
+function chat() {
+  return `<pre class="chat"><span class="u">&gt; Add web2 from the deployment ticket to MoleCP, with the admin UI on port 8080.</span>
+
+<span class="t">● molecp · read_config</span>(area: "connections")
+  <span class="m">⎿ 9 connections · jump hosts: ShopJump, LabJump · ports in use: 33101, 48300, 48901 …</span>
+
+<span class="t">● molecp · propose_config_change</span>(area: "connections", action: "add",
+    yaml: "name: shop-web2\\nhost: web2.shop.example.com\\nvia: ShopWeb …")
+  <span class="r">⎿ refused – nothing was shown to the user:
+     • via “ShopWeb” is not a jump host (jump hosts: ShopJump, LabJump)
+     • forward “admin”: local port 48300 is used by shop-db1 / grafana</span>
+
+● The jump host is ShopJump and 48300 is taken – I'll use 48310.
+
+<span class="t">● molecp · propose_config_change</span>(area: "connections", action: "add", yaml: "…", reason: "Adds the new web server …")
+  <span class="m">⎿ waiting for your decision in MoleCP …</span>
+  <span class="g">⎿ applied – connection “shop-web2” added (revision 6c1e…), used in Connect.</span>
+
+● Done: shop-web2 is in MoleCP and in Connect – the admin UI opens at http://127.0.0.1:48310/.</pre>`;
+}
+
+// ---------------------------------------------------------------- 8 Access page
+function accessPage() {
+  const sbItem = (icon, t, sel) => `<div class="it ${sel ? "sel" : ""}">${I(icon, 14)}${t}</div>`;
+  return `<div class="win">${chrome("MoleCP")}<div class="page">
+    <div class="sb"><div class="g">Work</div>${sbItem("arrowRight", "Connect")}${sbItem("stack3d", "Data")}${sbItem("heartbeat", "Monitor")}
+      <div class="g">AI Assistants</div>${sbItem("pulse", "Activity")}${sbItem("book", "Glossary")}${sbItem("database", "Data Catalog")}${sbItem("link", "Sources")}${sbItem("shield", "Access", true)}
+      <div class="g">Setup</div>${sbItem("server", "Connections")}</div>
+    <div class="content"><h2>Access</h2>
+      <div class="srow"><span class="l">Access</span><div class="c"><label class="check"><input type="checkbox" checked> Allow AI assistants (Claude, Codex, Copilot, …) to list servers and run read-only database queries</label></div></div>
+      <div class="srow"><span class="l">Monitor</span><div class="c"><label class="check"><input type="checkbox" checked> Monitor tools – assistants may ask about your web page checks</label></div></div>
+      <div class="srow new"><span class="l">Changes</span><div class="c">
+        <span>Assistants may <b>propose</b> changes – you decide in a dialog for each one:</span>
+        <label class="check"><input type="checkbox" checked> Connections – add, extend and change connections and their modules</label>
+        <label class="check"><input type="checkbox" checked> Monitor checks – add and change checks (they start paused)</label>
+        <label class="check"><input type="checkbox"> Glossary – add and change terms and team rules</label>
+        <span class="muted small">Nothing is changed without your click. Proposals never contain passwords, keys or your device settings (identity, ports, Connect selection). Every proposal and its outcome is listed in Activity.</span>
+      </div></div>
+      <div class="srow"><span class="l">Files</span><div class="c dim"><span>On access, read folder lists again when older than 24 hours …</span></div></div>
+    </div></div></div>`;
+}
+
+// ---------------------------------------------------------------- 9 Activity
+function activity() {
+  const row = (t, c, what, st, act) => `<div class="act"><span class="muted">${t}</span><span>${c}</span><span>${what}</span><span>${st}</span><span>${act}</span></div>`;
+  return `<div class="win" style="width:820px">${chrome("MoleCP – Activity")}<div class="content" style="gap:6px">
+    <div class="row"><h2 style="margin:0">Activity</h2><span class="spacer"></span>${seg(["All", "Queries", "Files", "Changes"], "Changes")}</div>
+    <div class="act head"><span>Time</span><span>Client</span><span>Proposal</span><span>Outcome</span><span></span></div>
+    ${row("11:58", "Claude Code", `${I("server", 12)} Connections · add <b>shop-web3</b>`, `<span class="st b">${I("sparkles", 10)}Waiting</span>`, `<button class="link small">Show</button>`)}
+    ${row("11:52", "Claude Code", `${I("book", 12)} Glossary · change <b>MRR</b> – aliases, description, tables`, `<span class="st g">Applied</span>`, `<button class="link small">${I("undo", 11)} Undo</button>`)}
+    ${row("11:47", "Claude Code", `${I("server", 12)} Connections · change <b>shop-db1</b> – host, port, host keys, removes files`, `<span class="st r">Declined</span>`, ``)}
+    ${row("11:44", "Claude Desktop", `${I("heartbeat", 12)} Monitor · add <b>Shop checkout</b>`, `<span class="st g">Applied</span>`, `<button class="link small">${I("undo", 11)} Undo</button>`)}
+    ${row("11:42", "Claude Code", `${I("server", 12)} Connections · add <b>shop-web2</b>`, `<span class="st g">Edited + saved</span>`, `<button class="link small">${I("undo", 11)} Undo</button>`)}
+    ${row("11:41", "Claude Code", `${I("server", 12)} Connections · add <b>shop-web2</b> <span class="muted">– via “ShopWeb” is not a jump host; port 48300 in use</span>`, `<span class="st o">Refused</span>`, ``)}
+    <span class="muted small" style="padding-top:6px">Undo restores the previous version of that one item (only in this app run). Values are never logged – only what changed.</span>
+  </div></div>`;
+}
+
+// ---------------------------------------------------------------- 10 tool answers
+function answers() {
+  const j = (h, body) => `<div class="jcol"><span class="h">${h}</span><pre class="json">${body}</pre></div>`;
+  return `<div class="stage">
+    ${j("applied", `{ <span class="k">"outcome"</span>: <span class="s">"applied"</span>,
+  <span class="k">"item"</span>: <span class="s">"shop-web2"</span>,
+  <span class="k">"revision"</span>: <span class="s">"6c1e9a…"</span>,
+  <span class="k">"yaml"</span>: <span class="s">"- id: 3F2A…\\n  name: shop-web2\\n…"</span>,
+  <span class="k">"connect"</span>: <span class="k">true</span> }`)}
+    ${j("declined (with note)", `{ <span class="k">"outcome"</span>: <span class="s">"declined"</span>,
+  <span class="k">"item"</span>: <span class="s">"shop-web3"</span>,
+  <span class="k">"note"</span>: <span class="s">"Use port 48320 – 48310 is
+   reserved for web2's admin UI"</span> }
+<span class="c">// without a note: no reason is given</span>`)}
+    ${j("refused (no dialog shown)", `{ <span class="k">"outcome"</span>: <span class="s">"refused"</span>,
+  <span class="k">"problems"</span>: [
+    <span class="s">"revision differs – shop-db1 changed
+     since you read it; call read_config again"</span> ] }
+<span class="c">// also: expired (10 min), "too many open
+// proposals" (5 per client)</span>`)}
+  </div>`;
+}
+
+const shots = [
+  ["s1", "1 · Add a connection",
+   "The title is built by the app from the computed difference (add / extend / change) – never from the assistant's words. Claude's reason is shown quoted and grey. Risks on top in orange.",
+   `<div class="stage">${addConnection()}${side([
+     [1, "Same check as importing a file from chat (<span class='mono'>Connection::problem</span>, <span class='mono'>ConnectionsFile::problem</span>, <span class='mono'>sharing::risks</span>). Invalid proposals never reach this dialog – see 7."],
+     [2, "No default button, no Return / Escape (dialog rule – the dialog appears while you type in the chat)."],
+     [3, "<b>Open in Editor…</b> puts the proposal into Connections as an unsaved draft – adjust, then save. Claude gets “applied with changes” and the saved block."],
+     [4, "Proposals never carry login values. A connection with <span class='mono'>auth: password</span> shows “Login missing” after applying, like an import."],
+     [5, "“Use in Connect” (ticked by default, user 2026-12-14) ticks the new connection for Connect and the menu bar – a device setting, so it is your choice here, never part of the proposal."],
+   ])}</div>`],
+  ["s2", "2 · Extend – only additions",
+   "A change that only adds (a module, an alias, a rule) is shown as “Extend”: the existing modules grey, the new one green. Typical case: “add Grafana to shop-db1”.",
+   `<div class="stage">${extendConnection()}</div>`],
+  ["s3", "3 · Change – the differences",
+   "Left: summary view (field table now → proposed, modules with + / – / ~). Right: the same proposal as a line diff of the YAML blocks (toggle top right). Moving a host, replacing a host key or removing a module are named as risks.",
+   `<div class="stage">${changeConnection("Summary")}${changeConnection("YAML")}</div>`],
+  ["s4", "4 · Monitor: add a check",
+   "Like imported checks, a proposed check starts paused unless ticked – the dialog names every host MoleCP will call.",
+   `<div class="stage">${monitorCheck()}${side([
+     [1, "Monitor rules of the file format (ADR 0058): header allowlist, no <span class='mono'>Authorization</span> / <span class='mono'>Cookie</span> – a login is entered by you in the check editor."],
+     [2, "“AI access: status only” is part of the proposal – the assistant may suggest it, you see it here."],
+   ])}</div>`],
+  ["s5", "5 · Glossary: change a term, add a team rule",
+   "Long texts show a word diff. The dialog names the file the term goes into (main file, or the further file whose scope matches – ADR 0044). A team rule (<span class='mono'>always: yes</span>) is a risk: it steers every later answer.",
+   `<div class="stage">${glossaryChange()}${glossaryRule()}</div>`],
+  ["s6", "6 · Several proposals, a note back, changed meanwhile",
+   "Left: one dialog at a time, the others wait (“2 of 3”, at most 5 per client); “Answer with a note…” opened – the note goes back to Claude with Decline or Add. Right: the item was saved in Connections while the dialog was open – Apply is disabled.",
+   `<div class="stage">${queued()}${changeConnection("Summary", { conflict: true })}</div>`],
+  ["s7", "7 · In the chat: refused proposals never open a dialog",
+   "The assistant reads first (compact list, then the block with its revision), proposes, and gets problems back at once when the proposal is invalid. Only a valid proposal waits for you.",
+   `<div class="stage">${chat()}${side([
+     [1, "Two tools only: <span class='mono'>read_config</span> and <span class='mono'>propose_config_change</span> (<span class='mono'>area</span>: connections | monitor | glossary – only the areas switched on)."],
+     [2, "<span class='mono'>action: change</span> needs the <span class='mono'>revision</span> from <span class='mono'>read_config</span> – a stale proposal is refused instead of overwriting your edit."],
+     [3, "No delete (user 2026-12-14) – removing a module / rule inside a change is possible and shown in red."],
+   ])}</div>`],
+  ["s8", "8 · AI Assistants → Access: opt-in per area (default off)",
+   "Switched off, the area is not offered to assistants at all. There is no “apply without asking”.",
+   `<div class="stage">${accessPage()}</div>`],
+  ["s9", "9 · Activity: every proposal and its outcome",
+   "New filter “Changes”. Undo restores the previous block of that item while the app runs.",
+   `<div class="stage">${activity()}</div>`],
+  ["s10", "10 · What the assistant gets back", "", answers()],
+  ["s11", "11 · Dark mode", "", `<div class="stage">${changeConnection("Summary", { theme: "dark" })}${extendConnection().replace('<div class="win"', '<div class="win" data-theme="dark"')}</div>`],
+];
+document.getElementById("board").innerHTML =
+  `<h1>Configuration changes by AI assistants – mockup</h1>
+   <div class="lead">Plan: <span class="mono">.ai/plan/2026-12-ai-config-changes.md</span>. An assistant proposes; MoleCP checks the proposal like a file import, computes the difference and asks you in a dialog. Fictional data (shop, example.com).</div>
+   <div class="toc">${shots.map(([id, t]) => `<a href="#${id}">${t}</a>`).join("")}</div>` +
+  shots.map(([id, t, s, html]) => `<div class="shot" id="${id}"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div>${html}</div>`).join("");
+</script>
+</body>
+</html>

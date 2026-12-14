@@ -357,6 +357,55 @@ pub async fn connections_import_apply(
         .collect())
 }
 
+/// A connection an AI assistant proposed, opened in the editor (ADR 0065) – merged into the drafts like an import.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalDraft {
+    pub drafts: Vec<ConnectionDraft>,
+    /// Draft id of the proposed connection (selected).
+    pub selected: String,
+    pub name: String,
+}
+
+/// Takes the connection the "Open in Editor…" button of a proposal left (once): it replaces the draft with the same
+/// id or is added. Not saved – the user edits and saves it like any change. `None` = nothing waiting.
+#[tauri::command]
+pub async fn connections_proposal_take(
+    app: AppHandle,
+    drafts: Vec<ConnectionDraft>,
+) -> CmdResult<Option<ProposalDraft>> {
+    blocking(app, move |core, _| {
+        let Some(block) = core.dialogs.take_proposal_draft() else {
+            return Ok(None);
+        };
+        let Some(Ok(connection)) = parse_blocks(&[block]).pop() else {
+            return Err("The proposed connection could not be read.".into());
+        };
+        let mut drafts = drafts;
+        let mut draft = ConnectionDraft::from_connection(&connection);
+        let selected = if let Some(old) = drafts
+            .iter_mut()
+            .find(|d| !connection.id.is_empty() && d.uid == connection.id)
+        {
+            draft.id.clone_from(&old.id);
+            draft.original_name.clone_from(&old.original_name);
+            *old = draft;
+            old.id.clone()
+        } else {
+            draft.original_name = None;
+            let id = draft.id.clone();
+            drafts.push(draft);
+            id
+        };
+        Ok(Some(ProposalDraft {
+            drafts,
+            selected,
+            name: connection.name().to_owned(),
+        }))
+    })
+    .await
+}
+
 /// Export of saved connections: Team / Personal / Complete with the file name `connections_<scope>[_<suffix>].yaml`
 /// (native save panel). `team` = the team chosen in the dialog: a team export then takes only that team's modules
 /// and names it in the file's `team:` header (ADR 0063). `None` = cancelled.

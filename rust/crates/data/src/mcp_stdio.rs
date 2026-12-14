@@ -261,6 +261,8 @@ fn serve<W: Write>(
                     file_call(name, &arguments, env, tag)
                 } else if matches!(name, "monitor_status" | "monitor_page") {
                     monitor_call(name, &arguments, env, tag)
+                } else if crate::proposals::is_config_tool(name) {
+                    app_text_call("config", name, &arguments, env, tag)
                 } else if molecp_api::tools::is_api_tool(name) {
                     api_call(name, &arguments, env, tag)
                 } else if molecp_logs::tools::is_log_tool(name) {
@@ -302,6 +304,7 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
     };
     let mut tools = list("fileTools");
     tools.extend(list("monitorTools"));
+    tools.extend(list("configTools"));
     tools.extend(list("apiTools"));
     tools.extend(list("logTools"));
     tools.extend(list("remoteTools"));
@@ -377,6 +380,25 @@ fn file_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) ->
         content.push(part.clone());
     }
     json!({"content": content, "isError": is_error})
+}
+
+/// A tool answered by the app with one text (configuration changes, ADR 0065: the proposal waits for the user's
+/// decision in the app's dialog).
+fn app_text_call(op: &str, name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
+    let Some(reply) = control::send(
+        &env.control_socket,
+        &tagged(json!({"op": op, "name": name, "arguments": arguments}), call),
+    ) else {
+        return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
+    };
+    let text = reply
+        .get("text")
+        .or_else(|| reply.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("MoleCP sent no answer");
+    let is_error = reply.get("isError").and_then(Value::as_bool).unwrap_or(true)
+        || reply.get("ok").and_then(Value::as_bool) == Some(false);
+    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
 /// A monitor tool (ADR 0058): answered by the app from the last results – never a new request.

@@ -357,6 +357,21 @@ To let an assistant read a server's **log files** without opening up the rest of
 - Text files are read in windows. **Images** reach the assistant as an image; **PDF, Word, Excel** and other files as an attached file the assistant opens in its work environment (Claude Desktop). Files larger than **Hand files to assistants up to** (AI Assistants → Access → Files, default 10 MB, at most 100 MB) – or the module's **Max file size** – return only their size, date and checksum.
 - **AI summaries**: the assistant may store a short summary of a file it read. Unless the module decides, MoleCP asks once: **Yes**, **Ask Each Session** or **Never** (change it in AI Assistants → Access). Summaries stay on your computer, belong to that version of the file and must not contain personal or confidential data – texts with e-mail addresses, phone numbers, IBANs, card numbers or passwords are refused. **Clear Summaries…** removes them, **Clear Stored Metadata…** everything of a source; **Data Catalog → Clear All…** removes every stored catalog.
 
+### Changes proposed by your assistant
+
+![A proposed connection](img/mcp-config-change.png)
+
+*An assistant proposes a new connection: what it adds, the risks MoleCP found and the assistant's note.*
+
+Your assistant can prepare **connections**, **Monitor checks** and **glossary terms** for you – it never saves them itself. Switch it on per area under **AI Assistants → Access → Changes** (all off by default; Monitor checks only while Monitor is on). The assistant then reads the current entries (*read_config*) and proposes one entry at a time (*propose_config_change*); it can add and change entries, never delete one.
+
+- Each proposal opens a dialog: “Claude Code wants to **add** / **extend** / **change** …”. MoleCP decides the word from the difference itself – a proposal that moves a connection to another server is a **change**, whatever the assistant calls it. **Summary** shows the fields (old value struck out, new one green) and the modules or rules with **+** / **–** / **~**; **YAML** shows the lines of the file that change.
+- Orange lines are the **risks**: a new host or another server for the connection's logins, a replaced host key, another login, removed modules, a team tag (the connection goes into your next team export), hosts a check will call, a team rule every assistant gets.
+- **Add Connection** / **Change Check** / … saves it; **Decline** saves nothing; **Answer with a note…** sends a line back to the assistant (“use port 48310”). **Open in Editor…** (connections) puts the proposal into Connections as an unsaved change – adjust it and click **Save**.
+- A new connection is ticked for Connect and the menu bar unless you clear **Use in Connect and the menu bar**. A new Monitor check starts paused unless you tick **Start checking right away**. Passwords and other login values are never part of a proposal – enter them afterwards in the connection or the check.
+- Proposals that are not valid (like a broken import), that name an entry that does not exist or that change nothing are refused without a dialog – the assistant gets the reason and can try again. Several proposals wait for each other (at most 5 per assistant; **Decline All** ends the waiting ones), and a dialog without an answer expires after 10 minutes.
+- When you saved the same entry while the dialog was open, it says so and the apply button is off – decline and let the assistant read it again. When you are editing in Connections while a proposal is applied, the page warns you: saving your edits would undo it.
+
 ### Activity
 
 ![MCP activity](img/mcp-activity.png)

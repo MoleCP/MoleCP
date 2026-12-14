@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-14
 
+- **Changes proposed by AI assistants**: your assistant can prepare connections, Monitor checks and glossary terms
+  – switch it on per area in **AI Assistants → Access → Changes** (off by default). Each proposal opens a dialog
+  that shows what is added or changed (summary or YAML lines), the risks (another server, a replaced host key, a
+  team export, hosts a check calls) and the assistant's note. Nothing is saved before you click; you can decline
+  with a note or open a proposed connection in the editor. Entries are never deleted, new connections are ticked
+  for Connect (unless you clear the box), new checks start paused, login values are never part of a proposal.
 - **Windows: mounts** – SFTP mounts work on Windows with SSHFS-Win and WinFsp (Requirements shows the `winget`
   commands). The mount logs in with MoleCP's own login – saved passphrases, PIN dialogs and pinned host keys apply as
   on macOS and Linux – and appears in File Explorer. Mounts end when MoleCP quits. A lost connection is mounted

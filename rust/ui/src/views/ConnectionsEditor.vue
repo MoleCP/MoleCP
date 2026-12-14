@@ -3,6 +3,7 @@
 // list with module chips and "Connect" checkboxes, flat form for the selected connection, footer with Save (⌘S).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { primaryMod, shortcut } from "../lib/platform";
+import { onEvent } from "../stores/events";
 import { useOverview } from "../stores/overview";
 import { titleOf, useConnections } from "../stores/connections";
 import ConnectionForm from "../components/servers/ConnectionForm.vue";
@@ -27,11 +28,21 @@ const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(und
 const showExport = ref(false);
 const newGroup = ref<string | null>(null);
 
-onMounted(() => {
-  if (!cs.dirty) void cs.reset();
+onMounted(async () => {
   window.addEventListener("keydown", key);
+  if (!cs.dirty) await cs.reset();
+  // opened by "Open in Editor…" of an AI proposal (ADR 0065) – nothing waiting = nothing happens
+  await cs.takeProposal();
 });
-onBeforeUnmount(() => window.removeEventListener("keydown", key));
+// ADR 0065: an applied AI proposal (reload or warn), a proposal sent to the editor while this page is open
+const offEvents = onEvent((e) => {
+  if (e.kind === "connectionsChanged") cs.savedElsewhere();
+  else if (e.kind === "connectionsProposal") void cs.takeProposal();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", key);
+  offEvents();
+});
 // connections.yaml changed elsewhere (import in another window) → refresh unless the user is editing
 watch(() => o.data?.servers.map((s) => s.id).join(","), () => {
   if (!cs.dirty && cs.loaded) void cs.reset();

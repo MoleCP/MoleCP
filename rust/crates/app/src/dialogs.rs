@@ -45,6 +45,13 @@ pub enum Answer {
     Choice {
         value: String,
     },
+    /// A configuration change proposed by an AI assistant (ADR 0065): `apply` / `decline` / `declineAll` / `editor`,
+    /// the optional note for the assistant and the dialog's checkbox.
+    Proposal {
+        decision: String,
+        note: Option<String>,
+        option: bool,
+    },
     Ok,
 }
 
@@ -62,6 +69,9 @@ pub struct Dialogs {
     touch: Mutex<Option<(u64, i32)>>,
     /// Set after `Auth` is created (it needs the presenter first) – for "Cancel" in the touch notice.
     auth: OnceLock<Weak<Auth>>,
+    /// A connection an AI assistant proposed and the user chose to open in the editor (ADR 0065) – taken once by
+    /// the Connections page (`connections_proposal_take`). Only the newest one is kept.
+    proposal_draft: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Dialogs {
@@ -78,6 +88,7 @@ impl Dialogs {
             pending: Mutex::new(HashMap::new()),
             touch: Mutex::new(None),
             auth: OnceLock::new(),
+            proposal_draft: Mutex::new(None),
         }
     }
 
@@ -93,13 +104,15 @@ impl Dialogs {
     fn open(&self, mut dialog: Value, focus: bool) -> (u64, Receiver<Answer>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         dialog["id"] = json!(id);
+        // a proposed configuration change shows a diff – wider than the questions (DialogView's WIDTH per kind)
+        let width = if dialog["kind"] == "configChange" { 560.0 } else { 440.0 };
         let (reply, answer) = channel();
         self.pending().insert(id, Pending { dialog, reply });
         let label = format!("dialog-{id}");
         let url = WebviewUrl::App(format!("index.html#/dialog/{id}").into());
         let built = WebviewWindowBuilder::new(&self.app, &label, url)
             .title("MoleCP")
-            .inner_size(440.0, 230.0)
+            .inner_size(width, 230.0)
             .resizable(false)
             .minimizable(false)
             .maximizable(false)
@@ -120,6 +133,35 @@ impl Dialogs {
     fn ask(&self, dialog: Value) -> Answer {
         let (_, answer) = self.open(dialog, true);
         answer.recv().unwrap_or(Answer::Cancel)
+    }
+
+    /// `ask` with a deadline: `None` = not answered in time – the window closes (proposals expire after 10 minutes,
+    /// ADR 0065).
+    pub fn ask_until(&self, dialog: Value, timeout: std::time::Duration) -> Option<Answer> {
+        let (id, answer) = self.open(dialog, true);
+        match answer.recv_timeout(timeout) {
+            Ok(answer) => Some(answer),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.finish(id, Answer::Cancel);
+                None
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Some(Answer::Cancel),
+        }
+    }
+
+    /// "Open in Editor…" of a proposed connection: kept for the Connections page, the main window opens on it.
+    pub fn open_proposal_in_editor(&self, block: &str) {
+        *self.proposal_draft.lock().unwrap_or_else(PoisonError::into_inner) = Some(block.to_owned());
+        crate::commands::open_main(&self.app, Some("connections"), None);
+        let _ = self.app.emit("engine", json!({ "kind": "connectionsProposal" }));
+    }
+
+    /// The proposed connection waiting for the editor (taken once).
+    pub fn take_proposal_draft(&self) -> Option<String> {
+        self.proposal_draft
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     /// `dialog_get`: the dialog for the window, `None` = answered/expired (the window closes itself).

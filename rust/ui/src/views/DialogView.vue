@@ -12,6 +12,7 @@ import { onEvent } from "../stores/events";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Spinner from "../components/ui/Spinner.vue";
 import PasswordInput from "../components/ui/PasswordInput.vue";
+import ConfigChangeDialog from "../components/mcp/ConfigChangeDialog.vue";
 
 const props = defineProps<{ id: number }>();
 const dialog = ref<Dialog | null>(null);
@@ -23,10 +24,11 @@ const field = ref<{ focus(): void } | null>(null);
 const root = ref<HTMLElement | null>(null);
 
 /** The window opens at 440 × 230 and fits its content afterwards – a short question left a big empty area (Linux
- *  unlock dialog, 2026-11-25), a long message was cut off or needed scrolling. */
-const WIDTH = 440;
+ *  unlock dialog, 2026-11-25), a long message was cut off or needed scrolling. A proposed configuration change
+ *  (ADR 0065) shows a diff: 560 wide (the backend opens it at that width) and taller. */
+const width = () => (dialog.value?.kind === "configChange" ? 560 : 440);
 const MIN_HEIGHT = 120;
-const MAX_HEIGHT = 640;
+const maxHeight = () => (dialog.value?.kind === "configChange" ? 760 : 640);
 
 /** Height the content needs at the current width: the body with its natural height plus the buttons. Measuring the
  *  root with `height: auto` collapsed the flex body – the MCP approval measured 155 instead of 204 and lost its last
@@ -51,19 +53,19 @@ async function sizeToContent(extra = 0) {
   if (!el) return;
   // +2: a body one pixel too short scrolls – with "always show scroll bars" the bar narrows the text, it wraps into
   // more lines and the last one was cut off (touch notice, 2026-11-27)
-  const target = Math.min(Math.max(contentHeight(el) + 2 + extra, MIN_HEIGHT), MAX_HEIGHT);
+  const target = Math.min(Math.max(contentHeight(el) + 2 + extra, MIN_HEIGHT), maxHeight());
   let request = target;
   for (let attempt = 0; attempt < 3; attempt++) {
     const missing = target - window.innerHeight;
     if (Math.abs(missing) <= 1) break;
     if (attempt > 0) request += missing;
     const before = window.innerHeight;
-    await setCurrentWindowSize(WIDTH, request).catch(() => undefined);
+    await setCurrentWindowSize(width(), request).catch(() => undefined);
     await resized(before);
   }
   // still overflowing (fonts, late layout): measure once more with what is missing
   const body = el.querySelector<HTMLElement>(".body");
-  if (body && extra === 0 && target < MAX_HEIGHT && body.scrollHeight > body.clientHeight + 1) {
+  if (body && extra === 0 && target < maxHeight() && body.scrollHeight > body.clientHeight + 1) {
     await sizeToContent(body.scrollHeight - body.clientHeight);
   }
 }
@@ -194,6 +196,7 @@ const title = computed(() => {
       </div>
       <div class="buttons"><button class="btn" @click="closeCurrentWindow()">Close</button></div>
     </template>
+    <ConfigChangeDialog v-else-if="dialog.kind === 'configChange'" :dialog="dialog" :sending="sending" @answer="answer" @resize="fit" />
     <template v-else>
       <div class="body">
         <img v-if="dialog.kind === 'confirm' && dialog.icon === 'app'" :src="logoUrl" alt="" class="app-logo" />

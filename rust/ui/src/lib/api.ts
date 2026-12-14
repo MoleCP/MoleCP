@@ -980,7 +980,7 @@ export interface LogSourceView {
   catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "other";
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
 export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
@@ -1172,6 +1172,8 @@ export interface Settings {
   monitorEnabled: boolean;
   /** MCP tools monitor_status / monitor_page (each check decides what it shares) – default on */
   monitorMcp: boolean;
+  /** ADR 0065: AI assistants may propose changes (each one confirmed in a dialog) – per area, default off */
+  aiChanges: { connections: boolean; monitor: boolean; glossary: boolean };
   launchAtLogin: boolean;
   /** The login item was written once (first start or toggle) – owned by the backend. */
   launchAtLoginApplied: boolean;
@@ -1418,7 +1420,44 @@ export type Dialog =
   | { id: number; kind: "overwrite"; name: string; location: string }
   | { id: number; kind: "notice"; title: string; message: string }
   /** ADR 0059: the unlock password of the secrets file (a password manager may fill it). */
-  | { id: number; kind: "unlockPassword"; context: string | null; wrong: boolean; keychain: boolean; confirmOnly: boolean };
+  | { id: number; kind: "unlockPassword"; context: string | null; wrong: boolean; keychain: boolean; confirmOnly: boolean }
+  /** ADR 0065: a configuration change an AI assistant proposed – shown as a diff, written only on Apply. */
+  | ({ id: number; kind: "configChange" } & ConfigChange);
+
+export type DiffState = "added" | "removed" | "changed" | "same";
+export interface DiffField {
+  field: string;
+  before: string | null;
+  after: string | null;
+  state: DiffState;
+  /** word diff of a changed value (empty when not useful) */
+  words: { state: DiffState; text: string }[];
+}
+export interface ConfigChange {
+  requester: string | null;
+  area: "connections" | "monitor" | "glossary";
+  areaTitle: string;
+  /** "connection" / "check" / "term" */
+  noun: string;
+  item: string;
+  change: "add" | "extend" | "change";
+  differences: number;
+  reason: string | null;
+  risks: string[];
+  notes: string[];
+  fields: DiffField[];
+  itemsTitle: string;
+  items: { kind: string; label: string; state: DiffState; detail: string; fields: DiffField[] }[];
+  lines: ({ state: "same" | "added" | "removed"; text: string } | { state: "gap"; count: number })[];
+  /** the checkbox: "Use in Connect and the menu bar" (new connection) / "Start checking right away" (new check) */
+  option: { label: string; value: boolean } | null;
+  /** "Open in Editor…" offered (connections) */
+  editor: boolean;
+  /** further proposals of the same assistant waiting */
+  waiting: number;
+  /** the item changed while the dialog was open – Apply is off */
+  conflict: string | null;
+}
 
 export type DialogAnswer =
   | { kind: "secret"; value: string; remember: boolean }
@@ -1431,6 +1470,7 @@ export type DialogAnswer =
   | { kind: "deny" }
   | { kind: "overwrite"; decision: "replace" | "skip" | "replaceAll" | "cancel" }
   | { kind: "choice"; value: "always" | "session" | "never" | "keychain" | "without" }
+  | { kind: "proposal"; decision: "apply" | "decline" | "declineAll" | "editor"; note: string | null; option: boolean }
   | { kind: "ok" };
 
 // ---------- Events ----------
@@ -1441,7 +1481,11 @@ export type EngineEvent =
   | { kind: "touch"; active: boolean; text: string }
   | { kind: "alert"; title: string; message: string }
   | { kind: "dialog"; id: number }
-  | { kind: "progress"; id: string; done: number; total: number };
+  | { kind: "progress"; id: string; done: number; total: number }
+  /** ADR 0065: connections.yaml changed outside the editor (an applied AI proposal) */
+  | { kind: "connectionsChanged" }
+  /** ADR 0065: a proposed connection waits for the editor (`connectionsProposalTake`) */
+  | { kind: "connectionsProposal" };
 
 export const onEngineEvent = listenEngine;
 
@@ -1638,6 +1682,9 @@ export const api = {
     call<ReviewEntry[]>("connections_import_review", { drafts, scope, team, blocks }),
   connectionsImportApply: (drafts: ConnectionDraft[], scope: FileScope, team: string | null, blocks: string[], decisions: ImportDecision[]) =>
     call<ConnectionDraft[]>("connections_import_apply", { drafts, scope, team, blocks, decisions }),
+  /** ADR 0065: the connection an AI assistant proposed and the user opened in the editor (taken once) */
+  connectionsProposalTake: (drafts: ConnectionDraft[]) =>
+    call<{ drafts: ConnectionDraft[]; selected: string; name: string } | null>("connections_proposal_take", { drafts }),
   connectionsExport: (ids: string[], scope: FileScope, suffix: string, team: string | null) =>
     call<string | null>("connections_export", { ids, scope, suffix, team }),
   apiModules: () => call<ApiModuleView[]>("api_modules"),

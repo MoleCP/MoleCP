@@ -33,6 +33,10 @@
 //!                                   offers an operation (ADR 0060)
 //! {"op":"api","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – excluded operations get
 //!                                   the answer of an unknown one and are recorded as `excluded`
+//! {"op":"configTools"}           → {"ok":true,"tools":[…]} – read_config / propose_config_change while an area of
+//!                                   AI Assistants → Access → Changes is on (ADR 0065)
+//! {"op":"config","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – a proposal blocks
+//!                                   until the user decided in the dialog (at most 10 minutes)
 //! {"op":"logTools"}              → {"ok":true,"tools":[…]} – the log tools while a log module is shared (ADR 0062)
 //! {"op":"logs","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – asks before access
 //! {"op":"logFind","keywords":"…"} → {"ok":true,"hits":[[source, "format log, fields: …"],…]} – for find_data
@@ -165,6 +169,8 @@ pub struct ControlHandler {
     apis: Mutex<Option<Arc<crate::api::Apis>>>,
     /// Log modules (ADR 0062) – set by the app after start.
     logs: Mutex<Option<Arc<crate::logs::LogAccess>>>,
+    /// Configuration changes proposed by AI assistants (ADR 0065): waiting proposals per assistant.
+    proposals: crate::proposals::Proposals,
     /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
     pub sessions: Arc<McpSessions>,
     denied_at: Mutex<HashMap<String, Instant>>,
@@ -198,6 +204,7 @@ impl ControlHandler {
             apis: Mutex::new(None),
             logs: Mutex::new(None),
             sessions: Arc::new(McpSessions::default()),
+            proposals: crate::proposals::Proposals::default(),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
         }
@@ -444,6 +451,42 @@ impl ControlHandler {
                     return error(DISABLED);
                 }
                 self.file_call(request, requester)
+            }
+            Some("configTools") => {
+                json!({"ok": true, "tools": crate::proposals::tools(&self.app.settings())})
+            }
+            Some("config") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
+                let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let ctx = crate::proposals::Context {
+                    app: self.app.as_ref(),
+                    approver: self.approver.as_ref(),
+                    monitor: locked(&self.monitor).clone(),
+                    dialog: &self.dialog,
+                    client: requester,
+                };
+                let outcome = self.proposals.call(&ctx, name, &arguments);
+                self.log_update(request, |e| {
+                    if let Some(target) = &outcome.target {
+                        e.set_target(target);
+                    }
+                    if let Some(change) = outcome.change {
+                        e.detail("change", change);
+                    }
+                    if !outcome.labels.is_empty() {
+                        e.detail("differences", &outcome.labels.join(", "));
+                    }
+                    e.detail("outcome", outcome.result);
+                    match outcome.result {
+                        "declined" | "expired" => e.set_status(molecp_catalog::mcp_log::Status::Denied),
+                        "refused" => e.set_status(molecp_catalog::mcp_log::Status::Rejected),
+                        _ => {}
+                    }
+                });
+                json!({"ok": true, "text": outcome.text, "isError": outcome.is_error})
             }
             Some("monitorTools") => {
                 let tools = locked(&self.monitor).as_ref().map(|m| m.tools()).unwrap_or_default();

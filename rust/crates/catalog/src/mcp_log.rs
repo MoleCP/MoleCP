@@ -57,6 +57,8 @@ pub enum Kind {
     Monitor,
     /// REST APIs (ADR 0060).
     Api,
+    /// Configuration changes proposed by AI assistants (ADR 0065): `read_config`, `propose_config_change`.
+    Config,
     /// A tool this build does not know.
     Other,
 }
@@ -255,6 +257,10 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         // API tools (ADR 0060): API id and operation only – never parameter values or bodies
         "api_list" => (Kind::Api, text(arguments, "api"), text(arguments, "search")),
         "api_describe" | "api_call" => (Kind::Api, text(arguments, "api"), text(arguments, "operation")),
+        // configuration changes (ADR 0065): area and action – the item's name is set by the app, the YAML is not
+        // copied (the decision and the differences are recorded instead)
+        "read_config" => (Kind::Config, text(arguments, "area"), text(arguments, "name")),
+        "propose_config_change" => (Kind::Config, text(arguments, "area"), text(arguments, "action")),
         _ if tool.contains("__") => {
             // `<connection>__<module>__<tool>` (gateway name) – the app replaces the target with the server's title
             let mut parts = tool.splitn(3, "__");

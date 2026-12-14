@@ -9,6 +9,7 @@ pub mod log_format;
 pub mod models;
 pub mod monitor;
 pub mod order;
+pub mod proposal;
 pub mod reset;
 pub mod search;
 pub mod self_test;

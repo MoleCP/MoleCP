@@ -25,6 +25,37 @@ pub fn run(c: &mut Checks) {
     search_texts(c);
     monitor_checks(c);
     log_modules(c);
+    proposals(c);
+}
+
+/// Configuration changes proposed by AI assistants (ADR 0065): the app names the change from the difference, never
+/// from the assistant's words – a moved host is a change with a risk line, a new module only an extension.
+fn proposals(c: &mut Checks) {
+    use crate::proposal::{self, ChangeKind};
+    let old = "- id: A1\n  name: db\n  host: db.example.com\n  modules:\n    - type: terminal\n    - type: files\n";
+    let kind = |new: &str| proposal::diff(Some(old), new, &proposal::CONNECTIONS).map(|d| d.kind);
+    c.expect(
+        kind(&format!(
+            "{old}    - type: forward\n      name: web\n      local-port: 48300\n      target: 127.0.0.1:80\n"
+        )) == Ok(ChangeKind::Extend),
+        "proposal: a new module only extends",
+    );
+    let moved = old.replace("db.example.com", "db.other.example.com");
+    let risks = connections::parse_block(old)
+        .and_then(|o| connections::parse_block(&moved).map(|n| proposal::connection_risks(Some(&o), &n)))
+        .unwrap_or_default();
+    c.expect(
+        kind(&moved) == Ok(ChangeKind::Change) && risks.iter().any(|r| r.contains("go to another server")),
+        "proposal: a moved host is a change and named as a risk",
+    );
+    c.expect(
+        kind(&old.replace("    - type: files\n", "")) == Ok(ChangeKind::Change),
+        "proposal: a removed module is a change",
+    );
+    c.expect(
+        proposal::diff(Some(old), &old.replace("A1", "B2"), &proposal::CONNECTIONS).is_ok_and(|d| d.is_empty()),
+        "proposal: the id alone changes nothing",
+    );
 }
 
 /// Log modules (ADR 0062): a shared file names files and patterns – never a glob, `..`, a pattern with an unknown
