@@ -4,7 +4,7 @@
 // file browser needs none of this (user, 2026-12-01).
 import { computed } from "vue";
 import { api } from "../../lib/api";
-import { isMac } from "../../lib/platform";
+import { isMac, isWindows } from "../../lib/platform";
 import { useSettings } from "../../stores/settings";
 import Icon from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
@@ -21,9 +21,9 @@ const status = computed(() => st.status);
     <SettingsRow label="sshfs">
       <ToolPathField
         field="sshfsPath"
-        placeholder="/usr/local/bin/sshfs"
+        :placeholder="isWindows() ? 'C:\\Program Files\\SSHFS-Win\\bin\\sshfs.exe' : '/usr/local/bin/sshfs'"
         :found="status.tools.sshfs.found"
-        :missing="isMac() ? 'not found – mounts need sshfs (FUSE-T or macFUSE)' : 'not found – mounts need sshfs and fuse3'"
+        :missing="isMac() ? 'not found – mounts need sshfs (FUSE-T or macFUSE)' : isWindows() ? 'not found – mounts need SSHFS-Win and WinFsp' : 'not found – mounts need sshfs and fuse3'"
         :install="status.tools.sshfs.install"
       />
     </SettingsRow>

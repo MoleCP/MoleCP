@@ -16,6 +16,7 @@ pub fn run(c: &mut Checks) {
     cloud_access(c);
     file_modules(c);
     mariadb(c);
+    clickhouse_http(c);
     sqlite_modules(c);
     ssh_config_reader(c);
     ssh_config_import(c);
@@ -386,6 +387,41 @@ fn mariadb(c: &mut Checks) {
             }) && connections::render(f).contains("engine: mariadb")
         }),
         "connections: engine mariadb is kept and speaks the MySQL dialect",
+    );
+}
+
+/// `ClickHouse` over HTTP (ADR 0052 addendum 2026-12-14): `protocol: http` is kept; only `ClickHouse` has it, and its
+/// target must be the HTTP port as host:port (curl connects to the tunnel).
+fn clickhouse_http(c: &mut Checks) {
+    let file = |engine: &str, rest: &str| {
+        format!(
+            "format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  host: h\n  modules:\n\
+             \x20   - type: database\n      name: ch\n      engine: {engine}\n      local-port: 48902\n{rest}"
+        )
+    };
+    let loaded = connections::load(&file(
+        "clickhouse",
+        "      target: ch.example:8123\n      protocol: http\n",
+    ));
+    c.expect(
+        loaded.as_ref().is_ok_and(|f| {
+            f.servers().first().is_some_and(|s| {
+                s.database_sources()
+                    .first()
+                    .is_some_and(|d| d.protocol == crate::models::DatabaseProtocol::Http)
+            }) && connections::render(f).contains("protocol: http")
+        }),
+        "connections: clickhouse protocol: http is kept",
+    );
+    c.expect(
+        connections::load(&file("mysql", "      target: db:3306\n      protocol: http\n")).is_err()
+            && connections::load(&file(
+                "clickhouse",
+                "      target: /run/ch.sock\n      protocol: http\n",
+            ))
+            .is_err()
+            && connections::load(&file("clickhouse", "      target: ch:8123\n      protocol: grpc\n")).is_err(),
+        "connections: protocol http only for clickhouse, with a host:port target",
     );
 }
 

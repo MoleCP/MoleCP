@@ -666,6 +666,8 @@ export interface ModuleDraft {
   sqliteLocal: boolean;
   /** SQLite: cache hours of the local copy, whole number ("" = 24). */
   cacheHours: string;
+  /** ClickHouse: `protocol: http` – curl and the HTTP port (8123) instead of clickhouse-client (no Windows build). */
+  clickhouseHttp: boolean;
   /** database: TLS of the client connection through the tunnel (ADR 0047) – verify: PostgreSQL, host:port target. */
   tls: "prefer" | "require" | "verify";
   /** database: use by AI assistants (MCP); files, mount, folder: AI file access (off = not a file source). */

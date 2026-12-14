@@ -68,6 +68,7 @@ connections:
         data-tab: yes             # default yes
         ai: auto                  # auto | named (former `mcp: explicit`) | off
         tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port)
+        protocol: http            # optional, ClickHouse only (ADR 0052 addendum): native (default) | http – curl to the HTTP port (host:8123)
       - type: forward
         name: grafana
         scope: personal           # module scope: inherited from the connection; only team → personal

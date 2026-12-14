@@ -341,11 +341,27 @@ const tlsTip =
           </FormRow>
         </template>
       </template>
-      <FormRow v-else label="Forward">
-        <input v-model="module.localPort" placeholder="33059" class="port" v-tip="'Local port'" />
-        <Icon name="arrowRight" class="muted" />
-        <input v-model="module.target" placeholder="/var/run/mysqld/mysqld.sock or host:port" class="grow" />
-      </FormRow>
+      <template v-else>
+        <FormRow v-if="module.engine === 'clickhouse'" label="Protocol">
+          <Segmented
+            :model-value="module.clickhouseHttp ? 'http' : 'native'"
+            :options="[{ value: 'native', label: 'native (clickhouse-client)' }, { value: 'http', label: 'HTTP (curl)' }]"
+            @update:model-value="module.clickhouseHttp = $event === 'http'; cs.touch()"
+          />
+        </FormRow>
+        <FormRow v-if="module.engine === 'clickhouse'">
+          <span class="muted small">{{
+            module.clickhouseHttp
+              ? "The target is ClickHouse's HTTP port (usually 8123; 8443 with TLS) – nothing to install, also on Windows."
+              : "The target is the native port (usually 9000) – needs clickhouse-client, which has no Windows build."
+          }}</span>
+        </FormRow>
+        <FormRow label="Forward">
+          <input v-model="module.localPort" placeholder="33059" class="port" v-tip="'Local port'" />
+          <Icon name="arrowRight" class="muted" />
+          <input v-model="module.target" :placeholder="module.engine === 'clickhouse' ? (module.clickhouseHttp ? 'host:8123' : 'host:9000') : '/var/run/mysqld/mysqld.sock or host:port'" class="grow" />
+        </FormRow>
+      </template>
       <FormRow label="Use">
         <label class="check" v-tip="'Offer this database in the Data tab'"><input v-model="module.dataTab" type="checkbox" /> Data tab</label>
         <select v-model="module.ai" class="short" v-tip="'AI assistants (MCP): automatic = they may pick it when looking for data; only when named = when you name the connection; off = never'">

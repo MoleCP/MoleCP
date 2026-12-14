@@ -133,3 +133,22 @@ bundler puts it beside `molecp.exe` in the installer (checked 2026-12-13 with `o
 first run – the one network access of this build. The installer is per user (`tauri.windows.conf.json`: `installMode: currentUser`, WebView2
 bootstrapper when missing); the release workflow runs it as "Windows x64 (preview)", which never holds back the
 macOS / Linux release. The CI job `Windows (clippy, tests)` keeps the MSVC toolchain, so both ABIs compile.
+
+## Addendum 2026-12-14 – ClickHouse, Redis and mounts
+- **ClickHouse** over its HTTP interface with curl (`protocol: http`, ADR 0052 addendum 2026-12-14) and **Redis** over
+  an own RESP client (ADR 0054 addendum 2026-12-14), as proposed in the plan – both on every OS (user's OK
+  2026-12-14). On Windows a native ClickHouse module asks to switch to HTTP; Redis needs `redis-cli` only with TLS.
+- **Mounts** with SSHFS-Win (Cygwin sshfs on WinFsp, both from winget) – not "later" any more (user 2026-12-14):
+  sshfs runs with `ssh_command=<Win32 ssh.exe>` (8.3 short path when the path has a blank, `/` separators), so the
+  login is the app's own: our `-F` config, askpass with saved values and dialogs, host key pins – the worry that
+  SSHFS-Win's own Cygwin ssh bypasses all of that does not apply. Without ControlMaster (`SessionStrategy::Direct`)
+  sshfs' ssh logs in itself (one login per mount, like a tunnel).
+  - The mount point must not exist: WinFsp creates it as a directory reparse point (`prepare_mount_point` removes an
+    empty folder left over, refuses a non-empty one). Mounted = `GetFileAttributesW` shows directory + reparse
+    point (`platform::mounts::is_mounted`) – no file system call on the mount's contents.
+  - Options `idmap=user,uid=-1,gid=-1,umask=0077,volname=<name>` (`platform::mounts::sshfs_options`).
+  - No unmount tool: ending sshfs unmounts (the engine's force path; the Job Object ends sshfs with the app, so
+    mounts never outlive it on Windows – no orphaned mounts at launch).
+  - **To verify on the PC:** Cygwin sshfs passes `ssh_command` and the `-F` path as expected; askpass reaches the app
+    from ssh.exe under sshfs; the reparse-point check and the folder's removal after the kill; the options above;
+    File Explorer shows the volume name; quitting ends every mount.

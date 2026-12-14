@@ -2,6 +2,8 @@
 //! the server's native protocol, like the tunnel), `MOLECP_TEST_CLICKHOUSE_PASSWORD` (user `dev`) and
 //! `MOLECP_TEST_CLICKHOUSE_CLIENT` (`clickhouse` or `clickhouse-client`) are set. Data: `testenv/clickhouse/init` – the
 //! user has write grants on purpose, `readonly` must stop writes that pass the statement check.
+//! `MOLECP_TEST_CLICKHOUSE_HTTP_PORT` (a local port to the HTTP interface, 8123) runs the same checks with
+//! `protocol: http` through curl (ADR 0052 addendum 2026-12-14).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -42,12 +44,30 @@ fn clickhouse_end_to_end() {
         eprintln!("skipped: MOLECP_TEST_CLICKHOUSE_PORT / _PASSWORD / _CLIENT not set");
         return;
     };
-    let dir = common::temp_dir("ch-e2e");
-    let app = FakeApp::new(SERVERS);
+    exercise(SERVERS, &port, password, Some(&client));
+}
+
+#[test]
+fn clickhouse_over_http_end_to_end() {
+    let (Ok(port), Ok(password)) = (
+        std::env::var("MOLECP_TEST_CLICKHOUSE_HTTP_PORT"),
+        std::env::var("MOLECP_TEST_CLICKHOUSE_PASSWORD"),
+    ) else {
+        eprintln!("skipped: MOLECP_TEST_CLICKHOUSE_HTTP_PORT / _PASSWORD not set");
+        return;
+    };
+    let servers = SERVERS.replace(":9000\n", ":8123\n      protocol: http\n");
+    exercise(&servers, &port, password, None);
+}
+
+/// The same checks for both ways: `client` set = `clickhouse-client` (native), `None` = HTTP through curl.
+fn exercise(servers: &str, port: &str, password: String, client: Option<&str>) {
+    let dir = common::temp_dir(if client.is_some() { "ch-e2e" } else { "ch-http-e2e" });
+    let app = FakeApp::new(servers);
     {
         let mut settings = app.settings.lock().unwrap();
         settings.port_overrides.insert("chsrv".into(), port.parse().unwrap());
-        settings.clickhouse_path = client;
+        client.unwrap_or_default().clone_into(&mut settings.clickhouse_path);
     }
     app.set_state("chsrv", TunnelStatus::Connected);
     let secrets = Arc::new(FakeSecrets::default());
@@ -72,9 +92,17 @@ fn clickhouse_end_to_end() {
     let server = app.catalog.server("chsrv").unwrap().clone();
     let source = server.database_source("chsrv").unwrap();
     let connection = db::database_connection(app.as_ref(), secrets.as_ref(), &server, &source, false).unwrap();
-    let spec = connection.clickhouse_command("SELECT 1", None, 1);
-    assert!(spec.args.iter().all(|a| !a.contains("Pw-")));
-    assert!(spec.args.contains(&"--readonly=2".to_owned()));
+    if client.is_some() {
+        assert_eq!(connection.wire, db::Wire::Client);
+        let spec = connection.clickhouse_command("SELECT 1", None, 1);
+        assert!(spec.args.iter().all(|a| !a.contains("Pw-")));
+        assert!(spec.args.contains(&"--readonly=2".to_owned()));
+    } else {
+        assert_eq!(connection.wire, db::Wire::Http);
+        let spec = connection.clickhouse_http_command("SELECT 1", None, 1);
+        assert!(spec.args.iter().all(|a| !a.contains("Pw-")));
+        assert!(spec.stdin.as_deref().unwrap_or_default().contains("readonly=2"));
+    }
 
     // catalog: system.columns / system.tables
     let schema = updater.run_update("chsrv", &connection).unwrap();

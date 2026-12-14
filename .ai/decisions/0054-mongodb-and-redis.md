@@ -82,3 +82,13 @@ in the Query tab make sense at all? … the Data Browser itself should be enough
   translated: "definitely do not run it directly").
 - Install commands: `mongosh` from MongoDB's packages / the AUR (`mongosh-bin`) instead of npm; `clickhouse` and
   `mongosh` are also found in `~/.local/bin` (single-binary downloads); remarks are shown next to a command, never in it.
+
+## Addendum 2026-12-14 – own RESP client instead of redis-cli
+`redis-cli` has no official Windows build (ADR 0064). Redis modules without TLS now use an own minimal client on
+every OS: `molecp_sql::resp` (pure RESP2/RESP3 codec – claimed sizes capped by the answer limit, nesting depth 32,
+self-test `redis: own client`) and `molecp_data::redis_client` (TCP to `127.0.0.1:<tunnel port>`, `HELLO 3` with
+`AUTH`, falling back to `AUTH` for servers before 6, `SELECT`, deadline and byte cap per run). The command allowlist
+(`molecp_sql::redis`) stays unchanged in front of it, and `redis::reply_of` turns replies into the same `Reply` the
+redis-cli JSON output gave (keys as `repr` text, read back byte for byte), so key browser, catalog and MCP did not
+change. The password goes over the socket only, buffers are zeroed. A module with `tls` other than `prefer` still
+uses `redis-cli --tls` (no TLS library in `molecp-data`); Requirements lists `redis-cli` only for those.

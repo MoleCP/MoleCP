@@ -355,10 +355,36 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
 
 // MARK: Connection
 
+/// How requests reach the database (ADR 0052 / 0054 addenda 2026-12-14 – `clickhouse-client` and `redis-cli` have no
+/// official Windows build, ADR 0064).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wire {
+    /// The engine's client program (`client`).
+    Client,
+    /// `ClickHouse`'s HTTP interface (`protocol: http`): `client` is curl.
+    Http,
+    /// The own RESP client (`redis_client`) – `Redis` without TLS; `client` is not used.
+    Resp,
+}
+
+impl Wire {
+    /// The way a source is reached: `protocol: http` for `ClickHouse`, the own client for `Redis` unless TLS is on
+    /// (the app has no TLS stack – `redis-cli --tls` stays for those).
+    pub fn of(source: &DatabaseSource) -> Self {
+        match source.engine {
+            DatabaseEngine::Clickhouse if source.protocol == molecp_core::models::DatabaseProtocol::Http => Self::Http,
+            DatabaseEngine::Redis if source.tls == molecp_core::models::DatabaseTls::Prefer => Self::Resp,
+            _ => Self::Client,
+        }
+    }
+}
+
 /// Everything needed to run a statement on a server's database through its tunnel (local port).
 #[derive(Clone)]
 pub struct DatabaseConnection {
     pub engine: DatabaseEngine,
+    /// How the requests travel; `client` is the program of [`Wire::Client`] / [`Wire::Http`].
+    pub wire: Wire,
     pub client: PathBuf,
     pub port: u16,
     pub user: String,
@@ -378,6 +404,7 @@ impl fmt::Debug for DatabaseConnection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DatabaseConnection")
             .field("engine", &self.engine)
+            .field("wire", &self.wire)
             .field("client", &self.client)
             .field("port", &self.port)
             .field("user", &self.user)
@@ -473,6 +500,56 @@ impl DatabaseConnection {
             env: Vec::new(),
             secret_env: self.secret_env("CLICKHOUSE_PASSWORD"),
             stdin: Some(format!("{statement}\n")),
+            stdin_file: None,
+            timeout: CLICKHOUSE_TIMEOUT,
+        }
+    }
+
+    /// `ClickHouse` over its HTTP interface (`protocol: http`, ADR 0052 addendum 2026-12-14): one curl run, the whole
+    /// request – URL with the same settings as the native client (`readonly=2`, row limit, timeout), login headers and
+    /// the statement as body – as curl config on stdin, never argv. `wait_end_of_query=1`: an error in the middle of a
+    /// result comes back as an HTTP error (`--fail-with-body`), not as text appended to the rows.
+    pub fn clickhouse_http_command(&self, statement: &str, database: Option<&str>, max_rows: i64) -> CommandSpec {
+        use crate::remote::config_value;
+        let url = client::clickhouse_http_url(self.port, database, max_rows, &self.tls);
+        let mut lines = vec![
+            format!("url = {}", config_value(&url)),
+            "request = \"POST\"".to_owned(),
+            "proto = \"=http,https\"".to_owned(),
+            // no proxy from the environment sees the login or the tunnel's 127.0.0.1
+            "noproxy = \"*\"".to_owned(),
+            "connect-timeout = 10".to_owned(),
+            format!("max-time = {}", CLICKHOUSE_TIMEOUT.as_secs()),
+            format!(
+                "header = {}",
+                config_value(&format!("X-ClickHouse-User: {}", self.user))
+            ),
+        ];
+        if let Some(password) = self.password.as_ref().filter(|p| !p.expose().is_empty()) {
+            lines.push(format!(
+                "header = {}",
+                config_value(&format!("X-ClickHouse-Key: {}", password.expose()))
+            ));
+        }
+        if self.tls.mode != molecp_core::models::DatabaseTls::Prefer {
+            // the tunnel's 127.0.0.1 never matches the certificate (like the native client's --accept-invalid-certificate)
+            lines.push("insecure".to_owned());
+        }
+        lines.push(format!("data-binary = {}", config_value(statement)));
+        CommandSpec {
+            program: self.client.clone(),
+            // `-q` first: no `~/.curlrc`
+            args: vec![
+                "-q".into(),
+                "-sS".into(),
+                "--fail-with-body".into(),
+                "-K".into(),
+                "-".into(),
+            ],
+            env_remove_prefix: "CLICKHOUSE",
+            env: Vec::new(),
+            secret_env: None,
+            stdin: Some(lines.join("\n") + "\n"),
             stdin_file: None,
             timeout: CLICKHOUSE_TIMEOUT,
         }
@@ -615,6 +692,16 @@ impl DatabaseConnection {
         if !single && commands.iter().any(redis::Command::is_multiline) {
             return Err("Refused: INFO only on its own".into());
         }
+        if self.wire == Wire::Resp {
+            let password = self.password.as_ref().filter(|p| !p.expose().is_empty());
+            let login = crate::redis_client::Login {
+                user: (!self.user.is_empty() && password.is_some() && self.user != "default")
+                    .then_some(self.user.as_str()),
+                password,
+                database: redis_database(database.or(self.database.as_deref())),
+            };
+            return crate::redis_client::run(self.port, login, commands, raw_keys, REDIS_TIMEOUT, MAX_CLIENT_STDOUT);
+        }
         let lines: String = commands.iter().map(|c| c.line() + "\n").collect();
         let output = run_client(&self.redis_command(database, &lines, raw_keys));
         let ClientStatus::Exited(_) = output.status else {
@@ -680,6 +767,18 @@ impl DatabaseConnection {
         let program = self.engine.client_name();
         match output.status {
             ClientStatus::Exited(0) => Ok(output.stdout),
+            // curl `--fail-with-body`: the server's error text is the body (`Code: 60. DB::Exception: …`)
+            ClientStatus::Exited(22) if self.wire == Wire::Http && !output.stdout.trim().is_empty() => {
+                Err(trim_ws_nl(&output.stdout).to_owned())
+            }
+            ClientStatus::Exited(_) if self.wire == Wire::Http => {
+                let error = output.stderr.trim().trim_start_matches("curl: ").to_owned();
+                Err(if error.is_empty() {
+                    "curl could not reach ClickHouse's HTTP port".to_owned()
+                } else {
+                    format!("ClickHouse HTTP: {error}")
+                })
+            }
             ClientStatus::Exited(code) => {
                 let error = molecp_sql::client::client_error(&output.stderr);
                 Err(if error.is_empty() {
@@ -712,7 +811,11 @@ impl DatabaseConnection {
                 .execute(&self.psql_command(statement, target.unwrap_or("postgres"), max_rows, false))
                 .map(|out| client::finish_output(&out, max_rows, max_output, client::postgres_uses_cursor(statement))),
             DatabaseEngine::Clickhouse => self
-                .execute(&self.clickhouse_command(statement, target, max_rows))
+                .execute(&if self.wire == Wire::Http {
+                    self.clickhouse_http_command(statement, target, max_rows)
+                } else {
+                    self.clickhouse_command(statement, target, max_rows)
+                })
                 .map(|out| client::finish_output(&out, max_rows, max_output, true)),
             DatabaseEngine::Sqlite => self.sqlite_access().and_then(|access| {
                 let rows = access.query(statement, max_rows)?;
@@ -825,6 +928,7 @@ fn sqlite_connection(
     let runtime = molecp_platform::paths::app_runtime_dir();
     Ok(DatabaseConnection {
         engine: DatabaseEngine::Sqlite,
+        wire: Wire::Client,
         client: client.clone().unwrap_or_default(),
         port: 0,
         user: String::new(),
@@ -993,6 +1097,26 @@ pub fn source_port(app: &dyn TunnelInfo, source: &DatabaseSource) -> Option<u16>
     app.forward_port(&source.server, source.forward)
 }
 
+/// No client program for a source: what to install – and on Windows, where `ClickHouse` and `Redis` (with TLS) have no
+/// client, what to change instead (ADR 0064).
+fn missing_client_message(engine: DatabaseEngine, tls: molecp_core::models::DatabaseTls) -> String {
+    let name = engine.client_name();
+    match engine {
+        DatabaseEngine::Clickhouse if cfg!(windows) => "clickhouse-client has no Windows build – set the module's \
+             protocol to HTTP (Connections → the module → Protocol) and its target to ClickHouse's HTTP port (8123)"
+            .to_owned(),
+        DatabaseEngine::Redis if cfg!(windows) && tls != molecp_core::models::DatabaseTls::Prefer => {
+            "Redis with TLS needs redis-cli, which has no official Windows build – set the path of a redis-cli.exe in \
+             Settings → Tools"
+                .to_owned()
+        }
+        _ => format!(
+            "No {name} client found – install it with `{}` or set the path in Settings → Tools.",
+            install_hint(engine)
+        ),
+    }
+}
+
 /// Client, port and login for one database of a server. `interactive`: a locked saved password may be unlocked
 /// (Touch ID / password prompt) – only for actions the user or an AI assistant asked for (ADR 0019).
 pub fn database_connection(
@@ -1014,13 +1138,16 @@ pub fn database_connection(
         )));
     };
     let settings = app.settings();
-    let configured = settings.client_setting(engine);
-    let Some(client) = client_path(engine, configured) else {
-        let name = engine.client_name();
-        return Err(DatabaseError::new(format!(
-            "No {name} client found – install it with `{}` or set the path in Settings → Tools.",
-            install_hint(engine)
-        )));
+    let wire = Wire::of(source);
+    let client = match wire {
+        Wire::Resp => PathBuf::new(),
+        Wire::Http => {
+            molecp_platform::tools::first_executable(&molecp_platform::tools::curl_candidates()).ok_or_else(|| {
+                DatabaseError::new("curl not found – ClickHouse over HTTP needs it (MoleCP → Requirements)")
+            })?
+        }
+        Wire::Client => client_path(engine, settings.client_setting(engine))
+            .ok_or_else(|| DatabaseError::new(missing_client_message(engine, source.tls)))?,
     };
     let postgres_default = (engine == DatabaseEngine::Postgresql).then(|| "postgres".to_owned());
     let Some(login) = logins::login_for(&settings, &source.id).cloned() else {
@@ -1028,6 +1155,7 @@ pub fn database_connection(
         let view = View::new(&catalog, &settings);
         return Ok(DatabaseConnection {
             engine,
+            wire,
             client,
             port,
             user: view.ssh_user(server),
@@ -1059,6 +1187,7 @@ pub fn database_connection(
     let database = login.database.trim();
     Ok(DatabaseConnection {
         engine,
+        wire,
         client,
         port,
         user: login.user.clone(),
@@ -1082,6 +1211,7 @@ mod tests {
     fn connection(engine: DatabaseEngine) -> DatabaseConnection {
         DatabaseConnection {
             engine,
+            wire: Wire::Client,
             client: PathBuf::from("/usr/bin/false"),
             port: 33238,
             user: "dm".into(),
@@ -1171,6 +1301,23 @@ mod tests {
         let mut empty = connection(DatabaseEngine::Postgresql);
         empty.password = Some(Secret::new(String::new()));
         assert!(empty.psql_command("SELECT 1", "x", 1, false).secret_env.is_none());
+    }
+
+    #[test]
+    fn clickhouse_http_keeps_login_and_statement_on_stdin() {
+        let mut ch = connection(DatabaseEngine::Clickhouse);
+        ch.wire = Wire::Http;
+        let spec = ch.clickhouse_http_command("SELECT \"a\"\n", Some("shop"), 10);
+        assert!(spec.args.iter().all(|a| !a.contains("s3cret") && !a.contains("SELECT")));
+        assert!(spec.secret_env.is_none());
+        let config = spec.stdin.unwrap();
+        assert!(config.contains("header = \"X-ClickHouse-Key: s3cret-pw\""), "{config}");
+        assert!(config.contains("data-binary = \"SELECT \\\"a\\\"\\n\""), "{config}");
+        assert!(
+            config.contains("readonly=2") && config.contains("&database=shop"),
+            "{config}"
+        );
+        assert!(!config.contains("insecure"));
     }
 
     #[cfg(unix)] // /bin/sh children

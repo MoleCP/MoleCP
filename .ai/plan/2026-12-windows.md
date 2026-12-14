@@ -145,10 +145,8 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
   private DACL (no memfd on Windows).
 
 ### Features added later
-- **Mounts** (sshfs) – later (user): SSHFS-Win/WinFsp brings its own Cygwin ssh without our config, askpass and pins;
-  a later plan decides (WinFsp with our own SFTP client, or SSHFS-Win with its own login). Until then the mount
-  module says "Mounts come later on Windows" (Connect and panel hide its switch); file browser and AI file access
-  (own SFTP client over `ssh -s … sftp`) cover the use case.
+- **Mounts** (sshfs) – done 2026-12-14 (ADR 0064 addendum): SSHFS-Win/WinFsp with the Win32 ssh as `ssh_command`,
+  so our config, askpass and pins apply.
 - PIN retries: not applicable – Windows manages the key's PIN (no `fido2-token`); the row is hidden.
 - File browser drag out to Explorer: delayed-render `IDataObject` (the Windows twin of file promises) in phase 3;
   until then Download + "Show in Explorer".
@@ -245,8 +243,10 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
       `--mcp` end to end on the PC.
 - [x] Mount module "not available on Windows yet" (`mount_blocker` with `SessionStrategy::Direct`); Requirements
       with winget commands (`;`-joined for Windows `PowerShell`), no udev / Secret Service / AppIndicator / sshfs rows.
-- [ ] ClickHouse over HTTP + curl, Redis over the own RESP client (both with e2e tests against `testenv/`, also on
-      macOS/Linux) – changes every OS, waits for the user's OK; until then Requirements says "no Windows client yet".
+- [x] ClickHouse over HTTP + curl (`protocol: http`), Redis over the own RESP client (both with e2e tests against
+      `testenv/`, on every OS – user's OK 2026-12-14, ADR 0064 addendum 2026-12-14); on the PC still to check.
+- [x] Mounts with SSHFS-Win + WinFsp and the Win32 ssh as `ssh_command` (ADR 0064 addendum 2026-12-14); on the PC
+      still to check (list in the addendum).
 ### Phase 2 – tray like macOS/Linux
 - [x] `tray::install` for Windows: `TrayIconBuilder`, the colored Linux tray icons (32 px; the SF Symbols templates
       are built into the macOS app only), tooltip status (≤ 127 characters), `show_menu_on_left_click(false)`.
@@ -292,5 +292,5 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 
 ## Open points
 - ~~After the spike: stay with Win32-OpenSSH or switch to the alternative above.~~ Stay (addendum 2026-12-13).
-- ClickHouse HTTP / own Redis client: confirm in the ADR (they change how those modules connect on every OS).
+- ~~ClickHouse HTTP / own Redis client: confirm in the ADR.~~ Done (ADR 0052 / 0054 / 0064 addenda 2026-12-14).
 - Code signing certificate (SmartScreen) – same topic as the macOS Developer ID.

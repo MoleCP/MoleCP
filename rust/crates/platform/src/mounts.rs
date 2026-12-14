@@ -7,6 +7,11 @@
 //!   so it is safe from any thread),
 //! - Linux: `/proc/self/mountinfo` (a kernel text file, never blocks on a dead FUSE mount).
 //!
+//! - Windows (SSHFS-Win on `WinFsp`, ADR 0064 addendum 2026-12-14): no mount table – `WinFsp` mounts on a folder by
+//!   creating it as a directory reparse point and removes it when sshfs ends; its attributes are read from the parent
+//!   volume (`GetFileAttributesW` returns the link's own attributes), never from the mounted file system. Unmount =
+//!   end sshfs (there is no unmount tool).
+//!
 //! Only the **parent** folder of a mount path is resolved (`realpath` keeps `/private` on macOS – the mount table
 //! lists `/private/tmp/…`). Unmount tools run as child processes with a timeout (a tool stuck on a dead mount may
 //! never end); the caller decides when to escalate (normal unmount → on timeout end sshfs + force).
@@ -69,9 +74,80 @@ pub fn mount_table_path(path: &Path) -> PathBuf {
 /// Something is mounted at `path` (mount table only). An unreadable mount table counts as "not mounted";
 /// callers that must be sure use [`mounts`] and handle the error.
 pub fn is_mounted(path: &Path) -> bool {
+    #[cfg(windows)]
+    return crate::ffi::windows::is_directory_reparse_point(path);
+    #[allow(unreachable_code)]
     let target = mount_table_path(path);
     let Some(target) = target.to_str() else { return false };
     mounts().is_ok_and(|list| list.iter().any(|m| m.mount_point == target))
+}
+
+/// The mount point as sshfs gets it – and as its argv shows it later (`force_unmount` finds sshfs by it). Windows:
+/// `/` separators – SSHFS-Win's sshfs is a Cygwin program, and `/` keeps Cygwin's argument parsing away from `\`.
+pub fn mount_point_arg(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}
+
+/// A program path inside sshfs' `ssh_command` (split at blanks, `\` an escape): Windows gets `/` separators and,
+/// when the path has a blank (`C:\Program Files\OpenSSH\ssh.exe` of `OpenSSH.Preview`), its 8.3 short form.
+pub fn ssh_command_program(program: &Path) -> String {
+    #[cfg(windows)]
+    if program.to_string_lossy().contains(' ')
+        && let Some(short) = crate::ffi::windows::short_path(program)
+    {
+        return mount_point_arg(&short);
+    }
+    mount_point_arg(program)
+}
+
+/// sshfs `-o` options of this OS (before the user's own from Settings): macFUSE / FUSE-T show `volname` in Finder;
+/// Linux FUSE rejects it. Windows (`WinFsp`'s FUSE layer): files belong to the user who mounted (`uid=-1`, `gid=-1`,
+/// `idmap=user`), nobody else gets access (`umask=0077`), Explorer shows `volname`.
+pub fn sshfs_options(mount_path: &Path) -> Vec<String> {
+    let name = mount_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        vec![format!("volname={name}")]
+    } else if cfg!(windows) {
+        vec![
+            "idmap=user".into(),
+            "uid=-1".into(),
+            "gid=-1".into(),
+            "umask=0077".into(),
+            format!("volname={name}"),
+        ]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Before sshfs starts (only when nothing is mounted there): macOS / Linux mount on an existing folder – it is
+/// created. `WinFsp` creates the folder itself and refuses an existing one: only the parent is created, and an empty
+/// folder left there (a plain one – a mount would be a reparse point) is removed; a folder with files stays and is
+/// reported.
+pub fn prepare_mount_point(path: &Path) -> std::io::Result<()> {
+    if !cfg!(windows) {
+        return std::fs::create_dir_all(path);
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir(path),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "a file is in the way of the mount folder",
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Unmount strength.
@@ -145,7 +221,10 @@ pub fn unmount_commands(path: &Path, mode: UnmountMode) -> Vec<ToolCommand> {
                 .collect(),
         })
     };
-    let list = if cfg!(target_os = "macos") {
+    let list = if cfg!(windows) {
+        // no unmount tool: the mount ends with sshfs (`WinFsp`)
+        Vec::new()
+    } else if cfg!(target_os = "macos") {
         let diskutil = Some(PathBuf::from("/usr/sbin/diskutil"));
         let umount = Some(PathBuf::from("/sbin/umount"));
         match mode {

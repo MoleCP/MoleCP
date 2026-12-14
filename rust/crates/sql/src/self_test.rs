@@ -86,6 +86,21 @@ fn mongodb_redis(c: &mut Checks) {
             == Some(&word[..]),
         "redis: the re-quoted words read back byte for byte",
     );
+    // the own client (ADR 0054 addendum 2026-12-14): answers are untrusted – no allocation from a claimed length,
+    // keys shown so the key browser reads them back byte for byte
+    let key = b"k\xff\"\n";
+    let get = crate::redis::Command::new(&[b"GET", key]);
+    c.expect(
+        crate::resp::encode(&get.words) == b"*2\r\n$3\r\nGET\r\n$4\r\nk\xff\"\n\r\n".to_vec()
+            && crate::resp::decode(b"$999999999\r\n", 1024) == Err(crate::resp::DecodeError::TooLarge)
+            && crate::resp::decode(b"*99999999999\r\n", 1 << 20) == Err(crate::resp::DecodeError::TooLarge)
+            && matches!(
+                crate::resp::decode(b"HTTP/1.1 400 Bad\r\n", 1024),
+                Err(crate::resp::DecodeError::Invalid(_))
+            )
+            && crate::redis::key_bytes(&crate::redis::repr(key)) == key.to_vec(),
+        "redis: own client – commands as bulk arrays, claimed sizes capped, keys read back byte for byte",
+    );
 }
 
 /// `ClickHouse` and `SQLite` (ADR 0052): text the scanner could misread as code is refused, not parsed.

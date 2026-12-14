@@ -338,6 +338,7 @@ fn collect_catalog(server: &str, args: &[String]) -> Result<ExitCode, String> {
         .or_else(|| (engine == DatabaseEngine::Postgresql).then(|| "postgres".to_owned()));
     let connection = molecp_data::DatabaseConnection {
         engine,
+        wire: molecp_data::db::Wire::Client,
         client,
         port,
         user: user.to_owned(),

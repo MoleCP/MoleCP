@@ -1,4 +1,6 @@
-//! sshfs mounts over the session master (ADR 0008/0020).
+//! sshfs mounts over the session master (ADR 0008/0020). Windows (`SessionStrategy::Direct`, ADR 0064 addendum
+//! 2026-12-14): SSHFS-Win's sshfs runs the app's Win32-OpenSSH as `ssh_command`, which logs in itself (askpass like
+//! every other login there); the mount state comes from the mount folder's reparse point (`molecp_platform::mounts`).
 //!
 //! sshfs always runs in the foreground (`-f`, FUSE-T / newer macFUSE never daemonize) and writes to a log file
 //! (it outlives the app); "mounted" = the path appears in the mount table. **The mount point is never touched**
@@ -85,8 +87,9 @@ impl MountStatus {
 pub const MUX_ONLY: [&str; 4] = ["-o", "ProxyCommand=false", "-o", "BatchMode=yes"];
 
 /// sshfs arguments. sshfs splits `ssh_command` at spaces (quotes allowed) and the `-o` list at commas.
-/// `volname` exists only for macFUSE / FUSE-T (macOS); Linux FUSE rejects it. With `mux` (over a master) sshfs' ssh
-/// gets [`MUX_ONLY`]; without (no master, `SessionStrategy::Direct`) it logs in itself.
+/// `os_options`: `mount_table::sshfs_options` (macOS `volname` – Linux FUSE rejects it; Windows owner / umask). With
+/// `mux` (over a master) sshfs' ssh gets [`MUX_ONLY`]; without (no master, `SessionStrategy::Direct`) it logs in
+/// itself.
 pub fn sshfs_args(
     config: &Path,
     remote: &str,
@@ -94,7 +97,7 @@ pub fn sshfs_args(
     ssh: &Path,
     mux: &[String],
     extra: &str,
-    volname: bool,
+    os_options: &[String],
 ) -> Vec<String> {
     let mux_only = if mux.is_empty() { &[][..] } else { &MUX_ONLY[..] };
     let quoted: Vec<String> = mux
@@ -109,18 +112,12 @@ pub fn sshfs_args(
             }
         })
         .collect();
-    let mut ssh_command = format!("ssh_command={} -v", ssh.display());
+    let mut ssh_command = format!("ssh_command={} -v", mount_table::ssh_command_program(ssh));
     if !quoted.is_empty() {
         ssh_command = format!("{ssh_command} {}", quoted.join(" "));
     }
     let mut options = vec![ssh_command];
-    if volname {
-        let name = mount_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        options.push(format!("volname={name}"));
-    }
+    options.extend(os_options.iter().cloned());
     options.push("ServerAliveInterval=15".into());
     options.push("ServerAliveCountMax=3".into());
     let extra = extra.trim();
@@ -132,7 +129,7 @@ pub fn sshfs_args(
         "-F".into(),
         molecp_platform::paths::ssh_config_arg(config),
         remote.to_owned(),
-        mount_path.to_string_lossy().into_owned(),
+        mount_table::mount_point_arg(mount_path),
         "-o".into(),
         options.join(","),
     ]
@@ -257,13 +254,14 @@ impl Engine {
         if let Some(blocker) = self.blocker(st) {
             return Some(blocker);
         }
-        // sshfs runs over the session master's socket – without masters (Windows, ADR 0064) there are no mounts yet
-        if self.strategy() == crate::config::SessionStrategy::Direct {
-            return Some("SFTP mounts are not available on Windows yet – the file browser works".to_owned());
-        }
         Tools::sshfs(&st.settings.sshfs_path).is_none().then(|| {
-            "sshfs not found – install macFUSE + sshfs (or FUSE-T; Linux: sshfs) and set the path in Settings"
-                .to_owned()
+            if cfg!(windows) {
+                "SSHFS-Win not found – install WinFsp + SSHFS-Win (MoleCP → Requirements) or set the path of sshfs.exe \
+                 in Settings"
+            } else {
+                "sshfs not found – install macFUSE + sshfs (or FUSE-T; Linux: sshfs) and set the path in Settings"
+            }
+            .to_owned()
         })
     }
 
@@ -398,9 +396,9 @@ impl Engine {
             return;
         }
         // only reached when nothing is mounted there (mount table) – creating the folder touches no live mount
-        if std::fs::create_dir_all(&path).is_err() {
+        if let Err(e) = mount_table::prepare_mount_point(&path) {
             let message = format!(
-                "Cannot create {} – check permissions or change the mount folder in Settings",
+                "Cannot prepare {} ({e}) – check permissions, empty the folder or change the mount folder in Settings",
                 path.display()
             );
             st.mounts.set(fx, id, MountStatus::Failed { message, hint: None });
@@ -423,7 +421,7 @@ impl Engine {
             &self.tools().ssh,
             &self.mux_options(&master),
             &st.settings.sshfs_options,
-            cfg!(target_os = "macos"),
+            &mount_table::sshfs_options(&path),
         );
         st.mounts.logs.remove(id);
         let log = self.cfg.paths.mount_log(id);
@@ -1054,6 +1052,15 @@ impl Engine {
 /// "Unmount": normal tools with a timeout; a tool that hangs means a dead connection → end sshfs and force. A
 /// refusal ("Resource busy" – a file is open) is reported and never forced. Returns an error text.
 fn unmount_with_timeout(path: &Path, known_pid: Option<u32>, log: &LogBuffer) -> Option<String> {
+    // no unmount tool (Windows, `WinFsp`): the mount ends with its sshfs
+    if mount_table::unmount_commands(path, UnmountMode::Normal).is_empty() && mount_table::is_mounted(path) {
+        force_unmount(path, known_pid, log);
+        let deadline = Instant::now() + UNMOUNT_TIMEOUT;
+        while mount_table::is_mounted(path) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        return mount_table::is_mounted(path).then(|| "Unmount failed – sshfs could not be ended".to_owned());
+    }
     let report = mount_table::unmount(path, UnmountMode::Normal, UNMOUNT_TIMEOUT);
     for run in &report.runs {
         log.append(&format!("$ {} → {:?}\n{}", run.command, run.outcome, run.output));
@@ -1079,13 +1086,11 @@ fn unmount_with_timeout(path: &Path, known_pid: Option<u32>, log: &LogBuffer) ->
 /// Ends the sshfs processes of a mount point (also from earlier app runs) with all descendants (ssh, askpass
 /// helpers), then unmounts with force. Blocking.
 fn force_unmount(path: &Path, known_pid: Option<u32>, log: &LogBuffer) {
-    let text = path.to_string_lossy();
+    let text = mount_table::mount_point_arg(path);
     if let Ok(table) = molecp_platform::procs::list_processes() {
         let mut roots: Vec<i32> = table
             .iter()
-            .filter(|e| {
-                e.program_name().is_some_and(|n| n.contains("sshfs")) && e.argv.iter().any(|a| a == text.as_ref())
-            })
+            .filter(|e| e.program_name().is_some_and(|n| n.contains("sshfs")) && e.argv.contains(&text))
             .map(|e| e.pid)
             .collect();
         roots.extend(known_pid.and_then(|p| i32::try_from(p).ok()));
@@ -1139,7 +1144,7 @@ mod tests {
             Path::new("/opt/homebrew/bin/ssh"),
             &mux,
             " reconnect,umask=0000 ",
-            true,
+            &["volname=reports".to_owned()],
         );
         assert_eq!(
             args,
@@ -1162,7 +1167,7 @@ mod tests {
             Path::new("/ssh"),
             &[],
             "",
-            false,
+            &[],
         );
         assert_eq!(
             direct[6],
@@ -1175,7 +1180,7 @@ mod tests {
             Path::new("/ssh"),
             &["ControlPath=/a b".into()],
             "",
-            false,
+            &[],
         );
         assert!(
             spaced[6].starts_with("ssh_command=/ssh -v \"ControlPath=/a b\" -o ProxyCommand=false -o BatchMode=yes,")

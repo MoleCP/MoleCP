@@ -203,6 +203,21 @@ pub fn short_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
     Some(std::ffi::OsString::from_wide(&buffer).into())
 }
 
+/// `path` is a directory reparse point (`GetFileAttributesW` – the attributes of the link itself, read from the
+/// parent volume, never from a file system mounted there). `WinFsp` mounts a file system on a folder by creating the
+/// folder as such a reparse point and removes it when the file system process ends (ADR 0064 addendum 2026-12-14).
+pub fn is_directory_reparse_point(path: &std::path::Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
+    };
+    let wide_path = wide(path.as_os_str());
+    // SAFETY: `wide_path` is NUL-terminated and outlives the call; the function only reads it.
+    let attributes = unsafe { GetFileAttributesW(wide_path.as_ptr()) };
+    attributes != INVALID_FILE_ATTRIBUTES
+        && attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+}
+
 /// The command line of `pid` split like the C runtime does (`NtQueryInformationProcess` with
 /// `ProcessCommandLineInformation`, Windows 8.1+, then `CommandLineToArgvW`). Needs only limited query access – the
 /// askpass peer check reads the asking `ssh.exe`'s argv for `LoginContext` (ADR 0064).

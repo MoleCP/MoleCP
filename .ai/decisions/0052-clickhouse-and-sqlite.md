@@ -74,3 +74,20 @@ default on, with an info button on pros and cons"):
   current copy; storing one form removes the other.
 - Not done: reading an old copy while the server is unreachable – its unchanged state cannot be checked then.
 
+
+## Addendum 2026-12-14 – ClickHouse over HTTP (`protocol: http`)
+`clickhouse-client` has no official Windows build (ADR 0064), and the user wants every module there. A ClickHouse
+database module may say `protocol: http` (default `native`): the Data tab and MCP then talk to the server's HTTP
+interface (usually `host:8123`, through the module's tunnel like every database) with the system curl – on every OS,
+not a Windows special case, so it is tested with the same `testenv` server (`clickhouse-http` module).
+- The request is a curl config on stdin (`-q -sS --fail-with-body -K -`): URL, login headers `X-ClickHouse-User` /
+  `X-ClickHouse-Key` and the statement as body – the password never reaches argv.
+- The URL carries the native client's settings (`molecp_sql::client::clickhouse_http_url`): `readonly=2` (the server
+  refuses writes and DDL but allows the settings below), `max_result_rows` + `result_overflow_mode=break`,
+  `max_execution_time`, `wait_end_of_query=1` (an error after the first rows is a failed request, not a cut table),
+  `default_format=TabSeparatedWithNames` + `format_tsv_null_representation=NULL` – the existing tabular parser reads
+  it. `molecp_sql::read_only::check` stays the second line, unchanged.
+- `tls` other than `prefer` = `https` with `insecure` (the certificate names the server, not `127.0.0.1` – the same
+  trade-off as the native client's `--accept-invalid-certificate`).
+- `protocol: http` is refused for other engines and for a socket target (`Connection::problem`, self-test
+  `clickhouse http`). Requirements lists curl for such a module instead of `clickhouse`.
