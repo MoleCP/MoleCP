@@ -274,6 +274,9 @@ fn serve<W: Write>(
                         answer.text.push_str(&api_hint(&arguments, env));
                         answer.text.push_str(&log_hint(&arguments, env));
                     }
+                    if name == "list_servers" && !answer.is_error {
+                        answer.text.push_str(&log_overview(env));
+                    }
                     json!({
                         "content": [{"type": "text", "text": answer.text}],
                         "isError": answer.is_error,
@@ -518,15 +521,14 @@ fn log_hint(arguments: &Value, env: &McpEnv) -> String {
             .and_then(|r| r.get("hits").cloned())
             .and_then(|h| serde_json::from_value(h).ok())
             .unwrap_or_default();
-    if hits.is_empty() {
-        return String::new();
-    }
-    let mut text = String::from("\n\nLogs that may help (access_logs, then aggregate_logs / search_logs):");
-    for (source, line) in hits.into_iter().take(8) {
-        let short: String = line.chars().take(200).collect();
-        let _ = write!(text, "\n- {source}: {short}");
-    }
-    text
+    molecp_logs::tools::keyword_pointer(&hits)
+}
+
+/// "Server logs: n log sources" for `list_servers` – an assistant asked for logs looks there first.
+fn log_overview(env: &McpEnv) -> String {
+    control::send(&env.control_socket, &json!({"op": "logOverview"}))
+        .and_then(|r| r.get("text").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// A log tool (ADR 0062): answered by the app – access, login and the run on the server stay there.

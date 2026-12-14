@@ -21,6 +21,10 @@ entries are sorted by build date, newest first.
 - **ClickHouse over HTTP**: a ClickHouse database module can use the server's HTTP interface instead of the native
   protocol (**Protocol → HTTP** in the module, target usually `host:8123`). It needs only curl, no `clickhouse`
   client – the way to read ClickHouse on Windows, which has no official client. Read-only as before.
+- **Assistants find your logs on their own**: an assistant that looks for server logs with the file tools (or in
+  the server list) is now pointed to the log tools – naming a connection that only shares logs no longer ends in
+  "Unknown file source", it lists the connection's log sources. You don't need to tell the assistant which tools to
+  use.
 - **Redis without redis-cli**: Redis modules now use MoleCP's own Redis client, so `redis-cli` is no longer needed
   (also on Windows). Only a module with TLS still needs `redis-cli`.
 

@@ -1004,7 +1004,8 @@ pub fn tools(summaries: bool) -> Vec<Value> {
         tool(
             "list_file_sources",
             "File sources the user can share with you: SFTP/SCP folders of the MoleCP connections and local folders. \
-             Shows whether each is accessed and how old its stored metadata is.",
+             Shows whether each is accessed and how old its stored metadata is. Server logs are no file sources – \
+             list_log_sources names them.",
             &json!({}),
             &[],
         ),

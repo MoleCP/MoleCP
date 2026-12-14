@@ -97,6 +97,9 @@ pub struct FileSource {
     pub max_file_size_mb: Option<u32>,
 }
 
+/// Start of the answer for a source id that is no file source (the control socket adds log pointers to it).
+pub const UNKNOWN_SOURCE: &str = "Unknown file source";
+
 /// Answer of a file tool: its text and, for `read_file` of an image or binary file, the file as MCP content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileAnswer {
@@ -414,7 +417,7 @@ impl FileAccess {
         sources(self.app.as_ref())
             .into_iter()
             .find(|s| s.id.eq_ignore_ascii_case(id.trim()))
-            .ok_or_else(|| format!("Unknown file source “{id}” – call list_file_sources"))
+            .ok_or_else(|| format!("{UNKNOWN_SOURCE} “{id}” – call list_file_sources"))
     }
 
     /// Accessed now (a remote session may have ended on its own – network change, key removed).
