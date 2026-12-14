@@ -11,6 +11,8 @@ entries are sorted by build date, newest first.
   tunnels, terminal, file browser, Data page, Monitor, APIs, remote MCP servers and the MCP server for AI
   assistants. Every module logs in on its own (Windows' OpenSSH shares no login), mounts are not available yet.
   Requirements shows `winget` commands. Not yet tested on a real Windows PC beyond the first login checks.
+  **Import from ~/.ssh/config** reads `%USERPROFILE%\.ssh\config`, the file Windows' OpenSSH client uses.
+- **Setup wizard**: "Show in Connect" has an **All** checkbox that ticks or clears every connection at once.
 - **Teams per module**: a module of a connection can belong to some of its teams – e.g. the database for
   *finance* and the Grafana forward for *sales* on the same server. In the module choose **Teams → Selected** and
   tick the teams. A team export for one team (choose the team in **Export**) contains only that team's modules and

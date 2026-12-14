@@ -17,6 +17,7 @@ import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Segmented from "../components/ui/Segmented.vue";
 import Switch from "../components/ui/Switch.vue";
+import TriCheckbox from "../components/ui/TriCheckbox.vue";
 
 const st = useSettings();
 const cs = useConnections();
@@ -101,9 +102,15 @@ const groups = computed(() => {
   }
   return [...map.entries()].map(([group, names]) => ({ group, names }));
 });
-const inConnect = (names: string[]) => names.every((n) => s.value?.connectServers.includes(n));
+const shown = (name: string) => s.value?.connectServers.includes(name) ?? false;
+const inConnect = (names: string[]) => names.every(shown);
 async function toggleGroup(names: string[]) {
-  await api.setConnect(names, !inConnect(names)).catch(() => undefined);
+  await setConnect(names, !inConnect(names));
+}
+/** Every saved connection – "All" ticks or clears them in one go (like "Connect all" in Connections). */
+const allNames = computed(() => groups.value.flatMap((g) => g.names));
+async function setConnect(names: string[], on: boolean) {
+  await api.setConnect(names, on).catch(() => undefined);
   await st.load();
 }
 
@@ -207,6 +214,10 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           </div>
           <div v-if="groups.length" class="box">
             <div class="r"><span class="section-title grow row">Show in Connect <Icon name="info" class="info" v-tip="'Ticked groups appear as rows in the Connect tab and the menu bar. The others stay available in Connections.'" /></span><span class="muted small">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }}</span></div>
+            <div class="r">
+              <TriCheckbox class="all" :states="allNames.map(shown)" label="All" v-tip="'Show all connections in the Connect tab and the menu bar – or none'" @change="setConnect(allNames, $event)" />
+              <span class="grow"></span><span class="muted small">{{ allNames.filter(shown).length }} of {{ allNames.length }} in Connect</span>
+            </div>
             <label v-for="g in groups" :key="g.group" class="r">
               <input type="checkbox" :checked="inConnect(g.names)" @change="toggleGroup(g.names)" />
               <span class="grow">{{ g.group }}</span><span class="muted small ellipsis">{{ g.names.join(", ") }}</span>
@@ -367,6 +378,7 @@ h2 { margin: 0; font-size: 17px; font-weight: 650; }
 .box > .r:first-child { border-top: none; }
 .r.top, .row.top { align-items: flex-start; }
 .r.sel { background: var(--row-select); }
+.r .all { gap: 10px; }
 .lbl { width: 100px; flex: none; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
 .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px; border-radius: 8px; text-align: left; border: 0.5px solid var(--line-strong); background: var(--pane); }
