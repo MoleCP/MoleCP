@@ -9,7 +9,9 @@ entries are sorted by build date, newest first.
 
 - **Windows: mounts** – SFTP mounts work on Windows with SSHFS-Win and WinFsp (Requirements shows the `winget`
   commands). The mount logs in with MoleCP's own login – saved passphrases, PIN dialogs and pinned host keys apply as
-  on macOS and Linux – and appears in File Explorer. Mounts end when MoleCP quits. Not yet tested on a real Windows PC.
+  on macOS and Linux – and appears in File Explorer. Mounts end when MoleCP quits. A lost connection is mounted
+  again under the **Lost mount** settings, never by sshfs on its own (that would ask for the PIN or a touch again and
+  again). Not yet tested on a real Windows PC.
 - **ClickHouse over HTTP**: a ClickHouse database module can use the server's HTTP interface instead of the native
   protocol (**Protocol → HTTP** in the module, target usually `host:8123`). It needs only curl, no `clickhouse`
   client – the way to read ClickHouse on Windows, which has no official client. Read-only as before.

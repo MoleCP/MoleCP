@@ -135,6 +135,9 @@ impl SshIdentity {
 
 pub const DEFAULT_SSHFS_OPTIONS_MACOS: &str = "reconnect,modules=iconv,from_code=UTF-8,to_code=UTF-8-MAC,umask=0000";
 pub const DEFAULT_SSHFS_OPTIONS_LINUX: &str = "reconnect";
+/// Windows: no `reconnect` – sshfs' ssh logs in itself there, and a lost connection is mounted again by the app
+/// (`mounts::without_reconnect`, ADR 0064 addendum 2026-12-14). Nothing else is needed by default.
+pub const DEFAULT_SSHFS_OPTIONS_WINDOWS: &str = "";
 
 fn yes() -> bool {
     true
@@ -142,13 +145,18 @@ fn yes() -> bool {
 fn five() -> i64 {
     5
 }
-fn default_sshfs_options() -> String {
+/// The sshfs options of a new settings file on this OS (also Settings → Network & Mounts → Default).
+pub fn default_sshfs_options_text() -> &'static str {
     if cfg!(target_os = "macos") {
         DEFAULT_SSHFS_OPTIONS_MACOS
+    } else if cfg!(windows) {
+        DEFAULT_SSHFS_OPTIONS_WINDOWS
     } else {
         DEFAULT_SSHFS_OPTIONS_LINUX
     }
-    .to_owned()
+}
+fn default_sshfs_options() -> String {
+    default_sshfs_options_text().to_owned()
 }
 fn default_mount_base() -> String {
     molecp_platform::paths::home()

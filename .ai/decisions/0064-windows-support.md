@@ -149,6 +149,14 @@ macOS / Linux release. The CI job `Windows (clippy, tests)` keeps the MSVC toolc
   - Options `idmap=user,uid=-1,gid=-1,umask=0077,volname=<name>` (`platform::mounts::sshfs_options`).
   - No unmount tool: ending sshfs unmounts (the engine's force path; the Job Object ends sshfs with the app, so
     mounts never outlive it on Windows – no orphaned mounts at launch).
+  - **No `reconnect`** (`mounts::without_reconnect`, also dropped from options a settings file carries; Windows
+    default options are empty): without a master, sshfs' `reconnect` would log in on its own after every lost
+    connection – the dialog / touch / server penalty loop `MUX_ONLY` prevents on macOS / Linux. Instead sshfs ends,
+    and the app treats sshfs ending on its own while mounted as the lost connection (`mounts_lost`, the twin of a
+    lost master): the same "Lost mount" rules – `autoRemount`, attempts, pause, at most 3 runs per 10 minutes, a new
+    attempt only while the server does not answer (`login_failed_server_down` on sshfs' own log), a rejected or
+    cancelled login stops the run.
   - **To verify on the PC:** Cygwin sshfs passes `ssh_command` and the `-F` path as expected; askpass reaches the app
     from ssh.exe under sshfs; the reparse-point check and the folder's removal after the kill; the options above;
-    File Explorer shows the volume name; quitting ends every mount.
+    File Explorer shows the volume name; quitting ends every mount; sshfs ends (not hangs) when the connection drops
+    and the app mounts again.

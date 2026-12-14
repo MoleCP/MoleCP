@@ -58,7 +58,7 @@ Run `MoleCP_<version>_x64-setup.exe`. It installs for your user only – no admi
 What differs from macOS and Linux:
 
 - **One login per module.** Windows' OpenSSH cannot share one login between connections, so every tunnel, file browser and terminal logs in on its own – with a security key that is one touch each.
-- **Mounts** need WinFsp and SSHFS-Win (Requirements shows the `winget` commands). A mount appears in File Explorer at its mount folder and logs in with MoleCP's own login; it ends when MoleCP quits.
+- **Mounts** need WinFsp and SSHFS-Win (Requirements shows the `winget` commands). A mount appears in File Explorer at its mount folder and logs in with MoleCP's own login; it ends when MoleCP quits. When the connection drops, MoleCP mounts it again under the **Lost mount** settings (Settings → Network & Mounts), like on macOS and Linux.
 - **OpenSSH**: Windows 10 ships OpenSSH 8.1, which cannot use security keys and is older than MoleCP needs – Requirements offers `winget install --exact --id Microsoft.OpenSSH.Preview` (Windows 11 ships a current one).
 - **ClickHouse** has no Windows client: set the database module's **Protocol** to **HTTP** (target usually `host:8123`) – curl, which Windows ships, reads it. **Redis** needs no client (MoleCP has its own), except for a module with TLS.
 - Saved passwords and PINs are sealed like on the other systems; their key is in the **Windows Credential Manager** (generic credential `MoleCP/master-key`). Terminals open in Windows Terminal (else a console window).

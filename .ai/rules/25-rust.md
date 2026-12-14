@@ -69,7 +69,8 @@ general rules in `15-coding.md` apply as well.
   from `getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo` only – never touch the mount point.
   Windows (ADR 0064 addendum 2026-12-14): SSHFS-Win's Cygwin sshfs on WinFsp with the Win32 `ssh.exe` as
   `ssh_command` (our config + askpass), the mount point must not exist before, mounted = the folder is a directory
-  reparse point (`GetFileAttributesW` only), unmount = end sshfs (no tool).
+  reparse point (`GetFileAttributesW` only), unmount = end sshfs (no tool). Never `reconnect` there (no master
+  → sshfs' ssh would log in again and again): sshfs ending while mounted = lost connection → the app's remount rules.
 - **Dialogs**: askpass/approval windows on all Spaces and over full-screen apps on macOS; Linux/Wayland may refuse to
   focus a new window → also send a notification whose action focuses the dialog. No Return/Escape on decisions.
 - **Paths**: from `Paths` only (macOS Application Support, Linux XDG). `-F` config path without spaces (ssh passes it

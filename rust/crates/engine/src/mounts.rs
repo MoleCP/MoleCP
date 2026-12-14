@@ -16,7 +16,7 @@ use molecp_platform::mounts::{self as mount_table, UnmountMode};
 use molecp_ssh::ssh_output::{self, LoginPhase};
 use serde::Serialize;
 
-use crate::config::Tools;
+use crate::config::{SessionStrategy, Tools};
 use crate::drops::ReconnectLimiter;
 use crate::engine::{Engine, Fx, State};
 use crate::process::{self, LogBuffer, Proc, spawn_thread};
@@ -86,10 +86,26 @@ impl MountStatus {
 /// askpass out in any case. The app notices the lost master and ends the mount (`mounts_master_lost`).
 pub const MUX_ONLY: [&str; 4] = ["-o", "ProxyCommand=false", "-o", "BatchMode=yes"];
 
+/// The user's sshfs options without `reconnect`, for a mount whose ssh logs in itself (`SessionStrategy::Direct`,
+/// Windows – ADR 0064 addendum 2026-12-14). There `reconnect` is the loop [`MUX_ONLY`] prevents over a master: every
+/// lost connection starts an own login of sshfs' ssh, again and again – touches, one-time code dialogs, server
+/// penalties – while the app's "Lost mount" rules (attempts, pause, stop on a rejected login) never see it. Without
+/// it sshfs ends when the connection is lost, and the app mounts again under those rules
+/// ([`Engine::mounts_lost`]). Left out instead of refused: the macOS / Linux default and a synced settings file
+/// carry it.
+pub fn without_reconnect(extra: &str) -> String {
+    extra
+        .split(',')
+        .map(str::trim)
+        .filter(|o| !o.is_empty() && *o != "reconnect")
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// sshfs arguments. sshfs splits `ssh_command` at spaces (quotes allowed) and the `-o` list at commas.
 /// `os_options`: `mount_table::sshfs_options` (macOS `volname` – Linux FUSE rejects it; Windows owner / umask). With
 /// `mux` (over a master) sshfs' ssh gets [`MUX_ONLY`]; without (no master, `SessionStrategy::Direct`) it logs in
-/// itself.
+/// itself – then sshfs' `reconnect` is left out of the user's options ([`without_reconnect`]).
 pub fn sshfs_args(
     config: &Path,
     remote: &str,
@@ -120,9 +136,13 @@ pub fn sshfs_args(
     options.extend(os_options.iter().cloned());
     options.push("ServerAliveInterval=15".into());
     options.push("ServerAliveCountMax=3".into());
-    let extra = extra.trim();
+    let extra = if mux.is_empty() {
+        without_reconnect(extra)
+    } else {
+        extra.trim().to_owned()
+    };
     if !extra.is_empty() {
-        options.push(extra.to_owned());
+        options.push(extra);
     }
     vec![
         "-f".into(),
@@ -516,10 +536,17 @@ impl Engine {
     /// mount no longer needs its session master – it is released (ended unless a terminal, a file browser or an AI
     /// file session uses it, like the browser's `session_release`). Not while a tear-down restarts the mount (network
     /// change, key removal: those end the masters themselves, after the mount is gone).
+    ///
+    /// Without a master (`SessionStrategy::Direct`, Windows) sshfs' own ssh carries the connection and sshfs runs
+    /// without `reconnect` ([`without_reconnect`]): sshfs ending on its own while mounted is the lost connection – the
+    /// twin of a lost master ([`Self::mounts_lost`]). A failed remount attempt because the server is still down is
+    /// marked like the master login's (`remount_down`, no error shown between the attempts).
     fn mount_process_ended(&self, id: &str, path: &Path, code: i32, pid: u32) {
         let output = process::read_text(&self.cfg.paths.mount_log(id));
         let cancelled = self.hooks.login_was_cancelled(pid);
         let mounted = mount_table::is_mounted(path);
+        let direct = self.strategy() == SessionStrategy::Direct;
+        let mut lost = false;
         let release = self.update(|st, fx| {
             if st.mounts.procs.get(id).is_some_and(|p| p.pid() == pid) {
                 st.mounts.procs.remove(id);
@@ -528,11 +555,20 @@ impl Engine {
                 return None;
             }
             if !st.mounts.status(id).is_mounting() {
+                lost = direct
+                    && !mounted
+                    && st.mounts.status(id) == MountStatus::Mounted
+                    && !st.mounts.busy.contains(id)
+                    && !st.mounts.procs.contains_key(id);
                 return Self::mount_released_master(st, id);
             }
             st.mounts.busy.remove(id);
             if mounted {
                 st.mounts.set(fx, id, MountStatus::Mounted);
+                return None;
+            }
+            if direct && st.mounts.is_remounting(id) && ssh_output::login_failed_server_down(&output) {
+                st.mounts.remount_down.insert(id.to_owned());
                 return None;
             }
             let raw = first_message(&output).unwrap_or_else(|| format!("sshfs exited with code {code}"));
@@ -543,6 +579,13 @@ impl Engine {
         self.hooks.note_output(&output, pid);
         if let Some(master) = release {
             self.session_release(&master);
+        }
+        if lost {
+            self.lock()
+                .mounts
+                .log(id)
+                .append(&format!("sshfs ended (code {code}) – {MASTER_LOST}\n"));
+            self.mounts_lost(vec![id.to_owned()]);
         }
     }
 
@@ -760,12 +803,18 @@ impl Engine {
                 .map(|(id, _)| id.clone())
                 .collect()
         };
+        self.mounts_lost(ids);
+    }
+
+    /// The connection of these mounts is gone (their master, or – without a master – sshfs itself): end what is left
+    /// of each mount, then mount it again under the "Lost mount" rules ([`Self::mounts_remount`]) or report it.
+    pub(crate) fn mounts_lost(&self, ids: Vec<String>) {
         if ids.is_empty() {
             return;
         }
         let Some(me) = self.arc() else { return };
         let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
-        spawn_thread("molecp-mount-master-lost", move || {
+        spawn_thread("molecp-mount-lost", move || {
             for id in ids {
                 if me.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
                     return;
@@ -885,11 +934,15 @@ impl Engine {
             } else {
                 MountStatus::Unmounted
             };
+            // the login's output: the master's session log, or sshfs' own log when its ssh logs in itself
+            let login_log = if self.strategy() == SessionStrategy::Direct {
+                Some(self.cfg.paths.mount_log(id))
+            } else {
+                master.map(|m| self.cfg.paths.session_log(&m))
+            };
             let down = marked_down
                 || (matches!(status, MountStatus::Failed { .. })
-                    && master.is_some_and(|m| {
-                        ssh_output::login_failed_server_down(&process::read_text(&self.cfg.paths.session_log(&m)))
-                    }));
+                    && login_log.is_some_and(|log| ssh_output::login_failed_server_down(&process::read_text(&log))));
             let step = remount_step(&status, down, attempt, max);
             if step == RemountStep::Retry {
                 continue;
@@ -1172,6 +1225,25 @@ mod tests {
         assert_eq!(
             direct[6],
             "ssh_command=/ssh -v,ServerAliveInterval=15,ServerAliveCountMax=3"
+        );
+        // its own login (no master): sshfs' reconnect would log in again and again – left out, the rest kept
+        let direct = sshfs_args(
+            Path::new("/c"),
+            "a:/p",
+            Path::new("/m/x"),
+            Path::new("/ssh"),
+            &[],
+            " reconnect, idmap=user ,reconnect",
+            &[],
+        );
+        assert_eq!(
+            direct[6],
+            "ssh_command=/ssh -v,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user"
+        );
+        assert_eq!(without_reconnect("reconnect"), "");
+        assert_eq!(
+            without_reconnect("reconnect_delay=5,umask=0077"),
+            "reconnect_delay=5,umask=0077"
         );
         let spaced = sshfs_args(
             Path::new("/c"),

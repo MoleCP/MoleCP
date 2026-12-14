@@ -8,7 +8,7 @@ use molecp_core::models::DatabaseEngine;
 use molecp_data::registration::{self, Client, Setup, Status};
 use molecp_engine::events::Event;
 use molecp_engine::servers::View;
-use molecp_engine::settings::{DEFAULT_SSHFS_OPTIONS_LINUX, DEFAULT_SSHFS_OPTIONS_MACOS, Settings};
+use molecp_engine::settings::Settings;
 use molecp_platform::autostart::{self, AutostartStatus, LaunchTarget};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -535,11 +535,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         terminal_app_name,
         servers_path: Some(tilde(&super::editor::store_path())),
         has_saved_secrets: core.auth.has_saved_secrets(),
-        default_sshfs_options: if cfg!(target_os = "macos") {
-            DEFAULT_SSHFS_OPTIONS_MACOS
-        } else {
-            DEFAULT_SSHFS_OPTIONS_LINUX
-        },
+        default_sshfs_options: molecp_engine::settings::default_sshfs_options_text(),
         tools: Tools {
             sshfs: ToolStatus {
                 found: molecp_engine::config::Tools::sshfs(&settings.sshfs_path).is_some(),
