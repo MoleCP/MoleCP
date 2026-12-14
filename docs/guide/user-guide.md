@@ -97,7 +97,7 @@ Afterwards delete the app itself: move `MoleCP.app` to the Trash, delete the App
 
 ## 3. First start: import your team's connections
 
-At the very first start MoleCP opens a **setup wizard**: requirements, your SSH login, your connections (import a file, take over servers from `~/.ssh/config`, create one or later), security, how the app runs and AI assistants. Every option is explained in a sentence (the **(i)** icon has the details) and applies right away; **Skip setup** keeps the defaults. **Settings → General → Run Setup Again** opens it again later.
+At the very first start MoleCP opens a **setup wizard**: requirements, your SSH login, your connections (import a file, take over servers from `~/.ssh/config` (Windows: `%USERPROFILE%\.ssh\config`), create one or later; **Show in Connect** picks the groups for the Connect page, **All** ticks or clears every connection), security, how the app runs and AI assistants. Every option is explained in a sentence (the **(i)** icon has the details) and applies right away; **Skip setup** keeps the defaults. **Settings → General → Run Setup Again** opens it again later.
 
 Without connections the Connect page offers **Open Connections…** – it opens **Connections**. Click **Import…** and choose the file you got from your team (for example `connections_team_sales.yaml`). MoleCP asks how to treat it:
 
