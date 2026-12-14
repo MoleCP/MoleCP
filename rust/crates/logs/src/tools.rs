@@ -434,6 +434,62 @@ pub fn list_text(sources: &[Listed], others: usize) -> String {
     text
 }
 
+// MARK: Pointers from other tools
+
+/// A log source as another tool's answer names it: assistants looked for logs with the file or database tools
+/// ("Unknown file source files:<connection>", 2026-12-14) – the user should not need to know that MoleCP shares
+/// server logs as log sources, not as files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pointer {
+    pub id: String,
+    pub format: String,
+    /// `ai: named` – only when the user names it.
+    pub named: bool,
+}
+
+const USE: &str = "access_logs asks the user, then aggregate_logs (counts, top values) or search_logs";
+
+/// Appended to a file tool's "unknown source" answer when the named connection has log modules.
+pub fn connection_pointer(connection: &str, sources: &[Pointer]) -> String {
+    if sources.is_empty() {
+        return String::new();
+    }
+    let mut text =
+        format!("\n\n“{connection}” shares its server logs as log sources, not as files – use the log tools ({USE}):");
+    for s in sources {
+        let _ = write!(
+            text,
+            "\n- {} ({} log{})",
+            s.id,
+            s.format,
+            if s.named { ", explicit only" } else { "" }
+        );
+    }
+    text
+}
+
+/// Log sources matching a search (`find_data`, `find_files`) – `hits` as [`crate`]'s keyword search returns them.
+pub fn keyword_pointer(hits: &[(String, String)]) -> String {
+    if hits.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("\n\nLogs that may help (log tools – {USE}):");
+    for (source, line) in hits.iter().take(8) {
+        let short: String = line.chars().take(200).collect();
+        let _ = write!(text, "\n- {source}: {short}");
+    }
+    text
+}
+
+/// One line for `list_servers` / `list_file_sources`: logs are listed elsewhere.
+pub fn overview_pointer(shared: usize) -> String {
+    match shared {
+        0 => String::new(),
+        1 => format!("\n\nServer logs: 1 log source is shared – {LIST} names it ({USE})."),
+        n => format!("\n\nServer logs: {n} log sources are shared – {LIST} names them ({USE})."),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

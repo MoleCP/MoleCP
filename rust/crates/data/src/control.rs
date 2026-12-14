@@ -40,6 +40,7 @@
 //! {"op":"logTools"}              → {"ok":true,"tools":[…]} – the log tools while a log module is shared (ADR 0062)
 //! {"op":"logs","name":"…","arguments":{…}} → {"ok":true,"text":"…","isError":false|true} – asks before access
 //! {"op":"logFind","keywords":"…"} → {"ok":true,"hits":[[source, "format log, fields: …"],…]} – for find_data
+//! {"op":"logOverview"}           → {"ok":true,"text":"…"} – the "Server logs: n log sources" line for list_servers
 //! {"op":"apiFind","keywords":"…"} → {"ok":true,"hits":[[api, "operationId GET /path – summary"],…]} – visible
 //!                                   operations for a find_data answer (never excluded ones)
 //! {"op":"logStart","tool":"…","arguments":{…},"session":<pid>} → {"ok":true,"call":"<id>"|null} – MCP activity log
@@ -290,7 +291,8 @@ impl ControlHandler {
             dialog: &self.dialog,
             client: requester,
         };
-        let result = files.call(name, &arguments, &asker);
+        let mut result = files.call(name, &arguments, &asker);
+        self.point_to_logs(name, &arguments, &mut result);
         if name == "read_file" && result.is_ok() {
             let arg = |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or_default();
             if let Some((size, sha256)) = files.file_version(arg("source"), arg("path")) {
@@ -313,6 +315,26 @@ impl ControlHandler {
                 reply
             }
             Err(text) => json!({"ok": true, "text": text, "isError": true}),
+        }
+    }
+
+    /// Server logs are log sources, not files: assistants that look for them with the file tools get pointed to the
+    /// log tools – the user should not need to know how MoleCP shares them (2026-12-14: `access_files` on a connection
+    /// with only log modules answered "Unknown file source" and the assistant gave up).
+    fn point_to_logs(&self, name: &str, arguments: &Value, result: &mut Result<crate::files::FileAnswer, String>) {
+        let Some(logs) = locked(&self.logs).clone() else { return };
+        let arg = |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or_default();
+        match (name, result) {
+            ("list_file_sources", Ok(answer)) => answer.text.push_str(&logs.overview_pointer()),
+            ("find_files", Ok(answer)) => {
+                answer
+                    .text
+                    .push_str(&molecp_logs::tools::keyword_pointer(&logs.find(arg("keywords"))));
+            }
+            (_, Err(text)) if text.starts_with(crate::files::UNKNOWN_SOURCE) => {
+                text.push_str(&logs.connection_pointer(arg("source")));
+            }
+            _ => {}
         }
     }
 
@@ -550,6 +572,16 @@ impl ControlHandler {
                     .map(|l| l.find(keywords))
                     .unwrap_or_default();
                 json!({"ok": true, "hits": hits})
+            }
+            Some("logOverview") => {
+                if !self.app.settings().mcp_enabled {
+                    return error(DISABLED);
+                }
+                let text = locked(&self.logs)
+                    .as_ref()
+                    .map(|l| l.overview_pointer())
+                    .unwrap_or_default();
+                json!({"ok": true, "text": text})
             }
             Some("logs") => {
                 if !self.app.settings().mcp_enabled {

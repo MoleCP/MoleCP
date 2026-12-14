@@ -991,6 +991,44 @@ impl LogAccess {
         hits
     }
 
+    /// For a file tool's "unknown source" answer: the log sources of the connection the assistant named
+    /// (`files:<connection>[/…]`, `log:…` or the bare name) – the user named it, so `ai: named` ones are listed too.
+    pub fn connection_pointer(&self, wanted: &str) -> String {
+        let wanted = wanted.trim();
+        let name = wanted.split_once(':').map_or(wanted, |(_, rest)| rest);
+        let connection = name.split('/').next().unwrap_or_default();
+        if connection.is_empty() {
+            return String::new();
+        }
+        let shared: Vec<LogSource> = sources(self.app.as_ref())
+            .into_iter()
+            .filter(|s| s.ai != AiAccess::Off && s.connection.eq_ignore_ascii_case(connection))
+            .collect();
+        let Some(first) = shared.first() else {
+            return String::new();
+        };
+        let pointers: Vec<log_tools::Pointer> = shared
+            .iter()
+            .map(|s| log_tools::Pointer {
+                id: s.id.clone(),
+                format: s.module.format.as_str().to_owned(),
+                named: s.ai == AiAccess::Named,
+            })
+            .collect();
+        log_tools::connection_pointer(&first.connection, &pointers)
+    }
+
+    /// For `list_servers` / `list_file_sources`: how many log sources `list_log_sources` shows.
+    pub fn overview_pointer(&self) -> String {
+        let shared = sources(self.app.as_ref()).iter().filter(|s| self.offered(s)).count();
+        log_tools::overview_pointer(shared)
+    }
+
+    /// Listed by `list_log_sources`: `ai: auto`, or `ai: named` once the user allowed access.
+    fn offered(&self, s: &LogSource) -> bool {
+        s.ai == AiAccess::Auto || (s.ai == AiAccess::Named && self.logs.is_open(self.remote.as_ref(), s))
+    }
+
     fn require_access(&self, source: &LogSource, asker: &Asker<'_>) -> Result<(), String> {
         if self.logs.is_open(self.remote.as_ref(), source) {
             return Ok(());
@@ -1043,13 +1081,8 @@ impl LogAccess {
     ) -> Result<String, String> {
         if name == log_tools::LIST {
             let all = sources(self.app.as_ref());
-            let shown: Vec<log_tools::Listed> = all
-                .iter()
-                .filter(|s| {
-                    s.ai == AiAccess::Auto || (s.ai == AiAccess::Named && self.logs.is_open(self.remote.as_ref(), s))
-                })
-                .map(|s| self.listed(s))
-                .collect();
+            let shown: Vec<log_tools::Listed> =
+                all.iter().filter(|s| self.offered(s)).map(|s| self.listed(s)).collect();
             let others = all
                 .iter()
                 .filter(|s| s.ai == AiAccess::Named)

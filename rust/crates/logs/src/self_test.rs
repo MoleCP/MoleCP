@@ -21,6 +21,36 @@ pub fn run(c: &mut Checks) {
     formats(c);
     catalog(c);
     live(c);
+    pointers(c);
+}
+
+fn pointers(c: &mut Checks) {
+    use crate::tools::{Pointer, connection_pointer, keyword_pointer, overview_pointer};
+    let sources = [
+        Pointer {
+            id: "log:web/access".into(),
+            format: "pattern".into(),
+            named: false,
+        },
+        Pointer {
+            id: "log:web/audit".into(),
+            format: "csv".into(),
+            named: true,
+        },
+    ];
+    let text = connection_pointer("web", &sources);
+    c.expect(
+        text.contains("log:web/access (pattern log)")
+            && text.contains("log:web/audit (csv log, explicit only)")
+            && text.contains("access_logs")
+            && connection_pointer("web", &[]).is_empty()
+            && keyword_pointer(&[]).is_empty()
+            && keyword_pointer(&[("log:web/access".into(), "pattern log, fields: status".into())])
+                .contains("- log:web/access: pattern log")
+            && overview_pointer(0).is_empty()
+            && overview_pointer(2).contains("2 log sources"),
+        "logs: other tools point to the shared log sources",
+    );
 }
 
 fn values(c: &mut Checks) {
@@ -157,7 +187,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 13);
+        assert_eq!(c.results.len(), 14);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }
