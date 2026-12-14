@@ -46,7 +46,8 @@
   leave the key stuck until re-plugged).
 - App not reachable (quit/killed, sshfs still reconnecting): helpers serialize with a file lock on `<socket>.lock`
   (`molecp-askpass` `fallback.rs`), keep retrying the socket while waiting (restarted app takes over), and never
-  read/write the secret store (one macOS prompt per helper process otherwise).
+  read/write the secret store (one macOS prompt per helper process otherwise). Windows has no fallback: the helper
+  answers CANCEL (a touch notice ends at once) – ADR 0064 addendum 2026-12-13.
 - Host key prompts ("continue connecting") get an Accept/Reject dialog answering `yes`/`no`.
 - Dialogs that pop up unasked (askpass, MCP approval) are visible on all workspaces and over full-screen apps
   (`visible_on_all_workspaces`, else they wait unseen on the desktop Space behind a full-screen app) and have no

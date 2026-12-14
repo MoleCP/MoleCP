@@ -380,6 +380,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // a /bin/sh child
     #[test]
     fn proc_terminate_and_exit_code() {
         let mut cmd = command(Path::new("/bin/sh"), &["-c".into(), "sleep 30; :".into()], &[]);

@@ -8,6 +8,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// This user as text for per-user file and pipe names: the uid on Unix, the SID on Windows (ADR 0064). Not a secret
+/// and not a security check on its own – ownership checks use the OS (`peer`, `fs`).
+pub fn user_key() -> String {
+    #[cfg(unix)]
+    {
+        crate::ffi::uid().to_string()
+    }
+    #[cfg(windows)]
+    {
+        crate::ffi::windows::user_sid().unwrap_or_else(|| "unknown".into())
+    }
+}
+
 /// A random (version 4 layout) UUID in upper case. `RandomState` is seeded from the OS's randomness per process;
 /// time and a counter keep ids of one process distinct.
 pub fn new_uuid() -> String {
@@ -41,12 +54,18 @@ pub fn new_uuid() -> String {
     )
 }
 
-/// Cryptographically random bytes from the OS (`/dev/urandom`) – for OAuth PKCE verifiers and `state` (ADR 0034).
-/// Fails visibly instead of falling back to weaker randomness.
+/// Cryptographically random bytes from the OS (`/dev/urandom`; Windows `BCryptGenRandom` – ADR 0064) – for OAuth
+/// PKCE verifiers and `state` (ADR 0034), the master key and seals. Fails visibly instead of falling back to weaker
+/// randomness.
 pub fn random_bytes(count: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
     let mut buffer = vec![0u8; count];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    }
+    #[cfg(windows)]
+    crate::ffi::windows::random_fill(&mut buffer)?;
     Ok(buffer)
 }
 

@@ -400,7 +400,7 @@ impl Engine {
     }
 
     pub(crate) fn config_arg(&self) -> String {
-        self.cfg.paths.config_file().to_string_lossy().into_owned()
+        molecp_platform::paths::ssh_config_arg(&self.cfg.paths.config_file())
     }
 
     // MARK: Security key, network (key plugged / removed, network change)

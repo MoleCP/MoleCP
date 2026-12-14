@@ -1,5 +1,5 @@
 # 0028 Linux support with (almost) the same feature set; Windows prepared, not built
-**Status:** accepted (2026-11-21), done – extends 0001. Plan: `.ai/plan/2026-11-linux.md`.
+**Status:** accepted (2026-11-21), done – extends 0001. Plan: `.ai/plan/2026-11-linux.md`. Windows: ADR 0064 (2026-12-13).
 
 **Context:** The app should also run on Linux with (almost) the same feature set, later maybe on Windows. The stack
 (Rust + Tauri 2, ADR 0001) runs on all three; what differs is the OS layer: secrets, tray, security key hot-plug,

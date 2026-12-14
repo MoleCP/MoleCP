@@ -1,6 +1,6 @@
 # Project: MoleCP
 
-Desktop app for macOS and Linux (Rust + Tauri 2, Vue 3 frontend; ADR 0001; Windows prepared, not built – ADR 0028) to manage
+Desktop app for macOS and Linux (Rust + Tauri 2, Vue 3 frontend; ADR 0001; Windows in progress – ADR 0028, 0064) to manage
 SSH port forwards, SFTP mounts, a file browser, terminal sessions and read-only database access (Data tab, MCP server
 for AI assistants) for the connections in `connections.yaml` (ADR 0033: connections with modules – terminal, files,
 mount, database, port forward, remote MCP server), and to generate an SSH config from them.
@@ -148,21 +148,23 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/paths.rs` | Where the app reads and writes files and sockets, per OS |
 | `platform/src/fs.rs` | 0600/0700, atomic writes, writing through symlinks |
 | `platform/src/memfile.rs` | Memory file for a decrypted `SQLite` copy (Linux memfd, macOS 0600 temp file – ADR 0052) |
-| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service, the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
+| `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service / Windows Credential Manager (ADR 0064), the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
-| `platform/src/fido.rs` | Security key plugged in? (IOKit / udev, usage page `0xF1D0`, never opens the device) |
-| `platform/src/net.rs` | Network change detection (LAN ↔ WLAN) |
+| `platform/src/fido.rs` | Security key plugged in? (IOKit / udev / Windows device manager, usage page `0xF1D0`, never opens the device) |
+| `platform/src/net.rs` | Network change detection (LAN ↔ WLAN; Windows: adapter list polled) |
 | `platform/src/mounts.rs` | Mount table (`getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo`) and unmount helpers |
 | `platform/src/peer.rs` | IPC sockets and peer lookups for the askpass peer check (ADR 0022) |
 | `platform/src/command.rs` | `command()` for external tools: children get no AppImage library/data paths |
 | `platform/src/desktop.rs` | Linux AppImage: desktop entry + hicolor icon so Wayland shows the logo as window icon |
 | `platform/src/procs.rs` | Parent pid, executable path, argv, process list, descendants, signals |
-| `platform/src/terminal.rs` | Opens a terminal running a command script |
-| `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart) |
+| `platform/src/terminal.rs` | Opens a terminal running a command script (Windows: Windows Terminal or a console window with an argument array – ADR 0064) |
+| `platform/src/tools.rs` | Where external programs are installed per OS: ssh, curl, AWS CLI candidates, `.exe` names, Windows database client folders (ADR 0064) |
+| `platform/src/autostart.rs` | "Open at login" (LaunchAgent / XDG autostart / Windows Run value) |
 | `platform/src/notify.rs` | Notifications with a click action (dropped tunnels) |
 | `platform/src/time.rs` | Local timestamps without a date crate |
 | `platform/src/ids.rs` | UUID text for connections/logins/query tabs; OS randomness (`/dev/urandom`) for OAuth |
-| `platform/src/ffi.rs` / `platform/src/ffi/auth.rs` | The only `unsafe`: thin libc / framework wrappers |
+| `platform/src/ffi.rs` / `platform/src/ffi/auth.rs` / `platform/src/ffi/windows.rs` | The only `unsafe`: thin libc / framework / Win32 wrappers (Windows: user SID, local time, process lookups and argv, private DACL, 8.3 paths, the Job Object – ADR 0064) |
+| `platform/src/pipe.rs` / `platform/src/ffi/pipe.rs` | Windows IPC (ADR 0064): named pipes `molecp-<name>-<SID>` behind the `LocalListener` / `LocalStream` API – user-only DACL, server/client SID checks, overlapped reads with timeout and cancel |
 | `auth/src/lib.rs` | Askpass server and secrets layer root (security critical – `30-ssh-security-keys.md`) |
 | `auth/src/server.rs` | Askpass unix socket, peer check (ADR 0004, 0022) |
 | `auth/src/coordinator.rs` | One dialog at a time, one ssh per security key operation, touch notices, cancelled logins |
@@ -223,7 +225,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/core.rs` | Central app state: engine, auth, data |
 | `app/src/auth_setup.rs` / `app/src/dialogs.rs` | Askpass layer with dialog windows as presenter; MCP approval dialog |
 | `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
-| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux left click, ADR 0032), Linux `ksni` menu (right click) |
+| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux / Windows left click, ADR 0032 / 0064), Linux `ksni` menu and Windows native menu from one model (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |

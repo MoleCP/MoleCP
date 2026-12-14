@@ -55,7 +55,9 @@ general rules in `15-coding.md` apply as well.
   panel window (ADR 0032: placed at the click on X11, by the compositor on Wayland, focus via the host's XDG
   activation token), right click = a flat native DBusMenu (see the mapping in the plan), attention icon for touch notices, tooltip for status. No Qt (a second GUI
   toolkit/event loop next to WebKitGTK). GNOME needs the AppIndicator extension → Requirements; the app must be fully
-  usable from the main window when no tray exists.
+  usable from the main window when no tray exists. Windows (ADR 0064): Tauri tray with the colored Linux icons (the
+  SF Symbols PNGs are compiled into the macOS build only), left click = panel at the icon, right click = a native
+  menu built from the Linux tray's `model` – rebuilt only when the model changed (a rebuild closes an open menu).
 - **Security key hot-plug**: macOS IOKit matching notification (usage page `0xF1D0`, never open the device); Linux
   udev monitor on `hidraw`, usage page from the report descriptor in sysfs (never open `/dev/hidraw*`).
 - **Askpass peer check**: macOS `LOCAL_PEERPID` + `proc_pidpath`; Linux `SO_PEERCRED` + `/proc/<pid>/exe`
@@ -84,6 +86,9 @@ general rules in `15-coding.md` apply as well.
 - The tray/panel and the main window are created hidden at start; the app starts without a window (menu bar mode).
 - Synchronous Tauri commands run on the main thread: anything that blocks (processes, files, secret store, native
   panels) goes into an `async` command with `tauri::async_runtime::spawn_blocking`.
+- A command that may create a window is `async`: a synchronous command runs on the main thread, and building a web
+  view there deadlocks on Windows (WebView2 – "Open Connect" in the setup did nothing, 2026-12-13). Internal callers
+  use a plain helper (`commands::open_main`).
 - Tauri cannot tell a missing argument from `null` for `Option<T>` parameters – where the contract distinguishes them
   ("unchanged" vs "default"), read the raw payload.
 - Engine event handlers must not call back into the engine synchronously (it may emit while holding its lock) –
@@ -110,7 +115,16 @@ general rules in `15-coding.md` apply as well.
     `…-<arch>`) – Docker Desktop on the Mac emulates out of the box, a Linux host needs QEMU user emulation
     (`qemu-user-static` + binfmt). `MOLECP_LINUX_PLATFORM=amd64|arm64` builds only that one. Most Linux desktops
     (CachyOS, Ubuntu) are x86_64. Dev install guide for CachyOS: `docs/linux-cachyos-dev.md`.
-  - `rust/build.sh --windows` – reserved, exits with a message until Windows is built (ADR 0028).
+  - `rust/build.sh --windows` – Windows x64 (ADR 0064): `x86_64-pc-windows-gnu` in the Linux build container (MinGW
+    links it – MSVC would need Microsoft's SDK downloaded into the build), Tauri's NSIS bundler with the system
+    `makensis` → `rust/release/MoleCP_<version>_x64-setup.exe` (per user, `tauri.windows.conf.json`). arm64 later.
+  - Windows cross-check from Linux (ADR 0064; the CI job `Windows (clippy, tests)` is the real check):
+    `rustup target add x86_64-pc-windows-gnu`, `apt-get install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64`
+    (Tauri's resource step needs `windres` + `gcc`), an existing `ui/dist` (`mkdir -p ui/dist` is enough), then
+    `cargo clippy --target x86_64-pc-windows-gnu --workspace --all-targets -- -D warnings`. Only compiles – tests run
+    on the Windows runner / the test PC.
+    On the Windows PC itself use the MSVC toolchain: the GNU one fails with "dlltool.exe not found" (`windows-sys`
+    links with `raw-dylib`) unless MinGW's binutils are on `PATH`.
   - `rust/docker/linux.sh cargo test|clippy …` – headless Linux checks.
 - Arch / CachyOS (checked in an `archlinux` container): Requirements shows `pacman -S --needed …` (`Distro::Pacman`);
   only MariaDB's client exists (`mariadb-clients`) – it reads MySQL 8.4 with the app's arguments; invoked as `mysql`
@@ -208,6 +222,12 @@ general rules in `15-coding.md` apply as well.
   `molecp-askpass` `tests/end_to_end.rs`, other tests each run). Copy with `cp` in a child process
   (`copy_executable` there); the engine tests write their fake scripts the same way (`common::script`).
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
+- Windows treats an executable without a manifest whose name contains `update`, `setup`, `install` or `patch` as an
+  installer and asks for elevation – the test binary `tests/updater.rs` never ran on the test PC (os error 740; the
+  CI runner is an administrator). Keep those words out of test and binary names (ADR 0064 addendum 2).
+- Windows sockets reset a connection closed with unread data – a test HTTP server must read the whole request
+  before answering, or curl loses the answer. Windows' curl writes stderr in text mode (`\n` → `\r\n`): parsers of
+  tool output split lines tolerantly (`monitor::parse_write_out`, seen 2026-12-13 on the Windows runner).
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.

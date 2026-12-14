@@ -357,7 +357,7 @@ pub async fn data_table_open(
     } else {
         locked(&data.0.main_pending).open_table = Some(open);
     }
-    crate::commands::open_main_window(app, Some("data".to_owned()), None);
+    crate::commands::open_main(&app, Some("data"), None);
     Ok(())
 }
 
@@ -430,7 +430,7 @@ pub async fn data_query_open(
     } else {
         locked(&data.0.main_pending).open_query = Some(open);
     }
-    crate::commands::open_main_window(app, Some("data".to_owned()), None);
+    crate::commands::open_main(&app, Some("data"), None);
     Ok(query)
 }
 

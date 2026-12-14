@@ -1,5 +1,5 @@
 # Windows version
-Status: planned (2026-12-13) – supersedes `2026-11-windows.md` (on hold since 2026-11-29; the secrets question it
+Status: in progress (2026-12-13: phase 0 – compiles, CI job; ADR 0064) – supersedes `2026-11-windows.md` (on hold since 2026-11-29; the secrets question it
 waited for is settled by ADR 0043/0059). Extends ADR 0028 ("Windows prepared, not built"); a new ADR records the
 decisions below when phase 0 starts. The user has a Windows PC for testing and runs Claude Code on it too.
 
@@ -195,44 +195,84 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 
 ## Steps
 ### Phase 0 – compiles and is tested on Windows (no features yet)
-- [ ] ADR 0064 "Windows support" with the decisions above; ADR 0028 status → "Windows: see ADR 0064".
-- [ ] `rust/docker/windows.sh cargo clippy|test --target x86_64-pc-windows-msvc` (cargo-xwin; tests compile only)
-      and the `x86_64-pc-windows-msvc` target in `rust-toolchain.toml`.
-- [ ] `molecp-platform`: `ffi` split into `ffi/unix` + `ffi/windows`; `windows` impls of every module, stubs
-      returning `Unsupported` where a feature comes later (never `unimplemented!()`).
-- [ ] Move the Unix APIs of "Starting point" behind platform helpers (`fs::set_private`, `procs::terminate`,
-      `procs::exit_reason`, `procs::parent_id`, `peer::is_served`, `open_path`); tool paths into `Tools::detect`.
-- [ ] Tests: Unix-only ones `cfg(unix)`, Windows twins for paths, ACL, atomic replace, pipe peer check.
+- [x] ADR 0064 "Windows support" with the decisions above; ADR 0028 status → "Windows: see ADR 0064".
+- [x] Local cross-check `cargo clippy --target x86_64-pc-windows-gnu` (MinGW for Tauri's resource step, `25-rust.md`)
+      instead of a Docker helper; `cargo-xwin` (MSVC) stays for the release build in phase 4.
+- [x] `molecp-platform`: `ffi/windows.rs` (SID, local time), `pipe.rs` (pipe types, `Unsupported` until phase 1),
+      paths below `%LOCALAPPDATA%\MoleCP`, `ids::user_key`; the other modules already had non-Unix stubs
+      (`Unsupported` / none) – never `unimplemented!()`.
+- [ ] Move the Unix APIs of "Starting point" behind platform helpers – done: `fs::is_executable` (was in four
+      crates), `fs::set_private_file`, `ids::user_key`; the rest compiles on Windows already (`cfg(unix)` with a
+      fallback) and moves with its Windows impl in phase 1 (`procs::terminate`, tool paths in `Tools::detect`).
+- [ ] Tests: Unix-only ones `cfg(unix)` with the reason in the code (fake ssh shell scripts, `/bin/sh` server
+      scripts, unix sockets) – done; Windows twins so far for pipe names, process lookups, `Include` paths; ACL,
+      atomic replace and the pipe peer check come with their phase 1 code.
+- [x] Found by the first Windows CI run and fixed for every OS: random bytes (`BCryptGenRandom`, the secrets file
+      and SQLite cache needed `/dev/urandom`), `Include` detection with `\` / `/` and quoted paths with spaces
+      (`ssh_config::tokenize` reused), drive paths `C:\…` for local folders / local SQLite files (core + self-test),
+      Windows process lookups (Toolhelp, image path, alive, `TerminateProcess` – argv in phase 1).
 - [ ] CI job `Windows (clippy, tests)` in `.github/workflows/ci.yml`; branch ruleset gets it as a required check
       (the user's click).
 ### Phase 1 – spike, then core features
 - [ ] **Spike on the test PC** (see SSH): askpass, `-F` with spaces, ProxyJump, ProxyCommand, Windows Hello lines,
       permissions – result into the ADR; stop and re-plan if askpass does not work.
-- [ ] `paths`, `fs` (DACL, atomic replace), `command` (`CREATE_NO_WINDOW`, Job Object), `procs` (Toolhelp, image
-      path, PEB argv, terminate).
-- [ ] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe`; `connections.conf` checked with
-      `ssh.exe -G` per alias.
-- [ ] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone.
-- [ ] Master key in Credential Manager, timeout lock, unlock dialog / password.
+  - [x] (1) askpass with Win32-OpenSSH 9.5 on Windows 11: go (ADR 0064 addendum 2026-12-13); helper without
+        fallback on Windows (CANCEL, no lock file, notice ends at once).
+  - [x] (1) passwords, (2) `-F` with a space (fixed: run folder + bare name / 8.3 path), (5) paths, (6) permissions
+        – ADR 0064 addendum 2.
+  - [ ] keyboard-interactive (needs a PAM server), (3) AWS SSM `ProxyCommand`, (4) Windows Hello cancel lines (needs
+        a key), Windows 10's ssh 8.1, OpenSSH.Preview.
+- [x] `paths`, `fs` (protected DACL user + SYSTEM on new folders / private files; std's rename already replaces
+      atomically), `command` (`CREATE_NO_WINDOW`, run folder as working folder), Job Object with
+      `KILL_ON_JOB_CLOSE` joined at app start, `procs` (Toolhelp, image path, argv via
+      `ProcessCommandLineInformation`, terminate).
+- [x] `Tools::detect` for `ssh.exe` / `sftp.exe` / `ssh-keygen.exe` / `curl.exe` / AWS CLI (`platform::tools`:
+      `%ProgramFiles%\OpenSSH` before `System32\OpenSSH`); database clients below Program Files, winget's links and
+      `PATH` (`tools::windows_client_candidates`); `ProcessEntry::program_name` drops `.exe`.
+- [ ] `connections.conf` checked with `ssh.exe -G` per alias (on the PC).
+- [x] Named-pipe listener + peer check; askpass helper over the pipe, CANCEL when the app is gone (unit tests for
+      round trip, second bind, timeout and shutdown run on the Windows CI job; end to end on the PC still open).
+- [x] Master key in Credential Manager (generic credential `MoleCP/master-key`, `CRED_PERSIST_LOCAL_MACHINE`; round
+      trip test on the Windows CI job). Timeout lock and the unlock password work as on Linux (own dialog, no system
+      prompt) until Windows Hello (phase 3).
 - [ ] Tunnels, Test Login, file browser, uploads, AI file and log sessions with `SessionStrategy::Direct`, end to end
       against `testenv/`.
-- [ ] Terminal launcher, Data tab (MySQL/MariaDB, PostgreSQL, SQLite, MongoDB), Monitor, API modules, remote MCP,
-      MCP control pipe + `--mcp` + registration paths.
+- [x] Terminal launcher: Windows Terminal (`wt.exe -w new new-tab --title … -d … -- ssh …`, `;` escaped) or a new
+      console window – an argument array, no script file; "Open Shell" = `PowerShell`.
+- [x] Registration paths: Claude Desktop / VS Code below `%APPDATA%`, installed checks below `%LOCALAPPDATA%`, the
+      copied `claude mcp add` command quoted for `PowerShell`, `molecp-cli.exe` counts as ours.
+- [ ] Data tab (MySQL/MariaDB, PostgreSQL, SQLite, MongoDB), Monitor, API modules, remote MCP, MCP control pipe +
+      `--mcp` end to end on the PC.
+- [x] Mount module "not available on Windows yet" (`mount_blocker` with `SessionStrategy::Direct`); Requirements
+      with winget commands (`;`-joined for Windows `PowerShell`), no udev / Secret Service / AppIndicator / sshfs rows.
 - [ ] ClickHouse over HTTP + curl, Redis over the own RESP client (both with e2e tests against `testenv/`, also on
-      macOS/Linux); mount module "comes later on Windows"; Requirements with winget entries / download links.
+      macOS/Linux) – changes every OS, waits for the user's OK; until then Requirements says "no Windows client yet".
 ### Phase 2 – tray like macOS/Linux
-- [ ] `tray::install` for Windows: `TrayIconBuilder`, colored icons, tooltip status, `show_menu_on_left_click(false)`.
-- [ ] Left click → panel at the icon rect; right click → native menu from `model`, rebuilt on state changes.
-- [ ] Attention icon + toast for askpass prompts; panel focus (`panel_hid_just_now`); What's new window without
-      activation; setup wizard at first start.
+- [x] `tray::install` for Windows: `TrayIconBuilder`, the colored Linux tray icons (32 px; the SF Symbols templates
+      are built into the macOS app only), tooltip status (≤ 127 characters), `show_menu_on_left_click(false)`.
+- [x] Left click → panel at the icon rect (`placement::place`: above a bottom task bar, growing upwards); right click
+      → native menu from `model` (ids `<action>:<argument>`, `&` doubled), rebuilt on state changes (only when the
+      model changed – a rebuild closes an open menu). Attention icon while a touch waits; `panel_hid_just_now`.
+- [ ] Toast for askpass prompts (WinRT `ToastNotification` over the `windows` crate Tauri already builds – needs the
+      AppUserModelID of the installer's shortcut, phase 4); dialog focus against the foreground lock, What's new
+      window without activation, setup wizard at first start – all on the PC.
 ### Phase 3 – watchers and polish
-- [ ] Network watcher, security key watcher (removal → disconnect/lock), Windows Hello unlock, toasts with actions,
-      autostart, light/dark task bar icon.
+- [x] Network watcher: `GetAdaptersAddresses` polled every 2 s (adapters that are up, their addresses and default
+      gateways; Hyper-V / WSL / VirtualBox / VMware switches and loopback left out), same signature + debounce.
+- [x] Security key watcher: the device manager's present HID devices (SetupAPI), FIDO by the compatible id
+      `HID_DEVICE_UP:F1D0`, polled every 2 s – never opened; a failed scan changes nothing.
+- [x] Autostart: the `MoleCP` value of `HKCU\…\CurrentVersion\Run` (quoted command line); Reset removes it.
+- [ ] Windows Hello unlock (`UserConsentVerifier`) and toasts with actions – WinRT, i.e. the `windows` crate that
+      Tauri already builds as a direct dependency of `molecp-platform`: needs the user's OK (ADR 0001); light/dark
+      task bar icon.
 - [ ] Windows Hello security key login: `ssh_output` cases, cancel = "Login cancelled" (never a PIN rejection).
 - [ ] WebView2 look (`data-os="windows"`), high DPI (150 %), file browser drag out to Explorer.
 ### Phase 4 – packaging and docs
-- [ ] `rust/build.sh --windows` (NSIS + ZIP, x64 + arm64, WebView2 bootstrapper), `SHA256SUMS`, release workflow
-      job, `Package::WindowsSetup(Arch)`.
+- [x] `rust/build.sh --windows`: x64 per-user NSIS installer, cross-built with the GNU target in the Linux build
+      container (MinGW + NSIS – the MSVC route needs Microsoft's SDK downloaded into the build), WebView2 bootstrapper
+      when missing; release workflow job "Windows x64 (preview)" that never holds back the macOS / Linux release;
+      `Package::WindowsSetup(Arch)` (`MoleCP_<version>_x64-setup.exe`) for the update check.
+- [ ] arm64 installer (`aarch64-pc-windows-gnullvm` needs llvm-mingw), portable ZIP.
 - [ ] Reset covers the Windows files; `00-project.md` (files the app writes), `10-workflow.md`, `25-rust.md` toolchain.
 - [ ] Guide chapter "Windows" (install, SmartScreen, tray overflow, one login per module, what is missing),
       mock screenshots, CHANGELOG.
@@ -251,6 +291,6 @@ x64 first, arm64 (Windows 11 on Snapdragon) in phase 4. Consequences:
 - Only the user can test: Windows Hello with a YubiKey, a real network switch, toasts and SmartScreen.
 
 ## Open points
-- After the spike: stay with Win32-OpenSSH or switch to the alternative above.
+- ~~After the spike: stay with Win32-OpenSSH or switch to the alternative above.~~ Stay (addendum 2026-12-13).
 - ClickHouse HTTP / own Redis client: confirm in the ADR (they change how those modules connect on every OS).
 - Code signing certificate (SmartScreen) – same topic as the macOS Developer ID.

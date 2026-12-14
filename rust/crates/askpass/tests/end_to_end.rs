@@ -4,6 +4,7 @@
 //!
 //! The peer check requires the helper's parent to be an executable named `ssh` that descends from the app process:
 //! a copy of the `fake_ssh` example named `ssh` plays it (`ssh <helper> <prompt>` forks the helper and waits).
+#![cfg(unix)] // unix sockets and fake ssh scripts; the Windows twin comes with the pipe server (ADR 0064)
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use molecp_auth::{Auth, AuthOptions, AuthSettings, Presenter, SecretAnswer, SecretPrompt, TouchNotice, UnlockMethod};

@@ -394,9 +394,12 @@ pub fn parse_detect(output: &str) -> (Vec<LogFile>, Vec<String>) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::io::Write as _;
+    #[cfg(unix)]
     use std::process::{Command, Stdio};
 
+    #[cfg(unix)]
     /// Runs a command line like the remote login shell would.
     fn run(s: &Script) -> (String, String) {
         let mut child = Command::new("/bin/sh")
@@ -415,6 +418,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     fn folder(test: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("molecp-logcmd-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -422,6 +426,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)] // runs the server scripts with the local /bin/sh (log servers are Unix)
     #[test]
     fn hostile_names_and_values() {
         let dir = folder("hostile");
@@ -477,6 +482,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)] // runs the server scripts with the local /bin/sh (log servers are Unix)
     #[test]
     fn jq_run_reads_rotated_and_compressed() {
         if Command::new("jq").arg("--version").output().is_err() || Command::new("gzip").arg("-V").output().is_err() {

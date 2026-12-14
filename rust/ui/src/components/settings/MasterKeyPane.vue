@@ -5,7 +5,7 @@
 // only in this component while shown.
 import { computed, ref } from "vue";
 import { api, type SecretsStatus } from "../../lib/api";
-import { isMac, storeName } from "../../lib/platform";
+import { isMac, isWindows, storeName } from "../../lib/platform";
 import Icon from "../ui/Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 
@@ -23,6 +23,7 @@ const discardAsked = ref(false);
  *  place (a KeePassXC user sees KeePassXC's dialog on unlock, not "the keyring"). */
 const storeText = () => {
   if (isMac()) return "your login Keychain";
+  if (isWindows()) return "Windows Credential Manager (MoleCP/master-key)";
   const p = vault.value.provider;
   return p ? `${p} (the system secret store)` : "the system secret store (GNOME Keyring, KWallet or KeePassXC – whichever your desktop runs; not running right now)";
 };

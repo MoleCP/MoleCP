@@ -58,7 +58,7 @@ fn tunnel_options(config: &Path) -> Vec<String> {
     [
         "-v",
         "-F",
-        &config.to_string_lossy(),
+        &molecp_platform::paths::ssh_config_arg(config),
         "-N",
         "-o",
         "ExitOnForwardFailure=yes",

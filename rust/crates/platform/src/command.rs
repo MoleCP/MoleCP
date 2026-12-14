@@ -37,7 +37,26 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
             }
         }
     }
+    #[cfg(windows)]
+    windows_defaults(&mut command);
     command
+}
+
+/// Windows (ADR 0064): every external tool is a console program and the app has no console – without
+/// `CREATE_NO_WINDOW` each ssh / curl / psql opened a console window (or a Windows Terminal tab, seen in the spike
+/// 2026-12-13). Its children (ProxyJump ssh, askpass helper) inherit the hidden console. The working folder is the
+/// app's run folder: ssh passes `-F` unquoted to the ProxyJump child, so the app passes the relative name
+/// `connections.conf` there when the full path has a space (`paths::ssh_config_arg`; spike 2026-12-13). A caller
+/// that needs another window or folder (terminal launcher) sets its own afterwards.
+#[cfg(windows)]
+fn windows_defaults(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    command.creation_flags(CREATE_NO_WINDOW);
+    let run = crate::paths::app_runtime_dir();
+    if run.is_dir() {
+        command.current_dir(run);
+    }
 }
 
 /// Changes that drop every path into `appdir` from the inherited environment: list variables (`a:b:c`) keep their

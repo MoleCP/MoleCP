@@ -1,6 +1,7 @@
 //! The log runner (ADR 0062) end to end without ssh: a fake session runs the remote scripts with the local `/bin/sh`
 //! – once with jq on the PATH (full mode), once with a PATH without jq (reduced mode: grep + gzip, evaluated here).
 //! Both must count the same. Needs jq ≥ 1.6, gzip and GNU tools (CI Linux image, dev machines); skipped otherwise.
+#![cfg(unix)] // runs the remote scripts with the local /bin/sh
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stderr)]
 
 use std::collections::HashMap;

@@ -1,4 +1,4 @@
-// OS-dependent words and shortcuts (macOS vs. Linux; Windows prepared).
+// OS-dependent words and shortcuts (macOS vs. Linux and Windows – ADR 0064).
 import { ref } from "vue";
 import { api, type AppInfo } from "./api";
 
@@ -12,11 +12,14 @@ export function loadAppInfo(): Promise<void> {
 }
 
 export const isMac = () => appInfo.value.os === "macos";
+export const isWindows = () => appInfo.value.os === "windows";
+/** sshfs mounts exist on macOS and Linux; Windows has the file browser only for now (ADR 0064). */
+export const mountsAvailable = () => !isWindows();
 /** Secret store name in UI texts ("Remember in Keychain"). */
-export const storeName = () => (isMac() ? "Keychain" : "secret store");
+export const storeName = () => (isMac() ? "Keychain" : isWindows() ? "Credential Manager" : "secret store");
 /** Settings tab title. */
 export const storeTab = () => (isMac() ? "Keychain" : "Secrets");
-export const fileManager = () => (isMac() ? "Finder" : "the file manager");
+export const fileManager = () => (isMac() ? "Finder" : isWindows() ? "File Explorer" : "the file manager");
 /** "this Mac" / "this computer" – device settings, write access (a Linux PC is no Mac, 2026-11-25). */
 export const thisDevice = () => (isMac() ? "this Mac" : "this computer");
 export const otherDevice = () => (isMac() ? "your other Mac" : "your other computer");

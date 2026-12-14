@@ -123,20 +123,7 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
     }
 }
 
-pub fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
+pub use molecp_platform::fs::is_executable;
 
 /// First installed client of the engine.
 pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
@@ -162,6 +149,20 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
             };
             let bin = molecp_platform::paths::home().join(".local").join("bin");
             names.iter().map(|n| bin.join(n)).find(|p| is_executable(p))
+        })
+        .or_else(|| {
+            // Windows (ADR 0064): the installers' version folders, winget's links, `PATH`; ClickHouse has no
+            // native Windows client
+            let (vendors, names): (&[&str], &[&str]) = match engine {
+                DatabaseEngine::Mysql => (&["MySQL", "MariaDB"], &["mysql", "mariadb"]),
+                DatabaseEngine::Mariadb => (&["MariaDB", "MySQL"], &["mariadb", "mysql"]),
+                DatabaseEngine::Postgresql => (&["PostgreSQL"], &["psql"]),
+                DatabaseEngine::Sqlite => (&["SQLite"], &["sqlite3"]),
+                DatabaseEngine::Mongodb => (&["mongosh", "MongoDB"], &["mongosh"]),
+                DatabaseEngine::Redis => (&["Redis"], &["redis-cli"]),
+                DatabaseEngine::Clickhouse => (&[], &[]),
+            };
+            molecp_platform::tools::first_executable(&molecp_platform::tools::windows_client_candidates(vendors, names))
         })
 }
 
@@ -397,7 +398,7 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 /// is not a plain file" in front of every message).
 fn no_pgpass_path() -> String {
     std::env::temp_dir()
-        .join(format!("molecp-no-pgpass-{}", molecp_platform::ffi::uid()))
+        .join(format!("molecp-no-pgpass-{}", molecp_platform::ids::user_key()))
         .to_string_lossy()
         .into_owned()
 }
@@ -1172,6 +1173,7 @@ mod tests {
         assert!(empty.psql_command("SELECT 1", "x", 1, false).secret_env.is_none());
     }
 
+    #[cfg(unix)] // /bin/sh children
     #[test]
     fn runner_timeout_errors_and_env() {
         let spec = |program: &str, args: &[&str], timeout: u64| CommandSpec {

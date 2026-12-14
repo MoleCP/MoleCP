@@ -1,6 +1,6 @@
 # Checks of every push and pull request – the same as "Verify before claiming done" in .ai/rules/10-workflow.md:
 # frontend (vue-tsc strict + vite), rustfmt, clippy -D warnings, cargo test, tests/regression.sh.
-# Linux runs everything; macOS runs clippy + tests (the platform code differs per OS).
+# Linux runs everything; macOS and Windows run clippy + tests (the platform code differs per OS; Windows: ADR 0064).
 # GUI, tray, FUSE and security keys cannot be tested here (rules/25-rust.md → Tests).
 name: CI
 
@@ -68,6 +68,32 @@ jobs:
     runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: rust/ui/package-lock.json
+      - name: Frontend
+        working-directory: rust/ui
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Rust toolchain (rust-toolchain.toml)
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: clippy
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        working-directory: rust
+        run: cargo test --workspace --locked --no-fail-fast
+
+  windows:
+    name: Windows (clippy, tests)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

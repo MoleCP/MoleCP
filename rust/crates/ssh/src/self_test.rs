@@ -19,6 +19,7 @@ pub fn run(c: &mut Checks) {
     host_keys(c);
     sftp(c);
     remote_commands(c);
+    askpass_programs(c);
     sealed_file(c);
     password_slot(c);
     cloud_sessions(c);
@@ -232,6 +233,25 @@ fn password_slot(c: &mut Checks) {
 }
 
 /// SCP file sources (ADR 0037): a path reaches the remote shell only single-quoted, never with a line break.
+/// Askpass peer check (ADR 0022, Windows ADR 0064): only ssh itself may ask – by file name, never a look-alike.
+fn askpass_programs(c: &mut Checks) {
+    use crate::askpass::is_ssh_program;
+    c.expect(
+        is_ssh_program("/opt/homebrew/bin/ssh")
+            && is_ssh_program(r"C:\Windows\System32\OpenSSH\ssh.exe")
+            && is_ssh_program(r"C:\Program Files\OpenSSH\SSH.EXE"),
+        "askpass peer: ssh and ssh.exe (any case, both separators) ask",
+    );
+    c.expect(
+        !is_ssh_program("/usr/bin/ssh-keygen")
+            && !is_ssh_program(r"C:\Windows\System32\OpenSSH\ssh-keygen.exe")
+            && !is_ssh_program(r"C:\tmp\ssh.exe.bak")
+            && !is_ssh_program("/usr/bin/sshfs")
+            && !is_ssh_program(r"C:\ssh\evil.exe"),
+        "askpass peer: ssh-keygen, sshfs and look-alikes are not ssh",
+    );
+}
+
 fn remote_commands(c: &mut Checks) {
     use crate::remote_cmd::{list_command, parse_listing, quote};
     c.expect(

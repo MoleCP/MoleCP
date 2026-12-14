@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use molecp_core::models::ServerEntry;
+use molecp_platform::terminal::{self, TerminalCommand};
 use molecp_ssh::ssh_output::{self, LoginPhase, ShellCheck};
 use serde::Serialize;
 
@@ -81,7 +82,7 @@ pub fn mux_options(strategy: SessionStrategy, control_path: &Path) -> Vec<String
 /// Arguments of the terminal's ssh before the alias: over the control socket, without port forwards (they belong
 /// to the tunnels).
 pub fn attach_args(strategy: SessionStrategy, config: &Path, control_path: &Path) -> Vec<String> {
-    let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
+    let mut args = vec!["-F".to_owned(), molecp_platform::paths::ssh_config_arg(config)];
     args.extend(mux_options(strategy, control_path));
     args.extend(["-o".to_owned(), "ClearAllForwardings=yes".to_owned()]);
     args
@@ -716,21 +717,19 @@ impl Engine {
 
     /// The terminal window itself: `ssh` over the master in the chosen terminal app.
     fn open_terminal_window(&self, alias: &str) {
-        let q = molecp_platform::terminal::shell_quote;
         let paths = &self.cfg.paths;
-        let args = attach_args(self.strategy(), &paths.config_file(), &paths.control_path(alias));
-        let args: Vec<String> = args.iter().map(|a| q(a)).collect();
-        let command = format!(
-            "{} {} {}",
-            q(&self.tools().ssh.to_string_lossy()),
-            args.join(" "),
-            q(alias)
-        );
-        self.run_in_terminal(&format!("ssh-{alias}"), &command);
+        let mut args = attach_args(self.strategy(), &paths.config_file(), &paths.control_path(alias));
+        args.push(alias.to_owned());
+        let command = TerminalCommand::Program {
+            program: self.tools().ssh.clone(),
+            args,
+            folder: paths.dir.clone(),
+        };
+        self.run_in_terminal(&format!("ssh-{alias}"), command);
     }
 
-    /// Writes `<name>.command` / `.sh` (0700) next to the config and opens it in the chosen terminal app.
-    pub fn run_in_terminal(&self, name: &str, command: &str) {
+    /// Opens `command` in the chosen terminal app (Unix: a `<name>.command` / `.sh` script next to the config, 0700).
+    fn run_in_terminal(&self, name: &str, command: TerminalCommand) {
         let (terminal, config) = {
             let st = self.lock();
             if self.blocker(&st).is_some() {
@@ -742,19 +741,20 @@ impl Engine {
             self.alert("Could not open the terminal", &message);
             return;
         }
-        let app =
-            molecp_platform::terminal::terminal_by_id(&terminal).or_else(molecp_platform::terminal::default_terminal);
+        self.open_in_terminal(&terminal, name, command);
+    }
+
+    fn open_in_terminal(&self, terminal: &str, name: &str, command: TerminalCommand) {
+        let app = terminal::terminal_by_id(terminal).or_else(terminal::default_terminal);
         let Some(app) = app else {
             self.alert("No terminal app found", "Choose a terminal app in Settings → General.");
             return;
         };
-        let script = match molecp_platform::terminal::write_script(&self.cfg.paths.dir, name, command) {
-            Ok(s) => s,
-            Err(e) => return self.alert(&format!("Could not open {}", app.name), &e.to_string()),
-        };
         let Some(me) = self.arc() else { return };
+        let dir = self.cfg.paths.dir.clone();
+        let name = name.to_owned();
         spawn_thread("molecp-terminal", move || {
-            if let Err(e) = molecp_platform::terminal::open_script(&app, &script) {
+            if let Err(e) = terminal::open(&app, &dir, &name, &command) {
                 me.alert(&format!("Could not open {}", app.name), &e.to_string());
             }
         });
@@ -766,26 +766,7 @@ impl Engine {
     /// no ssh config needed.
     pub fn open_shell_terminal(&self) {
         let terminal = self.lock().settings.terminal_app.clone();
-        let app =
-            molecp_platform::terminal::terminal_by_id(&terminal).or_else(molecp_platform::terminal::default_terminal);
-        let Some(app) = app else {
-            self.alert("No terminal app found", "Choose a terminal app in Settings → General.");
-            return;
-        };
-        let script = match molecp_platform::terminal::write_script(
-            &self.cfg.paths.dir,
-            "shell",
-            r#"exec "${SHELL:-/bin/sh}" -l"#,
-        ) {
-            Ok(s) => s,
-            Err(e) => return self.alert(&format!("Could not open {}", app.name), &e.to_string()),
-        };
-        let Some(me) = self.arc() else { return };
-        spawn_thread("molecp-terminal", move || {
-            if let Err(e) = molecp_platform::terminal::open_script(&app, &script) {
-                me.alert(&format!("Could not open {}", app.name), &e.to_string());
-            }
-        });
+        self.open_in_terminal(&terminal, "shell", TerminalCommand::Shell);
     }
 
     /// Terminal connection open to the server or its SFTP endpoint.

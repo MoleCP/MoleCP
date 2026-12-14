@@ -29,9 +29,23 @@ pub struct ProcessEntry {
 }
 
 impl ProcessEntry {
-    /// File name of `argv[0]` (`/opt/homebrew/bin/ssh` → `ssh`).
+    /// File name of `argv[0]` (`/opt/homebrew/bin/ssh` → `ssh`). Windows (ADR 0064): `\` separates too and a
+    /// trailing `.exe` is dropped (`C:\Program Files\OpenSSH\ssh.exe` → `ssh`), so callers compare one name on
+    /// every OS.
     pub fn program_name(&self) -> Option<&str> {
-        self.argv.first().map(|a| a.rsplit('/').next().unwrap_or(a))
+        self.argv.first().map(|a| {
+            #[cfg(windows)]
+            {
+                let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
+                let cut = name.len().saturating_sub(4);
+                match name.get(cut..) {
+                    Some(ext) if ext.eq_ignore_ascii_case(".exe") => name.get(..cut).unwrap_or(name),
+                    _ => name,
+                }
+            }
+            #[cfg(not(windows))]
+            a.rsplit('/').next().unwrap_or(a)
+        })
     }
 }
 
@@ -61,6 +75,21 @@ impl fmt::Display for ProcError {
 }
 
 impl std::error::Error for ProcError {}
+
+/// Windows (ADR 0064): every child the app starts from now on ends with the app, also after a crash (a Job Object
+/// with `KILL_ON_JOB_CLOSE` that the app joins – children inherit it). There are no `ControlMaster`s or sshfs that
+/// should outlive the app on Windows, and `end_orphaned_tunnels` has nothing left to find. Elsewhere a no-op: tunnels
+/// end on a normal quit, orphans are ended at the next launch.
+pub fn end_children_with_app() -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        crate::ffi::windows::join_kill_on_close_job()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
 
 /// The app's own pid.
 pub fn current_pid() -> Pid {
@@ -484,7 +513,60 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows (ADR 0064): Toolhelp snapshot (parent, name), `QueryFullProcessImageNameW`, `GetExitCodeProcess`,
+/// `TerminateProcess`, argv from `NtQueryInformationProcess(ProcessCommandLineInformation)` split like the C runtime
+/// (`CommandLineToArgvW`) – processes of another user or protected ones have none (`None` / empty).
+#[cfg(windows)]
+mod imp {
+    use super::{Pid, ProcError, ProcessEntry, Signal};
+    use crate::ffi::windows as ffi;
+    use std::path::PathBuf;
+
+    fn unsigned(pid: Pid) -> Option<u32> {
+        u32::try_from(pid).ok()
+    }
+
+    pub fn parent_pid(pid: Pid) -> Option<Pid> {
+        let pid = unsigned(pid)?;
+        let (_, parent, _) = ffi::processes()?.into_iter().find(|(p, _, _)| *p == pid)?;
+        Pid::try_from(parent).ok()
+    }
+    pub fn executable_path(pid: Pid) -> Option<PathBuf> {
+        ffi::image_path(unsigned(pid)?)
+    }
+    pub fn arguments(pid: Pid) -> Option<Vec<String>> {
+        ffi::command_line(unsigned(pid)?)
+    }
+    pub fn process_name(pid: Pid) -> Option<String> {
+        let pid = unsigned(pid)?;
+        ffi::processes()?
+            .into_iter()
+            .find(|(p, _, _)| *p == pid)
+            .map(|(_, _, name)| name)
+    }
+    pub fn list_processes() -> Result<Vec<ProcessEntry>, ProcError> {
+        let rows = ffi::processes().ok_or_else(|| ProcError::Io(std::io::Error::last_os_error()))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(pid, ppid, _)| {
+                Some(ProcessEntry {
+                    pid: Pid::try_from(pid).ok()?,
+                    ppid: Pid::try_from(ppid).ok()?,
+                    argv: ffi::command_line(pid).unwrap_or_default(),
+                })
+            })
+            .collect())
+    }
+    pub fn alive(pid: Pid) -> bool {
+        unsigned(pid).is_some_and(ffi::alive)
+    }
+    pub fn send_signal(pid: Pid, _signal: Signal) -> Result<(), ProcError> {
+        let pid = unsigned(pid).ok_or(ProcError::RefusedPid(pid))?;
+        ffi::terminate(pid).map_err(ProcError::Io)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use super::{Pid, ProcError, ProcessEntry, Signal};
     use std::path::PathBuf;
@@ -523,6 +605,36 @@ mod tests {
             ppid,
             argv: vec![],
         }
+    }
+
+    /// Windows (ADR 0064): a child is alive, has this process as parent and its image path, and is gone after
+    /// `send_signal` (`TerminateProcess`).
+    #[cfg(windows)]
+    #[test]
+    fn windows_child_lookups_and_terminate() {
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = Pid::try_from(child.id()).unwrap();
+        assert!(alive(pid));
+        assert_eq!(parent_pid(pid), Some(current_pid()));
+        let exe = executable_path(pid).unwrap();
+        assert!(
+            exe.to_string_lossy().to_lowercase().ends_with("ping.exe"),
+            "{}",
+            exe.display()
+        );
+        assert_eq!(process_name(pid).map(|n| n.to_lowercase()).as_deref(), Some("ping.exe"));
+        let argv = arguments(pid).unwrap();
+        assert_eq!(argv[1..], ["-n", "30", "127.0.0.1"], "{argv:?}");
+        assert!(list_processes().unwrap().iter().any(|e| e.pid == pid
+            && e.ppid == current_pid()
+            && e.argv.last().map(String::as_str) == Some("127.0.0.1")));
+        send_signal(pid, Signal::Term).unwrap();
+        let _ = child.wait();
+        assert!(!alive(pid));
     }
 
     #[test]

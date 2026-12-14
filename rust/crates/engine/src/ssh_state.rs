@@ -48,10 +48,11 @@ pub fn private_keys(dir: &Path) -> Vec<String> {
 /// True when a global `Include` (before the first `Host`/`Match` line) matches `file`. Relative include paths are
 /// relative to `ssh_dir`, like ssh does.
 pub fn include_covers(file: &Path, config_text: &str, home: &Path, ssh_dir: &Path) -> bool {
-    let target = file.to_string_lossy();
+    let target = molecp_platform::paths::slashes(&file.to_string_lossy());
+    // ssh's own word rules (quotes, `=`) – a quoted Windows path with a space ("C:/Users/Max Mustermann/…") is one
+    // argument
     for raw in config_text.lines() {
-        let words: Vec<&str> = raw.split_whitespace().collect();
-        let Some(keyword) = words.first().map(|w| w.to_lowercase()) else {
+        let Some(Ok((keyword, args))) = molecp_core::ssh_config::tokenize(raw) else {
             continue;
         };
         if keyword == "host" || keyword == "match" {
@@ -60,16 +61,16 @@ pub fn include_covers(file: &Path, config_text: &str, home: &Path, ssh_dir: &Pat
         if keyword != "include" {
             continue;
         }
-        for arg in &words[1..] {
-            let arg = arg.trim_matches('"');
+        for arg in &args {
+            let arg = arg.as_str();
             let pattern = if let Some(rest) = arg.strip_prefix("~/") {
                 home.join(rest).to_string_lossy().into_owned()
-            } else if arg.starts_with('/') {
+            } else if Path::new(arg).is_absolute() || arg.starts_with('/') {
                 arg.to_owned()
             } else {
                 ssh_dir.join(arg).to_string_lossy().into_owned()
             };
-            if glob_match(&pattern, &target) {
+            if glob_match(&molecp_platform::paths::slashes(&pattern), &target) {
                 return true;
             }
         }
@@ -200,6 +201,24 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows (ADR 0064): the OS gives `\\`, the config line `/` – both mean the same folder.
+    #[cfg(windows)]
+    #[test]
+    fn include_covers_windows_paths() {
+        let home = Path::new(r"C:\Users\Max Mustermann");
+        let ssh = home.join(".ssh");
+        let file = ssh.join("conf.d").join("generated-servers.conf");
+        assert!(include_covers(&file, "Include ~/.ssh/conf.d/*.conf", home, &ssh));
+        assert!(include_covers(&file, "Include conf.d/*.conf", home, &ssh));
+        assert!(include_covers(
+            &file,
+            r#"Include "C:/Users/Max Mustermann/.ssh/conf.d/*.conf""#,
+            home,
+            &ssh
+        ));
+        assert!(!include_covers(&file, "Include ~/.ssh/other/*.conf", home, &ssh));
+    }
 
     #[test]
     fn include_and_patterns() {
