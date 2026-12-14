@@ -1,7 +1,7 @@
 // Mock backend for `npm run dev` in a normal browser: realistic fake servers, statuses that change over time and
 // dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
-// 7 host key mismatch, 8 overwrite, 9 passphrase.
+// 7 host key mismatch, 8 overwrite, 9 passphrase, 17–19 configuration changes proposed by an AI assistant (ADR 0065).
 import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
@@ -154,6 +154,7 @@ const settings: Settings = {
   ignoredRequirements: ["opencode"],
   monitorEnabled: true,
   monitorMcp: true,
+  aiChanges: { connections: true, monitor: true, glossary: false },
   launchAtLogin: true,
   launchAtLoginApplied: true,
   mcpEnabled: true,
@@ -868,6 +869,72 @@ const dialogs = new Map<number, Dialog>([
   [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
   [14, { id: 14, kind: "unlockPassword", context: "Tunnel stats1 (2/2 via SalesJump)", wrong: false, keychain: true, confirmOnly: false }],
   [15, { id: 15, kind: "unlockPassword", context: "MCP query on bi-dwh1", wrong: true, keychain: false, confirmOnly: false }],
+  [17, {
+    id: 17, kind: "configChange", requester: "Claude Code", area: "connections", areaTitle: "Connections", noun: "connection",
+    item: "shop-web2", change: "add", differences: 7,
+    reason: "Adds the new web server from the deployment ticket so you can open its admin UI through the jump host.",
+    risks: [
+      "New host web2.shop.example.com:2222 – no host key pinned, the first login trusts the key the server shows",
+      "Team connection (shop) – it goes into your next team export for shop",
+    ],
+    notes: [],
+    fields: [
+      { field: "name", before: null, after: "shop-web2", state: "added", words: [] },
+      { field: "group", before: null, after: "shop", state: "added", words: [] },
+      { field: "teams", before: null, after: "shop", state: "added", words: [] },
+      { field: "host", before: null, after: "web2.shop.example.com", state: "added", words: [] },
+      { field: "port", before: null, after: "2222", state: "added", words: [] },
+      { field: "via", before: null, after: "ShopJump", state: "added", words: [] },
+    ],
+    itemsTitle: "Modules",
+    items: [
+      { kind: "terminal", label: "terminal", state: "added", detail: "", fields: [] },
+      { kind: "forward", label: "admin", state: "added", detail: "localhost:48320 → 127.0.0.1:8080 · opens http://127.0.0.1:48320/", fields: [] },
+    ],
+    lines: [
+      { state: "added", text: "- name: shop-web2" }, { state: "added", text: "  group: shop" }, { state: "added", text: "  teams:" },
+      { state: "added", text: "    - shop" }, { state: "added", text: "  host: web2.shop.example.com" }, { state: "added", text: "  port: 2222" },
+      { state: "added", text: "  via: ShopJump" }, { state: "added", text: "  modules:" }, { state: "added", text: "    - type: terminal" },
+      { state: "added", text: "    - type: forward" }, { state: "added", text: "      name: admin" }, { state: "added", text: "      local-port: 48320" },
+      { state: "added", text: "      target: 127.0.0.1:8080" }, { state: "added", text: "      open: http://127.0.0.1:48320/" },
+    ],
+    option: { label: "Use in Connect and the menu bar", value: true }, editor: true, waiting: 0, conflict: null,
+  }],
+  [18, {
+    id: 18, kind: "configChange", requester: "Claude Code", area: "connections", areaTitle: "Connections", noun: "connection",
+    item: "stats1", change: "extend", differences: 1, reason: "You asked for Grafana on stats1 – a forward module next to the database.",
+    risks: [], notes: ["Local port 48300 is free on this computer"], fields: [], itemsTitle: "Modules",
+    items: [
+      { kind: "terminal", label: "terminal", state: "same", detail: "", fields: [] },
+      { kind: "database", label: "mysql", state: "same", detail: "MySQL · localhost:33238", fields: [] },
+      { kind: "forward", label: "grafana", state: "added", detail: "localhost:48300 → 127.0.0.1:3000", fields: [] },
+    ],
+    lines: [
+      { state: "gap", count: 9 }, { state: "same", text: "      ai: auto" }, { state: "added", text: "    - type: forward" },
+      { state: "added", text: "      name: grafana" }, { state: "added", text: "      local-port: 48300" }, { state: "added", text: "      target: 127.0.0.1:3000" },
+    ],
+    option: null, editor: true, waiting: 2, conflict: null,
+  }],
+  [19, {
+    id: 19, kind: "configChange", requester: "Codex", area: "monitor", areaTitle: "Monitor", noun: "check", item: "Shop checkout",
+    change: "change", differences: 2, reason: "The checkout moved to /checkout/v2 – the old page now redirects.",
+    risks: ["The check sends its login to another address: shop.example.com/checkout/v2"], notes: [],
+    fields: [
+      { field: "url", before: "https://shop.example.com/checkout", after: "https://shop.example.com/checkout/v2", state: "changed",
+        words: [{ state: "same", text: "https://shop.example.com/checkout" }, { state: "added", text: "/v2" }] },
+    ],
+    itemsTitle: "Rules",
+    items: [
+      { kind: "rule", label: "status 200", state: "same", detail: "failure", fields: [] },
+      { kind: "rule", label: "text “Pay now”", state: "changed", detail: "warning", fields: [{ field: "text", before: "Checkout", after: "Pay now", state: "changed", words: [] }] },
+    ],
+    lines: [
+      { state: "same", text: "name: Shop checkout" }, { state: "removed", text: "url: https://shop.example.com/checkout" },
+      { state: "added", text: "url: https://shop.example.com/checkout/v2" }, { state: "gap", count: 4 },
+      { state: "removed", text: "    text: Checkout" }, { state: "added", text: "    text: Pay now" },
+    ],
+    option: null, editor: false, waiting: 0, conflict: "“Shop checkout” was changed while this dialog was open. Applying would undo that change – decline, and let the assistant read it again.",
+  }],
 ]);
 
 // ---------------------------------------------------------------- export
@@ -1311,6 +1378,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [], kept: [] };
     });
   },
+  connections_proposal_take: () => null,
   connections_import_apply: (a) => {
     const list = a["drafts"] as ConnectionDraft[];
     const decisions = a["decisions"] as string[];

@@ -70,3 +70,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0062 | Log modules: any server log in generic formats (JSON, logfmt, CSV, pattern, text, table) evaluated on the server – jq, fallback POSIX tools / SFTP – through fixed templates; structure in the Data Catalog, MCP tools, Data tab source |
 | 0063 | Teams per module: a module can be for some of its connection's teams; a team export takes only that team's modules, importing it keeps the other teams' modules |
 | 0064 | Windows: Win32-OpenSSH with Direct logins, named pipes, Credential Manager, Windows 10 22H2+ |
+| 0065 | Configuration changes proposed by AI assistants (connections, Monitor checks, glossary terms): opt-in per area, a dialog with the diff and risks, applied only by the user's click, never deleted |

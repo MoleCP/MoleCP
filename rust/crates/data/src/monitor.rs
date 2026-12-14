@@ -808,6 +808,54 @@ impl Monitor {
         Ok(())
     }
 
+    /// The checks as stored (configuration changes proposed by AI assistants read them – ADR 0065).
+    pub fn file(&self) -> Result<MonitorFile, String> {
+        let inner = locked(&self.inner);
+        match &inner.load_error {
+            Some(e) => Err(format!("monitors.yaml could not be read – {e}")),
+            None => Ok(inner.file.clone()),
+        }
+    }
+
+    /// Applies a check an AI assistant proposed and the user confirmed (ADR 0065): `replace` = the id of the check it
+    /// changes. Like an import (ADR 0058) a new check starts paused unless the user ticked `start`, with MCP access
+    /// off; a changed one keeps its MCP choice and runs on only when it calls the same hosts. A saved login value is
+    /// dropped when the login kind or the hosts change (as in the editor). Returns the id.
+    pub fn apply_proposal(&self, mut check: Check, replace: Option<&str>, start: bool) -> Result<String, String> {
+        let old = replace.and_then(|id| locked(&self.inner).file.find(id).cloned());
+        if let Some(o) = &old {
+            check.id.clone_from(&o.id);
+            check.mcp = o.mcp;
+            check.active = o.active && o.hosts() == check.hosts();
+        } else {
+            check.active = start;
+            check.mcp = pure::McpAccess::Off;
+        }
+        let id = check.id.clone();
+        self.update(|f| {
+            match f.checks.iter_mut().find(|c| c.id == id) {
+                Some(c) => *c = check.clone(),
+                None if old.is_some() => return Err("The check no longer exists".into()),
+                None => f.checks.push(check.clone()),
+            }
+            Ok(())
+        })?;
+        let keep_login = old
+            .as_ref()
+            .is_some_and(|o| o.auth.kind() == check.auth.kind() && o.hosts() == check.hosts());
+        if !keep_login {
+            self.secrets.delete(&pure::secret_account(&id));
+        }
+        let mut inner = locked(&self.inner);
+        let state = inner.states.entry(id.clone()).or_default();
+        state.token = None;
+        state.requested = check.active;
+        state.next = 0;
+        drop(inner);
+        self.wake();
+        Ok(id)
+    }
+
     /// Saves a check from the editor. `secret`: a new token / password / client secret (`None` keeps the saved one).
     /// Returns the id. The check runs right after (when active).
     pub fn save(&self, draft: &CheckDraft, secret: Option<&str>) -> Result<String, String> {

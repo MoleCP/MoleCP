@@ -95,8 +95,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
   (`a:2:{…}` → tree); export straight to .xlsx; query history; column widths remembered per table; completion of functions
   and of columns in subqueries' own FROM.
-- MCP: let Claude propose glossary entries – planned together with connections and Monitor checks in
-  `2026-12-ai-config-changes.md`.
+- AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms, Undo + "Changes"
+  filter on the Activity page – `2026-12-ai-config-changes.md` → Not done yet.
 - Glossary scopes for remote MCP modules (ADR 0042): a `scope: <connection>/<mcp module>` is valid but matches
   nothing – the gateway's tool answers could carry those terms' team rules.
 - MCP data catalog for servers never connected: a colleague could share theirs – but access differs per user.

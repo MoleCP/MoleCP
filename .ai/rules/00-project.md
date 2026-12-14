@@ -71,6 +71,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/topology.rs` | Connection map (plan `2026-12-connection-map.md`): the route tree this computer → cloud entry / jump hosts → servers → module targets, columns, `chain_problem` (jump host loops), `molecp-cli --print-topology` |
 | `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository, the macOS quarantine command for the installed bundle |
 | `core/src/order.rs` | Drag-sorted lists (ADR 0061 addendum): `reorder` applies a new order only when the ids are an exact permutation of the list |
+| `core/src/proposal.rs` | Configuration changes proposed by AI assistants (ADR 0065), pure: diff of one item (fields, word diff, modules / rules, YAML line diff), add / extend / change, `revision`, risks of a connection / check |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
 | `ssh/src/lib.rs` | Pure SSH logic root – no I/O |
@@ -216,6 +217,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
 | `data/src/mcp_sessions.rs` | MCP processes of a former build (ADR 0040 addendum 2026-11-30): build id sent with every control request, outdated `--mcp` peers, "End Old Sessions" |
+| `data/src/proposals.rs` | `read_config` / `propose_config_change` (ADR 0065): areas the user allowed (`aiChanges`), validation like an import, refusal without a dialog, the dialog view, waiting proposals per assistant, apply through the normal save paths (connections via `TunnelInfo::save_connections`, Monitor, glossary files) |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
@@ -273,7 +275,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   entries in `secrets.bin`); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
-  version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), changes proposed by AI assistants (`aiChanges { connections, monitor, glossary }`, all default off – ADR 0065), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP

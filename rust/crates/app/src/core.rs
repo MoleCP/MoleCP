@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use molecp_auth::{AskpassServer, Auth};
 use molecp_core::models::ServerEntry;
 use molecp_data::access::{
-    Approver, RemoteFiles, SecretAccess, SummaryAnswer, TunnelInfo, TunnelStatus as DataTunnelStatus,
+    Approver, ProposalAnswer, ProposalDecision, RemoteFiles, SecretAccess, SummaryAnswer, TunnelInfo,
+    TunnelStatus as DataTunnelStatus,
 };
 use molecp_data::browser::DataContext;
 use molecp_data::catalog_store::CatalogStore;
@@ -90,6 +91,7 @@ impl SecretAccess for SecretBridge {
 
 /// `TunnelInfo` for the data crate on top of the engine; settings changes are saved to the settings file.
 pub struct EngineAccess {
+    app: AppHandle,
     engine: Arc<Engine>,
     auth: Arc<Auth>,
     settings_path: PathBuf,
@@ -153,6 +155,35 @@ impl TunnelInfo for EngineAccess {
     fn connection_blocker(&self) -> Option<String> {
         self.engine.connection_blocker()
     }
+    /// A configuration change an AI assistant proposed and the user applied (ADR 0065): written like the editor's
+    /// Save – checked by reading the text back, renames followed, servers reloaded – then the windows are told
+    /// (`connectionsChanged`: the Connections page reloads, or warns while it has unsaved edits).
+    fn save_connections(
+        &self,
+        file: &molecp_core::connections::ConnectionsFile,
+        renames: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        if self.frozen.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("A reset is running – nothing is saved.".into());
+        }
+        let mut file = file.clone();
+        file.fill_ids(molecp_platform::ids::new_uuid);
+        let text = molecp_core::connections::render(&file);
+        molecp_core::connections::load(&text).map_err(|e| format!("The connections could not be written: {e}"))?;
+        let target = crate::commands::servers::editor::store_path();
+        molecp_platform::fs::write_private(&target, text.as_bytes())
+            .map_err(|e| format!("{}: {e}", target.display()))?;
+        self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
+        let catalog = Catalog::load(&target);
+        self.auth.update_servers(&catalog.servers);
+        self.engine.set_catalog(catalog);
+        // set_catalog dropped selections of removed servers – save that right away (like `reload_servers`)
+        self.update(&mut |_| {});
+        let _ = self
+            .app
+            .emit("engine", serde_json::json!({ "kind": "connectionsChanged" }));
+        Ok(())
+    }
 }
 
 /// MCP approval dialog (ADR 0015/0025).
@@ -206,6 +237,29 @@ impl Approver for DialogApprover {
             Some("never") => SummaryAnswer::Never,
             _ => SummaryAnswer::NotNow,
         }
+    }
+
+    fn ask_config_change(&self, proposal: &serde_json::Value, timeout: std::time::Duration) -> ProposalAnswer {
+        let (decision, note, option) = match self.0.ask_until(proposal.clone(), timeout) {
+            None => (ProposalDecision::Expired, None, false),
+            Some(crate::dialogs::Answer::Proposal { decision, note, option }) => {
+                let decision = match decision.as_str() {
+                    "apply" => ProposalDecision::Apply,
+                    "declineAll" => ProposalDecision::DeclineAll,
+                    "editor" => ProposalDecision::Editor,
+                    _ => ProposalDecision::Decline,
+                };
+                (decision, note, option)
+            }
+            // closed window or any other answer = declined
+            Some(_) => (ProposalDecision::Decline, None, false),
+        };
+        ProposalAnswer { decision, note, option }
+    }
+
+    fn open_proposal_in_editor(&self, block: &str) -> Result<(), String> {
+        self.0.open_proposal_in_editor(block);
+        Ok(())
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {
@@ -325,6 +379,7 @@ impl AppCore {
         let _ = engine.end_orphaned_tunnels();
 
         let access = Arc::new(EngineAccess {
+            app: app.clone(),
             engine: engine.clone(),
             auth: auth.clone(),
             settings_path: settings_path.clone(),

@@ -1,5 +1,6 @@
 # Configuration changes by AI assistants
-Status: in progress (decisions confirmed by the user 2026-12-14)
+Status: implemented 2026-12-14 (decisions confirmed by the user the same day) – ADR 0065; the follow-ups are under
+"Not done yet".
 Mockup: `mockups/ai-config-changes.html` (dialogs: add / extend / change a connection, add a Monitor check, change a
 glossary term; YAML view, refusal before a dialog, waiting proposals, conflict, Access settings, Activity entry,
 the tool answers).
@@ -98,21 +99,27 @@ Today the MCP server only reads (ADR 0015, 0025; the only writes are API / remot
     0040, 0044, 0058).
 
 ## Steps
-- [ ] `core/src/sharing.rs`: `FieldChange` + `diff(old, new)` (fields, modules by `same_module`, module fields),
-      `ChangeKind { Add, Extend, Change }` from the diff; `risks` for changed host / port / via / cloud / host keys /
-      key / auth / teams; self-test cases (extend vs change, moved host, removed module).
-- [ ] `core/src/text.rs`: line diff (LCS) and word diff with self-test cases.
-- [ ] `core/src/monitor.rs`, `catalog/src/glossary.rs`: diff of one check / one term (same `FieldChange`), item blocks
-      in the file format + `revision`.
-- [ ] `data/src/control.rs`: `readConfig` / `propose` ops, settings gate, validation, waiting queue (5 per client),
-      timeout; `data/src/mcp_stdio.rs`: the two tools, `area` enum from the enabled areas.
-- [ ] App: `dialogs.rs` dialog kind `configChange` (wider window 560 px, max height 640, scrolls), apply through the
-      same save paths as the editors (connections store write, `monitors.yaml`, glossary store), Open in Editor
-      (draft event to the page), conflict watch; Activity entry + Undo.
-- [ ] UI: `DialogView.vue` kind `configChange` (summary, risks, field table, module cards, YAML toggle, note field),
-      `AccessPage` switches, `lib/api.ts` types, mocks (`lib/mock*.ts`).
-- [ ] Docs: ADR 0065, user guide section "Let assistants propose changes", CHANGELOG, `00-project.md` rows,
-      backlog line removed.
+- [x] `core/src/proposal.rs` (instead of `sharing::diff` + `text`): one diff for all three areas through a `Layout`
+      (fields, list items by identity, word diff, YAML line diff with an LCS cap), `ChangeKind`, `revision`,
+      `connection_risks` / `check_risks`; unit tests + self-test cases `proposals`. The import review keeps
+      `sharing::changes` for now.
+- [x] `data/src/proposals.rs`: `read_config` / `propose_config_change`, areas from `aiChanges`, validation like an
+      import, refusal without dialog, queue (5 per assistant), 10-minute expiry, apply through the save paths;
+      `data/src/control.rs` ops `configTools` / `config` (activity log kind `config`), `data/src/mcp_stdio.rs` tools;
+      `data/src/monitor.rs` `apply_proposal`.
+- [x] App: `TunnelInfo::save_connections` (write, renames, reload, `connectionsChanged` event),
+      `Approver::ask_config_change` (dialog with deadline), `open_proposal_in_editor` + `connections_proposal_take`.
+- [x] UI: `components/mcp/ConfigChangeDialog.vue` in `DialogView` (560 px), Access → Changes, Connections page
+      (reload / warning, proposal as an unsaved draft), `lib/api.ts`, mocks (dialogs 17–19).
+- [x] Docs: ADR 0065, user guide "Changes proposed by your assistant" + screenshots, CHANGELOG, `00-project.md`.
+
+## Not done yet
+- Open in Editor for Monitor checks and glossary terms (the dialog offers it for connections only).
+- Undo from the Activity page and an Activity filter "Changes" (decision 14) – entries of kind `config` are logged.
+- The tool answer after Open in Editor does not follow the later save ("applied with changes") – the assistant is
+  told to read the item again.
+- Apply is not disabled while the Connections page holds unsaved edits of the same item (decision 11); the page
+  warns after the change was applied instead.
 
 ## Verification
 - Self-test + unit tests for `diff` / kind / risks / line diff; `tests/regression.sh` (goldens unchanged – no output

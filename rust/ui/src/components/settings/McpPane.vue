@@ -11,6 +11,12 @@ const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
 const off = computed(() => !s.value?.mcpEnabled);
+/** ADR 0065: the areas AI assistants may propose changes for. */
+const CHANGE_AREAS = [
+  { key: "connections", label: "Connections – add a connection, add or change modules" },
+  { key: "monitor", label: "Monitor checks – add or change checks (needs Monitor)" },
+  { key: "glossary", label: "Glossary – add or change terms" },
+] as const;
 function setSummaries(v: string) {
   void st.patch({ fileSummaries: v === "ask" ? null : (v as "always" | "session" | "never") });
 }
@@ -64,6 +70,22 @@ const regText = (r: McpRegistration | null, name: string) =>
         Monitor tools – assistants may ask about your web page checks (monitor_status, monitor_page)
       </label>
       <span class="muted">{{ s.monitorEnabled ? "Each check decides what it shares: off (default), status only, or status and the page text of its last check. The assistant never triggers a request." : "Needs Monitor (Settings → General)." }}</span>
+    </SettingsRow>
+    <SettingsRow label="Changes">
+      <div class="col changes" :class="{ dim: off }">
+        <label v-for="area in CHANGE_AREAS" :key="area.key" class="check" :class="{ dim: area.key === 'monitor' && !s.monitorEnabled }">
+          <input
+            type="checkbox"
+            :checked="s.aiChanges[area.key]"
+            :disabled="off || (area.key === 'monitor' && !s.monitorEnabled)"
+            @change="st.patch({ aiChanges: { ...s.aiChanges, [area.key]: !s.aiChanges[area.key] } })"
+          />
+          {{ area.label }}
+        </label>
+      </div>
+      <span class="muted">Assistants may propose to add, extend or change entries (read_config, propose_config_change) – never to
+        delete them. Nothing is saved until you click Apply in the dialog that shows the change and its risks; new Monitor checks
+        start paused unless you tick “Start checking right away”.</span>
     </SettingsRow>
     <SettingsRow label="Files">
       <div class="row" :class="{ dim: off }">
@@ -195,6 +217,7 @@ const regText = (r: McpRegistration | null, name: string) =>
 
 <style scoped>
 .dim { opacity: 0.5; }
+.changes { gap: 3px; }
 .hours { width: 70px; }
 .hours.wide { width: 84px; }
 .cmd { max-width: 520px; white-space: pre-wrap; word-break: break-all; color: var(--muted); }

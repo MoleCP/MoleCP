@@ -413,6 +413,41 @@ export const useConnections = defineStore("connections", () => {
     }
   }
 
+  /** A connection an AI assistant proposed and the user opened in the editor (ADR 0065, "Open in Editor…"): merged
+   *  into the drafts as an unsaved change – the user reviews it and saves (or reverts) like any edit. */
+  async function takeProposal() {
+    if (!loaded.value) await reset();
+    let taken: Awaited<ReturnType<typeof api.connectionsProposalTake>> = null;
+    try {
+      taken = await api.connectionsProposalTake(drafts.value);
+    } catch (e) {
+      message.value = { title: "Proposal not opened", text: String(e) };
+    }
+    if (!taken) return;
+    drafts.value = taken.drafts;
+    selectedId.value = taken.selected;
+    touch();
+    await validate();
+    message.value = {
+      title: "Proposal opened",
+      text: `“${taken.name}” as proposed by the AI assistant is open as an unsaved change. Review and adjust it, then click Save – or Revert to drop it.`,
+    };
+  }
+
+  /** connections.yaml changed outside the editor (an applied AI proposal, ADR 0065): reload – or warn while the user
+   *  has unsaved edits, which would undo that change when saved. */
+  function savedElsewhere() {
+    if (!loaded.value) return;
+    if (!dirty.value) {
+      void reset();
+      return;
+    }
+    message.value = {
+      title: "Connections changed",
+      text: "An AI assistant's proposal was applied while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.",
+    };
+  }
+
   /** Merged drafts from the import dialog – saved right away when valid. */
   async function applyImport(merged: ConnectionDraft[]) {
     drafts.value = merged;
@@ -438,6 +473,6 @@ export const useConnections = defineStore("connections", () => {
     hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
     reset, show, validate, touch, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
-    duplicate, remove, save, exportFile, applyImport, pin,
+    duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, pin,
   };
 });
