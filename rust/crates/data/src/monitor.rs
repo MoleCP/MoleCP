@@ -1576,7 +1576,14 @@ mod tests {
             for stream in listener.incoming().take(requests) {
                 let mut stream = stream.unwrap();
                 let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let mut reader = BufReader::new(&stream);
+                reader.read_line(&mut line).unwrap();
+                // read the headers too: Windows resets a connection closed with unread data, and curl then loses the
+                // answer ("Connection was reset")
+                let mut header = String::new();
+                while reader.read_line(&mut header).is_ok_and(|n| n > 0) && header.trim() != "" {
+                    header.clear();
+                }
                 let answer = if line.contains(" /old ") {
                     "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         .to_owned()
@@ -1602,7 +1609,9 @@ mod tests {
         let (r, _, cert) = fetch(&curl, &format!("http://127.0.0.1:{port}/status"), 5, None, None);
         assert_eq!(
             (r.status, r.text.as_str(), cert),
-            (Some(200), "Billing is degraded", None)
+            (Some(200), "Billing is degraded", None),
+            "{curl:?}: {:?}",
+            r.error
         );
         let (moved, _, _) = fetch(&curl, &format!("http://127.0.0.1:{port}/old"), 5, None, None);
         assert_eq!(moved.final_url, Some(format!("http://127.0.0.1:{port}/login")));

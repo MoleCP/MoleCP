@@ -6,7 +6,7 @@
 
 use crate::secrets::Secret;
 use crate::text::{contains_ignoring_case, decode_base64, encode_base64, split_max};
-use molecp_core::text::{last_path_component, trim_blank};
+use molecp_core::text::trim_blank;
 use std::collections::HashSet;
 
 /// Environment variable marking the app binary as askpass helper (`MOLECP_ASKPASS=1`).
@@ -363,6 +363,14 @@ pub trait ProcessLookup {
 /// `helper_path` the expected helper executable (the bundled `molecp-askpass`),
 /// `own_pid` the app process. The helper's parent must be the claimed pid and named `ssh` (ssh forks the askpass
 /// program); trusted if that ssh descends from this app process (at most 16 levels).
+/// The asking program is ssh: file name `ssh`, or `ssh.exe` in any letter case (Win32-OpenSSH, Windows file names
+/// ignore case – ADR 0064). Both separators count, so a Windows path is never read as one long name. Nothing else
+/// (`ssh-keygen`, `sshfs`, `ssh.exe.bak`) – those use the value mode.
+pub fn is_ssh_program(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name == "ssh" || name.eq_ignore_ascii_case("ssh.exe")
+}
+
 pub fn check_peer(
     peer_pid: Option<i32>,
     claimed_pid: i32,
@@ -380,7 +388,7 @@ pub fn check_peer(
         return AskpassPeer::Rejected;
     }
     match processes.executable_path(claimed_pid) {
-        Some(ssh) if last_path_component(&ssh) == "ssh" => {}
+        Some(ssh) if is_ssh_program(&ssh) => {}
         _ => return AskpassPeer::Rejected,
     }
     let mut current = claimed_pid;
@@ -516,5 +524,20 @@ mod tests {
         );
         assert_eq!(check_peer(None, 300, 100, helper, &table), AskpassPeer::Rejected);
         assert_eq!(check_peer(Some(0), 300, 100, helper, &table), AskpassPeer::Rejected);
+    }
+
+    #[test]
+    fn windows_peer_decision() {
+        // app 100 → ssh.exe 300 → helper 400 (ADR 0064: Win32-OpenSSH, the helper with its .exe name)
+        let table = Table {
+            exe: HashMap::from([
+                (100, r"C:\Program Files\MoleCP\molecp.exe"),
+                (300, r"C:\Windows\System32\OpenSSH\SSH.EXE"),
+                (400, r"C:\Program Files\MoleCP\molecp-askpass.exe"),
+            ]),
+            parent: HashMap::from([(300, 100), (400, 300)]),
+        };
+        let helper = r"C:\Program Files\MoleCP\molecp-askpass.exe";
+        assert_eq!(check_peer(Some(400), 300, 100, helper, &table), AskpassPeer::Trusted);
     }
 }

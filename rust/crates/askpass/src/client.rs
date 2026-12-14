@@ -1,4 +1,4 @@
-//! Helper → app: one request per connection over the askpass socket.
+//! Helper → app: one request per connection over the askpass socket (Windows: the app's named pipe, ADR 0064).
 
 use molecp_ssh::askpass::{self, Answer, Kind, Request};
 use std::path::Path;
@@ -16,13 +16,19 @@ pub enum Asked {
 }
 
 /// The asking ssh: our parent (ssh forks the askpass program) – lets the app give one ssh at a time access to the
-/// key; the app's peer check compares it with the real parent.
+/// key; the app's peer check compares it with the real parent. Windows: from the process list (std has no parent
+/// pid there) – ADR 0064.
 pub fn ssh_pid() -> i32 {
     #[cfg(unix)]
     {
         i32::try_from(std::os::unix::process::parent_id()).unwrap_or(0)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use molecp_platform::procs;
+        procs::parent_pid(procs::current_pid()).unwrap_or(0)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         0
     }
@@ -52,15 +58,19 @@ fn own_socket(socket: &Path) -> bool {
 
 #[cfg(unix)]
 pub fn ask(socket: &Path, kind: Kind, prompt: &str) -> Asked {
-    use std::io::{ErrorKind, Read, Write};
-    use std::os::unix::net::UnixStream;
-
     if !own_socket(socket) {
         return Asked::Unreachable; // own dialog instead – never send a prompt to another user's socket
     }
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+    let Ok(stream) = std::os::unix::net::UnixStream::connect(socket) else {
         return Asked::Unreachable;
     };
+    exchange(stream, kind, prompt)
+}
+
+/// One request, one answer line (a touch notice: none – the app closes the connection when it ends).
+#[cfg(any(unix, windows))]
+fn exchange(mut stream: impl std::io::Read + std::io::Write, kind: Kind, prompt: &str) -> Asked {
+    use std::io::ErrorKind;
     let request = Request {
         kind,
         pid: ssh_pid(),
@@ -97,8 +107,17 @@ pub fn ask(socket: &Path, kind: Kind, prompt: &str) -> Asked {
     }
 }
 
-/// Windows (later): named pipe – not built yet.
-#[cfg(not(unix))]
+/// Windows: the app's named pipe, only when its server runs as this user (`connect_own` – the pipe name is
+/// predictable, another user could serve it first; ADR 0064).
+#[cfg(windows)]
+pub fn ask(socket: &Path, kind: Kind, prompt: &str) -> Asked {
+    let Ok(stream) = molecp_platform::peer::connect_own(socket) else {
+        return Asked::Unreachable;
+    };
+    exchange(stream, kind, prompt)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn ask(_socket: &Path, _kind: Kind, _prompt: &str) -> Asked {
     Asked::Unreachable
 }

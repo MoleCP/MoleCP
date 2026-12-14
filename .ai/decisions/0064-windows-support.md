@@ -1,0 +1,135 @@
+# 0064 Windows support: Win32-OpenSSH with Direct logins, named pipes, Credential Manager
+**Status:** accepted (2026-12-13, with the user) – plan `../plan/2026-12-windows.md`. Extends 0028 ("Windows
+prepared, not built"); 0001 (no SSH library), 0022 (peer check), 0043/0059 (secrets) apply unchanged in meaning.
+Phase 0 (everything compiles for Windows, CI job) done 2026-12-13; the points marked *spike* are confirmed or
+replaced by an addendum after the first test on a real Windows PC.
+
+**Context:** The user wants the app on Windows too, with the tray like on macOS/Linux (2026-11-29). 2026-12-13
+(translated): "I'm building a general app, so the features are needed", "Windows 10 22H2 and later should be enough –
+we should not go back to LTSC 2019", mounts "add later", "I'll test with Windows OpenSSH first. Maybe we need an
+alternative later." A Windows PC for tests exists; Claude Code runs there too.
+
+**Decision:**
+- **Versions:** Windows 10 22H2 (build 19045) and later, x64 first, arm64 later. Older builds are refused by the
+  installer.
+- **SSH:** the Win32-OpenSSH of Windows, or a newer one (`winget install Microsoft.OpenSSH.Preview`, preferred by
+  `Tools::detect`). No ControlMaster → `SessionStrategy::Direct` (ADR 0028): every tunnel module, terminal, browser,
+  file and log session logs in on its own. ssh < 8.4 (Windows 10's 8.1) is flagged by Requirements and its logins
+  are refused (ADR 0046 needs the `(user@host)` prefix). Security keys go through Windows' WebAuthn: Windows asks PIN
+  and touch, MoleCP never sees or saves a key PIN. *Spike:* `SSH_ASKPASS_REQUIRE=force` reaches our helper; `-F`
+  with spaces through `ProxyJump`; AWS SSM `ProxyCommand`; Windows Hello error lines; Win32-OpenSSH's permission
+  check of our files. If askpass does not work, the alternative (an MSYS2/Cygwin OpenSSH, or a pinned newer
+  Win32-OpenSSH) gets its own addendum – still no SSH library.
+- **Files:** everything below `%LOCALAPPDATA%\MoleCP\` (`Data`, `Logs`, `Run`) – never roaming `%APPDATA%` (a
+  roaming `secrets.bin` would meet a Credential Manager without its key). `~` is `%USERPROFILE%`. Private files get a
+  DACL for this user only (`fs`, phase 1); atomic replace via `MoveFileExW`.
+- **IPC:** named pipes `\\.\pipe\molecp-<name>-<SID>` (`molecp-platform` `pipe.rs`, same `LocalListener` /
+  `LocalStream` API as the unix sockets) with a DACL for this user, `PIPE_REJECT_REMOTE_CLIENTS`,
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`; peer check with `GetNamedPipeClientProcessId` → image path / parent / argv, the
+  same rules as ADR 0022; same user = the client token's SID. The askpass helper answers CANCEL when no app answers
+  (no fallback dialogs: with a Job Object nothing ssh-like outlives the app on Windows).
+- **Processes:** `CREATE_NO_WINDOW`, one Job Object with `KILL_ON_JOB_CLOSE`, `TerminateProcess` for SIGTERM.
+- **Secrets:** `secrets.bin` as everywhere; the master key as a generic credential in Credential Manager. Unlock after
+  the lock: Windows Hello, else the own dialog / the unlock password.
+- **All modules stay** (user): no official Windows `clickhouse-client` / `redis-cli` → ClickHouse over its HTTP
+  interface with curl and `readonly=1`, Redis over an own RESP client behind the unchanged command allowlist – both
+  confirmed in an addendum before phase 1 ends, because they change those modules on every OS. Mounts come later
+  (own plan).
+- **Tray:** Tauri's tray like Linux (ADR 0032): left click panel at the icon, right click the shared native menu.
+- **Build:** NSIS per-user installer cross-built from Linux (`cargo-xwin`), CI job `Windows (clippy, tests)` on
+  `windows-latest`. Windows API through `windows-sys`, already in the build via Tauri (no new crate, ADR 0001
+  addendum 2026-12-06). Until a feature's Windows impl exists it answers `Unsupported` – never a fake success.
+
+**Consequences:**
+- One login (one touch with a security key) per module on Windows; documented in the guide.
+- Every process of the user can read the Credential Manager item (like Linux's Secret Service) – the timeout lock and
+  the unlock password matter as on Linux.
+- Unsigned installer → SmartScreen warning until a code signing certificate exists (same topic as the Developer ID).
+- `tests/regression.sh` stays zsh (Linux/macOS); Windows output must not change the golden files.
+- Local cross-check on Linux: `rustup target add x86_64-pc-windows-gnu`, MinGW `gcc` + `windres` for Tauri's
+  resource step, then `cargo clippy --target x86_64-pc-windows-gnu --workspace --all-targets -- -D warnings`
+  (`25-rust.md`).
+
+**Rejected:** Cygwin/MSYS2 OpenSSH as the first choice (second ssh stack, own paths, no Windows Hello keys – kept as
+the fallback above); `russh` (no SSH library); AF_UNIX sockets on Windows (no std support, no documented peer pid);
+roaming `%APPDATA%`; MSI via WiX (needs a Windows build host); Windows versions before 10 22H2.
+
+## Addendum 2026-12-13 – askpass spike: go for Win32-OpenSSH
+
+Spike item (1) on the user's test PC (Windows 11 25H2, the built-in `OpenSSH_for_Windows_9.5p2`, a test helper in
+place of `molecp-askpass`):
+- With `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` the host key prompt and the key passphrase prompt reach the helper;
+  "no" / an empty answer are honored like on Unix, and ssh asks the same process again after a rejection.
+- The helper's parent is `ssh.exe`, its full command line is readable – the peer check (ADR 0022) and `LoginContext`
+  can work as on Unix once the pipe server reads the client pid.
+- `ssh-keygen -y` with the askpass value mode works (local passphrase check).
+- Without `SSH_ASKPASS_REQUIRE=force` ssh asks on the console and hangs without one: the variable is mandatory –
+  `Auth::child_env` sets it for every child already (`auth` tests check it).
+
+Decision: **stay with Win32-OpenSSH**; the MSYS2/Cygwin alternative is not needed for now.
+
+Fixed from the findings: the helper has no fallback on Windows – no own dialogs, no `%TEMP%\molecp-askpass.lock`; a
+request without app answers CANCEL with a line on stderr, a touch notice ends at once (the Unix notice waits for the
+parent ssh to end, which std cannot read on Windows – it looped forever). `ssh_pid` stays 0 on Windows: the app takes
+the pipe client's pid and its parent from the process list.
+
+Still open from the spike: password and keyboard-interactive prompts, security keys (Windows Hello lines), items
+(2)–(6), `Microsoft.OpenSSH.Preview`, Windows 10's ssh 8.1. An end-to-end test on Windows can run without admin
+rights: `sshd.exe -i -f <cfg>` as `ProxyCommand` (as on macOS/Linux, `10-workflow.md`).
+
+Dev note: the GNU toolchain on Windows needs MinGW's `dlltool.exe` on `PATH` (`windows-sys` links with
+`raw-dylib`) – on the test PC use the MSVC toolchain (the CI runner's default).
+
+## Addendum 2026-12-13 (2) – spike items 1–6, consequences
+
+Second run on the test PC (Windows 11 25H2, `OpenSSH_for_Windows_9.5p2`, MSVC toolchain, own `sshd.exe -i` as
+`ProxyCommand` and a user-level `sshd.exe -D` as jump target – no admin rights):
+- **Passwords** reach askpass like on Unix: `user@alias's password: `, empty `SSH_ASKPASS_PROMPT`, ssh asks the same
+  pid again after a rejection – the "at most once per ssh pid" rule and the cancel rule hold unchanged.
+  Keyboard-interactive could not be triggered (Win32 `sshd` has no kbdint devices) – open, needs a PAM server.
+- **`-F` with a space breaks ProxyJump** exactly as on Unix (the child gets the path unquoted). Decision: every
+  external tool starts in the app's run folder (`command::command`, Windows only) and ssh gets the bare name
+  `connections.conf` when the full path has a space; any other config path its 8.3 short form
+  (`paths::ssh_config_arg`). `%LOCALAPPDATA%\MoleCP\Run` has a space whenever the user name has one.
+- **Paths** `~/…`, `%d/…`, `C:/…`, `C:\…` (quoted, with spaces) all work in `IdentityFile` / `UserKnownHostsFile`;
+  `~` is the profile of the user's token – ssh ignores `USERPROFILE` / `HOME`.
+- **Permissions:** a `-F` file is never checked. Key files are refused when anyone but the user (+ SYSTEM) can read
+  them (`Load key "…": bad permissions` – match that line, the account names are localized). The private DACL is
+  user + SYSTEM, protected (`fs::set_private_file`, `create_private_dir`).
+- **Process start:** console programs started by a process without a console opened a window / Windows Terminal tab
+  each – `CREATE_NO_WINDOW` for every external tool, children inherit the hidden console.
+- **Tests:** a test binary whose name contains `update` / `setup` / `install` / `patch` needs elevation (UAC
+  installer detection) and never ran without admin – `data/tests/updater.rs` is now `catalog_refresh.rs`; keep such
+  words out of binary and test names.
+
+Implemented with it (phase 1): named pipes with a user-only DACL, `PIPE_REJECT_REMOTE_CLIENTS` and
+`FILE_FLAG_FIRST_PIPE_INSTANCE`; clients check that the server runs as this user (the pipe name is predictable) and
+open with `SECURITY_IDENTIFICATION`; servers take the client's pid and SID. The askpass helper uses the pipe client
+of `molecp-platform` on Windows (its only dependency beyond std there) and finds its parent ssh from the process
+list; the peer check accepts `ssh.exe` in any letter case (`askpass::is_ssh_program`, self-test cases). The app joins
+a Job Object with `KILL_ON_JOB_CLOSE` at start, so every child ends with it (`BREAKAWAY_OK` for the terminal).
+To check on the PC: WebView2's processes inside that job, pipes under load.
+
+Also phase 1: the master key is a generic credential `MoleCP/master-key` in the Credential Manager
+(`CRED_PERSIST_LOCAL_MACHINE` – it never roams, like `secrets.bin` in `%LOCALAPPDATA%`). Program locations live in
+`platform::tools` (`ssh.exe` of the Win32-OpenSSH package before the one Windows ships; database clients in the
+installers' version folders, winget's `Links`, `PATH`). Terminals: Windows Terminal or a new console window, started
+with an argument array (no script file) and outside the job, so they stay open when the app quits. Requirements copy
+`winget install --exact --id …` commands joined with `;` (Windows `PowerShell` 5.1 has no `&&`). Mounts report "not
+available on Windows yet"; ClickHouse and Redis have no Windows client until their own protocol clients exist.
+
+Phase 3 (watchers): the network signature comes from `GetAdaptersAddresses` (adapters that are up; virtual switches
+of Hyper-V / WSL, VirtualBox, VMware and loopback left out), the security key watcher reads the device manager's
+present HID devices and their compatible ids (`HID_DEVICE_UP:F1D0`) – both polled every 2 s, no device is opened.
+"Open at login" is the `MoleCP` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Task Manager lists it
+under Startup apps); Reset removes it.
+
+Phase 4 (packaging): `build.sh --windows` cross-builds `x86_64-pc-windows-gnu` in the Linux build container (MinGW
+links it; `windows-sys`' raw-dylib imports need MinGW's `dlltool`) and runs Tauri's NSIS bundler with the system
+`makensis`, instead of `cargo-xwin` + MSVC as first planned: that route downloads Microsoft's CRT and SDK into the
+build under Microsoft's license on every fresh image. The GNU build links `WebView2Loader.dll` dynamically; the
+bundler puts it beside `molecp.exe` in the installer (checked 2026-12-13 with `objdump -p` and the generated
+`installer.nsi`). Tauri's bundler downloads its NSIS plugin (`nsis-tauri-utils`, hash-checked) from GitHub on the
+first run – the one network access of this build. The installer is per user (`tauri.windows.conf.json`: `installMode: currentUser`, WebView2
+bootstrapper when missing); the release workflow runs it as "Windows x64 (preview)", which never holds back the
+macOS / Linux release. The CI job `Windows (clippy, tests)` keeps the MSVC toolchain, so both ABIs compile.

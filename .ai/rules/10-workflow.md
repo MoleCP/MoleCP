@@ -19,8 +19,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Release builds for sharing: `rust/build.sh` = full build of every platform this machine can build (Mac: macOS
   universal disk image (DMG, ADR 0057) + Linux amd64/arm64; Linux host: Linux amd64/arm64 – a foreign architecture is emulated and skipped
   when Docker cannot run it), plus `SHA256SUMS` in `rust/release/` (emptied first). One
-  platform: `--macos` / `--linux` (`MOLECP_LINUX_PLATFORM=amd64|arm64` for one architecture); `--windows` is
-  reserved (ADR 0028).
+  platform: `--macos` / `--linux` (`MOLECP_LINUX_PLATFORM=amd64|arm64` for one architecture); `--windows` = the
+  Windows x64 per-user NSIS installer, cross-built in the Linux build container (MinGW + NSIS, ADR 0064 – not part of
+  a full build yet; the release workflow runs it as a preview job that never holds back the macOS / Linux release).
 - GitHub releases (ADR 0038): a pushed tag `v<version>[-<suffix>]` runs `.github/workflows/release.yml` – one job per
   platform calls `rust/build.sh` (`MOLECP_BUILD_TIME` from the first job, Linux arm64 on the native arm64 runner),
   then a **draft** release with packages, `SHA256SUMS`, a link to the user guide and the newest `### Build` section of

@@ -1,15 +1,19 @@
 //! Local IPC sockets and process lookups for the askpass peer check (ADR 0022) and `LoginContext`.
 //!
 //! Peer pid: macOS `LOCAL_PEERPID`, Linux `SO_PEERCRED`; process lookups (exe, parent, argv, signals) come from
-//! [`crate::procs`]. Windows (later): named pipes behind the same names.
+//! [`crate::procs`]. Windows (ADR 0064): named pipes behind the same names (`pipe.rs`; peer pid
+//! `GetNamedPipeClientProcessId`, same user = same token SID).
 //!
 //! The auth crate only uses [`LocalListener`] / [`LocalStream`] and the functions here – no Unix API outside this
 //! crate.
 
+#[cfg(unix)]
 use crate::ffi::auth as ffi;
 use crate::procs;
 use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Listening IPC endpoint (unix socket).
 #[cfg(unix)]
@@ -17,6 +21,11 @@ pub type LocalListener = std::os::unix::net::UnixListener;
 /// Connected IPC stream (unix socket).
 #[cfg(unix)]
 pub type LocalStream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+pub use crate::pipe::{
+    LocalListener, LocalStream, bind_private, connect_own, is_same_user, is_served, peer_pid, peer_uid,
+    remove_own_socket, socket_identity,
+};
 
 /// macOS `sockaddr_un.sun_path` holds 104 bytes incl. NUL, Linux 108 – stay at the smaller limit everywhere.
 pub const MAX_SOCKET_PATH: usize = 103;
@@ -29,13 +38,18 @@ pub fn askpass_socket_path() -> PathBuf {
 
 /// `<runtime dir>/molecp-<name>[-<uid>].sock` – shared by the askpass and control sockets.
 pub fn socket_path(name: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        crate::pipe::pipe_path(name)
+    }
+    #[cfg(unix)]
     let uid = crate::ffi::uid();
     #[cfg(target_os = "macos")]
     {
         let dir = ffi::user_temp_dir().unwrap_or_else(std::env::temp_dir);
         dir.join(format!("molecp-{name}-{uid}.sock"))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let dir = runtime_dir(std::env::var_os("XDG_RUNTIME_DIR"), uid, &|dir| {
             owned_private_dir(dir, uid)
@@ -52,7 +66,7 @@ pub fn socket_path(name: &str) -> PathBuf {
 /// (systemd-logind creates it 0700), else `/tmp/molecp-<uid>`. Claude Desktop starts MCP servers with an almost empty
 /// environment (no `XDG_RUNTIME_DIR`, 2026-11-29): the MCP process looked in `/tmp/molecp-<uid>/` while the app served
 /// `/run/user/<uid>/` and every tool answered "MoleCP is not running". App and helpers must find the same folder.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn runtime_dir(xdg: Option<std::ffi::OsString>, uid: u32, usable: &dyn Fn(&Path) -> bool) -> PathBuf {
     if let Some(dir) = xdg.filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
@@ -65,7 +79,7 @@ pub fn runtime_dir(xdg: Option<std::ffi::OsString>, uid: u32, usable: &dyn Fn(&P
 }
 
 /// The runtime folder of this user (see [`runtime_dir`]).
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn user_runtime_dir() -> PathBuf {
     let uid = crate::ffi::uid();
     runtime_dir(std::env::var_os("XDG_RUNTIME_DIR"), uid, &|dir| {
@@ -74,7 +88,7 @@ pub fn user_runtime_dir() -> PathBuf {
 }
 
 /// A folder owned by `uid` that nobody else may enter (the user's runtime folder).
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn owned_private_dir(dir: &Path, uid: u32) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     // no group/other bits (mode & 0o077 == 0)
@@ -119,6 +133,18 @@ pub struct SocketIdentity {
     dev: u64,
     ino: u64,
     born: std::time::SystemTime,
+}
+
+#[cfg(windows)]
+impl SocketIdentity {
+    /// Pipes have no file to identify (`pipe::bind_private`); nothing is ever removed by it.
+    pub(crate) fn none() -> Self {
+        Self {
+            dev: 0,
+            ino: 0,
+            born: std::time::UNIX_EPOCH,
+        }
+    }
 }
 
 /// Identity of the file at `path` (no symlink following), None if missing.
@@ -308,7 +334,16 @@ pub fn terminate(pid: i32) -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    #[test]
+    fn pipe_names_carry_the_user_sid() {
+        let path = socket_path("askpass");
+        let text = path.to_string_lossy();
+        assert!(text.starts_with(r"\\.\pipe\molecp-askpass-S-1-"), "{text}");
+        // binding is tested in `pipe` with own names – tests never bind the app's pipes (`10-workflow.md`)
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn runtime_dir_without_xdg_finds_the_systemd_folder() {
         let yes = |_: &Path| true;
@@ -330,6 +365,7 @@ mod tests {
         assert_eq!(runtime_dir(None, 7, &no), PathBuf::from("/tmp/molecp-7"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn own_process_lookups() {
         let me = i32::try_from(std::process::id()).unwrap();
@@ -347,6 +383,7 @@ mod tests {
 
     /// macOS `/tmp` is a link to `/private/tmp`: a socket folder behind a trusted link must be accepted (CI
     /// 2026-12-01 – every askpass end-to-end test failed to bind).
+    #[cfg(unix)]
     #[test]
     fn trusted_dir_follows_own_links() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -374,6 +411,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn socket_peer_and_ownership() {
         let path = PathBuf::from(format!("/tmp/molecp-pt-{}.sock", std::process::id()));

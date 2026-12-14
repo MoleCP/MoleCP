@@ -3,6 +3,7 @@
 //! Fake `ssh` (master start = create the control socket file, `-O check/exit/stop` on that file, every control
 //! command logged) and a fake `sshfs` that fails before anything is mounted – no FUSE needed, so this runs on Linux
 //! in Docker as well. A real unmount needs FUSE and is not covered here.
+#![cfg(unix)] // fake ssh / sshfs shell scripts
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;

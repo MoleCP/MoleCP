@@ -114,11 +114,13 @@ pub enum Package {
     AppImage(Arch),
     /// Linux `.deb` (installed as a package).
     Deb(Arch),
+    /// Windows: the per-user NSIS installer (ADR 0064).
+    WindowsSetup(Arch),
 }
 
 impl Package {
     /// Which package this is: `os` / `arch` as in `std::env::consts`, `appimage` = `$APPIMAGE` is set. `None` for a
-    /// system no release is built for (Windows, other architectures) – the check then only links the release page.
+    /// system no release is built for (other architectures) – the check then only links the release page.
     pub fn detect(os: &str, arch: &str, appimage: bool) -> Option<Self> {
         match os {
             "macos" => Some(Self::MacDmg),
@@ -130,6 +132,7 @@ impl Package {
                     Self::Deb(arch)
                 })
             }
+            "windows" => Arch::from_rust(arch).map(Self::WindowsSetup),
             _ => None,
         }
     }
@@ -143,6 +146,9 @@ impl Package {
             Self::AppImage(Arch::Aarch64) => format!("{PRODUCT}_{version}_aarch64.AppImage"),
             Self::Deb(Arch::X86_64) => format!("{PRODUCT}_{version}_amd64.deb"),
             Self::Deb(Arch::Aarch64) => format!("{PRODUCT}_{version}_arm64.deb"),
+            // Tauri's NSIS name: `x64` / `arm64`
+            Self::WindowsSetup(Arch::X86_64) => format!("{PRODUCT}_{version}_x64-setup.exe"),
+            Self::WindowsSetup(Arch::Aarch64) => format!("{PRODUCT}_{version}_arm64-setup.exe"),
         }
     }
 
@@ -154,6 +160,8 @@ impl Package {
             Self::AppImage(Arch::Aarch64) => "Linux (AppImage, arm64)",
             Self::Deb(Arch::X86_64) => "Linux (.deb, x86_64)",
             Self::Deb(Arch::Aarch64) => "Linux (.deb, arm64)",
+            Self::WindowsSetup(Arch::X86_64) => "Windows (x64)",
+            Self::WindowsSetup(Arch::Aarch64) => "Windows (arm64)",
         }
     }
 
@@ -166,7 +174,7 @@ impl Package {
                 "xattr -dr com.apple.quarantine {}",
                 shell_word(bundle.unwrap_or(DEFAULT_BUNDLE))
             )),
-            Self::AppImage(_) | Self::Deb(_) => None,
+            Self::AppImage(_) | Self::Deb(_) | Self::WindowsSetup(_) => None,
         }
     }
 
@@ -182,6 +190,10 @@ impl Package {
                 "Quit MoleCP, replace your MoleCP.AppImage with the downloaded file (chmod +x) and start it again."
             }
             Self::Deb(_) => "Quit MoleCP and install the file with: sudo apt install ./<downloaded file>.deb",
+            Self::WindowsSetup(_) => {
+                "Quit MoleCP and run the downloaded installer. It is not signed: in the SmartScreen warning choose \
+                 More info → Run anyway."
+            }
         }
     }
 }

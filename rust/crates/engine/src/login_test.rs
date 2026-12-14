@@ -170,7 +170,7 @@ impl Engine {
         let common: Vec<String> = [
             "-v",
             "-F",
-            &conf.to_string_lossy(),
+            &molecp_platform::paths::ssh_config_arg(conf),
             "-o",
             "ControlMaster=no",
             "-o",

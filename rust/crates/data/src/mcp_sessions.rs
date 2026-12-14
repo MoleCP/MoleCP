@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(sessions.end_outdated(), 0);
     }
 
+    #[cfg(unix)] // reads a /bin/bash child's argv – Windows argv (PEB) comes in phase 1 of ADR 0064
     #[test]
     #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn an_old_mcp_process_is_listed_and_ended() {

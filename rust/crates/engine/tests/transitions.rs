@@ -1,5 +1,6 @@
 //! Tunnel status transitions with fake ssh processes (`sh` scripts with `sleep 30 & wait` and a TERM trap, so
 //! the sleep ends with the fake), drops, reconnect limits and the network-change generation.
+#![cfg(unix)] // fake ssh shell scripts
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;

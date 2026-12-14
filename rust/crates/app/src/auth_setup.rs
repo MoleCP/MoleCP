@@ -2,6 +2,7 @@
 //! store (macOS Keychain / Linux Secret Service) and the askpass socket. While another instance answers on the
 //! socket, ours stays off (`AlreadyServed`, never taken over).
 
+use molecp_platform::tools;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,21 +15,21 @@ use crate::dialogs::Dialogs;
 pub fn helper_path() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("molecp-askpass")))
-        .unwrap_or_else(|| PathBuf::from("molecp-askpass"))
+        .and_then(|exe| {
+            exe.parent()
+                .map(|dir| dir.join(tools::executable_name("molecp-askpass")))
+        })
+        .unwrap_or_else(|| PathBuf::from(tools::executable_name("molecp-askpass")))
 }
 
-/// `ssh-keygen` next to the ssh binary (Homebrew OpenSSH on macOS, the system one on Linux).
+/// `ssh-keygen` next to an ssh binary (Homebrew OpenSSH on macOS, the system one on Linux, Win32-OpenSSH).
 fn ssh_keygen() -> PathBuf {
-    [
-        "/opt/homebrew/bin/ssh-keygen",
-        "/usr/local/bin/ssh-keygen",
-        "/usr/bin/ssh-keygen",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .find(|p| p.is_file())
-    .unwrap_or_else(|| PathBuf::from("ssh-keygen"))
+    let name = tools::executable_name("ssh-keygen");
+    tools::ssh_candidates()
+        .iter()
+        .map(|ssh| ssh.with_file_name(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 pub fn auth_settings(settings: &Settings) -> AuthSettings {

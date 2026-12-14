@@ -28,6 +28,8 @@ pub struct Paths {
     pub webview_dirs: Vec<PathBuf>,
     /// Login item (`LaunchAgent` / XDG autostart); `None` where the OS has none.
     pub autostart: Option<PathBuf>,
+    /// Windows: the login item is a registry value (`autostart::registry_entry_exists`), not a file.
+    pub autostart_registry: bool,
     /// AppImage desktop entry and its icon (Linux).
     pub desktop_entry: PathBuf,
     pub desktop_icon: PathBuf,
@@ -56,6 +58,7 @@ impl Paths {
             temp_dir: std::env::temp_dir(),
             webview_dirs: paths::webview_dirs(),
             autostart: molecp_platform::autostart::entry_path().ok(),
+            autostart_registry: molecp_platform::autostart::registry_entry_exists(),
             desktop_entry: molecp_platform::desktop::entry_path(),
             desktop_icon: molecp_platform::desktop::icon_path(256),
             clients: Client::ALL.into_iter().map(|c| (c, c.config())).collect(),
@@ -95,6 +98,7 @@ enum Action {
     Remove(Vec<PathBuf>),
     Secrets,
     Autostart(PathBuf),
+    AutostartRegistry,
     DesktopEntry {
         entry: PathBuf,
         icon: PathBuf,
@@ -353,6 +357,18 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
             action: Action::Autostart(autostart.clone()),
         });
     }
+    if p.autostart_registry {
+        steps.push(Step {
+            title: "Open at login".into(),
+            detail: format!(
+                r"HKCU\{}\{}",
+                molecp_platform::autostart::WINDOWS_RUN_KEY,
+                molecp_platform::autostart::WINDOWS_RUN_VALUE
+            ),
+            bytes: 0,
+            action: Action::AutostartRegistry,
+        });
+    }
     if read(&p.desktop_entry).is_some_and(|t| t.contains(molecp_platform::desktop::MARKER)) {
         steps.push(Step {
             title: "Desktop entry and icon of the AppImage".into(),
@@ -453,6 +469,7 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
         Action::Remove(paths) => paths.iter().try_for_each(|p| remove_path(p)),
         Action::Secrets => (hooks.delete_secrets)(),
         Action::Autostart(path) => molecp_platform::autostart::disable_at(path).map_err(|e| e.to_string()),
+        Action::AutostartRegistry => molecp_platform::autostart::remove_registry_entry().map_err(|e| e.to_string()),
         Action::DesktopEntry { entry, icon } => {
             if read(entry).is_some_and(|t| t.contains(molecp_platform::desktop::MARKER)) {
                 remove_path(entry)?;
@@ -520,6 +537,7 @@ mod tests {
                 temp_dir: h.join("tmp"),
                 webview_dirs: vec![h.join("data/local.molecp"), h.join("cache/local.molecp")],
                 autostart: Some(h.join("config/autostart/molecp.desktop")),
+                autostart_registry: false,
                 desktop_entry: h.join("data/applications/molecp.desktop"),
                 desktop_icon: h.join("data/icons/molecp.png"),
                 clients: vec![

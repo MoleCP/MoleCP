@@ -648,7 +648,7 @@ fn start_monitor(
             monitor.set_on_notice(Box::new(move |notice| {
                 let open = click_app.clone();
                 let click: molecp_platform::notify::ClickHandler = Arc::new(move || {
-                    crate::commands::open_main_window(open.clone(), Some("monitor".into()), None);
+                    crate::commands::open_main(&open, Some("monitor"), None);
                 });
                 let notification = molecp_platform::notify::Notification {
                     tag: format!("monitor-{}", notice.id),

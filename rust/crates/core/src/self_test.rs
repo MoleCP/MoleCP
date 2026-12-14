@@ -364,6 +364,11 @@ fn sqlite_modules(c: &mut Checks) {
             && connections::load(&local("      cache-hours: 2\n")).is_err(),
         "sqlite: a file on this computer needs no host, never an ssh entry, no process / cache",
     );
+    c.expect(
+        connections::load(&local("").replace("~/notes.db", r"C:\Users\max\notes.db")).is_ok()
+            && connections::load(&file("      target: C:\\d.db\n")).is_err(),
+        "sqlite: a Windows drive path only for a file on this computer, never on a server",
+    );
 }
 
 /// MariaDB (ADR 0051): its own name in the file, the MySQL dialect and client everywhere else.
@@ -897,6 +902,20 @@ fn connections_file(c: &mut Checks) {
             && !rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: ~/docs\n"),
         "connections: folder modules only without SSH, with an absolute path",
     );
+    // Windows drive paths (ADR 0064): only for files on this computer, and they survive a save unchanged
+    let drive =
+        "- name: a\n  modules:\n    - type: folder\n      name: f\n      path: C:\\Users\\Max Mustermann\\Docs\n";
+    c.expect(
+        !rejected(drive)
+            && !rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: D:/shared\n")
+            && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: C:docs\n")
+            && rejected("- name: a\n  modules:\n    - type: folder\n      name: f\n      path: \\\\server\\share\n")
+            && connections::load(&file(drive))
+                .ok()
+                .map(|f| connections::render(&f))
+                .is_some_and(|text| text.contains(r"path: C:\Users\Max Mustermann\Docs")),
+        "connections: folder modules take Windows drive paths, kept verbatim on save",
+    );
     let files = file("- id: A\n  name: a\n  host: h\n  modules:\n    - type: files\n");
     c.expect(
         connections::load(&files).is_ok_and(|f| {
@@ -1009,6 +1028,8 @@ fn update_check(c: &mut Checks) {
             format!("MoleCP_{v}_aarch64.AppImage"),
             format!("MoleCP_{v}_amd64.deb"),
             format!("MoleCP_{v}_arm64.deb"),
+            format!("MoleCP_{v}_x64-setup.exe"),
+            format!("MoleCP_{v}_arm64-setup.exe"),
         ]
     };
     let files_014 = all("0.14.0");
@@ -1045,7 +1066,9 @@ fn update_check(c: &mut Checks) {
         file(Package::AppImage(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.AppImage")
             && file(Package::AppImage(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_aarch64.AppImage")
             && file(Package::Deb(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_amd64.deb")
-            && file(Package::Deb(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64.deb"),
+            && file(Package::Deb(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64.deb")
+            && file(Package::WindowsSetup(Arch::X86_64)).as_deref() == Some("MoleCP_0.14.0_x64-setup.exe")
+            && file(Package::WindowsSetup(Arch::Aarch64)).as_deref() == Some("MoleCP_0.14.0_arm64-setup.exe"),
         "update: the Linux file matches architecture and package type",
     );
     c.expect(
@@ -1053,7 +1076,8 @@ fn update_check(c: &mut Checks) {
             && Package::detect("linux", "aarch64", false) == Some(Package::Deb(Arch::Aarch64))
             && Package::detect("macos", "aarch64", false) == mac
             && Package::detect("linux", "riscv64", false).is_none()
-            && Package::detect("windows", "x86_64", false).is_none(),
+            && Package::detect("windows", "x86_64", false) == Some(Package::WindowsSetup(Arch::X86_64))
+            && Package::detect("windows", "x86", false).is_none(),
         "update: the package is detected from OS, architecture and $APPIMAGE",
     );
     let mut foreign = r014.clone();

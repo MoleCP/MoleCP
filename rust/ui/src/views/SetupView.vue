@@ -6,6 +6,7 @@
 import { computed, onMounted, ref } from "vue";
 import { api, type Appearance, type McpClientRow, type Requirement, type SecretsStatus } from "../lib/api";
 import { closeCurrentWindow } from "../lib/backend";
+import { mountsAvailable, storeName } from "../lib/platform";
 import { useConnections } from "../stores/connections";
 import { useSettings } from "../stores/settings";
 import ImportDialog from "../components/servers/ImportDialog.vue";
@@ -48,7 +49,11 @@ const unlockEditing = ref(false);
 async function loadSecrets() {
   secrets.value = await api.secretsStatus().catch(() => null);
 }
-const MODE_TEXT = { keychain: "Keychain only", keychainOrPassword: "Keychain or unlock password", password: "unlock password only" } as const;
+const MODE_TEXT = {
+  keychain: () => `${storeName()} only`,
+  keychainOrPassword: () => `${storeName()} or unlock password`,
+  password: () => "unlock password only",
+} as const;
 
 onMounted(async () => {
   await cs.reset().catch(() => undefined);
@@ -146,7 +151,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           </div>
           <div class="feat">
             <div class="box row top"><Icon name="boltHorizontal" :size="16" class="accent" /><div class="col"><b>Port forwards</b><span class="muted small">One click per tunnel, reconnects after a network change</span></div></div>
-            <div class="box row top"><Icon name="folder" :size="16" class="accent" /><div class="col"><b>Files &amp; mounts</b><span class="muted small">File browser over SFTP, sshfs mounts</span></div></div>
+            <div class="box row top"><Icon name="folder" :size="16" class="accent" /><div class="col"><b>{{ mountsAvailable() ? "Files & mounts" : "Files" }}</b><span class="muted small">{{ mountsAvailable() ? "File browser over SFTP, sshfs mounts" : "File browser over SFTP" }}</span></div></div>
             <div class="box row top"><Icon name="database" :size="16" class="accent" /><div class="col"><b>Read-only data</b><span class="muted small">MySQL, PostgreSQL, ClickHouse, SQLite, MongoDB, Redis</span></div></div>
             <div class="box row top"><Icon name="sparkles" :size="16" class="accent" /><div class="col"><b>AI assistants</b><span class="muted small">MCP server – you approve every tunnel</span></div></div>
           </div>
@@ -317,7 +322,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           <div class="box">
             <div class="r"><Icon name="key" /><span class="grow">{{ identitySummary }}</span><button class="link small" @click="go(2)">Change</button></div>
             <div class="r"><Icon name="server" /><span class="grow">{{ cs.drafts.length }} connection{{ cs.drafts.length === 1 ? "" : "s" }} · {{ s.connectServers.length }} shown in Connect</span><button class="link small" @click="go(3)">Change</button></div>
-            <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}{{ secrets ? ` · ${MODE_TEXT[secrets.vault.mode]}` : "" }}</span><button class="link small" @click="go(4)">Change</button></div>
+            <div class="r"><Icon name="lock" /><span class="grow">Saved values {{ s.askpassAutoFill ? "filled in" : "asked every time" }} · {{ s.secretLockEnabled ? `lock after ${s.secretLockMinutes} minutes` : "no lock" }}{{ secrets ? ` · ${MODE_TEXT[secrets.vault.mode]()}` : "" }}</span><button class="link small" @click="go(4)">Change</button></div>
             <div class="r"><Icon name="window" /><span class="grow">{{ s.menuBarEnabled ? "Menu bar / tray icon" : "No menu bar icon" }} · {{ s.launchAtLogin ? "open at login" : "not at login" }}</span><button class="link small" @click="go(5)">Change</button></div>
             <div class="r"><Icon name="sparkles" /><span class="grow">{{ s.mcpEnabled ? `MCP on · ${clients.filter((c) => c.status === "registered").length} assistant(s) set up` : "AI assistants off" }}</span><button class="link small" @click="go(6)">Change</button></div>
             <div class="r"><Icon name="heartbeat" /><span class="grow">{{ s.monitorEnabled ? "Monitor on" : "Monitor off" }}</span><button class="link small" @click="go(7)">Change</button></div>

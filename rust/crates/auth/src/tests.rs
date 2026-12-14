@@ -131,7 +131,16 @@ fn setup(data: Option<&str>) -> (Arc<Auth>, Arc<Script>, Arc<MemoryStore>) {
 
 /// A live process standing in for the asking ssh (the PIN rules check whether it still exists).
 fn ssh() -> (Child, i32) {
-    let child = Command::new("sleep").arg("30").spawn().unwrap();
+    // a process that stays alive for the test (Windows has no `sleep`; `ping` waits a second per echo)
+    let child = if cfg!(windows) {
+        Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+    } else {
+        Command::new("sleep").arg("30").spawn()
+    }
+    .unwrap();
     let pid = i32::try_from(child.id()).unwrap();
     (child, pid)
 }

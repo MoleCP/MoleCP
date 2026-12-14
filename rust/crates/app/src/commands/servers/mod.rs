@@ -318,8 +318,11 @@ pub fn mcp_binary() -> String {
     }
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("molecp-cli")))
-        .unwrap_or_else(|| PathBuf::from("molecp-cli"))
+        .and_then(|exe| {
+            exe.parent()
+                .map(|dir| dir.join(molecp_platform::tools::executable_name("molecp-cli")))
+        })
+        .unwrap_or_else(|| PathBuf::from(molecp_platform::tools::executable_name("molecp-cli")))
         .to_string_lossy()
         .into_owned()
 }

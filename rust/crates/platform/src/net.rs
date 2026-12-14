@@ -488,7 +488,41 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows (ADR 0064): the adapter list of `GetAdaptersAddresses`, polled every 2 s (no event socket); virtual
+/// switches (Hyper-V / WSL, `VirtualBox`, `VMware`) and loopback are left out like the Unix bridges.
+#[cfg(windows)]
+mod imp {
+    use super::{Gateway, InterfaceAddress, NetError};
+
+    pub fn snapshot() -> Result<(Vec<InterfaceAddress>, Vec<Gateway>), NetError> {
+        let adapters = crate::ffi::windows::network_adapters().map_err(NetError::Io)?;
+        let mut addresses = Vec::new();
+        let mut gateways = Vec::new();
+        for adapter in adapters.into_iter().filter(|a| !a.virtual_switch) {
+            addresses.extend(adapter.addresses.iter().map(|address| InterfaceAddress {
+                interface: adapter.name.clone(),
+                address: *address,
+            }));
+            gateways.extend(
+                adapter
+                    .gateways
+                    .iter()
+                    .filter(|g| !g.is_unspecified())
+                    .map(|address| Gateway {
+                        interface: adapter.name.clone(),
+                        address: *address,
+                    }),
+            );
+        }
+        Ok((addresses, gateways))
+    }
+
+    pub fn event_socket() -> std::io::Result<std::convert::Infallible> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use super::{Gateway, InterfaceAddress, NetError};
 
@@ -904,14 +938,23 @@ mod tests {
         assert!(parse_route_dump(&[200, 0, 1], h, 30).is_empty());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn snapshot_works() {
         // read-only; may be offline (None) in a container
         current_signature().unwrap();
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    /// The CI runner has a network: at least one adapter that is up with an address (the loopback is up too).
+    #[cfg(windows)]
+    #[test]
+    fn windows_adapters_are_read() {
+        let adapters = crate::ffi::windows::network_adapters().unwrap();
+        assert!(adapters.iter().any(|a| !a.addresses.is_empty()), "{adapters:?}");
+        assert!(adapters.iter().all(|a| !a.name.is_empty()), "{adapters:?}");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     #[test]
     fn watcher_starts_and_stops() {
         let w = NetworkWatcher::start(Box::new(|| {})).unwrap();

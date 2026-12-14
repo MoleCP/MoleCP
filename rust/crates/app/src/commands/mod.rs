@@ -122,13 +122,21 @@ fn main_query(page: Option<&str>, section: Option<&str>) -> Option<String> {
 }
 
 /// Opens the main window, optionally on a page (`MAIN_PAGES`) and a section of it (Sources: `remote|apis|files`).
+/// `async` because it may create the window: a synchronous command runs on the main thread, and building a web view
+/// there deadlocks on Windows (`WebView2` needs that thread – "Open Connect" in the setup did nothing, 2026-12-13).
+/// Every command that creates a window is `async` for the same reason.
 #[tauri::command]
-pub fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<String>) {
-    if let Some(query) = main_query(tab.as_deref(), section.as_deref()) {
-        open_main_query(&app, &query);
+pub async fn open_main_window(app: AppHandle, tab: Option<String>, section: Option<String>) {
+    open_main(&app, tab.as_deref(), section.as_deref());
+}
+
+/// `open_main_window` for callers that are not on the main thread (async commands, notification clicks).
+pub fn open_main(app: &AppHandle, tab: Option<&str>, section: Option<&str>) {
+    if let Some(query) = main_query(tab, section) {
+        open_main_query(app, &query);
     } else {
-        hide_panel(&app);
-        show_main_at(&app, None);
+        hide_panel(app);
+        show_main_at(app, None);
     }
 }
 

@@ -586,3 +586,15 @@ setup, states and recent logs without secrets.
 - ClickHouse's `curl https://clickhouse.com/ | sh` only downloads `./clickhouse` into the current folder. MoleCP looks
   in the usual system folders and (since 2026-12-02) `~/.local/bin`; anything else needs its path in Settings →
   Databases. Same for MongoDB's mongosh archive.
+
+## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
+- **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and
+  needs MinGW's `dlltool.exe` (seen 2026-12-13 on the test PC).
+- **Fix:** build with the MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc` + Visual Studio Build Tools,
+  as on the CI runner), or put MinGW's binutils on `PATH`. The Linux cross-check uses the GNU target with
+  `binutils-mingw-w64` (`25-rust.md`).
+
+## Windows test run: `could not execute process … (never executed)` – `os error 740` / "requires elevation"
+- **Cause:** UAC installer detection – an executable without a manifest whose name contains `update`, `setup`,
+  `install` or `patch` needs admin rights (seen 2026-12-13 with `tests/updater.rs`).
+- **Fix:** rename the test file / binary (`25-rust.md` → Tests). The CI runner is an administrator and does not show it.

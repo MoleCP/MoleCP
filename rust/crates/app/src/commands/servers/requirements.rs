@@ -1,4 +1,4 @@
-//! MoleCP → Requirements (macOS and the Linux packages of ADR 0028): which external tools a
+//! MoleCP → Requirements (macOS, the Linux packages of ADR 0028, winget on Windows – ADR 0064): which external tools a
 //! feature needs, whether they are installed, and the install command to copy. The app never runs a package manager
 //! itself (brew/apt may ask for the admin password and take a while).
 
@@ -34,7 +34,8 @@ impl Requirement {
             name: name.to_owned(),
             feature: feature.to_owned(),
             installed,
-            command,
+            // no package to install (Windows: ClickHouse, Redis, sshfs – ADR 0064): no command, the note says why
+            command: command.filter(|c| !c.is_empty()),
             detail: None,
             action_title: None,
             note: None,
@@ -73,6 +74,16 @@ impl Distro {
     }
 }
 
+/// Windows (ADR 0064): one `winget install` per package, joined with `;` (Windows `PowerShell` 5.1 has no `&&`).
+fn winget(ids: &[&str]) -> String {
+    ids.iter()
+        .map(|id| format!("winget install --exact --id {id}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+const WINDOWS: bool = cfg!(windows);
+
 const MAC_BREW_INSTALL: &str =
     r#"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)""#;
 const MAC_OPENSSH: &str = "brew install openssh";
@@ -85,9 +96,11 @@ pub const MAC_SSHFS: &str = concat!(
     " && brew install --cask macos-fuse-t/cask/fuse-t macos-fuse-t/cask/fuse-t-sshfs"
 );
 
-/// Install command of sshfs (Settings → Network & Mounts "not found").
+/// Install command of sshfs (Settings → Network & Mounts "not found"). Windows has no mounts yet (ADR 0064).
 pub fn sshfs_install() -> String {
-    if cfg!(target_os = "macos") {
+    if WINDOWS {
+        String::new()
+    } else if cfg!(target_os = "macos") {
         MAC_SSHFS.to_owned()
     } else {
         Distro::detect().install("sshfs fuse3", "fuse-sshfs fuse3", "sshfs fuse3")
@@ -100,6 +113,9 @@ pub fn sshfs_install() -> String {
 pub fn client_install(engine: DatabaseEngine) -> String {
     if cfg!(target_os = "macos") {
         return molecp_data::db::install_hint(engine).to_owned();
+    }
+    if WINDOWS {
+        return windows_client_install(engine).unwrap_or_default();
     }
     let d = Distro::detect();
     match engine {
@@ -121,10 +137,39 @@ pub fn client_install(engine: DatabaseEngine) -> String {
     }
 }
 
+/// Windows (ADR 0064): the winget package of a database client – `None` where none exists: `ClickHouse` and `Redis`
+/// have no native Windows client (planned: their own protocol over HTTP / RESP, plan `2026-12-windows.md`).
+fn windows_client_install(engine: DatabaseEngine) -> Option<String> {
+    let id = match engine {
+        DatabaseEngine::Mysql => "Oracle.MySQL",
+        DatabaseEngine::Mariadb => "MariaDB.Server",
+        DatabaseEngine::Postgresql => "PostgreSQL.PostgreSQL.17",
+        DatabaseEngine::Sqlite => "SQLite.SQLite",
+        DatabaseEngine::Mongodb => "MongoDB.Shell",
+        DatabaseEngine::Clickhouse | DatabaseEngine::Redis => return None,
+    };
+    Some(winget(&[id]))
+}
+
 /// What the install command needs besides itself, shown as text next to it (never inside the copied command).
 pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
     if cfg!(target_os = "macos") {
         return None;
+    }
+    if WINDOWS {
+        return match engine {
+            DatabaseEngine::Clickhouse | DatabaseEngine::Redis => Some(
+                "No Windows client yet – use this database from macOS or Linux, or set the path of a client in \
+                 Settings → Tools."
+                    .to_owned(),
+            ),
+            DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Postgresql => Some(
+                "The installer may offer the server too – the command-line client is enough. MoleCP looks in the \
+                 installer's folder below Program Files."
+                    .to_owned(),
+            ),
+            DatabaseEngine::Sqlite | DatabaseEngine::Mongodb => None,
+        };
     }
     match engine {
         DatabaseEngine::Clickhouse => Some(
@@ -325,6 +370,9 @@ fn aws_install(mac: bool, distro: Distro) -> String {
     if mac {
         return "brew install awscli && brew install --cask session-manager-plugin".to_owned();
     }
+    if WINDOWS {
+        return winget(&["Amazon.AWSCLI", "Amazon.SessionManagerPlugin"]);
+    }
     let cli = "curl -fsSL \"https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip\" -o /tmp/awscliv2.zip \
                && unzip -q -o /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install --update";
     let arm = std::env::consts::ARCH == "aarch64";
@@ -379,9 +427,19 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             let mut openssh = Requirement::new(
                 "openssh",
                 "OpenSSH client",
-                "tunnels, terminal, mounts and the file browser",
+                if WINDOWS {
+                    "tunnels, terminal and the file browser"
+                } else {
+                    "tunnels, terminal, mounts and the file browser"
+                },
                 tools.ssh.exists(),
-                Some(distro.install("openssh-client", "openssh-clients", "openssh")),
+                // Windows 10 ships 8.1 (older than MIN_OPENSSH, no security keys) – the Win32-OpenSSH package is
+                // current and comes first in `Tools::detect`
+                Some(if WINDOWS {
+                    winget(&["Microsoft.OpenSSH.Preview"])
+                } else {
+                    distro.install("openssh-client", "openssh-clients", "openssh")
+                }),
             );
             if let Some(version) = openssh_version(&tools.ssh)
                 && version < molecp_ssh::askpass::MIN_OPENSSH
@@ -399,7 +457,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             }
             list.push(openssh);
         }
-        if usage.security_key {
+        // Windows: Win32-OpenSSH talks to the key through Windows' own WebAuthn – nothing to install
+        if usage.security_key && !WINDOWS {
             let mut udev = Requirement::new(
                 "fido",
                 "Security key access (libfido2)",
@@ -413,7 +472,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             list.push(udev);
         }
     }
-    if usage.mount {
+    // Windows: no mounts yet (ADR 0064) – the module shows that itself, there is nothing to install
+    if usage.mount && !WINDOWS {
         let sshfs = Tools::sshfs(&settings.sshfs_path).is_some();
         let fuse = fuse_installed();
         let mut sshfs_item = Requirement::new(
@@ -454,22 +514,30 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             ),
             (true, false) => ("MySQL client", "Data tab and MCP: MySQL queries", DatabaseEngine::Mysql),
         };
-        list.push(Requirement::new(
+        let mut item = Requirement::new(
             "mysql",
             name,
             feature,
             molecp_data::db::client_path(engine, &settings.mysql_path).is_some(),
             Some(client_install(engine)),
-        ));
+        );
+        if !item.installed {
+            item.note = client_install_note(engine);
+        }
+        list.push(item);
     }
     if usage.postgresql {
-        list.push(Requirement::new(
+        let mut item = Requirement::new(
             "psql",
             "PostgreSQL client",
             "Data tab and MCP: PostgreSQL queries",
             molecp_data::db::client_path(DatabaseEngine::Postgresql, &settings.psql_path).is_some(),
             Some(client_install(DatabaseEngine::Postgresql)),
-        ));
+        );
+        if !item.installed {
+            item.note = client_install_note(DatabaseEngine::Postgresql);
+        }
+        list.push(item);
     }
     if usage.clickhouse {
         let mut item = Requirement::new(
@@ -498,13 +566,17 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
         list.push(item);
     }
     if usage.redis {
-        list.push(Requirement::new(
+        let mut item = Requirement::new(
             "redis-cli",
             "Redis client",
             "Data tab and MCP: Redis commands",
             molecp_data::db::client_path(DatabaseEngine::Redis, &settings.redis_cli_path).is_some(),
             Some(client_install(DatabaseEngine::Redis)),
-        ));
+        );
+        if !item.installed {
+            item.note = client_install_note(DatabaseEngine::Redis);
+        }
+        list.push(item);
     }
     if usage.sqlite_local {
         list.push(Requirement::new(
@@ -543,6 +615,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             Tools::curl().is_some(),
             Some(if mac {
                 "brew install curl".to_owned()
+            } else if WINDOWS {
+                winget(&["cURL.cURL"])
             } else {
                 distro.install("curl", "curl", "curl")
             }),
@@ -573,7 +647,8 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
             Some("Log in once in a terminal (aws sso login / aws configure) – MoleCP uses that login.".into());
         list.push(aws_item);
     }
-    if !mac {
+    // Linux only: Windows has its tray and the Credential Manager built in
+    if !mac && !WINDOWS {
         let desktop = std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
             .to_ascii_uppercase();
@@ -666,6 +741,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn winget_commands_run_in_windows_powershell() {
+        assert_eq!(
+            winget(&["Amazon.AWSCLI", "Amazon.SessionManagerPlugin"]),
+            "winget install --exact --id Amazon.AWSCLI; winget install --exact --id Amazon.SessionManagerPlugin"
+        );
+    }
+
+    #[test]
     fn distro_commands() {
         assert_eq!(
             Distro::Apt.install("sshfs fuse3", "x", "y"),
@@ -741,7 +824,13 @@ mod tests {
             aws_ssm: true,
         };
         for item in needed(everything, &Settings::default(), &ctx) {
-            assert!(item.command.is_some() || item.action_title.is_some(), "{}", item.id);
+            // Windows: ClickHouse and Redis have no client package – their note says so instead (ADR 0064)
+            let explained = WINDOWS && item.note.is_some();
+            assert!(
+                item.command.is_some() || item.action_title.is_some() || explained,
+                "{}",
+                item.id
+            );
         }
     }
 }

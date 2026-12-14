@@ -16,6 +16,11 @@ path = "src/main.rs"
 # Started on every prompt: std only, plus the socket protocol / prompt kinds (molecp-ssh is pure, no I/O deps).
 molecp-ssh = { path = "../ssh" }
 
+[target.'cfg(windows)'.dependencies]
+# Windows (ADR 0064): the named pipe client with its server check and the parent pid (Toolhelp) – std has neither.
+# The platform IPC the crate rule allows ("std + platform IPC"); Unix builds stay std only.
+molecp-platform = { path = "../platform" }
+
 [lints]
 workspace = true
 
