@@ -1,6 +1,8 @@
 # Checks of every push and pull request – the same as "Verify before claiming done" in .ai/rules/10-workflow.md:
 # frontend (vue-tsc strict + vite), rustfmt, clippy -D warnings, cargo test, tests/regression.sh.
 # Linux runs everything; macOS and Windows run clippy + tests (the platform code differs per OS; Windows: ADR 0064).
+# macOS runs only on main (pushes, manual runs) – branches and pull requests check Linux + Windows (user, 2026-12-14:
+# macOS runners were the slow, scarce part). A skipped job counts as passed for a required status check.
 # GUI, tray, FUSE and security keys cannot be tested here (rules/25-rust.md → Tests).
 name: CI
 
@@ -65,6 +67,7 @@ jobs:
 
   macos:
     name: macOS (clippy, tests)
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
