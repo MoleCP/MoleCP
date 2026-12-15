@@ -27,6 +27,13 @@ entries are sorted by build date, newest first.
   file; **Rows** shows the newest lines by time across them. **Preview** and **Live** use the newest matching file.
 - **Detect Logs… lists each file once**: on servers where the login cannot read every folder under `/var/log`, each
   log was suggested twice.
+- **Every login for MCP servers**: an MCP server in a connection can now log in like an API module – API key,
+  bearer token, user + password (Basic, Digest, NTLM), Kerberos, OAuth client credentials, OAuth in the browser,
+  device code, OpenID Connect, AWS Signature V4 and a client certificate – besides the server's own OAuth.
+- **Login values and Test Login in Connections**: under **Your settings** of an API module or MCP server you enter
+  your key, token or password (shown as "saved" only), log in in the browser, choose certificate files and click
+  **Test Login** to see whether the server accepts it. The values stay in this computer's secret store – never in the
+  connection file or an export.
 - **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
   pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
 

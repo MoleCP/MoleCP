@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use molecp_core::connections::{
-    self, ApiAuth, ApiKeyIn, ApiModule, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi,
-    FileProtocol, FileScope, FolderModule, ForwardModule, LogModule, McpAuth, McpModule, Module, ModuleKind,
+    self, ApiKeyIn, ApiModule, Connection, ConnectionsFile, DEFAULT_CACHE_HOURS, DatabaseModule, FileAi, FileProtocol,
+    FileScope, FolderModule, ForwardModule, HttpAuth, HttpLogin, LogModule, McpModule, Module, ModuleKind,
     MountEndpoint, Scope, SummaryPolicy,
 };
 use molecp_core::log_format::{CsvDelimiter, LogFormat};
@@ -151,21 +151,14 @@ impl From<AiDraft> for AiAccess {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum McpAuthDraft {
-    #[default]
-    None,
-    Oauth,
-}
-
 /// `ApiDraft` in ui/src/lib/api.ts – the fields of an API module (ADR 0060); base URL, tunnel and local port use the
-/// draft's `url`, `tunnel` and `local_port`. Empty text = not set.
+/// draft's `url`, `tunnel` and `local_port`. Empty text = not set. An MCP module uses its login fields too (ADR 0034
+/// addendum 2026-12-15).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ApiDraft {
     pub spec: String,
-    /// `none`, `api-key`, … (`ApiAuth::as_str`).
+    /// `none`, `api-key`, … (`HttpAuth::as_str`).
     pub auth: String,
     /// `header` | `query` | `cookie`.
     pub key_in: String,
@@ -184,6 +177,64 @@ pub struct ApiDraft {
     /// Team rules, one per line.
     pub exclude: String,
     pub include: String,
+}
+
+impl ApiDraft {
+    /// The login fields of a saved module.
+    fn set_login(&mut self, l: &HttpLogin) {
+        let text = |v: &Option<String>| v.clone().unwrap_or_default();
+        l.auth.as_str().clone_into(&mut self.auth);
+        self.key_in = l.key_in.map(|k| k.as_str().to_owned()).unwrap_or_default();
+        self.key_name = text(&l.key_name);
+        self.user = text(&l.user);
+        self.token_url = text(&l.token_url);
+        self.authorization_url = text(&l.authorization_url);
+        self.device_url = text(&l.device_url);
+        self.discovery_url = text(&l.discovery_url);
+        self.client_id = text(&l.client_id);
+        self.scopes = l.scopes.join(" ");
+        self.region = text(&l.region);
+        self.service = text(&l.service);
+        self.mtls = l.client_cert;
+    }
+
+    /// The login of the form (`mcp`: the server's own `oauth` allowed).
+    fn login(&self, mcp: bool, label: &str, problems: &mut Vec<String>) -> HttpLogin {
+        HttpLogin {
+            auth: match trim_blank(&self.auth) {
+                "" => HttpAuth::None,
+                v => HttpAuth::parse(v)
+                    .filter(|a| HttpAuth::offered(mcp).any(|o| o == *a))
+                    .unwrap_or_else(|| {
+                        problems.push(format!("{label}: unknown login “{v}”"));
+                        HttpAuth::None
+                    }),
+            },
+            key_in: match trim_blank(&self.key_in) {
+                "" => None,
+                v => ApiKeyIn::parse(v).or_else(|| {
+                    problems.push(format!("{label}: unknown key place “{v}”"));
+                    None
+                }),
+            },
+            key_name: text(&self.key_name),
+            user: text(&self.user),
+            token_url: text(&self.token_url),
+            authorization_url: text(&self.authorization_url),
+            device_url: text(&self.device_url),
+            discovery_url: text(&self.discovery_url),
+            client_id: text(&self.client_id),
+            scopes: self
+                .scopes
+                .split([' ', ',', '\n'])
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            region: text(&self.region),
+            service: text(&self.service),
+            client_cert: self.mtls,
+        }
+    }
 }
 
 /// `LogDraft` in ui/src/lib/api.ts – the fields of a log module (ADR 0062); name, path and AI access use the draft's
@@ -253,7 +304,6 @@ pub struct ModuleDraft {
     pub url: String,
     /// MCP: reach the URL through a tunnel of the connection (local port) instead of directly.
     pub tunnel: bool,
-    pub auth: McpAuthDraft,
     /// Mount on another host – the `endpoint*` fields.
     pub endpoint: bool,
     pub endpoint_host: String,
@@ -538,10 +588,7 @@ impl ModuleDraft {
                 d.url.clone_from(&mcp.url);
                 d.tunnel = mcp.local_port.is_some();
                 d.local_port = port_text(mcp.local_port);
-                d.auth = match mcp.auth {
-                    McpAuth::None => McpAuthDraft::None,
-                    McpAuth::Oauth => McpAuthDraft::Oauth,
-                };
+                d.api.set_login(&mcp.login);
             }
             ModuleKind::Folder(f) => {
                 d.kind = ModuleType::Folder;
@@ -556,25 +603,13 @@ impl ModuleDraft {
                 d.tunnel = a.local_port.is_some();
                 d.local_port = port_text(a.local_port);
                 d.ai = AiDraft::from(a.ai);
-                let text = |v: &Option<String>| v.clone().unwrap_or_default();
                 d.api = ApiDraft {
-                    spec: text(&a.spec),
-                    auth: a.auth.as_str().to_owned(),
-                    key_in: a.key_in.map(|k| k.as_str().to_owned()).unwrap_or_default(),
-                    key_name: text(&a.key_name),
-                    user: text(&a.user),
-                    token_url: text(&a.token_url),
-                    authorization_url: text(&a.authorization_url),
-                    device_url: text(&a.device_url),
-                    discovery_url: text(&a.discovery_url),
-                    client_id: text(&a.client_id),
-                    scopes: a.scopes.join(" "),
-                    region: text(&a.region),
-                    service: text(&a.service),
-                    mtls: a.client_cert,
+                    spec: a.spec.clone().unwrap_or_default(),
                     exclude: a.exclude.join("\n"),
                     include: a.include.join("\n"),
+                    ..ApiDraft::default()
                 };
+                d.api.set_login(&a.login);
             }
             ModuleKind::Logs(l) => {
                 d.kind = ModuleType::Logs;
@@ -687,36 +722,7 @@ impl ModuleDraft {
             base_url: trim_blank(&self.url).to_owned(),
             local_port: self.tunnel_port(label, problems),
             spec: text(&a.spec),
-            auth: match trim_blank(&a.auth) {
-                "" => ApiAuth::None,
-                v => ApiAuth::parse(v).unwrap_or_else(|| {
-                    problems.push(format!("{label}: unknown login “{v}”"));
-                    ApiAuth::None
-                }),
-            },
-            key_in: match trim_blank(&a.key_in) {
-                "" => None,
-                v => ApiKeyIn::parse(v).or_else(|| {
-                    problems.push(format!("{label}: unknown key place “{v}”"));
-                    None
-                }),
-            },
-            key_name: text(&a.key_name),
-            user: text(&a.user),
-            token_url: text(&a.token_url),
-            authorization_url: text(&a.authorization_url),
-            device_url: text(&a.device_url),
-            discovery_url: text(&a.discovery_url),
-            client_id: text(&a.client_id),
-            scopes: a
-                .scopes
-                .split([' ', ',', '\n'])
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            region: text(&a.region),
-            service: text(&a.service),
-            client_cert: a.mtls,
+            login: a.login(false, label, problems),
             ai: self.ai.into(),
             exclude: lines(&a.exclude),
             include: lines(&a.include),
@@ -899,10 +905,7 @@ impl ModuleDraft {
                 name,
                 url: trim_blank(&self.url).to_owned(),
                 local_port: self.tunnel_port(&label, problems),
-                auth: match self.auth {
-                    McpAuthDraft::None => McpAuth::None,
-                    McpAuthDraft::Oauth => McpAuth::Oauth,
-                },
+                login: self.api.login(true, &label, problems),
             }),
             ModuleType::Folder => ModuleKind::Folder(FolderModule {
                 name,

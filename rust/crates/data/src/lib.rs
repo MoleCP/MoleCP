@@ -19,6 +19,7 @@ pub mod control;
 pub mod db;
 pub mod files;
 pub mod glossary_store;
+pub mod http_login;
 pub mod log_live;
 pub mod logins;
 pub mod logs;

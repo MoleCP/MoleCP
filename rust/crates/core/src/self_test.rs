@@ -938,6 +938,28 @@ fn connections_file(c: &mut Checks) {
         ),
         "connections: an MCP server needs an http/https URL",
     );
+    // MCP servers log in like API modules (ADR 0034 addendum 2026-12-15); values never in the file
+    let mcp = |login: &str| {
+        format!("- name: a\n  modules:\n    - type: mcp\n      name: m\n      url: https://m.example.com/mcp\n{login}")
+    };
+    c.expect(
+        !rejected(&mcp("      auth: bearer\n")) && !rejected(&mcp("      auth: oauth\n")),
+        "connections: an MCP server takes the API login kinds and its own oauth",
+    );
+    c.expect(
+        rejected(&mcp("      auth: api-key\n")),
+        "connections: an MCP api-key login names where the key goes",
+    );
+    c.expect(
+        rejected(&mcp(
+            "      auth: oauth-client\n      token-url: http://login.example.com/token\n      client-id: c\n",
+        )),
+        "connections: MCP login URLs are https or loopback",
+    );
+    c.expect(
+        rejected("- name: a\n  modules:\n    - type: api\n      name: b\n      base-url: https://a.example.com\n      auth: oauth\n"),
+        "connections: the MCP server's own oauth is no API login",
+    );
     c.expect(
         rejected("- name: a\n  scope: personal\n  host: h\n  modules:\n    - type: terminal\n      scope: team\n"),
         "connections: no team module in a personal connection",

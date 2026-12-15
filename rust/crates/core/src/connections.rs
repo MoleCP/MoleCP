@@ -93,36 +93,11 @@ impl FileScope {
     }
 }
 
-/// Authentication of a remote MCP server.
+/// Login of an API module (ADR 0060) or a remote MCP server (ADR 0034 addendum 2026-12-15). Values (keys, tokens,
+/// passwords, client secrets) live only in the secret store of the device; the file names the kind and the non-secret
+/// parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum McpAuth {
-    #[default]
-    None,
-    /// OAuth 2.1 (authorization code + PKCE, dynamic client registration) – tokens in the secret store.
-    Oauth,
-}
-
-impl McpAuth {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Oauth => "oauth",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match lower(value).as_str() {
-            "none" => Some(Self::None),
-            "oauth" => Some(Self::Oauth),
-            _ => None,
-        }
-    }
-}
-
-/// Login of an API module (ADR 0060). Values (keys, tokens, passwords, client secrets) live only in the secret store;
-/// the file names the kind and the non-secret parts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ApiAuth {
+pub enum HttpAuth {
     #[default]
     None,
     /// A key in a header, query parameter or cookie (`key-in`, `key-name`).
@@ -145,10 +120,13 @@ pub enum ApiAuth {
     Oidc,
     /// AWS Signature Version 4 (`region`, `service`; access key id + secret saved).
     AwsSigv4,
+    /// MCP servers only (`auth: oauth`, ADR 0034): the server's own OAuth 2.1 – discovery from its metadata, dynamic
+    /// client registration, browser with PKCE.
+    McpOauth,
 }
 
-impl ApiAuth {
-    pub const ALL: [ApiAuth; 12] = [
+impl HttpAuth {
+    pub const ALL: [HttpAuth; 13] = [
         Self::None,
         Self::ApiKey,
         Self::Bearer,
@@ -161,6 +139,7 @@ impl ApiAuth {
         Self::OauthDevice,
         Self::Oidc,
         Self::AwsSigv4,
+        Self::McpOauth,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -177,6 +156,7 @@ impl ApiAuth {
             Self::OauthDevice => "oauth-device",
             Self::Oidc => "oidc",
             Self::AwsSigv4 => "aws-sigv4",
+            Self::McpOauth => "oauth",
         }
     }
 
@@ -188,6 +168,58 @@ impl ApiAuth {
     /// Kinds that need a user name (the password is saved).
     pub fn has_user(self) -> bool {
         matches!(self, Self::Basic | Self::Digest | Self::Ntlm)
+    }
+
+    /// Kinds whose login runs in the browser / with a device code (on the user's click).
+    pub fn needs_browser(self) -> bool {
+        matches!(self, Self::OauthCode | Self::Oidc | Self::OauthDevice | Self::McpOauth)
+    }
+
+    /// The kinds a module of this type offers: `oauth` (the MCP server's own login) only for MCP servers.
+    pub fn offered(mcp: bool) -> impl Iterator<Item = HttpAuth> {
+        Self::ALL.into_iter().filter(move |a| mcp || *a != Self::McpOauth)
+    }
+}
+
+/// How an API module or a remote MCP server logs in – the kind and its non-secret parts (the same keys in both
+/// module types; one reader, check and writer).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct HttpLogin {
+    pub auth: HttpAuth,
+    pub key_in: Option<ApiKeyIn>,
+    pub key_name: Option<String>,
+    pub user: Option<String>,
+    pub token_url: Option<String>,
+    pub authorization_url: Option<String>,
+    pub device_url: Option<String>,
+    pub discovery_url: Option<String>,
+    pub client_id: Option<String>,
+    pub scopes: Vec<String>,
+    pub region: Option<String>,
+    pub service: Option<String>,
+    /// `mtls: yes` – a client certificate (files chosen per device) with any login kind.
+    pub client_cert: bool,
+}
+
+impl HttpLogin {
+    /// The file values of the login, for the control-character check of a connection.
+    pub fn values(&self) -> Vec<(&'static str, Option<&str>)> {
+        let mut values: Vec<(&'static str, Option<&str>)> = [
+            ("key name", &self.key_name),
+            ("user", &self.user),
+            ("token URL", &self.token_url),
+            ("authorization URL", &self.authorization_url),
+            ("device URL", &self.device_url),
+            ("discovery URL", &self.discovery_url),
+            ("client id", &self.client_id),
+            ("region", &self.region),
+            ("service", &self.service),
+        ]
+        .into_iter()
+        .map(|(field, v)| (field, v.as_deref()))
+        .collect();
+        values.extend(self.scopes.iter().map(|v| ("scope", Some(v.as_str()))));
+        values
     }
 }
 
@@ -230,20 +262,7 @@ pub struct ApiModule {
     /// Where the description comes from: an http(s) URL, a path on the API (`/openapi.json`), or `file` (uploaded on
     /// this device). `None` = not set yet.
     pub spec: Option<String>,
-    pub auth: ApiAuth,
-    pub key_in: Option<ApiKeyIn>,
-    pub key_name: Option<String>,
-    pub user: Option<String>,
-    pub token_url: Option<String>,
-    pub authorization_url: Option<String>,
-    pub device_url: Option<String>,
-    pub discovery_url: Option<String>,
-    pub client_id: Option<String>,
-    pub scopes: Vec<String>,
-    pub region: Option<String>,
-    pub service: Option<String>,
-    /// `mtls: yes` – a client certificate (files chosen per device) with any login kind.
-    pub client_cert: bool,
+    pub login: HttpLogin,
     pub ai: AiAccess,
     /// Team rules (`molecp_core::api_rule`): excluded operations are invisible to AI assistants and refused.
     pub exclude: Vec<String>,
@@ -557,7 +576,7 @@ pub struct McpModule {
     pub url: String,
     /// Set = reach `url`'s host:port through a local forward of the connection's SSH login on this port.
     pub local_port: Option<i64>,
-    pub auth: McpAuth,
+    pub login: HttpLogin,
 }
 
 impl ModuleKind {
@@ -740,6 +759,7 @@ impl Connection {
                 ModuleKind::Mcp(m) => {
                     values.push(("MCP name", Some(&m.name)));
                     values.push(("MCP URL", Some(&m.url)));
+                    values.extend(m.login.values());
                 }
                 ModuleKind::Folder(f) => {
                     values.push(("folder name", Some(&f.name)));
@@ -749,20 +769,7 @@ impl Connection {
                     values.push(("API name", Some(&a.name)));
                     values.push(("API base URL", Some(&a.base_url)));
                     values.push(("API description", a.spec.as_deref()));
-                    for (field, v) in [
-                        ("API key name", &a.key_name),
-                        ("API user", &a.user),
-                        ("API token URL", &a.token_url),
-                        ("API authorization URL", &a.authorization_url),
-                        ("API device URL", &a.device_url),
-                        ("API discovery URL", &a.discovery_url),
-                        ("API client id", &a.client_id),
-                        ("API region", &a.region),
-                        ("API service", &a.service),
-                    ] {
-                        values.push((field, v.as_deref()));
-                    }
-                    values.extend(a.scopes.iter().map(|v| ("API scope", Some(v.as_str()))));
+                    values.extend(a.login.values());
                     values.extend(
                         a.exclude
                             .iter()
@@ -1056,6 +1063,9 @@ impl Connection {
                     }
                     if m.local_port.is_some() && url_host_port(&m.url).is_none() {
                         return Some(format!("{label}: MCP “{}”: the URL has no host", m.name));
+                    }
+                    if let Some(problem) = login_problem(&m.login) {
+                        return Some(format!("{label}: MCP “{}”: {problem}", m.name));
                     }
                 }
                 _ => {}
@@ -1745,12 +1755,29 @@ fn api_module(item: &Value, name: String) -> Result<ApiModule, String> {
         base_url: str_of(item, "base-url").unwrap_or_default(),
         local_port: port_of(item, "local-port")?,
         spec: opt("spec"),
+        login: http_login(item, false)?,
+        ai: match str_of(item, "ai") {
+            None => AiAccess::Auto,
+            Some(a) => AiAccess::parse(&a).ok_or_else(|| format!("unknown ai “{a}” (auto, named, off)"))?,
+        },
+        exclude: string_list(item.get("exclude")),
+        include: string_list(item.get("include")),
+    })
+}
+
+/// The login keys of an API module or MCP server (`mcp`: `auth: oauth` allowed).
+fn http_login(item: &Value, mcp: bool) -> Result<HttpLogin, String> {
+    let opt = |key: &str| str_of(item, key).filter(|v| !trim_blank(v).is_empty());
+    let what = if mcp { "MCP" } else { "API" };
+    Ok(HttpLogin {
         auth: match str_of(item, "auth") {
-            None => ApiAuth::None,
-            Some(a) => ApiAuth::parse(&a).ok_or_else(|| {
-                let all: Vec<&str> = ApiAuth::ALL.iter().map(|a| a.as_str()).collect();
-                format!("unknown API auth “{a}” ({})", all.join(", "))
-            })?,
+            None => HttpAuth::None,
+            Some(a) => HttpAuth::parse(&a)
+                .filter(|a| HttpAuth::offered(mcp).any(|o| o == *a))
+                .ok_or_else(|| {
+                    let all: Vec<&str> = HttpAuth::offered(mcp).map(HttpAuth::as_str).collect();
+                    format!("unknown {what} auth “{a}” ({})", all.join(", "))
+                })?,
         },
         key_in: match str_of(item, "key-in") {
             None => None,
@@ -1769,12 +1796,6 @@ fn api_module(item: &Value, name: String) -> Result<ApiModule, String> {
         region: opt("region"),
         service: opt("service"),
         client_cert: bool_of(item, "mtls")?.unwrap_or(false),
-        ai: match str_of(item, "ai") {
-            None => AiAccess::Auto,
-            Some(a) => AiAccess::parse(&a).ok_or_else(|| format!("unknown ai “{a}” (auto, named, off)"))?,
-        },
-        exclude: string_list(item.get("exclude")),
-        include: string_list(item.get("include")),
     })
 }
 
@@ -1801,6 +1822,19 @@ fn api_problem(a: &ApiModule) -> Option<String> {
             return Some("“spec” is an http(s) URL, a path on the API (/openapi.json) or “file”".into());
         }
     }
+    if let Some(p) = login_problem(&a.login) {
+        return Some(p);
+    }
+    for rule in a.exclude.iter().chain(&a.include) {
+        if let Err(e) = crate::api_rule::ApiRule::parse(rule) {
+            return Some(e);
+        }
+    }
+    None
+}
+
+/// Why the login keys of an API module or MCP server must not be used.
+fn login_problem(a: &HttpLogin) -> Option<String> {
     let token = |v: &str| !v.is_empty() && v.len() <= 200 && v.chars().all(|c| c.is_ascii_graphic());
     if let Some(k) = &a.key_name
         && !k.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -1833,29 +1867,24 @@ fn api_problem(a: &ApiModule) -> Option<String> {
     }
     let missing = |what: &str| Some(format!("auth {} needs {what}", a.auth.as_str()));
     match a.auth {
-        ApiAuth::ApiKey if a.key_name.is_none() => return missing("key-name"),
-        ApiAuth::OauthClient if a.token_url.is_none() || a.client_id.is_none() => {
+        HttpAuth::ApiKey if a.key_name.is_none() => return missing("key-name"),
+        HttpAuth::OauthClient if a.token_url.is_none() || a.client_id.is_none() => {
             return missing("token-url and client-id");
         }
-        ApiAuth::OauthCode
+        HttpAuth::OauthCode
             if a.client_id.is_none()
                 || (a.discovery_url.is_none() && (a.authorization_url.is_none() || a.token_url.is_none())) =>
         {
             return missing("client-id and authorization-url + token-url (or discovery-url)");
         }
-        ApiAuth::OauthDevice if a.device_url.is_none() || a.token_url.is_none() || a.client_id.is_none() => {
+        HttpAuth::OauthDevice if a.device_url.is_none() || a.token_url.is_none() || a.client_id.is_none() => {
             return missing("device-url, token-url and client-id");
         }
-        ApiAuth::Oidc if a.discovery_url.is_none() || a.client_id.is_none() => {
+        HttpAuth::Oidc if a.discovery_url.is_none() || a.client_id.is_none() => {
             return missing("discovery-url and client-id");
         }
-        ApiAuth::AwsSigv4 if a.region.is_none() || a.service.is_none() => return missing("region and service"),
+        HttpAuth::AwsSigv4 if a.region.is_none() || a.service.is_none() => return missing("region and service"),
         _ => {}
-    }
-    for rule in a.exclude.iter().chain(&a.include) {
-        if let Err(e) = crate::api_rule::ApiRule::parse(rule) {
-            return Some(e);
-        }
     }
     None
 }
@@ -1967,10 +1996,7 @@ fn module(item: &Value) -> Result<Module, String> {
             name: name().ok_or("an MCP module needs a “name”")?,
             url: str_of(item, "url").unwrap_or_default(),
             local_port: port_of(item, "local-port")?,
-            auth: match str_of(item, "auth") {
-                None => McpAuth::None,
-                Some(a) => McpAuth::parse(&a).ok_or_else(|| format!("unknown MCP auth “{a}” (none, oauth)"))?,
-            },
+            login: http_login(item, true)?,
         }),
         "api" => ModuleKind::Api(api_module(item, name().ok_or("an API module needs a “name”")?)?),
         "logs" => ModuleKind::Logs(log_module(item, name().ok_or("a log module needs a “name”")?)?),
@@ -2219,9 +2245,7 @@ fn render_connection(out: &mut String, c: &Connection) {
                 if let Some(port) = mcp.local_port {
                     let _ = writeln!(out, "        local-port: {port}");
                 }
-                if mcp.auth != McpAuth::None {
-                    let _ = writeln!(out, "        auth: {}", mcp.auth.as_str());
-                }
+                render_login(out, &mcp.login);
             }
             ModuleKind::Folder(f) => {
                 let _ = writeln!(out, "        name: {}", quote(&f.name));
@@ -2333,7 +2357,16 @@ fn render_api(out: &mut String, a: &ApiModule) {
     if let Some(spec) = &a.spec {
         let _ = writeln!(out, "        spec: {}", quote(spec));
     }
-    if a.auth != ApiAuth::None {
+    render_login(out, &a.login);
+    if a.ai != AiAccess::Auto {
+        let _ = writeln!(out, "        ai: {}", a.ai.as_str());
+    }
+    write_list(out, "exclude", &a.exclude);
+    write_list(out, "include", &a.include);
+}
+
+fn render_login(out: &mut String, a: &HttpLogin) {
+    if a.auth != HttpAuth::None {
         let _ = writeln!(out, "        auth: {}", a.auth.as_str());
     }
     if let Some(k) = a.key_in {
@@ -2361,11 +2394,6 @@ fn render_api(out: &mut String, a: &ApiModule) {
     if a.client_cert {
         out.push_str("        mtls: yes\n");
     }
-    if a.ai != AiAccess::Auto {
-        let _ = writeln!(out, "        ai: {}", a.ai.as_str());
-    }
-    write_list(out, "exclude", &a.exclude);
-    write_list(out, "include", &a.include);
 }
 
 fn write_list(out: &mut String, key: &str, items: &[String]) {
@@ -2615,7 +2643,7 @@ mod tests {
         }
         .unwrap();
         assert!(api.spec_is_file());
-        assert_eq!(api.key_in, Some(ApiKeyIn::Query));
+        assert_eq!(api.login.key_in, Some(ApiKeyIn::Query));
 
         let bad = |module: &str| {
             load(&format!(
@@ -2636,6 +2664,34 @@ mod tests {
         );
         assert!(bad("      base-url: https://x\n      exclude:\n        - \"FETCH /a\"\n").contains("FETCH"));
         assert!(bad("      base-url: https://x\n      local-port: 48950\n").contains("without a host"));
+        assert!(bad("      base-url: https://x\n      auth: oauth\n").contains("unknown API auth"));
+    }
+
+    /// ADR 0034 addendum 2026-12-15: MCP servers log in like API modules (plus `oauth`, the server's own login).
+    #[test]
+    fn mcp_logins() {
+        let head = "format: molecp-connections\nversion: 1\nconnections:\n- name: a\n  modules:\n    - type: mcp\n\
+                    \x20     name: x\n      url: https://mcp.example/mcp\n";
+        for login in [
+            "      auth: oauth\n",
+            "      auth: bearer\n",
+            "      auth: api-key\n      key-in: header\n      key-name: X-Api-Key\n",
+            "      auth: basic\n      user: reader\n      mtls: yes\n",
+            "      auth: oauth-client\n      token-url: https://login.example/token\n      client-id: c\n\
+             \x20     scopes:\n        - mcp.read\n",
+        ] {
+            let file = load(&format!("{head}{login}")).unwrap();
+            let rendered = render(&file);
+            assert!(rendered.contains(login.lines().next().unwrap().trim()), "{rendered}");
+            assert_eq!(load(&rendered).unwrap(), file);
+        }
+        let bad = |login: &str| load(&format!("{head}{login}")).unwrap_err().0;
+        assert!(bad("      auth: api-key\n").contains("key-name"));
+        assert!(bad("      auth: magic\n").contains("unknown MCP auth"));
+        assert!(
+            bad("      auth: oauth-client\n      client-id: c\n      token-url: http://login.example/t\n")
+                .contains("https")
+        );
     }
 
     #[test]

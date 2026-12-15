@@ -9,6 +9,8 @@ import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
 import type {
+  ModuleLoginTest,
+  ModuleLoginView,
   AiSourceView,
   BrowserRef,
   BrowserState,
@@ -570,13 +572,37 @@ function groupAi(gid: string): string[] {
     .map(aiId);
 }
 
+// ---------------------------------------------------------------- module logins (ADR 0034 addendum 2026-12-15)
+const mockLogins = new Map<string, NonNullable<ModuleLoginView["saved"]>>();
+const mockLoginFiles = new Map<string, Record<string, string>>();
+function moduleLoginView(a: Args): ModuleLoginView {
+  const connection = str(a, "connection");
+  const name = str(a, "module");
+  const kind = str(a, "kind");
+  const draft = drafts().find((d) => d.originalName === connection);
+  const m = draft?.modules.find((x) => x.type === kind && x.name === name);
+  if (!draft || !m) throw new Error(`Save the connection first – ${connection} has no saved module “${name}”`);
+  const key = `${draft.uid}/${name}`;
+  const saved = mockLogins.get(key) ?? { secret: false, id: false, certPass: false, tokens: false };
+  const auth = m.api.auth || "none";
+  const browser = ["oauth", "oauth-code", "oidc", "oauth-device"].includes(auth);
+  const needsId = auth === "aws-sigv4" || (["basic", "digest", "ntlm"].includes(auth) && !m.api.user);
+  const ready = auth === "none" || auth === "negotiate" ? true : browser ? saved.tokens : saved.secret && (!needsId || saved.id);
+  const files = mockLoginFiles.get(key) ?? {};
+  return {
+    key, auth, browser, mtls: m.api.mtls, user: m.api.user, saved, ready,
+    clientCert: files["clientCert"] ?? "", clientKey: files["clientKey"] ?? "", caFile: files["caFile"] ?? "",
+    tunnelServer: m.tunnel ? connection : "", tunnelState: m.tunnel ? "connected" : "",
+  };
+}
+
 // ---------------------------------------------------------------- connections editor (ADR 0033)
 let draftSeq = 0;
 const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
     id: newId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
     api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
@@ -615,7 +641,7 @@ function drafts(): ConnectionDraft[] {
     }
     if (s.id === "stats1") modules.push(mod("forward", { name: "grafana", localPort: "48300", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/", scope: "personal" }));
     // the tunnelled MCP server of the Data tab mock (MCP_KEY "C-SHOP/common")
-    if (s.id === "shop-db1") modules.push(mod("mcp", { name: "common", url: "http://mcp.example.test:8080/mcp", localPort: "48980", auth: "oauth", tunnel: true }));
+    if (s.id === "shop-db1") modules.push(mod("mcp", { name: "common", url: "http://mcp.example.test:8080/mcp", localPort: "48980", tunnel: true, api: { ...mod("api").api, auth: "oauth" } }));
     rest.push({
       ...emptyDraft(), uid: s.id === "shop-db1" ? "C-SHOP" : `S${i}`, originalName: s.id, group: s.group, aliasList: [s.id], host: s.host, port: String(s.port),
       via: s.proxy ?? "", auth: s.auth ?? "key", hostKey: (s.hostKeys ?? []).join(", "), teams: [s.group], modules,
@@ -623,7 +649,7 @@ function drafts(): ConnectionDraft[] {
   });
   rest.push({
     ...emptyDraft(), uid: "M1", originalName: "team-mcp", group: "sales", aliasList: ["team-mcp"], host: "", port: "", teams: ["sales"],
-    modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", auth: "oauth" })],
+    modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", api: { ...mod("api").api, auth: "oauth" } })],
   });
   // API module (ADR 0060): a public REST API with an API key, team exclusions
   rest.push({
@@ -1475,6 +1501,30 @@ const handlers: Record<string, (a: Args) => unknown> = {
     else if (a["file"] === "clientKey") m.clientKey = path;
     else m.clientCert = path;
   }),
+  module_login: (a) => moduleLoginView(a),
+  module_login_save: (a) => {
+    const v = moduleLoginView(a);
+    const saved = a["clear"] === true ? { secret: false, id: false, certPass: false, tokens: false } : { ...v.saved!, secret: v.saved!.secret || !!a["secret"], id: v.saved!.id || !!a["id"], certPass: v.saved!.certPass || !!a["certPass"] };
+    mockLogins.set(v.key, saved);
+    return moduleLoginView(a);
+  },
+  module_login_browser: (a) => {
+    const v = moduleLoginView(a);
+    mockLogins.set(v.key, { ...v.saved!, tokens: true });
+    return moduleLoginView(a);
+  },
+  module_login_test: (a): ModuleLoginTest => {
+    const v = moduleLoginView(a);
+    if (v.tunnelServer && v.tunnelState !== "connected") return { outcome: "failed", text: `${v.tunnelServer}: the tunnel is not connected – connect it in Connect first` };
+    if (v.ready === false) return { outcome: "failed", text: v.browser ? "Not logged in – click Log in first" : "No value saved – enter it and click Save first" };
+    return str(a, "kind") === "mcp" ? { outcome: "ok", text: "Login accepted – the server offers 4 tools" } : { outcome: "ok", text: "Login accepted – GET /openapi.json answered HTTP 200" };
+  },
+  module_login_pick_file: (a) => {
+    const v = moduleLoginView(a);
+    const path = a["clear"] === true ? "" : "~/certs/client.pem";
+    mockLoginFiles.set(v.key, { ...(mockLoginFiles.get(v.key) ?? {}), [str(a, "file")]: path });
+    return moduleLoginView(a);
+  },
   remote_mcp_list: () => [...remoteServers, dataMcpView()],
   // like the app: the login fetches the tools right away
   remote_mcp_login: (a) =>

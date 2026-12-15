@@ -48,7 +48,11 @@ export const API_AUTH: { value: ApiAuthKind; label: string }[] = [
   { value: "oauth-device", label: "OAuth device code" },
   { value: "oidc", label: "OpenID Connect" },
   { value: "aws-sigv4", label: "AWS Signature V4" },
+  { value: "oauth", label: "OAuth of the MCP server" },
 ];
+/** Login kinds a module type offers – the MCP server's own OAuth only for MCP modules (`HttpAuth::offered`). */
+export const authOptions = (mcp: boolean) => API_AUTH.filter((a) => mcp || a.value !== "oauth");
+export const authLabel = (auth: string) => API_AUTH.find((a) => a.value === (auth || "none"))?.label ?? auth;
 
 export function emptyApi(): ApiDraft {
   return {
@@ -97,7 +101,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   }
   if (m.type === "mcp") {
     lines.push(m.url || "–");
-    lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · ${m.auth === "oauth" ? "OAuth login" : "no login"}`);
+    lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · login: ${authLabel(m.api.auth)}${m.api.mtls ? " + client certificate" : ""}`);
   }
   if (m.type === "api") {
     lines.push(m.url || "–");
@@ -125,7 +129,7 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
     id: draftId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
     logs: emptyLogs(),

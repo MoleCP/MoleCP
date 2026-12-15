@@ -79,7 +79,8 @@ connections:
         name: common
         url: http://mcp.example.test:8080/mcp
         local-port: 48980         # set = through a tunnel of this connection; without host = direct only
-        auth: oauth               # none | oauth
+        auth: oauth               # oauth (the server's own discovery) or any API login kind below (ADR 0034
+                                  # addendum 2026-12-15) – values only in Your settings / the secret store
       - type: logs                # a server log (ADR 0062), evaluated on the server – never copied whole
         name: access
         format: pattern           # json | logfmt | csv | pattern | text | table

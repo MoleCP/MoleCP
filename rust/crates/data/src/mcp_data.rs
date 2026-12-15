@@ -585,7 +585,7 @@ mod tests {
             connection: "dev-mysql1".into(),
             module: "common".into(),
             url: "http://mcp.example.test/mcp".into(),
-            auth: molecp_core::connections::McpAuth::None,
+            login: molecp_core::connections::HttpLogin::default(),
             tunnel: None,
         };
         assert_eq!(source_id(&ep), "mcp:dev-mysql1/common");

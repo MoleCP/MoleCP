@@ -33,3 +33,18 @@ also in the Connections tab (connection → "MCP login and tools", same card, li
 offers "Log in…" / "Try again" (a locked saved login is `RemoteError::LoginLocked`, never "not logged in"). An AI call that needs a login asks
 like a tunnel approval (`Approver::ask_remote_login`, dialog `mcpLogin`), runs the browser login and repeats the call
 once; "Not Now" fails the call with a hint.
+**Addendum 2026-12-15 (logins like API modules, values in Your settings):** an `mcp` module takes every login kind of
+an API module (ADR 0060: `api-key`, `bearer`, `basic`, `digest`, `ntlm`, `negotiate`, `oauth-client`, `oauth-code`,
+`oauth-device`, `oidc`, `aws-sigv4`, `mtls`) plus its own `oauth` (discovery + dynamic client registration, as
+before; refused for API modules). One implementation serves both: `molecp_core::connections::HttpLogin` (keys, check,
+rendering, import risks) and `molecp_data::http_login` (saved values, the parts a login adds to a request, client
+credentials tokens, browser / device login). The secret store entry `mcp <connection id>/<module>` holds the same
+JSON as an API module's; an entry of a former build (bare OAuth tokens) is still read. The values (key, token,
+password, client secret, AWS key, certificate passphrase; for basic / digest / NTLM without `user` in the file also
+the user name) are entered in Connections → the module → **Your settings → Login** (also for API modules), sent to
+Rust once and never back, and never written to connections.yaml or an export – the file says only *how* to log in.
+Certificate / key / CA files are device settings (`mcpRemote` / `apiModules`). **Test Login** there sends one request
+with the saved login (MCP: a fresh session with `tools/list`; API: `GET` of the description on the API, else the
+base URL) – 401 / 403 = refused, it never prompts beyond the normal unlock and needs a connected tunnel. An AI call
+without a login asks only for browser kinds (`ask_remote_login`); a missing key / password fails with a hint to Your
+settings.

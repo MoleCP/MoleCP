@@ -519,10 +519,12 @@ export interface LogText {
 
 // ---------- Servers editor ----------
 export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api" | "logs";
-/** Login of an API module (ADR 0060) – Rust `ApiAuth::as_str`. */
+/** Login of an API module (ADR 0060) – Rust `HttpAuth::as_str`. */
 export type ApiAuthKind =
   | "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate"
-  | "oauth-client" | "oauth-code" | "oauth-device" | "oidc" | "aws-sigv4";
+  | "oauth-client" | "oauth-code" | "oauth-device" | "oidc" | "aws-sigv4"
+  /** MCP modules only: the server's own OAuth (discovery + dynamic client registration). */
+  | "oauth";
 /** API module fields (ADR 0060); base URL, tunnel and local port are the draft's `url`, `tunnel`, `localPort`. */
 export interface ApiDraft {
   /** URL, path on the API (/openapi.json) or "file". */
@@ -711,7 +713,6 @@ export interface ModuleDraft {
   url: string;
   /** mcp: through a tunnel of the connection (localPort) instead of directly. */
   tunnel: boolean;
-  auth: "none" | "oauth";
   /** mount: on another host (SFTP endpoint) – the endpoint* fields; empty = like the connection. */
   endpoint: boolean;
   endpointHost: string;
@@ -722,10 +723,36 @@ export interface ModuleDraft {
   endpointAuth: "inherit" | "key" | "password";
   /** Pinned host keys of the mount host, comma separated. */
   endpointHostKey: string;
-  /** api: the API module's fields (ADR 0060). */
+  /** api: the API module's fields (ADR 0060); mcp: its login fields (ADR 0034 addendum 2026-12-15). */
   api: ApiDraft;
   /** logs: the log module's fields (ADR 0062). */
   logs: LogDraft;
+}
+export type LoginModuleKind = "api" | "mcp";
+/** The login of a saved API / MCP module on this device – names of saved values only, never values. */
+export interface ModuleLoginView {
+  /** Matches `api-device-code` events. */
+  key: string;
+  auth: ApiAuthKind;
+  /** The file's user name ("" = this device saves its own – basic / digest / NTLM). */
+  user: string;
+  /** The login runs in the browser / with a device code. */
+  browser: boolean;
+  mtls: boolean;
+  /** null = the saved values stay locked. */
+  saved: { secret: boolean; id: boolean; certPass: boolean; tokens: boolean } | null;
+  /** Everything the kind needs is saved; null = cannot tell (locked). */
+  ready: boolean | null;
+  clientCert: string;
+  clientKey: string;
+  caFile: string;
+  /** Server id of the tunnel ("" = direct). */
+  tunnelServer: string;
+  tunnelState: string;
+}
+export interface ModuleLoginTest {
+  outcome: "ok" | "reached" | "refused" | "failed";
+  text: string;
 }
 /** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
 export interface ConnectionDraft {
@@ -1732,6 +1759,18 @@ export const api = {
     call<ApiModuleView>("api_save_login", { key, secret, id, certPass, clear }),
   apiLogin: (key: string) => call<ApiModuleView>("api_login", { key }),
   apiPickFile: (key: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) => call<ApiModuleView>("api_pick_file", { key, file, clear }),
+  /** Connections → an API / MCP module → Your settings → Login (ADR 0034 addendum 2026-12-15). Values go to Rust once
+   * and never come back; empty = keep, clear = remove all. */
+  moduleLogin: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginView>("module_login", { kind, connection, module }),
+  moduleLoginSave: (kind: LoginModuleKind, connection: string, module: string, secret: string | null, id: string | null, certPass: string | null, clear: boolean) =>
+    call<ModuleLoginView>("module_login_save", { kind, connection, module, secret, id, certPass, clear }),
+  moduleLoginBrowser: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginView>("module_login_browser", { kind, connection, module }),
+  moduleLoginTest: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginTest>("module_login_test", { kind, connection, module }),
+  moduleLoginPickFile: (kind: LoginModuleKind, connection: string, module: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) =>
+    call<ModuleLoginView>("module_login_pick_file", { kind, connection, module, file, clear }),
   remoteMcpList: () => call<RemoteServerView[]>("remote_mcp_list"),
   remoteMcpLogin: (key: string) => call<RemoteServerView>("remote_mcp_login", { key }),
   remoteMcpLogout: (key: string) => call<RemoteServerView>("remote_mcp_logout", { key }),
