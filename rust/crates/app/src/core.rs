@@ -306,7 +306,9 @@ impl RemoteFiles for EngineFiles {
         limit: std::time::Duration,
         sink: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<molecp_data::access::StreamEnd, String> {
-        self.0.files_run_stream(key, command, stdin, limit, sink)
+        // the flag of the AI assistant's call this thread works on (Activity → Stop)
+        self.0
+            .files_run_stream(key, command, stdin, limit, molecp_data::cancel::flag(), sink)
     }
     fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
         self.0.files_read_from(key, path, start, sink)
@@ -539,6 +541,11 @@ impl AppCore {
             eprintln!("{e}");
         }
         core
+    }
+
+    /// Activity → Stop on a running AI assistant call (`ControlHandler::cancel`).
+    pub fn cancel_mcp_call(&self, call: &str) -> bool {
+        self.control_handler.cancel(call)
     }
 
     /// MCP processes of a former build that talked to the control socket (MCP → Activity).

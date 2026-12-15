@@ -10,6 +10,10 @@ entries are sorted by build date, newest first.
 - **Log calls in Activity**: calls to logs now show up as **Logs** with the log they read and what was asked –
   e.g. `status = 404 · from 24h · count by remote_addr · top 10` – instead of a bare tool name under "Other". The
   opened row adds the mode, the files read and how much was transferred; log lines are never recorded.
+- **Stop a running assistant call**: a call that runs long – a log search over many files, a slow query – has a
+  stop button in its row on the **Activity** page. The assistant gets "Cancelled by the user" right away and can go
+  on; MoleCP ends the command on the server, kills the database client or does not send the API / MCP request.
+  Connecting a tunnel and proposed changes are not stopped there – they wait for your answer in their dialog anyway.
 - **Column hints in the Data page**: in the WHERE filter and in a query's `WHERE` / `JOIN … ON`, a column the table
   does not have is underlined in red ("Unknown column: statsu – Did you mean status?"), and a column no index can
   serve gets a calm blue dotted line – hover it for the reason (no index, only the second column of an index, wrapped

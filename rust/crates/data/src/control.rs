@@ -174,6 +174,8 @@ pub struct ControlHandler {
     proposals: crate::proposals::Proposals,
     /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
     pub sessions: Arc<McpSessions>,
+    /// Calls the user can stop on the Activity page ([`crate::cancel`]).
+    calls: crate::cancel::Calls,
     denied_at: Mutex<HashMap<String, Instant>>,
     /// One approval dialog at a time.
     dialog: Mutex<()>,
@@ -205,6 +207,7 @@ impl ControlHandler {
             apis: Mutex::new(None),
             logs: Mutex::new(None),
             sessions: Arc::new(McpSessions::default()),
+            calls: crate::cancel::Calls::default(),
             proposals: crate::proposals::Proposals::default(),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
@@ -239,6 +242,58 @@ impl ControlHandler {
         if let Some(log) = locked(&self.log).clone() {
             log.update(id, change);
         }
+    }
+
+    /// A request from the socket: a logged call that does work (database, files, logs, APIs, remote MCP, Monitor)
+    /// runs so that the user can stop it on the Activity page ([`Self::cancel`]). Connecting a tunnel and proposing a
+    /// change are left out – they wait for a dialog the user answers instead, and a proposal applied after an early
+    /// "cancelled" would contradict the assistant's answer.
+    pub fn handle_call(self: &Arc<Self>, request: &Value, requester: Option<&str>) -> Value {
+        let op = request.get("op").and_then(Value::as_str);
+        let stoppable = matches!(
+            op,
+            Some(
+                "query"
+                    | "browse"
+                    | "structure"
+                    | "refreshCatalog"
+                    | "remoteCall"
+                    | "files"
+                    | "monitor"
+                    | "api"
+                    | "logs"
+            )
+        );
+        let call = request.get("call").and_then(Value::as_str).filter(|_| stoppable);
+        let Some(call) = call else {
+            return self.handle(request, requester);
+        };
+        let this = Arc::clone(self);
+        let request_copy = request.clone();
+        let requester = requester.map(str::to_owned);
+        self.calls
+            .run(call, move || this.handle(&request_copy, requester.as_deref()))
+    }
+
+    /// "Stop" on the Activity page: the assistant gets [`crate::cancel::CANCELLED`] at once, the work stops where it
+    /// can ([`crate::cancel`]); the entry ends as cancelled. `false` = the call is not running (any more) or cannot be
+    /// stopped.
+    pub fn cancel(&self, call: &str) -> bool {
+        if !self.calls.is_running(call) {
+            return false;
+        }
+        // the detail first: the MCP process reports the end right after it got the "cancelled" answer
+        if let Some(log) = locked(&self.log).clone() {
+            log.update(call, |e| {
+                e.detail(molecp_catalog::mcp_log::CANCELLED_DETAIL, "by the user");
+            });
+        }
+        self.calls.cancel(call)
+    }
+
+    /// The call can be stopped now.
+    pub fn can_cancel(&self, call: &str) -> bool {
+        self.calls.is_running(call)
     }
 
     /// `logStart`: a call id while MCP access is on, `null` otherwise (the MCP process then sends nothing more). The
@@ -700,6 +755,10 @@ impl ControlHandler {
         {
             return failed(text);
         }
+        // stopped while a confirmation or the tunnel was pending: the assistant was told "cancelled" – never send
+        if crate::cancel::requested() {
+            return failed(crate::cancel::CANCELLED.to_owned());
+        }
         let send = || apis.send(self.app.as_ref(), self.secrets.as_ref(), &settings, &prepared);
         let result = match send() {
             Err(crate::api::ApiError::NeedsLogin) if ep.module.login.auth.needs_browser() => {
@@ -818,6 +877,9 @@ impl ControlHandler {
             )
         {
             return failed(text);
+        }
+        if crate::cancel::requested() {
+            return failed(crate::cancel::CANCELLED.to_owned());
         }
         let call = || {
             self.remote.call_tool(
@@ -1502,7 +1564,7 @@ impl Drop for ControlServer {
     }
 }
 
-fn serve(stream: LocalStream, handler: &ControlHandler) {
+fn serve(stream: LocalStream, handler: &Arc<ControlHandler>) {
     // Only processes of this user (backlog 2026-11-29): the 0600 socket in the user's folder is the first line, the
     // peer's uid the second – a root process or a changed folder mode must not reach the databases. No answer: the
     // peer learns nothing.
@@ -1526,7 +1588,7 @@ fn serve(stream: LocalStream, handler: &ControlHandler) {
         let build = request.get("build").and_then(Value::as_str);
         handler.sessions.seen(pid, requester.as_deref(), build);
     }
-    let response = handler.handle(&request, requester.as_deref());
+    let response = handler.handle_call(&request, requester.as_deref());
     let mut stream = stream;
     // the peer may be gone (MCP client cancelled): BrokenPipe is "peer gone"
     let _ = stream.write_all(format!("{response}\n").as_bytes());

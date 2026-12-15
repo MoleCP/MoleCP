@@ -214,7 +214,7 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   /** Calls that ended since the Activity tab was last looked at – the badge in the tab bar */
   const seenAt = ref(Date.now());
   const unseen = computed(() => live.value.filter((e) => !isRunning(e) && endTime(e) > seenAt.value));
-  const unseenProblems = computed(() => unseen.value.filter((e) => e.status !== "ok").length);
+  const unseenProblems = computed(() => unseen.value.filter((e) => e.status !== "ok" && e.status !== "cancelled").length);
   function markSeen() {
     seenAt.value = Date.now();
   }
