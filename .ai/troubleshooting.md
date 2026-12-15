@@ -384,17 +384,21 @@ setup, states and recent logs without secrets.
   `/tmp/molecp-<uid>/molecp-control.sock → /run/user/<uid>/molecp-control.sock` works around it.
 
 ### After an update the assistant still behaves like the old version
-- The AI client starts MoleCP's MCP server once per session and keeps that process (seen 2026-11-29: Claude Desktop's
-  `molecp.AppImage --mcp` from before the update still answered `describe_table` with the old text while the app was
-  new). Only the parts the app does (approval, read-only check, queries) are new at once; restart the client (or its
-  MCP connection) after an update. `ps -o lstart= -p <pid>` of the `--mcp` process shows when it started.
-- Same cause: MCP → Activity stays empty although the log is on and calls work (seen 2026-11-30 on macOS). The
-  `logStart` / `logEnd` requests come from the `--mcp` process; one started before the update recorded nothing,
-  while a new process logged right away. Check: start time of the `--mcp` processes vs. the app's start time
-  (`lsof -p <pid>` shows the deleted former `molecp-cli` inode); then restart the client. Builds from 2026-11-30 on
-  name such sessions in MCP → Activity ("…uses an older MoleCP version") with **End Old Sessions**. A process
-  that made no request since the update was missing from that list (seen 2026-11-30: "End" left it running) – MCP
-  processes send a heartbeat every 30 s since then; older ones are listed only after their next call.
+- Builds before 2026-12-15 ran the MCP server in the `--mcp` process the client keeps for days, so it stayed on the
+  former code (seen 2026-11-29 / 2026-11-30: old texts, calls missing from Activity). Since ADR 0069 that process is
+  a relay and the server runs in the app – restart the assistant **once** after updating from an older build; later
+  updates reach it at once. Check which kind runs: `ps -o lstart= -p <pid>` of the `--mcp` process vs. the update.
+- A relay that the app refuses ("speaks relay version …") is from a build with another relay protocol – restart the
+  assistant once.
+
+### A tool appears only after restarting the assistant (Claude Desktop)
+- Seen 2026-12-15: switching on AI changes (Access → Changes) or adding a remote MCP server showed the new tools in
+  Claude Desktop only after a restart. The MCP server notices the change within 5 s and sends
+  `notifications/tools/list_changed` (`control_mcp` test `tool_list_change_reaches_a_running_session`); Claude Code
+  re-lists, Claude Desktop does not. Restart Claude Desktop (quit it fully). Tools that should work without that
+  are listed always and refuse while switched off (`run_parallel`, ADR 0068).
+- Claude Desktop does not start an MCP server again that ended – that is why "End Old Sessions" (builds before
+  2026-12-15) always needed a restart of Claude Desktop; it is gone with ADR 0069.
 
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app AI Assistants → Access shows

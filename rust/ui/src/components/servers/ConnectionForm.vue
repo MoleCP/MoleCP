@@ -2,7 +2,9 @@
 // One connection: an overview first (card with how it is reached, tiles per module with icons) – the input fields
 // appear only when you edit the connection or a module (the wizard is for creating). Edits the draft in place; any
 // input marks the drafts dirty, Rust validates (problems below and in the footer).
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { api } from "../../lib/api";
+import { detections } from "../../lib/logSetup";
 import { reveal } from "../../lib/reveal";
 import type { ConnectionDraft, ModuleType } from "../../lib/api";
 import { thisDevice } from "../../lib/platform";
@@ -14,6 +16,7 @@ import FormSection from "../ui/FormSection.vue";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
+import LogBulkAdd from "./LogBulkAdd.vue";
 import LoginSection from "./LoginSection.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
@@ -116,7 +119,42 @@ function setAlias(i: number, v: string) {
   d.value.aliasList[i] = v.replace(/\s/g, "");
 }
 const single = (t: ModuleType) => t === "terminal" || t === "files" || t === "mount";
-const addItems = computed<MenuItem[]>(() =>
+const addItems = computed<MenuItem[]>(() => [
+  ...moduleItems.value,
+  // several log modules at once from one read of the server (user 2026-12-15)
+  ...(ssh.value
+    ? [
+        { divider: true },
+        {
+          label: "Add Logs from Server…",
+          icon: "log" as const,
+          disabled: !d.value.originalName,
+          tip: d.value.originalName
+            ? "Reads the server's log files once and adds a log module for each file you choose"
+            : "Save the connection first – reading the server logs in with it",
+          action: () => (bulkLogs.value = true),
+        },
+      ]
+    : []),
+]);
+const bulkLogs = ref(false);
+const bulkAdded = ref(0);
+// the session the log setup kept open for this connection ends when the editor leaves it (otherwise after a few idle
+// minutes) – and so does the list it read
+function endLogSetup(name: string | null) {
+  if (!name) return;
+  detections.delete(name);
+  void api.logSetupEnd(name).catch(() => undefined);
+}
+watch(
+  () => d.value.originalName,
+  (_, before) => {
+    bulkAdded.value = 0;
+    endLogSetup(before ?? null);
+  },
+);
+onBeforeUnmount(() => endLogSetup(d.value.originalName));
+const moduleItems = computed<MenuItem[]>(() =>
   (Object.keys(MODULE_INFO) as ModuleType[])
     // without SSH only direct MCP servers and APIs, local folders and SQLite files (ADR 0052); a local folder never belongs to an
     // SSH connection
@@ -346,7 +384,9 @@ function scope(v: "team" | "personal") {
         <div class="tile add">
           <MenuButton :items="addItems" button-class="btn" align="left"><Icon name="plus" />Add module</MenuButton>
           <span v-if="!d.modules.length" class="muted small">e.g. Terminal, Files, Database</span>
+          <span v-else-if="bulkAdded" class="small green">{{ bulkAdded }} log module{{ bulkAdded === 1 ? "" : "s" }} added – not saved yet</span>
         </div>
+        <LogBulkAdd v-if="bulkLogs" :draft="d" @close="bulkLogs = false" @added="(n) => (bulkAdded = n)" />
       </div>
     </FormSection>
 

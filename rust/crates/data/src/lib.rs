@@ -26,7 +26,7 @@ pub mod logins;
 pub mod logs;
 pub mod mcp_data;
 pub mod mcp_log;
-pub mod mcp_sessions;
+pub mod mcp_relay;
 pub mod mcp_stdio;
 pub mod mongo_session;
 pub mod monitor;

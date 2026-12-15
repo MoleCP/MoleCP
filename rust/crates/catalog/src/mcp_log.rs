@@ -64,6 +64,8 @@ pub enum Kind {
     Config,
     /// Server logs (ADR 0062): `list_log_sources`, `access_logs`, `search_logs`, `aggregate_logs`, `tail_log`.
     Logs,
+    /// Several calls at once (ADR 0068): `run_parallel`, `run_parallel_result` – its parts are entries of their own.
+    Batch,
     /// A tool this build does not know.
     Other,
 }
@@ -134,6 +136,16 @@ pub struct Entry {
     /// Error text of a failed call (capped, [`error_text`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Batch of parallel calls (ADR 0068) this entry belongs to: the `run_parallel` call and each of its parts carry
+    /// the same id (unique per MCP process – `session` + `batch` name the batch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
+    /// Number of the part in its batch (1…); `None` for the batch call itself and for single calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    /// Time the call waited for a free place (limits of parallel calls) before it ran – part of `ms`.
+    #[serde(default, rename = "waitedMs", skip_serializing_if = "Option::is_none")]
+    pub waited_ms: Option<u64>,
 }
 
 impl Entry {
@@ -154,7 +166,16 @@ impl Entry {
             ms: None,
             bytes: None,
             error: None,
+            batch: None,
+            part: None,
+            waited_ms: None,
         }
+    }
+
+    /// Marks the entry as a part of batch `batch` (`part` = `None`: the batch call itself).
+    pub fn in_batch(&mut self, batch: &str, part: Option<u32>) {
+        self.batch = Some(cap_at(batch, 64));
+        self.part = part;
     }
 
     /// The end reported by the MCP process: `error` = the text of a failed call. A denial / rejection the app
@@ -275,6 +296,9 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         "list_log_sources" => (Kind::Logs, None, None),
         "access_logs" => (Kind::Logs, source(), None),
         "search_logs" | "aggregate_logs" | "tail_log" => (Kind::Logs, source(), log_request(arguments)),
+        // parallel calls (ADR 0068): what runs how often – the parts are logged one by one
+        "run_parallel" => (Kind::Batch, None, batch_request(arguments)),
+        "run_parallel_result" => (Kind::Batch, None, text(arguments, "batch")),
         _ if tool.contains("__") => {
             // `<connection>__<module>__<tool>` (gateway name) – the app replaces the target with the server's title
             let mut parts = tool.splitn(3, "__");
@@ -359,6 +383,25 @@ fn log_request(arguments: &Value) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| cap(&parts.join(" · ")))
+}
+
+/// `run_parallel`: the tools of the batch with their count (`search_logs × 6, query × 2`).
+fn batch_request(arguments: &Value) -> Option<String> {
+    let calls = arguments.get("calls")?.as_array()?;
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for call in calls {
+        let tool = call.get("tool").and_then(Value::as_str).unwrap_or("?").to_owned();
+        match counts.iter_mut().find(|(t, _)| *t == tool) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((tool, 1)),
+        }
+    }
+    let text = counts
+        .iter()
+        .map(|(tool, n)| format!("{tool} × {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!text.is_empty()).then(|| cap(&text))
 }
 
 // MARK: Day files

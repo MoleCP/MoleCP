@@ -288,6 +288,62 @@ pub struct AiChanges {
     pub glossary: bool,
 }
 
+/// Parallel calls of AI assistants (ADR 0068, AI Assistants → Access → Parallel requests): one assistant's calls at
+/// once overall and per server, calls per `run_parallel` batch, its default wait. Off = one call at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpParallel {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default = "default_parallel_overall")]
+    pub overall: u32,
+    #[serde(default = "default_parallel_per_server")]
+    pub per_server: u32,
+    #[serde(default = "default_parallel_max_calls")]
+    pub max_calls: u32,
+    #[serde(default = "default_parallel_wait")]
+    pub wait_seconds: u32,
+}
+
+fn default_parallel_overall() -> u32 {
+    molecp_catalog::parallel::DEFAULT_OVERALL
+}
+fn default_parallel_per_server() -> u32 {
+    molecp_catalog::parallel::DEFAULT_PER_SERVER
+}
+fn default_parallel_max_calls() -> u32 {
+    molecp_catalog::parallel::DEFAULT_MAX_CALLS
+}
+fn default_parallel_wait() -> u32 {
+    molecp_catalog::parallel::DEFAULT_WAIT_SECONDS
+}
+
+impl Default for McpParallel {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            overall: default_parallel_overall(),
+            per_server: default_parallel_per_server(),
+            max_calls: default_parallel_max_calls(),
+            wait_seconds: default_parallel_wait(),
+        }
+    }
+}
+
+impl McpParallel {
+    /// The limits the MCP process applies (clamped to their ranges).
+    pub fn limits(self) -> molecp_catalog::parallel::Limits {
+        molecp_catalog::parallel::Limits {
+            enabled: self.enabled,
+            overall: self.overall,
+            per_server: self.per_server,
+            max_calls: self.max_calls,
+            wait_seconds: self.wait_seconds,
+        }
+        .clamped()
+    }
+}
+
 /// All settings. Unknown keys are kept (`ui`) so a newer UI's state survives an older engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -465,6 +521,9 @@ pub struct Settings {
     /// Days the MCP log keeps its day files (1–365).
     #[serde(default = "default_mcp_log_days")]
     pub mcp_log_days: u32,
+    /// Parallel calls of AI assistants (ADR 0068).
+    #[serde(default)]
+    pub mcp_parallel: McpParallel,
     /// Log modules (ADR 0062, AI Assistants → Access → Logs; a module's `max-transfer` / `max-time` / `max-rows`
     /// override the first three): bytes one run may bring to this computer (compressed), its time on the server, rows
     /// of one AI answer, size of one AI answer, rows the Data tab loads.
@@ -554,6 +613,7 @@ fn unreachable_defaults() -> Settings {
         file_summaries: None,
         mcp_log_enabled: false,
         mcp_log_days: default_mcp_log_days(),
+        mcp_parallel: McpParallel::default(),
         log_max_transfer_mb: default_log_transfer_mb(),
         log_max_seconds: default_log_seconds(),
         log_max_rows: default_log_rows(),

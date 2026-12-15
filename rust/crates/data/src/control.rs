@@ -47,9 +47,13 @@
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
 //! "call":"<id>" on connect / query / browse / structure / files / remoteCall attaches what the app executed to that log entry
-//! {"op":"hello"}                  → {"ok":true} – heartbeat of an MCP process (at start and every 30 s)
-//! "build":"<version> <build time>" on every request (`control::send`) – the app lists `--mcp` processes of another
-//!                                   build in MCP → Activity (`mcp_sessions`, older ones send none)
+//! {"op":"parallel"}             → {"ok":true,"enabled":…,"overall":4,"perServer":2,"maxCalls":16,"waitSeconds":60} –
+//!                                   limits of parallel calls (ADR 0068)
+//! "batch":"<id>","part":<n> on logStart, "waited":<ms> on logEnd – parts of a run_parallel batch (ADR 0068)
+//! {"op":"mcpSession","relay":1}  → {"ok":true}, then the connection carries one MCP session (JSON-RPC lines both
+//!                                   ways) served by `mcp_stdio::run` inside the app – `molecp-cli --mcp` is only the
+//!                                   relay (ADR 0069); another relay version → {"ok":false,"error":"…"}
+//! {"op":"hello"}                  → {"ok":true} – heartbeat of `--mcp` processes from before ADR 0069
 //! errors                          → {"ok":false,"error":"…"}
 //! ```
 //! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder; connections of
@@ -77,7 +81,6 @@ use crate::db;
 use crate::glossary_store;
 use crate::logins;
 use crate::mcp_log::McpLog;
-use crate::mcp_sessions::McpSessions;
 use crate::remote::{Endpoint, RemoteError};
 use crate::updater::CatalogUpdater;
 
@@ -119,11 +122,6 @@ pub fn read_line_limited(reader: &mut impl std::io::BufRead, max: usize) -> Opti
 /// Sends one request to the running app. `None` = app not running (or too old to know the socket).
 pub fn send(path: &Path, request: &Value) -> Option<Value> {
     let mut stream = peer::connect_own(path).ok()?; // the app as this user, never another user's socket (ADR 0046)
-    // every request carries this build: the app lists MCP processes of a former build (`mcp_sessions`)
-    let mut request = request.clone();
-    if let Some(object) = request.as_object_mut() {
-        object.insert("build".to_owned(), json!(crate::mcp_sessions::BUILD));
-    }
     let line = format!("{request}\n");
     stream.write_all(line.as_bytes()).ok()?;
     let mut reader = BufReader::new(stream);
@@ -172,8 +170,6 @@ pub struct ControlHandler {
     logs: Mutex<Option<Arc<crate::logs::LogAccess>>>,
     /// Configuration changes proposed by AI assistants (ADR 0065): waiting proposals per assistant.
     proposals: crate::proposals::Proposals,
-    /// `--mcp` processes of a former build (seen 2026-11-30: their calls were missing from the activity log).
-    pub sessions: Arc<McpSessions>,
     /// Calls the user can stop on the Activity page ([`crate::cancel`]).
     calls: crate::cancel::Calls,
     denied_at: Mutex<HashMap<String, Instant>>,
@@ -206,7 +202,6 @@ impl ControlHandler {
             monitor: Mutex::new(None),
             apis: Mutex::new(None),
             logs: Mutex::new(None),
-            sessions: Arc::new(McpSessions::default()),
             calls: crate::cancel::Calls::default(),
             proposals: crate::proposals::Proposals::default(),
             denied_at: Mutex::new(HashMap::new()),
@@ -311,6 +306,16 @@ impl ControlHandler {
             .unwrap_or_default();
         let files = settings.mcp_log_enabled.then_some(settings.mcp_log_days);
         let id = log.start(files, settings.mcp_log_days, requester, session, tool, &arguments);
+        if let Some(batch) = request.get("batch").and_then(Value::as_str) {
+            let part = json_int(request.get("part")).and_then(|p| u32::try_from(p).ok());
+            let calls = arguments.get("calls").and_then(Value::as_array).map(Vec::len);
+            log.update(&id, |e| {
+                e.in_batch(batch, part);
+                if let (None, Some(n)) = (part, calls) {
+                    e.detail("calls", &n.to_string());
+                }
+            });
+        }
         json!({"ok": true, "call": id})
     }
 
@@ -319,6 +324,9 @@ impl ControlHandler {
         let error = request.get("error").and_then(Value::as_str);
         let number = |key: &str| json_int(request.get(key)).and_then(|n| u64::try_from(n).ok());
         if let Some(log) = locked(&self.log).clone() {
+            if let Some(waited) = number("waited").filter(|w| *w > 0) {
+                log.update(id, |e| e.waited_ms = Some(waited));
+            }
             log.end(id, error, number("ms").unwrap_or_default(), number("bytes"));
         }
         json!({"ok": true})
@@ -439,7 +447,7 @@ impl ControlHandler {
             Some("servers") => self.server_list(request.get("all").and_then(Value::as_bool) == Some(true)),
             Some("logStart") => self.log_start(request, requester),
             Some("logEnd") => self.log_end(request),
-            // heartbeat of an MCP process: `serve` already noted its build (`mcp_sessions`)
+            // heartbeat of a `--mcp` process from before the relay (ADR 0069)
             Some("hello") => json!({"ok": true}),
             Some("refreshCatalog") if request.get("wait").and_then(Value::as_bool) == Some(true) => {
                 if !self.app.settings().mcp_enabled {
@@ -529,6 +537,8 @@ impl ControlHandler {
                 }
                 self.file_call(request, requester)
             }
+            // limits of parallel calls (ADR 0068) – read by the MCP server before every call
+            Some("parallel") => self.app.settings().mcp_parallel.limits().to_reply(),
             Some("configTools") => {
                 json!({"ok": true, "tools": crate::proposals::tools(&self.app.settings())})
             }
@@ -1518,7 +1528,16 @@ pub struct ControlServer {
     path: PathBuf,
     identity: SocketIdentity,
     stopped: Arc<AtomicBool>,
+    /// Open MCP sessions (ADR 0069) – shut down by `stop`, so switching MCP access off ends them at once.
+    sessions: Sessions,
 }
+
+/// The connections that carry an MCP session (id → a clone of the stream).
+type Sessions = Arc<Mutex<HashMap<u64, LocalStream>>>;
+
+/// Which relay protocol this app serves (`{"op":"mcpSession","relay":1}`). The relay only moves lines, so this
+/// changes only when that changes – a relay of another version gets an answer that says to restart the assistant.
+pub const RELAY_VERSION: i64 = 1;
 
 impl ControlServer {
     /// Listens on `path` (0600). A socket another process answers on (e.g. a second instance) is
@@ -1526,7 +1545,9 @@ impl ControlServer {
     pub fn start(path: &Path, handler: Arc<ControlHandler>) -> Result<Self, BindError> {
         let (listener, identity) = peer::bind_private(path)?;
         let stopped = Arc::new(AtomicBool::new(false));
+        let sessions: Sessions = Arc::default();
         let flag = Arc::clone(&stopped);
+        let open = Arc::clone(&sessions);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if flag.load(Ordering::SeqCst) {
@@ -1534,13 +1555,15 @@ impl ControlServer {
                 }
                 let Ok(stream) = stream else { continue };
                 let handler = Arc::clone(&handler);
-                std::thread::spawn(move || serve(stream, &handler));
+                let open = Arc::clone(&open);
+                std::thread::spawn(move || serve(stream, &handler, &open));
             }
         });
         Ok(Self {
             path: path.to_owned(),
             identity,
             stopped,
+            sessions,
         })
     }
 
@@ -1555,6 +1578,15 @@ impl ControlServer {
         // wake the accept loop so it sees the flag
         let _ = LocalStream::connect(&self.path);
         peer::remove_own_socket(&self.path, self.identity);
+        // the relays see the end and answer "not running" until the access is on again
+        for stream in locked(&self.sessions).values() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// How many MCP sessions are open (relays connected).
+    pub fn session_count(&self) -> usize {
+        locked(&self.sessions).len()
     }
 }
 
@@ -1564,7 +1596,7 @@ impl Drop for ControlServer {
     }
 }
 
-fn serve(stream: LocalStream, handler: &Arc<ControlHandler>) {
+fn serve(stream: LocalStream, handler: &Arc<ControlHandler>, sessions: &Sessions) {
     // Only processes of this user (backlog 2026-11-29): the 0600 socket in the user's folder is the first line, the
     // peer's uid the second – a root process or a changed folder mode must not reach the databases. No answer: the
     // peer learns nothing.
@@ -1584,15 +1616,51 @@ fn serve(stream: LocalStream, handler: &Arc<ControlHandler>) {
     if !request.is_object() {
         return;
     }
-    if let Some(pid) = pid {
-        let build = request.get("build").and_then(Value::as_str);
-        handler.sessions.seen(pid, requester.as_deref(), build);
+    if request.get("op").and_then(Value::as_str) == Some("mcpSession") {
+        mcp_session(stream, reader, &request, handler, requester, pid, sessions);
+        return;
     }
     let response = handler.handle_call(&request, requester.as_deref());
     let mut stream = stream;
     // the peer may be gone (MCP client cancelled): BrokenPipe is "peer gone"
     let _ = stream.write_all(format!("{response}\n").as_bytes());
     let _ = stream.flush();
+}
+
+/// One MCP session on a relay connection (ADR 0069): `mcp_stdio::run` reads the client's lines from the relay and
+/// writes the replies back, until the relay closes the connection or the server stops.
+fn mcp_session(
+    stream: LocalStream,
+    reader: BufReader<LocalStream>,
+    request: &Value,
+    handler: &Arc<ControlHandler>,
+    requester: Option<String>,
+    pid: Option<i32>,
+    sessions: &Sessions,
+) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut stream = stream;
+    let relay = json_int(request.get("relay"));
+    if relay != Some(RELAY_VERSION) {
+        let answer = error(format!(
+            "This MoleCP speaks relay version {RELAY_VERSION}, the assistant's MoleCP process another one – restart \
+             the assistant (or its MCP connection) once."
+        ));
+        let _ = stream.write_all(format!("{answer}\n").as_bytes());
+        return;
+    }
+    if stream.write_all(b"{\"ok\":true}\n").is_err() {
+        return;
+    }
+    let Ok(writer) = stream.try_clone() else { return };
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    locked(sessions).insert(id, stream);
+    let settings = handler.app.settings();
+    let glossaries = glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
+    let session = pid.and_then(|p| u32::try_from(p).ok()).unwrap_or_default();
+    let env = crate::mcp_stdio::McpEnv::in_app(Arc::clone(handler), requester, session, glossaries);
+    let _ = crate::mcp_stdio::run(reader, writer, &env);
+    locked(sessions).remove(&id);
 }
 
 #[cfg(test)]

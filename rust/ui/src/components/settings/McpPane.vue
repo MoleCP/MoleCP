@@ -26,6 +26,24 @@ function setLimit(key: LogLimit, event: Event, fallback: number, min: number, ma
   const value = Math.round(Number((event.target as HTMLInputElement).value)) || fallback;
   void st.patch({ [key]: Math.min(Math.max(value, min), max) });
 }
+/** Parallel calls (ADR 0068) – ranges of `molecp_catalog::parallel`; the app clamps them again */
+type ParallelKey = "overall" | "perServer" | "maxCalls" | "waitSeconds";
+function setParallel(key: ParallelKey | "enabled", value: number | boolean) {
+  const current = s.value?.mcpParallel;
+  if (!current) return;
+  void st.patch({ mcpParallel: { ...current, [key]: value } });
+}
+const PARALLEL_CHOICES: Record<ParallelKey, number[]> = {
+  overall: [1, 2, 3, 4, 6, 8],
+  perServer: [1, 2, 3, 4],
+  maxCalls: [4, 8, 16, 24, 32],
+  waitSeconds: [15, 30, 60, 120, 300, 600],
+};
+const choices = (key: ParallelKey) => {
+  const value = s.value?.mcpParallel[key] ?? 0;
+  const list = PARALLEL_CHOICES[key];
+  return list.includes(value) ? list : [...list, value].sort((x, y) => x - y);
+};
 const logDays = computed(() => {
   const choices = [1, 3, 7, 14, 30]; // molecp_catalog::mcp_log::DAY_CHOICES
   const days = s.value?.mcpLogDays ?? 1;
@@ -150,6 +168,37 @@ const regText = (r: McpRegistration | null, name: string) =>
       </div>
       <span class="muted">Server logs of the connections (Logs modules). A module can override transfer, time and rows.
         A reached limit is always named in the answer – never a silently cut result.</span>
+    </SettingsRow>
+    <SettingsRow label="Parallel requests">
+      <div class="row" :class="{ dim: off }">
+        <label class="check">
+          <input type="checkbox" :checked="s.mcpParallel.enabled" :disabled="off" @change="setParallel('enabled', !s.mcpParallel.enabled)" />
+          Run calls of an assistant in parallel
+        </label>
+      </div>
+      <div class="row" :class="{ dim: off || !s.mcpParallel.enabled }">
+        <span>At once</span>
+        <select :value="s.mcpParallel.overall" :disabled="off || !s.mcpParallel.enabled" @change="setParallel('overall', Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="n in choices('overall')" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <span>per server</span>
+        <select :value="s.mcpParallel.perServer" :disabled="off || !s.mcpParallel.enabled" @change="setParallel('perServer', Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="n in choices('perServer')" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <span>calls per batch</span>
+        <select :value="s.mcpParallel.maxCalls" :disabled="off || !s.mcpParallel.enabled" @change="setParallel('maxCalls', Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="n in choices('maxCalls')" :key="n" :value="n">{{ n }}</option>
+        </select>
+        <span>answer after</span>
+        <select :value="s.mcpParallel.waitSeconds" :disabled="off || !s.mcpParallel.enabled" @change="setParallel('waitSeconds', Number(($event.target as HTMLSelectElement).value))">
+          <option v-for="n in choices('waitSeconds')" :key="n" :value="n">{{ n < 60 ? `${n} s` : `${n / 60} min` }}</option>
+        </select>
+      </div>
+      <span class="muted">Assistants may send several calls at once, or one <span class="mono">run_parallel</span> batch of reading calls
+        (e.g. the same log search on every server) – MoleCP runs them side by side within these limits; one call per log
+        source or database at a time. A batch answers with what finished after the chosen time, the rest is collected
+        later. Off: one call after the other. Every call is checked like a single one; the Activity page shows a batch as
+        a group with a time line.</span>
     </SettingsRow>
     <SettingsRow label="Activity log">
       <div class="row" :class="{ dim: off }">

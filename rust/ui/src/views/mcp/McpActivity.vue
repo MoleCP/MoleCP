@@ -42,8 +42,6 @@ function openLogSettings() {
   void api.openMainWindow("access");
 }
 /** MCP processes of a former build (still running after an app update): their calls are missing below */
-const outdated = computed(() => state.value?.outdatedSessions ?? []);
-const outdatedClients = computed(() => [...new Set(outdated.value.map((s) => s.client || "AI assistant"))].join(", "));
 const totalBytes = computed(() => (state.value?.files ?? []).reduce((sum, f) => sum + f.bytes, 0));
 
 // `now` drives pulses and the one-minute window: fast while something moves, slow otherwise, never while hidden
@@ -66,11 +64,12 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
 });
 
-const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", monitor: "heartbeat", config: "gear", logs: "log", other: "ellipsis" };
+const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", monitor: "heartbeat", config: "gear", logs: "log", batch: "list", other: "ellipsis" };
 const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished", cancelled: "Cancelled" };
 const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" || e.status === "cancelled" ? "warn" : "bad");
-/** Connecting a tunnel and proposing a change wait for a dialog the user answers – they are not stopped here. */
-const stoppable = (e: McpLogEntry) => isRunning(e) && e.tool !== "connect_server" && e.kind !== "config";
+/** Connecting a tunnel and proposing a change wait for a dialog the user answers – they are not stopped here; a
+ *  batch is stopped through its parts. */
+const stoppable = (e: McpLogEntry) => isRunning(e) && e.tool !== "connect_server" && e.kind !== "config" && e.kind !== "batch";
 /** Calls a Stop was sent for (the row shows "stopping…" until the end arrives) */
 const stopping = ref(new Set<string>());
 async function stop(e: McpLogEntry) {
@@ -163,6 +162,76 @@ const openTip = (e: McpLogEntry) =>
 function toggle(e: McpLogEntry) {
   act.expanded = act.expanded === e.id ? null : e.id;
 }
+
+// Parallel calls (ADR 0068): a run_parallel call shows its parts below it, each with a bar on the batch's time line –
+// grey while it waited for a free place (the limits), then its run; the parts carry the batch id and their number.
+interface BatchGroup {
+  parent: McpLogEntry;
+  parts: McpLogEntry[];
+  /** Start of the time line (the run_parallel call) and its length, ms */
+  start: number;
+  span: number;
+}
+interface ListRow {
+  e: McpLogEntry;
+  /** A part shown under its batch */
+  part: boolean;
+  group?: BatchGroup;
+}
+const batchKey = (e: McpLogEntry) => `${e.session}:${e.batch ?? ""}`;
+const isPart = (e: McpLogEntry) => !!e.batch && e.part !== undefined;
+/** Batches the user folded (by the run_parallel call's id) */
+const folded = ref(new Set<string>());
+function fold(e: McpLogEntry) {
+  const next = new Set(folded.value);
+  if (next.has(e.id)) next.delete(e.id);
+  else next.add(e.id);
+  folded.value = next;
+}
+const endOf = (e: McpLogEntry) => e.time + (e.ms ?? Math.max(0, act.now - e.time));
+const listRows = computed<ListRow[]>(() => {
+  const rows = act.rows;
+  const parents = new Map<string, McpLogEntry>();
+  for (const e of rows) if (e.tool === "run_parallel" && e.batch && !isPart(e)) parents.set(batchKey(e), e);
+  const parts = new Map<string, McpLogEntry[]>();
+  for (const e of rows) {
+    if (isPart(e) && parents.has(batchKey(e))) parts.set(batchKey(e), [...(parts.get(batchKey(e)) ?? []), e]);
+  }
+  const out: ListRow[] = [];
+  for (const e of rows) {
+    if (isPart(e) && parents.has(batchKey(e))) continue;
+    const list = parents.get(batchKey(e)) === e ? (parts.get(batchKey(e)) ?? []).slice().sort((a, b) => (a.part ?? 0) - (b.part ?? 0)) : [];
+    if (!list.length) {
+      out.push({ e, part: false });
+      continue;
+    }
+    const end = Math.max(endOf(e), ...list.map(endOf));
+    const group: BatchGroup = { parent: e, parts: list, start: e.time, span: Math.max(1000, end - e.time) };
+    out.push({ e, part: false, group });
+    if (!folded.value.has(e.id)) for (const p of list) out.push({ e: p, part: true, group });
+  }
+  return out;
+});
+/** Calls of a batch: the logged count, else the parts seen */
+const callsOf = (g: BatchGroup) => Number(g.parent.details?.calls ?? 0) || g.parts.length;
+const doneOf = (g: BatchGroup) => g.parts.filter((p) => !isRunning(p)).length;
+const groupRunning = (g: BatchGroup) => g.parts.some(isRunning) || doneOf(g) < callsOf(g);
+/** The bar of a part: where it starts, how long it waited, how long it ran (percent of the batch's time line) */
+function barOf(g: BatchGroup, e: McpLogEntry) {
+  const pct = (ms: number) => `${Math.max(0, Math.min(100, (ms / g.span) * 100))}%`;
+  const offset = e.time - g.start;
+  const total = endOf(e) - e.time;
+  const waited = Math.min(total, e.waitedMs ?? 0);
+  return {
+    wait: waited ? { left: pct(offset), width: pct(waited) } : null,
+    run: { left: pct(offset + waited), width: pct(Math.max(total - waited, g.span / 200)) },
+  };
+}
+const barClass = (e: McpLogEntry) => (isRunning(e) ? "run" : e.status === "ok" ? "ok" : statusClass(e));
+const ticks = (g: BatchGroup) => {
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => g.span / 1000 / s <= 6) ?? 600;
+  return Array.from({ length: Math.floor(g.span / 1000 / step) + 1 }, (_, i) => ({ left: `${((i * step * 1000) / g.span) * 100}%`, text: `${i * step} s` }));
+};
 function clearFilter() {
   act.filter = { clients: [], targets: [], text: "" };
 }
@@ -195,21 +264,6 @@ async function doDelete() {
       <button class="d-icon-btn" :disabled="!state?.files.length && !act.live.length" v-dtip="state?.files.length ? `Delete the log (${sizeText(totalBytes)})` : 'Clear the calls shown here'" aria-label="Delete Log" @click="confirmDelete = true"><Icon name="trash" :size="14" /></button>
     </div>
 
-    <div v-if="outdated.length" class="d-row outdated" role="status">
-      <Icon name="warning" :size="14" style="flex: none" />
-      <span class="d-grow">
-        {{ outdated.length === 1 ? "An AI assistant session uses" : `${outdated.length} AI assistant sessions use` }} an older
-        MoleCP version ({{ outdatedClients }}) – their calls are not recorded here and they miss newer tools.
-      </span>
-      <button
-        class="d-btn"
-        :disabled="act.ending"
-        v-dtip="'Ends these MoleCP processes. Then reconnect MoleCP in the assistant – Claude Code: /mcp, Claude Desktop: restart it'"
-        @click="act.endOldSessions()"
-      >
-        <Icon name="stop" :size="12" />End Old Sessions
-      </button>
-    </div>
 
     <div v-if="state && !recording && !act.live.length && act.view === 'live'" class="d-center d-col off">
       <Icon name="eye" :size="22" class="d-muted" />
@@ -236,13 +290,39 @@ async function doDelete() {
         <span class="d-caption d-muted">{{ act.rows.length }} call(s)</span>
       </div>
       <div class="d-grow list">
-        <div v-for="e in act.rows" :key="e.id" class="entry" :class="{ open: act.expanded === e.id, hl: act.hovered(e) }">
+        <div
+          v-for="{ e, part, group } in listRows"
+          :key="e.id"
+          class="entry"
+          :class="{ open: act.expanded === e.id, hl: act.hovered(e), part, batch: !part && !!group }"
+        >
+          <div v-if="part && group && group.parts[0] === e" class="d-row axis d-caption d-muted">
+            <span class="time" /><span class="tool" /><span class="target" />
+            <span class="bar"><span v-for="t in ticks(group)" :key="t.text" class="tick" :style="{ left: t.left }">{{ t.text }}</span></span>
+            <span class="status" /><span class="bytes" /><span class="dur" />
+          </div>
           <div class="d-row line" @click="toggle(e)">
+            <template v-if="part && group">
+              <span class="d-caption d-muted time">#{{ e.part }}</span>
+              <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
+              <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
+              <span class="bar" v-dtip="e.waitedMs ? `Waited ${durationText(e.waitedMs)} for a free place (limits of parallel calls), then ran ${durationText((e.ms ?? 0) - e.waitedMs)}` : null">
+                <span v-if="barOf(group, e).wait" class="seg wait" :style="barOf(group, e).wait!" />
+                <span class="seg" :class="barClass(e)" :style="barOf(group, e).run" />
+              </span>
+            </template>
+            <template v-else>
             <span class="d-caption d-muted time">{{ timeText(e.time) }}</span>
             <span class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
-            <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
-            <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
-            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' || e.kind === 'logs' }">{{ e.request ?? "" }}</span>
+            <span class="tool d-row" :title="e.tool">
+              <button v-if="group" class="fold" :aria-label="folded.has(e.id) ? 'Show the calls' : 'Hide the calls'" v-dtip="folded.has(e.id) ? 'Show the calls of this batch' : 'Hide the calls of this batch'" @click.stop="fold(e)">{{ folded.has(e.id) ? "▸" : "▾" }}</button>
+              <Icon v-else :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" />
+              <span class="d-ellipsis">{{ group ? `Batch · ${callsOf(group)} calls` : toolText(e) }}</span>
+            </span>
+            <span class="d-caption target d-ellipsis">{{ group ? `${new Set(group.parts.map((p) => p.target ?? p.tool)).size} target(s)` : targetText(e) }}</span>
+            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' || e.kind === 'logs' || e.kind === 'batch' }">{{ e.request ?? "" }}</span>
+            <span v-if="group" class="prog" v-dtip="`${doneOf(group)} of ${callsOf(group)} calls finished`"><span :style="{ width: `${(doneOf(group) / callsOf(group)) * 100}%` }" /></span>
+            </template>
             <span class="acts d-row">
               <button v-if="hasSql(e)" class="d-icon-btn" :disabled="isCut(e)" v-dtip="openTip(e)" aria-label="Open in Query" @click.stop="openInQuery(e)">
                 <DIcon name="open-query" :size="12" />
@@ -254,7 +334,8 @@ async function doDelete() {
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
               </button>
             </span>
-            <span v-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
+            <span v-if="!part && group && groupRunning(group)" class="status d-row"><span class="d-spinner" />{{ doneOf(group) }}/{{ callsOf(group) }}</span>
+            <span v-else-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
             <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
             <span v-if="stoppable(e)" class="dur d-row stop-cell">
@@ -287,13 +368,15 @@ async function doDelete() {
               <template v-for="(value, key) in e.details ?? {}" :key="key">
                 <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" || key === "transferred" ? sizeText(Number(value)) : value }}</span>
               </template>
+              <template v-if="e.batch"><span class="d-muted">Batch</span><span>{{ e.batch }}{{ e.part !== undefined ? ` · call ${e.part}` : "" }}</span></template>
+              <template v-if="e.waitedMs"><span class="d-muted">Waited</span><span>{{ durationText(e.waitedMs) }} for a free place (limits of parallel calls) – part of the duration</span></template>
               <span class="d-muted">Client</span><span>{{ clientTitle(e) }} (session {{ e.session }})</span>
               <span v-if="e.bytes !== undefined" class="d-muted">Answer</span><span v-if="e.bytes !== undefined">{{ bytesText(e.bytes) }} ({{ e.bytes.toLocaleString() }} bytes – content not recorded)</span>
               <span class="d-muted">Started</span><span>{{ new Date(e.time).toLocaleString() }}</span>
             </div>
           </div>
         </div>
-        <div v-if="!act.rows.length" class="d-center d-muted d-caption" style="padding: 24px">
+        <div v-if="!listRows.length" class="d-center d-muted d-caption" style="padding: 24px">
           {{ act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP. Every call shows up here as it happens." : "No calls recorded in this session.") : "No calls on this day." }}
         </div>
         <button v-if="act.view !== 'live' && !act.dayComplete && act.rows.length" class="d-link d-caption more" @click="act.more()">Show older calls</button>
@@ -315,8 +398,6 @@ async function doDelete() {
 
 <style scoped>
 .head { flex: none; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--d-line); }
-.outdated { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); color: var(--d-warn); font-size: 12px; line-height: 1.4; }
-.outdated .d-btn { flex: none; }
 .filters { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); }
 .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--d-accent); color: var(--d-accent); background: none; border-radius: 10px; padding: 0 8px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
 .chip:hover { background: var(--d-accent-soft); }
@@ -352,6 +433,26 @@ async function doDelete() {
 .stop-cell .stop { height: 18px; padding: 1px 3px; color: var(--d-error); }
 .dur { flex: none; width: 52px; text-align: right; }
 .bytes { flex: none; width: 58px; text-align: right; }
+/* parallel calls (ADR 0068): the batch row, its parts with a time line */
+.entry.batch { background: var(--d-accent-soft); }
+.entry.batch .tool { font-weight: 600; }
+.entry.part .line { padding-left: 24px; }
+.entry.part .time { width: 38px; }
+.fold { border: none; background: none; padding: 0 2px; color: var(--d-muted); font: inherit; cursor: pointer; }
+.bar { position: relative; flex: 1; min-width: 0; height: 10px; }
+.bar .seg { position: absolute; top: 1px; height: 8px; border-radius: 4px; min-width: 3px; }
+.bar .seg.ok { background: var(--d-ok); }
+.bar .seg.warn { background: var(--d-orange); }
+.bar .seg.bad { background: var(--d-error); }
+.bar .seg.wait { background: var(--d-line); }
+.bar .seg.run { background: repeating-linear-gradient(90deg, var(--d-accent) 0 6px, var(--d-accent-soft) 6px 12px); }
+.axis { padding: 4px 0 0 24px; gap: 10px; }
+.axis .time { width: 38px; flex: none; }
+.axis .bar { height: 14px; }
+.axis .tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; white-space: nowrap; }
+.axis .tick:first-child { transform: none; }
+.prog { flex: none; width: 90px; height: 6px; border-radius: 3px; background: var(--d-line); overflow: hidden; }
+.prog > span { display: block; height: 100%; background: var(--d-accent); }
 .detail { padding: 2px 0 10px 72px; display: flex; flex-direction: column; gap: 6px; }
 .detail pre.error { color: var(--d-error); border-left: 2px solid var(--d-error); }
 .detail pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--d-side); font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }

@@ -729,7 +729,6 @@ export type DataEvent =
   /** MCP activity log (ADR 0040): entries started, changed or finished */
   | { name: "mcp-log"; payload: { entries: McpLogEntry[] } }
   /** MCP processes of a former build appeared or ended (reload mcp_log_state) */
-  | { name: "mcp-sessions"; payload: Record<string, never> }
   /** Update check (ADR 0057): checking, result or error changed */
   | { name: "app-update"; payload: UpdateView }
   | { name: "monitor"; payload: MonitorView }

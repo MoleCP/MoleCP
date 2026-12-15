@@ -25,7 +25,7 @@ export function targetKey(e: McpLogEntry): string {
 export function targetTitle(kind: McpLogKind, target: string): string {
   if (kind === "catalog") return "Catalog & glossary";
   if (target) return target;
-  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : kind === "api" ? "APIs" : kind === "logs" ? "Logs" : "Other";
+  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : kind === "api" ? "APIs" : kind === "logs" ? "Logs" : kind === "batch" ? "Parallel calls" : "Other";
 }
 export const clientTitle = (e: McpLogEntry) => e.client || "AI assistant";
 
@@ -70,7 +70,6 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   const error = ref<string | null>(null);
   const now = ref(Date.now());
   let stop: (() => void) | null = null;
-  let stopSessions: (() => void) | null = null;
   let users = 0;
 
   function merge(entries: McpLogEntry[]) {
@@ -106,15 +105,12 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     if (users > 1) return;
     void load();
     stop = onDataEvent("mcp-log", (payload) => merge(payload.entries));
-    stopSessions = onDataEvent("mcp-sessions", () => void load());
   }
   function detach() {
     users = Math.max(0, users - 1);
     if (users === 0) {
       stop?.();
       stop = null;
-      stopSessions?.();
-      stopSessions = null;
     }
   }
 
@@ -148,18 +144,6 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
       view.value = "live";
     } catch (e) {
       error.value = String(e);
-    }
-  }
-  /** "End Old Sessions": the MCP processes of a former build – the client then starts the current one */
-  const ending = ref(false);
-  async function endOldSessions() {
-    ending.value = true;
-    try {
-      state.value = await api.mcpSessionsEnd();
-    } catch (e) {
-      error.value = String(e);
-    } finally {
-      ending.value = false;
     }
   }
   async function openFolder() {
@@ -252,8 +236,6 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     more,
     deleteLog,
     openFolder,
-    endOldSessions,
-    ending,
     togglePause,
     NODE_LINGER_MS,
   };

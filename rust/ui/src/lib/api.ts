@@ -103,12 +103,10 @@
 //   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
 //   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
 //   mcp_log_open_folder                              → void
-//   mcp_sessions_end                                 → McpLogState  (ends the MCP processes of a former build)
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
 //   page_window_open      { page }                   → void   (a sidebar page in its own window, #/page/<page>; not data/activity)
 //   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
-//   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
 //
 // Update check (ADR 0057, Settings → General → Version, panel header)
 //   update_state                                     → UpdateView | null
@@ -588,6 +586,8 @@ export interface LogDetected {
   label: string | null;
   percent: number;
   error: string | null;
+  /** Rotated copies next to it (`.1`, `.2.gz`, …) */
+  rotated: number;
 }
 /** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
 export interface LogCondition {
@@ -1030,7 +1030,8 @@ export interface LogSourceView {
   catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "other";
+/** logs: server log tools (ADR 0062); batch: run_parallel / run_parallel_result (ADR 0068) – its parts are entries of their own. */
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "batch" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
 export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished" | "cancelled";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
@@ -1055,6 +1056,12 @@ export interface McpLogEntry {
   bytes?: number;
   /** Error text of a failed call (without the team rules, capped) */
   error?: string;
+  /** Batch of parallel calls (ADR 0068): the run_parallel call and its parts carry the same id (per session) */
+  batch?: string;
+  /** Number of the part in its batch (1…); absent for the run_parallel call itself */
+  part?: number;
+  /** Time the call waited for a free place (limits of parallel calls) – part of `ms` */
+  waitedMs?: number;
 }
 export type ResetLevel = "cache" | "all";
 export interface ResetPreview {
@@ -1079,15 +1086,6 @@ export interface McpLogState {
   /** Day files, newest first */
   files: { day: string; bytes: number }[];
   folder: string;
-  /** MCP processes of a former build still running – their calls are not recorded */
-  outdatedSessions: OutdatedMcpSession[];
-}
-export interface OutdatedMcpSession {
-  pid: number;
-  /** The program that started it ("Claude Code", "Claude", …) */
-  client: string | null;
-  /** The build it reported – null: a build from before this check */
-  build: string | null;
 }
 export interface FileEntryView {
   path: string;
@@ -1244,6 +1242,9 @@ export interface Settings {
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
   mcpLogDays: number;
+  /** Parallel calls of AI assistants (ADR 0068): calls at once overall / per server, calls per run_parallel batch,
+   *  its default wait in seconds. Off = one call at a time. */
+  mcpParallel: { enabled: boolean; overall: number; perServer: number; maxCalls: number; waitSeconds: number };
   reconnectOnNetworkChange: boolean;
   notifyTunnelDrop: boolean;
   autoReconnectTunnels: boolean;
@@ -1791,6 +1792,8 @@ export const api = {
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   logPresets: () => call<LogPresetView[]>("log_presets"),
   logDetect: (connection: string) => call<LogDetected[]>("log_detect", { connection }),
+  /** Ends the editor's log session of a connection (null = all) – kept open for detection and previews. */
+  logSetupEnd: (connection: string | null) => call<void>("log_setup_end", { connection }),
   logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
@@ -1809,7 +1812,6 @@ export const api = {
   mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
   /** Stops a running call (the assistant gets "Cancelled by the user"); false = it ended meanwhile or cannot be stopped */
   mcpLogCancel: (id: string) => call<boolean>("mcp_log_cancel", { call: id }),
-  mcpSessionsEnd: () => call<McpLogState>("mcp_sessions_end"),
   resetPreview: (level: ResetLevel) => call<ResetPreview>("reset_preview", { level }),
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
   resetQuit: () => call<void>("reset_quit"),

@@ -274,6 +274,17 @@ pub async fn log_detect(app: AppHandle, connection: String) -> CmdResult<Vec<mol
     blocking(app, move |core, _| core.logs.detect(&connection)).await
 }
 
+/// The connections editor closed or shows another connection: the session "Detect Logs…" / "Preview" kept open for
+/// it ends now (`None` = every one) – otherwise after a few idle minutes.
+#[tauri::command]
+pub async fn log_setup_end(app: AppHandle, connection: Option<String>) -> CmdResult<()> {
+    blocking(app, move |core, _| {
+        core.logs.setup_end(connection.as_deref());
+        Ok(())
+    })
+    .await
+}
+
 /// Data tab "Live" (the user's click, ADR 0062 addendum): follows the current file with the conditions / text of
 /// `search_logs` (no time window) and `interval` (1–30 s). Restarting replaces the running view.
 #[tauri::command]

@@ -235,14 +235,13 @@ fn mysql_end_to_end() {
     ));
     let _server = ControlServer::start(&path, handler).unwrap();
     let env = McpEnv {
-        control_socket: path,
+        link: mcp_stdio::Link::Socket(path),
         catalog: updater.store.clone(),
         default_glossaries: vec![dir.join("glossary.yaml")],
         version: "test".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(1),
         tool_watch: None,
-        heartbeat: None,
     };
     let answer = mcp_stdio::call(
         "query",
