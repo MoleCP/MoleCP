@@ -91,3 +91,25 @@ not a Windows special case, so it is tested with the same `testenv` server (`cli
   trade-off as the native client's `--accept-invalid-certificate`).
 - `protocol: http` is refused for other engines and for a socket target (`Connection::problem`, self-test
   `clickhouse http`). Requirements lists curl for such a module instead of `clickhouse`.
+
+## Addendum 2026-12-15 – `process: auto` is the default (server first, copy as fallback)
+The user (translated): "for logs we check whether jq is installed on the server and use it first – could SQLite check
+whether sqlite3 can run on the server, and use the current copy only as fallback? … that should be the default".
+- `process: auto | server | local`; no `process` = `auto` (`SqliteProcess::Auto`). Files written before meant
+  `server` by omission – they are read the same way as long as the server has sqlite3 ≥ 3.37, else they now fall back
+  to the copy instead of an error (accepted by the user). `server` / `local` are explicit choices and are written;
+  `auto` is never written. A connection without host still takes no `process`.
+- The probe (`molecp_sql::sqlite::PROBE`, a fixed `sh -c` script quoted by `remote_cmd::quote`): `sqlite3 -version`
+  when `command -v` finds it, plus a last line only a shell prints (an SFTP-only account answers nothing – copy).
+  Usable = a shell ran it and the version is ≥ 3.37 (`ServerProbe::usable`, self-test `sqlite: auto …`).
+- Decided once per app run and source (`molecp_data::sqlite::auto_choice`), not per query like the log probe: a probe
+  costs an ssh round trip, a Data tab page is many queries. Re-checked by **Test** in Connections
+  (`forget_choice`) and when a server read fails because sqlite3 is missing / too old. A probe that could not run
+  chooses the copy for that read only, unremembered.
+- The fallback says why (Test: "chosen automatically, no sqlite3 on the server"); errors name both ways (install
+  sqlite3 on the server, or locally for the copy); a file over the copy limit names the server install as the way out.
+- Where the copy matters (Requirements' local sqlite3, the Data tab's cache / download state) `auto` counts once its
+  probe chose the copy (`sqlite::reads_copy`); the cache settings (Your settings, Settings → Tools) are offered for
+  `auto` from the start. The cache key is made only when a copy may be read.
+- Known limit, unchanged: a copy misses a database's `-wal` file – with `auto` that happens only on servers without
+  a usable sqlite3; install it there to read WAL databases current.

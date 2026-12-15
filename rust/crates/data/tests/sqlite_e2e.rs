@@ -1,5 +1,5 @@
 //! `SQLite` modules end to end (ADR 0052) without a server: the "server" is a shell on this computer that runs the
-//! command MoleCP builds (quoting, `sqlite3 -readonly -safe`, the script on stdin) in a home folder of its own; the
+//! command MoleCP builds (the `auto` probe, quoting, `sqlite3 -readonly -safe`, the script on stdin) in a home folder of its own; the
 //! local copy is fetched from there, cached encrypted and read from a memory copy. Skipped without `sqlite3`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -144,8 +144,12 @@ fn sqlite_on_the_server_and_as_a_local_copy() {
             vec![Some("2".into()), Some("Erika".into()), None]
         ]
     );
-    let command = shell.commands.lock().unwrap()[0].clone();
+    // no `process` = auto (ADR 0052 addendum 2026-12-15): the probe first, then sqlite3 on the server
+    let commands = shell.commands.lock().unwrap().clone();
+    assert!(commands[0].starts_with("sh -c 'if command -v sqlite3"), "{commands:?}");
+    let command = commands[1].clone();
     assert!(command.starts_with("sqlite3 -readonly -safe"), "{command}");
+    assert!(molecp_data::sqlite::auto_choice(&sources[0].id).is_some_and(|c| c.on_server));
     let write = on_server.run("DELETE FROM customers", None, 10, None);
     assert!(write.failed && write.text.contains("readonly"), "{}", write.text);
 

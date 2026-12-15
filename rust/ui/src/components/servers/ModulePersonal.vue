@@ -62,7 +62,7 @@ function saveFileModule(change: { identity?: string; path?: string; ai?: string 
   );
 }
 /** A SQLite file on a server read as a copy here (ADR 0052): no port; the cache encryption is your choice. */
-const sqliteCopy = computed(() => forward.value?.engine === "sqlite" && props.module.sqliteLocal && !!server.value?.host);
+const sqliteCopy = computed(() => forward.value?.engine === "sqlite" && props.module.sqliteProcess !== "server" && !!server.value?.host);
 const cacheEncrypted = computed(() => !(forward.value?.source && st.settings?.sqliteCachePlain.includes(forward.value.source)));
 const encryptionTip = [
   "Encrypted (default): the copy is stored with XChaCha20-Poly1305, its key in the system keychain – a backup, another user or a lost disk sees no data. Every query decrypts the whole copy first (Linux: in memory, macOS: a private temp file) – for files of several hundred MB about a second or more per query.",

@@ -122,6 +122,20 @@ fn clickhouse_sqlite_dialects(c: &mut Checks) {
             && read_only::check("ATTACH DATABASE 'x.db' AS x", lite).is_err(),
         "sqlite: [identifiers], dot-command lines, PRAGMA and ATTACH refused",
     );
+    let probe = crate::sqlite::ServerProbe::parse;
+    c.expect(
+        probe("sqlite3=3.45.1 2024-01-30 16:01:20 e876e51a0ed5c5b3126f52e532044363a014bc594cfefa87ffb5b82257ccalt1\nshell=yes\n")
+            .usable()
+            && probe("sqlite3=3.37.0 2021-11-27\nshell=yes").usable()
+            && !probe("sqlite3=3.31.1 2020-01-27\nshell=yes").usable()
+            && !probe("sqlite3=3.9.2\nshell=yes").usable()
+            && !probe("shell=yes\n").usable()
+            && !probe("sqlite3=3.45.1\n").usable()
+            && !probe("This service allows sftp connections only.\n").usable()
+            && !probe("sqlite3=sqlite3: error while loading shared libraries\nshell=yes").usable()
+            && !probe("sqlite3=4\nshell=yes").usable(),
+        "sqlite: auto reads on the server only with sqlite3 3.37 or newer and a shell",
+    );
 }
 
 /// `MariaDB` is checked, quoted and completed like `MySQL` (ADR 0051) – the read-only rules may not loosen for it.

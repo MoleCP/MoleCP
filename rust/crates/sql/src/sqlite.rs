@@ -13,6 +13,65 @@ pub const NULL: char = '\u{1a}';
 /// Arguments of `sqlite3` before the database file: read-only, safe mode, no `~/.sqliterc`, batch mode (no prompts).
 pub const ARGUMENTS: &[&str] = &["-readonly", "-safe", "-batch", "-bail", "-init", "/dev/null"];
 
+/// Oldest `sqlite3` read on a server: 3.37 brought `-safe`, without it the shell would run `.shell` & co.
+pub const MIN_SERVER_VERSION: (u32, u32) = (3, 37);
+
+/// The probe of `process: auto` (ADR 0052 addendum 2026-12-15), run with `sh -c` on the server: the version of its
+/// `sqlite3`, and a last line that only a shell prints – an SFTP-only account accepts the command and answers
+/// nothing (like the log probe, `molecp_ssh::log_cmd`). A fixed text, no value of the user reaches it.
+pub const PROBE: &str = "if command -v sqlite3 >/dev/null 2>&1; then \
+echo \"sqlite3=$(sqlite3 -version 2>&1 | head -n 1)\"; fi; echo shell=yes";
+
+/// What the probe found on the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerProbe {
+    /// First line of `sqlite3 -version` (`3.45.1 2024-01-30 …`), at most 80 characters; `None` = not installed.
+    pub version: Option<String>,
+    /// A shell ran the probe.
+    pub shell: bool,
+}
+
+impl ServerProbe {
+    pub fn parse(output: &str) -> Self {
+        let mut probe = Self::default();
+        for line in output.lines() {
+            match line.trim_end().split_once('=') {
+                Some(("sqlite3", v)) => probe.version = Some(v.trim().chars().take(80).collect()),
+                Some(("shell", "yes")) => probe.shell = true,
+                _ => {}
+            }
+        }
+        probe
+    }
+
+    /// The version number as major.minor – `None` when the line is no version (an error text).
+    pub fn version_number(&self) -> Option<(u32, u32)> {
+        let word = self.version.as_deref()?.split_whitespace().next()?;
+        let mut parts = word.split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        Some((major, minor))
+    }
+
+    /// The server can read the file itself (`sqlite3 -readonly -safe`).
+    pub fn usable(&self) -> bool {
+        self.shell && self.version_number().is_some_and(|v| v >= MIN_SERVER_VERSION)
+    }
+
+    /// Why the copy is read instead – shown by "Test" and in errors.
+    pub fn reason(&self) -> String {
+        match (&self.version, self.version_number()) {
+            _ if !self.shell => "the login runs no commands on the server".to_owned(),
+            (None, _) => "no sqlite3 on the server".to_owned(),
+            (Some(_), Some((major, minor))) if (major, minor) < MIN_SERVER_VERSION => {
+                format!("the server's sqlite3 {major}.{minor} is older than 3.37")
+            }
+            (Some(v), Some(_)) => format!("sqlite3 {} on the server", v.split_whitespace().next().unwrap_or(v)),
+            (Some(_), None) => "the server's sqlite3 did not report a version".to_owned(),
+        }
+    }
+}
+
 /// The script on stdin: the output format as dot commands of our own (sqlite3 resolves the octal escapes), then the
 /// statement – a SELECT / WITH limited to `max_rows` by an outer query (the caller sees `max_rows` rows and reports
 /// the limit); EXPLAIN as it is.

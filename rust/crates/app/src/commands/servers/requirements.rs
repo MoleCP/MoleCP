@@ -358,7 +358,8 @@ impl Usage {
                     (d.data_tab || d.ai != AiAccess::Off)
                         && !view.module_off(s, &d.label)
                         && d.sqlite.as_ref().is_some_and(|(_, f)| {
-                            s.host.is_empty() || f.process == molecp_core::models::SqliteProcess::Local
+                            // `auto` only once its probe chose the copy (ADR 0052 addendum 2026-12-15)
+                            s.host.is_empty() || molecp_data::sqlite::reads_copy(&d.id, f.process)
                         })
                 })
             }),

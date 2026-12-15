@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
+- **SQLite on a server: read there when possible, else a copy**: a SQLite module now checks once whether the
+  server has `sqlite3` 3.37 or newer. If it has, the file is read on the server (only results travel); if not, MoleCP
+  fetches a copy and reads it on this computer – instead of failing with "sqlite3 is not installed". This is the new
+  default (**Read: automatically**); **on the server** and **on this computer** can still be chosen. **Test** in
+  Connections checks again and says which way was chosen.
 - **Log calls in Activity**: calls to logs now show up as **Logs** with the log they read and what was asked –
   e.g. `status = 404 · from 24h · count by remote_addr · top 10` – instead of a bare tool name under "Other". The
   opened row adds the mode, the files read and how much was transferred; log lines are never recorded.
