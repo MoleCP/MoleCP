@@ -110,7 +110,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/source.rs` | Server picker icons of the Data tab |
 | `sql/src/catalog.rs` | Catalog tables as the completion needs them |
 | `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
-| `sql/src/sqlite.rs` | `SQLite` scripts and output (ADR 0052): row limit, `-readonly -safe` arguments, ascii-mode parser, batch text |
+| `sql/src/sqlite.rs` | `SQLite` scripts and output (ADR 0052): row limit, `-readonly -safe` arguments, ascii-mode parser, batch text, the `process: auto` probe (`ServerProbe`) |
 | `sql/src/mongo.rs` | `MongoDB` requests (ADR 0054): shell-syntax parser, the read-only check (no JavaScript, `$where`/`$out`/…), ordered documents (`Doc`), the fixed mongosh script, documents → rows, sampled fields, indexes |
 | `sql/src/redis.rs` | `Redis` commands (ADR 0054): redis-cli word splitting + re-quoting, the read command allowlist, replies → rows, key browser helpers (SCAN, groups, previews) |
 | `sql/src/resp.rs` | RESP2/RESP3 codec of the own Redis client (ADR 0054 addendum 2026-12-14): commands as bulk arrays, replies with sizes capped by the answer limit and a depth limit |
@@ -204,7 +204,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/app_update.rs` | Update check (ADR 0057): GitHub release list over the system curl at launch + daily, state for Settings → General / panel – only suggests, never downloads |
 | `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, ClickHouse over HTTP with curl, mongosh script, redis-cli for TLS), the `Wire` a module uses |
 | `data/src/redis_client.rs` | Own Redis client (ADR 0054 addendum 2026-12-14): TCP to the tunnel port, `HELLO 3` / `AUTH` login, `SELECT`, deadline and byte cap – the password only on the socket |
-| `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy, local files |
+| `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy (`auto`: probe once per app run, copy as fallback), local files |
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |

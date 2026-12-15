@@ -409,7 +409,8 @@ pub struct SettingsStatus {
     /// A connection has a `MongoDB` / `Redis` module (ADR 0054).
     pub has_mongodb_servers: bool,
     pub has_redis_servers: bool,
-    /// A `SQLite` module reads its copy on this computer – Settings → Tools shows sqlite3 then (ADR 0052).
+    /// A `SQLite` module may read its copy on this computer (`local`, or `auto` as fallback) – Settings → Tools shows
+    /// sqlite3 then (ADR 0052).
     pub has_local_sqlite: bool,
     /// A connection has a mount module – Settings → Network & Mounts is shown only then.
     pub has_mounts: bool,
@@ -570,7 +571,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         has_local_sqlite: catalog.selectable().any(|s| {
             s.forwards.iter().any(|f| {
                 f.sqlite
-                    .is_some_and(|q| q.process == molecp_core::models::SqliteProcess::Local)
+                    .is_some_and(|q| q.process != molecp_core::models::SqliteProcess::Server)
             })
         }),
         has_mounts: catalog.selectable().any(|s| s.sftp.is_some()),

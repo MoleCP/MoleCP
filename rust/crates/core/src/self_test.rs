@@ -388,6 +388,39 @@ fn sqlite_modules(c: &mut Checks) {
             && connections::load(&file("      target: /d.db\n      cache-hours: 9999\n")).is_err(),
         "sqlite: relative path, port, unknown process and endless cache refused",
     );
+    // ADR 0052 addendum 2026-12-15: no `process` = auto (probe on the server, copy as fallback); an explicit choice
+    // is kept on save, auto is never written
+    let process_of = |text: &str| {
+        connections::load(text).ok().and_then(|f| {
+            let rendered = connections::render(&f);
+            let process = f
+                .servers()
+                .first()
+                .and_then(|s| s.database_sources().into_iter().next())
+                .and_then(|s| s.sqlite.map(|(_, q)| q.process))?;
+            Some((process, rendered))
+        })
+    };
+    c.expect(
+        process_of(&file(
+            "      target: /d.db
+",
+        ))
+        .is_some_and(|(p, r)| p == crate::models::SqliteProcess::Auto && !r.contains("process:"))
+            && process_of(&file(
+                "      target: /d.db
+      process: auto
+",
+            ))
+            .is_some_and(|(p, r)| p == crate::models::SqliteProcess::Auto && !r.contains("process:"))
+            && process_of(&file(
+                "      target: /d.db
+      process: server
+",
+            ))
+            .is_some_and(|(p, r)| p == crate::models::SqliteProcess::Server && r.contains("process: server")),
+        "sqlite: auto is the default, server / local kept on save",
+    );
     let local = |module: &str| {
         format!(
             "format: molecp-connections\nversion: 1\nconnections:\n- name: mine\n  modules:\n\
@@ -397,6 +430,7 @@ fn sqlite_modules(c: &mut Checks) {
     c.expect(
         connections::load(&local("")).is_ok_and(|f| f.servers().is_empty() && f.local_databases().len() == 1)
             && connections::load(&local("      process: local\n")).is_err()
+            && connections::load(&local("      process: server\n")).is_err()
             && connections::load(&local("      cache-hours: 2\n")).is_err(),
         "sqlite: a file on this computer needs no host, never an ssh entry, no process / cache",
     );

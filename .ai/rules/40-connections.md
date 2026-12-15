@@ -62,7 +62,7 @@ connections:
       - type: database
         name: mysql               # unique per connection; further databases are `<connection>/<name>` (ADR 0031)
         engine: mysql             # explicit: mysql | mariadb | postgresql | clickhouse | sqlite | mongodb | redis – never guessed (ADR 0051, 0052, 0054)
-                                  # sqlite: target = file path, process: server | local, cache-hours (no local-port/tls)
+                                  # sqlite: target = file path, process: auto (default: server if sqlite3 ≥ 3.37 there, else a copy) | server | local, cache-hours (no local-port/tls)
         local-port: 33238
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
         data-tab: yes             # default yes

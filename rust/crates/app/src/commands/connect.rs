@@ -553,6 +553,8 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
             .into_iter()
             .find(|s| s.label == module)
             .ok_or_else(|| format!("No saved database module “{}” – save first", module.escape_debug()))?;
+        // `process: auto`: ask the server again – the user may just have installed sqlite3 there
+        molecp_data::sqlite::forget_choice(&source.id);
         let connection =
             molecp_data::db::database_connection(data.app.as_ref(), data.secrets.as_ref(), entry, &source, true)
                 .map_err(|e| e.to_string())?;
@@ -573,20 +575,34 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
             .first()
             .and_then(|r| r.first().cloned().flatten())
             .unwrap_or_default();
+        let auto = source
+            .sqlite
+            .as_ref()
+            .filter(|(_, f)| f.process == molecp_core::models::SqliteProcess::Auto && !entry.host.is_empty())
+            .and_then(|_| molecp_data::sqlite::auto_choice(&source.id));
         Ok(match source.sqlite {
-            Some((_, file)) if file.process == molecp_core::models::SqliteProcess::Local => format!(
-                "Works – {count} tables and views (a copy read on this computer{})",
-                if file.cache_hours > 0 {
-                    let plain = data.app.settings().sqlite_cache_plain.contains(&source.id);
-                    format!(
-                        ", cached {} h{}",
-                        file.cache_hours,
-                        if plain { ", not encrypted" } else { ", encrypted" }
-                    )
-                } else {
-                    String::new()
-                }
+            Some(_) if auto.as_ref().is_some_and(|c| c.on_server) => format!(
+                "Works – {count} tables and views (read on the server – chosen automatically, {})",
+                auto.as_ref().map(|c| c.reason.as_str()).unwrap_or_default()
             ),
+            Some((_, file)) if !entry.host.is_empty() && molecp_data::sqlite::reads_copy(&source.id, file.process) => {
+                format!(
+                    "Works – {count} tables and views (a copy read on this computer{}{})",
+                    auto.as_ref()
+                        .map(|c| format!(" – chosen automatically, {}", c.reason))
+                        .unwrap_or_default(),
+                    if file.cache_hours > 0 {
+                        let plain = data.app.settings().sqlite_cache_plain.contains(&source.id);
+                        format!(
+                            ", cached {} h{}",
+                            file.cache_hours,
+                            if plain { ", not encrypted" } else { ", encrypted" }
+                        )
+                    } else {
+                        String::new()
+                    }
+                )
+            }
             Some(_) if entry.host.is_empty() => format!("Works – {count} tables and views (file on this computer)"),
             Some(_) => format!("Works – {count} tables and views (read on the server)"),
             None => "Works – the database answered".to_owned(),
