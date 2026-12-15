@@ -75,12 +75,18 @@ fn oauth_login_tools_and_review() {
     // the login (browser part done by `browser`, in a thread – the listener waits for it)
     let pw = password.clone();
     gateway
-        .login(app.as_ref(), &secrets, &ep, &move |u: &str| {
-            let u = u.to_owned();
-            let pw = pw.clone();
-            std::thread::spawn(move || browser(&u, &pw).unwrap());
-            Ok(())
-        })
+        .login(
+            app.as_ref(),
+            &secrets,
+            &ep,
+            &move |u: &str| {
+                let u = u.to_owned();
+                let pw = pw.clone();
+                std::thread::spawn(move || browser(&u, &pw).unwrap());
+                Ok(())
+            },
+            &|_: &str, _: &str| {},
+        )
         .unwrap();
     assert!(gateway.logged_in(&secrets, &ep));
 
@@ -373,11 +379,17 @@ fn ai_call_without_login_asks_and_logs_in() {
     let ep = remote::endpoint(&app.servers(), "C3/common").unwrap();
     // tools fetched and reviewed earlier, then logged out (the user's test)
     gateway
-        .login(app.as_ref(), secrets.as_ref(), &ep, &|u: &str| {
-            let (u, pw) = (u.to_owned(), password.clone());
-            std::thread::spawn(move || browser(&u, &pw).unwrap());
-            Ok(())
-        })
+        .login(
+            app.as_ref(),
+            secrets.as_ref(),
+            &ep,
+            &|u: &str| {
+                let (u, pw) = (u.to_owned(), password.clone());
+                std::thread::spawn(move || browser(&u, &pw).unwrap());
+                Ok(())
+            },
+            &|_: &str, _: &str| {},
+        )
         .unwrap();
     let cache = gateway.refresh_tools(app.as_ref(), secrets.as_ref(), &ep).unwrap();
     let tool = cache.tools.iter().find(|t| t.name == "server_info").unwrap().clone();

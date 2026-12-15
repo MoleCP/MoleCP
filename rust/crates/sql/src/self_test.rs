@@ -14,6 +14,7 @@ use crate::export::{self, ExportFormat, ExportOptions};
 use crate::format::{self, ValueFormat};
 use crate::functions;
 use crate::grid;
+use crate::index_use;
 use crate::kind::ColumnKind;
 use crate::lexer::{self, TokenKind, Utf16Range};
 use crate::overview::{SchemaOverview, TableInfo};
@@ -659,6 +660,40 @@ fn structure_and_functions(c: &mut Checks) {
             && ft_marks.get("body").is_some_and(|m| m.fulltext && !m.indexed)
             && ft_marks.get("loc").is_some_and(|m| m.spatial),
         "structure: FULLTEXT / SPATIAL indexes recognized (own colors)",
+    );
+    let indexed = [index_use::IndexedTable {
+        name: "orders",
+        alias: None,
+        structure: &structure,
+        rows: Some(5000),
+    }];
+    let found = |text: &str| -> Vec<index_use::HintKind> {
+        index_use::hints(text, MYSQL, &indexed, true)
+            .iter()
+            .map(|h| h.kind)
+            .collect()
+    };
+    c.expect(
+        found("email = 'a' AND id IN (1, 2)").is_empty()
+            && found("shop_id = 1 AND created_at > '2026-11-01'").is_empty()
+            && found("created_at > '2026-11-01'") == [index_use::HintKind::LaterIndexColumn]
+            && found("LOWER(email) = 'a'") == [index_use::HintKind::Function]
+            && found("email LIKE '%@example.com'") == [index_use::HintKind::LeadingWildcard]
+            && index_use::hints("email = 'a'", DatabaseEngine::Clickhouse, &indexed, true).is_empty(),
+        "structure: index hints – later index column alone, function call, leading wildcard; ClickHouse none",
+    );
+    let typo = index_use::hints(
+        "emial = 'a' AND id = @x AND created_at > CURRENT_DATE",
+        MYSQL,
+        &indexed,
+        true,
+    );
+    c.expect(
+        typo.iter().filter(|h| h.kind.is_error()).count() == 1
+            && typo[0].kind == index_use::HintKind::UnknownColumn
+            && typo[0].kind.is_error()
+            && typo[0].message.ends_with("Did you mean email?"),
+        "structure: unknown column in a filter is an error with a typo hint; variables and SQL words are no columns",
     );
     c.expect(
         binary::display("D9EADF256E1F450A90DCD04D4F5DA14B") == "d9eadf25-6e1f-450a-90dc-d04d4f5da14b"

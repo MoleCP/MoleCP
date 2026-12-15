@@ -385,7 +385,7 @@ setup, states and recent logs without secrets.
 
 ### After an update the assistant still behaves like the old version
 - Builds before 2026-12-15 ran the MCP server in the `--mcp` process the client keeps for days, so it stayed on the
-  former code (seen 2026-11-29 / 2026-11-30: old texts, calls missing from Activity). Since ADR 0067 that process is
+  former code (seen 2026-11-29 / 2026-11-30: old texts, calls missing from Activity). Since ADR 0069 that process is
   a relay and the server runs in the app – restart the assistant **once** after updating from an older build; later
   updates reach it at once. Check which kind runs: `ps -o lstart= -p <pid>` of the `--mcp` process vs. the update.
 - A relay that the app refuses ("speaks relay version …") is from a build with another relay protocol – restart the
@@ -396,9 +396,9 @@ setup, states and recent logs without secrets.
   Claude Desktop only after a restart. The MCP server notices the change within 5 s and sends
   `notifications/tools/list_changed` (`control_mcp` test `tool_list_change_reaches_a_running_session`); Claude Code
   re-lists, Claude Desktop does not. Restart Claude Desktop (quit it fully). Tools that should work without that
-  are listed always and refuse while switched off (`run_parallel`, ADR 0066).
+  are listed always and refuse while switched off (`run_parallel`, ADR 0068).
 - Claude Desktop does not start an MCP server again that ended – that is why "End Old Sessions" (builds before
-  2026-12-15) always needed a restart of Claude Desktop; it is gone with ADR 0067.
+  2026-12-15) always needed a restart of Claude Desktop; it is gone with ADR 0069.
 
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app AI Assistants → Access shows
@@ -602,3 +602,17 @@ setup, states and recent logs without secrets.
 - **Cause:** UAC installer detection – an executable without a manifest whose name contains `update`, `setup`,
   `install` or `patch` needs admin rights (seen 2026-12-13 with `tests/updater.rs`).
 - **Fix:** rename the test file / binary (`25-rust.md` → Tests). The CI runner is an administrator and does not show it.
+
+## Assistant: "read_config / propose_config_change do not exist" although AI Assistants → Access → Changes is on
+- **Cause:** the client works with a cached tool list – no `molecp-cli --mcp` process was running at all
+  (`ps -eo args | grep -- --mcp` empty, seen 2026-12-15), so neither `tools/list` nor `notifications/tools/list_changed`
+  could reach it; the assistant's "reload" only searched that cache.
+- **Check:** `{"op":"configTools"}` on the control socket lists both tools; a probe `initialize` + `tools/list` to
+  `…/molecp-cli --mcp` (stdin kept open a few seconds) shows them.
+- **Fix:** reconnect MoleCP in the client – Claude Code: `/mcp` → MoleCP → Reconnect (or a new session); Claude
+  Desktop: quit and start it again.
+- **Claude Desktop does not restart an ended server:** `~/Library/Logs/Claude/mcp-server-molecp.log` showed "Server
+  transport closed unexpectedly" (the `--mcp` process ended – e.g. "End Old Sessions" after an update) and no
+  "Server started" afterwards for hours; the chat still offered the old tools. A connector toggle only logged
+  "Shutting down server…". Only quitting Claude Desktop completely (⌘Q) and starting it again starts the server – check
+  for a new "Server started and connected successfully" + `tools/list` in that log.

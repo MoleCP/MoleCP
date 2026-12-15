@@ -1,7 +1,7 @@
 //! Query tab: tabs per server (shared by all Data windows, `DataStore`), "Open in Query", temporary tabs (not saved,
 //! e.g. a statement copied from the MCP activity log – `data_query_open`), running a query
 //! (`QueryVariables.prepare` → `ReadOnlySQL.checkSelect` as the last step → client, in `DataContext::run_query`),
-//! completion and function help (pure `molecp-sql` logic, positions in UTF-16).
+//! completion, index hints and function help (pure `molecp-sql` logic, positions in UTF-16).
 
 use std::sync::Arc;
 
@@ -10,16 +10,19 @@ use molecp_data::browser::{self, QueryRequest, binary_columns};
 use molecp_data::store;
 use molecp_sql::completion::{self, Context, ItemKind};
 use molecp_sql::functions;
+use molecp_sql::index_use;
 use molecp_sql::kind::ColumnKind;
 use molecp_sql::saved::{self, SavedQuery};
+use molecp_sql::structure::TableStructure;
 use molecp_sql::table::{TableQuery, TableRef};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{Manager as _, State};
 
 use super::cache::KeptResult;
 use super::dto::{
-    self, CompletionItemDto, DataErrorDto, DataWindowState, FunctionHintDto, OpenQueryEvent, OpenTableEvent, Pane,
-    QueryRunDto, QueryTabsDto, SavedQueryDto, SortKeyDto, StoreEvent, SuggestionsDto, TabularDto, TextRangeDto,
+    self, CompletionItemDto, DataErrorDto, DataWindowState, FunctionHintDto, IndexHintDto, OpenQueryEvent,
+    OpenTableEvent, Pane, QueryRunDto, QueryTabsDto, SavedQueryDto, SortKeyDto, StoreEvent, SuggestionsDto, TabularDto,
+    TextRangeDto,
 };
 use super::tables::{sort_keys, table_key};
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
@@ -537,6 +540,61 @@ fn item_kind(kind: ItemKind) -> &'static str {
 
 /// Completion from the catalog (`DataBrowser.completions`): PostgreSQL only offers the tables of the statement's
 /// database; tables of the default schema come without schema.
+/// Catalog tables of the server, the context table (Data pane) and the tables / default schema a statement sees:
+/// PostgreSQL only the chosen (or the context table's) database, the others every table.
+struct Scope {
+    context: Option<molecp_sql::catalog::CatalogTable>,
+    tables: Vec<molecp_sql::catalog::CatalogTable>,
+    default_schema: Option<String>,
+}
+
+fn scope(
+    state: &DataState,
+    server_id: &str,
+    engine: DatabaseEngine,
+    context_table: Option<String>,
+    database: Option<String>,
+) -> Option<Scope> {
+    let catalog = state.catalog(server_id)?;
+    let tables: Vec<molecp_sql::catalog::CatalogTable> = catalog.tables.iter().map(dto::sql_table).collect();
+    if tables.is_empty() {
+        return None;
+    }
+    let context: Option<molecp_sql::catalog::CatalogTable> =
+        context_table.and_then(|name| tables.iter().find(|t| t.qualified_name() == name).cloned());
+    let (scoped, default_schema) = match engine {
+        DatabaseEngine::Postgresql => {
+            let db = database.or_else(|| {
+                context
+                    .as_ref()
+                    .map(|t| t.schema.split('.').next().unwrap_or_default().to_owned())
+            });
+            let scoped = match &db {
+                Some(db) => tables
+                    .iter()
+                    .filter(|t| t.schema.starts_with(&format!("{db}.")))
+                    .cloned()
+                    .collect(),
+                None => tables.clone(),
+            };
+            let schema = context
+                .as_ref()
+                .map_or_else(|| "public".to_owned(), |t| completion::sql_schema(t, engine).to_owned());
+            (scoped, Some(schema))
+        }
+        // a schema is a database (ClickHouse) or the file's `main` (SQLite) – like MySQL
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
+            (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
+        }
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
+    };
+    Some(Scope {
+        context,
+        tables: scoped,
+        default_schema,
+    })
+}
+
 #[tauri::command]
 pub async fn data_completions(
     data: State<'_, Data>,
@@ -560,39 +618,11 @@ pub async fn data_completions(
         return Ok(None);
     }
     blocking(move || {
-        let catalog = state.catalog(&server_id)?;
-        let tables: Vec<molecp_sql::catalog::CatalogTable> = catalog.tables.iter().map(dto::sql_table).collect();
-        if tables.is_empty() {
-            return None;
-        }
-        let context: Option<molecp_sql::catalog::CatalogTable> =
-            context_table.and_then(|name| tables.iter().find(|t| t.qualified_name() == name).cloned());
-        let (scoped, default_schema): (Vec<molecp_sql::catalog::CatalogTable>, Option<String>) = match engine {
-            DatabaseEngine::Postgresql => {
-                let db = database.or_else(|| {
-                    context
-                        .as_ref()
-                        .map(|t| t.schema.split('.').next().unwrap_or_default().to_owned())
-                });
-                let scoped = match &db {
-                    Some(db) => tables
-                        .iter()
-                        .filter(|t| t.schema.starts_with(&format!("{db}.")))
-                        .cloned()
-                        .collect(),
-                    None => tables.clone(),
-                };
-                let schema = context
-                    .as_ref()
-                    .map_or_else(|| "public".to_owned(), |t| completion::sql_schema(t, engine).to_owned());
-                (scoped, Some(schema))
-            }
-            // a schema is a database (ClickHouse) or the file's `main` (SQLite) – like MySQL
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
-                (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
-            }
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
-        };
+        let Scope {
+            context,
+            tables: scoped,
+            default_schema,
+        } = scope(&state, &server_id, engine, context_table, database)?;
         let context_tables: Vec<molecp_sql::catalog::CatalogTable> = context.into_iter().collect();
         let ctx = Context {
             engine,
@@ -614,6 +644,114 @@ pub async fn data_completions(
                 })
                 .collect(),
         })
+    })
+    .await
+}
+
+/// Most tables of one statement whose structure an index check reads after a run (each one 3 small catalog queries).
+const MAX_HINT_TABLES: usize = 8;
+
+/// Index hints of the WHERE filter (`filter`: the text is a condition on `context_table`) or of a query
+/// (`molecp_sql::index_use`): unknown columns (errors), columns no index can serve, functions / leading wildcards that
+/// keep one from being used (notices).
+/// Structures come from this run's cache (Structure pane, header marks); `load` (after a query ran) reads the missing
+/// ones of the statement's tables – never while typing, a structure read is a database round trip.
+#[tauri::command]
+pub async fn data_index_hints(
+    data: State<'_, Data>,
+    server_id: String,
+    text: String,
+    filter: bool,
+    load: bool,
+    database: Option<String>,
+    context_table: Option<String>,
+) -> CmdResult<Vec<IndexHintDto>> {
+    let state = Arc::clone(&data.0);
+    let source = validate::data_source(&state.data, &server_id)?;
+    let engine = source.engine();
+    validate::text("SQL", &text, validate::MAX_SQL, true)?;
+    let database = database_arg(database)?;
+    if let Some(table) = &context_table {
+        validate::text("Table", table, validate::MAX_NAME, false)?;
+    }
+    if !index_use::supported(engine) || text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    // MCP servers: only a structure their describe tool already gave – no tool calls for hints
+    let load = load && !molecp_data::mcp_data::is_mcp(&server_id);
+    blocking(move || {
+        let Some(Scope {
+            context,
+            tables,
+            default_schema,
+        }) = scope(&state, &server_id, engine, context_table, database)
+        else {
+            return Vec::new();
+        };
+        let read: Vec<(molecp_sql::catalog::CatalogTable, Option<String>)> = if filter {
+            context.into_iter().map(|t| (t, None)).collect()
+        } else {
+            let u = molecp_sql::text::utf16(&text);
+            let tokens = molecp_sql::lexer::tokens_utf16(&u, engine);
+            let mut seen = std::collections::HashSet::new();
+            completion::references(&tokens, &u, engine, &tables, default_schema.as_deref())
+                .into_iter()
+                // the same table twice (self join) needs its alias each time, but one structure read
+                .filter(|r| seen.insert((r.table.qualified_name(), r.alias.clone())))
+                .take(MAX_HINT_TABLES)
+                .map(|r| (r.table.clone(), r.alias))
+                .collect()
+        };
+        let structures: Vec<Option<TableStructure>> = read
+            .iter()
+            .map(|(table, _)| {
+                let qualified = table.qualified_name();
+                state.structure(&server_id, &qualified).or_else(|| {
+                    let catalog_table = state.table(&server_id, &qualified).filter(|_| load)?;
+                    let structure = state.data.load_structure(&server_id, &catalog_table).ok()?;
+                    let mut cache = locked(&state.structures);
+                    if cache.len() > 256 {
+                        cache.clear();
+                    }
+                    cache.insert((server_id.clone(), qualified), structure.clone());
+                    Some(structure)
+                })
+            })
+            .collect();
+        // a table without a known structure stays out – its columns then resolve to no table (no false hints)
+        let indexed: Vec<index_use::IndexedTable<'_>> = read
+            .iter()
+            .zip(&structures)
+            .filter_map(|((table, alias), structure)| {
+                Some(index_use::IndexedTable {
+                    name: &table.name,
+                    alias: alias.as_deref(),
+                    structure: structure.as_ref()?,
+                    rows: table.rows,
+                })
+            })
+            .collect();
+        if indexed.len() < read.len() && !filter {
+            // unknown columns of a missing table could be taken for the other table's – no hints rather than wrong ones
+            return Vec::new();
+        }
+        index_use::hints(&text, engine, &indexed, filter)
+            .into_iter()
+            .map(|h| IndexHintDto {
+                from: h.range.location,
+                to: h.range.end(),
+                table: h.table,
+                column: h.column,
+                kind: match h.kind {
+                    index_use::HintKind::NoIndex => "noIndex",
+                    index_use::HintKind::LaterIndexColumn => "laterIndexColumn",
+                    index_use::HintKind::Function => "function",
+                    index_use::HintKind::LeadingWildcard => "leadingWildcard",
+                    index_use::HintKind::UnknownColumn => "unknownColumn",
+                },
+                message: h.message,
+            })
+            .collect()
     })
     .await
 }

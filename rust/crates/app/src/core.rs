@@ -306,7 +306,9 @@ impl RemoteFiles for EngineFiles {
         limit: std::time::Duration,
         sink: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<molecp_data::access::StreamEnd, String> {
-        self.0.files_run_stream(key, command, stdin, limit, sink)
+        // the flag of the AI assistant's call this thread works on (Activity → Stop)
+        self.0
+            .files_run_stream(key, command, stdin, limit, molecp_data::cancel::flag(), sink)
     }
     fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
         self.0.files_read_from(key, path, start, sink)
@@ -332,6 +334,9 @@ pub struct AppCore {
     pub files: Arc<molecp_data::files::FileAccess>,
     /// Log modules (ADR 0062).
     pub logs: Arc<molecp_data::logs::LogAccess>,
+    /// AI access the user started in Connect / the menu bar / a favorite and that is still logging in: source id →
+    /// what it is doing (ADR 0066). Shared by all windows through the overview.
+    ai_busy: Mutex<std::collections::HashMap<String, String>>,
     /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
@@ -443,6 +448,12 @@ impl AppCore {
         let file_events = app.clone();
         files.set_on_change(Box::new(move || {
             let _ = file_events.emit("files-changed", serde_json::json!({}));
+            // Connect, the menu bar panel and the tray show AI access as module rows (ADR 0066)
+            let _ = file_events.emit("engine", molecp_engine::events::Event::StateChanged);
+        }));
+        let log_events = app.clone();
+        logs.set_on_change(Box::new(move || {
+            let _ = log_events.emit("engine", molecp_engine::events::Event::StateChanged);
         }));
 
         let mcp_log = Arc::new(molecp_data::mcp_log::McpLog::new(
@@ -510,6 +521,7 @@ impl AppCore {
             apis,
             files,
             logs,
+            ai_busy: Mutex::new(std::collections::HashMap::new()),
             mcp_log,
             app_update,
             monitor,
@@ -525,6 +537,11 @@ impl AppCore {
             eprintln!("{e}");
         }
         core
+    }
+
+    /// Activity → Stop on a running AI assistant call (`ControlHandler::cancel`).
+    pub fn cancel_mcp_call(&self, call: &str) -> bool {
+        self.control_handler.cancel(call)
     }
 
     /// Starts or stops the MCP control socket (AI Assistants → Access applies at once – before 2026-11-29 it needed a
@@ -543,6 +560,30 @@ impl AppCore {
             _ => {}
         }
         Ok(())
+    }
+
+    /// AI access started from Connect / the menu bar that is still running (source id → text).
+    pub fn ai_busy(&self) -> std::collections::HashMap<String, String> {
+        self.ai_busy.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Marks a source as busy (`Some`) or done (`None`).
+    pub fn set_ai_busy(&self, id: &str, text: Option<&str>) {
+        let mut busy = self.ai_busy.lock().unwrap_or_else(PoisonError::into_inner);
+        match text {
+            Some(t) => busy.insert(id.to_string(), t.to_string()),
+            None => busy.remove(id),
+        };
+    }
+
+    /// Marks a source as busy unless it is already – false: another click / window runs it.
+    pub fn claim_ai_busy(&self, id: &str, text: &str) -> bool {
+        let mut busy = self.ai_busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if busy.contains_key(id) {
+            return false;
+        }
+        busy.insert(id.to_string(), text.to_string());
+        true
     }
 
     pub fn settings(&self) -> Settings {
@@ -583,6 +624,7 @@ impl AppCore {
         self.freeze_settings();
         molecp_data::mongo_session::close_all();
         self.files.end_all();
+        self.logs.end_all();
         self.engine.shutdown_for_reset();
         if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {
             drop(server);
@@ -596,6 +638,7 @@ impl AppCore {
     pub fn shutdown(&self) {
         molecp_data::mongo_session::close_all();
         self.files.end_all();
+        self.logs.end_all();
         self.engine.terminate_all();
         if let Some(server) = self.control.lock().unwrap_or_else(PoisonError::into_inner).take() {
             drop(server);

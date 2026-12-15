@@ -7,6 +7,50 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
+- **Log calls in Activity**: calls to logs now show up as **Logs** with the log they read and what was asked –
+  e.g. `status = 404 · from 24h · count by remote_addr · top 10` – instead of a bare tool name under "Other". The
+  opened row adds the mode, the files read and how much was transferred; log lines are never recorded.
+- **Stop a running assistant call**: a call that runs long – a log search over many files, a slow query – has a
+  stop button in its row on the **Activity** page. The assistant gets "Cancelled by the user" right away and can go
+  on; MoleCP ends the command on the server, kills the database client or does not send the API / MCP request.
+  Connecting a tunnel and proposed changes are not stopped there – they wait for your answer in their dialog anyway.
+- **Column hints in the Data page**: in the WHERE filter and in a query's `WHERE` / `JOIN … ON`, a column the table
+  does not have is underlined in red ("Unknown column: statsu – Did you mean status?"), and a column no index can
+  serve gets a calm blue dotted line – hover it for the reason (no index, only the second column of an index, wrapped
+  in a function like `DATE(created_at)`, `LIKE '%…'`). Notes next to the field count both. Hints, not a block: the
+  query runs as typed. MySQL, MariaDB, PostgreSQL and SQLite; in the Query tab the tables' structures are read after
+  the first run.
+- **AI access in Connect and the menu bar**: the logs and file sources an AI assistant may read are now rows under
+  their connection in **Connect** and in the menu bar panel, like a tunnel or a mount – one click on **Access**
+  (or the switch in the panel) and the assistant can read it without the approval dialog; **End Access** closes it
+  again. Several logs or file sources of one connection fold into one row ("Logs" / "Files") with **Access All** /
+  **End All**; unfold it to switch them one by one. **End AI access** in the toolbar and the panel's footer closes
+  all of them. The details (structure, catalog, limits) stay in **AI Assistants → Sources**.
+- **AI access in favorites**: the ☆ of a log or file row – or of the folded row for all of them – adds its AI access
+  to a favorites group. **Connect all** of the group opens it (one login after another), **Disconnect all** closes it.
+  Adding a whole connection to a favorite still means its tunnels and mount only.
+- **Wildcards in log paths**: a log module reads several files of the same format as one – `*` and `?` in the file
+  name, e.g. `/var/log/nginx/*.access.log` for the access logs of all sites. Counts and groups cover every matching
+  file; **Rows** shows the newest lines by time across them. **Preview** and **Live** use the newest matching file.
+- **Detect Logs… lists each file once**: on servers where the login cannot read every folder under `/var/log`, each
+  log was suggested twice.
+- **Every login for MCP servers**: an MCP server in a connection can now log in like an API module – API key,
+  bearer token, user + password (Basic, Digest, NTLM), Kerberos, OAuth client credentials, OAuth in the browser,
+  device code, OpenID Connect, AWS Signature V4 and a client certificate – besides the server's own OAuth.
+- **Login values and Test Login in Connections**: under **Your settings** of an API module or MCP server you enter
+  your key, token or password (shown as "saved" only), log in in the browser, choose certificate files and click
+  **Test Login** to see whether the server accepts it. The values stay in this computer's secret store – never in the
+  connection file or an export.
+- **Assistants add MCP servers and APIs correctly**: when you allow changes (AI Assistants → Access → Changes →
+  Connections), an assistant now knows how to write an MCP server or API with its login (e.g. a key in an
+  `x-api-key` header) – you still confirm every proposal and enter the key yourself under Your settings. Without
+  that switch, assistants now tell you where to turn it on instead of guessing.
+- **Reviewing MCP tools**: tools a server does not mark as read only or writing are no longer pre-set to Write – each
+  shows “Choose…” and Confirm leaves it out until you decide. “set all: Read / Write / Excluded” (or “set shown” after a
+  search) changes every tool at once. When tools are set to Write while writing tools are off, the card says that they
+  are not offered and offers “Allow writing tools…” – before, such a server could end up with no tool offered at all.
+- **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
+  pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
 - **Parallel requests for AI assistants**: MoleCP's MCP server now works on several calls at once instead of one
   after another – at most 4 at a time, 2 per server and one per database or log (AI Assistants → Access →
   **Parallel requests**). Your assistant can also send a whole batch with the new tool *run_parallel* – e.g.

@@ -15,7 +15,7 @@ pub fn run(c: &mut Checks) {
     parallel(c);
 }
 
-/// Parallel calls (ADR 0066): a batch only reads, and its limits stay in range.
+/// Parallel calls (ADR 0068): a batch only reads, and its limits stay in range.
 fn parallel(c: &mut Checks) {
     use crate::parallel::{Limits, parse_calls};
     let batch = |tool: &str| json!({"calls": [{"tool": tool}, {"tool": "find_data"}]});

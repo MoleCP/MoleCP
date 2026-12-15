@@ -1,6 +1,6 @@
-# 0067 `molecp-cli --mcp` is a relay; the MCP server runs inside the app
+# 0069 `molecp-cli --mcp` is a relay; the MCP server runs inside the app
 **Status:** accepted (2026-12-15, with the user). Supersedes the addendum 2026-11-30 of 0040 (MCP processes of a
-former build, "End Old Sessions", heartbeat). References 0015 (MCP server), 0046 (socket owners), 0066 (parallel
+former build, "End Old Sessions", heartbeat). References 0015 (MCP server), 0046 (socket owners), 0068 (parallel
 calls).
 
 **Context:** An AI client starts `molecp-cli --mcp` once per session and keeps it for days. Until now that process
@@ -36,7 +36,7 @@ restart? If yes, we could also remove the ending in the Activity tab."
 `--mcp` process is still the former server. From then on an app update reaches running assistants at once; calls
 that ran during the restart are answered with "call it again". Claude Desktop still ignores `tools/list_changed`, so
 a tool that appears later (a feature switched on, a new remote MCP server) still needs a restart there – the
-relay does not change that (ADR 0066 lists the parallel tools always for this reason). One MCP server per app means
+relay does not change that (ADR 0068 lists the parallel tools always for this reason). One MCP server per app means
 one gate for all assistants: the limits of parallel calls now apply across assistants, not per assistant process.
 Rejected: re-exec'ing the new binary inside the old process (0040 addendum) and a relay that also caches tool
 definitions on disk (more logic in the part that must not change).

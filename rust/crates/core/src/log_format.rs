@@ -380,8 +380,11 @@ pub fn is_table_name(name: &str) -> bool {
         })
 }
 
-/// A log file path: absolute, no `..` component, no `*?[` (the server never expands a pattern from a file), not the
-/// root.
+/// A log module's path: absolute, no `..` component, not the root, not a folder. The file name may hold the
+/// wildcards `*` (any characters) and `?` (one character) – several logs read as one, e.g.
+/// `/var/log/nginx/*.access.log` (ADR 0062 addendum 2026-12-15). Folders never hold one (the server lists one folder
+/// with `find -maxdepth 1 -name`), `[` is refused (no character classes), and a name of wildcards only (`*`) would
+/// take every file of the folder, binary ones like `wtmp` included.
 pub fn path_problem(path: &str) -> Option<&'static str> {
     if !path.starts_with('/') || path == "/" {
         return Some("needs an absolute file path (/…)");
@@ -392,10 +395,47 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
     if path.ends_with('/') {
         return Some("names a folder – give the file");
     }
-    if path.contains(['*', '?', '[']) {
-        return Some("must not contain * ? [ – rotated files are found with “rotated: yes”");
+    if path.contains('[') {
+        return Some("must not contain “[” – use * or ? in the file name");
+    }
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if folder.contains(['*', '?']) {
+        return Some("may use * and ? only in the file name, not in folders");
+    }
+    if name.chars().all(|c| c == '*' || c == '?') {
+        return Some("needs a file name besides * and ? (e.g. *.access.log)");
     }
     None
+}
+
+/// The path's file name holds `*` or `?`: the module reads every file it matches.
+pub fn is_pattern(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|name| name.contains(['*', '?']))
+}
+
+/// `find -name`'s matching for the wildcards a path may hold: `*` any characters (also none, also a leading `.`),
+/// `?` exactly one character, everything else literal. The SFTP-only mode and the check of the server's listing
+/// use it – the server's `find` decides the same way.
+pub fn name_matches(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut pi, mut ni) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || (p[pi] != '*' && p[pi] == n[ni])) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some((pi, ni));
+            pi += 1;
+        } else if let Some((sp, sn)) = star {
+            pi = sp + 1;
+            ni = sn + 1;
+            star = Some((sp, sn + 1));
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|c| *c == '*')
 }
 
 #[cfg(test)]
@@ -444,6 +484,17 @@ mod tests {
         assert!(path_problem("/var/log/x.log").is_none());
         assert!(path_problem("var/log").is_some());
         assert!(path_problem("/var/../etc/shadow").is_some());
-        assert!(path_problem("/var/log/*.log").is_some());
+        assert!(path_problem("/var/log/*.log").is_none());
+        assert!(path_problem("/var/log/nginx/site-?.access.log").is_none());
+        assert!(path_problem("/var/log/*/access.log").is_some());
+        assert!(path_problem("/var/log/*").is_some());
+        assert!(path_problem("/var/log/[ab].log").is_some());
+        assert!(is_pattern("/var/log/*.log") && !is_pattern("/var/log/a.log"));
+        assert!(name_matches("*.access.log", "api.example.com.access.log"));
+        assert!(name_matches("*.access.log*", "api.access.log.2.gz"));
+        assert!(name_matches("a?c.log", "abc.log") && !name_matches("a?c.log", "ac.log"));
+        assert!(name_matches("access.log", "access.log") && !name_matches("access.log", "access.log.1"));
+        assert!(name_matches("*a*b", "xaxxb") && !name_matches("*a*b", "xaxxbc"));
+        assert!(name_matches("*", ".hidden") && name_matches("**", ""));
     }
 }

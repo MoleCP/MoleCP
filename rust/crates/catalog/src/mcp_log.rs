@@ -40,6 +40,9 @@ pub fn busy<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> bool 
     })
 }
 
+/// Detail of a call the user stopped on the Activity page – its end is recorded as [`Status::Cancelled`].
+pub const CANCELLED_DETAIL: &str = "cancelled";
+
 /// What a call works on – the flow view groups its targets by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,7 +64,7 @@ pub enum Kind {
     Config,
     /// Server logs (ADR 0062): `list_log_sources`, `access_logs`, `search_logs`, `aggregate_logs`, `tail_log`.
     Logs,
-    /// Several calls at once (ADR 0066): `run_parallel`, `run_parallel_result` – its parts are entries of their own.
+    /// Several calls at once (ADR 0068): `run_parallel`, `run_parallel_result` – its parts are entries of their own.
     Batch,
     /// A tool this build does not know.
     Other,
@@ -83,6 +86,8 @@ pub enum Status {
     Excluded,
     /// No end was reported (the MCP process ended during the call).
     Unfinished,
+    /// The user stopped the call on the Activity page ([`CANCELLED_DETAIL`]).
+    Cancelled,
 }
 
 impl Status {
@@ -92,7 +97,7 @@ impl Status {
             Self::Running => 0,
             Self::Ok => 1,
             Self::Error | Self::Unfinished => 2,
-            Self::Denied | Self::Rejected | Self::Excluded => 3,
+            Self::Denied | Self::Rejected | Self::Excluded | Self::Cancelled => 3,
         }
     }
 }
@@ -131,7 +136,7 @@ pub struct Entry {
     /// Error text of a failed call (capped, [`error_text`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Batch of parallel calls (ADR 0066) this entry belongs to: the `run_parallel` call and each of its parts carry
+    /// Batch of parallel calls (ADR 0068) this entry belongs to: the `run_parallel` call and each of its parts carry
     /// the same id (unique per MCP process – `session` + `batch` name the batch).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<String>,
@@ -177,6 +182,9 @@ impl Entry {
     /// recorded stays.
     pub fn finish(&mut self, error: Option<&str>, ms: u64, bytes: Option<u64>) {
         self.set_status(if error.is_some() { Status::Error } else { Status::Ok });
+        if self.details.contains_key(CANCELLED_DETAIL) {
+            self.set_status(Status::Cancelled);
+        }
         self.error = error.map(error_text).filter(|e| !e.is_empty());
         self.ms = Some(ms);
         self.bytes = bytes;
@@ -284,11 +292,11 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         // copied (the decision and the differences are recorded instead)
         "read_config" => (Kind::Config, text(arguments, "area"), text(arguments, "name")),
         "propose_config_change" => (Kind::Config, text(arguments, "area"), text(arguments, "action")),
-        // server logs (ADR 0062): the source and what was asked – conditions as sent, never log lines
+        // log tools (ADR 0062): the source and what was asked of it – conditions, window, grouping; never log lines
         "list_log_sources" => (Kind::Logs, None, None),
-        "access_logs" | "tail_log" => (Kind::Logs, source(), None),
-        "search_logs" | "aggregate_logs" => (Kind::Logs, source(), log_request(arguments)),
-        // parallel calls (ADR 0066): what runs how often – the parts are logged one by one
+        "access_logs" => (Kind::Logs, source(), None),
+        "search_logs" | "aggregate_logs" | "tail_log" => (Kind::Logs, source(), log_request(arguments)),
+        // parallel calls (ADR 0068): what runs how often – the parts are logged one by one
         "run_parallel" => (Kind::Batch, None, batch_request(arguments)),
         "run_parallel_result" => (Kind::Batch, None, text(arguments, "batch")),
         _ if tool.contains("__") => {
@@ -308,32 +316,72 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
     }
 }
 
-/// `search_logs` / `aggregate_logs`: text, conditions, grouping and time window as the assistant sent them.
+/// A log call's request as one readable line (user 2026-12-15: the tool name alone said nothing):
+/// `status = 404 · text "timeout" · from 24h · count by remote_addr · top 10`. The arguments are the assistant's –
+/// unknown shapes are shown as JSON rather than dropped.
 fn log_request(arguments: &Value) -> Option<String> {
-    let object = arguments.as_object()?;
-    let parts: Vec<String> = [
-        "text",
-        "conditions",
-        "metric",
-        "metric_field",
-        "group_by",
-        "bucket",
-        "from",
-        "to",
-    ]
-    .iter()
-    .filter_map(|key| {
-        let value = object.get(*key)?;
-        let shown = match value {
-            Value::String(s) if s.trim().is_empty() => return None,
-            Value::String(s) => format!("\"{s}\""),
-            Value::Null => return None,
-            Value::Array(a) if a.is_empty() => return None,
-            other => other.to_string(),
+    let plain = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let list = |key: &str| match arguments.get(key) {
+        Some(Value::Array(items)) if !items.is_empty() => Some(items.iter().map(plain).collect::<Vec<_>>().join(", ")),
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        _ => None,
+    };
+    let mut parts = Vec::new();
+    if let Some(Value::Array(conditions)) = arguments.get("conditions") {
+        for c in conditions {
+            let field = c.get("field").and_then(Value::as_str);
+            let value = c.get("value");
+            match (field, value) {
+                (Some(field), Some(value)) => {
+                    let op = c.get("op").and_then(Value::as_str).unwrap_or("=");
+                    let value = if value.is_string() {
+                        format!("{value}")
+                    } else {
+                        plain(value)
+                    };
+                    parts.push(format!("{field} {op} {value}"));
+                }
+                _ => parts.push(c.to_string()),
+            }
+        }
+    }
+    if let Some(t) = text(arguments, "text") {
+        parts.push(format!("text {}", Value::String(t)));
+    }
+    for key in ["from", "to"] {
+        if let Some(t) = text(arguments, key) {
+            parts.push(format!("{key} {t}"));
+        }
+    }
+    let metric = text(arguments, "metric");
+    let group = list("group_by");
+    let bucket = text(arguments, "bucket");
+    if metric.is_some() || group.is_some() || bucket.is_some() {
+        let mut aggregate = match (metric.as_deref().unwrap_or("count"), text(arguments, "metric_field")) {
+            (name, Some(field)) => format!("{name}({field})"),
+            (name, None) => name.to_owned(),
         };
-        Some(format!("{key} {shown}"))
-    })
-    .collect();
+        if let Some(group) = group {
+            aggregate.push_str(" by ");
+            aggregate.push_str(&group);
+        }
+        if let Some(bucket) = bucket {
+            aggregate.push_str(" per ");
+            aggregate.push_str(&bucket);
+        }
+        parts.push(aggregate);
+    }
+    if let Some(fields) = list("fields") {
+        parts.push(format!("fields {fields}"));
+    }
+    for (key, label) in [("top", "top"), ("limit", "limit"), ("lines", "lines")] {
+        if let Some(n) = arguments.get(key).filter(|v| !v.is_null()) {
+            parts.push(format!("{label} {}", plain(n)));
+        }
+    }
     (!parts.is_empty()).then(|| cap(&parts.join(" · ")))
 }
 
@@ -469,6 +517,49 @@ mod tests {
         assert_eq!(request.as_deref(), Some(r#"{"q":"refunds"}"#));
         assert_eq!(describe("list_servers", &json!({"x": 1})), (Kind::Catalog, None, None));
         assert_eq!(describe("unknown", &json!({"sql": "x"})), (Kind::Other, None, None));
+        assert_eq!(describe("list_log_sources", &json!({})), (Kind::Logs, None, None));
+        assert_eq!(
+            describe("access_logs", &json!({"source": "log:web/access"})),
+            (Kind::Logs, Some("log:web/access".into()), None)
+        );
+        assert_eq!(
+            describe(
+                "aggregate_logs",
+                &json!({"source": "log:web/access", "group_by": ["remote_addr"], "top": 10,
+                        "conditions": [{"field": "status", "value": 404}, {"field": "path", "op": "contains", "value": "/api"}],
+                        "from": "24h", "text": "timeout"})
+            ),
+            (
+                Kind::Logs,
+                Some("log:web/access".into()),
+                Some(r#"status = 404 · path contains "/api" · text "timeout" · from 24h · count by remote_addr · top 10"#.into())
+            )
+        );
+        assert_eq!(
+            describe(
+                "aggregate_logs",
+                &json!({"source": "log:a/b", "metric": "avg", "metric_field": "ms", "bucket": "hour"})
+            )
+            .2
+            .as_deref(),
+            Some("avg(ms) per hour")
+        );
+        assert_eq!(
+            describe(
+                "search_logs",
+                &json!({"source": "log:a/b", "fields": ["path", "status"], "limit": 50})
+            )
+            .2
+            .as_deref(),
+            Some("fields path, status · limit 50")
+        );
+        assert_eq!(describe("tail_log", &json!({"source": "log:a/b"})).2, None);
+        assert_eq!(
+            describe("tail_log", &json!({"source": "log:a/b", "lines": 20}))
+                .2
+                .as_deref(),
+            Some("lines 20")
+        );
         assert_eq!(
             describe(
                 "browse_table",

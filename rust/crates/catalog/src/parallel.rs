@@ -1,4 +1,4 @@
-//! Parallel requests of AI assistants (ADR 0066), pure part: the `run_parallel` / `run_parallel_result` tools, which
+//! Parallel requests of AI assistants (ADR 0068), pure part: the `run_parallel` / `run_parallel_result` tools, which
 //! tools may be part of a batch, the server a call works on (the per-server limit), and the batch answer text.
 //!
 //! An assistant can already send several tool calls in one turn; before this, the MCP process answered them one
@@ -33,7 +33,7 @@ pub const MIN_PART_CHARS: usize = 4_000;
 /// The limits as the app hands them to the MCP process (`{"op":"parallel"}`), already clamped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Off = one call at a time (the behaviour before ADR 0066) and `run_parallel` refuses.
+    /// Off = one call at a time (the behaviour before ADR 0068) and `run_parallel` refuses.
     pub enabled: bool,
     pub overall: u32,
     pub per_server: u32,
@@ -282,7 +282,7 @@ pub fn answer_text(batch: &str, parts: &[PartView], waited_seconds: Option<u32>)
 }
 
 /// The two tool definitions. Always listed – also while the user switched parallel requests off (the call then
-/// says so): Claude Desktop does not read the tool list again during a session (ADR 0066), a tool that appears later
+/// says so): Claude Desktop does not read the tool list again during a session (ADR 0068), a tool that appears later
 /// would never reach it.
 pub fn tools() -> Vec<Value> {
     vec![

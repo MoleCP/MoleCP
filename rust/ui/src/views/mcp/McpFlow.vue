@@ -51,12 +51,14 @@ const KIND_ICON: Record<string, IconName> = {
   files: "folder",
   remote: "sparkles",
   api: "braces",
+  monitor: "heartbeat",
+  config: "gear",
   logs: "log",
   other: "ellipsis",
 };
 
 /** Calls still shown: running or finished within the linger time. A run_parallel call is no target of its own – its
- *  parts are (ADR 0066). */
+ *  parts are (ADR 0068). */
 const visible = computed(() =>
   act.live.filter((e) => e.kind !== "batch" && (isRunning(e) || act.now - endTime(e) < act.NODE_LINGER_MS)),
 );
@@ -68,7 +70,7 @@ function edgeOf(entries: McpLogEntry[]): Edge {
   let pulse: Edge["pulse"] = null;
   // a running call wins over the pulse of one that just ended on the same edge (it drew green dashes)
   if (!running && finished && act.now - endTime(finished) < PULSE_MS) {
-    pulse = finished.status === "ok" ? "ok" : finished.status === "denied" || finished.status === "rejected" || finished.status === "excluded" ? "warn" : "error";
+    pulse = finished.status === "ok" ? "ok" : finished.status === "denied" || finished.status === "rejected" || finished.status === "excluded" || finished.status === "cancelled" ? "warn" : "error";
   }
   return { width: count ? 1.5 + Math.min(5, count * 0.6) : 1, running, pulse };
 }

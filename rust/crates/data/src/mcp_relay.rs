@@ -1,4 +1,4 @@
-//! `molecp-cli --mcp` (ADR 0067): the process an AI client starts is only a **relay** between the client's stdio and
+//! `molecp-cli --mcp` (ADR 0069): the process an AI client starts is only a **relay** between the client's stdio and
 //! the running app. It opens a session on the control socket (`{"op":"mcpSession","relay":1}`) and moves JSON-RPC
 //! lines both ways; the MCP server itself (`mcp_stdio`) runs inside the app. Seen 2026-11-29 / 2026-12-15: an
 //! assistant keeps its `--mcp` process for days, and with the server in that process every app update left it on the

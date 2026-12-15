@@ -48,12 +48,12 @@
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
 //! "call":"<id>" on connect / query / browse / structure / files / remoteCall attaches what the app executed to that log entry
 //! {"op":"parallel"}             → {"ok":true,"enabled":…,"overall":4,"perServer":2,"maxCalls":16,"waitSeconds":60} –
-//!                                   limits of parallel calls (ADR 0066)
-//! "batch":"<id>","part":<n> on logStart, "waited":<ms> on logEnd – parts of a run_parallel batch (ADR 0066)
+//!                                   limits of parallel calls (ADR 0068)
+//! "batch":"<id>","part":<n> on logStart, "waited":<ms> on logEnd – parts of a run_parallel batch (ADR 0068)
 //! {"op":"mcpSession","relay":1}  → {"ok":true}, then the connection carries one MCP session (JSON-RPC lines both
 //!                                   ways) served by `mcp_stdio::run` inside the app – `molecp-cli --mcp` is only the
-//!                                   relay (ADR 0067); another relay version → {"ok":false,"error":"…"}
-//! {"op":"hello"}                  → {"ok":true} – heartbeat of `--mcp` processes from before ADR 0067
+//!                                   relay (ADR 0069); another relay version → {"ok":false,"error":"…"}
+//! {"op":"hello"}                  → {"ok":true} – heartbeat of `--mcp` processes from before ADR 0069
 //! errors                          → {"ok":false,"error":"…"}
 //! ```
 //! Any local process of the user can connect (the socket is 0600 in the user's temp/runtime folder; connections of
@@ -170,6 +170,8 @@ pub struct ControlHandler {
     logs: Mutex<Option<Arc<crate::logs::LogAccess>>>,
     /// Configuration changes proposed by AI assistants (ADR 0065): waiting proposals per assistant.
     proposals: crate::proposals::Proposals,
+    /// Calls the user can stop on the Activity page ([`crate::cancel`]).
+    calls: crate::cancel::Calls,
     denied_at: Mutex<HashMap<String, Instant>>,
     /// One approval dialog at a time.
     dialog: Mutex<()>,
@@ -200,6 +202,7 @@ impl ControlHandler {
             monitor: Mutex::new(None),
             apis: Mutex::new(None),
             logs: Mutex::new(None),
+            calls: crate::cancel::Calls::default(),
             proposals: crate::proposals::Proposals::default(),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
@@ -234,6 +237,58 @@ impl ControlHandler {
         if let Some(log) = locked(&self.log).clone() {
             log.update(id, change);
         }
+    }
+
+    /// A request from the socket: a logged call that does work (database, files, logs, APIs, remote MCP, Monitor)
+    /// runs so that the user can stop it on the Activity page ([`Self::cancel`]). Connecting a tunnel and proposing a
+    /// change are left out – they wait for a dialog the user answers instead, and a proposal applied after an early
+    /// "cancelled" would contradict the assistant's answer.
+    pub fn handle_call(self: &Arc<Self>, request: &Value, requester: Option<&str>) -> Value {
+        let op = request.get("op").and_then(Value::as_str);
+        let stoppable = matches!(
+            op,
+            Some(
+                "query"
+                    | "browse"
+                    | "structure"
+                    | "refreshCatalog"
+                    | "remoteCall"
+                    | "files"
+                    | "monitor"
+                    | "api"
+                    | "logs"
+            )
+        );
+        let call = request.get("call").and_then(Value::as_str).filter(|_| stoppable);
+        let Some(call) = call else {
+            return self.handle(request, requester);
+        };
+        let this = Arc::clone(self);
+        let request_copy = request.clone();
+        let requester = requester.map(str::to_owned);
+        self.calls
+            .run(call, move || this.handle(&request_copy, requester.as_deref()))
+    }
+
+    /// "Stop" on the Activity page: the assistant gets [`crate::cancel::CANCELLED`] at once, the work stops where it
+    /// can ([`crate::cancel`]); the entry ends as cancelled. `false` = the call is not running (any more) or cannot be
+    /// stopped.
+    pub fn cancel(&self, call: &str) -> bool {
+        if !self.calls.is_running(call) {
+            return false;
+        }
+        // the detail first: the MCP process reports the end right after it got the "cancelled" answer
+        if let Some(log) = locked(&self.log).clone() {
+            log.update(call, |e| {
+                e.detail(molecp_catalog::mcp_log::CANCELLED_DETAIL, "by the user");
+            });
+        }
+        self.calls.cancel(call)
+    }
+
+    /// The call can be stopped now.
+    pub fn can_cancel(&self, call: &str) -> bool {
+        self.calls.is_running(call)
     }
 
     /// `logStart`: a call id while MCP access is on, `null` otherwise (the MCP process then sends nothing more). The
@@ -392,7 +447,7 @@ impl ControlHandler {
             Some("servers") => self.server_list(request.get("all").and_then(Value::as_bool) == Some(true)),
             Some("logStart") => self.log_start(request, requester),
             Some("logEnd") => self.log_end(request),
-            // heartbeat of a `--mcp` process from before the relay (ADR 0067)
+            // heartbeat of a `--mcp` process from before the relay (ADR 0069)
             Some("hello") => json!({"ok": true}),
             Some("refreshCatalog") if request.get("wait").and_then(Value::as_bool) == Some(true) => {
                 if !self.app.settings().mcp_enabled {
@@ -482,7 +537,7 @@ impl ControlHandler {
                 }
                 self.file_call(request, requester)
             }
-            // limits of parallel calls (ADR 0066) – read by the MCP server before every call
+            // limits of parallel calls (ADR 0068) – read by the MCP server before every call
             Some("parallel") => self.app.settings().mcp_parallel.limits().to_reply(),
             Some("configTools") => {
                 json!({"ok": true, "tools": crate::proposals::tools(&self.app.settings())})
@@ -710,9 +765,13 @@ impl ControlHandler {
         {
             return failed(text);
         }
+        // stopped while a confirmation or the tunnel was pending: the assistant was told "cancelled" – never send
+        if crate::cancel::requested() {
+            return failed(crate::cancel::CANCELLED.to_owned());
+        }
         let send = || apis.send(self.app.as_ref(), self.secrets.as_ref(), &settings, &prepared);
         let result = match send() {
-            Err(crate::api::ApiError::NeedsLogin) if crate::api::needs_browser(ep.module.auth) => {
+            Err(crate::api::ApiError::NeedsLogin) if ep.module.login.auth.needs_browser() => {
                 let allowed = {
                     let _dialog = locked(&self.dialog);
                     self.approver.ask_remote_login(&ep.title(), requester)
@@ -720,7 +779,7 @@ impl ControlHandler {
                 if !allowed {
                     return failed(crate::api::ApiError::NeedsLogin.text(ep));
                 }
-                let login = if ep.module.auth == molecp_core::connections::ApiAuth::OauthDevice {
+                let login = if ep.module.login.auth == molecp_core::connections::HttpAuth::OauthDevice {
                     apis.login_device(self.secrets.as_ref(), ep, &|_code: &str, url: &str| {
                         let _ = self.approver.open_url(url);
                     })
@@ -829,6 +888,9 @@ impl ControlHandler {
         {
             return failed(text);
         }
+        if crate::cancel::requested() {
+            return failed(crate::cancel::CANCELLED.to_owned());
+        }
         let call = || {
             self.remote.call_tool(
                 self.app.as_ref(),
@@ -839,7 +901,7 @@ impl ControlHandler {
             )
         };
         let result = match call() {
-            Err(RemoteError::NeedsLogin) => match self.login_for_call(ep, requester) {
+            Err(RemoteError::NeedsLogin) if ep.login.auth.needs_browser() => match self.login_for_call(ep, requester) {
                 Ok(()) => call(),
                 Err(text) => return failed(text),
             },
@@ -866,9 +928,15 @@ impl ControlHandler {
             ));
         }
         self.remote
-            .login(self.app.as_ref(), self.secrets.as_ref(), ep, &|url: &str| {
-                self.approver.open_url(url)
-            })
+            .login(
+                self.app.as_ref(),
+                self.secrets.as_ref(),
+                ep,
+                &|url: &str| self.approver.open_url(url),
+                &|_code: &str, url: &str| {
+                    let _ = self.approver.open_url(url);
+                },
+            )
             .map_err(|e| format!("{}: login failed – {e}", ep.title()))
     }
 
@@ -1460,7 +1528,7 @@ pub struct ControlServer {
     path: PathBuf,
     identity: SocketIdentity,
     stopped: Arc<AtomicBool>,
-    /// Open MCP sessions (ADR 0067) – shut down by `stop`, so switching MCP access off ends them at once.
+    /// Open MCP sessions (ADR 0069) – shut down by `stop`, so switching MCP access off ends them at once.
     sessions: Sessions,
 }
 
@@ -1552,14 +1620,14 @@ fn serve(stream: LocalStream, handler: &Arc<ControlHandler>, sessions: &Sessions
         mcp_session(stream, reader, &request, handler, requester, pid, sessions);
         return;
     }
-    let response = handler.handle(&request, requester.as_deref());
+    let response = handler.handle_call(&request, requester.as_deref());
     let mut stream = stream;
     // the peer may be gone (MCP client cancelled): BrokenPipe is "peer gone"
     let _ = stream.write_all(format!("{response}\n").as_bytes());
     let _ = stream.flush();
 }
 
-/// One MCP session on a relay connection (ADR 0067): `mcp_stdio::run` reads the client's lines from the relay and
+/// One MCP session on a relay connection (ADR 0069): `mcp_stdio::run` reads the client's lines from the relay and
 /// writes the replies back, until the relay closes the connection or the server stops.
 fn mcp_session(
     stream: LocalStream,

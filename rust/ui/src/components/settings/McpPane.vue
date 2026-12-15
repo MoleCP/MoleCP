@@ -26,7 +26,7 @@ function setLimit(key: LogLimit, event: Event, fallback: number, min: number, ma
   const value = Math.round(Number((event.target as HTMLInputElement).value)) || fallback;
   void st.patch({ [key]: Math.min(Math.max(value, min), max) });
 }
-/** Parallel calls (ADR 0066) – ranges of `molecp_catalog::parallel`; the app clamps them again */
+/** Parallel calls (ADR 0068) – ranges of `molecp_catalog::parallel`; the app clamps them again */
 type ParallelKey = "overall" | "perServer" | "maxCalls" | "waitSeconds";
 function setParallel(key: ParallelKey | "enabled", value: number | boolean) {
   const current = s.value?.mcpParallel;

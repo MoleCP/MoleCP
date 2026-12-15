@@ -4,12 +4,15 @@
 // puts SET @variables in and checks SELECT-only before anything reaches the server. Temporary tabs (clock icon, italic
 // name – e.g. from MCP activity → "Open in Query") are not saved and gone when the app quits; "Keep" saves one. After a
 // run the editor frames what was sent (SET statements used + the query). "Format" (⇧⌘F) lays out the selection or the
-// whole tab readably – MCP queries arrive as one line.
+// whole tab readably – MCP queries arrive as one line. Unknown columns (red) and columns in WHERE / ON that no index
+// can serve (notice) are underlined
+// (`indexHints.ts`); after a run the engine reads the structures of the statement's tables for it.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
 import { keys } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
+import { hintLabel, hintTip, useIndexHints } from "./indexHints";
 import { openMenu } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
@@ -40,6 +43,18 @@ function focusRequested() {
 watch(() => [browser.focusEditor, query.value?.id] as const, focusRequested, { flush: "post" });
 onMounted(focusRequested);
 const outcome = computed(() => browser.currentOutcome);
+const indexHints = useIndexHints(() =>
+  browser.serverId && browser.engine && query.value
+    ? { serverId: browser.serverId, engine: browser.engine, text: query.value.sql, filter: false, database: query.value.database, contextTable: null }
+    : null,
+);
+// a finished run: the connection is up – read the structures of the statement's tables once
+watch(
+  () => outcome.value?.loading,
+  (loading, before) => {
+    if (before && !loading && outcome.value?.result) void indexHints.refresh(true);
+  },
+);
 const hidden = computed(() => browser.hidden(browser.queryHiddenKey));
 /** MongoDB: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
 const queryPlaceholder = computed(() =>
@@ -156,6 +171,12 @@ function setDatabase(value: string) {
         <DIcon name="format" :size="11" />
         Format
       </button>
+      <span v-if="indexHints.errors.value.length" v-dtip="hintTip(indexHints.errors.value)" class="d-error-text d-row d-caption" style="gap: 3px; white-space: nowrap">
+        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.errors.value) }}
+      </span>
+      <span v-if="indexHints.notices.value.length" v-dtip="hintTip(indexHints.notices.value)" class="d-muted d-row d-caption" style="gap: 3px; white-space: nowrap">
+        <DIcon name="info" :size="11" style="color: var(--d-accent)" /> {{ hintLabel(indexHints.notices.value) }}
+      </span>
       <span class="d-spacer" />
       <template v-if="query?.temporary">
         <span v-dtip="'This tab is not saved – it is gone when MoleCP quits'" class="d-muted d-caption d-row" style="gap: 4px"><DIcon name="clock" :size="11" />Temporary</span>
@@ -183,6 +204,7 @@ function setDatabase(value: string) {
         :engine="browser.engine ?? 'mysql'"
         :complete="complete"
         :ran="outcome?.ran ?? null"
+        :index-hints="indexHints.hints.value"
         :placeholder="queryPlaceholder"
         @update:model-value="browser.updateSql(query.id, $event)"
         @selection="browser.editorSelection = $event"

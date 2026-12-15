@@ -175,6 +175,9 @@ pub struct RemoteMcpSettings {
     /// Tool name → the decision and the fingerprint it was made for.
     #[serde(default)]
     pub tools: BTreeMap<String, ToolReview>,
+    /// Client certificate / CA files of the login (ADR 0034 addendum 2026-12-15).
+    #[serde(flatten)]
+    pub tls: TlsFiles,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +199,16 @@ pub struct ApiModuleSettings {
     /// Operation id → the decision and the fingerprint it was made for.
     #[serde(default)]
     pub operations: BTreeMap<String, ToolReview>,
+    /// Client certificate / CA files of the login.
+    #[serde(flatten)]
+    pub tls: TlsFiles,
+}
+
+/// TLS files of an API module's or MCP server's login on this device (paths only; the key's passphrase lives in the
+/// secret store) – kept flat in the module's settings (`clientCert`, `clientKey`, `caFile`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TlsFiles {
     /// `mtls: yes`: client certificate and key files (PEM).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub client_cert: String,
@@ -275,7 +288,7 @@ pub struct AiChanges {
     pub glossary: bool,
 }
 
-/// Parallel calls of AI assistants (ADR 0066, AI Assistants → Access → Parallel requests): one assistant's calls at
+/// Parallel calls of AI assistants (ADR 0068, AI Assistants → Access → Parallel requests): one assistant's calls at
 /// once overall and per server, calls per `run_parallel` batch, its default wait. Off = one call at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -508,7 +521,7 @@ pub struct Settings {
     /// Days the MCP log keeps its day files (1–365).
     #[serde(default = "default_mcp_log_days")]
     pub mcp_log_days: u32,
-    /// Parallel calls of AI assistants (ADR 0066).
+    /// Parallel calls of AI assistants (ADR 0068).
     #[serde(default)]
     pub mcp_parallel: McpParallel,
     /// Log modules (ADR 0062, AI Assistants → Access → Logs; a module's `max-transfer` / `max-time` / `max-rows`

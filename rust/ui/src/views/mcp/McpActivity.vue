@@ -64,9 +64,22 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
 });
 
-const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", logs: "log", batch: "list", other: "ellipsis" };
-const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished" };
-const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" ? "warn" : "bad");
+const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", monitor: "heartbeat", config: "gear", logs: "log", batch: "list", other: "ellipsis" };
+const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished", cancelled: "Cancelled" };
+const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" || e.status === "cancelled" ? "warn" : "bad");
+/** Connecting a tunnel and proposing a change wait for a dialog the user answers – they are not stopped here; a
+ *  batch is stopped through its parts. */
+const stoppable = (e: McpLogEntry) => isRunning(e) && e.tool !== "connect_server" && e.kind !== "config" && e.kind !== "batch";
+/** Calls a Stop was sent for (the row shows "stopping…" until the end arrives) */
+const stopping = ref(new Set<string>());
+async function stop(e: McpLogEntry) {
+  stopping.value = new Set([...stopping.value, e.id]);
+  try {
+    if (!(await api.mcpLogCancel(e.id))) act.error = `${toolText(e)} could not be stopped – it has ended or waits for a dialog.`;
+  } catch (err) {
+    act.error = errorText(err);
+  }
+}
 const timeText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const durationText = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 const sizeText = bytesText;
@@ -85,6 +98,9 @@ const DETAIL_LABEL: Record<string, string> = {
   sha256: "SHA-256",
   tool: "Remote tool",
   write: "Write access",
+  mode: "Mode",
+  files: "Files read",
+  transferred: "Transferred",
 };
 
 /** Tools whose request is the SQL that ran (`browse_table`: the statement the app built) */
@@ -147,7 +163,7 @@ function toggle(e: McpLogEntry) {
   act.expanded = act.expanded === e.id ? null : e.id;
 }
 
-// Parallel calls (ADR 0066): a run_parallel call shows its parts below it, each with a bar on the batch's time line –
+// Parallel calls (ADR 0068): a run_parallel call shows its parts below it, each with a bar on the batch's time line –
 // grey while it waited for a free place (the limits), then its run; the parts carry the batch id and their number.
 interface BatchGroup {
   parent: McpLogEntry;
@@ -304,7 +320,7 @@ async function doDelete() {
               <span class="d-ellipsis">{{ group ? `Batch · ${callsOf(group)} calls` : toolText(e) }}</span>
             </span>
             <span class="d-caption target d-ellipsis">{{ group ? `${new Set(group.parts.map((p) => p.target ?? p.tool)).size} target(s)` : targetText(e) }}</span>
-            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' || e.kind === 'batch' }">{{ e.request ?? "" }}</span>
+            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' || e.kind === 'logs' || e.kind === 'batch' }">{{ e.request ?? "" }}</span>
             <span v-if="group" class="prog" v-dtip="`${doneOf(group)} of ${callsOf(group)} calls finished`"><span :style="{ width: `${(doneOf(group) / callsOf(group)) * 100}%` }" /></span>
             </template>
             <span class="acts d-row">
@@ -319,10 +335,15 @@ async function doDelete() {
               </button>
             </span>
             <span v-if="!part && group && groupRunning(group)" class="status d-row"><span class="d-spinner" />{{ doneOf(group) }}/{{ callsOf(group) }}</span>
-            <span v-else-if="isRunning(e)" class="status d-row"><span class="d-spinner" />running</span>
+            <span v-else-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
             <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
-            <span class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
+            <span v-if="stoppable(e)" class="dur d-row stop-cell">
+              <button v-if="!stopping.has(e.id)" class="d-icon-btn stop" v-dtip="'Stop this call – the assistant gets “Cancelled by the user”'" aria-label="Stop" @click.stop="stop(e)">
+                <Icon name="stop" :size="11" />
+              </button>
+            </span>
+            <span v-else class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
           </div>
           <div v-if="act.expanded === e.id" class="detail">
             <pre v-if="e.error" class="selectable error">{{ e.error }}</pre>
@@ -345,7 +366,7 @@ async function doDelete() {
             </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">
-                <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" ? sizeText(Number(value)) : value }}</span>
+                <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" || key === "transferred" ? sizeText(Number(value)) : value }}</span>
               </template>
               <template v-if="e.batch"><span class="d-muted">Batch</span><span>{{ e.batch }}{{ e.part !== undefined ? ` · call ${e.part}` : "" }}</span></template>
               <template v-if="e.waitedMs"><span class="d-muted">Waited</span><span>{{ durationText(e.waitedMs) }} for a free place (limits of parallel calls) – part of the duration</span></template>
@@ -408,9 +429,11 @@ async function doDelete() {
 .status.ok { color: var(--d-ok); }
 .status.warn { color: var(--d-orange); }
 .status.bad { color: var(--d-error); }
+.stop-cell { justify-content: flex-end; }
+.stop-cell .stop { height: 18px; padding: 1px 3px; color: var(--d-error); }
 .dur { flex: none; width: 52px; text-align: right; }
 .bytes { flex: none; width: 58px; text-align: right; }
-/* parallel calls (ADR 0066): the batch row, its parts with a time line */
+/* parallel calls (ADR 0068): the batch row, its parts with a time line */
 .entry.batch { background: var(--d-accent-soft); }
 .entry.batch .tool { font-weight: 600; }
 .entry.part .line { padding-left: 24px; }

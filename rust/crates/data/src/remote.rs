@@ -12,14 +12,15 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use molecp_catalog::remote::{self as pure, Access, AuthServer, HttpResponse, RemoteTool, Reviewed, Tokens, ToolState};
-use molecp_core::connections::{McpAuth, ModuleKind, url_host_port};
+use molecp_core::connections::{HttpAuth, HttpLogin, ModuleKind, url_host_port};
 use molecp_core::models::ForwardKind;
 use molecp_engine::servers::Catalog;
 use molecp_engine::settings::{RemoteMcpSettings, Settings, ToolReview};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::access::{Secret, SecretAccess, StoredSecret, TunnelInfo, TunnelStatus};
+use crate::access::{SecretAccess, TunnelInfo, TunnelStatus};
+use crate::http_login::{self, LoginError, LoginTest, Logins, Parts, TestOutcome};
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -41,7 +42,9 @@ pub struct Endpoint {
     pub connection: String,
     pub module: String,
     pub url: String,
-    pub auth: McpAuth,
+    /// How the server logs in (ADR 0034 addendum 2026-12-15: every kind of an API module, plus the server's own
+    /// `oauth`).
+    pub login: HttpLogin,
     /// Through a tunnel of the connection: server id, forward index and the module's own tunnel key (ADR 0033).
     pub tunnel: Option<(String, usize, String)>,
 }
@@ -51,7 +54,8 @@ impl Endpoint {
         format!("{} · {}", self.connection, self.module)
     }
 
-    fn secret_account(&self) -> String {
+    /// The secret store entry of the login values / tokens.
+    pub fn secret_account(&self) -> String {
         format!("mcp {}", self.key)
     }
 }
@@ -75,7 +79,7 @@ pub fn endpoints(catalog: &Catalog) -> Vec<Endpoint> {
                 connection: c.name().to_owned(),
                 module: mcp.name.clone(),
                 url: mcp.url.clone(),
-                auth: mcp.auth,
+                login: mcp.login.clone(),
                 tunnel,
             });
         }
@@ -104,12 +108,27 @@ pub enum RemoteError {
     Failed(String),
 }
 
+impl From<LoginError> for RemoteError {
+    fn from(e: LoginError) -> Self {
+        match e {
+            LoginError::NeedsLogin => Self::NeedsLogin,
+            LoginError::Locked => Self::LoginLocked,
+            LoginError::Failed(text) => Self::Failed(text),
+        }
+    }
+}
+
 impl RemoteError {
     pub fn text(&self, ep: &Endpoint) -> String {
         match self {
+            Self::NeedsLogin if ep.login.auth.needs_browser() => format!(
+                "{}: not logged in – click “Log in” in MoleCP (Connections → the MCP module, or AI Assistants → \
+                 Sources → Remote Servers)",
+                ep.title()
+            ),
             Self::NeedsLogin => format!(
-                "{}: not logged in – click “Log in” in MoleCP (Connections → the connection's MCP login, or MCP \
-                 tab → Remote Servers)",
+                "{}: the login was refused or is not saved – ask the user to enter it in MoleCP (Connections → the \
+                 MCP module → Your settings)",
                 ep.title()
             ),
             Self::LoginLocked => format!(
@@ -259,6 +278,8 @@ pub struct Remote {
     on_change: Mutex<Option<ChangeHook>>,
     next_id: AtomicI64,
     version: String,
+    /// Logins of every kind but the server's own OAuth (client credentials tokens in memory).
+    logins: Logins,
 }
 
 impl std::fmt::Debug for Remote {
@@ -288,6 +309,7 @@ impl Remote {
             on_change: Mutex::new(None),
             next_id: AtomicI64::new(10),
             version: version.to_owned(),
+            logins: Logins::default(),
         }
     }
 
@@ -414,44 +436,75 @@ impl Remote {
         Ok((ep.url.clone(), Some(format!("{host_port}:127.0.0.1:{port}"))))
     }
 
-    /// The saved tokens: `Ok(None)` = not logged in, `Err(LoginLocked)` = maybe saved, but not readable now.
+    /// The saved tokens of the server's own OAuth: `Ok(None)` = not logged in, `Err(LoginLocked)` = maybe saved, but
+    /// not readable now.
     fn tokens(secrets: &dyn SecretAccess, ep: &Endpoint, interactive: bool) -> Result<Option<Tokens>, RemoteError> {
-        match secrets.stored_secret(&ep.secret_account(), interactive) {
-            StoredSecret::Found(secret) => Ok(serde_json::from_str(secret.expose()).ok()),
-            StoredSecret::NotSaved => Ok(None),
-            StoredSecret::Locked | StoredSecret::Unreadable => Err(RemoteError::LoginLocked),
-        }
+        Ok(http_login::read(secrets, &ep.secret_account(), interactive)?.tokens)
     }
 
+    /// Keeps the other saved values (a client key's passphrase) next to the tokens.
     fn save_tokens(secrets: &dyn SecretAccess, ep: &Endpoint, tokens: &Tokens) {
-        if let Ok(text) = serde_json::to_string(tokens) {
-            secrets.save(&ep.secret_account(), &Secret::new(text));
-        }
+        let mut saved = http_login::read(secrets, &ep.secret_account(), true).unwrap_or_default();
+        saved.tokens = Some(tokens.clone());
+        http_login::save(secrets, &ep.secret_account(), &saved);
     }
 
+    /// Everything the login needs is saved (never prompts: a locked store counts as not logged in).
     pub fn logged_in(&self, secrets: &dyn SecretAccess, ep: &Endpoint) -> bool {
-        ep.auth == McpAuth::None || matches!(Self::tokens(secrets, ep, false), Ok(Some(_)))
+        http_login::ready(&ep.login, http_login::state(secrets, &ep.secret_account())).unwrap_or(false)
     }
 
+    /// Removes every saved value of the server (tokens, keys, passwords) and ends its session.
     pub fn logout(&self, secrets: &dyn SecretAccess, ep: &Endpoint) {
         secrets.delete(&ep.secret_account());
+        self.forget(ep);
+    }
+
+    /// The saved values changed: cached client tokens and the session (logged in with the old values) go.
+    pub fn forget(&self, ep: &Endpoint) {
+        self.logins.forget(&ep.secret_account());
         self.end_session(ep);
     }
 
-    /// A valid access token (refreshed when it expired) – `None` for servers without login.
+    /// What the login adds to each request: the shared login kinds (ADR 0034 addendum 2026-12-15), the TLS files of
+    /// this device, and for the server's own OAuth a valid access token (refreshed when it expired).
+    fn auth_parts(
+        &self,
+        app: &dyn TunnelInfo,
+        curl: &std::path::Path,
+        secrets: &dyn SecretAccess,
+        ep: &Endpoint,
+        force_refresh: bool,
+    ) -> Result<Parts, RemoteError> {
+        let tls = app
+            .settings()
+            .mcp_remote
+            .get(&ep.key)
+            .map(|d| d.tls.clone())
+            .unwrap_or_default();
+        let mut parts = self
+            .logins
+            .parts(curl, secrets, &ep.secret_account(), &ep.login, &tls, true)?;
+        if ep.login.auth == HttpAuth::McpOauth {
+            let token = Self::bearer(curl, secrets, ep, force_refresh)?;
+            parts
+                .headers
+                .push(("Authorization".to_owned(), format!("Bearer {token}")));
+        }
+        Ok(parts)
+    }
+
+    /// The server's own OAuth: a valid access token (refreshed when it expired or `force_refresh`).
     fn bearer(
         curl: &std::path::Path,
         secrets: &dyn SecretAccess,
         ep: &Endpoint,
         force_refresh: bool,
-    ) -> Result<Option<String>, RemoteError> {
-        if ep.auth == McpAuth::None {
-            return Ok(None);
-        }
+    ) -> Result<String, RemoteError> {
         let tokens = Self::tokens(secrets, ep, true)?.ok_or(RemoteError::NeedsLogin)?;
         let now = now();
         if !force_refresh && !tokens.expired(now) {
-            return Ok(Some(tokens.access_token));
+            return Ok(tokens.access_token);
         }
         let refresh = tokens.refresh_token.clone().ok_or(RemoteError::NeedsLogin)?;
         let body = pure::form(&[
@@ -482,14 +535,14 @@ impl Remote {
         let new = Tokens::from_answer(&answer, now, &tokens.client_id, &tokens.token_endpoint, Some(&refresh))
             .ok_or(RemoteError::NeedsLogin)?;
         Self::save_tokens(secrets, ep, &new);
-        Ok(Some(new.access_token))
+        Ok(new.access_token)
     }
 
     fn post(
         curl: &std::path::Path,
         url: &str,
         connect_to: Option<&String>,
-        bearer: Option<&str>,
+        login: Option<&Parts>,
         session: Option<&str>,
         body: &Value,
     ) -> Result<HttpResponse, RemoteError> {
@@ -498,24 +551,21 @@ impl Remote {
             ("Accept".to_owned(), "application/json, text/event-stream".to_owned()),
             ("MCP-Protocol-Version".to_owned(), pure::PROTOCOL_VERSION.to_owned()),
         ];
-        if let Some(token) = bearer {
-            headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
-        }
         if let Some(id) = session {
             headers.push(("Mcp-Session-Id".to_owned(), id.to_owned()));
         }
-        send(
-            curl,
-            &Request {
-                method: "POST",
-                url: url.to_owned(),
-                headers,
-                body: Some(body.to_string()),
-                connect_to: connect_to.cloned(),
-                options: Vec::new(),
-            },
-        )
-        .map_err(RemoteError::Unreachable)
+        let mut request = Request {
+            method: "POST",
+            url: url.to_owned(),
+            headers,
+            body: Some(body.to_string()),
+            connect_to: connect_to.cloned(),
+            options: Vec::new(),
+        };
+        if let Some(parts) = login {
+            parts.clone().apply(&mut request);
+        }
+        send(curl, &request).map_err(RemoteError::Unreachable)
     }
 
     /// One JSON-RPC request; initializes the session first when needed, refreshes an expired token once and
@@ -550,7 +600,8 @@ impl Remote {
         let curl = molecp_engine::config::Tools::curl()
             .ok_or_else(|| RemoteError::Failed("curl is not installed (MoleCP → Requirements)".into()))?;
         let (url, connect_to) = Self::target(app, ep)?;
-        let mut bearer = Self::bearer(&curl, secrets, ep, false)?;
+        let mut login = self.auth_parts(app, &curl, secrets, ep, false)?;
+        let oauth = ep.login.auth == HttpAuth::McpOauth;
         for attempt in 0..3 {
             let session = locked(&self.sessions).get(&ep.key).cloned();
             let session = if let Some(s) = session {
@@ -558,9 +609,9 @@ impl Remote {
             } else {
                 {
                     let init = pure::initialize_request(1, &self.version);
-                    let response = Self::post(&curl, &url, connect_to.as_ref(), bearer.as_deref(), None, &init)?;
-                    if response.status == 401 && ep.auth == McpAuth::Oauth && attempt == 0 {
-                        bearer = Self::bearer(&curl, secrets, ep, true)?;
+                    let response = Self::post(&curl, &url, connect_to.as_ref(), Some(&login), None, &init)?;
+                    if response.status == 401 && oauth && attempt == 0 {
+                        login = self.auth_parts(app, &curl, secrets, ep, true)?;
                         continue;
                     }
                     check_status(&response)?;
@@ -571,7 +622,7 @@ impl Remote {
                         &curl,
                         &url,
                         connect_to.as_ref(),
-                        bearer.as_deref(),
+                        Some(&login),
                         Some(&id).filter(|s| !s.is_empty()).map(String::as_str),
                         &note,
                     );
@@ -585,7 +636,7 @@ impl Remote {
                 &curl,
                 &url,
                 connect_to.as_ref(),
-                bearer.as_deref(),
+                Some(&login),
                 Some(session.as_str()).filter(|s| !s.is_empty()),
                 &body,
             )?;
@@ -593,8 +644,8 @@ impl Remote {
                 404 if attempt < 2 => {
                     locked(&self.sessions).remove(&ep.key);
                 }
-                401 if ep.auth == McpAuth::Oauth && attempt == 0 => {
-                    bearer = Self::bearer(&curl, secrets, ep, true)?;
+                401 if oauth && attempt == 0 => {
+                    login = self.auth_parts(app, &curl, secrets, ep, true)?;
                     locked(&self.sessions).remove(&ep.key);
                 }
                 _ => {
@@ -649,9 +700,55 @@ impl Remote {
         )
     }
 
-    /// OAuth 2.1 login (user's click): discovery, dynamic client registration, browser with PKCE, code on a loopback
-    /// listener, token exchange. `open_url` opens the system browser. Blocks until done (≤ 5 minutes).
+    /// "Test Login" (the user's click): a fresh session with the login – `initialize` and `tools/list` (the tool cache
+    /// is refreshed on the way, like "Fetch Tools").
+    pub fn test_login(&self, app: &dyn TunnelInfo, secrets: &dyn SecretAccess, ep: &Endpoint) -> LoginTest {
+        self.forget(ep);
+        match self.refresh_tools(app, secrets, ep) {
+            Ok(cache) => LoginTest::new(
+                TestOutcome::Ok,
+                format!("Login accepted – the server offers {} tools", cache.tools.len()),
+            ),
+            Err(RemoteError::NeedsLogin) => {
+                let has_value = http_login::ready(&ep.login, http_login::state(secrets, &ep.secret_account()));
+                if has_value == Some(true) {
+                    LoginTest::new(
+                        TestOutcome::Refused,
+                        "Login refused – the server answered HTTP 401 / 403",
+                    )
+                } else {
+                    LoginTest::missing(&ep.login, &LoginError::NeedsLogin)
+                }
+            }
+            Err(RemoteError::LoginLocked) => LoginTest::missing(&ep.login, &LoginError::Locked),
+            Err(e) => LoginTest::new(TestOutcome::Failed, e.text(ep)),
+        }
+    }
+
+    /// The browser / device login of the server's kind (user's click or an approved request). `open_url` opens the
+    /// system browser, `show(user code, URL)` tells the user a device code. Blocks until done (≤ 15 minutes).
     pub fn login(
+        &self,
+        app: &dyn TunnelInfo,
+        secrets: &dyn SecretAccess,
+        ep: &Endpoint,
+        open_url: &dyn Fn(&str) -> Result<(), String>,
+        show: &dyn Fn(&str, &str),
+    ) -> Result<(), String> {
+        let account = ep.secret_account();
+        let result = match ep.login.auth {
+            HttpAuth::McpOauth => self.login_server_oauth(app, secrets, ep, open_url),
+            HttpAuth::OauthCode | HttpAuth::Oidc => self.logins.login_browser(secrets, &account, &ep.login, open_url),
+            HttpAuth::OauthDevice => self.logins.login_device(secrets, &account, &ep.login, show),
+            _ => Err(format!("{} has no browser login", ep.title())),
+        };
+        self.forget(ep);
+        result
+    }
+
+    /// The server's own OAuth 2.1 (`auth: oauth`): discovery, dynamic client registration, browser with PKCE, code on
+    /// a loopback listener, token exchange.
+    fn login_server_oauth(
         &self,
         app: &dyn TunnelInfo,
         secrets: &dyn SecretAccess,

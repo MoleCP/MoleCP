@@ -120,7 +120,9 @@ pub fn tools(settings: &Settings) -> Vec<Value> {
     vec![
         json!({
             "name": READ_TOOL,
-            "description": "Read MoleCP's configuration before proposing a change. Without `name`: a compact list of the \
+            "description": "Read MoleCP's configuration – connections (servers) with their modules (MCP servers, APIs, \
+                databases, port forwards, files, logs), Monitor checks, glossary terms – before adding or changing \
+                one. Without `name`: a compact list of the \
                 items of the area (connections with host and modules, Monitor checks, glossary terms). With `name`: one \
                 item in its file format (YAML) plus its `revision` – send both back with propose_config_change \
                 (action change). Contains no passwords or keys – MoleCP's files hold none.",
@@ -135,13 +137,15 @@ pub fn tools(settings: &Settings) -> Vec<Value> {
         }),
         json!({
             "name": PROPOSE_TOOL,
-            "description": "Propose adding or changing one item of MoleCP's configuration. The user sees the proposal \
+            "description": "Add or change a connection (server) or one of its modules – an MCP server, an API, a \
+                database, a port forward –, a Monitor check or a glossary term in MoleCP: propose it, the user sees the proposal \
                 with its differences and risks in a dialog and decides; nothing changes without their click (the call \
                 waits for the decision, up to 10 minutes). Invalid proposals are refused at once with the problems – fix \
                 them and propose again. `yaml`: ONE item in the file format exactly as read_config shows it (a list item \
                 `- name: …` / `- term: …`). For `change` send the complete item with its `id` (connections, checks) and \
                 the `revision` read_config gave. Items cannot be deleted. Never put passwords, tokens or key contents \
-                into a proposal – login values are entered by the user in MoleCP.",
+                into a proposal – login values are entered by the user in MoleCP (Connections → the module → Your \
+                settings). read_config without `name` shows the format of new connections and modules.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -609,6 +613,7 @@ fn read_connections(ctx: &Context<'_>, name: Option<&str>) -> Result<String, Str
         out.push_str(&line);
         out.push('\n');
     }
+    out.push_str(NEW_CONNECTION_FORMAT);
     let mut ports: Vec<i64> = file
         .servers()
         .iter()
@@ -626,6 +631,36 @@ fn read_connections(ctx: &Context<'_>, name: Option<&str>) -> Result<String, Str
     }
     Ok(out)
 }
+
+/// How a new connection and its modules look (connections.yaml, `.ai/rules/40-connections.md`) – assistants guessed
+/// keys before (seen 2026-12-15: an MCP server with an `x-api-key` header). Only what a proposal may contain: never
+/// login values. Every key here must load – `format_reference_loads` checks it.
+const NEW_CONNECTION_FORMAT: &str = "
+Format of a new connection (propose_config_change, action add – one list item, no id needed):
+- name: billing-tools             # letters digits . _ - ; no host = reached by URL (MCP servers, APIs, local folders)
+  group: tools                    # optional
+  host: app1.example.com          # optional: SSH login; then `user`, `port`, `via` (a jump host) may follow
+  modules:
+    - type: mcp                   # remote MCP server
+      name: common
+      url: https://mcp.example.com/mcp
+      local-port: 48980           # optional, only with host: through a tunnel of this connection
+      auth: api-key               # none | oauth (the server's own) | api-key | bearer | basic | digest | ntlm |
+                                  # negotiate | oauth-client | oauth-code | oauth-device | oidc | aws-sigv4
+      key-in: header              # api-key: header | query | cookie
+      key-name: x-api-key         # api-key: the header / parameter / cookie name
+    - type: api                   # REST API from an OpenAPI / Swagger description
+      name: billing
+      base-url: https://api.example.com/v2
+      spec: /openapi.json         # path on the API, an https URL, or file
+      auth: bearer                # same kinds as above except oauth
+      ai: auto                    # auto | named | off
+  Further login keys: user (basic, digest, ntlm), token-url, client-id, scopes (oauth-client, oauth-code,
+  oauth-device), authorization-url, device-url, discovery-url (oidc), region + service (aws-sigv4), mtls: yes.
+  Other module types: terminal, files, mount, database, forward, logs, folder – read a connection that has one.
+  The key, token or password itself is never part of a proposal: after the user applied it, they enter it in
+  MoleCP (Connections → the module → Your settings) and can check it with Test Login there.
+";
 
 fn read_monitor(ctx: &Context<'_>, name: Option<&str>) -> Result<String, String> {
     let file = monitor_file(ctx)?;
@@ -1228,6 +1263,18 @@ mod tests {
         let parsed = parse_term(&block).unwrap();
         assert_eq!(parsed.description, term.description);
         assert_eq!(parsed.topic, "finance");
+    }
+
+    #[test]
+    fn format_reference_loads() {
+        // the example of read_config must be a valid connection: what an assistant copies is accepted
+        let start = NEW_CONNECTION_FORMAT.find("- name:").unwrap();
+        let end = NEW_CONNECTION_FORMAT.find("  Further login keys").unwrap();
+        let item = &NEW_CONNECTION_FORMAT[start..end];
+        let file = format!("format: molecp-connections\nversion: 1\nconnections:\n{item}");
+        let loaded = molecp_core::connections::load(&file).unwrap();
+        assert_eq!(loaded.connections.len(), 1);
+        assert_eq!(loaded.connections[0].modules.len(), 2);
     }
 
     #[test]

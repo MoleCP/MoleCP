@@ -215,6 +215,95 @@ fn full_and_reduced_modes_count_the_same() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A wildcard file name (ADR 0062 addendum 2026-12-15): every matching log is read, nothing else in the folder; the
+/// newest rows are chosen by time although the file written last holds the older lines.
+#[test]
+fn wildcard_reads_several_logs() {
+    let has = |t: &str| {
+        Command::new(t)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !has("jq") || !has("gzip") {
+        eprintln!("jq / gzip missing – skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("molecp-logs-wildcard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let newer: String = (100..200).map(|i| access_line(i) + "\n").collect();
+    let older: String = (0..100).map(|i| access_line(i) + "\n").collect();
+    std::fs::write(dir.join("b.access.log"), newer).unwrap();
+    Command::new("touch")
+        .args(["-t", "202612120900"])
+        .arg(dir.join("b.access.log"))
+        .status()
+        .unwrap();
+    std::fs::write(dir.join("a.access.log"), older).unwrap();
+    std::fs::write(dir.join("error.log"), "not an access line\n").unwrap();
+
+    let module = LogModule {
+        name: "sites".into(),
+        format: LogFormat::Pattern,
+        path: Some(format!("{}/*.access.log", dir.display())),
+        rotated: true,
+        pattern: Some(COMBINED.into()),
+        columns: vec![],
+        delimiter: CsvDelimiter::Comma,
+        database: None,
+        table: None,
+        time_field: None,
+        ai: AiAccess::Named,
+        mask_ips: false,
+        max_transfer_mb: None,
+        max_seconds: None,
+        max_rows: None,
+    };
+    let source = LogSource {
+        id: "log:web/sites".into(),
+        connection: "web".into(),
+        connection_id: "C1".into(),
+        server: Some("web".into()),
+        module,
+        ai: AiAccess::Named,
+        connect: true,
+    };
+    let lim = limits(&Settings::default(), &source.module);
+    let rows = Request {
+        query: Query::new(vec![], None, None, None).unwrap(),
+        mode: EvalMode::Rows {
+            limit: 5,
+            fields: None,
+            by_time: false,
+        },
+    };
+    for with_jq in [true, false] {
+        let server = LocalServer {
+            path_env: tool_dir(&dir, with_jq),
+            open: Mutex::new(HashMap::new()),
+        };
+        let folder = dir.join(if with_jq { "cat-jq" } else { "cat-nojq" });
+        std::fs::create_dir_all(&folder).unwrap();
+        let logs = Logs::new(folder);
+        logs.open(&server, &source).unwrap();
+        assert!(logs.current(&server, &source).unwrap().ends_with("/a.access.log"));
+        let report = logs.run(&server, &source, &rows, &lim).unwrap();
+        assert_eq!(report.files.len(), 2, "{report:?}");
+        assert_eq!(report.outcome.matched, 200, "{report:?}");
+        let times: Vec<i64> = report.outcome.rows.iter().map(|r| r.t.unwrap()).collect();
+        let last = report.outcome.last.unwrap();
+        assert_eq!(
+            times,
+            (0..5).rev().map(|m| last - m * 60_000).collect::<Vec<_>>(),
+            "with jq: {with_jq}"
+        );
+        let catalog = logs.refresh_catalog(&server, &source).unwrap();
+        assert_eq!(catalog.files.len(), 2);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The Data tab's live view (ADR 0062 addendum): appended lines arrive, a replaced file is read from its start,
 /// conditions filter – over the shell script (`ls` + `tail -c`) and over "SFTP" (`stat` + `read_from`).
 #[test]

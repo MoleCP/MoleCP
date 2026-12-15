@@ -25,7 +25,7 @@ export function targetKey(e: McpLogEntry): string {
 export function targetTitle(kind: McpLogKind, target: string): string {
   if (kind === "catalog") return "Catalog & glossary";
   if (target) return target;
-  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : kind === "logs" ? "Server logs" : kind === "batch" ? "Parallel calls" : "Other";
+  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : kind === "api" ? "APIs" : kind === "logs" ? "Logs" : kind === "batch" ? "Parallel calls" : "Other";
 }
 export const clientTitle = (e: McpLogEntry) => e.client || "AI assistant";
 
@@ -198,7 +198,7 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   /** Calls that ended since the Activity tab was last looked at – the badge in the tab bar */
   const seenAt = ref(Date.now());
   const unseen = computed(() => live.value.filter((e) => !isRunning(e) && endTime(e) > seenAt.value));
-  const unseenProblems = computed(() => unseen.value.filter((e) => e.status !== "ok").length);
+  const unseenProblems = computed(() => unseen.value.filter((e) => e.status !== "ok" && e.status !== "cancelled").length);
   function markSeen() {
     seenAt.value = Date.now();
   }

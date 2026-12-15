@@ -9,6 +9,7 @@ import { basename, portsText } from "../../lib/format";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import BrowserButton from "../connect/BrowserButton.vue";
+import PanelAiRows from "./PanelAiRows.vue";
 import Icon from "../ui/Icon.vue";
 import Spinner from "../ui/Spinner.vue";
 import Switch from "../ui/Switch.vue";
@@ -25,7 +26,7 @@ const dot = computed(() => {
   const v = s.value;
   if (v.tunnel.state === "failed" || v.mount.state === "failed") return "red";
   if (v.tunnel.state === "connecting" || v.mount.state === "busy") return "orange";
-  if (v.tunnel.state === "connected" || mounted.value || v.session.state === "ready") return "green";
+  if (v.tunnel.state === "connected" || mounted.value || v.session.state === "ready" || o.aiOpen(v)) return "green";
   return "";
 });
 const retryIn = useSecondsUntil(() => s.value.mount.retryAt);
@@ -164,6 +165,8 @@ function context(e: MouseEvent) {
       </span>
     </div>
   </template>
+  <!-- log and file sources AI assistants may read (ADR 0066) -->
+  <PanelAiRows v-if="server.ai.length" :server="server" />
 </template>
 
 <style scoped>

@@ -204,3 +204,38 @@ in the Data browser, e.g. to watch the access / error logs?").
 - Engine events per line to the UI: CPU and event floods (`25-rust.md`); the window pulls in batches instead.
 - `inotify` / `tail -f` on the server: not on every system, BusyBox differences – a short request every few seconds
   costs one mux session.
+
+## Addendum 2026-12-15: wildcards in the file name
+
+**Context:** The user wants one module for several logs of the same format (translated: "Could we use wildcards, e.g.
+`/var/log/nginx/*.access.log`? I don't insist on `*` – any fitting character will do.").
+
+**Decision:**
+- A module's `path` may hold `*` (any characters) and `?` (one character) **in the file name only**
+  (`log_format::path_problem`). Folders never hold one, `[` is refused (no character classes), and a name of wildcards
+  only (`/var/log/*`) is refused – it would take binary files like `wtmp`. `*` / `?` were chosen because they are what
+  `find -name` and every shell already mean by them; a second syntax would need translating.
+- The pattern reaches the server only as the `-name` argument of the fixed listing script (`log_cmd::list_files`,
+  still one quoted positional parameter, no shell expansion). Every reading script (sample, runs, tail, follow) takes
+  concrete files from that listing; `log_cmd::path_ok` refuses `*` / `?` there, `pattern_ok` allows them for the
+  listing only. The listing's output is checked locally with `log_format::name_matches` (folder + `<name>*`), the
+  SFTP-only mode filters its folder listing with the same function.
+- `rotated: yes` keeps meaning `<name>*` – with a pattern `*.access.log*`.
+- Runs read every chosen file one after another (oldest first, the time window still skips old files). Counts and
+  groups do not depend on the order; **rows** do: with a pattern the newest rows are chosen by the lines' time
+  (`eval::Mode::Rows { by_time }`, jq `$p.by_time`, stable, lines without time count as oldest) – the file written
+  last may hold older lines than another one.
+- Sample, preview, the catalog's time range and the live view use one file: the newest file the name matches itself
+  (`Logs::current` – not a rotated copy, not `.gz`). The live view names it in its status line.
+
+**Also fixed:** the listing helper chose GNU `-printf` / `stat -c` / BSD `stat -f` by the exit status of the listing
+itself (`a || b || c`). GNU find ends with 1 after printing everything when one folder below cannot be read (or when
+`head` closes the pipe), so the next variant listed everything again – "Detect Logs…" showed each file twice (three
+times on some systems: GNU `stat -f` prints file system data). The variant is now chosen once by a probe on `/`;
+`parse_detect` drops repeated paths.
+
+**Rejected:**
+- Wildcards in folders (`/var/log/*/access.log`): a recursive listing, more files than the run limits are made for,
+  and paths the user never looked at.
+- Following several files in the live view at once: one position per file, interleaved lines – much more for a view
+  the user can switch to the file they care about.

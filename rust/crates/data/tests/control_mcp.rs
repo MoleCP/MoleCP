@@ -254,7 +254,7 @@ fn mcp_stdio_round_trip() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(replies.len(), 7, "the notification and the garbage line get no answer");
-    // calls run on threads of their own (ADR 0066) – answers come in any order
+    // calls run on threads of their own (ADR 0068) – answers come in any order
     let by_id = |id: Value| replies.iter().find(|r| r["id"] == id).unwrap().clone();
     let replies = [
         by_id(json!(1)),
@@ -284,7 +284,7 @@ fn mcp_stdio_round_trip() {
     assert!(text.contains("tracking.PageViews") && text.contains("dbsrv"), "{text}");
     let list = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(list.starts_with("TEAM RULES"));
-    // connect_server (id 5) runs at the same time (ADR 0066) – the tunnel may be up already
+    // connect_server (id 5) runs at the same time (ADR 0068) – the tunnel may be up already
     assert!(list.contains("dbsrv\tsales\tdbalias\tMySQL\t3399\t"), "{list}");
     assert!(list.contains("(1 more server(s) in MoleCP are not selected for Connect"));
     assert_eq!(
@@ -433,7 +433,7 @@ fn activity_log_records_requests_not_answers() {
         "no answer content: {text}"
     );
     let mut entries = log.day(&days[0].day, None, 10);
-    // the calls ran in parallel (ADR 0066): start and end order differ from run to run – the query first
+    // the calls ran in parallel (ADR 0068): start and end order differ from run to run – the query first
     let rank = |tool: &str| {
         ["query", "connect_server", "list_servers"]
             .iter()
@@ -546,7 +546,7 @@ fn tool_list_change_reaches_a_running_session() {
     assert_eq!(notices, 1, "one notice per change");
 }
 
-/// `run_parallel` (ADR 0066): the parts run like single calls, the answer has all of them, the activity log keeps
+/// `run_parallel` (ADR 0068): the parts run like single calls, the answer has all of them, the activity log keeps
 /// the batch and each part; switched off it refuses, and a batch that was collected is gone.
 #[test]
 fn run_parallel_answers_all_parts_and_logs_them() {
@@ -640,7 +640,7 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// `--mcp` is a relay (ADR 0067): it answers by itself while the app does not run, reaches the MCP server inside the
+/// `--mcp` is a relay (ADR 0069): it answers by itself while the app does not run, reaches the MCP server inside the
 /// app once it does, answers a call cut off by a stop, and after the app came back tells the client
 /// `tools/list_changed` and relays again – without a new process.
 #[test]

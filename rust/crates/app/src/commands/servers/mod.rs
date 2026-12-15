@@ -20,6 +20,7 @@ pub mod export;
 pub mod file_sources;
 pub mod log_sources;
 pub mod mcp_log;
+pub mod module_login;
 pub mod monitor;
 pub mod pin_retries;
 pub mod remote_mcp;
@@ -50,6 +51,11 @@ pub const COMMANDS: &[&str] = &[
     "api_login",
     "api_pick_file",
     "api_operation_text",
+    "module_login",
+    "module_login_save",
+    "module_login_browser",
+    "module_login_test",
+    "module_login_pick_file",
     "remote_mcp_list",
     "remote_mcp_login",
     "remote_mcp_logout",
@@ -83,6 +89,7 @@ pub const COMMANDS: &[&str] = &[
     "mcp_log_day",
     "mcp_log_delete",
     "mcp_log_open_folder",
+    "mcp_log_cancel",
     "reset_preview",
     "reset_run",
     "reset_quit",
@@ -162,6 +169,11 @@ pub fn handler() -> Handler {
         api::api_login,
         api::api_pick_file,
         api::api_operation_text,
+        module_login::module_login,
+        module_login::module_login_save,
+        module_login::module_login_browser,
+        module_login::module_login_test,
+        module_login::module_login_pick_file,
         remote_mcp::remote_mcp_list,
         remote_mcp::remote_mcp_login,
         remote_mcp::remote_mcp_logout,
@@ -195,6 +207,7 @@ pub fn handler() -> Handler {
         mcp_log::mcp_log_day,
         mcp_log::mcp_log_delete,
         mcp_log::mcp_log_open_folder,
+        mcp_log::mcp_log_cancel,
         reset::reset_preview,
         reset::reset_run,
         reset::reset_quit,

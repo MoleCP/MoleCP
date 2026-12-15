@@ -3,8 +3,9 @@
 // Your settings): login (OAuth, opens the browser on click only), fetch the tools, review them (read / write /
 // excluded; the server's readOnlyHint is only a suggestion), write access on this device with a warning. Only
 // reviewed, unchanged tools reach the AI assistant and the Data tab.
-import { ref } from "vue";
-import { api, type RemoteServerView, type ToolAccess } from "../../lib/api";
+import { computed, ref } from "vue";
+import { api, type RemoteServerView, type RemoteToolView, type ToolAccess } from "../../lib/api";
+import { wordsQuery } from "../../lib/search";
 import { thisDevice } from "../../lib/platform";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
@@ -35,15 +36,39 @@ async function run(what: string, f: () => Promise<RemoteServerView>) {
   }
 }
 const s = () => props.server;
-const choice = (tool: string, fallback: ToolAccess) => choices.value[tool] ?? fallback;
+/** A new tool the server does not mark (no readOnlyHint) gets no suggestion: the MCP default would be "may write", and
+ *  one "Confirm" took that for all 74 tools of a server, none reached the assistant (2026-12-15). The user chooses. */
+const open = (t: RemoteToolView) => t.state === "new" && t.readOnlyHint === null;
+const choice = (t: RemoteToolView): ToolAccess | null => choices.value[t.name] ?? (open(t) ? null : t.access);
 function choose(tool: string, access: ToolAccess) {
   choices.value = { ...choices.value, [tool]: access };
 }
-const changed = () => s().tools.filter((t) => t.state !== "confirmed" || choices.value[t.name] !== undefined);
+/** What "Confirm" sends: own choices, and the suggestions of the server-marked and changed tools – never an open one. */
+const changed = () =>
+  s().tools.filter((t) => choice(t) !== null && (t.state !== "confirmed" || choices.value[t.name] !== undefined));
+const undecided = computed(() => s().tools.filter((t) => choice(t) === null).length);
 function confirm() {
-  const decisions = changed().map((t) => ({ tool: t.name, access: choice(t.name, t.access) }));
+  const decisions = changed().flatMap((t) => {
+    const access = choice(t);
+    return access ? [{ tool: t.name, access }] : [];
+  });
   void run("review", () => api.remoteMcpReview(s().key, decisions));
 }
+const search = ref("");
+const shown = computed(() => {
+  const q = wordsQuery(search.value);
+  return s().tools.filter((t) => q.matches(t.name, t.description));
+});
+/** Bulk choice for all tools, or the shown ones after a search (e.g. every `get-…` tool). */
+function chooseShown(access: ToolAccess) {
+  const next = { ...choices.value };
+  for (const t of shown.value) next[t.name] = access;
+  choices.value = next;
+}
+/** Tools set to Write while writing tools are off on this device: never offered – not even for reading, since MoleCP
+ *  cannot keep an MCP tool from writing (ADR 0034 addendum 2026-12-15). */
+const writeHidden = computed(() => (s().writeAccess ? 0 : s().tools.filter((t) => choice(t) === "write").length));
+const unhinted = computed(() => s().tools.filter((t) => t.readOnlyHint === null).length);
 const tunnelDown = () => !!s().tunnelServer && s().tunnelState !== "connected";
 const STATE: Record<string, { text: string; cls: string }> = {
   new: { text: "new", cls: "orange" },
@@ -105,20 +130,38 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
         <Icon name="warning" :size="12" :class="server.writeAccess ? 'orange' : 'muted'" /> Allow writing tools on {{ thisDevice() }}
       </label>
     </div>
+    <p v-if="unhinted && server.tools.some(open)" class="muted small">
+      {{ unhinted === server.tools.length ? "The server marks none of its tools" : `The server does not mark ${unhinted} of its tools` }}
+      as read only or writing – choose Read, Write or Excluded for those yourself. Read tools are offered without asking;
+      choose Write for any tool that may change something.
+    </p>
+    <div v-if="server.tools.length" class="row tools-head">
+      <input v-if="server.tools.length > 8" v-model="search" class="grow" placeholder="Search tools – name, description; | for alternatives" />
+      <span v-else class="grow"></span>
+      <span class="muted small">{{ search.trim() ? `set ${shown.length} shown:` : "set all:" }}</span>
+      <button v-for="a in ACCESS" :key="a.value" class="link small" @click="chooseShown(a.value)">{{ a.label }}</button>
+    </div>
     <table v-if="server.tools.length" class="tools">
-      <tr v-for="t in server.tools" :key="t.name">
+      <tr v-for="t in shown" :key="t.name">
         <td class="tname mono">{{ t.name }}</td>
         <td class="tdesc muted small">{{ t.description }}<span v-if="t.readOnlyHint !== null" class="hint"> · server says: {{ t.readOnlyHint ? "read only" : "may write" }}</span></td>
         <td class="tstate small" :class="STATE[t.state]?.cls">{{ STATE[t.state]?.text }}</td>
         <td>
-          <select :value="choice(t.name, t.access)" @change="choose(t.name, ($event.target as HTMLSelectElement).value as ToolAccess)">
+          <select :value="choice(t) ?? ''" :class="{ open: choice(t) === null }" @change="choose(t.name, ($event.target as HTMLSelectElement).value as ToolAccess)">
+            <option v-if="choice(t) === null" value="" disabled>Choose…</option>
             <option v-for="a in ACCESS" :key="a.value" :value="a.value">{{ a.label }}</option>
           </select>
         </td>
       </tr>
     </table>
+    <div v-if="writeHidden" class="row small warn">
+      <Icon name="warning" :size="12" class="orange" />
+      <span class="orange grow">{{ writeHidden }} tool{{ writeHidden === 1 ? " has" : "s have" }} write access, but writing is
+        switched off for this server on {{ thisDevice() }} – {{ writeHidden === 1 ? "it is" : "they are" }} not offered to your assistant.</span>
+      <button class="btn" :disabled="busy !== null" @click="confirmWrite = true"><Icon name="warning" />Allow writing tools…</button>
+    </div>
     <div v-if="server.tools.length" class="row foot">
-      <span class="muted small grow">{{ server.pending ? `${server.pending} tool${server.pending === 1 ? " is" : "s are"} waiting for your review and not offered until then.` : "All tools reviewed." }}</span>
+      <span class="muted small grow">{{ undecided ? `${undecided} tool${undecided === 1 ? " needs" : "s need"} your choice. ` : "" }}{{ server.pending ? `${server.pending} tool${server.pending === 1 ? " is" : "s are"} waiting for your review and not offered until then.` : "All tools reviewed." }}</span>
       <button class="btn primary" :disabled="busy !== null || changed().length === 0" @click="confirm()"><Icon name="check" />Confirm {{ changed().length || "" }}</button>
     </div>
 
@@ -141,7 +184,8 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
 .head { gap: 8px; }
 .sub { gap: 8px; }
 .title { font-weight: 600; }
-.write { gap: 8px; }
+.write, .tools-head, .warn { gap: 8px; }
+select.open { color: var(--faint); }
 .tools { width: 100%; border-collapse: collapse; }
 .tools td { padding: 4px 6px; border-top: 0.5px solid var(--line); vertical-align: top; }
 .tname { white-space: nowrap; }

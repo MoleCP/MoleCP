@@ -24,6 +24,7 @@ use tauri_plugin_opener::OpenerExt as _;
 use super::Handler;
 use crate::core::AppCore;
 
+pub mod ai;
 pub mod browser;
 pub mod diagnostics;
 pub mod known_hosts;
@@ -67,6 +68,9 @@ pub const COMMANDS: &[&str] = &[
     "tunnels_disconnect_all",
     "group_connect",
     "group_disconnect",
+    "ai_access",
+    "ai_end_access",
+    "ai_end_all",
     "terminal_open",
     "terminal_close",
     "terminals_close_all",
@@ -148,6 +152,9 @@ pub fn handler() -> Handler {
         tunnels_disconnect_all,
         group_connect,
         group_disconnect,
+        ai_access,
+        ai_end_access,
+        ai_end_all,
         terminal_open,
         terminal_close,
         terminals_close_all,
@@ -392,6 +399,28 @@ pub fn connect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
             }
         }
     }
+    // AI access (ADR 0066) logs in one source after another – off this thread, errors as an alert
+    let ai: Vec<String> = ai::members(core, &group.server_ids)
+        .into_iter()
+        .filter(|a| a.state == "off")
+        .map(|a| a.id)
+        .collect();
+    if !ai.is_empty() {
+        let app = core.app.clone();
+        let name = group.name.clone();
+        std::thread::spawn(move || {
+            let Some(core) = app.try_state::<AppCore>() else { return };
+            if let Err(message) = ai::access(&core, &ai) {
+                let _ = app.emit(
+                    "engine",
+                    Event::Alert {
+                        title: format!("AI access of “{name}” failed"),
+                        message,
+                    },
+                );
+            }
+        });
+    }
     Ok(())
 }
 
@@ -405,6 +434,9 @@ pub fn disconnect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
     let snapshot = core.engine.snapshot();
     for entry in &group.server_ids {
         let (id, part) = fav::member(entry);
+        if part == fav::Part::Ai {
+            continue;
+        }
         let Some(status) = snapshot.servers.iter().find(|s| s.id == id) else {
             continue;
         };
@@ -425,6 +457,14 @@ pub fn disconnect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
         {
             core.engine.unmount(&status.id);
         }
+    }
+    let ai: Vec<String> = ai::members(core, &group.server_ids)
+        .into_iter()
+        .filter(overview::AiSourceView::is_open)
+        .map(|a| a.id)
+        .collect();
+    if !ai.is_empty() {
+        ai::end_access(core, &ai)?;
     }
     Ok(())
 }
@@ -751,6 +791,41 @@ async fn group_connect(app: AppHandle, group: String) -> CmdResult<()> {
 #[tauri::command]
 async fn group_disconnect(app: AppHandle, group: String) -> CmdResult<()> {
     blocking(app, move |core| disconnect_group(core, &group)).await
+}
+
+/// "Access" / "Access all" of AI sources in Connect and the menu bar (ADR 0066).
+#[tauri::command]
+async fn ai_access(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
+    let ids = ai_ids(ids)?;
+    blocking(app, move |core| ai::access(core, &ids)).await
+}
+
+#[tauri::command]
+async fn ai_end_access(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
+    let ids = ai_ids(ids)?;
+    blocking(app, move |core| ai::end_access(core, &ids)).await
+}
+
+#[tauri::command]
+async fn ai_end_all(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        ai::end_all(core);
+        Ok(())
+    })
+    .await
+}
+
+/// Source ids from the web view: a short list of plain ids (`log:…`, `files:…`).
+fn ai_ids(ids: Vec<String>) -> CmdResult<Vec<String>> {
+    if ids.is_empty() || ids.len() > 200 {
+        return Err("No sources to access".into());
+    }
+    for id in &ids {
+        if id.is_empty() || id.len() > 300 || molecp_core::text::has_control_characters(id) {
+            return Err("Invalid source id".into());
+        }
+    }
+    Ok(ids)
 }
 
 #[tauri::command]
@@ -1576,6 +1651,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 75);
+        assert_eq!(COMMANDS.len(), 78);
     }
 }

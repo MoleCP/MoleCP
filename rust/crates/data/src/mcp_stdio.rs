@@ -1,12 +1,12 @@
 //! The MCP server (JSON-RPC 2.0, one message per line) for Claude Code, Claude Desktop, Codex and the other clients.
-//! It runs **inside the app** (ADR 0067): `molecp-cli --mcp` is only a relay (`mcp_relay`) that hands the client's
+//! It runs **inside the app** (ADR 0069): `molecp-cli --mcp` is only a relay (`mcp_relay`) that hands the client's
 //! lines to the control socket (`{"op":"mcpSession"}`), and the app runs [`run`] on that connection – so an app
 //! update changes the MCP server at once, and an assistant never keeps a former version. Read-only: the tools answer
 //! from the glossary and the catalog files; tunnels and queries go to the control handler (approval dialog,
 //! read-only check, the database login's password stays in the app – ADR 0015, 0019, 0025). Tool texts and scope
 //! rules: `molecp_catalog::mcp`.
 //!
-//! Every `tools/call` runs on a thread of its own (ADR 0066): an assistant that sends several calls in one turn gets
+//! Every `tools/call` runs on a thread of its own (ADR 0068): an assistant that sends several calls in one turn gets
 //! them in parallel, within the user's limits (`Gate`: calls at once overall, per server, one per target); calls that
 //! wait for the user (`connect_server` waits up to 3 minutes for the tunnel) take no place. `run_parallel` runs a
 //! batch of reading calls and answers with all of them (or the finished ones after `wait` seconds).
@@ -42,7 +42,7 @@ use crate::updater::date_text;
 /// How the MCP server reaches the control handler.
 #[derive(Clone)]
 pub enum Link {
-    /// Inside the app (ADR 0067): requests go straight to the handler; `requester` and `session` name the relay's
+    /// Inside the app (ADR 0069): requests go straight to the handler; `requester` and `session` name the relay's
     /// client (approval dialogs, activity log).
     App {
         handler: Arc<control::ControlHandler>,
@@ -85,7 +85,7 @@ pub struct McpEnv {
 }
 
 impl McpEnv {
-    /// The session of one relay connection inside the app (ADR 0067).
+    /// The session of one relay connection inside the app (ADR 0069).
     pub fn in_app(
         handler: Arc<control::ControlHandler>,
         requester: Option<String>,
@@ -110,7 +110,7 @@ impl McpEnv {
     /// One request to the control handler (`None` = no app answers – only over a socket).
     pub fn request(&self, request: &Value) -> Option<Value> {
         match &self.link {
-            Link::App { handler, requester, .. } => Some(handler.handle(request, requester.as_deref())),
+            Link::App { handler, requester, .. } => Some(handler.handle_call(request, requester.as_deref())),
             Link::Socket(path) => control::send(path, request),
         }
     }
@@ -166,7 +166,7 @@ fn signature(remote: &[Value]) -> String {
     serde_json::to_string(remote).unwrap_or_default()
 }
 
-/// Runs the server until stdin ends (or stdout is closed). Calls run on threads of their own (ADR 0066), so the
+/// Runs the server until stdin ends (or stdout is closed). Calls run on threads of their own (ADR 0068), so the
 /// loop keeps answering `tools/list` and `ping` while a call waits for a dialog; the replies share one writer.
 pub fn run(input: impl BufRead, output: impl Write + Send, env: &McpEnv) -> std::io::Result<()> {
     let ctx = Ctx {
@@ -276,7 +276,7 @@ fn serve<'scope, 'env, W: Write + Send>(
             }
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             "tools/list" => {
-                // the app's own tools, the parallel tools (ADR 0066), the file tools (ADR 0037), then the reviewed
+                // the app's own tools, the parallel tools (ADR 0068), the file tools (ADR 0037), then the reviewed
                 // tools of remote MCP servers (gateway, ADR 0034)
                 let mut tools = mcp::tools();
                 let remote = remote_tools(env);
@@ -306,7 +306,7 @@ fn serve<'scope, 'env, W: Write + Send>(
                     .filter(|a| a.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                // its own thread: the limits decide how many run at once (ADR 0066)
+                // its own thread: the limits decide how many run at once (ADR 0068)
                 scope.spawn(move || {
                     let result = tool_call(&name, &arguments, ctx, scope);
                     ctx.output.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -387,14 +387,14 @@ fn dispatch(name: &str, arguments: &Value, env: &McpEnv, tag: Option<&str>) -> V
     }
 }
 
-// MARK: Parallel calls (ADR 0066)
+// MARK: Parallel calls (ADR 0068)
 
 /// The user's limits, read from the app before every call (a change applies to the next call).
 fn limits(env: &McpEnv) -> parallel::Limits {
     parallel::Limits::from_reply(env.request(&json!({"op": "parallel"})).as_ref())
 }
 
-/// The app's gate (sessions run inside the app since ADR 0067).
+/// The app's gate (sessions run inside the app since ADR 0069).
 fn shared_gate() -> &'static Gate {
     static GATE: std::sync::OnceLock<Gate> = std::sync::OnceLock::new();
     GATE.get_or_init(Gate::default)
@@ -408,7 +408,7 @@ struct GateState {
 }
 
 /// The places for calls: `overall` at once, `per_server` per server, one per exact target (two runs on one log
-/// source or database would share its session). One gate for every session of the app (ADR 0067) – two assistants
+/// source or database would share its session). One gate for every session of the app (ADR 0069) – two assistants
 /// together stay within the limits too.
 #[derive(Debug, Default)]
 struct Gate {
@@ -727,7 +727,7 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
 // MARK: Activity log (ADR 0040)
 
 /// Announces a tool call to the app: the call id while the activity log is on, `None` otherwise (or no app).
-/// `batch`: the batch id and the part's number (`None` = the `run_parallel` call itself) – ADR 0066.
+/// `batch`: the batch id and the part's number (`None` = the `run_parallel` call itself) – ADR 0068.
 fn log_start(name: &str, arguments: &Value, env: &McpEnv, batch: Option<(&str, Option<u32>)>) -> Option<String> {
     let mut request = json!({"op": "logStart", "tool": name, "arguments": arguments, "session": env.session()});
     if let (Some((batch, part)), Some(object)) = (batch, request.as_object_mut()) {
@@ -744,7 +744,7 @@ fn log_start(name: &str, arguments: &Value, env: &McpEnv, batch: Option<(&str, O
 
 /// The end of a logged call: duration, the bytes the client receives (the serialized result – never its content)
 /// and, for a failed call, its text (the app keeps it without the team rules, capped).
-/// `waited`: time spent waiting for a place (limits of parallel calls, ADR 0066) – part of `elapsed`.
+/// `waited`: time spent waiting for a place (limits of parallel calls, ADR 0068) – part of `elapsed`.
 fn log_end(call: &str, result: &Value, elapsed: Duration, waited: Duration, env: &McpEnv) {
     let failed = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let error = failed.then(|| {
@@ -1080,7 +1080,7 @@ mod tests {
         assert!(watch.changed(""), "app quit or tools removed");
     }
 
-    /// The gate keeps all three limits (ADR 0066): overall, per server, one per target.
+    /// The gate keeps all three limits (ADR 0068): overall, per server, one per target.
     #[test]
     fn gate_keeps_the_limits() {
         use std::sync::atomic::AtomicU32;

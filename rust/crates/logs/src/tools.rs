@@ -169,6 +169,7 @@ pub fn request(name: &str, args: &Value, now_ms: i64, max_rows: usize) -> Result
                 mode: Mode::Rows {
                     limit: number(args, "limit").unwrap_or(max_rows).clamp(1, max_rows),
                     fields: (!fields.is_empty()).then_some(fields),
+                    by_time: false,
                 },
             })
         }
@@ -177,6 +178,7 @@ pub fn request(name: &str, args: &Value, now_ms: i64, max_rows: usize) -> Result
             mode: Mode::Rows {
                 limit: number(args, "lines").unwrap_or(50).clamp(1, max_rows),
                 fields: None,
+                by_time: false,
             },
         }),
         AGGREGATE => {
@@ -540,6 +542,7 @@ mod tests {
             mode: Mode::Rows {
                 limit: 100,
                 fields: None,
+                by_time: false,
             },
         };
         let big = Outcome {

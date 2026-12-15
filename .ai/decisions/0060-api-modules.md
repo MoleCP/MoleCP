@@ -46,3 +46,5 @@ approval are the guard, as for remote MCP tools.
 **Rejected:** one MCP tool per operation (hundreds of tools flood the client); trusting HTTP methods or the
 description's hints alone; the description choosing the target host; `serde_yaml` (deprecated), `serde_yml`
 (unsound releases), `yaml-rust2`, an external converter tool (`yq`); an HTTP crate (ADR 0001, 0034).
+**Addendum 2026-12-15:** the login keys are shared with MCP modules (`HttpLogin`, ADR 0034 addendum 2026-12-15);
+login values, the client certificate files and a login test are also in Connections → the module → Your settings.

@@ -47,6 +47,7 @@
 //   data_query_run             { windowId, serverId, queryId, sql, selectionFrom, selectionTo, database, limit }
 //                                                                              → QueryRun
 //   data_completions           { serverId, text, cursor, manual, database, contextTable } → Suggestions | null
+//   data_index_hints           { serverId, text, filter, load, database, contextTable } → IndexHint[]
 //   data_function_hint         { engine, text, cursor }                        → FunctionHint | null
 //   data_format_sql            { engine, sql }                                 → string (readable layout; refused when
 //                                                                                it would change the SQL)
@@ -355,6 +356,24 @@ export interface TableStructure {
   table: TableInfo | null;
   /** Collation columns are compared with: the table's (MySQL) / "default" (PostgreSQL) */
   defaultCollation: string | null;
+}
+
+/** data_index_hints: a column the table does not have (`unknownColumn` – an error), or a column reference no index can
+ *  serve / one that keeps an index from being used (notices) – `molecp_sql::index_use`. `from` / `to` are UTF-16
+ *  offsets in the text the hints were asked for. */
+export interface IndexHint {
+  from: number;
+  to: number;
+  table: string;
+  column: string;
+  kind: "noIndex" | "laterIndexColumn" | "function" | "leadingWildcard" | "unknownColumn";
+  message: string;
+}
+
+/** Hints and the text they belong to – the editor shows them only while it holds that text (or edits of it). */
+export interface IndexHintSet {
+  text: string;
+  hints: IndexHint[];
 }
 
 export interface StructureResult {
@@ -833,6 +852,8 @@ export const dataApi = {
     database: string | null;
     contextTable: string | null;
   }) => call<Suggestions | null>("data_completions", args),
+  indexHints: (args: { serverId: string; text: string; filter: boolean; load: boolean; database: string | null; contextTable: string | null }) =>
+    call<IndexHint[]>("data_index_hints", args),
   functionHint: (engine: Engine, text: string, cursor: number) => call<FunctionHint | null>("data_function_hint", { engine, text, cursor }),
   formatSql: (engine: Engine, sql: string) => call<string>("data_format_sql", { engine, sql }),
   formatValue: (value: string, format?: ValueFormat) => call<FormattedValue>("data_format_value", { value, format }),
