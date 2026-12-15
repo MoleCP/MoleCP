@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use molecp_core::connections::{LogModule, ModuleKind};
 use molecp_core::log_format::LogFormat;
@@ -583,6 +583,12 @@ fn is_rotated_copy(path: &str) -> bool {
         || path.ends_with(".gz")
 }
 
+/// Rotated copies of `path` among `copies` (`<path>.1`, `<path>.2.gz`, … – as `is_rotated_copy` sees them).
+fn rotated_copies(path: &str, copies: &[String]) -> u32 {
+    let prefix = format!("{path}.");
+    u32::try_from(copies.iter().filter(|c| c.starts_with(&prefix)).count()).unwrap_or(u32::MAX)
+}
+
 /// One file "Detect Logs…" found: size and time when listed, the best preset when a few lines fit one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -596,6 +602,8 @@ pub struct Detected {
     pub percent: u8,
     /// Not readable with this login (and why).
     pub error: Option<String>,
+    /// Rotated copies next to it (`access.log.1`, `access.log.2.gz`, …) – read too when the module keeps `rotated`.
+    pub rotated: u32,
 }
 
 /// Lines the editor's preview shows (the newest ones) and their length.
@@ -629,7 +637,16 @@ pub struct LogAccess {
     pub logs: Arc<Logs>,
     /// Live views of the Data tab.
     live: crate::log_live::LiveTails,
+    /// The editor's sessions for "Detect Logs…" / "Add Logs from Server…" / "Preview" per connection (user
+    /// 2026-12-15: each click logged in again – a security key asked for a touch every time). Kept while the user
+    /// sets up logs, ended after [`SETUP_IDLE`] without a click or when the editor closes ([`LogAccess::setup_end`]).
+    setup: Arc<Mutex<HashMap<String, (LogSource, Instant)>>>,
+    /// One editor run at a time – detection and preview of one connection share its session.
+    setup_run: Mutex<()>,
 }
+
+/// How long the editor's log session stays open without a click.
+const SETUP_IDLE: Duration = Duration::from_secs(5 * 60);
 
 impl std::fmt::Debug for LogAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -653,6 +670,78 @@ impl LogAccess {
             remote,
             logs,
             live: crate::log_live::LiveTails::default(),
+            setup: Arc::new(Mutex::new(HashMap::new())),
+            setup_run: Mutex::new(()),
+        }
+    }
+
+    /// The editor's source of `connection` (one session for detection and every preview); `module` = what it reads.
+    fn setup_source(&self, connection: &str, module: LogModule) -> Result<LogSource, String> {
+        let catalog = self.app.servers();
+        let server = catalog
+            .server(connection)
+            .ok_or_else(|| format!("Save the connection {connection} first – reading the server logs in with it"))?;
+        Ok(LogSource {
+            id: format!("log-setup:{connection}"),
+            connection: connection.to_owned(),
+            connection_id: String::new(),
+            server: Some(server.id.clone()),
+            ai: AiAccess::Off,
+            connect: false,
+            module,
+        })
+    }
+
+    /// Notes a use of the editor's session and starts the janitor that ends it after [`SETUP_IDLE`].
+    fn setup_touch(&self, source: &LogSource) {
+        let first = {
+            let mut setup = locked(&self.setup);
+            let first = setup.is_empty();
+            setup.insert(source.connection.clone(), (source.clone(), Instant::now()));
+            first
+        };
+        if !first {
+            return;
+        }
+        let (setup, logs, remote) = (self.setup.clone(), self.logs.clone(), self.remote.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(20));
+                let idle: Vec<LogSource> = {
+                    let mut list = locked(&setup);
+                    let idle: Vec<LogSource> = list
+                        .values()
+                        .filter(|(_, used)| used.elapsed() >= SETUP_IDLE)
+                        .map(|(s, _)| s.clone())
+                        .collect();
+                    for s in &idle {
+                        list.remove(&s.connection);
+                    }
+                    idle
+                };
+                for s in &idle {
+                    logs.close(remote.as_ref(), s);
+                }
+                if locked(&setup).is_empty() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The editor closed or moved to another connection: its log session ends now (`None` = all of them).
+    pub fn setup_end(&self, connection: Option<&str>) {
+        let ended: Vec<LogSource> = {
+            let mut setup = locked(&self.setup);
+            let keys: Vec<String> = setup
+                .keys()
+                .filter(|k| connection.is_none_or(|c| c == k.as_str()))
+                .cloned()
+                .collect();
+            keys.iter().filter_map(|k| setup.remove(k)).map(|(s, _)| s).collect()
+        };
+        for s in &ended {
+            self.logs.close(self.remote.as_ref(), s);
         }
     }
 
@@ -774,18 +863,9 @@ impl LogAccess {
     /// the well-known places of the presets the login can read; for each (newest first, rotated copies left out) a
     /// few lines decide the matching preset. Nothing is stored; the user picks what becomes a module.
     pub fn detect(&self, connection: &str) -> Result<Vec<Detected>, String> {
-        let catalog = self.app.servers();
-        let server = catalog
-            .server(connection)
-            .ok_or_else(|| format!("Save the connection {connection} first – detection logs in with it"))?;
-        let mut source = LogSource {
-            id: format!("log-detect:{connection}"),
-            connection: connection.to_owned(),
-            connection_id: String::new(),
-            server: Some(server.id.clone()),
-            ai: AiAccess::Off,
-            connect: false,
-            module: LogModule {
+        let mut source = self.setup_source(
+            connection,
+            LogModule {
                 name: "detect".into(),
                 format: LogFormat::Text,
                 path: Some("/var/log/syslog".into()),
@@ -802,9 +882,13 @@ impl LogAccess {
                 max_seconds: None,
                 max_rows: None,
             },
-        };
+        )?;
+        let _run = locked(&self.setup_run);
+        self.setup_touch(&source);
         let result = self.detect_on(&mut source);
-        self.logs.close(self.remote.as_ref(), &source);
+        if result.is_err() {
+            self.setup_end(Some(connection));
+        }
         result
     }
 
@@ -819,6 +903,11 @@ impl LogAccess {
             .collect();
         let out = Logs::small(self.remote.as_ref(), &source.session_key(), &log_cmd::detect(&known)?)?;
         let (found, readable) = log_cmd::parse_detect(&out);
+        let copies: Vec<String> = found
+            .iter()
+            .filter(|f| is_rotated_copy(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
         let mut files: Vec<(String, Option<u64>, Option<i64>)> = found
             .into_iter()
             .filter(|f| !is_rotated_copy(&f.path) && f.size > 0)
@@ -833,6 +922,7 @@ impl LogAccess {
         let mut list = Vec::new();
         for (path, size, modified) in files.into_iter().take(DETECT_FILES) {
             source.module.path = Some(path.clone());
+            let rotated = rotated_copies(&path, &copies);
             let mut entry = Detected {
                 path,
                 size,
@@ -841,6 +931,7 @@ impl LogAccess {
                 label: None,
                 percent: 0,
                 error: None,
+                rotated,
             };
             match self.logs.sample(self.remote.as_ref(), source) {
                 Ok((head, tail)) => {
@@ -859,24 +950,13 @@ impl LogAccess {
     }
 
     /// The editor's "Preview" (on click): reads the newest lines of the module's file with the connection's login and
-    /// shows how the draft's settings read them. Its own session, ended right after – never access for AI assistants.
+    /// shows how the draft's settings read them. The editor's session of the connection (shared with detection, ended
+    /// after a few idle minutes or when the editor closes) – never access for AI assistants.
     pub fn preview(&self, connection: &str, module: LogModule) -> Result<Preview, String> {
-        let catalog = self.app.servers();
-        let server = catalog
-            .server(connection)
-            .ok_or_else(|| format!("Save the connection {connection} first – the preview logs in with it"))?;
-        let source = LogSource {
-            id: format!("log-preview:{connection}/{}", module.name),
-            connection: connection.to_owned(),
-            connection_id: String::new(),
-            server: Some(server.id.clone()),
-            ai: AiAccess::Off,
-            connect: false,
-            module,
-        };
-        let result = self.preview_of(&source);
-        self.logs.close(self.remote.as_ref(), &source);
-        result
+        let source = self.setup_source(connection, module)?;
+        let _run = locked(&self.setup_run);
+        self.setup_touch(&source);
+        self.preview_of(&source)
     }
 
     fn preview_of(&self, source: &LogSource) -> Result<Preview, String> {

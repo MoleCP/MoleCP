@@ -565,6 +565,8 @@ export interface LogDetected {
   label: string | null;
   percent: number;
   error: string | null;
+  /** Rotated copies next to it (`.1`, `.2.gz`, …) */
+  rotated: number;
 }
 /** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
 export interface LogCondition {
@@ -980,7 +982,8 @@ export interface LogSourceView {
   catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "other";
+/** logs: server log tools (ADR 0062); batch: run_parallel / run_parallel_result (ADR 0066) – its parts are entries of their own. */
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "batch" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
 export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
@@ -1005,6 +1008,12 @@ export interface McpLogEntry {
   bytes?: number;
   /** Error text of a failed call (without the team rules, capped) */
   error?: string;
+  /** Batch of parallel calls (ADR 0066): the run_parallel call and its parts carry the same id (per session) */
+  batch?: string;
+  /** Number of the part in its batch (1…); absent for the run_parallel call itself */
+  part?: number;
+  /** Time the call waited for a free place (limits of parallel calls) – part of `ms` */
+  waitedMs?: number;
 }
 export type ResetLevel = "cache" | "all";
 export interface ResetPreview {
@@ -1194,6 +1203,9 @@ export interface Settings {
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
   mcpLogDays: number;
+  /** Parallel calls of AI assistants (ADR 0066): calls at once overall / per server, calls per run_parallel batch,
+   *  its default wait in seconds. Off = one call at a time. */
+  mcpParallel: { enabled: boolean; overall: number; perServer: number; maxCalls: number; waitSeconds: number };
   reconnectOnNetworkChange: boolean;
   notifyTunnelDrop: boolean;
   autoReconnectTunnels: boolean;
@@ -1719,6 +1731,8 @@ export const api = {
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   logPresets: () => call<LogPresetView[]>("log_presets"),
   logDetect: (connection: string) => call<LogDetected[]>("log_detect", { connection }),
+  /** Ends the editor's log session of a connection (null = all) – kept open for detection and previews. */
+  logSetupEnd: (connection: string | null) => call<void>("log_setup_end", { connection }),
   logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),

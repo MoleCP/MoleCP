@@ -84,6 +84,14 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         serde_json::from_value(Value::Object(merged)).map_err(|e| format!("Invalid settings: {e}"))?;
     settings.secret_lock_minutes = settings.secret_lock_minutes.clamp(1, 240);
     settings.mcp_log_days = molecp_catalog::mcp_log::retention_days(settings.mcp_log_days);
+    let parallel = settings.mcp_parallel.limits();
+    settings.mcp_parallel = molecp_engine::settings::McpParallel {
+        enabled: parallel.enabled,
+        overall: parallel.overall,
+        per_server: parallel.per_server,
+        max_calls: parallel.max_calls,
+        wait_seconds: parallel.wait_seconds,
+    };
     settings.remount_attempts = settings
         .remount_attempts
         .clamp(1, molecp_engine::mounts::MAX_REMOUNT_ATTEMPTS);

@@ -90,6 +90,45 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
   }
   window.setInterval(call, 2800);
 
+  // a run_parallel batch (ADR 0066): six log searches, at most 4 at once – parts 5 and 6 wait for a free place
+  const BATCH: { target: string; wait: number; run: number; status?: McpLogEntry["status"]; error?: string; bytes: number }[] = [
+    { target: "web1/access", wait: 0, run: 5300, bytes: 12_044 },
+    { target: "web2/access", wait: 0, run: 14_800, bytes: 210 },
+    { target: "web3/access", wait: 0, run: 9600, bytes: 35_100 },
+    { target: "api1/nginx", wait: 0, run: 2100, status: "error", error: "Permission denied – the login needs read access to the log (e.g. the group adm); MoleCP never uses sudo", bytes: 230 },
+    { target: "shop1/access", wait: 2100, run: 8000, bytes: 205 },
+    { target: "shop2/access", wait: 5300, run: 16_000, bytes: 310 },
+  ];
+  let batchNo = 0;
+  function batch() {
+    if (!recording()) return;
+    const session = 4711;
+    const id = `b${++batchNo}`;
+    const t0 = Date.now();
+    const parent: McpLogEntry = {
+      id: `${session}-${++next}`, time: t0, client: "Claude Code", session, tool: "run_parallel", kind: "batch",
+      request: `search_logs × ${BATCH.length}`, details: { calls: String(BATCH.length) }, status: "running", batch: id,
+    };
+    const parts: McpLogEntry[] = BATCH.map((b, i) => ({
+      id: `${session}-${++next}`, time: t0 + 5, client: "Claude Code", session, tool: "search_logs", kind: "logs", target: b.target,
+      request: 'text "203.0.113.7" · from "7d"', details: { mode: "full" }, status: "running", batch: id, part: i + 1,
+    }));
+    entries = [...entries, parent, ...parts].slice(-500);
+    mockEmit("mcp-log", { entries: [parent, ...parts] });
+    const finish = (e: McpLogEntry, done: Partial<McpLogEntry>) => {
+      const next = { ...e, ...done };
+      entries = entries.map((x) => (x.id === next.id ? next : x));
+      mockEmit("mcp-log", { entries: [next] });
+    };
+    BATCH.forEach((b, i) => {
+      window.setTimeout(() => finish(parts[i]!, { status: b.status ?? "ok", error: b.error, ms: b.wait + b.run, bytes: b.bytes, waitedMs: b.wait || undefined }), b.wait + b.run);
+    });
+    // the batch call answers after its wait (here 20 s) with the finished parts; the last one is collected later
+    window.setTimeout(() => finish(parent, { status: "ok", ms: 20_000, bytes: 48_211 }), 20_000);
+  }
+  window.setTimeout(batch, 1500);
+  window.setInterval(batch, 45_000);
+
   return {
     mcp_log_state: () => state(),
     mcp_sessions_end: () => {

@@ -122,6 +122,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
+| `catalog/src/parallel.rs` | Parallel MCP calls, pure (ADR 0066): limits (`mcpParallel`), which tools wait for the user or may not be in a batch, `run_parallel` arguments, the gate's slot (target, server), the batch answer with a shared budget, tool definitions |
 | `catalog/src/remote.rs` | Remote MCP gateway, pure (ADR 0034): HTTP/SSE parsing, JSON-RPC, OAuth helpers (PKCE, metadata URLs), tool review, gateway names |
 | `catalog/src/files.rs` | Files for AI assistants, pure (ADR 0037): file catalog (metadata, SHA-256, summaries), paths inside a source, search, personal-data check of summaries, file tool definitions |
 | `catalog/src/remote_data.rs` | MCP servers in the Data tab, pure (ADR 0036): tool roles (list tables / describe / query), answers → rows (JSON, TSV, Markdown, CSV), tool browser form + argument check |
@@ -210,7 +211,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
-| `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
+| `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server – every tool call on its own thread behind the `Gate`, `run_parallel` batches (ADR 0066) |
 | `data/src/registration.rs` | MCP registration: `Client` = the one table of AI clients (Claude Code, Claude Desktop, Codex, VS Code, Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode – name, config file, format, setup kind, detection); add a client only there |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
@@ -221,7 +222,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
-| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
+| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), the editor's setup session per connection (detect / preview / Add Logs from Server, ADR 0066), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
 | `data/src/log_live.rs` | Live views of logs in the Data tab (ADR 0062 addendum): one polling thread per view (`log_cmd::follow` / SFTP `read_from`), stops on Stop, Disconnect, error, transfer limit or a minute without a window asking |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
@@ -279,7 +280,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), parallel MCP calls (`mcpParallel { enabled, overall 4, perServer 2, maxCalls 16, waitSeconds 60 }` – ADR 0066), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate / key / CA file per module – ADR 0060), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,

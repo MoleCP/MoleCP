@@ -47,6 +47,9 @@
 //!                                   (ADR 0040; `null` = the log is off)
 //! {"op":"logEnd","call":"<id>","error":"…"|null,"ms":12,"bytes":340} → {"ok":true} (error = text of a failed call)
 //! "call":"<id>" on connect / query / browse / structure / files / remoteCall attaches what the app executed to that log entry
+//! {"op":"parallel"}             → {"ok":true,"enabled":…,"overall":4,"perServer":2,"maxCalls":16,"waitSeconds":60} –
+//!                                   limits of parallel calls (ADR 0066)
+//! "batch":"<id>","part":<n> on logStart, "waited":<ms> on logEnd – parts of a run_parallel batch (ADR 0066)
 //! {"op":"hello"}                  → {"ok":true} – heartbeat of an MCP process (at start and every 30 s)
 //! "build":"<version> <build time>" on every request (`control::send`) – the app lists `--mcp` processes of another
 //!                                   build in MCP → Activity (`mcp_sessions`, older ones send none)
@@ -256,6 +259,16 @@ impl ControlHandler {
             .unwrap_or_default();
         let files = settings.mcp_log_enabled.then_some(settings.mcp_log_days);
         let id = log.start(files, settings.mcp_log_days, requester, session, tool, &arguments);
+        if let Some(batch) = request.get("batch").and_then(Value::as_str) {
+            let part = json_int(request.get("part")).and_then(|p| u32::try_from(p).ok());
+            let calls = arguments.get("calls").and_then(Value::as_array).map(Vec::len);
+            log.update(&id, |e| {
+                e.in_batch(batch, part);
+                if let (None, Some(n)) = (part, calls) {
+                    e.detail("calls", &n.to_string());
+                }
+            });
+        }
         json!({"ok": true, "call": id})
     }
 
@@ -264,6 +277,9 @@ impl ControlHandler {
         let error = request.get("error").and_then(Value::as_str);
         let number = |key: &str| json_int(request.get(key)).and_then(|n| u64::try_from(n).ok());
         if let Some(log) = locked(&self.log).clone() {
+            if let Some(waited) = number("waited").filter(|w| *w > 0) {
+                log.update(id, |e| e.waited_ms = Some(waited));
+            }
             log.end(id, error, number("ms").unwrap_or_default(), number("bytes"));
         }
         json!({"ok": true})
@@ -474,6 +490,8 @@ impl ControlHandler {
                 }
                 self.file_call(request, requester)
             }
+            // limits of parallel calls (ADR 0066) – read by the MCP process before every call
+            Some("parallel") => self.app.settings().mcp_parallel.limits().to_reply(),
             Some("configTools") => {
                 json!({"ok": true, "tools": crate::proposals::tools(&self.app.settings())})
             }

@@ -51,11 +51,15 @@ const KIND_ICON: Record<string, IconName> = {
   files: "folder",
   remote: "sparkles",
   api: "braces",
+  logs: "log",
   other: "ellipsis",
 };
 
-/** Calls still shown: running or finished within the linger time. */
-const visible = computed(() => act.live.filter((e) => isRunning(e) || act.now - endTime(e) < act.NODE_LINGER_MS));
+/** Calls still shown: running or finished within the linger time. A run_parallel call is no target of its own – its
+ *  parts are (ADR 0066). */
+const visible = computed(() =>
+  act.live.filter((e) => e.kind !== "batch" && (isRunning(e) || act.now - endTime(e) < act.NODE_LINGER_MS)),
+);
 
 function edgeOf(entries: McpLogEntry[]): Edge {
   const count = entries.filter((e) => act.now - e.time < FLOW_WINDOW_MS).length;
@@ -115,6 +119,17 @@ const firstRunning = (list: McpLogEntry[]) => Math.min(...list.filter(isRunning)
 const latest = (list: McpLogEntry[]) => Math.max(...list.map(endTime));
 const bytesOf = (list: McpLogEntry[]) => list.reduce((sum, e) => sum + (e.bytes ?? 0), 0);
 
+/** "batch 4/6 parallel" in the hub while a run_parallel batch runs: its parts running now / its calls. */
+const batchText = computed(() => {
+  const open = act.live.filter((e) => e.tool === "run_parallel" && e.batch);
+  const parts = act.live.filter((e) => e.batch && e.part !== undefined && open.some((p) => p.session === e.session && p.batch === e.batch));
+  const runningParts = parts.filter(isRunning);
+  if (!runningParts.length) return "";
+  const total = open
+    .filter((p) => runningParts.some((r) => r.session === p.session && r.batch === p.batch))
+    .reduce((sum, p) => sum + Number(p.details?.calls ?? 0), 0);
+  return total ? `batch ${runningParts.length}/${total} parallel` : `${runningParts.length} parallel`;
+});
 const clients = computed(() => nodes(clientTitle, clientTitle, () => "window"));
 const targets = computed(() =>
   nodes(targetKey, (e) => targetTitle(e.kind, e.kind === "catalog" ? "" : (e.target ?? "")), (e) => KIND_ICON[e.kind] ?? "ellipsis"),
@@ -197,7 +212,7 @@ function leave() {
       <Icon :name="n.icon" :size="14" /><span class="label">{{ n.title }}</span><span class="count">{{ n.count }}</span>
     </button>
     <div class="node hub" :class="{ busy: act.running.length > 0 }" :style="{ top: `${centerY - 26}px`, left: `${MID_START}%`, width: `${MID_END - MID_START}%` }">
-      <strong>MoleCP</strong>
+      <strong>MoleCP<span v-if="batchText" class="batch" title="Calls of a run_parallel batch running right now">{{ batchText }}</span></strong>
       <span class="sub">{{ act.running.length ? `${act.running.length} running` : `${total} call(s) / min` }}{{ totalBytes ? ` · ${bytesText(totalBytes)}` : "" }}</span>
     </div>
     <button
@@ -218,6 +233,7 @@ function leave() {
 </template>
 
 <style scoped>
+.hub .batch { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--d-accent); color: #fff; font-size: 10.5px; font-weight: 600; vertical-align: 1px; }
 .flow { position: relative; flex: none; margin: 10px 14px 4px; }
 .edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .edge { fill: none; stroke: var(--d-line); transition: stroke 0.4s; }

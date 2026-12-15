@@ -3,7 +3,10 @@
 //! queries are *requests* to the running app over the control socket (approval dialog, read-only check, the database
 //! login's password stays in the app – ADR 0015, 0019, 0025). Tool texts and scope rules: `molecp_catalog::mcp`.
 //!
-//! The loop handles one message at a time (a `connect_server` call waits up to 3 minutes for the tunnel).
+//! Every `tools/call` runs on a thread of its own (ADR 0066): an assistant that sends several calls in one turn gets
+//! them in parallel, within the user's limits (`Gate`: calls at once overall, per server, one per target); calls that
+//! wait for the user (`connect_server` waits up to 3 minutes for the tunnel) take no place. `run_parallel` runs a
+//! batch of reading calls and answers with all of them (or the finished ones after `wait` seconds).
 //! All output goes through one locked writer; a closed stdout (`BrokenPipe`) ends the loop quietly.
 //!
 //! Remote tools (gateway, ADR 0034) change while a session runs – login, review, write access. The client reads
@@ -20,14 +23,16 @@
 //! the assistant is idle – before, only processes that happened to make a request were found and "End Old Sessions"
 //! missed the quiet ones.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use molecp_catalog::mcp::{self, CallContext, ToolCall};
+use molecp_catalog::parallel;
 use molecp_catalog::search::Answer;
 use serde_json::{Value, json};
 
@@ -114,25 +119,40 @@ fn signature(remote: &[Value]) -> String {
     serde_json::to_string(remote).unwrap_or_default()
 }
 
-/// Runs the server until stdin ends (or stdout is closed).
+/// Runs the server until stdin ends (or stdout is closed). Calls run on threads of their own (ADR 0066), so the
+/// loop keeps answering `tools/list` and `ping` while a call waits for a dialog; the replies share one writer.
 pub fn run(input: impl BufRead, output: impl Write + Send, env: &McpEnv) -> std::io::Result<()> {
-    let output = Output {
-        writer: Mutex::new(output),
+    let ctx = Ctx {
+        env,
+        output: Output {
+            writer: Mutex::new(output),
+        },
+        watch: Mutex::new(ToolWatch::default()),
+        gate: Gate::default(),
+        batches: Batches::default(),
     };
-    let watch = Mutex::new(ToolWatch::default());
     let done = AtomicBool::new(false);
-    let (output, watch, done) = (&output, &watch, &done);
+    let (ctx, done) = (&ctx, &done);
     std::thread::scope(|scope| {
         if let Some(interval) = env.tool_watch {
-            scope.spawn(move || watch_tools(interval, env, output, watch, done));
+            scope.spawn(move || watch_tools(interval, env, &ctx.output, &ctx.watch, done));
         }
         if let Some(interval) = env.heartbeat {
             scope.spawn(move || heartbeat(interval, env, done));
         }
-        let result = serve(input, output, env, watch);
+        let result = serve(input, ctx, scope);
         done.store(true, Ordering::SeqCst);
         result
     })
+}
+
+/// What the loop and the call threads share.
+struct Ctx<'a, W: Write> {
+    env: &'a McpEnv,
+    output: Output<W>,
+    watch: Mutex<ToolWatch>,
+    gate: Gate,
+    batches: Batches,
 }
 
 /// `hello` to the app at start and every `interval` until stdin ends – the app learns this process and its build
@@ -185,12 +205,12 @@ fn watch_tools<W: Write>(
     }
 }
 
-fn serve<W: Write>(
+fn serve<'scope, 'env, W: Write + Send>(
     mut input: impl BufRead,
-    output: &Output<W>,
-    env: &McpEnv,
-    watch: &Mutex<ToolWatch>,
+    ctx: &'env Ctx<'env, W>,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> std::io::Result<()> {
+    let env = ctx.env;
     let mut buffer = Vec::new();
     loop {
         buffer.clear();
@@ -227,15 +247,16 @@ fn serve<W: Write>(
             }
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             "tools/list" => {
-                // the app's own tools, the file tools (ADR 0037), then the reviewed tools of remote MCP servers
-                // (gateway, ADR 0034)
+                // the app's own tools, the parallel tools (ADR 0066), the file tools (ADR 0037), then the reviewed
+                // tools of remote MCP servers (gateway, ADR 0034)
                 let mut tools = mcp::tools();
                 let remote = remote_tools(env);
-                watch
+                ctx.watch
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .listed(signature(&remote));
                 if let Some(list) = tools.as_array_mut() {
+                    list.extend(parallel::tools());
                     list.extend(remote.into_iter().map(|mut t| {
                         if let Some(o) = t.as_object_mut() {
                             o.remove("write");
@@ -246,54 +267,407 @@ fn serve<W: Write>(
                 json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}})
             }
             "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+                let name = params
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 let arguments = params
                     .get("arguments")
                     .filter(|a| a.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let started = Instant::now();
-                let log_call = log_start(name, &arguments, env);
-                let tag = log_call.as_deref();
-                let result = if name.contains("__") {
-                    remote_call(name, &arguments, env, tag)
-                } else if molecp_catalog::files::is_file_tool(name) {
-                    file_call(name, &arguments, env, tag)
-                } else if matches!(name, "monitor_status" | "monitor_page") {
-                    monitor_call(name, &arguments, env, tag)
-                } else if crate::proposals::is_config_tool(name) {
-                    app_text_call("config", name, &arguments, env, tag)
-                } else if molecp_api::tools::is_api_tool(name) {
-                    api_call(name, &arguments, env, tag)
-                } else if molecp_logs::tools::is_log_tool(name) {
-                    log_tool_call(name, &arguments, env, tag)
-                } else {
-                    let mut answer = call_tagged(name, &arguments, env, tag);
-                    if name == "find_data" && !answer.is_error {
-                        answer.text.push_str(&remote_hint(&arguments, env));
-                        answer.text.push_str(&api_hint(&arguments, env));
-                        answer.text.push_str(&log_hint(&arguments, env));
-                    }
-                    if name == "list_servers" && !answer.is_error {
-                        answer.text.push_str(&log_overview(env));
-                    }
-                    json!({
-                        "content": [{"type": "text", "text": answer.text}],
-                        "isError": answer.is_error,
-                    })
-                };
-                if let Some(call) = &log_call {
-                    log_end(call, &result, started.elapsed(), env);
-                }
-                json!({"jsonrpc": "2.0", "id": id, "result": result})
+                // its own thread: the limits decide how many run at once (ADR 0066)
+                scope.spawn(move || {
+                    let result = tool_call(&name, &arguments, ctx, scope);
+                    ctx.output.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                });
+                continue;
             }
             _ => {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("Method not found: {method}")}})
             }
         };
-        if !output.send(&reply) {
+        if !ctx.output.send(&reply) {
             return Ok(());
         }
+    }
+}
+
+/// One `tools/call`: logged (ADR 0040), run within the limits (unless it waits for the user), answered.
+fn tool_call<'scope, 'env, W: Write + Send>(
+    name: &str,
+    arguments: &Value,
+    ctx: &'env Ctx<'env, W>,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+) -> Value {
+    let env = ctx.env;
+    let started = Instant::now();
+    let batch = (name == parallel::RUN).then(|| ctx.batches.new_id());
+    let log_call = log_start(name, arguments, env, batch.as_deref().map(|b| (b, None)));
+    let tag = log_call.as_deref();
+    let mut waited = Duration::ZERO;
+    let result = if let Some(batch) = &batch {
+        run_parallel(batch, arguments, ctx, scope)
+    } else if name == parallel::RESULT {
+        collect_parallel(arguments, ctx)
+    } else if parallel::waits_for_user(name) {
+        dispatch(name, arguments, env, tag)
+    } else {
+        let limits = limits(env);
+        let permit = ctx.gate.acquire(parallel::slot(name, arguments), limits);
+        waited = permit.waited;
+        let result = dispatch(name, arguments, env, tag);
+        drop(permit);
+        result
+    };
+    if let Some(call) = &log_call {
+        log_end(call, &result, started.elapsed(), waited, env);
+    }
+    result
+}
+
+/// The tool call itself – one route per tool family.
+fn dispatch(name: &str, arguments: &Value, env: &McpEnv, tag: Option<&str>) -> Value {
+    if name.contains("__") {
+        remote_call(name, arguments, env, tag)
+    } else if molecp_catalog::files::is_file_tool(name) {
+        file_call(name, arguments, env, tag)
+    } else if matches!(name, "monitor_status" | "monitor_page") {
+        monitor_call(name, arguments, env, tag)
+    } else if crate::proposals::is_config_tool(name) {
+        app_text_call("config", name, arguments, env, tag)
+    } else if molecp_api::tools::is_api_tool(name) {
+        api_call(name, arguments, env, tag)
+    } else if molecp_logs::tools::is_log_tool(name) {
+        log_tool_call(name, arguments, env, tag)
+    } else {
+        let mut answer = call_tagged(name, arguments, env, tag);
+        if name == "find_data" && !answer.is_error {
+            answer.text.push_str(&remote_hint(arguments, env));
+            answer.text.push_str(&api_hint(arguments, env));
+            answer.text.push_str(&log_hint(arguments, env));
+        }
+        if name == "list_servers" && !answer.is_error {
+            answer.text.push_str(&log_overview(env));
+        }
+        json!({
+            "content": [{"type": "text", "text": answer.text}],
+            "isError": answer.is_error,
+        })
+    }
+}
+
+// MARK: Parallel calls (ADR 0066)
+
+/// The user's limits, read from the app before every call (a change applies to the next call).
+fn limits(env: &McpEnv) -> parallel::Limits {
+    parallel::Limits::from_reply(control::send(&env.control_socket, &json!({"op": "parallel"})).as_ref())
+}
+
+#[derive(Debug, Default)]
+struct GateState {
+    running: u32,
+    targets: HashMap<String, u32>,
+    servers: HashMap<String, u32>,
+}
+
+/// The places for calls of this MCP process: `overall` at once, `per_server` per server, one per exact target (two
+/// runs on one log source or database would share its session).
+#[derive(Debug, Default)]
+struct Gate {
+    state: Mutex<GateState>,
+    free: Condvar,
+}
+
+/// A place taken in the [`Gate`]; given back on drop.
+struct Permit<'a> {
+    gate: &'a Gate,
+    slot: Option<parallel::Slot>,
+    waited: Duration,
+}
+
+impl Gate {
+    fn acquire(&self, slot: Option<parallel::Slot>, limits: parallel::Limits) -> Permit<'_> {
+        let started = Instant::now();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            let free = state.running < limits.effective_overall()
+                && slot.as_ref().is_none_or(|s| {
+                    state.targets.get(&s.target).copied().unwrap_or(0) == 0
+                        && state.servers.get(&s.server).copied().unwrap_or(0) < limits.per_server
+                });
+            if free {
+                break;
+            }
+            state = self
+                .free
+                .wait_timeout(state, Duration::from_secs(1))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        state.running += 1;
+        if let Some(s) = &slot {
+            *state.targets.entry(s.target.clone()).or_default() += 1;
+            *state.servers.entry(s.server.clone()).or_default() += 1;
+        }
+        Permit {
+            gate: self,
+            slot,
+            waited: started.elapsed(),
+        }
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.running = state.running.saturating_sub(1);
+        if let Some(s) = &self.slot {
+            let GateState { targets, servers, .. } = &mut *state;
+            for (map, key) in [(targets, &s.target), (servers, &s.server)] {
+                if let Some(n) = map.get_mut(key) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        map.remove(key);
+                    }
+                }
+            }
+        }
+        drop(state);
+        self.gate.free.notify_all();
+    }
+}
+
+/// One call of a batch.
+#[derive(Debug)]
+struct Part {
+    tool: String,
+    arguments: Value,
+    target: Option<String>,
+    state: parallel::PartState,
+    delivered: bool,
+}
+
+#[derive(Debug)]
+struct Batch {
+    parts: Vec<Part>,
+    finished: Option<Instant>,
+}
+
+impl Batch {
+    fn complete(&self) -> bool {
+        self.parts
+            .iter()
+            .all(|p| matches!(p.state, parallel::PartState::Done { .. }))
+    }
+
+    /// The answer text; finished parts count as delivered from now on.
+    fn answer(&mut self, id: &str, waited: Option<u32>) -> String {
+        let views: Vec<parallel::PartView> = self
+            .parts
+            .iter()
+            .map(|p| parallel::PartView {
+                tool: p.tool.clone(),
+                target: p.target.clone(),
+                state: p.state.clone(),
+                delivered: p.delivered,
+            })
+            .collect();
+        for part in &mut self.parts {
+            if matches!(part.state, parallel::PartState::Done { .. }) {
+                part.delivered = true;
+            }
+        }
+        parallel::answer_text(id, &views, waited)
+    }
+}
+
+/// Batches of this MCP process until they are collected (kept at most [`BATCH_KEEP`] after they finished).
+#[derive(Debug, Default)]
+struct Batches {
+    next: Mutex<u32>,
+    list: Mutex<HashMap<String, Batch>>,
+    changed: Condvar,
+}
+
+/// How long a finished batch waits to be collected.
+const BATCH_KEEP: Duration = Duration::from_secs(30 * 60);
+
+impl Batches {
+    fn new_id(&self) -> String {
+        let mut next = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *next += 1;
+        format!("b{next}")
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Batch>> {
+        self.list.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Changes a part and wakes the waiting `run_parallel` / `run_parallel_result`.
+    fn set(&self, batch: &str, index: usize, state: parallel::PartState) {
+        let mut list = self.lock();
+        if let Some(b) = list.get_mut(batch) {
+            if let Some(part) = b.parts.get_mut(index) {
+                part.state = state;
+            }
+            if b.complete() && b.finished.is_none() {
+                b.finished = Some(Instant::now());
+            }
+        }
+        drop(list);
+        self.changed.notify_all();
+    }
+
+    /// Waits until every part of `batch` finished or `deadline` passed, then answers. `None` = no such batch.
+    fn wait_and_answer(&self, batch: &str, wait: Duration) -> Option<String> {
+        let started = Instant::now();
+        let mut list = self.lock();
+        loop {
+            let b = list.get(batch)?;
+            let left = wait.saturating_sub(started.elapsed());
+            if b.complete() || left.is_zero() {
+                break;
+            }
+            list = self
+                .changed
+                .wait_timeout(list, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        let b = list.get_mut(batch)?;
+        let waited = (!b.complete()).then(|| u32::try_from(started.elapsed().as_secs()).unwrap_or(u32::MAX));
+        let text = b.answer(batch, waited);
+        // collected completely: forget it; also batches nobody collected for a long time
+        if b.complete() && b.parts.iter().all(|p| p.delivered) {
+            list.remove(batch);
+        }
+        list.retain(|_, b| b.finished.is_none_or(|f| f.elapsed() < BATCH_KEEP));
+        Some(text)
+    }
+}
+
+/// `run_parallel`: checks the calls, starts one thread per part (each waits for its place in the [`Gate`]) and
+/// answers after all finished or after `wait` seconds.
+fn run_parallel<'scope, 'env, W: Write + Send>(
+    batch: &str,
+    arguments: &Value,
+    ctx: &'env Ctx<'env, W>,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+) -> Value {
+    let env = ctx.env;
+    let failed = |text: &str| json!({"content": [{"type": "text", "text": text}], "isError": true});
+    let limits = limits(env);
+    if !limits.enabled {
+        return failed(parallel::SWITCHED_OFF);
+    }
+    let write_tools: Vec<String> = remote_tools(env)
+        .iter()
+        .filter(|t| t.get("write").and_then(Value::as_bool) == Some(true))
+        .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let calls = match parallel::parse_calls(arguments, limits.max_calls, &write_tools) {
+        Ok(calls) => calls,
+        Err(e) => return failed(&e),
+    };
+    let parts: Vec<Part> = calls
+        .into_iter()
+        .map(|(tool, arguments)| Part {
+            target: parallel::slot(&tool, &arguments).map(|s| s.target),
+            tool,
+            arguments,
+            state: parallel::PartState::Waiting,
+            delivered: false,
+        })
+        .collect();
+    let count = parts.len();
+    ctx.batches
+        .lock()
+        .insert(batch.to_owned(), Batch { parts, finished: None });
+    for index in 0..count {
+        let batch = batch.to_owned();
+        scope.spawn(move || run_part(&batch, index, ctx));
+    }
+    let wait = Duration::from_secs(u64::from(parallel::wait_seconds(arguments, limits.wait_seconds)));
+    match ctx.batches.wait_and_answer(batch, wait) {
+        Some(text) => json!({"content": [{"type": "text", "text": text}], "isError": false}),
+        None => failed("The batch was lost – run the calls again"),
+    }
+}
+
+/// One part of a batch: logged with its batch and number, run within the limits like a single call.
+fn run_part<W: Write + Send>(batch: &str, index: usize, ctx: &Ctx<'_, W>) {
+    let env = ctx.env;
+    let Some((tool, arguments)) = ctx
+        .batches
+        .lock()
+        .get(batch)
+        .and_then(|b| b.parts.get(index))
+        .map(|p| (p.tool.clone(), p.arguments.clone()))
+    else {
+        return;
+    };
+    let started = Instant::now();
+    let part = u32::try_from(index + 1).ok();
+    let log_call = log_start(&tool, &arguments, env, Some((batch, part)));
+    let permit = ctx.gate.acquire(parallel::slot(&tool, &arguments), limits(env));
+    ctx.batches.set(batch, index, parallel::PartState::Running);
+    let result = dispatch(&tool, &arguments, env, log_call.as_deref());
+    let waited = permit.waited;
+    drop(permit);
+    if let Some(call) = &log_call {
+        log_end(call, &result, started.elapsed(), waited, env);
+    }
+    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let mut text = result_text(&result);
+    if result
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|c| c.iter().any(|p| p.get("type").and_then(Value::as_str) != Some("text")))
+    {
+        text.push_str("\n(an image or file is not part of a batch answer – call the tool on its own for it)");
+    }
+    ctx.batches
+        .set(batch, index, parallel::PartState::Done { text, is_error });
+}
+
+/// The text parts of a tool result, joined.
+fn result_text(result: &Value) -> String {
+    result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+/// `run_parallel_result`: the parts finished since the last answer (waits for the rest up to `wait` seconds).
+fn collect_parallel<W: Write + Send>(arguments: &Value, ctx: &Ctx<'_, W>) -> Value {
+    let batch = arguments
+        .get("batch")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let wait = Duration::from_secs(u64::from(parallel::wait_seconds(
+        arguments,
+        limits(ctx.env).wait_seconds,
+    )));
+    match ctx.batches.wait_and_answer(batch, wait) {
+        Some(text) => json!({"content": [{"type": "text", "text": text}], "isError": false}),
+        None => json!({"content": [{"type": "text", "text": format!(
+            "Unknown batch {batch:?} – it was collected completely already, or it is older than 30 minutes (this \
+             MoleCP session keeps a batch that long after it finished)"
+        )}], "isError": true}),
     }
 }
 
@@ -317,8 +691,15 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
 // MARK: Activity log (ADR 0040)
 
 /// Announces a tool call to the app: the call id while the activity log is on, `None` otherwise (or no app).
-fn log_start(name: &str, arguments: &Value, env: &McpEnv) -> Option<String> {
-    let request = json!({"op": "logStart", "tool": name, "arguments": arguments, "session": std::process::id()});
+/// `batch`: the batch id and the part's number (`None` = the `run_parallel` call itself) – ADR 0066.
+fn log_start(name: &str, arguments: &Value, env: &McpEnv, batch: Option<(&str, Option<u32>)>) -> Option<String> {
+    let mut request = json!({"op": "logStart", "tool": name, "arguments": arguments, "session": std::process::id()});
+    if let (Some((batch, part)), Some(object)) = (batch, request.as_object_mut()) {
+        object.insert("batch".to_owned(), json!(batch));
+        if let Some(part) = part {
+            object.insert("part".to_owned(), json!(part));
+        }
+    }
     control::send(&env.control_socket, &request)?
         .get("call")
         .and_then(Value::as_str)
@@ -327,7 +708,8 @@ fn log_start(name: &str, arguments: &Value, env: &McpEnv) -> Option<String> {
 
 /// The end of a logged call: duration, the bytes the client receives (the serialized result – never its content)
 /// and, for a failed call, its text (the app keeps it without the team rules, capped).
-fn log_end(call: &str, result: &Value, elapsed: Duration, env: &McpEnv) {
+/// `waited`: time spent waiting for a place (limits of parallel calls, ADR 0066) – part of `elapsed`.
+fn log_end(call: &str, result: &Value, elapsed: Duration, waited: Duration, env: &McpEnv) {
     let failed = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let error = failed.then(|| {
         result
@@ -344,9 +726,10 @@ fn log_end(call: &str, result: &Value, elapsed: Duration, env: &McpEnv) {
     });
     let bytes = result.to_string().len();
     let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let waited = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
     let _ = control::send(
         &env.control_socket,
-        &json!({"op": "logEnd", "call": call, "error": error, "ms": ms, "bytes": bytes}),
+        &json!({"op": "logEnd", "call": call, "error": error, "ms": ms, "bytes": bytes, "waited": waited}),
     );
 }
 
@@ -665,6 +1048,69 @@ mod tests {
         watch.listed("c".into());
         assert!(!watch.changed("c"));
         assert!(watch.changed(""), "app quit or tools removed");
+    }
+
+    /// The gate keeps all three limits (ADR 0066): overall, per server, one per target.
+    #[test]
+    fn gate_keeps_the_limits() {
+        use std::sync::atomic::AtomicU32;
+        let gate = Gate::default();
+        let limits = parallel::Limits {
+            overall: 3,
+            per_server: 2,
+            ..parallel::Limits::default()
+        };
+        let slot = |target: &str| {
+            Some(parallel::Slot {
+                target: target.to_owned(),
+                server: target.split('/').next().unwrap_or_default().to_owned(),
+            })
+        };
+        let (running, most, same_target, most_web1) = (
+            AtomicU32::new(0),
+            AtomicU32::new(0),
+            AtomicU32::new(0),
+            AtomicU32::new(0),
+        );
+        let web1 = AtomicU32::new(0);
+        std::thread::scope(|scope| {
+            for target in ["web1/a", "web1/a", "web1/b", "web1/c", "web2/a", "web3/a", "web4/a"] {
+                let (gate, running, most, same_target, web1, most_web1) =
+                    (&gate, &running, &most, &same_target, &web1, &most_web1);
+                scope.spawn(move || {
+                    let permit = gate.acquire(slot(target), limits);
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    if target == "web1/a" {
+                        assert_eq!(same_target.fetch_add(1, Ordering::SeqCst), 0, "one call per target");
+                    }
+                    if target.starts_with("web1") {
+                        let n = web1.fetch_add(1, Ordering::SeqCst) + 1;
+                        most_web1.fetch_max(n, Ordering::SeqCst);
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                    if target == "web1/a" {
+                        same_target.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    if target.starts_with("web1") {
+                        web1.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    drop(permit);
+                });
+            }
+        });
+        assert!(most.load(Ordering::SeqCst) <= 3);
+        assert!(most.load(Ordering::SeqCst) >= 2, "calls did run in parallel");
+        assert!(most_web1.load(Ordering::SeqCst) <= 2);
+        let off = parallel::Limits {
+            enabled: false,
+            ..limits
+        };
+        let first = gate.acquire(None, off);
+        assert_eq!(gate.state.lock().map(|s| s.running).unwrap_or_default(), 1);
+        drop(first);
+        assert_eq!(gate.state.lock().map(|s| s.running).unwrap_or_default(), 0);
     }
 
     #[test]

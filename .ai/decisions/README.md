@@ -71,3 +71,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0063 | Teams per module: a module can be for some of its connection's teams; a team export takes only that team's modules, importing it keeps the other teams' modules |
 | 0064 | Windows: Win32-OpenSSH with Direct logins, named pipes, Credential Manager, Windows 10 22H2+ |
 | 0065 | Configuration changes proposed by AI assistants (connections, Monitor checks, glossary terms): opt-in per area, a dialog with the diff and risks, applied only by the user's click, never deleted |
+| 0066 | Parallel MCP calls: every tool call on its own thread with overall / per-server / per-target caps, `run_parallel` + `run_parallel_result` batches shown grouped in Activity; one editor session per connection for setting up logs, "Add Logs from Server…" multi-select |

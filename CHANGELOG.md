@@ -5,6 +5,24 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-15
+
+- **Parallel requests for AI assistants**: MoleCP's MCP server now works on several calls at once instead of one
+  after another – at most 4 at a time, 2 per server and one per database or log (AI Assistants → Access →
+  **Parallel requests**). Your assistant can also send a whole batch with the new tool *run_parallel* – e.g.
+  "is 192.0.2.10 in any of the access logs?" searches every log at the same time – and gets the answers together,
+  or what is done after a wait time plus the rest later. The **Activity** page groups the calls of a batch under
+  one row with a progress bar and a time bar per call (waiting grey, running colored), and the data flow shows
+  "batch k/n parallel".
+- **Add Logs from Server…**: in the connection editor (Add module), read the server's log folders once and tick the
+  logs you want – MoleCP suggests a format and a module name for each and creates one Logs module per file.
+  Detection and preview now keep one login while you set up logs (ended after 5 minutes without a click or when
+  you leave the connection) – no new login or security key touch for every click. **Detect Logs…** remembers its
+  result and offers **Read Again**.
+- Claude Desktop shows tools that you switched on or added in MoleCP only after a restart (it ignores the
+  "tool list changed" notice that Claude Code follows). **End Old Sessions** ends only sessions of a former MoleCP
+  version; restart Claude Desktop afterwards.
+
 ### Build 2026-12-14
 
 - **Changes proposed by AI assistants**: your assistant can prepare connections, Monitor checks and glossary terms

@@ -396,6 +396,16 @@ setup, states and recent logs without secrets.
   that made no request since the update was missing from that list (seen 2026-11-30: "End" left it running) – MCP
   processes send a heartbeat every 30 s since then; older ones are listed only after their next call.
 
+### A tool appears only after restarting the assistant (Claude Desktop)
+- Seen 2026-12-15: switching on AI changes (Access → Changes) or adding a remote MCP server showed the new tools in
+  Claude Desktop only after a restart. The `--mcp` process notices the change within 5 s and sends
+  `notifications/tools/list_changed` (`control_mcp` test `tool_list_change_reaches_a_running_session`); Claude Code
+  re-lists, Claude Desktop does not. Restart Claude Desktop (quit it fully). Tools that should work without that
+  are listed always and refuse while switched off (`run_parallel`, ADR 0066).
+- "End Old Sessions" (Activity) ends only `--mcp` processes of **another build** (`mcp_sessions::is_outdated`
+  compares the exact build id) – it does not end current ones. Claude Desktop does not start an ended server
+  again, so after "End Old Sessions" it needs a restart in any case.
+
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app AI Assistants → Access shows
   "Outdated – app location or name changed" – register again there (Claude Code, Claude Desktop, Grok Build (Cursor)).

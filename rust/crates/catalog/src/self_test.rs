@@ -12,6 +12,40 @@ pub fn run(c: &mut Checks) {
     files(c);
     mcp_log(c);
     glossary_scopes(c);
+    parallel(c);
+}
+
+/// Parallel calls (ADR 0066): a batch only reads, and its limits stay in range.
+fn parallel(c: &mut Checks) {
+    use crate::parallel::{Limits, parse_calls};
+    let batch = |tool: &str| json!({"calls": [{"tool": tool}, {"tool": "find_data"}]});
+    c.expect(
+        [
+            "connect_server",
+            "access_files",
+            "access_logs",
+            "propose_config_change",
+            "save_file_summary",
+            "run_parallel",
+        ]
+        .iter()
+        .all(|t| parse_calls(&batch(t), 16, &[]).is_err())
+            && parse_calls(&batch("shop__mcp__drop"), 16, &["shop__mcp__drop".to_owned()]).is_err()
+            && parse_calls(&batch("search_logs"), 16, &[]).is_ok(),
+        "parallel: a batch refuses calls that ask the user or write",
+    );
+    let wild = Limits {
+        enabled: false,
+        overall: 0,
+        per_server: 99,
+        max_calls: 999,
+        wait_seconds: 99_999,
+    }
+    .clamped();
+    c.expect(
+        wild.effective_overall() == 1 && wild.per_server <= 4 && wild.max_calls <= 32 && wild.wait_seconds <= 600,
+        "parallel: limits stay in range, switched off = one call at a time",
+    );
 }
 
 /// Glossary scopes and bound tables (ADR 0042): names only, a moved table is still found, scoped rules stay scoped.
@@ -299,7 +333,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 26);
+        assert_eq!(c.results.len(), 28);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }
