@@ -19,6 +19,14 @@ setup, states and recent logs without secrets.
 
 ## Connecting / tunnels
 
+### "Could not write config: … is not a folder of this user (another user's folder or a link) – remove it and try again"
+- **Cause:** the app's runtime / temp folder (Linux without `XDG_RUNTIME_DIR` and `/run/user/<uid>`: `/tmp/molecp-<uid>`)
+  exists but belongs to another user or is a symbolic link. The app refuses to write `connections.conf`, terminal
+  scripts or downloads there – another user could read or swap them (audit 2026-12-15). Same text with "No temp
+  folder" for AI file reads over SCP and "Cannot create a temporary folder" for drags.
+- **Fix:** check who owns the folder (`ls -ld <folder>`); remove it if it is not yours (ask the admin if someone
+  else created it on purpose) and try again – the app creates it 0700 for you.
+
 ### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)
 - **Cause:** macOS' own `/usr/bin/ssh` is used – it cannot use FIDO keys and skips the key silently
   (log: `ignoring authenticator-hosted key … no SecurityKeyProvider`).

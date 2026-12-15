@@ -1777,7 +1777,9 @@ impl Engine {
             .paths
             .drag_dir
             .join(format!("{}-{n}-{nanos}", std::process::id()));
-        molecp_platform::fs::create_private_dir(&folder)
+        // the parent has a fixed name: this user's own folder only (audit 2026-12-15)
+        molecp_platform::fs::create_owned_private_dir(&self.cfg.paths.drag_dir)
+            .and_then(|()| molecp_platform::fs::create_private_dir(&folder))
             .map_err(|e| SftpError::Closed(format!("Cannot create a temporary folder: {e}")))?;
         Ok(folder)
     }

@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
+- **Security fixes (audit)**: on Linux, files downloaded by dragging or read by an AI assistant over SCP no longer
+  pass through fixed folder names in the shared `/tmp` – another user on the same computer could have created that
+  folder first and read the files. MoleCP now uses its private runtime folder and refuses a runtime or temp folder that
+  belongs to someone else (the message names the folder to remove). The JSON parser was updated: a crafted answer of a
+  remote MCP server or API could crash the app before.
 - **Log calls in Activity**: calls to logs now show up as **Logs** with the log they read and what was asked –
   e.g. `status = 404 · from 24h · count by remote_addr · top 10` – instead of a bare tool name under "Other". The
   opened row adds the mode, the files read and how much was transferred; log lines are never recorded.

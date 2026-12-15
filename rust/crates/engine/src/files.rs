@@ -315,7 +315,7 @@ impl Engine {
         }
         // SCP: download into a private temp folder, then stream that file
         let dir = self.files_temp_dir();
-        molecp_platform::fs::create_private_dir(&dir).map_err(|e| format!("No temp folder: {e}"))?;
+        molecp_platform::fs::create_owned_private_dir(&dir).map_err(|e| format!("No temp folder: {e}"))?;
         let local = dir.join(format!("read-{}", molecp_platform::time::unix_now()));
         // `-T`: scp's name check compares the server's file name with the request as a glob – a single-quoted path
         // never matches ("filename does not match request", 2026-11-27). Safe here: the target is one fixed file in

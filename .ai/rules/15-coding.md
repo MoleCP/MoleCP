@@ -49,6 +49,11 @@ distilled from the existing code and from bugs that happened.
   ssh, the user's shell or the database clients.
 - Secrets go to child processes via environment or stdin, never via argv (visible in `ps`) and never into logs,
   diagnostics, crash output or `Debug`/`description` strings.
+- Folders with a name others can guess (a fixed name, a pid, a time) never go into a folder other users share
+  (`/tmp` on Linux): use `paths::temp_work_dir` / the app runtime folder and create them with
+  `fs::create_owned_private_dir` – an existing folder of another user or a link is refused (audit 2026-12-15:
+  `/tmp/molecp-drag` and `/tmp/molecp-<uid>` could be created first by another user, who then reads or swaps
+  downloaded files and `connections.conf`).
 - Files the app writes: `0600`, folders `0700`; write atomically (temp file in the same folder + rename); write
   through symlinks of user files (`~/.ssh/config`), never replace the link.
 - Never touch mount points with file system calls (see `25-rust.md` → Lessons from the field) – any language.

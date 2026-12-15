@@ -28,6 +28,33 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// [`create_private_dir`] for a folder whose name others can guess (a fixed name in a shared folder such as `/tmp`):
+/// another user could have created it first and then read or swap what the app writes there – downloaded server
+/// files, `connections.conf` (a swapped config runs any `ProxyCommand`) – audit 2026-12-15. The folder must be this
+/// user's own real folder: one of this user that is open to others is made private (0700), one of another user or a
+/// symbolic link is refused. Windows: the folder is under `%LOCALAPPDATA%` / `%TEMP%` of this user already.
+pub fn create_owned_private_dir(dir: &Path) -> std::io::Result<()> {
+    create_private_dir(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::symlink_metadata(dir)?;
+        if !meta.is_dir() || meta.uid() != crate::ffi::uid() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is not a folder of this user (another user's folder or a link) – remove it and try again",
+                    dir.display()
+                ),
+            ));
+        }
+        if meta.mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
 /// A file that can be started: Unix – any execute bit; Windows – a file (whether it runs is decided by the
 /// extension, `Tools::detect` looks for `*.exe` names). The one copy of this rule (it was in four crates).
 pub fn is_executable(path: &Path) -> bool {
@@ -115,4 +142,35 @@ pub fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
         set_private_file(path)?;
     }
     Ok(file)
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_private_dir_tightens_own_and_refuses_links() {
+        use std::os::unix::fs::MetadataExt as _;
+        let base = std::env::temp_dir().join(format!("molecp-owned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().mode() & 0o777;
+
+        let fresh = base.join("fresh");
+        create_owned_private_dir(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700, "new folder");
+
+        let open = base.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        create_owned_private_dir(&open).unwrap();
+        assert_eq!(mode(&open), 0o700, "an own folder open to others is made private");
+
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&fresh, &link).unwrap();
+        let error = create_owned_private_dir(&link).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "a link is refused");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

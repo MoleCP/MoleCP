@@ -396,10 +396,19 @@ impl SqliteCache {
         })
     }
 
+    /// The cache folder and the runtime folder above it, both this user's own and private
+    /// (`fs::create_owned_private_dir` – the runtime folder may be a fixed name in `/tmp` on Linux).
+    fn private_dir(&self) -> Result<(), String> {
+        if let Some(parent) = self.dir.parent() {
+            molecp_platform::fs::create_owned_private_dir(parent).map_err(|e| e.to_string())?;
+        }
+        molecp_platform::fs::create_owned_private_dir(&self.dir).map_err(|e| e.to_string())
+    }
+
     /// Stores `data` as a plain database file (0600) – only when the user switched the encryption off.
     pub fn store_plain(&self, source: &str, state: &str, now: i64, data: &[u8]) -> Result<PathBuf, String> {
         self.remove(source);
-        molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
+        self.private_dir()?;
         let file = self.plain_file(source);
         molecp_platform::fs::write_private(&file, data).map_err(|e| e.to_string())?;
         let meta = format!("{CACHE_MAGIC}\n{state}\n{now}\n");
@@ -435,7 +444,7 @@ impl SqliteCache {
         let sealed = sealed::seal(key, &nonce, &plain).ok_or("Could not encrypt the cached copy")?;
         // a plain copy from before the user switched the encryption on goes now
         self.remove(source);
-        molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
+        self.private_dir()?;
         molecp_platform::fs::write_private(&self.file(source), &sealed).map_err(|e| e.to_string())
     }
 

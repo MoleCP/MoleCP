@@ -58,6 +58,21 @@ pub fn app_runtime_dir() -> PathBuf {
     }
 }
 
+/// The folder of the app's short-lived download folders (`molecp-drag`, `molecp-files-<pid>`). macOS and Windows: the
+/// temp folder, which is this user's own there. Linux: `/tmp` is shared by every user – a fixed name there could be
+/// created first by another user, who then reads or swaps the downloaded server files (audit 2026-12-15) – so the
+/// app runtime folder instead.
+pub fn temp_work_dir() -> PathBuf {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        app_runtime_dir()
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        std::env::temp_dir()
+    }
+}
+
 /// The `-F` argument for ssh. ssh passes it unquoted to the ProxyJump child, so a path with a space breaks every
 /// login behind a jump host ("Can't open user config file …\\spike", Win32-OpenSSH 9.5 as on Unix – spike 2026-12-13).
 /// Unix paths of the app have no space (ADR 0041). Windows: `%LOCALAPPDATA%\MoleCP\Run` has one when the user name
