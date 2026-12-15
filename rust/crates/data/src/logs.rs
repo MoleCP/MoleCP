@@ -629,6 +629,8 @@ pub struct LogAccess {
     pub logs: Arc<Logs>,
     /// Live views of the Data tab.
     live: crate::log_live::LiveTails,
+    /// Called when an access starts or ends (Connect and the menu bar show it – ADR 0066).
+    on_change: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for LogAccess {
@@ -653,6 +655,17 @@ impl LogAccess {
             remote,
             logs,
             live: crate::log_live::LiveTails::default(),
+            on_change: Mutex::new(None),
+        }
+    }
+
+    pub fn set_on_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        *locked(&self.on_change) = Some(hook);
+    }
+
+    fn changed(&self) {
+        if let Some(hook) = locked(&self.on_change).as_ref() {
+            hook();
         }
     }
 
@@ -671,7 +684,9 @@ impl LogAccess {
 
     /// The user's click "Access" / "Refresh": logs in, probes and stores the structure.
     pub fn refresh(&self, source: &LogSource) -> Result<LogCatalog, String> {
-        self.logs.refresh_catalog(self.remote.as_ref(), source)
+        let result = self.logs.refresh_catalog(self.remote.as_ref(), source);
+        self.changed();
+        result
     }
 
     /// The Data tab's view of a source: a session of its own (`log-data:…`), so reading a log in the Data tab never
@@ -918,6 +933,19 @@ impl LogAccess {
     /// "End Access".
     pub fn close(&self, source: &LogSource) {
         self.logs.close(self.remote.as_ref(), source);
+        self.changed();
+    }
+
+    /// "End AI access" in Connect / the menu bar: every log AI assistants may read now (the Data tab's own sessions
+    /// stay – they never count as AI access).
+    pub fn end_all(&self) {
+        let open: Vec<LogSource> = self.sources().into_iter().filter(|s| self.is_open(s)).collect();
+        for source in &open {
+            self.logs.close(self.remote.as_ref(), source);
+        }
+        if !open.is_empty() {
+            self.changed();
+        }
     }
 
     pub fn tools(&self) -> Vec<Value> {
@@ -1053,7 +1081,9 @@ impl LogAccess {
         if !allowed {
             return Err(format!("The user did not allow access to {}.", source.title()));
         }
-        self.logs.open(self.remote.as_ref(), source).map(|_| ())
+        let opened = self.logs.open(self.remote.as_ref(), source).map(|_| ());
+        self.changed();
+        opened
     }
 
     fn listed(&self, s: &LogSource) -> log_tools::Listed {

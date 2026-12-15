@@ -155,6 +155,35 @@ pub struct FileModuleView {
     pub off: bool,
 }
 
+/// A log or file source AI assistants may read (ADR 0066): a module row in Connect and the menu bar, like a module
+/// tunnel or the mount. Only sources with `ai: auto | named`; table logs are SQL and have no access.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSourceView {
+    /// Source id: `log:<connection>/<module>`, `files:<connection>[/<name>|/mount]`.
+    pub id: String,
+    /// `logs` or `files`.
+    pub kind: &'static str,
+    /// Log module name, file module key (`files`, a name, `mount`).
+    pub module: String,
+    /// Device key of the module (ADR 0053 / 0063 – the menu bar's team filter).
+    pub device_key: String,
+    /// The log file / the remote start folder ("" = login folder).
+    pub target: String,
+    /// `off`, `busy` (logging in, reading folders), `on` (AI assistants can read it).
+    pub state: &'static str,
+    /// What runs while busy ("Logging in…", "Reading folders…").
+    pub message: Option<String>,
+    /// Favorite member entry of this source (`<server>:ai:<kind>/<module>`).
+    pub entry: String,
+}
+
+impl AiSourceView {
+    pub fn is_open(&self) -> bool {
+        self.state == "on"
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LogFlags {
@@ -201,6 +230,8 @@ pub struct ServerView {
     pub modules: ModuleFlags,
     /// Device keys (`ModuleKind::device_key`) of the modules switched off on this device (ADR 0053).
     pub modules_off: Vec<String>,
+    /// Log and file sources AI assistants may read, with their access (ADR 0066).
+    pub ai: Vec<AiSourceView>,
 }
 
 /// Which buttons a connection's row shows (ADR 0033: one button per module).
@@ -229,7 +260,12 @@ impl ServerView {
     /// Shown under "active" in the panel / tray (`isActive` in stores/overview.ts).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // used by the Linux tray
     pub fn is_active(&self) -> bool {
-        self.tunnel_active() || self.mounted() || self.session.state == "ready"
+        self.tunnel_active() || self.mounted() || self.session.state == "ready" || self.ai_open() > 0
+    }
+
+    /// AI sources open now.
+    pub fn ai_open(&self) -> usize {
+        self.ai.iter().filter(|a| a.is_open()).count()
     }
 }
 
@@ -240,6 +276,8 @@ pub struct Counts {
     pub mounted: usize,
     pub terminals_ready: usize,
     pub ready_masters: usize,
+    /// Log and file sources AI assistants can read now (ADR 0066).
+    pub ai_open: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -609,6 +647,8 @@ pub struct Inputs {
     pub conflicts: Vec<Conflict>,
     /// `McpLog::busy` – the activity log knows the running calls.
     pub mcp_busy: bool,
+    /// AI sources of the connections in Connect: (server id, row) in module order (ADR 0066).
+    pub ai_sources: Vec<(String, AiSourceView)>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -665,6 +705,12 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 teams: server.teams.clone(),
                 module_teams: server.module_teams.clone(),
                 modules_off: modules_off(settings, &server.id),
+                ai: inputs
+                    .ai_sources
+                    .iter()
+                    .filter(|(id, _)| id == &server.id)
+                    .map(|(_, a)| a.clone())
+                    .collect(),
                 modules: ModuleFlags {
                     terminal: server.terminal && !view.module_off(server, TERMINAL_MODULE_KEY),
                     files: (server.files.browser_start().is_some() && !view.module_off(server, FILES_MODULE_KEY))
@@ -696,6 +742,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
             .iter()
             .filter(|s| s.status == SessionStatus::Ready)
             .count(),
+        ai_open: servers.iter().map(ServerView::ai_open).sum(),
     };
     let default_id = settings.default_identity().map(|d| d.id);
     Overview {
@@ -753,8 +800,74 @@ pub fn collect(core: &AppCore) -> Overview {
         terminal_app_name: terminal_app_name(&settings),
         conflicts: super::known_hosts::conflicts(&catalog.servers, &super::known_hosts::user_files()),
         mcp_busy: core.mcp_log.busy(),
+        ai_sources: ai_sources(core),
     };
     build(&catalog, &settings, &inputs)
+}
+
+/// The AI sources of the connections (ADR 0066): log modules and file sources with `ai: auto | named`, their access
+/// and what runs. Cheap: in-memory state only (no catalog file is read, no process started).
+pub fn ai_sources(core: &AppCore) -> Vec<(String, AiSourceView)> {
+    use molecp_catalog::favorites::{AiKind, ai_entry};
+    let busy = core.ai_busy();
+    let state = |id: &str, open: bool, walking: Option<String>| -> (&'static str, Option<String>) {
+        if let Some(text) = busy.get(id) {
+            ("busy", Some(text.clone()))
+        } else if open {
+            ("on", walking)
+        } else {
+            ("off", None)
+        }
+    };
+    let mut list = Vec::new();
+    for s in core.logs.sources() {
+        let Some(server) = s.server.clone() else { continue };
+        if s.ai == AiAccess::Off || s.module.format == molecp_core::log_format::LogFormat::Table {
+            continue;
+        }
+        let (state, message) = state(&s.id, core.logs.is_open(&s), None);
+        list.push((
+            server.clone(),
+            AiSourceView {
+                kind: AiKind::Logs.as_str(),
+                module: s.module.name.clone(),
+                device_key: s.module.name.clone(),
+                target: s.module.path.clone().unwrap_or_default(),
+                state,
+                message,
+                entry: ai_entry(&server, AiKind::Logs, Some(&s.module.name)),
+                id: s.id,
+            },
+        ));
+    }
+    for f in core.files.access_states() {
+        let Some(server) = f.source.server.clone() else {
+            continue;
+        };
+        if f.source.ai == AiAccess::Off {
+            continue;
+        }
+        let (state, message) = state(&f.source.id, f.accessed, f.busy);
+        let key = f.source.module.clone();
+        list.push((
+            server.clone(),
+            AiSourceView {
+                kind: AiKind::Files.as_str(),
+                device_key: if key == FileModuleEntry::UNNAMED || key == FileModuleSettings::MOUNT {
+                    format!(":{key}")
+                } else {
+                    key.clone()
+                },
+                target: f.source.start.clone(),
+                state,
+                message,
+                entry: ai_entry(&server, AiKind::Files, Some(&key)),
+                module: key,
+                id: f.source.id,
+            },
+        ));
+    }
+    list
 }
 
 #[cfg(test)]
@@ -850,6 +963,19 @@ mod tests {
             terminal_app_name: "Terminal".into(),
             conflicts: vec![conflict],
             mcp_busy: false,
+            ai_sources: vec![(
+                "s1".into(),
+                AiSourceView {
+                    id: "files:s1".into(),
+                    kind: "files",
+                    module: "files".into(),
+                    device_key: ":files".into(),
+                    target: "/data".into(),
+                    state: "on",
+                    message: None,
+                    entry: "s1:ai:files/files".into(),
+                },
+            )],
         };
         let o = build(&catalog, &settings, &inputs);
         assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");
@@ -869,6 +995,13 @@ mod tests {
         assert_eq!(json["servers"][1]["modules"]["mount"], true);
         assert_eq!(json["servers"][1]["forwards"][0]["kind"], "database");
         assert_eq!(json["counts"]["activeTunnels"], 0);
+        assert_eq!(json["counts"]["aiOpen"], 1);
+        assert_eq!(json["servers"][1]["ai"][0]["deviceKey"], ":files");
+        assert_eq!(json["servers"][1]["ai"][0]["state"], "on");
+        assert!(
+            json["servers"][0]["ai"].as_array().unwrap().is_empty(),
+            "rows only of their connection"
+        );
         assert_eq!(json["touch"]["text"], "1/2 Jump host J");
         assert!(json["favorites"].is_array());
     }

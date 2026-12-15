@@ -1,7 +1,7 @@
 // Live state of the Connect tab and the panel: the engine's overview, refetched (throttled) on events.
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { api, type FavoriteGroup, type Overview, type ServerView } from "../lib/api";
+import { api, type AiSourceView, type FavoriteGroup, type Overview, type ServerView } from "../lib/api";
 import { onEvent, throttle } from "./events";
 
 export interface Toast {
@@ -10,13 +10,29 @@ export interface Toast {
   message: string;
 }
 
-/** A favorite member entry: `<id>` (whole connection), `<id>:tunnel`, `<id>:mount` or one module tunnel
- *  `<id>+<module>` (ADR 0033). */
-export function memberEntry(entry: string): { id: string; part: "whole" | "tunnel" | "mount" | "module" } {
+/** A favorite member entry: `<id>` (whole connection), `<id>:tunnel`, `<id>:mount`, one module tunnel
+ *  `<id>+<module>` (ADR 0033) or AI access `<id>:ai:<logs|files>[/<module>]` (ADR 0066 – never part of the whole
+ *  connection). Connection names never contain ":" or "+". */
+export function memberEntry(entry: string): { id: string; part: "whole" | "tunnel" | "mount" | "module" | "ai" } {
+  const ai = entry.indexOf(":ai:");
+  if (ai > 0) return { id: entry.slice(0, ai), part: "ai" };
   const plus = entry.lastIndexOf("+");
   if (plus > 0) return { id: entry.slice(0, plus), part: "module" };
   const m = /^(.*):(tunnel|mount)$/.exec(entry);
   return m ? { id: m[1] ?? entry, part: m[2] as "tunnel" | "mount" } : { id: entry, part: "whole" };
+}
+
+/** The favorite entry of every AI source of a kind (the fold row's ☆, ADR 0066). */
+export const aiKindEntry = (server: string, kind: AiSourceView["kind"]) => `${server}:ai:${kind}`;
+
+/** An AI entry covers the source: the same kind, and all of it or the same module. */
+export function aiCovers(entry: string, a: AiSourceView): boolean {
+  const at = entry.indexOf(":ai:");
+  if (at <= 0) return false;
+  const rest = entry.slice(at + 4);
+  const slash = rest.indexOf("/");
+  const kind = slash < 0 ? rest : rest.slice(0, slash);
+  return kind === a.kind && (slash < 0 || rest.slice(slash + 1) === a.module);
 }
 
 /** What Connect and the menu bar show of a connection: modules switched off on this device are left out
@@ -28,6 +44,7 @@ export function connectView(s: ServerView): ServerView {
     forwards: s.forwards.filter((f) => !f.off),
     fileModules: s.fileModules.filter((f) => !f.off),
     sftp: s.modules.mount ? s.sftp : null,
+    ai: s.ai.filter((a) => !s.modulesOff.includes(a.deviceKey)),
   };
 }
 
@@ -47,6 +64,7 @@ export function teamView(s: ServerView, team: string): ServerView {
     ...s,
     forwards: s.forwards.filter((f) => !hidden(f.key.slice(f.key.lastIndexOf("+") + 1))),
     fileModules: s.fileModules.filter((f) => !hidden(fileKey(f.key))),
+    ai: s.ai.filter((a) => !hidden(a.deviceKey)),
     sftp,
     modules: {
       ...s.modules,
@@ -140,12 +158,23 @@ export const useOverview = defineStore("overview", () => {
   const mountBlocker = computed(() => data.value?.mountBlocker ?? null);
 
   /** Members of a favorite – an entry is a whole connection or only its tunnel / mount (`<id>:tunnel`, `<id>:mount`,
-   *  ADR 0033); a partial member is returned without the other part, so progress and "active" count only that. */
+   *  ADR 0033) or AI access (ADR 0066); a partial member is returned without the other parts, so progress and "active"
+   *  count only that. AI access counts only in AI entries. */
   const membersOf = (g: FavoriteGroup): ServerView[] =>
     g.serverIDs.flatMap((entry) => {
       const { id, part } = memberEntry(entry);
-      const s = connectById.value.get(id);
-      if (!s) return [];
+      const full = connectById.value.get(id);
+      if (!full) return [];
+      if (part === "ai") {
+        const ai = full.ai.filter((a) => aiCovers(entry, a));
+        if (!ai.length) return [];
+        return [{
+          ...full, ai, forwards: [], hasTunnel: false, canForward: false, sftp: null,
+          tunnel: { state: "disconnected" as const }, mount: { ...full.mount, state: "unmounted" as const },
+          modules: { ...full.modules, mount: false },
+        }];
+      }
+      const s: ServerView = { ...full, ai: [] };
       if (part === "tunnel") return [{ ...s, sftp: null, modules: { ...s.modules, mount: false } }];
       if (part === "module") {
         const f = s.forwards.find((x) => x.key === entry);
@@ -158,25 +187,30 @@ export const useOverview = defineStore("overview", () => {
   const countsMount = (s: ServerView) => s.sftp !== null && mountBlocker.value === null;
   const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tunnel.state === "connected";
 
+  const aiOpen = (s: ServerView) => s.ai.some((a) => a.state === "on");
+  const aiAllOpen = (s: ServerView) => s.ai.every((a) => a.state === "on");
+
   /** Of the servers that have something to connect: how many are fully up (Favorites.connectionProgress). */
   function progress(list: ServerView[]): { connected: number; total: number } {
-    const members = list.filter((s) => s.hasTunnel || countsMount(s));
+    const members = list.filter((s) => s.hasTunnel || countsMount(s) || s.ai.length > 0);
     const connected = members.filter(
-      (s) => (!s.hasTunnel || s.tunnel.state === "connected") && (!countsMount(s) || s.mount.state === "mounted"),
+      (s) => (!s.hasTunnel || s.tunnel.state === "connected") && (!countsMount(s) || s.mount.state === "mounted") && aiAllOpen(s),
     ).length;
     return { connected, total: members.length };
   }
-  const groupPartlyActive = (g: FavoriteGroup) => membersOf(g).some((s) => tunnelActive(s) || s.mount.state === "mounted");
-  const groupBusy = (g: FavoriteGroup) => membersOf(g).some((s) => s.tunnel.state === "connecting" || s.mount.state === "busy");
+  const groupPartlyActive = (g: FavoriteGroup) => membersOf(g).some((s) => tunnelActive(s) || s.mount.state === "mounted" || aiOpen(s));
+  const groupBusy = (g: FavoriteGroup) =>
+    membersOf(g).some((s) => s.tunnel.state === "connecting" || s.mount.state === "busy" || s.ai.some((a) => a.state === "busy"));
   function groupActive(g: FavoriteGroup): boolean {
     const m = membersOf(g);
     const t = m.filter((s) => s.hasTunnel);
     const mo = m.filter(countsMount);
-    if (!t.length && !mo.length) return false;
-    return t.every(tunnelActive) && mo.every((s) => s.mount.state === "mounted");
+    const ai = m.filter((s) => s.ai.length > 0);
+    if (!t.length && !mo.length && !ai.length) return false;
+    return t.every(tunnelActive) && mo.every((s) => s.mount.state === "mounted") && ai.every(aiAllOpen);
   }
   const isFavorite = (s: ServerView) => (data.value?.favorites ?? []).some((g) => g.serverIDs.some((e) => memberEntry(e).id === s.id));
-  const isActive = (s: ServerView) => tunnelActive(s) || s.mount.state === "mounted" || s.session.state === "ready";
+  const isActive = (s: ServerView) => tunnelActive(s) || s.mount.state === "mounted" || s.session.state === "ready" || aiOpen(s);
 
   /** Menu bar icon progress: done/target, failed. */
   const iconProgress = computed(() => {
@@ -197,6 +231,6 @@ export const useOverview = defineStore("overview", () => {
   return {
     data, error, toasts, lockRemaining, servers, byId, blocker, mountBlocker, iconProgress,
     start, refresh, run, pushToast, dismissToast, membersOf, progress, groupPartlyActive, groupBusy, groupActive,
-    isFavorite, isActive, tunnelActive,
+    isFavorite, isActive, tunnelActive, aiOpen,
   };
 });

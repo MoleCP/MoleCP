@@ -9,6 +9,7 @@ import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
 import type {
+  AiSourceView,
   BrowserRef,
   BrowserState,
   DatabaseLogin,
@@ -136,7 +137,7 @@ const settings: Settings = {
   terminalApp: "/System/Applications/Utilities/Terminal.app",
   favoriteGroups: [
     { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"] },
-    { id: "g2", name: "Sales", serverIDs: ["stats1", "webstats-db1", "webstats-db2", "bi-dwh1"] },
+    { id: "g2", name: "Sales", serverIDs: ["stats1", "stats1:ai:logs", "webstats-db1", "webstats-db2", "bi-dwh1"] },
   ],
   extraCategories: ["marketing"],
   databaseLogins: [{ id: "l1", name: "Reporting readonly", user: "report_ro", database: "bi" }],
@@ -307,6 +308,42 @@ const moduleKeys = (s: MockServer) => [
   ...(s.id === "stats1" ? ["grafana"] : []), ...(s.id === "shop-db1" ? ["common"] : []),
 ];
 
+/** AI sources of the mock connections (ADR 0066): several logs on stats1 (a fold row), files + a named files module
+ *  on reports-sftp1 (a fold row), one log on shop-db1. */
+const aiMock: { server: string; kind: "logs" | "files"; module: string; target: string }[] = [
+  { server: "shop-db1", kind: "logs", module: "mysql-error", target: "/var/log/mysql/error.log" },
+  { server: "stats1", kind: "logs", module: "access", target: "/var/log/nginx/access.log" },
+  { server: "stats1", kind: "logs", module: "errors", target: "/var/log/nginx/error.log" },
+  { server: "stats1", kind: "logs", module: "app", target: "/var/log/shop/app.json" },
+  { server: "reports-sftp1", kind: "files", module: "files", target: "/mnt/reports" },
+  { server: "reports-sftp1", kind: "files", module: "logs", target: "/var/log/reports" },
+];
+const aiId = (a: (typeof aiMock)[number]) =>
+  a.kind === "logs" ? `log:${a.server}/${a.module}` : a.module === "files" ? `files:${a.server}` : `files:${a.server}/${a.module}`;
+const aiStates = new Map<string, "busy" | "on">([["log:stats1/access", "on"]]);
+function aiViews(server: string): AiSourceView[] {
+  return aiMock
+    .filter((a) => a.server === server)
+    .map((a) => {
+      const id = aiId(a);
+      const state = aiStates.get(id) ?? "off";
+      return {
+        id, kind: a.kind, module: a.module, deviceKey: a.module === "files" || a.module === "mount" ? `:${a.module}` : a.module,
+        target: a.target, state, message: state === "busy" ? "Logging in…" : null, entry: `${server}:ai:${a.kind}/${a.module}`,
+      };
+    });
+}
+function aiAccess(ids: string[]) {
+  for (const id of ids) if (!aiStates.has(id)) aiStates.set(id, "busy");
+  changed();
+  ids.forEach((id, i) =>
+    window.setTimeout(() => {
+      if (aiStates.get(id) === "busy") aiStates.set(id, "on");
+      changed();
+    }, 700 * (i + 1)),
+  );
+}
+
 function serverView(s: MockServer): ServerView {
   const fw = forwardViews(s);
   const sftpUser = s.sftp ? settings.sftpUserOverrides[s.id] ?? "" : "";
@@ -356,6 +393,7 @@ function serverView(s: MockServer): ServerView {
     teams: s.group === "research" ? [] : [s.group === "finance" ? "finance" : "sales"],
     moduleTeams: {},
     modulesOff: settings.disabledModules.filter((k) => k.startsWith(`${s.id}/`)).map((k) => k.slice(s.id.length + 1)),
+    ai: aiViews(s.id),
     modules: {
       terminal: !moduleOff(s.id, ":terminal"),
       files: !moduleOff(s.id, ":files") || (!!s.sftp && !moduleOff(s.id, ":mount")),
@@ -427,6 +465,7 @@ function overview(): Overview {
       mounted: views.filter((v) => v.mount.state === "mounted").length,
       terminalsReady: views.filter((v) => v.session.terminalReady).length,
       readyMasters: views.filter((v) => v.session.state === "ready").length,
+      aiOpen: views.reduce((n, v) => n + v.ai.filter((a) => a.state === "on").length, 0),
     },
     lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null,
       withPassword: settings.secretLockPassword && unlockMode === "keychainOrPassword" },
@@ -513,12 +552,22 @@ function terminal(id: string) {
 }
 /** Server id of a favorite entry (`<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – `memberEntry` in the store. */
 function entryServer(e: string): string {
+  const ai = e.indexOf(":ai:");
+  if (ai > 0) return e.slice(0, ai);
   const plus = e.lastIndexOf("+");
   return plus > 0 ? e.slice(0, plus) : e.replace(/:(tunnel|mount)$/, "");
 }
 function groupServers(gid: string): MockServer[] {
   const g = settings.favoriteGroups.find((x) => x.id === gid);
-  return g ? servers.filter((s) => g.serverIDs.some((e) => entryServer(e) === s.id)) : [];
+  return g ? servers.filter((s) => g.serverIDs.some((e) => !e.includes(":ai:") && entryServer(e) === s.id)) : [];
+}
+/** AI sources of a group's AI entries (`<server>:ai:<kind>[/<module>]`). */
+function groupAi(gid: string): string[] {
+  const g = settings.favoriteGroups.find((x) => x.id === gid);
+  const entries = (g?.serverIDs ?? []).filter((e) => e.includes(":ai:"));
+  return aiMock
+    .filter((a) => entries.some((e) => e === `${a.server}:ai:${a.kind}` || e === `${a.server}:ai:${a.kind}/${a.module}`))
+    .map(aiId);
 }
 
 // ---------------------------------------------------------------- connections editor (ADR 0033)
@@ -1192,15 +1241,31 @@ const handlers: Record<string, (a: Args) => unknown> = {
     tunnels.clear();
     changed();
   },
-  group_connect: (a) => groupServers(str(a, "group")).forEach((s) => {
-    if (s.forwards.length) connect(s.id);
-    if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
-  }),
-  group_disconnect: (a) => groupServers(str(a, "group")).forEach((s) => {
-    tunnels.delete(s.id);
-    if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
+  group_connect: (a) => {
+    groupServers(str(a, "group")).forEach((s) => {
+      if (s.forwards.length) connect(s.id);
+      if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
+    });
+    const ai = groupAi(str(a, "group"));
+    if (ai.length) aiAccess(ai);
+  },
+  group_disconnect: (a) => {
+    groupServers(str(a, "group")).forEach((s) => {
+      tunnels.delete(s.id);
+      if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
+    });
+    groupAi(str(a, "group")).forEach((id) => aiStates.delete(id));
     changed();
-  }),
+  },
+  ai_access: (a) => aiAccess(a["ids"] as string[]),
+  ai_end_access: (a) => {
+    (a["ids"] as string[]).forEach((id) => aiStates.delete(id));
+    changed();
+  },
+  ai_end_all: () => {
+    aiStates.clear();
+    changed();
+  },
   terminal_open: (a) => terminal(str(a, "server")),
   terminal_close: (a) => {
     sessions.delete(str(a, "server"));

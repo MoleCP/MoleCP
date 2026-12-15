@@ -175,3 +175,11 @@ label.check.disabled { opacity: 0.5; }
 [data-sort-row].sort-moving { opacity: 0.45; }
 [data-sort-row].sort-before { box-shadow: inset 0 2px 0 var(--accent); }
 [data-sort-row].sort-after { box-shadow: inset 0 -2px 0 var(--accent); }
+/* fold row of AI sources (ADR 0066): some open = green ring */
+.dot.ring { background: transparent; box-shadow: inset 0 0 0 2px var(--green); }
+/* "AI" field of an AI source row: on = green, busy = orange, off = grey */
+.ai-pill { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 6px; border-radius: 8px; font-size: 10.5px;
+  font-weight: 600; letter-spacing: 0.02em; color: var(--muted); background: rgba(128, 128, 128, 0.16); white-space: nowrap; }
+.ai-pill.on { color: #fff; background: var(--green); }
+.ai-pill.busy { color: #fff; background: var(--orange); }
+.ai-pill.some { color: var(--green); box-shadow: inset 0 0 0 1px var(--green); background: none; }
