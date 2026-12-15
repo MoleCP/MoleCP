@@ -1677,9 +1677,17 @@ function indexHints(serverId: string, text: string, filter: boolean, contextTabl
   for (const range of conditions)
     for (const m of text.slice(range.from, range.to).matchAll(/[A-Za-z_][\w]*/g)) {
       const word = m[0];
-      const def = defs.find((d) => d.columns.some((c) => c.name === word));
-      if (!def || def.keys.some((k) => k.columns[0] === word)) continue;
       const from = range.from + (m.index ?? 0);
+      const def = defs.find((d) => d.columns.some((c) => c.name === word));
+      if (!def) {
+        // mock: a lowercase word that is no keyword / literal and no column of a filter's table
+        const keyword = /^(and|or|not|in|is|null|like|between|true|false|current_date|now|date|interval|day|asc|desc)$/i.test(word);
+        const quoted = /['"`]$/.test(text.slice(0, from)) || text[from - 1] === "@" || text[from - 1] === ".";
+        if (filter && !keyword && !quoted && word === word.toLowerCase() && defs[0])
+          hints.push({ from, to: from + word.length, table: defs[0].name, column: word, kind: "unknownColumn", message: `Unknown column ${word} – ${defs[0].name} has no such column.` });
+        continue;
+      }
+      if (def.keys.some((k) => k.columns[0] === word)) continue;
       const rows = def.rows ? ` (≈ ${def.rows.toLocaleString("en-US")} rows)` : "";
       hints.push({
         from,

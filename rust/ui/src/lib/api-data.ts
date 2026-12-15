@@ -358,14 +358,15 @@ export interface TableStructure {
   defaultCollation: string | null;
 }
 
-/** data_index_hints: a column reference no index can serve, or one that keeps an index from being used
- *  (`molecp_sql::index_use`). `from` / `to` are UTF-16 offsets in the text the hints were asked for. */
+/** data_index_hints: a column the table does not have (`unknownColumn` – an error), or a column reference no index can
+ *  serve / one that keeps an index from being used (notices) – `molecp_sql::index_use`. `from` / `to` are UTF-16
+ *  offsets in the text the hints were asked for. */
 export interface IndexHint {
   from: number;
   to: number;
   table: string;
   column: string;
-  kind: "noIndex" | "laterIndexColumn" | "function" | "leadingWildcard";
+  kind: "noIndex" | "laterIndexColumn" | "function" | "leadingWildcard" | "unknownColumn";
   message: string;
 }
 

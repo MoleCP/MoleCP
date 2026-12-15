@@ -649,7 +649,7 @@ pub struct IndexHintDto {
     pub to: usize,
     pub table: String,
     pub column: String,
-    /// noIndex | laterIndexColumn | function | leadingWildcard
+    /// noIndex | laterIndexColumn | function | leadingWildcard (notices) | unknownColumn (error)
     pub kind: &'static str,
     pub message: String,
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Data pane: toolbar (Sorting, Columns, limit, paging, reload, reset, Open in Query), WHERE filter (history, SQL
-// field with completion, Apply; columns no index can serve are underlined – `indexHints.ts`), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
+// field with completion, Apply; unknown columns (red) and columns no index can serve (notice) are underlined –
+// `indexHints.ts`), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
 import { keys, shiftClick } from "../../lib/platform";
@@ -149,7 +150,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
       </button>
       <SqlEditor
         ref="filterEditor"
-        v-dtip="filterTip"
+        v-dtip="indexHints.current.value.length ? null : filterTip"
         class="d-grow"
         :model-value="browser.filter"
         :engine="browser.engine ?? 'mysql'"
@@ -163,12 +164,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         @hint="browser.functionHint = $event"
       />
       <span
-        v-if="indexHints.current.value.length"
-        v-dtip="hintTip(indexHints.current.value)"
-        class="d-warn-text d-row d-caption"
+        v-if="indexHints.errors.value.length"
+        v-dtip="hintTip(indexHints.errors.value)"
+        class="d-error-text d-row d-caption"
         style="gap: 3px; flex: none; white-space: nowrap"
       >
-        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.current.value) }}
+        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.errors.value) }}
+      </span>
+      <span
+        v-if="indexHints.notices.value.length"
+        v-dtip="hintTip(indexHints.notices.value)"
+        class="d-muted d-row d-caption"
+        style="gap: 3px; flex: none; white-space: nowrap"
+      >
+        <DIcon name="info" :size="11" style="color: var(--d-accent)" /> {{ hintLabel(indexHints.notices.value) }}
       </span>
       <button v-dtip="'Apply the filter (Return or F9)'" class="d-btn" :disabled="browser.loading" @click="browser.applyFilter()">Apply</button>
       <button v-dtip="'Clear the filter'" class="d-icon-btn" :disabled="!browser.filter && !browser.appliedFilter" @click="browser.clearFilter()"><DIcon name="x-circle" /></button>

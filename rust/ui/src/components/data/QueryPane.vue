@@ -4,7 +4,8 @@
 // puts SET @variables in and checks SELECT-only before anything reaches the server. Temporary tabs (clock icon, italic
 // name – e.g. from MCP activity → "Open in Query") are not saved and gone when the app quits; "Keep" saves one. After a
 // run the editor frames what was sent (SET statements used + the query). "Format" (⇧⌘F) lays out the selection or the
-// whole tab readably – MCP queries arrive as one line. Columns in WHERE / ON that no index can serve are underlined
+// whole tab readably – MCP queries arrive as one line. Unknown columns (red) and columns in WHERE / ON that no index
+// can serve (notice) are underlined
 // (`indexHints.ts`); after a run the engine reads the structures of the statement's tables for it.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
@@ -170,8 +171,11 @@ function setDatabase(value: string) {
         <DIcon name="format" :size="11" />
         Format
       </button>
-      <span v-if="indexHints.current.value.length" v-dtip="hintTip(indexHints.current.value)" class="d-warn-text d-row d-caption" style="gap: 3px; white-space: nowrap">
-        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.current.value) }}
+      <span v-if="indexHints.errors.value.length" v-dtip="hintTip(indexHints.errors.value)" class="d-error-text d-row d-caption" style="gap: 3px; white-space: nowrap">
+        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.errors.value) }}
+      </span>
+      <span v-if="indexHints.notices.value.length" v-dtip="hintTip(indexHints.notices.value)" class="d-muted d-row d-caption" style="gap: 3px; white-space: nowrap">
+        <DIcon name="info" :size="11" style="color: var(--d-accent)" /> {{ hintLabel(indexHints.notices.value) }}
       </span>
       <span class="d-spacer" />
       <template v-if="query?.temporary">

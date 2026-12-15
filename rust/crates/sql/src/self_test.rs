@@ -682,6 +682,19 @@ fn structure_and_functions(c: &mut Checks) {
             && index_use::hints("email = 'a'", DatabaseEngine::Clickhouse, &indexed, true).is_empty(),
         "structure: index hints – later index column alone, function call, leading wildcard; ClickHouse none",
     );
+    let typo = index_use::hints(
+        "emial = 'a' AND id = @x AND created_at > CURRENT_DATE",
+        MYSQL,
+        &indexed,
+        true,
+    );
+    c.expect(
+        typo.iter().filter(|h| h.kind.is_error()).count() == 1
+            && typo[0].kind == index_use::HintKind::UnknownColumn
+            && typo[0].kind.is_error()
+            && typo[0].message.ends_with("Did you mean email?"),
+        "structure: unknown column in a filter is an error with a typo hint; variables and SQL words are no columns",
+    );
     c.expect(
         binary::display("D9EADF256E1F450A90DCD04D4F5DA14B") == "d9eadf25-6e1f-450a-90dc-d04d4f5da14b"
             && binary::display("0A0B") == "0x0a0b"

@@ -4,8 +4,9 @@
 // Return/Tab insert. `singleLine`: the WHERE filter – Return submits, pasted line breaks become spaces.
 // `ran`: the statements the last run took from the editor are framed (accent; error color when it failed) – the frame
 // follows edits and is shown again when the tab comes back with the same text.
-// `indexHints`: columns no index can serve (`data_index_hints`) – a wavy warning underline with the explanation on
-// hover; shown for the text they were asked for and mapped through edits until fresh ones arrive.
+// `indexHints` (`data_index_hints`): unknown columns get a red wavy underline (error), columns no index can serve a
+// calm dotted one (notice) – the explanation on hover; shown for the text they were asked for and mapped through edits
+// until fresh ones arrive.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Compartment, EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, hoverTooltip, keymap, placeholder as placeholderExt, drawSelection, tooltips, type DecorationSet } from "@codemirror/view";
@@ -110,7 +111,7 @@ function applyRan() {
 // MARK: Index hints
 
 const setIndexHints = StateEffect.define<DecorationSet>();
-/** Wavy underlines of columns without a usable index; the message rides in the decoration's spec */
+/** Underlines of unknown columns / columns without a usable index; message and level ride in the decoration's spec */
 const indexHintField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
@@ -120,12 +121,13 @@ const indexHintField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 const indexHintTooltip = hoverTooltip((view, pos) => {
-  let found: { from: number; to: number; message: string } | null = null;
+  type Hit = { from: number; to: number; message: string; error: boolean };
+  let found: Hit | null = null;
   view.state.field(indexHintField).between(pos, pos, (from, to, value) => {
-    found = { from, to, message: String(value.spec.message ?? "") };
+    found = { from, to, message: String(value.spec.message ?? ""), error: value.spec.error === true };
     return false;
   });
-  const hit = found as { from: number; to: number; message: string } | null;
+  const hit = found as Hit | null;
   if (!hit) return null;
   return {
     pos: hit.from,
@@ -133,7 +135,7 @@ const indexHintTooltip = hoverTooltip((view, pos) => {
     above: true,
     create: () => {
       const dom = document.createElement("div");
-      dom.className = "d-index-tip";
+      dom.className = hit.error ? "d-index-tip d-index-tip-error" : "d-index-tip";
       dom.textContent = hit.message;
       return { dom };
     },
@@ -149,7 +151,8 @@ function applyIndexHints() {
   const builder = new RangeSetBuilder<Decoration>();
   for (const hint of [...(set?.hints ?? [])].sort((a, b) => a.from - b.from)) {
     if (hint.from < 0 || hint.to <= hint.from || hint.to > doc.length) continue;
-    builder.add(hint.from, hint.to, Decoration.mark({ class: "d-noindex", message: hint.message }));
+    const error = hint.kind === "unknownColumn";
+    builder.add(hint.from, hint.to, Decoration.mark({ class: error ? "d-col-unknown" : "d-noindex", message: hint.message, error }));
   }
   view.dispatch({ effects: setIndexHints.of(builder.finish()) });
 }
@@ -397,11 +400,19 @@ defineExpose({ focus });
   --d-accent: var(--d-error);
   --d-accent-soft: var(--d-error-soft);
 }
+/* notice: the column has no usable index – calm, dotted */
 .d-sql-editor .d-noindex {
-  text-decoration: underline wavy var(--d-warn);
+  text-decoration: underline dotted var(--d-accent);
+  text-decoration-thickness: 1.5px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+/* error: the table has no such column */
+.d-sql-editor .d-col-unknown {
+  text-decoration: underline wavy var(--d-error);
   text-decoration-skip-ink: none;
   text-underline-offset: 2px;
-  background: color-mix(in srgb, var(--d-warn) 12%, transparent);
+  background: var(--d-error-soft);
   border-radius: 2px;
 }
 body .cm-tooltip.cm-tooltip-hover {
@@ -412,13 +423,16 @@ body .cm-tooltip.cm-tooltip-hover {
   max-width: 380px;
   padding: 6px 9px;
   border-radius: 6px;
-  border-left: 3px solid var(--d-warn);
+  border-left: 3px solid var(--d-accent);
   background: var(--d-bar);
   color: var(--d-fg);
   box-shadow: var(--d-shadow);
   font-family: var(--d-sans);
   font-size: 12px;
   line-height: 1.4;
+}
+.d-index-tip.d-index-tip-error {
+  border-left-color: var(--d-error);
 }
 .d-sql-editor .cm-matchingBracket {
   background: var(--d-accent-soft);

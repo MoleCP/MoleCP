@@ -7,11 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
-- **Index hints in the Data page**: a column in the WHERE filter or in a query's `WHERE` / `JOIN … ON` that no index
-  can serve is underlined in orange – hover it for the reason (no index, only the second column of an index, wrapped
-  in a function like `DATE(created_at)`, `LIKE '%…'`), and a note next to the field counts them. A hint, not a block:
-  the query runs as typed. MySQL, MariaDB, PostgreSQL and SQLite; in the Query tab the tables' structures are read
-  after the first run.
+- **Column hints in the Data page**: in the WHERE filter and in a query's `WHERE` / `JOIN … ON`, a column the table
+  does not have is underlined in red ("Unknown column: statsu – Did you mean status?"), and a column no index can
+  serve gets a calm blue dotted line – hover it for the reason (no index, only the second column of an index, wrapped
+  in a function like `DATE(created_at)`, `LIKE '%…'`). Notes next to the field count both. Hints, not a block: the
+  query runs as typed. MySQL, MariaDB, PostgreSQL and SQLite; in the Query tab the tables' structures are read after
+  the first run.
 - **AI access in Connect and the menu bar**: the logs and file sources an AI assistant may read are now rows under
   their connection in **Connect** and in the menu bar panel, like a tunnel or a mount – one click on **Access**
   (or the switch in the panel) and the assistant can read it without the approval dialog; **End Access** closes it

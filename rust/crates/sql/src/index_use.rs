@@ -1,6 +1,7 @@
 //! Index hints of the Data tab: columns in a WHERE filter or in the conditions of a query (`WHERE`, `JOIN … ON`)
 //! that no index can serve, and conditions that keep an existing index from being used (the column inside a
-//! function call, `LIKE '%…'`). The editor marks them with a short explanation.
+//! function call, `LIKE '%…'`). The same pass finds columns the table does not have (`UnknownColumn` – an error the
+//! server would report, marked stronger than the index notices). The editor marks them with a short explanation.
 //!
 //! A static look at the text against the live structure (`TableStructure`) – never `EXPLAIN` (that would be a further
 //! statement kind next to the read-only check). The planner may still choose differently (small tables, statistics,
@@ -36,6 +37,15 @@ pub enum HintKind {
     Function,
     /// An indexed column compared with `LIKE '%…'`
     LeadingWildcard,
+    /// The table has no such column – the server would refuse the statement
+    UnknownColumn,
+}
+
+impl HintKind {
+    /// An error (the statement fails), not a notice about speed.
+    pub fn is_error(self) -> bool {
+        self == Self::UnknownColumn
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +82,25 @@ struct Frame {
     subquery: bool,
 }
 
+/// A name in a condition that no table of the statement has.
+#[derive(Debug, Clone)]
+struct Missing {
+    range: Utf16Range,
+    /// The qualifier's table (`o.citty`); `None` for an unqualified name
+    table: Option<usize>,
+    column: String,
+}
+
+/// What `references` found.
+#[derive(Debug, Default)]
+struct Found {
+    columns: Vec<Reference>,
+    missing: Vec<Missing>,
+    /// A CTE, a derived table (`FROM (SELECT …) x`) or a FROM / JOIN target that is none of `tables`: an unqualified
+    /// unknown name may be one of its columns
+    uncertain: bool,
+}
+
 /// One column reference inside a condition.
 #[derive(Debug, Clone)]
 struct Reference {
@@ -93,7 +122,8 @@ pub fn hints(text: &str, engine: DatabaseEngine, tables: &[IndexedTable<'_>], fi
         .into_iter()
         .filter(|t| t.kind != TokenKind::Comment)
         .collect();
-    let references = references(&u, &tokens, tables, filter);
+    let found = references(&u, &tokens, tables, filter);
+    let references = found.columns;
     // columns with a condition per table – a later column of a multi-column index counts when every column before it
     // has one too
     let conditioned: Vec<HashSet<String>> = (0..tables.len())
@@ -128,8 +158,138 @@ pub fn hints(text: &str, engine: DatabaseEngine, tables: &[IndexedTable<'_>], fi
             message,
         });
     }
+    for missing in found.missing {
+        // unqualified: only when every table of the statement is known
+        if missing.table.is_none() && found.uncertain {
+            continue;
+        }
+        let candidates: Vec<&str> = match missing.table {
+            Some(i) => tables[i].structure.columns.iter().map(|c| c.name.as_str()).collect(),
+            None => tables
+                .iter()
+                .flat_map(|t| t.structure.columns.iter().map(|c| c.name.as_str()))
+                .collect(),
+        };
+        let owner = match missing.table {
+            Some(i) => tables[i].name.to_owned(),
+            None if tables.len() == 1 => tables[0].name.to_owned(),
+            None => String::new(),
+        };
+        let mut message = if owner.is_empty() {
+            format!("Unknown column {} – none of the tables has it.", missing.column)
+        } else {
+            format!("Unknown column {} – {owner} has no such column.", missing.column)
+        };
+        if let Some(near) = closest(&missing.column, &candidates) {
+            message.push_str(" Did you mean ");
+            message.push_str(near);
+            message.push('?');
+        }
+        result.push(IndexHint {
+            range: missing.range,
+            table: owner,
+            column: missing.column,
+            kind: HintKind::UnknownColumn,
+            message,
+        });
+    }
+    result.sort_by_key(|h| h.range.location);
     result
 }
+
+/// The column name closest to `name` (edit distance ≤ 2, case ignored) – a typo hint.
+fn closest<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let target: Vec<char> = name.to_lowercase().chars().collect();
+    candidates
+        .iter()
+        .map(|c| (distance(&target, &c.to_lowercase().chars().collect::<Vec<_>>()), *c))
+        .filter(|(d, _)| *d <= 2.min(target.len() / 2).max(1))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, c)| c)
+}
+
+/// Levenshtein distance.
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let current = row[j + 1];
+            row[j + 1] = if ca == cb {
+                previous
+            } else {
+                1 + previous.min(row[j]).min(row[j + 1])
+            };
+            previous = current;
+        }
+    }
+    row[b.len()]
+}
+
+/// Words that stand where a column could, but are none: SQL value functions without parentheses, units of
+/// `EXTRACT` / `INTERVAL`, words of `MATCH … AGAINST` / `AT TIME ZONE` / `TRIM`, type names. Keywords of the lexer
+/// (`date`, `year`, `null`, …) never reach this list.
+const NOT_COLUMNS: &[&str] = &[
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "current_role",
+    "current_schema",
+    "current_catalog",
+    "session_user",
+    "system_user",
+    "localtime",
+    "localtimestamp",
+    "sysdate",
+    "utc_date",
+    "utc_time",
+    "utc_timestamp",
+    "unknown",
+    "symmetric",
+    "asymmetric",
+    "at",
+    "zone",
+    "leading",
+    "trailing",
+    "both",
+    "boolean",
+    "language",
+    "mode",
+    "query",
+    "expansion",
+    "epoch",
+    "dow",
+    "doy",
+    "isodow",
+    "isoyear",
+    "century",
+    "decade",
+    "millennium",
+    "julian",
+    "timezone",
+    "timezone_hour",
+    "timezone_minute",
+    "microsecond",
+    "microseconds",
+    "milliseconds",
+    "second_microsecond",
+    "minute_microsecond",
+    "minute_second",
+    "hour_microsecond",
+    "hour_second",
+    "hour_minute",
+    "day_microsecond",
+    "day_second",
+    "day_minute",
+    "day_hour",
+    "year_month",
+    "signed",
+    "precision",
+    "varying",
+    "array",
+];
 
 /// Keys a plain comparison can use (FULLTEXT / SPATIAL need `MATCH … AGAINST` / geometry functions).
 fn plain_keys(structure: &TableStructure) -> impl Iterator<Item = &Key> {
@@ -241,7 +401,7 @@ fn is_space(c: u16) -> bool {
 }
 
 /// Column references in condition clauses, resolved to a table of `tables`.
-fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filter: bool) -> Vec<Reference> {
+fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filter: bool) -> Found {
     let text_of = |t: &SqlToken| substring(u, t.range.location, t.range.length);
     let word = |t: &SqlToken| {
         let text = text_of(t);
@@ -258,8 +418,10 @@ fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filte
     let start_clause = if filter { Clause::Condition } else { Clause::Other };
     let mut clause = start_clause;
     let mut stack: Vec<Frame> = Vec::new();
-    let mut result = Vec::new();
+    let mut result = Found::default();
     let mut previous: Option<&SqlToken> = None;
+    // last keyword before a name (`AS` / `COLLATE` introduce no column) and the FROM / JOIN target check
+    let mut previous_keyword: Option<String> = None;
     let mut i = 0;
     while i < tokens.len() {
         let token = &tokens[i];
@@ -297,8 +459,15 @@ fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filte
                 "select" => {
                     if let Some(frame) = stack.last_mut() {
                         frame.subquery = true;
+                        // a derived table / scalar subquery outside conditions: its columns are unknown here
+                        if frame.outer == Clause::Other && !filter {
+                            result.uncertain = true;
+                        }
                     }
                     clause = Clause::Other;
+                }
+                "with" if !filter => {
+                    result.uncertain = true;
                 }
                 "from" | "join" | "group" | "order" | "having" | "limit" | "offset" | "union" | "intersect"
                 | "except" | "window" | "using" | "returning" | "fetch" | "into" | "qualify" => {
@@ -306,6 +475,25 @@ fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filte
                 }
                 _ => {}
             },
+            _ if is_name(token) && !filter && matches!(previous_keyword.as_deref(), Some("from" | "join")) => {
+                // FROM / JOIN target: `[schema .] table` – one the caller did not resolve makes unqualified names unsure
+                let mut j = i;
+                while j + 1 < tokens.len()
+                    && is_name(&tokens[j + 1])
+                    && u.get(tokens[j].range.end()) == Some(&DOT)
+                    && tokens[j + 1].range.location == tokens[j].range.end() + 1
+                {
+                    j += 1;
+                }
+                let name = word(&tokens[j]).to_lowercase();
+                if !tables.iter().any(|t| t.name.to_lowercase() == name) {
+                    result.uncertain = true;
+                }
+                previous_keyword = None;
+                previous = Some(&tokens[j]);
+                i = j + 1;
+                continue;
+            }
             _ if is_name(token) && clause == Clause::Condition => {
                 // `[schema .] [table .] column` – parts glued by dots without spaces
                 let mut parts = vec![word(token)];
@@ -320,34 +508,78 @@ fn references(u: &[u16], tokens: &[SqlToken], tables: &[IndexedTable<'_>], filte
                 }
                 let last = &tokens[j];
                 let range = Utf16Range::new(token.range.location, last.range.end() - token.range.location);
-                if let Some((table, column)) = resolve(&parts, tables) {
-                    let in_function = stack.iter().rev().take_while(|f| !f.subquery).any(|f| f.function);
-                    result.push(Reference {
-                        range,
-                        table,
-                        column,
-                        in_function,
-                        leading_wildcard: leading_wildcard(u, tokens, j, &word),
-                    });
+                match resolve(&parts, tables) {
+                    Resolved::Column(table, column) => {
+                        let in_function = stack.iter().rev().take_while(|f| !f.subquery).any(|f| f.function);
+                        result.columns.push(Reference {
+                            range,
+                            table,
+                            column,
+                            in_function,
+                            leading_wildcard: leading_wildcard(u, tokens, j, &word),
+                        });
+                    }
+                    Resolved::Missing(table) => {
+                        if table.is_some() || maybe_column(u, tokens, i, previous_keyword.as_deref(), &parts) {
+                            result.missing.push(Missing {
+                                range,
+                                table,
+                                column: parts.last().cloned().unwrap_or_default(),
+                            });
+                        }
+                    }
+                    Resolved::Skip => {}
                 }
+                previous_keyword = None;
                 previous = Some(last);
                 i = j + 1;
                 continue;
             }
             _ => {}
         }
+        previous_keyword = (token.kind == TokenKind::Keyword).then(|| word(token).to_lowercase());
         previous = Some(token);
         i += 1;
     }
     result
 }
 
-/// The table (index into `tables`) and the column's name as the structure spells it.
-fn resolve(parts: &[String], tables: &[IndexedTable<'_>]) -> Option<(usize, String)> {
+/// An unqualified name the tables lack is reported only when it stands like a column: not a variable (`@x`), a cast
+/// target (`::int`, `AS signed`), a collation, a string introducer / type literal (`_utf8mb4'x'`, `timestamptz '…'`)
+/// or a known non-column word.
+fn maybe_column(u: &[u16], tokens: &[SqlToken], at: usize, keyword_before: Option<&str>, parts: &[String]) -> bool {
+    let [name] = parts else { return false };
+    let token = &tokens[at];
+    let before = token.range.location.checked_sub(1).and_then(|k| u.get(k)).copied();
+    let lower = name.to_lowercase();
+    if lower.starts_with('@') || before == Some(58) || matches!(keyword_before, Some("as" | "collate")) {
+        return false;
+    }
+    if let Some(next) = tokens.get(at + 1)
+        && next.kind == TokenKind::String
+        && u.get(token.range.end()..next.range.location)
+            .is_some_and(|gap| gap.iter().all(|c| is_space(*c)))
+    {
+        return false;
+    }
+    token.kind == TokenKind::QuotedIdentifier || !NOT_COLUMNS.contains(&lower.as_str())
+}
+
+#[derive(Debug)]
+enum Resolved {
+    /// The table (index into `tables`) and the column's name as the structure spells it
+    Column(usize, String),
+    /// No such column – in the qualifier's table, or (`None`) in any table
+    Missing(Option<usize>),
+    /// Ambiguous, or the qualifier is no table of the statement (a CTE, a derived table)
+    Skip,
+}
+
+fn resolve(parts: &[String], tables: &[IndexedTable<'_>]) -> Resolved {
     let (column, qualifier) = match parts {
         [column] => (column, None),
         [.., qualifier, column] => (column, Some(qualifier)),
-        [] => return None,
+        [] => return Resolved::Skip,
     };
     let lower = column.to_lowercase();
     let find = |t: &IndexedTable<'_>| {
@@ -367,13 +599,22 @@ fn resolve(parts: &[String], tables: &[IndexedTable<'_>]) -> Option<(usize, Stri
                 tables
                     .iter()
                     .position(|t| t.alias.is_none() && t.name.to_lowercase() == q)
-            })?;
-        return find(&tables[index]).map(|c| (index, c));
+            });
+        return match index {
+            Some(index) => find(&tables[index]).map_or(Resolved::Missing(Some(index)), |c| Resolved::Column(index, c)),
+            None => Resolved::Skip,
+        };
     }
     let mut hits = tables.iter().enumerate().filter_map(|(i, t)| find(t).map(|c| (i, c)));
-    let first = hits.next()?;
+    let Some((index, name)) = hits.next() else {
+        return Resolved::Missing(None);
+    };
     // the same name in two tables: ambiguous for the server too – no guess
-    if hits.next().is_some() { None } else { Some(first) }
+    if hits.next().is_some() {
+        Resolved::Skip
+    } else {
+        Resolved::Column(index, name)
+    }
 }
 
 /// `column [NOT] LIKE|ILIKE '%…'` – only whitespace between the parts (`a || 'x' LIKE …` is an expression).
@@ -534,6 +775,73 @@ mod tests {
             ]
         );
         assert!(found[0].message.starts_with("No index on customers.city"));
+    }
+
+    #[test]
+    fn unknown_columns_are_errors_with_a_typo_hint() {
+        let s = orders();
+        let tables = [IndexedTable {
+            name: "orders",
+            alias: None,
+            structure: &s,
+            rows: None,
+        }];
+        let text = "statsu = 'paid' AND orders.notes IS NULL AND id = @min AND created_at > CURRENT_DATE \
+                    AND created_at > timestamptz '2026-01-01' AND id = CAST(id AS SIGNED) AND note = _utf8mb4'x' \
+                    AND note COLLATE utf8mb4_bin = 'x' AND `nope` = 1";
+        let found = hints(text, DatabaseEngine::Mysql, &tables, true);
+        let unknown: Vec<(String, HintKind)> = kinds(text, &found).into_iter().filter(|(_, k)| k.is_error()).collect();
+        assert_eq!(
+            unknown,
+            [
+                ("statsu".into(), HintKind::UnknownColumn),
+                ("orders.notes".into(), HintKind::UnknownColumn),
+                ("`nope`".into(), HintKind::UnknownColumn),
+            ]
+        );
+        assert!(
+            found[0].message.contains("Did you mean status?"),
+            "{}",
+            found[0].message
+        );
+        assert!(found.iter().any(|h| h.message.ends_with("Did you mean note?")));
+        // PostgreSQL casts and AT TIME ZONE are no columns
+        let pg = "created_at::date = '2026-01-01' AND created_at AT TIME ZONE 'UTC' > now()";
+        assert!(
+            hints(pg, DatabaseEngine::Postgresql, &tables, true)
+                .iter()
+                .all(|h| !h.kind.is_error())
+        );
+    }
+
+    #[test]
+    fn unknown_columns_in_statements_only_when_every_table_is_known() {
+        let s = orders();
+        let tables = [IndexedTable {
+            name: "orders",
+            alias: Some("o"),
+            structure: &s,
+            rows: None,
+        }];
+        let errors = |text: &str| -> Vec<String> {
+            let found = hints(text, DatabaseEngine::Mysql, &tables, false);
+            kinds(text, &found)
+                .into_iter()
+                .filter(|(_, k)| k.is_error())
+                .map(|(t, _)| t)
+                .collect()
+        };
+        assert_eq!(
+            errors("SELECT * FROM orders o WHERE o.statsu = 1 AND costumer_id = 2"),
+            ["o.statsu", "costumer_id"]
+        );
+        // a table the caller does not know, a derived table or a CTE may have the column – only qualified names count
+        assert_eq!(
+            errors("SELECT * FROM orders o JOIN other x ON x.a = o.id WHERE b = 1 AND o.bb = 2"),
+            ["o.bb"]
+        );
+        assert!(errors("SELECT * FROM orders o JOIN (SELECT 1 AS b) x ON x.b = o.id WHERE b = 1").is_empty());
+        assert!(errors("WITH t AS (SELECT 1 AS b) SELECT * FROM orders o, t WHERE b = 1").is_empty());
     }
 
     #[test]

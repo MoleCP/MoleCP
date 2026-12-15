@@ -652,7 +652,8 @@ pub async fn data_completions(
 const MAX_HINT_TABLES: usize = 8;
 
 /// Index hints of the WHERE filter (`filter`: the text is a condition on `context_table`) or of a query
-/// (`molecp_sql::index_use`): columns no index can serve, functions / leading wildcards that keep one from being used.
+/// (`molecp_sql::index_use`): unknown columns (errors), columns no index can serve, functions / leading wildcards that
+/// keep one from being used (notices).
 /// Structures come from this run's cache (Structure pane, header marks); `load` (after a query ran) reads the missing
 /// ones of the statement's tables – never while typing, a structure read is a database round trip.
 #[tauri::command]
@@ -746,6 +747,7 @@ pub async fn data_index_hints(
                     index_use::HintKind::LaterIndexColumn => "laterIndexColumn",
                     index_use::HintKind::Function => "function",
                     index_use::HintKind::LeadingWildcard => "leadingWildcard",
+                    index_use::HintKind::UnknownColumn => "unknownColumn",
                 },
                 message: h.message,
             })
