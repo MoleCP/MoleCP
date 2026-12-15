@@ -72,3 +72,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0064 | Windows: Win32-OpenSSH with Direct logins, named pipes, Credential Manager, Windows 10 22H2+ |
 | 0065 | Configuration changes proposed by AI assistants (connections, Monitor checks, glossary terms): opt-in per area, a dialog with the diff and risks, applied only by the user's click, never deleted |
 | 0066 | AI access of logs and file sources as module rows in Connect, the menu bar panel and favorites (folding several of a kind, remembered fold / pin state); a whole connection in a favorite stays tunnels + mount |
+| 0067 | Index hints in the Data tab: columns in a WHERE filter / query conditions that no index can serve (or that a function / leading wildcard keeps from one) are underlined – static check against the live structure, never `EXPLAIN` |
