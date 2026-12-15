@@ -81,5 +81,10 @@ distilled from the existing code and from bugs that happened.
   config, in cloud sessions from the environment variables `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
   `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` (user, 2026-12-01) – they win over the container's own git config. If
   they are missing in a cloud session, ask before committing instead of guessing an identity.
+- No chat session links in commit messages, PR texts or PR comments (user, 2026-12-15): leave out `Claude-Session:`
+  lines and `https://claude.ai/code/session_…` URLs, even when a tool or the environment suggests them. A
+  `Co-Authored-By:` trailer is fine.
+- Branch names say what the change is: `feat/…`, `fix/…`, `docs/…`, `ci/…` with a short topic
+  (`feat/activity-log-calls`) – not a generated session name.
 - Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
   edit them, and exclude them from searches (`grep -r` in `..` finds old code).

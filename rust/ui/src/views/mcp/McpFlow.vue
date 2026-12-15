@@ -51,6 +51,9 @@ const KIND_ICON: Record<string, IconName> = {
   files: "folder",
   remote: "sparkles",
   api: "braces",
+  monitor: "heartbeat",
+  config: "gear",
+  logs: "log",
   other: "ellipsis",
 };
 

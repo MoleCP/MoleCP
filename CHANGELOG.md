@@ -7,6 +7,9 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
+- **Log calls in Activity**: calls to logs now show up as **Logs** with the log they read and what was asked –
+  e.g. `status = 404 · from 24h · count by remote_addr · top 10` – instead of a bare tool name under "Other". The
+  opened row adds the mode, the files read and how much was transferred; log lines are never recorded.
 - **Column hints in the Data page**: in the WHERE filter and in a query's `WHERE` / `JOIN … ON`, a column the table
   does not have is underlined in red ("Unknown column: statsu – Did you mean status?"), and a column no index can
   serve gets a calm blue dotted line – hover it for the reason (no index, only the second column of an index, wrapped

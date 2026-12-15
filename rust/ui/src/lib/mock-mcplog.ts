@@ -43,6 +43,8 @@ const SCRIPT: Script[] = [
   { client: "Claude Desktop", session: 6230, tool: "query", kind: "database", target: "crm-db1", request: "SELECT COUNT(*) FROM crm.tickets WHERE status = 'open'", details: { database: "crm" }, ms: 220, bytes: 312 },
   { client: "Claude Desktop", session: 6230, tool: "list_files", kind: "files", target: "files:partner-sftp1/mount", request: "/upload", ms: 140, bytes: 1_800 },
   { client: "Claude Desktop", session: 6230, tool: "refresh_catalog", kind: "database", target: "crm-db1", ms: 2400, bytes: 180 },
+  { client: "Claude Code", session: 4711, tool: "aggregate_logs", kind: "logs", target: "log:web1/access", request: "status = 404 · from 24h · count by remote_addr · top 10", details: { mode: "full", files: "2", transferred: "18432" }, ms: 1800, bytes: 1_100 },
+  { client: "Claude Code", session: 4711, tool: "search_logs", kind: "logs", target: "log:web1/access", request: 'path contains "/checkout" · status >= 500 · from 1h · limit 50', details: { mode: "full", files: "1", transferred: "64210" }, ms: 950, bytes: 7_400 },
 ];
 
 const DAY = new Date().toISOString().slice(0, 10);

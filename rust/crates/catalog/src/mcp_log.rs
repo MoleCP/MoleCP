@@ -59,6 +59,8 @@ pub enum Kind {
     Api,
     /// Configuration changes proposed by AI assistants (ADR 0065): `read_config`, `propose_config_change`.
     Config,
+    /// Server logs (ADR 0062): `list_log_sources`, `access_logs`, `search_logs`, `aggregate_logs`, `tail_log`.
+    Logs,
     /// A tool this build does not know.
     Other,
 }
@@ -261,6 +263,10 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         // copied (the decision and the differences are recorded instead)
         "read_config" => (Kind::Config, text(arguments, "area"), text(arguments, "name")),
         "propose_config_change" => (Kind::Config, text(arguments, "area"), text(arguments, "action")),
+        // log tools (ADR 0062): the source and what was asked of it – conditions, window, grouping; never log lines
+        "list_log_sources" => (Kind::Logs, None, None),
+        "access_logs" => (Kind::Logs, source(), None),
+        "search_logs" | "aggregate_logs" | "tail_log" => (Kind::Logs, source(), log_request(arguments)),
         _ if tool.contains("__") => {
             // `<connection>__<module>__<tool>` (gateway name) – the app replaces the target with the server's title
             let mut parts = tool.splitn(3, "__");
@@ -276,6 +282,75 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         }
         _ => (Kind::Other, None, None),
     }
+}
+
+/// A log call's request as one readable line (user 2026-12-15: the tool name alone said nothing):
+/// `status = 404 · text "timeout" · from 24h · count by remote_addr · top 10`. The arguments are the assistant's –
+/// unknown shapes are shown as JSON rather than dropped.
+fn log_request(arguments: &Value) -> Option<String> {
+    let plain = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let list = |key: &str| match arguments.get(key) {
+        Some(Value::Array(items)) if !items.is_empty() => Some(items.iter().map(plain).collect::<Vec<_>>().join(", ")),
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        _ => None,
+    };
+    let mut parts = Vec::new();
+    if let Some(Value::Array(conditions)) = arguments.get("conditions") {
+        for c in conditions {
+            let field = c.get("field").and_then(Value::as_str);
+            let value = c.get("value");
+            match (field, value) {
+                (Some(field), Some(value)) => {
+                    let op = c.get("op").and_then(Value::as_str).unwrap_or("=");
+                    let value = if value.is_string() {
+                        format!("{value}")
+                    } else {
+                        plain(value)
+                    };
+                    parts.push(format!("{field} {op} {value}"));
+                }
+                _ => parts.push(c.to_string()),
+            }
+        }
+    }
+    if let Some(t) = text(arguments, "text") {
+        parts.push(format!("text {}", Value::String(t)));
+    }
+    for key in ["from", "to"] {
+        if let Some(t) = text(arguments, key) {
+            parts.push(format!("{key} {t}"));
+        }
+    }
+    let metric = text(arguments, "metric");
+    let group = list("group_by");
+    let bucket = text(arguments, "bucket");
+    if metric.is_some() || group.is_some() || bucket.is_some() {
+        let mut aggregate = match (metric.as_deref().unwrap_or("count"), text(arguments, "metric_field")) {
+            (name, Some(field)) => format!("{name}({field})"),
+            (name, None) => name.to_owned(),
+        };
+        if let Some(group) = group {
+            aggregate.push_str(" by ");
+            aggregate.push_str(&group);
+        }
+        if let Some(bucket) = bucket {
+            aggregate.push_str(" per ");
+            aggregate.push_str(&bucket);
+        }
+        parts.push(aggregate);
+    }
+    if let Some(fields) = list("fields") {
+        parts.push(format!("fields {fields}"));
+    }
+    for (key, label) in [("top", "top"), ("limit", "limit"), ("lines", "lines")] {
+        if let Some(n) = arguments.get(key).filter(|v| !v.is_null()) {
+            parts.push(format!("{label} {}", plain(n)));
+        }
+    }
+    (!parts.is_empty()).then(|| cap(&parts.join(" · ")))
 }
 
 // MARK: Day files
@@ -391,6 +466,49 @@ mod tests {
         assert_eq!(request.as_deref(), Some(r#"{"q":"refunds"}"#));
         assert_eq!(describe("list_servers", &json!({"x": 1})), (Kind::Catalog, None, None));
         assert_eq!(describe("unknown", &json!({"sql": "x"})), (Kind::Other, None, None));
+        assert_eq!(describe("list_log_sources", &json!({})), (Kind::Logs, None, None));
+        assert_eq!(
+            describe("access_logs", &json!({"source": "log:web/access"})),
+            (Kind::Logs, Some("log:web/access".into()), None)
+        );
+        assert_eq!(
+            describe(
+                "aggregate_logs",
+                &json!({"source": "log:web/access", "group_by": ["remote_addr"], "top": 10,
+                        "conditions": [{"field": "status", "value": 404}, {"field": "path", "op": "contains", "value": "/api"}],
+                        "from": "24h", "text": "timeout"})
+            ),
+            (
+                Kind::Logs,
+                Some("log:web/access".into()),
+                Some(r#"status = 404 · path contains "/api" · text "timeout" · from 24h · count by remote_addr · top 10"#.into())
+            )
+        );
+        assert_eq!(
+            describe(
+                "aggregate_logs",
+                &json!({"source": "log:a/b", "metric": "avg", "metric_field": "ms", "bucket": "hour"})
+            )
+            .2
+            .as_deref(),
+            Some("avg(ms) per hour")
+        );
+        assert_eq!(
+            describe(
+                "search_logs",
+                &json!({"source": "log:a/b", "fields": ["path", "status"], "limit": 50})
+            )
+            .2
+            .as_deref(),
+            Some("fields path, status · limit 50")
+        );
+        assert_eq!(describe("tail_log", &json!({"source": "log:a/b"})).2, None);
+        assert_eq!(
+            describe("tail_log", &json!({"source": "log:a/b", "lines": 20}))
+                .2
+                .as_deref(),
+            Some("lines 20")
+        );
         assert_eq!(
             describe(
                 "browse_table",
