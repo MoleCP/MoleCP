@@ -2,11 +2,10 @@
 //! review and write access (both device settings). Tokens never leave Rust; the UI sees "logged in" only.
 
 use molecp_catalog::remote::{Access, ToolState};
-use molecp_core::connections::McpAuth;
 use molecp_data::TunnelInfo as _;
 use molecp_data::remote::{self, Endpoint};
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter as _};
 
 use super::{CmdResult, blocking};
 use crate::core::AppCore;
@@ -30,6 +29,7 @@ pub struct RemoteServerView {
     pub title: String,
     pub connection: String,
     pub url: String,
+    /// The login runs in the browser (the server's own OAuth, OAuth code / OIDC / device code).
     pub oauth: bool,
     pub logged_in: bool,
     /// Server id of the tunnel ("" = direct).
@@ -79,7 +79,7 @@ fn view(core: &AppCore, ep: &Endpoint) -> RemoteServerView {
         title: ep.title(),
         connection: ep.connection.clone(),
         url: ep.url.clone(),
-        oauth: ep.auth == McpAuth::Oauth,
+        oauth: ep.login.auth.needs_browser(),
         logged_in: core.remote.logged_in(core.secrets.as_ref(), ep),
         tunnel_server,
         tunnel_state,
@@ -117,8 +117,15 @@ pub async fn remote_mcp_login(app: AppHandle, key: String) -> CmdResult<RemoteSe
                 .open_url(url, None::<&str>)
                 .map_err(|e| format!("Could not open the browser: {e}"))
         };
+        let show = |code: &str, url: &str| {
+            let _ = core.app.emit(
+                "api-device-code",
+                serde_json::json!({"key": ep.key, "userCode": code, "url": url}),
+            );
+            let _ = open(url);
+        };
         core.remote
-            .login(core.access.as_ref(), core.secrets.as_ref(), &ep, &open)?;
+            .login(core.access.as_ref(), core.secrets.as_ref(), &ep, &open, &show)?;
         let _ = core
             .remote
             .refresh_tools(core.access.as_ref(), core.secrets.as_ref(), &ep);

@@ -44,12 +44,17 @@ fn log_commands(c: &mut Checks) {
         "logCommands: the script never changes, a path is one quoted word",
     );
     c.expect(
-        list_files("/var/log/*.log", true).is_err()
+        list_files("/var/log/*/x.log", true).is_err()
+            && list_files("/var/log/[ab].log", true).is_err()
+            && list_files("/var/log/*", true).is_err()
+            && tail("/var/log/*.log", 1, 1).is_err()
+            && jq_run(&["/var/log/a?.log".into()], "{}", "inputs", limits).is_err()
             && list_files("/var/log/../../etc/shadow", false).is_err()
             && list_files("/var/log/a\\b.log", true).is_err()
             && tail("/var/log/a\nb.log", 1, 1).is_err()
             && tail("relative.log", 1, 1).is_err(),
-        "logCommands: globs, \"..\", backslashes, control characters and relative paths are refused",
+        "logCommands: wildcards outside the listing's file name, [ ], \"..\", backslashes, control characters and \
+         relative paths are refused",
     );
     let word = |w: &str| GrepStep {
         words: vec![w.to_owned()],
@@ -74,6 +79,15 @@ fn log_commands(c: &mut Checks) {
     c.expect(
         files.len() == 1,
         "logCommands: listed files must lie next to the log and start with its name",
+    );
+    let (files, _) = parse_files(
+        "1 2 /var/log/nginx/a.access.log\n1 3 /var/log/nginx/b.access.log.1\n1 4 /var/log/nginx/error.log\n\
+         1 5 /var/log/nginx/x/c.access.log\n",
+        "/var/log/nginx/*.access.log",
+    );
+    c.expect(
+        files.len() == 2,
+        "logCommands: a wildcard name takes only the matching files of its own folder",
     );
 }
 

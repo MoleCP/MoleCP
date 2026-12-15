@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use molecp_catalog::remote::{Access, ToolState, valid_tool_name};
 use molecp_catalog::remote_data::{self, FormField};
-use molecp_core::connections::McpAuth;
 use molecp_data::TunnelStatus;
 use molecp_data::browser::ExportSource;
 use molecp_data::mcp_data::{self, McpSource};
@@ -39,6 +38,7 @@ pub struct McpInfoDto {
     /// Tools waiting for the review in AI Assistants → Sources.
     pub pending: usize,
     pub tool_count: usize,
+    /// The login runs in the browser (the server's own OAuth, OAuth code / OIDC / device code).
     pub oauth: bool,
     pub logged_in: bool,
     /// The SQL dialect is assumed (MySQL) – no tool names one.
@@ -58,7 +58,7 @@ pub fn info(state: &DataState, source: &McpSource) -> McpInfoDto {
         query: tool(&source.data.query),
         pending: source.pending(),
         tool_count: source.tools.len(),
-        oauth: source.endpoint.auth == McpAuth::Oauth,
+        oauth: source.endpoint.login.auth.needs_browser(),
         logged_in: state
             .data
             .remote
@@ -157,7 +157,7 @@ fn connect_now(state: &DataState, ep: &Endpoint) -> Result<(), String> {
     match remote.refresh_tools(info, secrets, ep) {
         Ok(_) => Ok(()),
         // the user clicked Connect: the browser login is theirs to finish (ADR 0034 – never without a click)
-        Err(RemoteError::NeedsLogin) if ep.auth == McpAuth::Oauth => {
+        Err(RemoteError::NeedsLogin) if ep.login.auth.needs_browser() => {
             remote.set_progress(ep, Some(Progress::Connecting("Log in in your browser…".into())));
             let open = |url: &str| -> Result<(), String> {
                 state
@@ -166,7 +166,10 @@ fn connect_now(state: &DataState, ep: &Endpoint) -> Result<(), String> {
                     .open_url(url, None::<&str>)
                     .map_err(|e| format!("Could not open the browser: {e}"))
             };
-            remote.login(info, secrets, ep, &open)?;
+            let show = |_code: &str, url: &str| {
+                let _ = open(url);
+            };
+            remote.login(info, secrets, ep, &open, &show)?;
             remote.set_progress(ep, connecting());
             remote
                 .refresh_tools(info, secrets, ep)

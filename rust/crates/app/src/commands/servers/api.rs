@@ -5,7 +5,7 @@
 
 use molecp_api::rules::{Access, ExcludedBy};
 use molecp_api::spec::Operation;
-use molecp_core::connections::ApiAuth;
+use molecp_core::connections::HttpAuth;
 use molecp_data::TunnelInfo as _;
 use molecp_data::api::{self, ApiEndpoint};
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ fn view(core: &AppCore, ep: &ApiEndpoint) -> ApiModuleView {
     let (tunnel_server, tunnel_state) = ep.tunnel.as_ref().map_or((String::new(), ""), |(server, _, key)| {
         (server.clone(), core.access.tunnel_state(key).name())
     });
-    let login = api::login_state(core.secrets.as_ref(), ep);
+    let login = molecp_data::http_login::state(core.secrets.as_ref(), &ep.secret_account());
     let m = &ep.module;
     ApiModuleView {
         key: ep.key.clone(),
@@ -135,8 +135,8 @@ fn view(core: &AppCore, ep: &ApiEndpoint) -> ApiModuleView {
         base_url: m.base_url.clone(),
         spec_source: m.spec.clone().unwrap_or_default(),
         spec_is_file: m.spec_is_file(),
-        auth: m.auth.as_str().to_owned(),
-        mtls: m.client_cert,
+        auth: m.login.auth.as_str().to_owned(),
+        mtls: m.login.client_cert,
         ai: m.ai.as_str().to_owned(),
         tunnel_server,
         tunnel_state,
@@ -154,13 +154,13 @@ fn view(core: &AppCore, ep: &ApiEndpoint) -> ApiModuleView {
         pending: operations.iter().filter(|o| o.pending).count(),
         operations,
         unused_rules: unused,
-        secret_saved: login.map(|l| l.0),
-        id_saved: login.map(|l| l.1),
-        cert_pass_saved: login.map(|l| l.2),
-        logged_in: login.map(|l| l.3),
-        client_cert: device.client_cert,
-        client_key: device.client_key,
-        ca_file: device.ca_file,
+        secret_saved: login.map(|l| l.secret),
+        id_saved: login.map(|l| l.id),
+        cert_pass_saved: login.map(|l| l.cert_pass),
+        logged_in: login.map(|l| l.tokens),
+        client_cert: device.tls.client_cert,
+        client_key: device.tls.client_key,
+        ca_file: device.tls.ca_file,
         warning: molecp_core::connections::is_unencrypted_mcp_url(&m.base_url, ep.tunnel.is_some()).then(|| {
             format!(
                 "{} is {}",
@@ -314,9 +314,9 @@ pub async fn api_save_login(
 ) -> CmdResult<ApiModuleView> {
     blocking(app, move |core, _| {
         let ep = find(core, &key)?;
-        api::save_login(
+        molecp_data::http_login::save_values(
             core.secrets.as_ref(),
-            &ep,
+            &ep.secret_account(),
             secret.as_deref(),
             id.as_deref(),
             cert_pass.as_deref(),
@@ -341,8 +341,8 @@ pub async fn api_login(app: AppHandle, key: String) -> CmdResult<ApiModuleView> 
                 .open_url(url, None::<&str>)
                 .map_err(|e| format!("Could not open the browser: {e}"))
         };
-        match ep.module.auth {
-            ApiAuth::OauthDevice => {
+        match ep.module.login.auth {
+            HttpAuth::OauthDevice => {
                 let show = |code: &str, url: &str| {
                     let _ = core.app.emit(
                         "api-device-code",
@@ -352,7 +352,7 @@ pub async fn api_login(app: AppHandle, key: String) -> CmdResult<ApiModuleView> 
                 };
                 core.apis.login_device(core.secrets.as_ref(), &ep, &show)?;
             }
-            ApiAuth::OauthCode | ApiAuth::Oidc => core.apis.login_browser(core.secrets.as_ref(), &ep, &open)?,
+            HttpAuth::OauthCode | HttpAuth::Oidc => core.apis.login_browser(core.secrets.as_ref(), &ep, &open)?,
             _ => return Err("This API module has no browser login".into()),
         }
         Ok(view(core, &ep))
@@ -394,9 +394,9 @@ pub async fn api_pick_file(app: AppHandle, key: String, file: ApiFile, clear: bo
         core.update_settings(|s| {
             let d = s.api_modules.entry(ep.key.clone()).or_default();
             match file {
-                ApiFile::ClientCert => d.client_cert.clone_from(&path),
-                ApiFile::ClientKey => d.client_key.clone_from(&path),
-                ApiFile::CaFile => d.ca_file.clone_from(&path),
+                ApiFile::ClientCert => d.tls.client_cert.clone_from(&path),
+                ApiFile::ClientKey => d.tls.client_key.clone_from(&path),
+                ApiFile::CaFile => d.tls.ca_file.clone_from(&path),
             }
         });
         Ok(view(core, &ep))

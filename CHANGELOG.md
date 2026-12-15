@@ -22,6 +22,26 @@ entries are sorted by build date, newest first.
 - **AI access in favorites**: the ☆ of a log or file row – or of the folded row for all of them – adds its AI access
   to a favorites group. **Connect all** of the group opens it (one login after another), **Disconnect all** closes it.
   Adding a whole connection to a favorite still means its tunnels and mount only.
+- **Wildcards in log paths**: a log module reads several files of the same format as one – `*` and `?` in the file
+  name, e.g. `/var/log/nginx/*.access.log` for the access logs of all sites. Counts and groups cover every matching
+  file; **Rows** shows the newest lines by time across them. **Preview** and **Live** use the newest matching file.
+- **Detect Logs… lists each file once**: on servers where the login cannot read every folder under `/var/log`, each
+  log was suggested twice.
+- **Every login for MCP servers**: an MCP server in a connection can now log in like an API module – API key,
+  bearer token, user + password (Basic, Digest, NTLM), Kerberos, OAuth client credentials, OAuth in the browser,
+  device code, OpenID Connect, AWS Signature V4 and a client certificate – besides the server's own OAuth.
+- **Login values and Test Login in Connections**: under **Your settings** of an API module or MCP server you enter
+  your key, token or password (shown as "saved" only), log in in the browser, choose certificate files and click
+  **Test Login** to see whether the server accepts it. The values stay in this computer's secret store – never in the
+  connection file or an export.
+- **Assistants add MCP servers and APIs correctly**: when you allow changes (AI Assistants → Access → Changes →
+  Connections), an assistant now knows how to write an MCP server or API with its login (e.g. a key in an
+  `x-api-key` header) – you still confirm every proposal and enter the key yourself under Your settings. Without
+  that switch, assistants now tell you where to turn it on instead of guessing.
+- **Reviewing MCP tools**: tools a server does not mark as read only or writing are no longer pre-set to Write – each
+  shows “Choose…” and Confirm leaves it out until you decide. “set all: Read / Write / Excluded” (or “set shown” after a
+  search) changes every tool at once. When tools are set to Write while writing tools are off, the card says that they
+  are not offered and offers “Allow writing tools…” – before, such a server could end up with no tool offered at all.
 - **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
   pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
 

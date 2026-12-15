@@ -702,7 +702,7 @@ impl ControlHandler {
         }
         let send = || apis.send(self.app.as_ref(), self.secrets.as_ref(), &settings, &prepared);
         let result = match send() {
-            Err(crate::api::ApiError::NeedsLogin) if crate::api::needs_browser(ep.module.auth) => {
+            Err(crate::api::ApiError::NeedsLogin) if ep.module.login.auth.needs_browser() => {
                 let allowed = {
                     let _dialog = locked(&self.dialog);
                     self.approver.ask_remote_login(&ep.title(), requester)
@@ -710,7 +710,7 @@ impl ControlHandler {
                 if !allowed {
                     return failed(crate::api::ApiError::NeedsLogin.text(ep));
                 }
-                let login = if ep.module.auth == molecp_core::connections::ApiAuth::OauthDevice {
+                let login = if ep.module.login.auth == molecp_core::connections::HttpAuth::OauthDevice {
                     apis.login_device(self.secrets.as_ref(), ep, &|_code: &str, url: &str| {
                         let _ = self.approver.open_url(url);
                     })
@@ -829,7 +829,7 @@ impl ControlHandler {
             )
         };
         let result = match call() {
-            Err(RemoteError::NeedsLogin) => match self.login_for_call(ep, requester) {
+            Err(RemoteError::NeedsLogin) if ep.login.auth.needs_browser() => match self.login_for_call(ep, requester) {
                 Ok(()) => call(),
                 Err(text) => return failed(text),
             },
@@ -856,9 +856,15 @@ impl ControlHandler {
             ));
         }
         self.remote
-            .login(self.app.as_ref(), self.secrets.as_ref(), ep, &|url: &str| {
-                self.approver.open_url(url)
-            })
+            .login(
+                self.app.as_ref(),
+                self.secrets.as_ref(),
+                ep,
+                &|url: &str| self.approver.open_url(url),
+                &|_code: &str, url: &str| {
+                    let _ = self.approver.open_url(url);
+                },
+            )
             .map_err(|e| format!("{}: login failed – {e}", ep.title()))
     }
 

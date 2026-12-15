@@ -74,6 +74,7 @@ fn values(c: &mut Checks) {
         mode: Mode::Rows {
             limit: 10,
             fields: None,
+            by_time: false,
         },
     };
     let p = params(&parser, &request);

@@ -177,7 +177,8 @@ fn api_modules_end_to_end() {
         .filter(|(n, _, _)| !["open", "device", "code", "oidc"].contains(n))
     {
         let id = (*name == "aws").then_some("AKIDMOLECPTEST");
-        api::save_login(&secrets, &ep(name), Some(&password), id, None, false).unwrap();
+        molecp_data::http_login::save_values(&secrets, &ep(name).secret_account(), Some(&password), id, None, false)
+            .unwrap();
     }
 
     // device code login: the user confirms the code in the "browser" (here: curl)
@@ -231,7 +232,15 @@ fn api_modules_end_to_end() {
     }
 
     // a wrong password: the server's 401 reaches the assistant as the answer, nothing is retried
-    api::save_login(&secrets, &ep("basic"), Some("wrong"), None, None, false).unwrap();
+    molecp_data::http_login::save_values(
+        &secrets,
+        &ep("basic").secret_account(),
+        Some("wrong"),
+        None,
+        None,
+        false,
+    )
+    .unwrap();
     let refused = call("basic", "listCustomers", json!({}));
     assert!(refused.starts_with("HTTP 401"), "{refused}");
 

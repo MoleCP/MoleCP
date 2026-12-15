@@ -141,7 +141,7 @@ const aiHelp =
   </FormRow>
   <template v-if="!isTable">
     <FormRow label="File">
-      <input v-model="module.path" placeholder="/var/log/nginx/access.log" v-tip="'Absolute path on the server – read with this connection’s login (no sudo; e.g. group adm on Debian / Ubuntu)'" />
+      <input v-model="module.path" placeholder="/var/log/nginx/access.log" v-tip="'Absolute path on the server – read with this connection’s login (no sudo; e.g. group adm on Debian / Ubuntu). * and ? in the file name read several logs as one: /var/log/nginx/*.access.log'" />
       <label class="row small" v-tip="'Also access.log.1, access.log.2.gz … – older entries are found by time'"><input v-model="module.logs.rotated" type="checkbox" @change="cs.touch()" />rotated files</label>
     </FormRow>
     <FormRow v-if="module.logs.format === 'pattern'" label="Pattern">

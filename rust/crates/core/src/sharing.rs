@@ -285,16 +285,7 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
                         crate::connections::UNENCRYPTED_MCP_WARNING
                     ));
                 }
-                for (field, url) in [
-                    ("token", &api.token_url),
-                    ("authorization", &api.authorization_url),
-                    ("device", &api.device_url),
-                    ("discovery", &api.discovery_url),
-                ] {
-                    if let Some(url) = url {
-                        list.push(format!("“{}” sends its login to the {field} URL {url}", api.name));
-                    }
-                }
+                login_risks(&mut list, &api.name, &api.login);
             }
             ModuleKind::Mcp(mcp) => {
                 list.push(format!("“{}” sends AI assistant requests to {}", mcp.name, mcp.url));
@@ -306,11 +297,26 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
                         crate::connections::UNENCRYPTED_MCP_WARNING
                     ));
                 }
+                login_risks(&mut list, &mcp.name, &mcp.login);
             }
             _ => {}
         }
     }
     list
+}
+
+/// Where the login of an API module or MCP server goes besides the module's own URL.
+fn login_risks(list: &mut Vec<String>, name: &str, login: &crate::connections::HttpLogin) {
+    for (field, url) in [
+        ("token", &login.token_url),
+        ("authorization", &login.authorization_url),
+        ("device", &login.device_url),
+        ("discovery", &login.discovery_url),
+    ] {
+        if let Some(url) = url {
+            list.push(format!("“{name}” sends its login to the {field} URL {url}"));
+        }
+    }
 }
 
 /// Field-level differences (labels for the review).

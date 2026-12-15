@@ -3,7 +3,9 @@
 //! grep words, the jq argument, the reader script) is a positional parameter, each one a single-quoted word from
 //! [`quote`] – the only quoting that reaches the remote shell. Scripts are one line (any login shell runs them),
 //! read files only through `<"$f"` redirections (no option parsing of names), use no `eval`, no `sudo`, no `awk` /
-//! `sed` / `perl`, and find rotated files with `find -name` (the base name never holds `* ? [ \`). The jq program
+//! `sed` / `perl`, and find the module's files with `find -maxdepth 1 -name` – the file name's `*` / `?` are that
+//! `-name` pattern on purpose (ADR 0062 addendum 2026-12-15), never `[` or `\`; every other script takes concrete
+//! files only. The jq program
 //! travels on stdin, not in argv. Output from the server is untrusted and parsed here.
 
 use molecp_core::text::has_control_characters;
@@ -34,13 +36,23 @@ fn script(body: &str, args: &[&str]) -> Result<Script, String> {
     })
 }
 
-/// A path as the scripts accept it: absolute, no `..`, no control characters, no glob or backslash.
-pub fn path_ok(path: &str) -> Result<(), String> {
+/// A module's path as the listing accepts it: absolute, no `..`, no control characters or backslash; `*` / `?` only
+/// in the file name.
+pub fn pattern_ok(path: &str) -> Result<(), String> {
     if let Some(p) = molecp_core::log_format::path_problem(path) {
         return Err(format!("The log path {p}"));
     }
     if has_control_characters(path) || path.contains('\\') {
         return Err("The log path contains control characters or “\\”".into());
+    }
+    Ok(())
+}
+
+/// One concrete file as the reading scripts accept it: like [`pattern_ok`], and no wildcard at all.
+pub fn path_ok(path: &str) -> Result<(), String> {
+    pattern_ok(path)?;
+    if path.contains(['*', '?']) {
+        return Err("The log path names no single file (* or ?)".into());
     }
     Ok(())
 }
@@ -97,17 +109,22 @@ pub fn parse_probe(output: &str) -> Probe {
 
 /// Size, modification time and path of each file `find` selects: GNU find's `-printf`, else `stat -c` (`BusyBox`),
 /// else BSD `stat -f` (macOS / FreeBSD servers – seen 2026-12-13 on the macOS CI: neither of the first two exists).
-const FILE_INFO: &str = "i() { LC_ALL=C find \"$@\" -printf '%s %T@ %p\\n' 2>/dev/null \
-|| LC_ALL=C find \"$@\" -exec stat -c '%s %Y %n' {} + 2>/dev/null \
-|| LC_ALL=C find \"$@\" -exec stat -f '%z %m %N' {} + 2>/dev/null; }; ";
+/// The variant is chosen **once** by a probe on `/`, never by the exit status of the listing itself: GNU find ends
+/// with 1 after printing everything when one folder below cannot be read (or `head` closed the pipe), and the
+/// fallback then listed every file a second time ("Detect Logs…" showed each log twice, 2026-12-15).
+const FILE_INFO: &str = "if LC_ALL=C find / -maxdepth 0 -printf '' >/dev/null 2>&1; then \
+i() { LC_ALL=C find \"$@\" -printf '%s %T@ %p\\n' 2>/dev/null; }; \
+elif LC_ALL=C stat -c %s / >/dev/null 2>&1; then i() { LC_ALL=C find \"$@\" -exec stat -c '%s %Y %n' {} + 2>/dev/null; }; \
+else i() { LC_ALL=C find \"$@\" -exec stat -f '%z %m %N' {} + 2>/dev/null; }; fi; ";
 
 const LIST: &str = "d=$1; b=$2; if [ \"$3\" = yes ]; then n=\"$b*\"; else n=$b; fi; \
 i \"$d\" -maxdepth 1 -type f -name \"$n\"; \
 if [ ! -r \"$d/$b\" ] && [ -e \"$d/$b\" ]; then echo \"unreadable $d/$b\"; fi";
 
-/// The log file and (with `rotated`) its rotated siblings `<name>*` in the same folder.
+/// The log file – every file the name's wildcards match – and (with `rotated`) their rotated siblings `<name>*` in
+/// the same folder.
 pub fn list_files(path: &str, rotated: bool) -> Result<Script, String> {
-    path_ok(path)?;
+    pattern_ok(path)?;
     let (dir, base) = path.rsplit_once('/').ok_or("The log path needs a folder")?;
     let dir = if dir.is_empty() { "/" } else { dir };
     script(
@@ -132,9 +149,11 @@ impl LogFile {
     }
 }
 
-/// Files of a listing that lie in the log's folder and start with its name (the output is the server's); newest
-/// last. Also reports whether the log itself exists but cannot be read.
+/// Files of a listing that lie in the log's folder and match its name followed by anything (`<name>*`, the output is
+/// the server's); newest last. Also reports whether the log itself exists but cannot be read.
 pub fn parse_files(output: &str, path: &str) -> (Vec<LogFile>, bool) {
+    let (folder, base) = path.rsplit_once('/').unwrap_or(("", path));
+    let siblings = format!("{base}*");
     let mut files: Vec<LogFile> = Vec::new();
     let mut unreadable = false;
     for line in output.lines() {
@@ -150,7 +169,9 @@ pub fn parse_files(output: &str, path: &str) -> (Vec<LogFile>, bool) {
         else {
             continue;
         };
-        let in_folder = name.starts_with(path) && !name[path.len()..].contains('/');
+        let in_folder = name
+            .rsplit_once('/')
+            .is_some_and(|(f, n)| f == folder && molecp_core::log_format::name_matches(&siblings, n));
         if in_folder && path_ok(name).is_ok() && !files.iter().any(|f| f.path == name) {
             files.push(LogFile {
                 path: name.to_owned(),
@@ -368,7 +389,7 @@ pub fn parse_detect(output: &str) -> (Vec<LogFile>, Vec<String>) {
     let mut readable = Vec::new();
     for line in output.lines() {
         if let Some(p) = line.strip_prefix("readable ") {
-            if path_ok(p).is_ok() {
+            if path_ok(p).is_ok() && !readable.iter().any(|r| r == p) {
                 readable.push(p.to_owned());
             }
             continue;
@@ -379,6 +400,7 @@ pub fn parse_detect(output: &str) -> (Vec<LogFile>, Vec<String>) {
             parts.next().map(|t| t.split('.').next().map(str::parse::<i64>)),
             parts.next(),
         ) && path_ok(name).is_ok()
+            && !found.iter().any(|f: &LogFile| f.path == name)
         {
             found.push(LogFile {
                 path: name.to_owned(),
@@ -476,9 +498,47 @@ mod tests {
             )
             .is_err()
         );
-        assert!(list_files("/var/log/*.log", true).is_err());
+        assert!(list_files("/var/log/*/x.log", true).is_err());
+        assert!(tail("/var/log/*.log", 1, 1).is_err());
         assert!(list_files("/var/log/../etc/shadow", false).is_err());
         assert!(tail("relative.log", 1, 1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)] // runs the server scripts with the local /bin/sh (log servers are Unix)
+    #[test]
+    fn wildcard_names_and_unreadable_folders() {
+        let dir = folder("wildcard");
+        for name in ["a.access.log", "a.access.log.1", "b.access.log", "error.log"] {
+            std::fs::write(dir.join(name), "x\n").unwrap();
+        }
+        std::fs::create_dir(dir.join("c.access.log.d")).unwrap();
+        let pattern = format!("{}/*.access.log", dir.display());
+        let names = |rotated: bool| {
+            let (out, _) = run(&list_files(&pattern, rotated).unwrap());
+            let mut names: Vec<String> = parse_files(&out, &pattern)
+                .0
+                .into_iter()
+                .map(|f| f.path.rsplit('/').next().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(false), ["a.access.log", "b.access.log"]);
+        assert_eq!(names(true), ["a.access.log", "a.access.log.1", "b.access.log"]);
+        // a folder find cannot read made it end with 1 after the listing – each file was listed twice (2026-12-15)
+        let locked = dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("x.log"), "x\n").unwrap();
+        Command::new("chmod").arg("000").arg(&locked).status().unwrap();
+        let (out, _) = run(&script(&format!("{FILE_INFO}i \"$1\" -type f"), &[&dir.to_string_lossy()]).unwrap());
+        let mut lines: Vec<&str> = out.lines().map(|l| l.splitn(3, ' ').nth(2).unwrap_or(l)).collect();
+        let all = lines.len();
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!(all, lines.len(), "{out}");
+        assert!(lines.len() >= 4, "{out}");
+        Command::new("chmod").arg("700").arg(&locked).status().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -554,5 +614,9 @@ mod tests {
         let (found, readable) =
             parse_detect("12 1700000000.0 /var/log/nginx/access.log\nreadable /var/log/syslog\nx\n");
         assert_eq!((found.len(), readable), (1, vec!["/var/log/syslog".to_owned()]));
+        let (found, readable) = parse_detect(
+            "12 1700000000.0 /var/log/a.log\n12 1700000000.0 /var/log/a.log\nreadable /var/log/b\nreadable /var/log/b\n",
+        );
+        assert_eq!((found.len(), readable.len()), (1, 1));
     }
 }

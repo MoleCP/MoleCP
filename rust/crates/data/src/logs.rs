@@ -20,11 +20,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use molecp_core::connections::{LogModule, ModuleKind};
-use molecp_core::log_format::LogFormat;
+use molecp_core::log_format::{LogFormat, is_pattern, name_matches};
 use molecp_core::models::AiAccess;
 use molecp_engine::settings::Settings;
 use molecp_logs::catalog::{FileInfo, LogCatalog};
-use molecp_logs::eval::{Evaluator, Outcome, Request};
+use molecp_logs::eval::{Evaluator, Mode as EvalMode, Outcome, Request};
 use molecp_logs::parse::LineParser;
 use molecp_logs::query::prefilter;
 use molecp_ssh::log_cmd::{self, GrepStep, LogFile, Probe, RunLimits};
@@ -345,16 +345,18 @@ impl Logs {
             .ok_or_else(|| "The log module has no file".to_owned())
     }
 
-    /// The log file and its rotated siblings, oldest first.
+    /// The log file – every file a wildcard name matches – and its rotated siblings, oldest first.
     pub fn list(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<Vec<LogFile>, String> {
         let path = Self::path(source)?;
         let key = source.session_key();
         if self.mode(source) == Some(Mode::Minimal) {
             let (dir, base) = path.rsplit_once('/').ok_or("The log path needs a folder")?;
+            let siblings = format!("{base}*");
+            let wanted = if source.module.rotated { &siblings } else { base };
             let mut list: Vec<LogFile> = files
                 .list(&key, if dir.is_empty() { "/" } else { dir })?
                 .into_iter()
-                .filter(|l| l.name == base || (source.module.rotated && l.name.starts_with(base)))
+                .filter(|l| name_matches(wanted, &l.name))
                 .map(|l| LogFile {
                     path: format!("{dir}/{}", l.name),
                     size: l.size.unwrap_or(0),
@@ -373,14 +375,36 @@ impl Logs {
             ));
         }
         if list.is_empty() {
-            return Err(format!("{path} was not found"));
+            return Err(if is_pattern(path) {
+                format!("No file matches {path}")
+            } else {
+                format!("{path} was not found")
+            });
         }
         Ok(list)
     }
 
+    /// The one file a sample, the editor's preview and the live view read: the module's file, for a wildcard name
+    /// the newest file it matches itself (not a rotated copy, not `.gz`).
+    pub fn current(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<String, String> {
+        let path = Self::path(source)?;
+        if !is_pattern(path) {
+            return Ok(path.to_owned());
+        }
+        let base = path.rsplit('/').next().unwrap_or(path);
+        let list = self.list(files, source)?;
+        list.iter()
+            .rev()
+            .find(|f| !f.compressed() && name_matches(base, f.path.rsplit('/').next().unwrap_or_default()))
+            .or_else(|| list.last())
+            .map(|f| f.path.clone())
+            .ok_or_else(|| format!("No file matches {path}"))
+    }
+
     /// Head and tail lines of the current file.
     pub fn sample(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<(Vec<String>, Vec<String>), String> {
-        let path = Self::path(source)?;
+        let current = self.current(files, source)?;
+        let path = current.as_str();
         let key = source.session_key();
         if self.mode(source) == Some(Mode::Minimal) {
             let mut head = Vec::new();
@@ -469,6 +493,22 @@ impl Logs {
         let mode = self.open(files, source)?;
         let parser = self.parser(files, source)?;
         let list = self.list(files, source)?;
+        // several logs one after another: the newest rows are chosen by time
+        let merged;
+        let request = match &request.mode {
+            EvalMode::Rows { limit, fields, .. } if Self::path(source).is_ok_and(is_pattern) => {
+                merged = Request {
+                    query: request.query.clone(),
+                    mode: EvalMode::Rows {
+                        limit: *limit,
+                        fields: fields.clone(),
+                        by_time: true,
+                    },
+                };
+                &merged
+            }
+            _ => request,
+        };
         let from = request.query.from.map(|ms| ms.div_euclid(1000));
         let chosen = log_cmd::choose_files(&list, from, MAX_FILES);
         let mut report = RunReport {
@@ -747,7 +787,8 @@ impl LogAccess {
             return Err("Connect first".into());
         }
         let mode = self.logs.mode(&source).ok_or("Connect first")?;
-        let path = Logs::path(&source)?.to_owned();
+        // a wildcard name: the live view follows the newest matching file (named in the window)
+        let path = self.logs.current(self.remote.as_ref(), &source)?;
         let parser = self.logs.parser(self.remote.as_ref(), &source)?;
         let now = molecp_platform::time::unix_now() * 1000;
         let query = log_tools::request(log_tools::SEARCH, arguments, now, 1)?.query;
