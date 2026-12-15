@@ -1074,26 +1074,34 @@ async fn set_connect(app: AppHandle, servers: Vec<String>, on: bool) -> CmdResul
 }
 
 /// Switches one module of a connection on this device (ADR 0053) – `module` is its device key
-/// (`ModuleKind::device_key`).
+/// (`ModuleKind::device_key`). Connections without host (MCP by URL, APIs, local folders, `SQLite` files) are
+/// switched per module without a Connect selection (ADR 0053 addendum 2026-12-15).
 #[tauri::command]
 async fn set_module(app: AppHandle, server: String, module: String, on: bool) -> CmdResult<()> {
     blocking(app, move |core| {
-        let entry = server_by_name(core, &server)?;
-        let all: Vec<String> = core
-            .catalog()
-            .file
-            .connections
-            .iter()
-            .find(|c| c.name() == entry.id)
-            .map(|c| c.modules.iter().map(|m| m.kind.device_key()).collect())
-            .unwrap_or_default();
+        let (name, ssh, all) = {
+            let catalog = core.catalog();
+            let connection = catalog
+                .file
+                .connections
+                .iter()
+                .find(|c| c.name() == server)
+                .ok_or_else(|| format!("Unknown server “{}” – reload the connections", server.escape_debug()))?;
+            let all: Vec<String> = connection.modules.iter().map(|m| m.kind.device_key()).collect();
+            (connection.name().to_owned(), connection.has_ssh(), all)
+        };
         if !all.contains(&module) {
             return Err(format!(
                 "Unknown module “{}” – reload the connections",
                 module.escape_debug()
             ));
         }
-        core.update_settings(|s| s.set_module(&entry.id, &module, on, &all));
+        if ssh {
+            let entry = server_by_name(core, &name)?;
+            core.update_settings(|s| s.set_module(&entry.id, &module, on, &all));
+        } else {
+            core.update_settings(|s| s.set_local_module(&name, &module, on));
+        }
         Ok(())
     })
     .await

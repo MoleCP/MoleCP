@@ -5,6 +5,13 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-15
+
+- **Switch off modules of connections without SSH**: MCP servers and APIs reached by URL, local folders and SQLite
+  files on this computer now have the same checkbox as the modules of SSH connections (**Connections**, module
+  tile). A module switched off is no longer offered to AI assistants or shown in the Data tab – only for you on this
+  computer. Requirements now also lists `sqlite3` for SQLite files on this computer.
+
 ### Build 2026-12-14
 
 - **Changes proposed by AI assistants**: your assistant can prepare connections, Monitor checks and glossary terms

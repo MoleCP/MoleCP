@@ -418,6 +418,12 @@ function overview(): Overview {
     loadError: null,
     hasServers: servers.length > 0,
     servers: views,
+    localModulesOff: settings.disabledModules.reduce<Record<string, string[]>>((map, k) => {
+      const slash = k.indexOf("/");
+      const id = k.slice(0, slash);
+      if (!servers.some((x) => x.id === id)) (map[id] ??= []).push(k.slice(slash + 1));
+      return map;
+    }, {}),
     groups: [...new Set(servers.map((s) => s.group))],
     favorites: settings.favoriteGroups,
     connectionBlocker: blocker(),
@@ -1291,6 +1297,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   // Settings::set_module (ADR 0053)
   set_module: (a) => {
+    // a connection without host (ADR 0053 addendum): switched per module, no Connect selection
+    if (!servers.some((x) => x.id === str(a, "server"))) {
+      const entry = `${str(a, "server")}/${str(a, "module")}`;
+      settings.disabledModules = settings.disabledModules.filter((k) => k !== entry);
+      if (!a["on"]) settings.disabledModules.push(entry);
+      changed();
+      return;
+    }
     const s = find(str(a, "server"));
     const key = str(a, "module");
     const on = !!a["on"];

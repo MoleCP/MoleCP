@@ -2,6 +2,7 @@
 //! the shape of `Overview` in ui/src/lib/api.ts. The mapping is pure ([`build`]); [`collect`] gathers the inputs.
 //! Never contains secrets – only whether something is saved (the `-p` of the mysql copy command).
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use molecp_core::connections::ModuleKind;
@@ -275,6 +276,9 @@ pub struct Overview {
     pub load_error: Option<String>,
     pub has_servers: bool,
     pub servers: Vec<ServerView>,
+    /// Connections without host (no `ServerView`) → device keys of their modules switched off on this device (ADR
+    /// 0053 addendum 2026-12-15) – the module checkboxes in Connections.
+    pub local_modules_off: BTreeMap<String, Vec<String>>,
     pub groups: Vec<String>,
     pub favorites: Vec<FavoriteGroup>,
     pub connection_blocker: Option<String>,
@@ -712,6 +716,14 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         load_error: catalog.load_error.clone(),
         has_servers: !catalog.servers.is_empty(),
         servers,
+        local_modules_off: catalog
+            .file
+            .connections
+            .iter()
+            .filter(|c| !c.has_ssh())
+            .map(|c| (c.name().to_owned(), modules_off(settings, c.name())))
+            .filter(|(_, off)| !off.is_empty())
+            .collect(),
         groups,
         favorites: settings.favorite_groups.clone(),
         connection_blocker: snapshot.connection_blocker.clone(),

@@ -116,9 +116,17 @@ impl Catalog {
         let ids: Vec<&str> = self.selectable().map(|s| s.id.as_str()).collect();
         settings.selected_servers.retain(|id| ids.contains(&id.as_str()));
         settings.connect_servers.retain(|id| ids.contains(&id.as_str()));
+        // connections without host keep their entries – they have no Connect checkbox (ADR 0053 addendum)
+        let local: Vec<&str> = self
+            .file
+            .connections
+            .iter()
+            .filter(|c| !c.has_ssh())
+            .map(connections::Connection::name)
+            .collect();
         settings.disabled_modules.retain(|key| {
             key.split_once('/')
-                .is_some_and(|(id, _)| settings.connect_servers.contains(id))
+                .is_some_and(|(id, _)| settings.connect_servers.contains(id) || local.contains(&id))
         });
     }
 }
