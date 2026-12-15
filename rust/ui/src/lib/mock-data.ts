@@ -2,6 +2,7 @@
 // the core logic (lexer, completion, function help, value formats, export) so every view can be clicked through.
 // The real implementations live in molecp-core; nothing here is a security check.
 import type {
+  IndexHint,
   AddFilterResult,
   CatalogServer,
   CatalogState,
@@ -1652,6 +1653,54 @@ function structureOf(def: TableDef, engine: Engine = "mysql"): TableStructure {
   return { columns, keys, foreignKeys: def.foreignKeys, columnMarks: marks, table, defaultCollation };
 }
 
+// MARK: Index hints (mock: column words in the filter / after WHERE or ON that no index leads – the engine's
+// molecp_sql::index_use also knows later index columns, functions and leading wildcards)
+
+function indexHints(serverId: string, text: string, filter: boolean, contextTable: string | null): IndexHint[] {
+  const defs: TableDef[] = [];
+  if (filter) {
+    const def = contextTable ? tableDef(serverId, contextTable) : undefined;
+    if (def) defs.push(def);
+  } else {
+    for (const m of text.matchAll(/\b(?:from|join)\s+([\w.]+)/gi)) {
+      const name = (m[1] ?? "").split(".").pop() ?? "";
+      const def = (TABLES[serverId] ?? []).find((t) => t.name === name);
+      if (def && !defs.includes(def)) defs.push(def);
+    }
+  }
+  if (!defs.length) return [];
+  const hints: IndexHint[] = [];
+  const conditions = filter ? [{ from: 0, to: text.length }] : [];
+  if (!filter)
+    for (const m of text.matchAll(/\b(where|on)\b([\s\S]*?)(?=\b(?:group|order|limit|join|having|union)\b|;|$)/gi))
+      conditions.push({ from: (m.index ?? 0) + (m[1]?.length ?? 0), to: (m.index ?? 0) + m[0].length });
+  for (const range of conditions)
+    for (const m of text.slice(range.from, range.to).matchAll(/[A-Za-z_][\w]*/g)) {
+      const word = m[0];
+      const from = range.from + (m.index ?? 0);
+      const def = defs.find((d) => d.columns.some((c) => c.name === word));
+      if (!def) {
+        // mock: a lowercase word that is no keyword / literal and no column of a filter's table
+        const keyword = /^(and|or|not|in|is|null|like|between|true|false|current_date|now|date|interval|day|asc|desc)$/i.test(word);
+        const quoted = /['"`]$/.test(text.slice(0, from)) || text[from - 1] === "@" || text[from - 1] === ".";
+        if (filter && !keyword && !quoted && word === word.toLowerCase() && defs[0])
+          hints.push({ from, to: from + word.length, table: defs[0].name, column: word, kind: "unknownColumn", message: `Unknown column ${word} – ${defs[0].name} has no such column.` });
+        continue;
+      }
+      if (def.keys.some((k) => k.columns[0] === word)) continue;
+      const rows = def.rows ? ` (≈ ${def.rows.toLocaleString("en-US")} rows)` : "";
+      hints.push({
+        from,
+        to: from + word.length,
+        table: def.name,
+        column: word,
+        kind: "noIndex",
+        message: `No index on ${word} – this condition cannot use an index. Unless another condition narrows the rows with an index, the database reads the whole table${rows}.`,
+      });
+    }
+  return hints;
+}
+
 // MARK: Query run (mock: simple SELECT … FROM table [WHERE] [ORDER BY] [LIMIT])
 
 function runQuery(serverId: string, sql: string, from: number, to: number, limit: number): QueryRun {
@@ -2162,6 +2211,8 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "data_completions":
       return completions(str(args, "serverId"), str(args, "text"), num(args, "cursor"), args.manual === true, optStr(args, "database"), optStr(args, "contextTable"));
+    case "data_index_hints":
+      return indexHints(str(args, "serverId"), str(args, "text"), args.filter === true, optStr(args, "contextTable"));
     case "data_format_sql":
       // mock only: clause keywords on their own lines, content indented (the engine's molecp_sql::pretty does the
       // real layout: lists one item per line, joins, subqueries)

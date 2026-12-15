@@ -67,6 +67,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   check (`ps` in the container after the run was stopped).
 
 ## App
+- Index hints (ADR 0067), possible next steps: sorting (`ORDER BY`, the Data grid's header sort) by a column without
+  index on big tables; an optional "Explain" button that runs `EXPLAIN` on click (needs its own read-only rule);
+  index hints for MCP `query` answers to the assistant.
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
   color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel
   keeping the host name (`connect-to` like the remote MCP gateway).

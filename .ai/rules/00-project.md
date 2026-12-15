@@ -106,6 +106,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/export.rs` | Export rendering (CSV, TSV, JSON, SQL, Markdown, …) and options |
 | `sql/src/functions.rs` | Short help for ≈100 MySQL/PostgreSQL functions, call/argument under the cursor |
 | `sql/src/grid.rs` | Text helpers of the Data grid (copy formats, menus) |
+| `sql/src/index_use.rs` | Index hints (ADR 0067): columns in WHERE / ON / the filter that no index can serve, functions and leading wildcards that keep one from being used (notices), unknown columns with a typo hint (errors) – static, against the live structure |
 | `sql/src/source.rs` | Server picker icons of the Data tab |
 | `sql/src/catalog.rs` | Catalog tables as the completion needs them |
 | `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
