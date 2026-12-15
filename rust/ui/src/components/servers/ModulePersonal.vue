@@ -3,7 +3,8 @@
 // module is defined, so nobody has to look for them under the connection. Files and mount modules also take your own
 // login (an SSH identity), path and AI access (ADR 0048). Only for this machine: never written to
 // connections.yaml or exports, applied immediately (no Save). Shown for the saved module only – the settings are
-// keyed by the saved connection and module name.
+// keyed by the saved connection and module name. API modules and MCP servers take your login values and a login test
+// (ModuleLogin, ADR 0034 addendum 2026-12-15).
 import { computed, ref, watch } from "vue";
 import { dataApi } from "../../lib/api-data";
 import { api, type ConnectionDraft, type FileModuleView, type ForwardView, type ModuleDraft } from "../../lib/api";
@@ -14,6 +15,7 @@ import ForwardPortField from "../connect/ForwardPortField.vue";
 import FormRow from "../ui/FormRow.vue";
 import Icon from "../ui/Icon.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
+import ModuleLogin from "./ModuleLogin.vue";
 
 /** compact: one summary line for the module tile instead of the fields */
 const props = defineProps<{ draft: ConnectionDraft; module: ModuleDraft; compact?: boolean }>();
@@ -28,8 +30,12 @@ const server = computed(() => {
 /** Module types with settings of their own on this machine. */
 const relevant = computed(() => {
   const m = props.module;
-  return m.type === "database" || m.type === "forward" || m.type === "mount" || m.type === "files" || (m.type === "mcp" && m.tunnel) || (m.type === "api" && m.tunnel);
+  return m.type === "database" || m.type === "forward" || m.type === "mount" || m.type === "files" || m.type === "mcp" || m.type === "api";
 });
+
+/** API / MCP module: its login on this machine – needs the saved connection (the module is found by its name). */
+const loginKind = computed(() => (props.module.type === "api" || props.module.type === "mcp" ? props.module.type : null));
+const savedConnection = computed(() => cs.savedId(props.draft));
 
 /** The saved files / mount module with your settings (ADR 0048). */
 const fileModule = computed<FileModuleView | null>(() => {
@@ -194,11 +200,15 @@ watch(
         </FormRow>
       </template>
     </template>
-    <FormRow v-else>
+    <FormRow v-else-if="!loginKind || (module.tunnel && savedConnection)">
       <span class="muted small">
         Save the connection first – then you set {{ module.type === "database" ? "your login and local port" : module.type === "mount" ? "your login, SFTP user, path and mount point" : module.type === "files" ? "your login, start folder and AI access" : "your local port" }} here.
       </span>
     </FormRow>
+    <template v-if="loginKind">
+      <ModuleLogin v-if="savedConnection" :kind="loginKind" :connection="savedConnection" :module="module.name.trim()" />
+      <FormRow v-else label="Login"><span class="muted small">Save the connection first – then you enter your login values here.</span></FormRow>
+    </template>
   </div>
 </template>
 

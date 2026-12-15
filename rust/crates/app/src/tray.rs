@@ -367,6 +367,31 @@ mod model {
             tunnel_connecting: s.tunnel.state == "connecting",
             mounted: s.mounted(),
             mount_busy: s.mount.state == "busy",
+            ..MemberStatus::default()
+        }
+    }
+
+    /// An AI entry (`<server>:ai:<kind>[/<module>]`, ADR 0066): the sources it covers.
+    fn ai_member(s: &ServerView, entry: &str) -> MemberStatus {
+        let covered: Vec<_> = fav::ai_member(entry)
+            .map(|(_, m)| {
+                s.ai.iter()
+                    .filter(|a| {
+                        let kind = if a.kind == fav::AiKind::Logs.as_str() {
+                            fav::AiKind::Logs
+                        } else {
+                            fav::AiKind::Files
+                        };
+                        m.covers(kind, &a.module)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        MemberStatus {
+            has_ai: !covered.is_empty(),
+            ai_open: !covered.is_empty() && covered.iter().all(|a| a.is_open()),
+            ai_busy: covered.iter().any(|a| a.state == "busy"),
+            ..MemberStatus::default()
         }
     }
 
@@ -404,6 +429,9 @@ mod model {
                     .filter_map(|e| {
                         let (id, part) = fav::member(e);
                         let s = o.server(id)?;
+                        if part == fav::Part::Ai {
+                            return Some(ai_member(s, e));
+                        }
                         // one module tunnel `<server>+<module>`: only its state counts (ADR 0033)
                         Some(
                             match fav::module_tunnel(e).and_then(|k| s.forwards.iter().find(|f| f.key == k)) {
@@ -476,6 +504,9 @@ mod model {
         }
         if c.ready_masters > 0 {
             parts.push(format!("{} terminal", c.ready_masters));
+        }
+        if c.ai_open > 0 {
+            parts.push(format!("{} open for AI", c.ai_open));
         }
         Model {
             favorites,
@@ -1453,6 +1484,7 @@ mod tests {
             terminal_app_name: "Terminal".into(),
             conflicts: Vec::new(),
             mcp_busy: false,
+            ai_sources: Vec::new(),
         };
         let o = overview::build(&catalog, &settings, &inputs);
         let label = super::status::build(&o);
@@ -1488,6 +1520,36 @@ mod tests {
         };
         let o = overview::build(&catalog, &recording, &calling);
         assert!(super::status::build(&o).mcp && super::model::build(&o, "Beta").mcp);
+
+        // AI access (ADR 0066): an AI favorite counts its sources; the whole connection never includes them
+        let source = |module: &str, state: &'static str| overview::AiSourceView {
+            id: format!("log:s1/{module}"),
+            kind: "logs",
+            module: module.into(),
+            device_key: module.into(),
+            target: "/var/log/x.log".into(),
+            state,
+            message: None,
+            entry: format!("s1:ai:logs/{module}"),
+        };
+        let mut ai_settings = recording.clone();
+        ai_settings.favorite_groups[0].server_ids = vec!["s1:ai:logs".into(), "s1:ai:logs/b".into()];
+        let ai_inputs = Inputs {
+            ai_sources: vec![("s1".into(), source("a", "on")), ("s1".into(), source("b", "off"))],
+            ..calling
+        };
+        let m = super::model::build(&overview::build(&catalog, &ai_settings, &ai_inputs), "Beta");
+        assert_eq!(
+            m.favorites[0].label, "Daily (0/2)",
+            "all logs: one of two open → not up"
+        );
+        assert!(!m.favorites[0].checked, "AI access counts only when fully open");
+        assert_eq!(m.status, "0 tunnels · 1 open for AI");
+        assert_eq!(m.active[0].id, "s1", "an open AI source makes the connection active");
+        ai_settings.favorite_groups[0].server_ids = vec!["s1:ai:logs/a".into()];
+        let m = super::model::build(&overview::build(&catalog, &ai_settings, &ai_inputs), "Beta");
+        assert_eq!(m.favorites[0].label, "Daily (1/1)");
+        assert!(m.favorites[0].checked);
     }
 
     #[test]

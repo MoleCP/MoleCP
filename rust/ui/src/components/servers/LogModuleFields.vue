@@ -4,6 +4,7 @@
 // ADR 0055) logs in with the saved connection and shows how the newest lines are read; the lines stay in this window.
 import { computed, onMounted, ref } from "vue";
 import { api, type ConnectionDraft, type LogDetected, type LogPresetView, type LogPreview, type ModuleDraft } from "../../lib/api";
+import { applyLogPreset, detections } from "../../lib/logSetup";
 import { useConnections } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import Icon from "../ui/Icon.vue";
@@ -23,14 +24,7 @@ function applyPreset(id: string) {
   presetId.value = "";
   const p = presets.value.find((x) => x.id === id);
   if (!p) return;
-  Object.assign(l.value, { format: p.format, pattern: p.pattern, columns: p.columns, delimiter: p.delimiter === "comma" ? "" : p.delimiter, timeField: p.timeField });
-  if (p.format === "table") {
-    const [db, table] = p.table.includes(".") ? [p.table.split(".")[0] ?? "", p.table] : ["", p.table];
-    l.value.table = table;
-    if (!l.value.database) l.value.database = databases.value.find((d) => d === db) ?? databases.value[0] ?? "";
-  } else if (p.path && !m.value.path.trim()) {
-    m.value.path = p.path;
-  }
+  applyLogPreset(m.value, p, databases.value);
   note.value = p.note;
   preview.value = null;
   cs.touch();
@@ -67,15 +61,26 @@ async function runPreview() {
     previewing.value = false;
   }
 }
-// "Detect Logs…" (ADR 0055): only after the user read what is read – then a list to pick from, nothing stored
+// "Detect Logs…" (ADR 0055): only after the user read what is read – then a list to pick from, nothing stored. The
+// list of this editor session is kept (lib/logSetup) – a further module shows it without reading the server again.
 const detectStep = ref<"off" | "ask" | "reading" | "done">("off");
 const detected = ref<LogDetected[]>([]);
+function openDetect() {
+  const cached = detections.get(saved.value);
+  if (cached) {
+    detected.value = cached.files;
+    detectStep.value = "done";
+  } else {
+    detectStep.value = "ask";
+  }
+}
 const detectError = ref<string | null>(null);
 async function detect() {
   detectStep.value = "reading";
   detectError.value = null;
   try {
     detected.value = await api.logDetect(saved.value);
+    detections.set(saved.value, { at: Date.now(), files: detected.value });
     detectStep.value = "done";
   } catch (e) {
     detectError.value = String(e);
@@ -108,7 +113,7 @@ const aiHelp =
       <option value="" disabled>Choose a preset…</option>
       <option v-for="p in presets" :key="p.id" :value="p.id">{{ p.label }}</option>
     </select>
-    <button class="btn" :disabled="!saved" v-tip="saved ? 'Find log files on the server and the preset that fits them' : 'Save the connection first – detection logs in with it'" @click="detectStep = 'ask'"><Icon name="search" :size="12" />Detect Logs…</button>
+    <button class="btn" :disabled="!saved" v-tip="saved ? 'Find log files on the server and the preset that fits them' : 'Save the connection first – detection logs in with it'" @click="openDetect"><Icon name="search" :size="12" />Detect Logs…</button>
   </FormRow>
   <span v-if="note" class="muted small hint">{{ note }}</span>
   <div v-if="detectStep !== 'off'" class="detect">
@@ -131,7 +136,10 @@ const aiHelp =
         <span v-else class="small muted ellipsis">{{ d.label ?? "no preset fits – plain text" }}</span>
         <button class="btn" :disabled="!!d.error" @click="useDetected(d)">Use</button>
       </div>
-      <div class="row" style="justify-content: flex-end"><button class="btn" @click="detectStep = 'off'">Close</button></div>
+      <div class="row" style="justify-content: flex-end; gap: 6px">
+        <button class="btn" v-tip="'Read the server’s log files again'" @click="detect"><Icon name="refresh" :size="12" />Read Again</button>
+        <button class="btn" @click="detectStep = 'off'">Close</button>
+      </div>
     </template>
   </div>
   <FormRow label="Format">
@@ -141,7 +149,7 @@ const aiHelp =
   </FormRow>
   <template v-if="!isTable">
     <FormRow label="File">
-      <input v-model="module.path" placeholder="/var/log/nginx/access.log" v-tip="'Absolute path on the server – read with this connection’s login (no sudo; e.g. group adm on Debian / Ubuntu)'" />
+      <input v-model="module.path" placeholder="/var/log/nginx/access.log" v-tip="'Absolute path on the server – read with this connection’s login (no sudo; e.g. group adm on Debian / Ubuntu). * and ? in the file name read several logs as one: /var/log/nginx/*.access.log'" />
       <label class="row small" v-tip="'Also access.log.1, access.log.2.gz … – older entries are found by time'"><input v-model="module.logs.rotated" type="checkbox" @change="cs.touch()" />rotated files</label>
     </FormRow>
     <FormRow v-if="module.logs.format === 'pattern'" label="Pattern">

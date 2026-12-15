@@ -57,6 +57,8 @@ pub struct LivePoll {
     pub rotations: u32,
     pub mode: &'static str,
     pub interval: u64,
+    /// The file followed – for a wildcard path the newest file it matched at the start.
+    pub file: String,
 }
 
 struct State {
@@ -77,6 +79,7 @@ struct Tail {
     state: Mutex<State>,
     mode: Mode,
     interval: Duration,
+    file: String,
 }
 
 /// What one live view reads.
@@ -123,6 +126,7 @@ impl LiveTails {
             }),
             mode: request.mode,
             interval: request.interval,
+            file: request.path.clone(),
         });
         locked(&self.tails).insert(id.to_owned(), tail.clone());
         std::thread::Builder::new()
@@ -171,6 +175,7 @@ impl LiveTails {
             rotations: s.rotations,
             mode: tail.mode.as_str(),
             interval: tail.interval.as_secs(),
+            file: tail.file.clone(),
         })
     }
 }

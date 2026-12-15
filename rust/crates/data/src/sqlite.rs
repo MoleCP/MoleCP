@@ -129,6 +129,7 @@ pub fn run_local(
             Err("The result is too large – narrow the query (columns, WHERE, LIMIT).".into())
         }
         ClientStatus::SpawnFailed(message) => Err(message),
+        ClientStatus::Cancelled => Err(crate::cancel::CANCELLED.to_owned()),
     }
 }
 

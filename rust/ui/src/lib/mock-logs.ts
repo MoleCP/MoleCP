@@ -75,6 +75,7 @@ const presets: LogPresetView[] = [
   preset({ id: "nginx-error", label: "nginx error log", format: "pattern", pattern: "{time:%Y/%m/%d %H:%M:%S} [{level}] {pid}#{tid}: {message}", timeField: "time", path: "/var/log/nginx/error.log" }),
   preset({ id: "json", label: "JSON lines (any service)", format: "json", note: "One JSON object per line – nested keys become dotted fields (audit_record.user)." }),
   preset({ id: "logfmt", label: "logfmt (key=value)", format: "logfmt" }),
+  preset({ id: "syslog", label: "syslog (RFC 3164)", format: "pattern", pattern: "{time:%b %e %H:%M:%S} {host} {program}: {message}", timeField: "time", path: "/var/log/syslog" }),
   preset({ id: "csv", label: "csv", format: "csv", note: "Without columns the first line is the header." }),
   preset({ id: "text", label: "Plain text", format: "text", note: "Each line is one field “line”; a leading time is recognized." }),
   preset({ id: "mysql-slow", label: "MySQL slow query log (table)", format: "table", table: "mysql.slow_log", timeField: "start_time", note: "log_output = TABLE" }),
@@ -169,7 +170,7 @@ function livePoll(id: string, after: number): LogLivePoll | null {
   if (!l) return null;
   if (l.running) liveRows(l);
   const rows = l.rows.filter((r) => r.seq > after).slice(-1000);
-  return { running: l.running, error: null, note: l.note, rows, last: l.rows.at(-1)?.seq ?? 0, gap: false, lines: l.made, matched: l.rows.at(-1)?.seq ?? 0, unparsed: 0, transferred: l.made * 180, skipped: 0, rotations: 0, mode: "full", interval: l.interval };
+  return { running: l.running, error: null, note: l.note, rows, last: l.rows.at(-1)?.seq ?? 0, gap: false, lines: l.made, matched: l.rows.at(-1)?.seq ?? 0, unparsed: 0, transferred: l.made * 180, skipped: 0, rotations: 0, mode: "full", interval: l.interval, file: "/var/log/nginx/access.log" };
 }
 
 export const logHandlers: Record<string, (a: Args) => unknown> = {
@@ -190,11 +191,15 @@ export const logHandlers: Record<string, (a: Args) => unknown> = {
     return s;
   },
   log_detect: () => [
-    { path: "/var/log/nginx/access.log", size: 12_004_771, modified: 1_797_064_800, preset: "combined", label: "Web access log – Combined Log Format (nginx, Apache)", percent: 100, error: null },
-    { path: "/var/log/nginx/error.log", size: 220_118, modified: 1_797_063_000, preset: "nginx-error", label: "nginx error log", percent: 100, error: null },
-    { path: "/var/log/app/events.json", size: 4_880_002, modified: 1_797_060_000, preset: "json", label: "JSON lines (any service)", percent: 100, error: null },
-    { path: "/var/log/auth.log", size: 88_100, modified: 1_797_064_000, preset: null, label: null, percent: 0, error: "Permission denied – the login may need the group adm" },
+    { path: "/var/log/nginx/access.log", size: 12_004_771, modified: 1_797_064_800, preset: "combined", label: "Web access log – Combined Log Format (nginx, Apache)", percent: 100, error: null, rotated: 13 },
+    { path: "/var/log/nginx/error.log", size: 220_118, modified: 1_797_063_000, preset: "nginx-error", label: "nginx error log", percent: 100, error: null, rotated: 13 },
+    { path: "/var/log/nginx/shop.access.log", size: 3_880_100, modified: 1_797_062_000, preset: "combined", label: "Web access log – Combined Log Format (nginx, Apache)", percent: 100, error: null, rotated: 6 },
+    { path: "/var/log/syslog", size: 6_400_000, modified: 1_797_064_700, preset: "syslog", label: "syslog (RFC 3164)", percent: 96, error: null, rotated: 4 },
+    { path: "/var/log/auth.log", size: 88_100, modified: 1_797_064_000, preset: null, label: null, percent: 0, error: "Permission denied – the login may need the group adm", rotated: 0 },
+    { path: "/var/log/app/events.json", size: 4_880_002, modified: 1_797_060_000, preset: "json", label: "JSON lines (any service)", percent: 100, error: null, rotated: 0 },
+    { path: "/var/log/app/worker.log", size: 140_200, modified: 1_797_050_000, preset: null, label: null, percent: 0, error: null, rotated: 2 },
   ],
+  log_setup_end: () => undefined,
   log_data_state: (a) => dataState(a),
   log_data_open: (a) => {
     dataOpen.add(find(a).id);

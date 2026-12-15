@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // Data pane: toolbar (Sorting, Columns, limit, paging, reload, reset, Open in Query), WHERE filter (history, SQL
-// field with completion, Apply), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
+// field with completion, Apply; unknown columns (red) and columns no index can serve (notice) are underlined –
+// `indexHints.ts`), grid, footer (rows, sort, Count, time, hidden columns, Export, executed SQL).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { copyText, isNoSql } from "../../lib/api-data";
 import { keys, shiftClick } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
+import { hintLabel, hintTip, useIndexHints } from "./indexHints";
 import { openMenuBelow, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
@@ -47,6 +49,14 @@ const sqlComplete = browser.completer(
   () => browser.tableId,
 );
 const filterEditor = ref<InstanceType<typeof SqlEditor> | null>(null);
+// asked again when the structure arrives (it is read for the header marks anyway)
+const indexHints = useIndexHints(
+  () =>
+    browser.serverId && browser.engine && browser.tableId
+      ? { serverId: browser.serverId, engine: browser.engine, text: browser.filter, filter: true, database: browser.tableDatabase, contextTable: browser.tableId }
+      : null,
+  () => browser.structure,
+);
 // opened from the MCP activity with a pattern in the filter field: caret there to refine it (also on mount – the pane
 // appears together with the request)
 function focusRequested() {
@@ -140,7 +150,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
       </button>
       <SqlEditor
         ref="filterEditor"
-        v-dtip="filterTip"
+        v-dtip="indexHints.current.value.length ? null : filterTip"
         class="d-grow"
         :model-value="browser.filter"
         :engine="browser.engine ?? 'mysql'"
@@ -148,10 +158,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
         :focus-on-switch="false"
         :placeholder="filterPlaceholder"
         :complete="noSql ? null : sqlComplete"
+        :index-hints="indexHints.hints.value"
         @update:model-value="browser.filter = $event"
         @submit="browser.applyFilter()"
         @hint="browser.functionHint = $event"
       />
+      <span
+        v-if="indexHints.errors.value.length"
+        v-dtip="hintTip(indexHints.errors.value)"
+        class="d-error-text d-row d-caption"
+        style="gap: 3px; flex: none; white-space: nowrap"
+      >
+        <DIcon name="warning" :size="11" /> {{ hintLabel(indexHints.errors.value) }}
+      </span>
+      <span
+        v-if="indexHints.notices.value.length"
+        v-dtip="hintTip(indexHints.notices.value)"
+        class="d-muted d-row d-caption"
+        style="gap: 3px; flex: none; white-space: nowrap"
+      >
+        <DIcon name="info" :size="11" style="color: var(--d-accent)" /> {{ hintLabel(indexHints.notices.value) }}
+      </span>
       <button v-dtip="'Apply the filter (Return or F9)'" class="d-btn" :disabled="browser.loading" @click="browser.applyFilter()">Apply</button>
       <button v-dtip="'Clear the filter'" class="d-icon-btn" :disabled="!browser.filter && !browser.appliedFilter" @click="browser.clearFilter()"><DIcon name="x-circle" /></button>
     </div>

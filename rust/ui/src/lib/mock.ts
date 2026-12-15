@@ -9,6 +9,9 @@ import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { resetHandlers } from "./mock-reset";
 import type {
+  ModuleLoginTest,
+  ModuleLoginView,
+  AiSourceView,
   BrowserRef,
   BrowserState,
   DatabaseLogin,
@@ -136,7 +139,7 @@ const settings: Settings = {
   terminalApp: "/System/Applications/Utilities/Terminal.app",
   favoriteGroups: [
     { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"] },
-    { id: "g2", name: "Sales", serverIDs: ["stats1", "webstats-db1", "webstats-db2", "bi-dwh1"] },
+    { id: "g2", name: "Sales", serverIDs: ["stats1", "stats1:ai:logs", "webstats-db1", "webstats-db2", "bi-dwh1"] },
   ],
   extraCategories: ["marketing"],
   databaseLogins: [{ id: "l1", name: "Reporting readonly", user: "report_ro", database: "bi" }],
@@ -168,6 +171,7 @@ const settings: Settings = {
   // on in the mock (off by default in the app) so the Activity tab shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,
+  mcpParallel: { enabled: true, overall: 4, perServer: 2, maxCalls: 16, waitSeconds: 60 },
   fileSummaries: null,
   reconnectOnNetworkChange: true,
   notifyTunnelDrop: true,
@@ -307,6 +311,42 @@ const moduleKeys = (s: MockServer) => [
   ...(s.id === "stats1" ? ["grafana"] : []), ...(s.id === "shop-db1" ? ["common"] : []),
 ];
 
+/** AI sources of the mock connections (ADR 0066): several logs on stats1 (a fold row), files + a named files module
+ *  on reports-sftp1 (a fold row), one log on shop-db1. */
+const aiMock: { server: string; kind: "logs" | "files"; module: string; target: string }[] = [
+  { server: "shop-db1", kind: "logs", module: "mysql-error", target: "/var/log/mysql/error.log" },
+  { server: "stats1", kind: "logs", module: "access", target: "/var/log/nginx/access.log" },
+  { server: "stats1", kind: "logs", module: "errors", target: "/var/log/nginx/error.log" },
+  { server: "stats1", kind: "logs", module: "app", target: "/var/log/shop/app.json" },
+  { server: "reports-sftp1", kind: "files", module: "files", target: "/mnt/reports" },
+  { server: "reports-sftp1", kind: "files", module: "logs", target: "/var/log/reports" },
+];
+const aiId = (a: (typeof aiMock)[number]) =>
+  a.kind === "logs" ? `log:${a.server}/${a.module}` : a.module === "files" ? `files:${a.server}` : `files:${a.server}/${a.module}`;
+const aiStates = new Map<string, "busy" | "on">([["log:stats1/access", "on"]]);
+function aiViews(server: string): AiSourceView[] {
+  return aiMock
+    .filter((a) => a.server === server)
+    .map((a) => {
+      const id = aiId(a);
+      const state = aiStates.get(id) ?? "off";
+      return {
+        id, kind: a.kind, module: a.module, deviceKey: a.module === "files" || a.module === "mount" ? `:${a.module}` : a.module,
+        target: a.target, state, message: state === "busy" ? "Logging in…" : null, entry: `${server}:ai:${a.kind}/${a.module}`,
+      };
+    });
+}
+function aiAccess(ids: string[]) {
+  for (const id of ids) if (!aiStates.has(id)) aiStates.set(id, "busy");
+  changed();
+  ids.forEach((id, i) =>
+    window.setTimeout(() => {
+      if (aiStates.get(id) === "busy") aiStates.set(id, "on");
+      changed();
+    }, 700 * (i + 1)),
+  );
+}
+
 function serverView(s: MockServer): ServerView {
   const fw = forwardViews(s);
   const sftpUser = s.sftp ? settings.sftpUserOverrides[s.id] ?? "" : "";
@@ -356,6 +396,7 @@ function serverView(s: MockServer): ServerView {
     teams: s.group === "research" ? [] : [s.group === "finance" ? "finance" : "sales"],
     moduleTeams: {},
     modulesOff: settings.disabledModules.filter((k) => k.startsWith(`${s.id}/`)).map((k) => k.slice(s.id.length + 1)),
+    ai: aiViews(s.id),
     modules: {
       terminal: !moduleOff(s.id, ":terminal"),
       files: !moduleOff(s.id, ":files") || (!!s.sftp && !moduleOff(s.id, ":mount")),
@@ -433,6 +474,7 @@ function overview(): Overview {
       mounted: views.filter((v) => v.mount.state === "mounted").length,
       terminalsReady: views.filter((v) => v.session.terminalReady).length,
       readyMasters: views.filter((v) => v.session.state === "ready").length,
+      aiOpen: views.reduce((n, v) => n + v.ai.filter((a) => a.state === "on").length, 0),
     },
     lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null,
       withPassword: settings.secretLockPassword && unlockMode === "keychainOrPassword" },
@@ -519,12 +561,46 @@ function terminal(id: string) {
 }
 /** Server id of a favorite entry (`<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – `memberEntry` in the store. */
 function entryServer(e: string): string {
+  const ai = e.indexOf(":ai:");
+  if (ai > 0) return e.slice(0, ai);
   const plus = e.lastIndexOf("+");
   return plus > 0 ? e.slice(0, plus) : e.replace(/:(tunnel|mount)$/, "");
 }
 function groupServers(gid: string): MockServer[] {
   const g = settings.favoriteGroups.find((x) => x.id === gid);
-  return g ? servers.filter((s) => g.serverIDs.some((e) => entryServer(e) === s.id)) : [];
+  return g ? servers.filter((s) => g.serverIDs.some((e) => !e.includes(":ai:") && entryServer(e) === s.id)) : [];
+}
+/** AI sources of a group's AI entries (`<server>:ai:<kind>[/<module>]`). */
+function groupAi(gid: string): string[] {
+  const g = settings.favoriteGroups.find((x) => x.id === gid);
+  const entries = (g?.serverIDs ?? []).filter((e) => e.includes(":ai:"));
+  return aiMock
+    .filter((a) => entries.some((e) => e === `${a.server}:ai:${a.kind}` || e === `${a.server}:ai:${a.kind}/${a.module}`))
+    .map(aiId);
+}
+
+// ---------------------------------------------------------------- module logins (ADR 0034 addendum 2026-12-15)
+const mockLogins = new Map<string, NonNullable<ModuleLoginView["saved"]>>();
+const mockLoginFiles = new Map<string, Record<string, string>>();
+function moduleLoginView(a: Args): ModuleLoginView {
+  const connection = str(a, "connection");
+  const name = str(a, "module");
+  const kind = str(a, "kind");
+  const draft = drafts().find((d) => d.originalName === connection);
+  const m = draft?.modules.find((x) => x.type === kind && x.name === name);
+  if (!draft || !m) throw new Error(`Save the connection first – ${connection} has no saved module “${name}”`);
+  const key = `${draft.uid}/${name}`;
+  const saved = mockLogins.get(key) ?? { secret: false, id: false, certPass: false, tokens: false };
+  const auth = m.api.auth || "none";
+  const browser = ["oauth", "oauth-code", "oidc", "oauth-device"].includes(auth);
+  const needsId = auth === "aws-sigv4" || (["basic", "digest", "ntlm"].includes(auth) && !m.api.user);
+  const ready = auth === "none" || auth === "negotiate" ? true : browser ? saved.tokens : saved.secret && (!needsId || saved.id);
+  const files = mockLoginFiles.get(key) ?? {};
+  return {
+    key, auth, browser, mtls: m.api.mtls, user: m.api.user, saved, ready,
+    clientCert: files["clientCert"] ?? "", clientKey: files["clientKey"] ?? "", caFile: files["caFile"] ?? "",
+    tunnelServer: m.tunnel ? connection : "", tunnelState: m.tunnel ? "connected" : "",
+  };
 }
 
 // ---------------------------------------------------------------- connections editor (ADR 0033)
@@ -533,7 +609,7 @@ const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
     id: newId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, auth: "none", endpoint: false, endpointHost: "",
+    dataTab: true, tls: "prefer", sqliteLocal: false, cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
     api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
@@ -572,7 +648,7 @@ function drafts(): ConnectionDraft[] {
     }
     if (s.id === "stats1") modules.push(mod("forward", { name: "grafana", localPort: "48300", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/", scope: "personal" }));
     // the tunnelled MCP server of the Data tab mock (MCP_KEY "C-SHOP/common")
-    if (s.id === "shop-db1") modules.push(mod("mcp", { name: "common", url: "http://mcp.example.test:8080/mcp", localPort: "48980", auth: "oauth", tunnel: true }));
+    if (s.id === "shop-db1") modules.push(mod("mcp", { name: "common", url: "http://mcp.example.test:8080/mcp", localPort: "48980", tunnel: true, api: { ...mod("api").api, auth: "oauth" } }));
     rest.push({
       ...emptyDraft(), uid: s.id === "shop-db1" ? "C-SHOP" : `S${i}`, originalName: s.id, group: s.group, aliasList: [s.id], host: s.host, port: String(s.port),
       via: s.proxy ?? "", auth: s.auth ?? "key", hostKey: (s.hostKeys ?? []).join(", "), teams: [s.group], modules,
@@ -580,7 +656,7 @@ function drafts(): ConnectionDraft[] {
   });
   rest.push({
     ...emptyDraft(), uid: "M1", originalName: "team-mcp", group: "sales", aliasList: ["team-mcp"], host: "", port: "", teams: ["sales"],
-    modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", auth: "oauth" })],
+    modules: [mod("mcp", { name: "common", url: "https://mcp.example.com/mcp", api: { ...mod("api").api, auth: "oauth" } })],
   });
   // API module (ADR 0060): a public REST API with an API key, team exclusions
   rest.push({
@@ -1198,15 +1274,31 @@ const handlers: Record<string, (a: Args) => unknown> = {
     tunnels.clear();
     changed();
   },
-  group_connect: (a) => groupServers(str(a, "group")).forEach((s) => {
-    if (s.forwards.length) connect(s.id);
-    if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
-  }),
-  group_disconnect: (a) => groupServers(str(a, "group")).forEach((s) => {
-    tunnels.delete(s.id);
-    if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
+  group_connect: (a) => {
+    groupServers(str(a, "group")).forEach((s) => {
+      if (s.forwards.length) connect(s.id);
+      if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
+    });
+    const ai = groupAi(str(a, "group"));
+    if (ai.length) aiAccess(ai);
+  },
+  group_disconnect: (a) => {
+    groupServers(str(a, "group")).forEach((s) => {
+      tunnels.delete(s.id);
+      if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
+    });
+    groupAi(str(a, "group")).forEach((id) => aiStates.delete(id));
     changed();
-  }),
+  },
+  ai_access: (a) => aiAccess(a["ids"] as string[]),
+  ai_end_access: (a) => {
+    (a["ids"] as string[]).forEach((id) => aiStates.delete(id));
+    changed();
+  },
+  ai_end_all: () => {
+    aiStates.clear();
+    changed();
+  },
   terminal_open: (a) => terminal(str(a, "server")),
   terminal_close: (a) => {
     sessions.delete(str(a, "server"));
@@ -1424,6 +1516,30 @@ const handlers: Record<string, (a: Args) => unknown> = {
     else if (a["file"] === "clientKey") m.clientKey = path;
     else m.clientCert = path;
   }),
+  module_login: (a) => moduleLoginView(a),
+  module_login_save: (a) => {
+    const v = moduleLoginView(a);
+    const saved = a["clear"] === true ? { secret: false, id: false, certPass: false, tokens: false } : { ...v.saved!, secret: v.saved!.secret || !!a["secret"], id: v.saved!.id || !!a["id"], certPass: v.saved!.certPass || !!a["certPass"] };
+    mockLogins.set(v.key, saved);
+    return moduleLoginView(a);
+  },
+  module_login_browser: (a) => {
+    const v = moduleLoginView(a);
+    mockLogins.set(v.key, { ...v.saved!, tokens: true });
+    return moduleLoginView(a);
+  },
+  module_login_test: (a): ModuleLoginTest => {
+    const v = moduleLoginView(a);
+    if (v.tunnelServer && v.tunnelState !== "connected") return { outcome: "failed", text: `${v.tunnelServer}: the tunnel is not connected – connect it in Connect first` };
+    if (v.ready === false) return { outcome: "failed", text: v.browser ? "Not logged in – click Log in first" : "No value saved – enter it and click Save first" };
+    return str(a, "kind") === "mcp" ? { outcome: "ok", text: "Login accepted – the server offers 4 tools" } : { outcome: "ok", text: "Login accepted – GET /openapi.json answered HTTP 200" };
+  },
+  module_login_pick_file: (a) => {
+    const v = moduleLoginView(a);
+    const path = a["clear"] === true ? "" : "~/certs/client.pem";
+    mockLoginFiles.set(v.key, { ...(mockLoginFiles.get(v.key) ?? {}), [str(a, "file")]: path });
+    return moduleLoginView(a);
+  },
   remote_mcp_list: () => [...remoteServers, dataMcpView()],
   // like the app: the login fetches the tools right away
   remote_mcp_login: (a) =>

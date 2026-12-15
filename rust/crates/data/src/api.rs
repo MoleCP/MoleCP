@@ -8,24 +8,24 @@
 //! write approval, tunnel) → login added → curl. An excluded operation gets the same answer as an unknown one.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use molecp_api::request::{self, BaseUrl, Built, CallError};
 use molecp_api::rules::{self as api_rules, Access, OpState, Reviewed, TeamRules};
 use molecp_api::spec::{self as api_spec, ApiSpec, Operation};
 use molecp_api::tools;
-use molecp_catalog::remote::{self as pure, Tokens};
-use molecp_core::connections::{ApiAuth, ApiKeyIn, ApiModule, ModuleKind, is_loopback_url, is_web_url};
+use molecp_catalog::remote as pure;
+use molecp_core::connections::{ApiModule, ModuleKind};
 use molecp_core::models::{AiAccess, ForwardKind};
 use molecp_engine::servers::Catalog;
 use molecp_engine::settings::{ApiModuleSettings, Settings, ToolReview};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::access::{Secret, SecretAccess, StoredSecret, TunnelInfo, TunnelStatus};
+use crate::access::{SecretAccess, TunnelInfo, TunnelStatus};
+use crate::http_login::{self, LoginError, LoginTest, Logins, TestOutcome};
 use crate::remote::{self, Request};
 
 /// Answer text handed to the assistant at most (ADR 0060 default).
@@ -37,10 +37,6 @@ const MAX_SPEC_BYTES: usize = molecp_api::yaml::MAX_BYTES;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn now() -> u64 {
-    u64::try_from(molecp_platform::time::unix_now()).unwrap_or(0)
 }
 
 // MARK: endpoints
@@ -114,24 +110,6 @@ pub struct StoredSpec {
     pub spec: ApiSpec,
 }
 
-/// The saved login values of a module (one secret store entry, JSON) – never in files, the UI or the AI's view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiSecret {
-    /// Key, token, password, client secret or AWS secret access key – by the module's `auth`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub secret: String,
-    /// AWS access key id.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub id: String,
-    /// Passphrase of the client key (`mtls`).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub cert_pass: String,
-    /// Tokens of a browser / device login (`oauth-code`, `oidc`, `oauth-device`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens: Option<Tokens>,
-}
-
 /// Why a request could not be sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiError {
@@ -143,10 +121,20 @@ pub enum ApiError {
     Failed(String),
 }
 
+impl From<LoginError> for ApiError {
+    fn from(e: LoginError) -> Self {
+        match e {
+            LoginError::NeedsLogin => Self::NeedsLogin,
+            LoginError::Locked => Self::LoginLocked,
+            LoginError::Failed(text) => Self::Failed(text),
+        }
+    }
+}
+
 impl ApiError {
     pub fn text(&self, ep: &ApiEndpoint) -> String {
         match self {
-            Self::NeedsLogin if needs_browser(ep.module.auth) => format!(
+            Self::NeedsLogin if ep.module.login.auth.needs_browser() => format!(
                 "{}: not logged in – ask the user to log in in MoleCP (Connections → the API module)",
                 ep.title()
             ),
@@ -164,11 +152,6 @@ impl ApiError {
             Self::Failed(text) => format!("{}: {text}", ep.title()),
         }
     }
-}
-
-/// Kinds whose login runs in the browser / with a device code (on the user's click).
-pub fn needs_browser(auth: ApiAuth) -> bool {
-    matches!(auth, ApiAuth::OauthCode | ApiAuth::Oidc | ApiAuth::OauthDevice)
 }
 
 /// The device settings of a module.
@@ -249,7 +232,8 @@ type Split<'a> = (Vec<(&'a Operation, Access)>, Vec<(&'a Operation, String)>);
 pub struct Apis {
     cache_dir: PathBuf,
     calls: Mutex<HashMap<String, VecDeque<Instant>>>,
-    client_tokens: Mutex<HashMap<String, (String, Instant)>>,
+    /// The logins (client credentials tokens in memory) – shared with the MCP gateway.
+    pub logins: Arc<Logins>,
 }
 
 impl std::fmt::Debug for Apis {
@@ -265,7 +249,7 @@ impl Apis {
         Self {
             cache_dir,
             calls: Mutex::new(HashMap::new()),
-            client_tokens: Mutex::new(HashMap::new()),
+            logins: Arc::new(Logins::default()),
         }
     }
 
@@ -352,7 +336,17 @@ impl Apis {
         };
         if own {
             let device = device(&app.settings(), ep);
-            let login = self.login(&curl, secrets, ep, &device, true).map_err(|e| e.text(ep))?;
+            let login = self
+                .logins
+                .parts(
+                    &curl,
+                    secrets,
+                    &ep.secret_account(),
+                    &ep.module.login,
+                    &device.tls,
+                    true,
+                )
+                .map_err(|e| ApiError::from(e).text(ep))?;
             login.apply(&mut request);
         }
         let response = remote::send(&curl, &request).map_err(|e| format!("{}: {e}", ep.title()))?;
@@ -595,7 +589,14 @@ impl Apis {
         let (target, connect_to) = target(app, ep, &base)?;
         let built = &prepared.built;
         let device = device(settings, ep);
-        let mut login = self.login(&curl, secrets, ep, &device, true)?;
+        let mut login = self.logins.parts(
+            &curl,
+            secrets,
+            &ep.secret_account(),
+            &ep.module.login,
+            &device.tls,
+            true,
+        )?;
         let mut query = built.query.clone();
         query.append(&mut login.query);
         let url = Built { query, ..built.clone() }.url(&target);
@@ -622,7 +623,7 @@ impl Apis {
             options,
         };
         let response = remote::send(&curl, &request).map_err(ApiError::Failed)?;
-        if response.status == 401 && needs_browser(ep.module.auth) {
+        if response.status == 401 && ep.module.login.auth.needs_browser() {
             return Err(ApiError::NeedsLogin);
         }
         Ok(tools::answer_text(
@@ -633,257 +634,80 @@ impl Apis {
         ))
     }
 
-    // MARK: logins
-
-    /// The login parts of a request. `interactive`: a locked store may prompt (the user's or an assistant's action).
-    fn login(
-        &self,
-        curl: &std::path::Path,
-        secrets: &dyn SecretAccess,
-        ep: &ApiEndpoint,
-        device: &ApiModuleSettings,
-        interactive: bool,
-    ) -> Result<Login, ApiError> {
-        let m = &ep.module;
-        let mut login = Login::default();
-        let saved = || -> Result<ApiSecret, ApiError> {
-            match secrets.stored_secret(&ep.secret_account(), interactive) {
-                StoredSecret::Found(s) => Ok(serde_json::from_str(s.expose()).unwrap_or_default()),
-                StoredSecret::NotSaved => Ok(ApiSecret::default()),
-                StoredSecret::Locked | StoredSecret::Unreadable => Err(ApiError::LoginLocked),
-            }
+    /// "Test Login" (the user's click): one `GET` with the login – the description when it lies on the API, else the
+    /// base URL. 401 / 403 = refused; any other answer shows that the login got through.
+    pub fn test_login(&self, app: &dyn TunnelInfo, secrets: &dyn SecretAccess, ep: &ApiEndpoint) -> LoginTest {
+        let failed = |text: String| LoginTest::new(TestOutcome::Failed, text);
+        let curl = match http_login::curl() {
+            Ok(c) => c,
+            Err(e) => return failed(e),
         };
-        let value = |s: &ApiSecret| -> Result<String, ApiError> {
-            if s.secret.is_empty() {
-                Err(ApiError::NeedsLogin)
-            } else {
-                Ok(s.secret.clone())
-            }
+        let base = match BaseUrl::parse(&ep.module.base_url) {
+            Ok(b) => b,
+            Err(e) => return failed(e),
         };
-        let needs_saved = m.auth != ApiAuth::None && m.auth != ApiAuth::Negotiate || m.client_cert;
-        let secret = if needs_saved { saved()? } else { ApiSecret::default() };
-        match m.auth {
-            ApiAuth::None => {}
-            ApiAuth::ApiKey => {
-                let name = m.key_name.clone().unwrap_or_default();
-                let key = value(&secret)?;
-                match m.key_in.unwrap_or_default() {
-                    ApiKeyIn::Header => login.headers.push((name, key)),
-                    ApiKeyIn::Query => login.query.push((name, key)),
-                    ApiKeyIn::Cookie => login.cookies.push((name, key)),
-                }
-            }
-            ApiAuth::Bearer => login
-                .headers
-                .push(("Authorization".into(), format!("Bearer {}", value(&secret)?))),
-            ApiAuth::Basic | ApiAuth::Digest | ApiAuth::Ntlm => {
-                let user = m.user.clone().unwrap_or_default();
-                login
-                    .options
-                    .push(("user", Some(format!("{user}:{}", value(&secret)?))));
-                login.options.push((
-                    match m.auth {
-                        ApiAuth::Digest => "digest",
-                        ApiAuth::Ntlm => "ntlm",
-                        _ => "basic",
-                    },
-                    None,
-                ));
-            }
-            ApiAuth::Negotiate => {
-                login.options.push(("negotiate", None));
-                login.options.push(("user", Some(":".into())));
-            }
-            ApiAuth::AwsSigv4 => {
-                if secret.id.is_empty() {
-                    return Err(ApiError::NeedsLogin);
-                }
-                login.options.push((
-                    "aws-sigv4",
-                    Some(format!(
-                        "aws:amz:{}:{}",
-                        m.region.as_deref().unwrap_or_default(),
-                        m.service.as_deref().unwrap_or_default()
-                    )),
-                ));
-                login
-                    .options
-                    .push(("user", Some(format!("{}:{}", secret.id, value(&secret)?))));
-            }
-            ApiAuth::OauthClient => {
-                let token = self.client_token(curl, ep, &value(&secret)?)?;
-                login.headers.push(("Authorization".into(), format!("Bearer {token}")));
-            }
-            ApiAuth::OauthCode | ApiAuth::Oidc | ApiAuth::OauthDevice => {
-                let tokens = secret.tokens.clone().ok_or(ApiError::NeedsLogin)?;
-                let token = if tokens.expired(now()) {
-                    let fresh = refresh(curl, &tokens, &secret.secret)?;
-                    let mut saved_again = secret.clone();
-                    saved_again.tokens = Some(fresh.clone());
-                    save_secret(secrets, ep, &saved_again);
-                    fresh.access_token
-                } else {
-                    tokens.access_token
-                };
-                login.headers.push(("Authorization".into(), format!("Bearer {token}")));
-            }
+        let (target, connect_to) = match target(app, ep, &base) {
+            Ok(t) => t,
+            Err(e) => return failed(e.text(ep)),
+        };
+        let device = device(&app.settings(), ep);
+        self.logins.forget(&ep.secret_account());
+        let parts = match self.logins.parts(
+            &curl,
+            secrets,
+            &ep.secret_account(),
+            &ep.module.login,
+            &device.tls,
+            true,
+        ) {
+            Ok(p) => p,
+            Err(e) => return LoginTest::missing(&ep.module.login, &e),
+        };
+        let path = match ep.module.spec.as_deref() {
+            Some(spec) if spec.starts_with('/') => spec.to_owned(),
+            _ if target.prefix.is_empty() => "/".to_owned(),
+            _ => target.prefix.clone(),
+        };
+        let mut request = Request {
+            method: "GET",
+            url: format!("{}{path}", target.origin()),
+            headers: vec![("Accept".into(), "application/json, */*;q=0.5".into())],
+            body: None,
+            connect_to,
+            options: Vec::new(),
+        };
+        parts.apply(&mut request);
+        match remote::send(&curl, &request) {
+            Ok(response) => LoginTest::of_status(response.status, &format!("GET {path}")),
+            Err(e) => failed(format!("Not reached: {e}")),
         }
-        if m.client_cert {
-            if device.client_cert.is_empty() {
-                return Err(ApiError::Failed(
-                    "the client certificate is not chosen on this device (Connections → the API module)".into(),
-                ));
-            }
-            login.options.push(("cert", Some(device.client_cert.clone())));
-            if !device.client_key.is_empty() {
-                login.options.push(("key", Some(device.client_key.clone())));
-            }
-            if !secret.cert_pass.is_empty() {
-                login.options.push(("pass", Some(secret.cert_pass.clone())));
-            }
-        }
-        if !device.ca_file.is_empty() {
-            login.options.push(("cacert", Some(device.ca_file.clone())));
-        }
-        Ok(login)
-    }
-
-    /// OAuth 2 client credentials, kept in memory until a minute before it expires.
-    fn client_token(&self, curl: &std::path::Path, ep: &ApiEndpoint, secret: &str) -> Result<String, ApiError> {
-        if let Some((token, until)) = locked(&self.client_tokens).get(&ep.key)
-            && Instant::now() < *until
-        {
-            return Ok(token.clone());
-        }
-        let m = &ep.module;
-        let (token, seconds) = crate::monitor::oauth_token(
-            curl,
-            m.token_url.as_deref().unwrap_or_default(),
-            m.client_id.as_deref().unwrap_or_default(),
-            secret,
-            &m.scopes.join(" "),
-        )
-        .map_err(|e| ApiError::Failed(format!("login: {e}")))?;
-        let until = Instant::now() + Duration::from_secs(u64::try_from(seconds - 30).unwrap_or(0).max(1));
-        locked(&self.client_tokens).insert(ep.key.clone(), (token.clone(), until));
-        Ok(token)
     }
 
     /// The user changed or removed the login: forget cached tokens.
     pub fn forget(&self, ep: &ApiEndpoint) {
-        locked(&self.client_tokens).remove(&ep.key);
+        self.logins.forget(&ep.secret_account());
     }
 
-    /// Browser login with PKCE (`oauth-code`, `oidc` – the user's click or an approved request). The redirect goes to
-    /// a loopback listener; the tokens are saved in the secret store.
+    /// Browser login with PKCE (`oauth-code`, `oidc`) – see [`Logins::login_browser`].
     pub fn login_browser(
         &self,
         secrets: &dyn SecretAccess,
         ep: &ApiEndpoint,
         open_url: &dyn Fn(&str) -> Result<(), String>,
     ) -> Result<(), String> {
-        let curl = curl().map_err(|e| e.text(ep))?;
-        let m = &ep.module;
-        let (authorize, token_url) = endpoints_of(&curl, m)?;
-        let client_id = m.client_id.clone().unwrap_or_default();
-        let mut saved = read_secret(secrets, ep).map_err(|e| e.text(ep))?;
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("No local port for the login: {e}"))?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let redirect = format!("http://127.0.0.1:{port}/callback");
-        let random = |n| molecp_platform::ids::random_bytes(n).map_err(|e| format!("No random numbers: {e}"));
-        let verifier = pure::base64url(&random(32)?);
-        let state = pure::base64url(&random(16)?);
-        let challenge = pure::pkce_challenge(&verifier);
-        let scope = if m.scopes.is_empty() && m.auth == ApiAuth::Oidc {
-            "openid".to_owned()
-        } else {
-            m.scopes.join(" ")
-        };
-        let mut params = vec![
-            ("response_type", "code"),
-            ("client_id", client_id.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("code_challenge", challenge.as_str()),
-            ("code_challenge_method", "S256"),
-            ("state", state.as_str()),
-        ];
-        if !scope.is_empty() {
-            params.push(("scope", scope.as_str()));
-        }
-        open_url(&pure::authorize_url(&authorize, &params))?;
-        let code = remote::wait_for_code(&listener, &state)?;
-        let mut pairs = vec![
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("client_id", client_id.as_str()),
-            ("code_verifier", verifier.as_str()),
-        ];
-        if !saved.secret.is_empty() {
-            pairs.push(("client_secret", saved.secret.as_str()));
-        }
-        let tokens = token_request(&curl, &token_url, &client_id, &pairs, None).map_err(|e| e.text(ep))?;
-        saved.tokens = Some(tokens);
-        save_secret(secrets, ep, &saved);
-        Ok(())
+        self.logins
+            .login_browser(secrets, &ep.secret_account(), &ep.module.login, open_url)
     }
 
-    /// Device code login (`oauth-device`): `show(user code, verification URL)` tells the user, then the token
-    /// endpoint is polled until the user confirmed (≤ the code's lifetime, at most 15 minutes).
+    /// Device code login (`oauth-device`) – see [`Logins::login_device`].
     pub fn login_device(
         &self,
         secrets: &dyn SecretAccess,
         ep: &ApiEndpoint,
         show: &dyn Fn(&str, &str),
     ) -> Result<(), String> {
-        let curl = curl().map_err(|e| e.text(ep))?;
-        let m = &ep.module;
-        let client_id = m.client_id.clone().unwrap_or_default();
-        let token_url = m.token_url.clone().unwrap_or_default();
-        let scope = m.scopes.join(" ");
-        let mut pairs = vec![("client_id", client_id.as_str())];
-        if !scope.is_empty() {
-            pairs.push(("scope", scope.as_str()));
-        }
-        let answer = post_form(&curl, m.device_url.as_deref().unwrap_or_default(), &pairs)
-            .map_err(|e| e.text(ep))?
-            .1;
-        let field = |k: &str| answer.get(k).and_then(Value::as_str).map(str::to_owned);
-        let (Some(device_code), Some(user_code)) = (field("device_code"), field("user_code")) else {
-            return Err("The device login endpoint sent no code".into());
-        };
-        let uri = field("verification_uri_complete")
-            .or_else(|| field("verification_uri"))
-            .filter(|u| is_web_url(u))
-            .ok_or("The device login endpoint sent no verification URL")?;
-        show(&user_code, &uri);
-        let mut interval = answer.get("interval").and_then(Value::as_u64).unwrap_or(5).clamp(1, 60);
-        let lifetime = answer.get("expires_in").and_then(Value::as_u64).unwrap_or(600).min(900);
-        let deadline = Instant::now() + Duration::from_secs(lifetime);
-        while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_secs(interval));
-            let pairs = [
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("device_code", device_code.as_str()),
-                ("client_id", client_id.as_str()),
-            ];
-            let (status, answer) = post_form(&curl, &token_url, &pairs).map_err(|e| e.text(ep))?;
-            match answer.get("error").and_then(Value::as_str) {
-                Some("authorization_pending") => {}
-                Some("slow_down") => interval = (interval + 5).min(60),
-                Some(other) => return Err(format!("Login refused: {other}")),
-                None if (200..300).contains(&status) => {
-                    let tokens = Tokens::from_answer(&answer, now(), &client_id, &token_url, None)
-                        .ok_or("The login server returned no token")?;
-                    let mut saved = read_secret(secrets, ep).map_err(|e| e.text(ep))?;
-                    saved.tokens = Some(tokens);
-                    save_secret(secrets, ep, &saved);
-                    return Ok(());
-                }
-                None => return Err(format!("The login server answered HTTP {status}")),
-            }
-        }
-        Err("The login was not completed in time".into())
+        self.logins
+            .login_device(secrets, &ep.secret_account(), &ep.module.login, show)
     }
 }
 
@@ -896,8 +720,7 @@ fn not_loaded(ep: &ApiEndpoint) -> String {
 }
 
 fn curl() -> Result<PathBuf, ApiError> {
-    molecp_engine::config::Tools::curl()
-        .ok_or_else(|| ApiError::Failed("curl is not installed (MoleCP → Requirements)".into()))
+    http_login::curl().map_err(ApiError::Failed)
 }
 
 /// The base URL to call and curl's `connect-to` – through the tunnel http goes to 127.0.0.1:<port>, https keeps the
@@ -926,183 +749,6 @@ fn target(app: &dyn TunnelInfo, ep: &ApiEndpoint, base: &BaseUrl) -> Result<(Bas
         base.port.unwrap_or_else(|| base.default_port())
     );
     Ok((base.clone(), Some(connect)))
-}
-
-/// What the login adds to a request.
-#[derive(Debug, Default)]
-struct Login {
-    headers: Vec<(String, String)>,
-    query: Vec<(String, String)>,
-    cookies: Vec<(String, String)>,
-    options: Vec<(&'static str, Option<String>)>,
-}
-
-impl Login {
-    fn apply(mut self, request: &mut Request) {
-        request.headers.append(&mut self.headers);
-        if !self.cookies.is_empty() {
-            let text: Vec<String> = self.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            request.headers.push(("Cookie".into(), text.join("; ")));
-        }
-        if !self.query.is_empty() {
-            let pairs: Vec<String> = self
-                .query
-                .iter()
-                .map(|(k, v)| format!("{}={}", request::encode(k), request::encode(v)))
-                .collect();
-            let join = if request.url.contains('?') { '&' } else { '?' };
-            request.url = format!("{}{join}{}", request.url, pairs.join("&"));
-        }
-        request.options.append(&mut self.options);
-    }
-}
-
-fn read_secret(secrets: &dyn SecretAccess, ep: &ApiEndpoint) -> Result<ApiSecret, ApiError> {
-    match secrets.stored_secret(&ep.secret_account(), true) {
-        StoredSecret::Found(s) => Ok(serde_json::from_str(s.expose()).unwrap_or_default()),
-        StoredSecret::NotSaved => Ok(ApiSecret::default()),
-        StoredSecret::Locked | StoredSecret::Unreadable => Err(ApiError::LoginLocked),
-    }
-}
-
-fn save_secret(secrets: &dyn SecretAccess, ep: &ApiEndpoint, value: &ApiSecret) {
-    if value == &ApiSecret::default() {
-        secrets.delete(&ep.secret_account());
-    } else if let Ok(text) = serde_json::to_string(value) {
-        secrets.save(&ep.secret_account(), &Secret::new(text));
-    }
-}
-
-/// Saves the login values the user entered (Connections). Empty fields keep the saved value; browser
-/// tokens stay unless `clear` (then everything goes).
-pub fn save_login(
-    secrets: &dyn SecretAccess,
-    ep: &ApiEndpoint,
-    secret: Option<&str>,
-    id: Option<&str>,
-    cert_pass: Option<&str>,
-    clear: bool,
-) -> Result<(), String> {
-    if clear {
-        secrets.delete(&ep.secret_account());
-        return Ok(());
-    }
-    let mut saved = read_secret(secrets, ep).map_err(|e| e.text(ep))?;
-    for (field, value) in [
-        (&mut saved.secret, secret),
-        (&mut saved.id, id),
-        (&mut saved.cert_pass, cert_pass),
-    ] {
-        if let Some(v) = value.filter(|v| !v.is_empty()) {
-            if v.chars().any(char::is_control) {
-                return Err("The value contains control characters".into());
-            }
-            v.clone_into(field);
-        }
-    }
-    save_secret(secrets, ep, &saved);
-    Ok(())
-}
-
-/// Which login values are saved (names only – never values): `(secret, id, certificate passphrase, browser login)`.
-pub fn login_state(secrets: &dyn SecretAccess, ep: &ApiEndpoint) -> Option<(bool, bool, bool, bool)> {
-    match secrets.stored_secret(&ep.secret_account(), false) {
-        StoredSecret::Found(s) => {
-            let v: ApiSecret = serde_json::from_str(s.expose()).unwrap_or_default();
-            Some((
-                !v.secret.is_empty(),
-                !v.id.is_empty(),
-                !v.cert_pass.is_empty(),
-                v.tokens.is_some(),
-            ))
-        }
-        StoredSecret::NotSaved => Some((false, false, false, false)),
-        StoredSecret::Locked | StoredSecret::Unreadable => None,
-    }
-}
-
-/// The authorization and token endpoints: from the module, or from the OIDC / OAuth discovery document.
-fn endpoints_of(curl: &std::path::Path, m: &ApiModule) -> Result<(String, String), String> {
-    if let (Some(a), Some(t)) = (&m.authorization_url, &m.token_url) {
-        return Ok((a.clone(), t.clone()));
-    }
-    let discovery = m
-        .discovery_url
-        .as_deref()
-        .ok_or("The module names no login endpoints")?;
-    let response = remote::send(
-        curl,
-        &Request {
-            method: "GET",
-            url: discovery.to_owned(),
-            headers: vec![("Accept".into(), "application/json".into())],
-            body: None,
-            connect_to: None,
-            options: Vec::new(),
-        },
-    )?;
-    let metadata: Value = serde_json::from_str(&response.body)
-        .ok()
-        .filter(|_| response.is_success())
-        .ok_or("The discovery document could not be read")?;
-    let server = pure::parse_auth_server(&metadata)?;
-    for url in [&server.authorization_endpoint, &server.token_endpoint] {
-        if !(url.to_ascii_lowercase().starts_with("https://") || is_loopback_url(url)) {
-            return Err(format!(
-                "The login server uses unencrypted http ({url}) – refused; it must use https://"
-            ));
-        }
-    }
-    Ok((server.authorization_endpoint, server.token_endpoint))
-}
-
-fn post_form(curl: &std::path::Path, url: &str, pairs: &[(&str, &str)]) -> Result<(u16, Value), ApiError> {
-    let response = remote::send(
-        curl,
-        &Request {
-            method: "POST",
-            url: url.to_owned(),
-            headers: vec![
-                ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
-                ("Accept".into(), "application/json".into()),
-            ],
-            body: Some(pure::form(pairs)),
-            connect_to: None,
-            options: Vec::new(),
-        },
-    )
-    .map_err(|e| ApiError::Failed(format!("login: {e}")))?;
-    Ok((
-        response.status,
-        serde_json::from_str(&response.body).unwrap_or(Value::Null),
-    ))
-}
-
-fn token_request(
-    curl: &std::path::Path,
-    token_url: &str,
-    client_id: &str,
-    pairs: &[(&str, &str)],
-    previous: Option<&str>,
-) -> Result<Tokens, ApiError> {
-    let (status, answer) = post_form(curl, token_url, pairs)?;
-    if !(200..300).contains(&status) {
-        return Err(ApiError::NeedsLogin);
-    }
-    Tokens::from_answer(&answer, now(), client_id, token_url, previous).ok_or(ApiError::NeedsLogin)
-}
-
-fn refresh(curl: &std::path::Path, tokens: &Tokens, client_secret: &str) -> Result<Tokens, ApiError> {
-    let refresh = tokens.refresh_token.clone().ok_or(ApiError::NeedsLogin)?;
-    let mut pairs = vec![
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh.as_str()),
-        ("client_id", tokens.client_id.as_str()),
-    ];
-    if !client_secret.is_empty() {
-        pairs.push(("client_secret", client_secret));
-    }
-    token_request(curl, &tokens.token_endpoint, &tokens.client_id, &pairs, Some(&refresh))
 }
 
 /// The neutral answer as JSON for the control socket.
@@ -1134,22 +780,5 @@ mod tests {
         }
         assert!(!apis.within_rate("a"));
         assert!(apis.within_rate("b"), "another module has its own budget");
-    }
-
-    #[test]
-    fn login_cookie_and_query_parts() {
-        let mut r = Request {
-            method: "GET",
-            url: "https://x/a?b=1".into(),
-            ..Request::default()
-        };
-        Login {
-            query: vec![("appid".into(), "k y".into())],
-            cookies: vec![("s".into(), "v".into())],
-            ..Login::default()
-        }
-        .apply(&mut r);
-        assert_eq!(r.url, "https://x/a?b=1&appid=k%20y");
-        assert!(r.headers.contains(&("Cookie".into(), "s=v".into())));
     }
 }

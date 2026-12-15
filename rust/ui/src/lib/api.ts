@@ -30,6 +30,9 @@
 //   tunnels_disconnect_all                           → void
 //   group_connect         { group }                  → void   (tunnels + mounts of a favorites group)
 //   group_disconnect      { group }                  → void
+//   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
+//   ai_end_access         { ids: string[] }          → void
+//   ai_end_all                                       → void   (every log / file source AI assistants can read now)
 //   terminal_open         { server }                 → void   (log in via the app, then open the terminal app)
 //   terminal_close        { server }                 → void   (close the terminal connection, keep mounts)
 //   terminals_close_all                              → void
@@ -100,12 +103,10 @@
 //   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
 //   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
 //   mcp_log_open_folder                              → void
-//   mcp_sessions_end                                 → McpLogState  (ends the MCP processes of a former build)
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
 //   page_window_open      { page }                   → void   (a sidebar page in its own window, #/page/<page>; not data/activity)
 //   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
-//   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
 //
 // Update check (ADR 0057, Settings → General → Version, panel header)
 //   update_state                                     → UpdateView | null
@@ -447,9 +448,27 @@ export interface ServerView {
   moduleTeams: Record<string, string[]>;
   /** Device keys of the modules switched off on this device (ADR 0053) – `deviceKey` in stores/connections. */
   modulesOff: string[];
+  /** Log and file sources AI assistants may read, with their access (ADR 0066) – module rows in Connect and the panel. */
+  ai: AiSourceView[];
   /** Buttons of the row: one per module (switched-off modules left out). */
   /** filesNote: why a files module has no browser (protocol scp – no SFTP); shown on a disabled button. */
   modules: { terminal: boolean; files: boolean; filesNote: string | null; mount: boolean };
+}
+/** A log or file source as a module row (ADR 0066): access like a tunnel – off, busy (logging in), on. */
+export interface AiSourceView {
+  /** `log:<connection>/<module>`, `files:<connection>[/<name>|/mount]`. */
+  id: string;
+  kind: "logs" | "files";
+  /** Log module name / file module key (`files`, `mount`, a name). */
+  module: string;
+  /** Device key of the module (ADR 0053 / 0063). */
+  deviceKey: string;
+  /** The log file / the remote start folder ("" = login folder). */
+  target: string;
+  state: "off" | "busy" | "on";
+  message: string | null;
+  /** Favorite member entry `<connection>:ai:<kind>/<module>`. */
+  entry: string;
 }
 export interface FavoriteGroup {
   id: string;
@@ -484,7 +503,7 @@ export interface Overview {
   favorites: FavoriteGroup[];
   connectionBlocker: string | null;
   mountBlocker: string | null;
-  counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number };
+  counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number; aiOpen: number };
   lock: LockState;
   touch: TouchNotice | null;
   mcpEnabled: boolean;
@@ -500,10 +519,12 @@ export interface LogText {
 
 // ---------- Servers editor ----------
 export type ModuleType = "terminal" | "files" | "mount" | "database" | "forward" | "mcp" | "folder" | "api" | "logs";
-/** Login of an API module (ADR 0060) – Rust `ApiAuth::as_str`. */
+/** Login of an API module (ADR 0060) – Rust `HttpAuth::as_str`. */
 export type ApiAuthKind =
   | "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate"
-  | "oauth-client" | "oauth-code" | "oauth-device" | "oidc" | "aws-sigv4";
+  | "oauth-client" | "oauth-code" | "oauth-device" | "oidc" | "aws-sigv4"
+  /** MCP modules only: the server's own OAuth (discovery + dynamic client registration). */
+  | "oauth";
 /** API module fields (ADR 0060); base URL, tunnel and local port are the draft's `url`, `tunnel`, `localPort`. */
 export interface ApiDraft {
   /** URL, path on the API (/openapi.json) or "file". */
@@ -567,6 +588,8 @@ export interface LogDetected {
   label: string | null;
   percent: number;
   error: string | null;
+  /** Rotated copies next to it (`.1`, `.2.gz`, …) */
+  rotated: number;
 }
 /** A condition of a log request – the `conditions` of search_logs / aggregate_logs. */
 export interface LogCondition {
@@ -633,6 +656,8 @@ export interface LogLivePoll {
   rotations: number;
   mode: "full" | "reduced" | "minimal";
   interval: number;
+  /** The file followed – for a wildcard path the newest file it matched at the start. */
+  file: string;
 }
 export interface LogDataState {
   connected: boolean;
@@ -690,7 +715,6 @@ export interface ModuleDraft {
   url: string;
   /** mcp: through a tunnel of the connection (localPort) instead of directly. */
   tunnel: boolean;
-  auth: "none" | "oauth";
   /** mount: on another host (SFTP endpoint) – the endpoint* fields; empty = like the connection. */
   endpoint: boolean;
   endpointHost: string;
@@ -701,10 +725,36 @@ export interface ModuleDraft {
   endpointAuth: "inherit" | "key" | "password";
   /** Pinned host keys of the mount host, comma separated. */
   endpointHostKey: string;
-  /** api: the API module's fields (ADR 0060). */
+  /** api: the API module's fields (ADR 0060); mcp: its login fields (ADR 0034 addendum 2026-12-15). */
   api: ApiDraft;
   /** logs: the log module's fields (ADR 0062). */
   logs: LogDraft;
+}
+export type LoginModuleKind = "api" | "mcp";
+/** The login of a saved API / MCP module on this device – names of saved values only, never values. */
+export interface ModuleLoginView {
+  /** Matches `api-device-code` events. */
+  key: string;
+  auth: ApiAuthKind;
+  /** The file's user name ("" = this device saves its own – basic / digest / NTLM). */
+  user: string;
+  /** The login runs in the browser / with a device code. */
+  browser: boolean;
+  mtls: boolean;
+  /** null = the saved values stay locked. */
+  saved: { secret: boolean; id: boolean; certPass: boolean; tokens: boolean } | null;
+  /** Everything the kind needs is saved; null = cannot tell (locked). */
+  ready: boolean | null;
+  clientCert: string;
+  clientKey: string;
+  caFile: string;
+  /** Server id of the tunnel ("" = direct). */
+  tunnelServer: string;
+  tunnelState: string;
+}
+export interface ModuleLoginTest {
+  outcome: "ok" | "reached" | "refused" | "failed";
+  text: string;
 }
 /** Editable copy of a connection (connections.yaml, ADR 0033), all fields as text. */
 export interface ConnectionDraft {
@@ -982,9 +1032,10 @@ export interface LogSourceView {
   catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "other";
+/** logs: server log tools (ADR 0062); batch: run_parallel / run_parallel_result (ADR 0068) – its parts are entries of their own. */
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "batch" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
-export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
+export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished" | "cancelled";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
 export interface McpLogEntry {
   id: string;
@@ -1007,6 +1058,12 @@ export interface McpLogEntry {
   bytes?: number;
   /** Error text of a failed call (without the team rules, capped) */
   error?: string;
+  /** Batch of parallel calls (ADR 0068): the run_parallel call and its parts carry the same id (per session) */
+  batch?: string;
+  /** Number of the part in its batch (1…); absent for the run_parallel call itself */
+  part?: number;
+  /** Time the call waited for a free place (limits of parallel calls) – part of `ms` */
+  waitedMs?: number;
 }
 export type ResetLevel = "cache" | "all";
 export interface ResetPreview {
@@ -1031,15 +1088,6 @@ export interface McpLogState {
   /** Day files, newest first */
   files: { day: string; bytes: number }[];
   folder: string;
-  /** MCP processes of a former build still running – their calls are not recorded */
-  outdatedSessions: OutdatedMcpSession[];
-}
-export interface OutdatedMcpSession {
-  pid: number;
-  /** The program that started it ("Claude Code", "Claude", …) */
-  client: string | null;
-  /** The build it reported – null: a build from before this check */
-  build: string | null;
 }
 export interface FileEntryView {
   path: string;
@@ -1197,6 +1245,9 @@ export interface Settings {
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
   mcpLogDays: number;
+  /** Parallel calls of AI assistants (ADR 0068): calls at once overall / per server, calls per run_parallel batch,
+   *  its default wait in seconds. Off = one call at a time. */
+  mcpParallel: { enabled: boolean; overall: number; perServer: number; maxCalls: number; waitSeconds: number };
   reconnectOnNetworkChange: boolean;
   notifyTunnelDrop: boolean;
   autoReconnectTunnels: boolean;
@@ -1228,6 +1279,13 @@ export interface UiState {
   connectView?: ConnectView;
   /** Connection map: also the connections not ticked for Connect. */
   connectMapAll?: boolean;
+  /** Connect: groups folded by the user (group names) – ADR 0066. */
+  connectGroupsFolded?: string[];
+  /** Connect / menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. */
+  connectAiOpen?: string[];
+  panelAiOpen?: string[];
+  /** Menu bar panel: groups pinned open (group names). */
+  panelPinned?: string[];
 }
 export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
@@ -1643,6 +1701,9 @@ export const api = {
   disconnectAll: () => call<void>("tunnels_disconnect_all"),
   connectGroup: (group: string) => call<void>("group_connect", { group }),
   disconnectGroup: (group: string) => call<void>("group_disconnect", { group }),
+  aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),
+  aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
+  aiEndAll: () => call<void>("ai_end_all"),
   openTerminal: (server: string) => call<void>("terminal_open", { server }),
   closeTerminal: (server: string) => call<void>("terminal_close", { server }),
   closeAllTerminals: () => call<void>("terminals_close_all"),
@@ -1702,6 +1763,18 @@ export const api = {
     call<ApiModuleView>("api_save_login", { key, secret, id, certPass, clear }),
   apiLogin: (key: string) => call<ApiModuleView>("api_login", { key }),
   apiPickFile: (key: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) => call<ApiModuleView>("api_pick_file", { key, file, clear }),
+  /** Connections → an API / MCP module → Your settings → Login (ADR 0034 addendum 2026-12-15). Values go to Rust once
+   * and never come back; empty = keep, clear = remove all. */
+  moduleLogin: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginView>("module_login", { kind, connection, module }),
+  moduleLoginSave: (kind: LoginModuleKind, connection: string, module: string, secret: string | null, id: string | null, certPass: string | null, clear: boolean) =>
+    call<ModuleLoginView>("module_login_save", { kind, connection, module, secret, id, certPass, clear }),
+  moduleLoginBrowser: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginView>("module_login_browser", { kind, connection, module }),
+  moduleLoginTest: (kind: LoginModuleKind, connection: string, module: string) =>
+    call<ModuleLoginTest>("module_login_test", { kind, connection, module }),
+  moduleLoginPickFile: (kind: LoginModuleKind, connection: string, module: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) =>
+    call<ModuleLoginView>("module_login_pick_file", { kind, connection, module, file, clear }),
   remoteMcpList: () => call<RemoteServerView[]>("remote_mcp_list"),
   remoteMcpLogin: (key: string) => call<RemoteServerView>("remote_mcp_login", { key }),
   remoteMcpLogout: (key: string) => call<RemoteServerView>("remote_mcp_logout", { key }),
@@ -1722,6 +1795,8 @@ export const api = {
   logSourceForget: (id: string) => call<LogSourceView>("log_source_forget", { id }),
   logPresets: () => call<LogPresetView[]>("log_presets"),
   logDetect: (connection: string) => call<LogDetected[]>("log_detect", { connection }),
+  /** Ends the editor's log session of a connection (null = all) – kept open for detection and previews. */
+  logSetupEnd: (connection: string | null) => call<void>("log_setup_end", { connection }),
   logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
@@ -1738,7 +1813,8 @@ export const api = {
   mcpLogDay: (day: string, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, before, limit }),
   mcpLogDelete: () => call<McpLogState>("mcp_log_delete"),
   mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
-  mcpSessionsEnd: () => call<McpLogState>("mcp_sessions_end"),
+  /** Stops a running call (the assistant gets "Cancelled by the user"); false = it ended meanwhile or cannot be stopped */
+  mcpLogCancel: (id: string) => call<boolean>("mcp_log_cancel", { call: id }),
   resetPreview: (level: ResetLevel) => call<ResetPreview>("reset_preview", { level }),
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
   resetQuit: () => call<void>("reset_quit"),

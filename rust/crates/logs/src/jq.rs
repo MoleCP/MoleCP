@@ -225,7 +225,8 @@ reduce (inputs | if endswith("\r") then .[:-1] else . end) as $line (
         | if $p.mode == "rows" then
             .rows += [{t: $t, r: ($r | if $p.fields == null then . else with_entries(select(.key as $f | any($p.fields[]; . == $f))) end
                                    | map_values(cap))}]
-            | if (.rows|length) > 2 * $p.limit then .rows = .rows[-$p.limit:] else . end
+            | if (.rows|length) > 2 * $p.limit then .rows = (.rows | if $p.by_time then sort_by(.t) else . end)[-$p.limit:]
+              else . end
           else
             ([ (if $p.bucket == null then empty elif $t == null then null else ($t / $p.bucket | floor) * $p.bucket end),
                ($p.group[] as $f | $r[$f] | cap) ]) as $k
@@ -248,7 +249,7 @@ reduce (inputs | if endswith("\r") then .[:-1] else . end) as $line (
                      elif $p.metric == "avg" then .s / .c elif $p.metric == "min" then .mn else .mx end)} ]
    | if $p.order == "key" then sort_by(.k) else sort_by([-(.v // -1.7976931348623157e308), (.k|tojson)]) end) as $all
 | {scanned, parsed, unparsed, matched, first, last, capped, samples,
-   rows: (if $p.mode == "rows" then .rows[-$p.limit:] else [] end),
+   rows: (if $p.mode == "rows" then (.rows | if $p.by_time then sort_by(.t) else . end)[-$p.limit:] else [] end),
    groups: $all[0:$p.top],
    other: (([ $all[$p.top:][] | .n ] | add // 0) + .over)}
 "#;
@@ -291,7 +292,7 @@ pub fn params(parser: &LineParser, request: &Request) -> Value {
         "tt": parser.time_layout.as_ref().map(tokens),
         "text": q.text(), "conds": q.conditions.iter().map(crate::query::Condition::to_jq).collect::<Vec<_>>(),
         "from": q.from, "to": q.to,
-        "mode": "rows", "limit": 1, "fields": null,
+        "mode": "rows", "limit": 1, "fields": null, "by_time": false,
         "group": [], "bucket": null, "metric": "count", "mf": null, "top": 1, "max_groups": 1, "order": "value",
     });
     match &parser.shape {
@@ -325,9 +326,10 @@ pub fn params(parser: &LineParser, request: &Request) -> Value {
         }
     }
     match &request.mode {
-        Mode::Rows { limit, fields } => {
+        Mode::Rows { limit, fields, by_time } => {
             p["limit"] = json!(limit);
             p["fields"] = json!(fields);
+            p["by_time"] = json!(by_time);
         }
         Mode::Aggregate(a) => {
             p["mode"] = json!("agg");

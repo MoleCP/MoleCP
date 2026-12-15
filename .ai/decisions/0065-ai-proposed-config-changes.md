@@ -60,3 +60,8 @@ glossary rule (`always: yes`) steers every later AI answer. An assistant's text 
 - Not done yet (plan, open points): Open in Editor for Monitor checks and glossary terms (the dialog offers it for
   connections only), Undo from the Activity page, an Activity filter "Changes", Apply disabled while the editor holds
   unsaved edits of the same item (today: a warning in the editor after applying).
+**Addendum 2026-12-15:** assistants did not know the tools exist while every area is off, and guessed module keys
+(an MCP server with an `x-api-key` header could not be expressed at all before ADR 0034 addendum 2026-12-15). The
+server instructions now name the switch (AI Assistants → Access → Changes) and say never to edit MoleCP's files;
+`read_config` without `name` for connections appends the format of a new connection with MCP / API modules and their
+login keys (a test loads that example). Login values stay outside proposals – the user enters them in Your settings.

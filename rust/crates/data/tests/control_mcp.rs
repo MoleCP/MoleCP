@@ -1,6 +1,6 @@
 //! Control socket protocol round trip (temp socket in /tmp, never the app's) and the `--mcp` stdio loop against it.
 #![cfg(unix)] // the control socket – the Windows twin comes with the pipe server (ADR 0064)
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::format_collect)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::format_collect)]
 
 mod common;
 
@@ -224,14 +224,13 @@ fn mcp_stdio_round_trip() {
     let path = common::socket_path("m");
     let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: vec![glossary.clone()],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
-        heartbeat: None,
     };
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
@@ -255,6 +254,17 @@ fn mcp_stdio_round_trip() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(replies.len(), 7, "the notification and the garbage line get no answer");
+    // calls run on threads of their own (ADR 0068) – answers come in any order
+    let by_id = |id: Value| replies.iter().find(|r| r["id"] == id).unwrap().clone();
+    let replies = [
+        by_id(json!(1)),
+        by_id(json!(2)),
+        by_id(json!("f")),
+        by_id(json!(4)),
+        by_id(json!(5)),
+        by_id(json!(6)),
+        by_id(json!(7)),
+    ];
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
     assert!(
         replies[0]["result"]["instructions"]
@@ -262,7 +272,11 @@ fn mcp_stdio_round_trip() {
             .unwrap()
             .contains("- Tests: Exclude test leads.")
     );
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        replies[1]["result"]["tools"].as_array().unwrap().len(),
+        9,
+        "the app's tools and run_parallel / run_parallel_result"
+    );
     let find = &replies[2];
     assert_eq!(find["id"], "f");
     assert_eq!(find["result"]["isError"], false);
@@ -270,7 +284,8 @@ fn mcp_stdio_round_trip() {
     assert!(text.contains("tracking.PageViews") && text.contains("dbsrv"), "{text}");
     let list = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(list.starts_with("TEAM RULES"));
-    assert!(list.contains("dbsrv\tsales\tdbalias\tMySQL\t3399\tdisconnected\t"));
+    // connect_server (id 5) runs at the same time (ADR 0068) – the tunnel may be up already
+    assert!(list.contains("dbsrv\tsales\tdbalias\tMySQL\t3399\t"), "{list}");
     assert!(list.contains("(1 more server(s) in MoleCP are not selected for Connect"));
     assert_eq!(
         replies[4]["result"]["content"][0]["text"],
@@ -288,7 +303,7 @@ fn mcp_stdio_round_trip() {
 
     // app not running
     let gone = McpEnv {
-        control_socket: common::socket_path("none"),
+        link: mcp_stdio::Link::Socket(common::socket_path("none")),
         ..env
     };
     let answer = mcp_stdio::call("list_servers", &json!({}), &gone);
@@ -373,14 +388,13 @@ fn activity_log_records_requests_not_answers() {
     handler.set_log(log.clone());
     let _server = ControlServer::start(&path, handler).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: vec![dir.join("glossary.yaml")],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
-        heartbeat: None,
     };
     let session = |calls: &[Value]| {
         let input: String = calls
@@ -418,13 +432,17 @@ fn activity_log_records_requests_not_answers() {
         !text.contains("disconnected") && !text.contains("3399"),
         "no answer content: {text}"
     );
-    let entries = log.day(&days[0].day, None, 10);
-    let tools: Vec<&str> = entries.iter().map(|e| e.tool.as_str()).collect();
-    assert_eq!(
-        tools,
-        ["query", "connect_server", "list_servers"],
-        "newest first: {text}"
-    );
+    let mut entries = log.day(&days[0].day, None, 10);
+    // the calls ran in parallel (ADR 0068): start and end order differ from run to run – the query first
+    let rank = |tool: &str| {
+        ["query", "connect_server", "list_servers"]
+            .iter()
+            .position(|t| *t == tool)
+    };
+    entries.sort_by_key(|e| rank(&e.tool));
+    let mut tools: Vec<&str> = entries.iter().map(|e| e.tool.as_str()).collect();
+    tools.sort_unstable();
+    assert_eq!(tools, ["connect_server", "list_servers", "query"], "{text}");
     assert_eq!(entries[0].status, Status::Rejected);
     assert_eq!(entries[0].request.as_deref(), Some("DROP TABLE x"));
     assert_eq!(entries[0].target.as_deref(), Some("dbsrv"));
@@ -437,5 +455,267 @@ fn activity_log_records_requests_not_answers() {
         "the error text without the team rules"
     );
     assert!(entries.iter().all(|e| e.session == std::process::id()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A `Write` the test can read while `mcp_stdio::run` still writes.
+#[derive(Clone, Default)]
+struct SharedOutput(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedOutput {
+    fn messages(&self) -> Vec<Value> {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn wait_for(&self, what: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..200 {
+            if let Some(found) = self.messages().into_iter().find(|m| what(m)) {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no such message: {:?}", self.messages());
+    }
+}
+
+/// A setting switched on while the assistant runs (ADR 0065 config tools) reaches it without a restart: the watcher
+/// sends `notifications/tools/list_changed` once, the next `tools/list` has the new tools (ADR 0034 addendum).
+#[test]
+fn tool_list_change_reaches_a_running_session() {
+    use std::io::Write as _;
+    let dir = common::temp_dir("watch");
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("w");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+    let env = McpEnv {
+        link: mcp_stdio::Link::Socket(path.clone()),
+        catalog: store,
+        default_glossaries: Vec::new(),
+        version: "7.0.0".into(),
+        poll_interval: Duration::from_millis(20),
+        connect_timeout: Duration::from_secs(2),
+        tool_watch: Some(Duration::from_millis(250)),
+    };
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let output = SharedOutput::default();
+    let names = |reply: &Value| -> Vec<String> {
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    std::thread::scope(|scope| {
+        let out = output.clone();
+        let env = &env;
+        scope.spawn(move || mcp_stdio::run(std::io::BufReader::new(reader), out, env).unwrap());
+        let mut send = |m: Value| writer.write_all(format!("{m}\n").as_bytes()).unwrap();
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}));
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        let first = output.wait_for(|m| m["id"] == 2);
+        assert!(!names(&first).contains(&"read_config".to_owned()));
+
+        app.settings.lock().unwrap().ai_changes.connections = true;
+        output.wait_for(|m| m["method"] == "notifications/tools/list_changed");
+        send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}));
+        let second = output.wait_for(|m| m["id"] == 3);
+        assert!(names(&second).contains(&"read_config".to_owned()), "{second}");
+        drop(writer);
+    });
+    let notices = output
+        .messages()
+        .iter()
+        .filter(|m| m["method"] == "notifications/tools/list_changed")
+        .count();
+    assert_eq!(notices, 1, "one notice per change");
+}
+
+/// `run_parallel` (ADR 0068): the parts run like single calls, the answer has all of them, the activity log keeps
+/// the batch and each part; switched off it refuses, and a batch that was collected is gone.
+#[test]
+fn run_parallel_answers_all_parts_and_logs_them() {
+    let dir = common::temp_dir("batch");
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("b");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let control = handler(&app, &FakeApprover::new(true), store.clone());
+    let log = Arc::new(molecp_data::mcp_log::McpLog::new(dir.join("log")));
+    control.set_log(log.clone());
+    let _server = ControlServer::start(&path, control).unwrap();
+    let env = McpEnv {
+        link: mcp_stdio::Link::Socket(path.clone()),
+        catalog: store,
+        default_glossaries: Vec::new(),
+        version: "7.0.0".into(),
+        poll_interval: Duration::from_millis(20),
+        connect_timeout: Duration::from_secs(2),
+        tool_watch: None,
+    };
+    let run = |calls: &[Value]| -> Vec<Value> {
+        let input: String = calls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    "{}\n",
+                    json!({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": c})
+                )
+            })
+            .collect();
+        let mut output = Vec::new();
+        mcp_stdio::run(std::io::Cursor::new(input), &mut output, &env).unwrap();
+        let mut replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        replies.sort_by_key(|r| r["id"].as_u64());
+        replies
+    };
+    let text = |reply: &Value| reply["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+    let batch = json!({"name": "run_parallel", "arguments": {"calls": [
+        {"tool": "list_servers"},
+        {"tool": "find_data", "arguments": {"keywords": "nothing here"}},
+        {"tool": "query", "arguments": {"server": "dbsrv", "sql": "DROP TABLE x"}},
+    ]}});
+    let replies = run(std::slice::from_ref(&batch));
+    let answer = text(&replies[0]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{answer}");
+    assert!(
+        answer.starts_with("Batch b1 – all 3 calls finished (1 failed)."),
+        "{answer}"
+    );
+    assert!(answer.contains("[1] list_servers – ok:"), "{answer}");
+    assert!(
+        answer.contains("[3] query dbsrv – error:\n") && answer.contains("Rejected: only SELECT"),
+        "{answer}"
+    );
+    let entries = log.recent();
+    let parent = entries.iter().find(|e| e.tool == "run_parallel").unwrap();
+    assert_eq!((parent.batch.as_deref(), parent.part), (Some("b1"), None));
+    assert_eq!(
+        parent.request.as_deref(),
+        Some("list_servers × 1, find_data × 1, query × 1")
+    );
+    let mut parts: Vec<(u32, &str)> = entries
+        .iter()
+        .filter(|e| e.batch.as_deref() == Some("b1"))
+        .filter_map(|e| Some((e.part?, e.tool.as_str())))
+        .collect();
+    parts.sort_unstable();
+    assert_eq!(parts, [(1, "list_servers"), (2, "find_data"), (3, "query")]);
+
+    // checked before anything runs
+    let refused = run(&[json!({"name": "run_parallel", "arguments": {"calls": [
+        {"tool": "connect_server", "arguments": {"server": "dbsrv"}},
+        {"tool": "list_servers"},
+    ]}})]);
+    assert_eq!(refused[0]["result"]["isError"], true);
+    assert!(text(&refused[0]).contains("connect_server asks the user"));
+    let unknown = run(&[json!({"name": "run_parallel_result", "arguments": {"batch": "b1"}})]);
+    assert!(
+        text(&unknown[0]).starts_with("Unknown batch"),
+        "collected batches are gone"
+    );
+
+    app.settings.lock().unwrap().mcp_parallel.enabled = false;
+    let off = run(std::slice::from_ref(&batch));
+    assert_eq!(text(&off[0]), molecp_catalog::parallel::SWITCHED_OFF);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `--mcp` is a relay (ADR 0069): it answers by itself while the app does not run, reaches the MCP server inside the
+/// app once it does, answers a call cut off by a stop, and after the app came back tells the client
+/// `tools/list_changed` and relays again – without a new process.
+#[test]
+fn relay_survives_app_restarts() {
+    use molecp_data::mcp_relay::{self, RelayEnv};
+    use std::io::Write as _;
+    let dir = common::temp_dir("relay");
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("r");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let env = RelayEnv {
+        socket: path.clone(),
+        retry: Duration::from_millis(200),
+        version: "7.0.0".into(),
+    };
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let output = SharedOutput::default();
+    let text = |reply: &Value| {
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    std::thread::scope(|scope| {
+        let out = output.clone();
+        let env = &env;
+        scope.spawn(move || mcp_relay::run(std::io::BufReader::new(reader), out, env).unwrap());
+        let mut send = |m: Value| writer.write_all(format!("{m}\n").as_bytes()).unwrap();
+        let call = |id: i64| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "list_servers", "arguments": {}}});
+
+        // no app: answered by the relay
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        send(call(3));
+        assert_eq!(
+            output.wait_for(|m| m["id"] == 1)["result"]["serverInfo"]["name"],
+            "MoleCP"
+        );
+        assert!(
+            output.wait_for(|m| m["id"] == 2)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 5
+        );
+        let reply = output.wait_for(|m| m["id"] == 3);
+        assert_eq!(
+            (text(&reply), reply["result"]["isError"].clone()),
+            (molecp_catalog::mcp::NOT_RUNNING.to_owned(), json!(true))
+        );
+
+        // the app starts: the MCP server inside it answers
+        let server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+        send(call(4));
+        assert!(text(&output.wait_for(|m| m["id"] == 4)).contains("dbsrv"));
+
+        // the app stops (MCP access off / quit): the session ends, the relay answers again
+        drop(server);
+        std::thread::sleep(Duration::from_millis(100));
+        send(call(5));
+        assert_eq!(
+            text(&output.wait_for(|m| m["id"] == 5)),
+            molecp_catalog::mcp::NOT_RUNNING
+        );
+
+        // the app is back: list_changed without a request, then relayed calls again
+        let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+        output.wait_for(|m| m["method"] == "notifications/tools/list_changed");
+        send(call(6));
+        assert!(text(&output.wait_for(|m| m["id"] == 6)).contains("dbsrv"));
+        drop(writer);
+    });
+    // every request got exactly one answer
+    for id in 1..=6 {
+        assert_eq!(output.messages().iter().filter(|m| m["id"] == id).count(), 1, "id {id}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

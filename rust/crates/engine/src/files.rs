@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,6 +29,8 @@ const LOGIN_WAIT: Duration = Duration::from_secs(5 * 60);
 const COMMAND_WAIT: Duration = Duration::from_secs(120);
 /// Largest listing output read from a remote command.
 const MAX_LISTING: usize = 16 * 1024 * 1024;
+/// How often a streamed command looks at its stop flag.
+const STOP_POLL: Duration = Duration::from_millis(250);
 
 /// How a streamed command ended ([`Engine::files_run_stream`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,13 +373,16 @@ impl Engine {
     }
 
     /// Runs `command` on the server of an open session and streams its stdout to `sink` (log modules, ADR 0062):
-    /// stops the command when `sink` returns `false` or after `limit`; stderr is collected (capped).
+    /// stops the command when `sink` returns `false`, after `limit` or once `stop` is set (the user stopped the AI
+    /// assistant's call – a jq evaluation prints nothing until it is done, so the sink alone would not see it);
+    /// stderr is collected (capped).
     pub fn files_run_stream(
         &self,
         key: &str,
         command: &str,
         stdin: &[u8],
         limit: Duration,
+        stop: Option<Arc<AtomicBool>>,
         sink: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<StreamEnd, String> {
         let (alias, master, _) = self.files_session(key)?;
@@ -403,12 +409,25 @@ impl Engine {
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let watchdog = {
             let proc = Arc::clone(&proc);
+            let stop = stop.clone();
             std::thread::spawn(move || {
-                let expired = matches!(done_rx.recv_timeout(limit), Err(mpsc::RecvTimeoutError::Timeout));
-                if expired {
-                    proc.terminate();
+                let deadline = std::time::Instant::now() + limit;
+                loop {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        proc.terminate();
+                        return true;
+                    }
+                    match done_rx.recv_timeout(left.min(STOP_POLL)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst)) {
+                                proc.terminate();
+                                return false;
+                            }
+                        }
+                        _ => return false,
+                    }
                 }
-                expired
             })
         };
         let mut stopped = false;
@@ -433,6 +452,7 @@ impl Engine {
         });
         let _ = done_tx.send(());
         let timed_out = watchdog.join().unwrap_or(false);
+        let stopped = stopped || stop.is_some_and(|s| s.load(Ordering::SeqCst));
         if let Some(t) = stdin_thread {
             let _ = t.join();
         }

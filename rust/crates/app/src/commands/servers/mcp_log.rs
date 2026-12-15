@@ -1,10 +1,8 @@
 //! Activity tab (ADR 0040): the MCP activity log – live entries (running calls and the last ones), the day
-//! files, deleting the log and opening its folder, and the MCP processes of a former build ("End Old Sessions",
-//! `molecp_data::mcp_sessions`). On/off and the retention are settings (`settings_patch`:
+//! files, deleting the log and opening its folder. On/off and the retention are settings (`settings_patch`:
 //! `mcpLogEnabled`, `mcpLogDays`); the live updates come as event `mcp-log` (`core::relay_mcp_log`).
 
 use molecp_catalog::mcp_log::{self as pure, Entry};
-use molecp_data::mcp_sessions::OutdatedSession;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt as _;
@@ -35,8 +33,6 @@ pub struct McpLogState {
     pub files: Vec<DayFileView>,
     /// The log folder (`~/…`).
     pub folder: String,
-    /// MCP processes of a former build still running – their calls are not recorded (event `mcp-sessions`).
-    pub outdated_sessions: Vec<OutdatedSession>,
 }
 
 fn state(core: &crate::core::AppCore) -> McpLogState {
@@ -56,7 +52,6 @@ fn state(core: &crate::core::AppCore) -> McpLogState {
             })
             .collect(),
         folder: molecp_platform::paths::tilde(core.mcp_log.dir()),
-        outdated_sessions: core.mcp_sessions().outdated(),
     }
 }
 
@@ -104,13 +99,13 @@ pub async fn mcp_log_open_folder(app: AppHandle) -> CmdResult<()> {
     .await
 }
 
-/// "End Old Sessions": ends the MCP processes of a former build – the AI client then starts the current one (Claude
-/// Code reconnects with `/mcp`, Claude Desktop after a restart).
+/// "Stop" on a running call: the assistant gets "Cancelled by the user" at once and the work stops where it can
+/// (`molecp_data::cancel`). `false` = the call ended meanwhile or cannot be stopped (connecting, a proposal – they
+/// wait for a dialog the user answers).
 #[tauri::command]
-pub async fn mcp_sessions_end(app: AppHandle) -> CmdResult<McpLogState> {
-    blocking(app, |core, _| {
-        core.mcp_sessions().end_outdated();
-        Ok(state(core))
-    })
-    .await
+pub async fn mcp_log_cancel(app: AppHandle, call: String) -> CmdResult<bool> {
+    if call.is_empty() || call.len() > 64 {
+        return Err("Invalid call".to_owned());
+    }
+    blocking(app, move |core, _| Ok(core.cancel_mcp_call(&call))).await
 }

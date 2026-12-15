@@ -640,6 +640,20 @@ pub struct SuggestionsDto {
     pub items: Vec<CompletionItemDto>,
 }
 
+/// A column reference no index can serve (or that keeps an index from being used) – `molecp_sql::index_use`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexHintDto {
+    /// UTF-16 range in the text
+    pub from: usize,
+    pub to: usize,
+    pub table: String,
+    pub column: String,
+    /// noIndex | laterIndexColumn | function | leadingWildcard (notices) | unknownColumn (error)
+    pub kind: &'static str,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct FunctionHintDto {
     pub name: &'static str,

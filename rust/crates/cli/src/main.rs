@@ -8,8 +8,8 @@
 //! molecp-cli --render-monitors monitors.yaml   (prints the file as the Monitor tab would save it – ADR 0058)
 //! molecp-cli --print-topology connections.yaml (the connection map: one line per node, column and route)
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)
-//! molecp-cli --mcp                             (MCP server on stdin/stdout for Claude Code / Claude Desktop / Cursor;
-//!                                          talks to the running app over its control socket)
+//! molecp-cli --mcp                             (MCP for Claude Code / Claude Desktop / Codex …: a relay from stdin/stdout
+//!                                          to the MCP server inside the running app – ADR 0069)
 //! molecp-cli --collect-catalog <server> --port <local port> --user <db user> [--postgres] [--database name]
 //!                                         (collects the data catalog through an open tunnel and saves it;
 //!                                          password: environment variable MOLECP_DB_PASSWORD, never an argument)
@@ -296,15 +296,10 @@ fn print_config(names: &str, args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--mcp`: the stdio MCP server. The glossaries for the instructions come from the settings file (`glossaryPath`,
-/// else the own copy, plus `glossaryExtraPaths`); tool calls use the glossaries the app names.
+/// `--mcp`: the relay between the AI client's stdio and the MCP server inside the running app (ADR 0069).
 fn mcp() -> ExitCode {
-    let settings =
-        molecp_engine::settings::Settings::load(&molecp_engine::settings::settings_path()).unwrap_or_default();
-    let glossaries =
-        molecp_data::glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
-    let env = molecp_data::mcp_stdio::McpEnv::new(glossaries, env!("CARGO_PKG_VERSION"));
-    match molecp_data::mcp_stdio::run(std::io::stdin().lock(), output::protocol_writer(), &env) {
+    let env = molecp_data::mcp_relay::RelayEnv::new(env!("CARGO_PKG_VERSION"));
+    match molecp_data::mcp_relay::run(std::io::stdin().lock(), output::protocol_writer(), &env) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             output::err(&format!("MCP input failed: {e}"));

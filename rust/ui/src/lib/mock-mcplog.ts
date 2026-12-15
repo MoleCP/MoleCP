@@ -43,6 +43,12 @@ const SCRIPT: Script[] = [
   { client: "Claude Desktop", session: 6230, tool: "query", kind: "database", target: "crm-db1", request: "SELECT COUNT(*) FROM crm.tickets WHERE status = 'open'", details: { database: "crm" }, ms: 220, bytes: 312 },
   { client: "Claude Desktop", session: 6230, tool: "list_files", kind: "files", target: "files:partner-sftp1/mount", request: "/upload", ms: 140, bytes: 1_800 },
   { client: "Claude Desktop", session: 6230, tool: "refresh_catalog", kind: "database", target: "crm-db1", ms: 2400, bytes: 180 },
+  { client: "Claude Code", session: 4711, tool: "aggregate_logs", kind: "logs", target: "log:web1/access", request: "status = 404 · from 24h · count by remote_addr · top 10", details: { mode: "full", files: "2", transferred: "18432" }, ms: 1800, bytes: 1_100 },
+  { client: "Claude Code", session: 4711, tool: "search_logs", kind: "logs", target: "log:web1/access", request: 'path contains "/checkout" · status >= 500 · from 1h · limit 50', details: { mode: "full", files: "1", transferred: "64210" }, ms: 950, bytes: 7_400 },
+  {
+    client: "Claude Code", session: 4711, tool: "aggregate_logs", kind: "logs", target: "log:web1/access", request: "from 7d · count by status",
+    details: { mode: "full", files: "8", transferred: "2140" }, ms: 20_000, bytes: 2_600,
+  },
 ];
 
 const DAY = new Date().toISOString().slice(0, 10);
@@ -57,8 +63,6 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     target: s.target, request: s.request, details: s.details, status: s.status ?? "ok", error: s.error, ms: s.ms, bytes: s.bytes,
   }));
 
-  // one session of a former build (an AI client kept its MCP process across an app update)
-  let outdated: McpLogState["outdatedSessions"] = [{ pid: 4711, client: "Claude", build: null }];
   // live while MCP is on; day files only with "Write log files" (ADR 0040 addendum 2026-11-30)
   const recording = () => settings().mcpEnabled;
   const state = (): McpLogState => ({
@@ -68,7 +72,6 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     recent: entries.slice(),
     files: files.filter((f) => f.bytes > 0 || f.day !== DAY),
     folder: "~/Library/Logs/MoleCP",
-    outdatedSessions: outdated,
   });
 
   function call() {
@@ -81,21 +84,57 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     entries = [...entries, entry].slice(-500);
     mockEmit("mcp-log", { entries: [entry] });
     window.setTimeout(() => {
+      if (!entries.some((e) => e.id === entry.id && e.ms === undefined)) return; // stopped meanwhile
       const done: McpLogEntry = { ...entry, status: s.status ?? "ok", error: s.error, ms: s.ms, bytes: s.bytes };
       entries = entries.map((e) => (e.id === done.id ? done : e));
       const today = files.find((f) => f.day === DAY);
       if (today && settings().mcpLogEnabled) today.bytes += 320;
       mockEmit("mcp-log", { entries: [done] });
-    }, Math.min(s.ms, 3500));
+    }, s.ms > 10_000 ? s.ms : Math.min(s.ms, 3500));
   }
   window.setInterval(call, 2800);
 
+  // a run_parallel batch (ADR 0068): six log searches, at most 4 at once – parts 5 and 6 wait for a free place
+  const BATCH: { target: string; wait: number; run: number; status?: McpLogEntry["status"]; error?: string; bytes: number }[] = [
+    { target: "web1/access", wait: 0, run: 5300, bytes: 12_044 },
+    { target: "web2/access", wait: 0, run: 14_800, bytes: 210 },
+    { target: "web3/access", wait: 0, run: 9600, bytes: 35_100 },
+    { target: "api1/nginx", wait: 0, run: 2100, status: "error", error: "Permission denied – the login needs read access to the log (e.g. the group adm); MoleCP never uses sudo", bytes: 230 },
+    { target: "shop1/access", wait: 2100, run: 8000, bytes: 205 },
+    { target: "shop2/access", wait: 5300, run: 16_000, bytes: 310 },
+  ];
+  let batchNo = 0;
+  function batch() {
+    if (!recording()) return;
+    const session = 4711;
+    const id = `b${++batchNo}`;
+    const t0 = Date.now();
+    const parent: McpLogEntry = {
+      id: `${session}-${++next}`, time: t0, client: "Claude Code", session, tool: "run_parallel", kind: "batch",
+      request: `search_logs × ${BATCH.length}`, details: { calls: String(BATCH.length) }, status: "running", batch: id,
+    };
+    const parts: McpLogEntry[] = BATCH.map((b, i) => ({
+      id: `${session}-${++next}`, time: t0 + 5, client: "Claude Code", session, tool: "search_logs", kind: "logs", target: b.target,
+      request: 'text "203.0.113.7" · from "7d"', details: { mode: "full" }, status: "running", batch: id, part: i + 1,
+    }));
+    entries = [...entries, parent, ...parts].slice(-500);
+    mockEmit("mcp-log", { entries: [parent, ...parts] });
+    const finish = (e: McpLogEntry, done: Partial<McpLogEntry>) => {
+      const next = { ...e, ...done };
+      entries = entries.map((x) => (x.id === next.id ? next : x));
+      mockEmit("mcp-log", { entries: [next] });
+    };
+    BATCH.forEach((b, i) => {
+      window.setTimeout(() => finish(parts[i]!, { status: b.status ?? "ok", error: b.error, ms: b.wait + b.run, bytes: b.bytes, waitedMs: b.wait || undefined }), b.wait + b.run);
+    });
+    // the batch call answers after its wait (here 20 s) with the finished parts; the last one is collected later
+    window.setTimeout(() => finish(parent, { status: "ok", ms: 20_000, bytes: 48_211 }), 20_000);
+  }
+  window.setTimeout(batch, 1500);
+  window.setInterval(batch, 45_000);
+
   return {
     mcp_log_state: () => state(),
-    mcp_sessions_end: () => {
-      outdated = [];
-      return state();
-    },
     mcp_log_day: (a) => {
       const day = String(a.day ?? "");
       const before = typeof a.before === "number" ? a.before : null;
@@ -108,5 +147,18 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
       return state();
     },
     mcp_log_open_folder: () => undefined,
+    mcp_log_cancel: (a) => {
+      const running = entries.find((e) => e.id === a.call && e.ms === undefined);
+      if (!running) return false;
+      window.setTimeout(() => {
+        const done: McpLogEntry = {
+          ...running, status: "cancelled", error: "Cancelled by the user in MoleCP.", ms: Date.now() - running.time, bytes: 64,
+          details: { ...running.details, cancelled: "by the user" },
+        };
+        entries = entries.map((e) => (e.id === done.id ? done : e));
+        mockEmit("mcp-log", { entries: [done] });
+      }, 400);
+      return true;
+    },
   };
 }

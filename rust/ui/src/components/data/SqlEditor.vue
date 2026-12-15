@@ -4,9 +4,12 @@
 // Return/Tab insert. `singleLine`: the WHERE filter – Return submits, pasted line breaks become spaces.
 // `ran`: the statements the last run took from the editor are framed (accent; error color when it failed) – the frame
 // follows edits and is shown again when the tab comes back with the same text.
+// `indexHints` (`data_index_hints`): unknown columns get a red wavy underline (error), columns no index can serve a
+// calm dotted one (notice) – the explanation on hover; shown for the text they were asked for and mapped through edits
+// until fresh ones arrive.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Compartment, EditorSelection, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, keymap, placeholder as placeholderExt, drawSelection, tooltips, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, hoverTooltip, keymap, placeholder as placeholderExt, drawSelection, tooltips, type DecorationSet } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxHighlighting, bracketMatching } from "@codemirror/language";
 import { sql, MySQL, PostgreSQL } from "@codemirror/lang-sql";
@@ -21,7 +24,7 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { classHighlighter } from "@lezer/highlight";
-import { dataApi, isNoSql, type Engine, type FunctionHint, type RanStatements, type Suggestions } from "../../lib/api-data";
+import { dataApi, isNoSql, type Engine, type FunctionHint, type IndexHintSet, type RanStatements, type Suggestions } from "../../lib/api-data";
 
 const props = withDefaults(
   defineProps<{
@@ -34,8 +37,9 @@ const props = withDefaults(
     focusOnSwitch?: boolean;
     complete?: ((text: string, cursor: number, manual: boolean) => Promise<Suggestions | null>) | null;
     ran?: RanStatements | null;
+    indexHints?: IndexHintSet | null;
   }>(),
-  { docId: "", singleLine: false, placeholder: "", focusOnSwitch: true, complete: null, ran: null },
+  { docId: "", singleLine: false, placeholder: "", focusOnSwitch: true, complete: null, ran: null, indexHints: null },
 );
 const emit = defineEmits<{
   "update:modelValue": [string];
@@ -102,6 +106,55 @@ function applyRan() {
       ? { ranges: ran.ranges.filter((r) => r.from >= 0 && r.to > r.from && r.to <= doc.length), failed: ran.failed }
       : null;
   view.dispatch({ effects: setRan.of(value && value.ranges.length ? value : null) });
+}
+
+// MARK: Index hints
+
+const setIndexHints = StateEffect.define<DecorationSet>();
+/** Underlines of unknown columns / columns without a usable index; message and level ride in the decoration's spec */
+const indexHintField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setIndexHints)) return effect.value;
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+const indexHintTooltip = hoverTooltip((view, pos) => {
+  type Hit = { from: number; to: number; message: string; error: boolean };
+  let found: Hit | null = null;
+  view.state.field(indexHintField).between(pos, pos, (from, to, value) => {
+    found = { from, to, message: String(value.spec.message ?? ""), error: value.spec.error === true };
+    return false;
+  });
+  const hit = found as Hit | null;
+  if (!hit) return null;
+  return {
+    pos: hit.from,
+    end: hit.to,
+    above: true,
+    create: () => {
+      const dom = document.createElement("div");
+      dom.className = hit.error ? "d-index-tip d-index-tip-error" : "d-index-tip";
+      dom.textContent = hit.message;
+      return { dom };
+    },
+  };
+});
+
+/** Shows `props.indexHints` when they belong to the text in the editor; otherwise the mapped ones stay. */
+function applyIndexHints() {
+  if (!view) return;
+  const set = props.indexHints;
+  const doc = view.state.doc;
+  if (set && set.text !== doc.toString()) return; // an older answer – the next one follows
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const hint of [...(set?.hints ?? [])].sort((a, b) => a.from - b.from)) {
+    if (hint.from < 0 || hint.to <= hint.from || hint.to > doc.length) continue;
+    const error = hint.kind === "unknownColumn";
+    builder.add(hint.from, hint.to, Decoration.mark({ class: error ? "d-col-unknown" : "d-noindex", message: hint.message, error }));
+  }
+  view.dispatch({ effects: setIndexHints.of(builder.finish()) });
 }
 
 function dialect(engine: Engine): Extension {
@@ -214,6 +267,8 @@ function extensions(): Extension[] {
       }
     }),
     EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
+    indexHintField,
+    indexHintTooltip,
   ];
   if (props.placeholder) list.push(placeholderExt(props.placeholder));
   if (props.singleLine) list.push(oneLine);
@@ -229,6 +284,7 @@ onMounted(() => {
   if (!host.value) return;
   view = new EditorView({ state: newState(props.modelValue), parent: host.value });
   applyRan();
+  applyIndexHints();
 });
 
 onBeforeUnmount(() => {
@@ -243,12 +299,14 @@ watch(
     if (!view) return;
     view.setState(newState(props.modelValue));
     applyRan();
+    applyIndexHints();
     emit("selection", { from: props.modelValue.length, to: props.modelValue.length });
     if (props.focusOnSwitch) requestAnimationFrame(() => view?.focus());
   },
 );
 
 watch(() => props.ran, applyRan);
+watch(() => props.indexHints, applyIndexHints);
 
 watch(
   () => props.engine,
@@ -341,6 +399,40 @@ defineExpose({ focus });
 .d-sql-editor .cm-line.d-ran-failed {
   --d-accent: var(--d-error);
   --d-accent-soft: var(--d-error-soft);
+}
+/* notice: the column has no usable index – calm, dotted */
+.d-sql-editor .d-noindex {
+  text-decoration: underline dotted var(--d-accent);
+  text-decoration-thickness: 1.5px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+/* error: the table has no such column */
+.d-sql-editor .d-col-unknown {
+  text-decoration: underline wavy var(--d-error);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 2px;
+  background: var(--d-error-soft);
+  border-radius: 2px;
+}
+body .cm-tooltip.cm-tooltip-hover {
+  background: transparent;
+  border: none;
+}
+.d-index-tip {
+  max-width: 380px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border-left: 3px solid var(--d-accent);
+  background: var(--d-bar);
+  color: var(--d-fg);
+  box-shadow: var(--d-shadow);
+  font-family: var(--d-sans);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.d-index-tip.d-index-tip-error {
+  border-left-color: var(--d-error);
 }
 .d-sql-editor .cm-matchingBracket {
   background: var(--d-accent-soft);

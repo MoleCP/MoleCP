@@ -106,6 +106,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/export.rs` | Export rendering (CSV, TSV, JSON, SQL, Markdown, …) and options |
 | `sql/src/functions.rs` | Short help for ≈100 MySQL/PostgreSQL functions, call/argument under the cursor |
 | `sql/src/grid.rs` | Text helpers of the Data grid (copy formats, menus) |
+| `sql/src/index_use.rs` | Index hints (ADR 0067): columns in WHERE / ON / the filter that no index can serve, functions and leading wildcards that keep one from being used (notices), unknown columns with a typo hint (errors) – static, against the live structure |
 | `sql/src/source.rs` | Server picker icons of the Data tab |
 | `sql/src/catalog.rs` | Catalog tables as the completion needs them |
 | `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
@@ -122,6 +123,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
+| `catalog/src/parallel.rs` | Parallel MCP calls, pure (ADR 0068): limits (`mcpParallel`), which tools wait for the user or may not be in a batch, `run_parallel` arguments, the gate's slot (target, server), the batch answer with a shared budget, tool definitions |
 | `catalog/src/remote.rs` | Remote MCP gateway, pure (ADR 0034): HTTP/SSE parsing, JSON-RPC, OAuth helpers (PKCE, metadata URLs), tool review, gateway names |
 | `catalog/src/files.rs` | Files for AI assistants, pure (ADR 0037): file catalog (metadata, SHA-256, summaries), paths inside a source, search, personal-data check of summaries, file tool definitions |
 | `catalog/src/remote_data.rs` | MCP servers in the Data tab, pure (ADR 0036): tool roles (list tables / describe / query), answers → rows (JSON, TSV, Markdown, CSV), tool browser form + argument check |
@@ -209,19 +211,21 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
-| `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
-| `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server |
+| `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel, `mcpSession` connections of the relay – ADR 0069) |
+| `data/src/mcp_stdio.rs` | The MCP server, run inside the app on a relay's session (ADR 0069; `Link::App` → the control handler) – every tool call on its own thread behind the `Gate`, `run_parallel` batches (ADR 0068) |
+| `data/src/mcp_relay.rs` | `molecp-cli --mcp` (ADR 0069): small, stable relay stdio ↔ control socket session – reconnects after an app restart, answers itself while no app runs |
 | `data/src/registration.rs` | MCP registration: `Client` = the one table of AI clients (Claude Code, Claude Desktop, Codex, VS Code, Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode – name, config file, format, setup kind, detection); add a client only there |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
-| `data/src/mcp_sessions.rs` | MCP processes of a former build (ADR 0040 addendum 2026-11-30): build id sent with every control request, outdated `--mcp` peers, "End Old Sessions" |
+| `data/src/http_login.rs` | Logins of API and MCP modules (ADR 0060, ADR 0034 addendum 2026-12-15): saved values (one JSON per module, former MCP token entries read), what a login adds to a request (headers, query, cookies, curl options), client credentials tokens, browser / device login, "Test Login" outcome |
 | `data/src/proposals.rs` | `read_config` / `propose_config_change` (ADR 0065): areas the user allowed (`aiChanges`), validation like an import, refusal without a dialog, the dialog view, waiting proposals per assistant, apply through the normal save paths (connections via `TunnelInfo::save_connections`, Monitor, glossary files) |
+| `data/src/cancel.rs` | Stopping an AI assistant call from the Activity page (ADR 0040 addendum 2026-12-15): tagged control requests on a worker thread, the early "cancelled" answer, the per-thread stop flag (log runs, database clients, file reads, API / remote sends) |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |
 | `data/src/api.rs` | API modules (ADR 0060): endpoints, stored descriptions (`catalog/api-*.json`), every login kind (keys, basic/digest/NTLM/Negotiate, OAuth client / code + PKCE / device / OIDC, AWS SigV4, mTLS), curl calls through the module's tunnel, rate limit, answer cap, the control socket's `apiTools` / `api` / `apiFind` |
-| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
+| `data/src/logs.rs` | Log modules (ADR 0062): log sources, sessions over the file sessions (connection's login, shared master), the editor's setup session per connection (detect / preview / Add Logs from Server, ADR 0068), probe → mode (full jq / reduced grep + gzip / minimal SFTP), runs with limits (transfer, time, rows), the catalog files `catalog/logs-*.json` |
 | `data/src/log_live.rs` | Live views of logs in the Data tab (ADR 0062 addendum): one polling thread per view (`log_cmd::follow` / SFTP `read_from`), stops on Stop, Disconnect, error, transfer limit or a minute without a window asking |
 | `data/src/mcp_data.rs` | MCP servers as Data tab sources (ADR 0036): `mcp:<connection>/<module>`, pages / structure / query / table list through the reviewed tools, tool calls of the tool browser |
 | `cli/src/main.rs` / `cli/src/output.rs` | Headless CLI; its only stdout/stderr writer |
@@ -231,8 +235,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux / Windows left click, ADR 0032 / 0064), Linux `ksni` menu and Windows native menu from one model (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
-| `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
+| `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
@@ -279,7 +283,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), your settings of files / mount modules
+  activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), parallel MCP calls (`mcpParallel { enabled, overall 4, perServer 2, maxCalls 16, waitSeconds 60 }` – ADR 0068), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate / key / CA file per module – ADR 0060), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,

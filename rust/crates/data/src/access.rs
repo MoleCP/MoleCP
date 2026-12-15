@@ -101,7 +101,8 @@ pub trait RemoteFiles: Send + Sync {
     /// Runs a command on the server of an open session with `stdin` (`sqlite3`, ADR 0052); stdout or the error.
     fn run(&self, key: &str, command: &str, stdin: &[u8]) -> Result<String, String>;
     /// Runs a command like [`Self::run`] and streams stdout to `sink` (log modules, ADR 0062): ended when `sink`
-    /// returns `false` or after `limit`.
+    /// returns `false`, after `limit`, or – also while no output comes – when the user stops the AI assistant's call
+    /// (`crate::cancel::flag` of the calling thread).
     fn run_stream(
         &self,
         key: &str,

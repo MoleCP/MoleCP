@@ -17,14 +17,14 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use molecp_core::connections::{LogModule, ModuleKind};
-use molecp_core::log_format::LogFormat;
+use molecp_core::log_format::{LogFormat, is_pattern, name_matches};
 use molecp_core::models::AiAccess;
 use molecp_engine::settings::Settings;
 use molecp_logs::catalog::{FileInfo, LogCatalog};
-use molecp_logs::eval::{Evaluator, Outcome, Request};
+use molecp_logs::eval::{Evaluator, Mode as EvalMode, Outcome, Request};
 use molecp_logs::parse::LineParser;
 use molecp_logs::query::prefilter;
 use molecp_ssh::log_cmd::{self, GrepStep, LogFile, Probe, RunLimits};
@@ -329,8 +329,9 @@ impl Logs {
         let mut out = Vec::new();
         let end = files.run_stream(key, &script.command, &script.stdin, SMALL_TIME, &mut |chunk| {
             out.extend_from_slice(chunk);
-            u64::try_from(out.len()).unwrap_or(u64::MAX) < SMALL_OUTPUT
+            u64::try_from(out.len()).unwrap_or(u64::MAX) < SMALL_OUTPUT && !crate::cancel::requested()
         })?;
+        stopped()?;
         if end.code != 0 && out.is_empty() {
             return Err(explain(&end.stderr).unwrap_or_else(|| format!("The command ended with code {}", end.code)));
         }
@@ -345,16 +346,18 @@ impl Logs {
             .ok_or_else(|| "The log module has no file".to_owned())
     }
 
-    /// The log file and its rotated siblings, oldest first.
+    /// The log file – every file a wildcard name matches – and its rotated siblings, oldest first.
     pub fn list(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<Vec<LogFile>, String> {
         let path = Self::path(source)?;
         let key = source.session_key();
         if self.mode(source) == Some(Mode::Minimal) {
             let (dir, base) = path.rsplit_once('/').ok_or("The log path needs a folder")?;
+            let siblings = format!("{base}*");
+            let wanted = if source.module.rotated { &siblings } else { base };
             let mut list: Vec<LogFile> = files
                 .list(&key, if dir.is_empty() { "/" } else { dir })?
                 .into_iter()
-                .filter(|l| l.name == base || (source.module.rotated && l.name.starts_with(base)))
+                .filter(|l| name_matches(wanted, &l.name))
                 .map(|l| LogFile {
                     path: format!("{dir}/{}", l.name),
                     size: l.size.unwrap_or(0),
@@ -373,14 +376,36 @@ impl Logs {
             ));
         }
         if list.is_empty() {
-            return Err(format!("{path} was not found"));
+            return Err(if is_pattern(path) {
+                format!("No file matches {path}")
+            } else {
+                format!("{path} was not found")
+            });
         }
         Ok(list)
     }
 
+    /// The one file a sample, the editor's preview and the live view read: the module's file, for a wildcard name
+    /// the newest file it matches itself (not a rotated copy, not `.gz`).
+    pub fn current(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<String, String> {
+        let path = Self::path(source)?;
+        if !is_pattern(path) {
+            return Ok(path.to_owned());
+        }
+        let base = path.rsplit('/').next().unwrap_or(path);
+        let list = self.list(files, source)?;
+        list.iter()
+            .rev()
+            .find(|f| !f.compressed() && name_matches(base, f.path.rsplit('/').next().unwrap_or_default()))
+            .or_else(|| list.last())
+            .map(|f| f.path.clone())
+            .ok_or_else(|| format!("No file matches {path}"))
+    }
+
     /// Head and tail lines of the current file.
     pub fn sample(&self, files: &dyn RemoteFiles, source: &LogSource) -> Result<(Vec<String>, Vec<String>), String> {
-        let path = Self::path(source)?;
+        let current = self.current(files, source)?;
+        let path = current.as_str();
         let key = source.session_key();
         if self.mode(source) == Some(Mode::Minimal) {
             let mut head = Vec::new();
@@ -469,6 +494,22 @@ impl Logs {
         let mode = self.open(files, source)?;
         let parser = self.parser(files, source)?;
         let list = self.list(files, source)?;
+        // several logs one after another: the newest rows are chosen by time
+        let merged;
+        let request = match &request.mode {
+            EvalMode::Rows { limit, fields, .. } if Self::path(source).is_ok_and(is_pattern) => {
+                merged = Request {
+                    query: request.query.clone(),
+                    mode: EvalMode::Rows {
+                        limit: *limit,
+                        fields: fields.clone(),
+                        by_time: true,
+                    },
+                };
+                &merged
+            }
+            _ => request,
+        };
         let from = request.query.from.map(|ms| ms.div_euclid(1000));
         let chosen = log_cmd::choose_files(&list, from, MAX_FILES);
         let mut report = RunReport {
@@ -494,8 +535,9 @@ impl Logs {
                 let mut out = Vec::new();
                 let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
                     out.extend_from_slice(chunk);
-                    true
+                    !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = out.len() as u64;
                 let text = String::from_utf8_lossy(&out);
                 note_end(&mut report, &end.stderr, end.timed_out, limits);
@@ -526,8 +568,9 @@ impl Logs {
                 let mut raw = Vec::new();
                 let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
                     raw.extend_from_slice(chunk);
-                    (raw.len() as u64) < limits.transfer_bytes
+                    (raw.len() as u64) < limits.transfer_bytes && !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = raw.len() as u64;
                 note_end(&mut report, &end.stderr, end.timed_out, limits);
                 if raw.len() as u64 >= limits.transfer_bytes {
@@ -551,8 +594,9 @@ impl Logs {
                 let mut raw = Vec::new();
                 files.read_from(&key, &current.path, start, &mut |chunk| {
                     raw.extend_from_slice(chunk);
-                    (raw.len() as u64) < limits.transfer_bytes
+                    (raw.len() as u64) < limits.transfer_bytes && !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = raw.len() as u64;
                 report.files = vec![current.path.clone()];
                 report.partial = start > 0 || list.len() > 1;
@@ -583,6 +627,12 @@ fn is_rotated_copy(path: &str) -> bool {
         || path.ends_with(".gz")
 }
 
+/// Rotated copies of `path` among `copies` (`<path>.1`, `<path>.2.gz`, … – as `is_rotated_copy` sees them).
+fn rotated_copies(path: &str, copies: &[String]) -> u32 {
+    let prefix = format!("{path}.");
+    u32::try_from(copies.iter().filter(|c| c.starts_with(&prefix)).count()).unwrap_or(u32::MAX)
+}
+
 /// One file "Detect Logs…" found: size and time when listed, the best preset when a few lines fit one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -596,6 +646,8 @@ pub struct Detected {
     pub percent: u8,
     /// Not readable with this login (and why).
     pub error: Option<String>,
+    /// Rotated copies next to it (`access.log.1`, `access.log.2.gz`, …) – read too when the module keeps `rotated`.
+    pub rotated: u32,
 }
 
 /// Lines the editor's preview shows (the newest ones) and their length.
@@ -629,7 +681,18 @@ pub struct LogAccess {
     pub logs: Arc<Logs>,
     /// Live views of the Data tab.
     live: crate::log_live::LiveTails,
+    /// The editor's sessions for "Detect Logs…" / "Add Logs from Server…" / "Preview" per connection (user
+    /// 2026-12-15: each click logged in again – a security key asked for a touch every time). Kept while the user
+    /// sets up logs, ended after [`SETUP_IDLE`] without a click or when the editor closes ([`LogAccess::setup_end`]).
+    setup: Arc<Mutex<HashMap<String, (LogSource, Instant)>>>,
+    /// One editor run at a time – detection and preview of one connection share its session.
+    setup_run: Mutex<()>,
+    /// Called when an access starts or ends (Connect and the menu bar show it – ADR 0066).
+    on_change: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
+
+/// How long the editor's log session stays open without a click.
+const SETUP_IDLE: Duration = Duration::from_secs(5 * 60);
 
 impl std::fmt::Debug for LogAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -653,6 +716,89 @@ impl LogAccess {
             remote,
             logs,
             live: crate::log_live::LiveTails::default(),
+            setup: Arc::new(Mutex::new(HashMap::new())),
+            setup_run: Mutex::new(()),
+            on_change: Mutex::new(None),
+        }
+    }
+
+    /// The editor's source of `connection` (one session for detection and every preview); `module` = what it reads.
+    fn setup_source(&self, connection: &str, module: LogModule) -> Result<LogSource, String> {
+        let catalog = self.app.servers();
+        let server = catalog
+            .server(connection)
+            .ok_or_else(|| format!("Save the connection {connection} first – reading the server logs in with it"))?;
+        Ok(LogSource {
+            id: format!("log-setup:{connection}"),
+            connection: connection.to_owned(),
+            connection_id: String::new(),
+            server: Some(server.id.clone()),
+            ai: AiAccess::Off,
+            connect: false,
+            module,
+        })
+    }
+
+    /// Notes a use of the editor's session and starts the janitor that ends it after [`SETUP_IDLE`].
+    fn setup_touch(&self, source: &LogSource) {
+        let first = {
+            let mut setup = locked(&self.setup);
+            let first = setup.is_empty();
+            setup.insert(source.connection.clone(), (source.clone(), Instant::now()));
+            first
+        };
+        if !first {
+            return;
+        }
+        let (setup, logs, remote) = (self.setup.clone(), self.logs.clone(), self.remote.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(20));
+                let idle: Vec<LogSource> = {
+                    let mut list = locked(&setup);
+                    let idle: Vec<LogSource> = list
+                        .values()
+                        .filter(|(_, used)| used.elapsed() >= SETUP_IDLE)
+                        .map(|(s, _)| s.clone())
+                        .collect();
+                    for s in &idle {
+                        list.remove(&s.connection);
+                    }
+                    idle
+                };
+                for s in &idle {
+                    logs.close(remote.as_ref(), s);
+                }
+                if locked(&setup).is_empty() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The editor closed or moved to another connection: its log session ends now (`None` = all of them).
+    pub fn setup_end(&self, connection: Option<&str>) {
+        let ended: Vec<LogSource> = {
+            let mut setup = locked(&self.setup);
+            let keys: Vec<String> = setup
+                .keys()
+                .filter(|k| connection.is_none_or(|c| c == k.as_str()))
+                .cloned()
+                .collect();
+            keys.iter().filter_map(|k| setup.remove(k)).map(|(s, _)| s).collect()
+        };
+        for s in &ended {
+            self.logs.close(self.remote.as_ref(), s);
+        }
+    }
+
+    pub fn set_on_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        *locked(&self.on_change) = Some(hook);
+    }
+
+    fn changed(&self) {
+        if let Some(hook) = locked(&self.on_change).as_ref() {
+            hook();
         }
     }
 
@@ -671,7 +817,9 @@ impl LogAccess {
 
     /// The user's click "Access" / "Refresh": logs in, probes and stores the structure.
     pub fn refresh(&self, source: &LogSource) -> Result<LogCatalog, String> {
-        self.logs.refresh_catalog(self.remote.as_ref(), source)
+        let result = self.logs.refresh_catalog(self.remote.as_ref(), source);
+        self.changed();
+        result
     }
 
     /// The Data tab's view of a source: a session of its own (`log-data:…`), so reading a log in the Data tab never
@@ -732,7 +880,8 @@ impl LogAccess {
             return Err("Connect first".into());
         }
         let mode = self.logs.mode(&source).ok_or("Connect first")?;
-        let path = Logs::path(&source)?.to_owned();
+        // a wildcard name: the live view follows the newest matching file (named in the window)
+        let path = self.logs.current(self.remote.as_ref(), &source)?;
         let parser = self.logs.parser(self.remote.as_ref(), &source)?;
         let now = molecp_platform::time::unix_now() * 1000;
         let query = log_tools::request(log_tools::SEARCH, arguments, now, 1)?.query;
@@ -774,18 +923,9 @@ impl LogAccess {
     /// the well-known places of the presets the login can read; for each (newest first, rotated copies left out) a
     /// few lines decide the matching preset. Nothing is stored; the user picks what becomes a module.
     pub fn detect(&self, connection: &str) -> Result<Vec<Detected>, String> {
-        let catalog = self.app.servers();
-        let server = catalog
-            .server(connection)
-            .ok_or_else(|| format!("Save the connection {connection} first – detection logs in with it"))?;
-        let mut source = LogSource {
-            id: format!("log-detect:{connection}"),
-            connection: connection.to_owned(),
-            connection_id: String::new(),
-            server: Some(server.id.clone()),
-            ai: AiAccess::Off,
-            connect: false,
-            module: LogModule {
+        let mut source = self.setup_source(
+            connection,
+            LogModule {
                 name: "detect".into(),
                 format: LogFormat::Text,
                 path: Some("/var/log/syslog".into()),
@@ -802,9 +942,13 @@ impl LogAccess {
                 max_seconds: None,
                 max_rows: None,
             },
-        };
+        )?;
+        let _run = locked(&self.setup_run);
+        self.setup_touch(&source);
         let result = self.detect_on(&mut source);
-        self.logs.close(self.remote.as_ref(), &source);
+        if result.is_err() {
+            self.setup_end(Some(connection));
+        }
         result
     }
 
@@ -819,6 +963,11 @@ impl LogAccess {
             .collect();
         let out = Logs::small(self.remote.as_ref(), &source.session_key(), &log_cmd::detect(&known)?)?;
         let (found, readable) = log_cmd::parse_detect(&out);
+        let copies: Vec<String> = found
+            .iter()
+            .filter(|f| is_rotated_copy(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
         let mut files: Vec<(String, Option<u64>, Option<i64>)> = found
             .into_iter()
             .filter(|f| !is_rotated_copy(&f.path) && f.size > 0)
@@ -833,6 +982,7 @@ impl LogAccess {
         let mut list = Vec::new();
         for (path, size, modified) in files.into_iter().take(DETECT_FILES) {
             source.module.path = Some(path.clone());
+            let rotated = rotated_copies(&path, &copies);
             let mut entry = Detected {
                 path,
                 size,
@@ -841,6 +991,7 @@ impl LogAccess {
                 label: None,
                 percent: 0,
                 error: None,
+                rotated,
             };
             match self.logs.sample(self.remote.as_ref(), source) {
                 Ok((head, tail)) => {
@@ -859,24 +1010,13 @@ impl LogAccess {
     }
 
     /// The editor's "Preview" (on click): reads the newest lines of the module's file with the connection's login and
-    /// shows how the draft's settings read them. Its own session, ended right after – never access for AI assistants.
+    /// shows how the draft's settings read them. The editor's session of the connection (shared with detection, ended
+    /// after a few idle minutes or when the editor closes) – never access for AI assistants.
     pub fn preview(&self, connection: &str, module: LogModule) -> Result<Preview, String> {
-        let catalog = self.app.servers();
-        let server = catalog
-            .server(connection)
-            .ok_or_else(|| format!("Save the connection {connection} first – the preview logs in with it"))?;
-        let source = LogSource {
-            id: format!("log-preview:{connection}/{}", module.name),
-            connection: connection.to_owned(),
-            connection_id: String::new(),
-            server: Some(server.id.clone()),
-            ai: AiAccess::Off,
-            connect: false,
-            module,
-        };
-        let result = self.preview_of(&source);
-        self.logs.close(self.remote.as_ref(), &source);
-        result
+        let source = self.setup_source(connection, module)?;
+        let _run = locked(&self.setup_run);
+        self.setup_touch(&source);
+        self.preview_of(&source)
     }
 
     fn preview_of(&self, source: &LogSource) -> Result<Preview, String> {
@@ -918,6 +1058,19 @@ impl LogAccess {
     /// "End Access".
     pub fn close(&self, source: &LogSource) {
         self.logs.close(self.remote.as_ref(), source);
+        self.changed();
+    }
+
+    /// "End AI access" in Connect / the menu bar: every log AI assistants may read now (the Data tab's own sessions
+    /// stay – they never count as AI access).
+    pub fn end_all(&self) {
+        let open: Vec<LogSource> = self.sources().into_iter().filter(|s| self.is_open(s)).collect();
+        for source in &open {
+            self.logs.close(self.remote.as_ref(), source);
+        }
+        if !open.is_empty() {
+            self.changed();
+        }
     }
 
     pub fn tools(&self) -> Vec<Value> {
@@ -1053,7 +1206,9 @@ impl LogAccess {
         if !allowed {
             return Err(format!("The user did not allow access to {}.", source.title()));
         }
-        self.logs.open(self.remote.as_ref(), source).map(|_| ())
+        let opened = self.logs.open(self.remote.as_ref(), source).map(|_| ());
+        self.changed();
+        opened
     }
 
     fn listed(&self, s: &LogSource) -> log_tools::Listed {
@@ -1124,6 +1279,16 @@ impl LogAccess {
             mask: source.module.mask_ips,
         };
         Ok(log_tools::answer(&request, &report.outcome, &info, lim.answer_bytes))
+    }
+}
+
+/// `Err` once the user stopped the AI assistant's call ([`crate::cancel`]): a run ends after the command it was in
+/// (the stream itself ends at once – `RemoteFiles::run_stream` watches the same flag).
+fn stopped() -> Result<(), String> {
+    if crate::cancel::requested() {
+        Err(crate::cancel::CANCELLED.to_owned())
+    } else {
+        Ok(())
     }
 }
 
