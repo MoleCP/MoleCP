@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// macOS-style switch (mini).
-defineProps<{ modelValue: boolean; disabled?: boolean; small?: boolean }>();
+// macOS-style switch (mini). `mixed`: some of what it switches is on (a fold row of AI sources, ADR 0066) – the knob
+// sits in the middle; a click switches everything on.
+defineProps<{ modelValue: boolean; disabled?: boolean; small?: boolean; mixed?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
 </script>
 
@@ -9,8 +10,8 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
     type="button"
     role="switch"
     class="switch"
-    :class="{ on: modelValue, small }"
-    :aria-checked="modelValue"
+    :class="{ on: modelValue, small, mixed: mixed && !modelValue }"
+    :aria-checked="mixed && !modelValue ? 'mixed' : modelValue"
     :disabled="disabled"
     @click.stop="emit('update:modelValue', !modelValue)"
   >
@@ -33,4 +34,7 @@ const emit = defineEmits<{ "update:modelValue": [value: boolean] }>();
 .small .knob { width: 11px; height: 11px; }
 .on .knob { transform: translateX(13px); }
 .small.on .knob { transform: translateX(11px); }
+.mixed { background: color-mix(in srgb, var(--accent) 55%, var(--line-strong)); }
+.mixed .knob { transform: translateX(6px); }
+.small.mixed .knob { transform: translateX(5px); }
 </style>

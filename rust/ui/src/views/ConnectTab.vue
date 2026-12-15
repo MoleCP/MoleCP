@@ -6,6 +6,7 @@ import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
+import AiRows from "../components/connect/AiRows.vue";
 import ConnectionMap from "../components/connect/ConnectionMap.vue";
 import ConnectionRow from "../components/connect/ConnectionRow.vue";
 import FavoriteGroupRow from "../components/connect/FavoriteGroupRow.vue";
@@ -53,7 +54,16 @@ const favSort = useDragSort((from, to) => {
   void o.run(() => api.favoriteOrder(ids), "Could not sort the favorites");
 });
 const canSortFavorites = computed(() => groups.value.length > 1 && groups.value.length === (o.data?.favorites.length ?? 0));
-const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
+const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
+/** Groups the user folded – remembered across app runs (ADR 0066); a filter shows every hit unfolded. */
+const foldedGroups = computed(() => new Set(st.ui("connectGroupsFolded") ?? []));
+const isFolded = (name: string) => foldedGroups.value.has(name) && !filter.value.trim();
+function toggleFold(name: string) {
+  const next = new Set(foldedGroups.value);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  st.setUi("connectGroupsFolded", [...next]);
+}
 
 function serverGroupState(servers: ServerView[]) {
   const connectable = servers.filter((s) => s.hasTunnel);
@@ -112,7 +122,7 @@ onBeforeUnmount(() => unlisten?.());
           @click="view = 'map'"
         ><Icon name="map" :size="12" />Map</button>
       </div>
-      <span class="muted">{{ counts.activeTunnels }} active</span>
+      <span class="muted">{{ counts.activeTunnels }} active<template v-if="counts.aiOpen"> · {{ counts.aiOpen }} open for AI</template></span>
       <button class="btn" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">
         <Icon name="stop" :size="11" filled />Disconnect all
       </button>
@@ -125,6 +135,12 @@ onBeforeUnmount(() => unlisten?.());
       <button v-if="counts.mounted > 0" class="btn" @click="o.run(api.unmountAll)">
         <Icon name="eject" />Unmount all ({{ counts.mounted }})
       </button>
+      <button
+        v-if="counts.aiOpen > 0"
+        class="btn"
+        v-tip="'AI assistants can no longer read any log or file source until access is given again'"
+        @click="o.run(api.aiEndAll)"
+      ><Icon name="sparkles" />End AI access ({{ counts.aiOpen }})</button>
       <span class="spacer" />
       <LockIndicator />
     </div>
@@ -171,7 +187,16 @@ onBeforeUnmount(() => unlisten?.());
       </section>
       <section v-for="dep in serverGroups" :key="dep.name">
         <div class="head row">
-          <span class="section-title grow">{{ dep.name }}</span>
+          <button
+            class="fold-head grow row"
+            :aria-expanded="!isFolded(dep.name)"
+            v-tip="isFolded(dep.name) ? 'Show the group' : 'Fold the group'"
+            @click="toggleFold(dep.name)"
+          >
+            <Icon name="chevronRight" :size="10" class="muted chev" :class="{ open: !isFolded(dep.name) }" />
+            <span class="section-title">{{ dep.name }}</span>
+            <span v-if="isFolded(dep.name)" class="muted small">{{ dep.items.length }}</span>
+          </button>
           <button
             v-if="serverGroupState(dep.items).connectable.length"
             class="link small"
@@ -179,7 +204,7 @@ onBeforeUnmount(() => unlisten?.());
             @click="toggleServerGroup(dep.items)"
           >{{ serverGroupState(dep.items).allActive ? "Disconnect all" : "Connect all" }}</button>
         </div>
-        <div v-for="s in dep.items" :key="s.id" class="item">
+        <div v-for="s in isFolded(dep.name) ? [] : dep.items" :key="s.id" class="item">
           <!-- an SFTP account (only files/mount, no tunnel, no terminal) is one row (ADR 0033) -->
           <SftpRow
             v-if="mountOnly(s)"
@@ -199,6 +224,8 @@ onBeforeUnmount(() => unlisten?.());
               @new-group="groupPrompt = { mode: 'new', server: $event }"
             />
           </template>
+          <!-- log and file sources AI assistants may read (ADR 0066) -->
+          <AiRows v-if="s.ai.length" :server="s" @new-group="groupPrompt = { mode: 'new', server: $event }" />
         </div>
       </section>
     </div>
@@ -234,6 +261,9 @@ onBeforeUnmount(() => unlisten?.());
 .fav-item .sort-handle { margin-left: -2px; }
 .fav-row { flex: 1; min-width: 0; }
 .footer { padding: 7px 12px; flex: none; }
+.fold-head { gap: 5px; border: none; background: none; padding: 0; color: var(--fg); text-align: left; cursor: pointer; }
+.chev { transition: transform 0.12s; }
+.chev.open { transform: rotate(90deg); }
 .viewsw { display: inline-flex; background: rgba(128, 128, 128, 0.2); border-radius: 6px; padding: 1px; flex: none; }
 .viewsw button { display: inline-flex; align-items: center; gap: 4px; border: none; background: none; height: 22px; padding: 0 9px;
   border-radius: 5px; color: var(--fg); }

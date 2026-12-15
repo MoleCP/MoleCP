@@ -23,18 +23,23 @@ const st = useSettings();
 st.start();
 const search = ref("");
 const searchField = ref<HTMLInputElement | null>(null);
-const pinned = ref(new Set<string>());
+/** Groups pinned open – remembered across app runs (ADR 0066). */
+const pinned = computed(() => new Set(st.ui("panelPinned") ?? []));
+function setPinned(next: Set<string>) {
+  st.setUi("panelPinned", [...next]);
+}
 const hovered = ref<string | null>(null);
 const diagnostics = ref<string | null>(null);
 const content = ref<HTMLElement | null>(null);
 
 const d = computed(() => o.data);
-const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0 });
+const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
 const summary = computed(() => {
   const c = counts.value;
   const parts = [`${c.activeTunnels} tunnel${c.activeTunnels === 1 ? "" : "s"}`];
   if (c.mounted) parts.push(`${c.mounted} mounted`);
   if (c.readyMasters) parts.push(`${c.readyMasters} terminal`);
+  if (c.aiOpen) parts.push(`${c.aiOpen} open for AI`);
   return parts.join(" · ");
 });
 const active = computed(() => o.servers.filter(o.isActive));
@@ -66,13 +71,13 @@ function togglePin(name: string) {
   const next = new Set(pinned.value);
   if (next.has(name)) next.delete(name);
   else next.add(name);
-  pinned.value = next;
+  setPinned(next);
 }
 // Clicking the "Connections" title pins every group (open and staying open); a second click, once all are pinned,
 // folds them again (user 2026-12-03).
 const allPinned = computed(() => serverGroups.value.length > 0 && serverGroups.value.every((g) => pinned.value.has(g.name)));
 function togglePinAll() {
-  pinned.value = allPinned.value ? new Set() : new Set(serverGroups.value.map((g) => g.name));
+  setPinned(allPinned.value ? new Set() : new Set(serverGroups.value.map((g) => g.name)));
 }
 function submit() {
   if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
@@ -181,7 +186,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, () => attention.value.length], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, () => attention.value.length, () => st.ui("panelAiOpen")], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -296,6 +301,12 @@ const update = useAppUpdate();
         <button class="btn small" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">Disconnect all</button>
         <button class="btn small" :disabled="counts.mounted === 0" @click="o.run(api.unmountAll)">Unmount all</button>
         <button class="btn small" :disabled="counts.terminalsReady === 0" @click="o.run(api.closeAllTerminals)">Close terminals</button>
+        <button
+          v-if="counts.aiOpen > 0"
+          class="btn small"
+          v-tip="'AI assistants can no longer read any log or file source'"
+          @click="o.run(api.aiEndAll)"
+        >End AI access</button>
       </div>
       <div class="row links">
         <button class="link icon-link" @click="api.openSettings()"><Icon name="gear" />Settings</button>

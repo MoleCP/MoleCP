@@ -5,6 +5,20 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-15
+
+- **AI access in Connect and the menu bar**: the logs and file sources an AI assistant may read are now rows under
+  their connection in **Connect** and in the menu bar panel, like a tunnel or a mount – one click on **Access**
+  (or the switch in the panel) and the assistant can read it without the approval dialog; **End Access** closes it
+  again. Several logs or file sources of one connection fold into one row ("Logs" / "Files") with **Access All** /
+  **End All**; unfold it to switch them one by one. **End AI access** in the toolbar and the panel's footer closes
+  all of them. The details (structure, catalog, limits) stay in **AI Assistants → Sources**.
+- **AI access in favorites**: the ☆ of a log or file row – or of the folded row for all of them – adds its AI access
+  to a favorites group. **Connect all** of the group opens it (one login after another), **Disconnect all** closes it.
+  Adding a whole connection to a favorite still means its tunnels and mount only.
+- **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
+  pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
+
 ### Build 2026-12-14
 
 - **Changes proposed by AI assistants**: your assistant can prepare connections, Monitor checks and glossary terms

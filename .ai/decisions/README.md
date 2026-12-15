@@ -71,3 +71,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0063 | Teams per module: a module can be for some of its connection's teams; a team export takes only that team's modules, importing it keeps the other teams' modules |
 | 0064 | Windows: Win32-OpenSSH with Direct logins, named pipes, Credential Manager, Windows 10 22H2+ |
 | 0065 | Configuration changes proposed by AI assistants (connections, Monitor checks, glossary terms): opt-in per area, a dialog with the diff and risks, applied only by the user's click, never deleted |
+| 0066 | AI access of logs and file sources as module rows in Connect, the menu bar panel and favorites (folding several of a kind, remembered fold / pin state); a whole connection in a favorite stays tunnels + mount |

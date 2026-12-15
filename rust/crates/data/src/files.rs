@@ -444,6 +444,22 @@ impl FileAccess {
             .collect()
     }
 
+    /// [`Self::states`] without the stored metadata – no catalog file is read (Connect and the menu bar refresh it
+    /// on every engine event, ADR 0066).
+    pub fn access_states(&self) -> Vec<SourceState> {
+        let busy = locked(&self.busy).clone();
+        sources(self.app.as_ref())
+            .into_iter()
+            .map(|source| SourceState {
+                accessed: self.is_accessed(&source),
+                since: locked(&self.access).get(&source.id).map(|a| a.since),
+                busy: busy.get(&source.id).cloned(),
+                catalog: None,
+                source,
+            })
+            .collect()
+    }
+
     fn root(&self, source: &FileSource) -> Option<String> {
         locked(&self.access).get(&source.id).map(|a| a.root.clone())
     }

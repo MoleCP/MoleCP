@@ -3,10 +3,11 @@
 // forward / module row is its module tunnel `<server>+<module>`, an SFTP row is `<server>:mount`. Ticking every ☆
 // of a connection never merges them into the whole connection. Older entries for the whole connection (`<server>`)
 // or all its tunnels (`<server>:tunnel`) still count for the ☆ they cover; un-ticking one of those ☆ replaces the old
-// entry with the other ☆ it covered.
+// entry with the other ☆ it covered. AI access (ADR 0066): a source row is `<server>:ai:<kind>/<module>`, a "Logs" /
+// "Files" fold row `<server>:ai:<kind>` (every source of that kind, also ones added later).
 import { computed } from "vue";
 import { api, type FavoriteGroup, type ServerView } from "../../lib/api";
-import { memberEntry, useOverview } from "../../stores/overview";
+import { aiCovers, memberEntry, useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 
@@ -21,10 +22,13 @@ const stars = computed(() => [
   ...props.server.forwards.map((f) => f.key),
   ...(props.server.sftp ? [`${id.value}:mount`] : []),
 ]);
+/** All AI sources of a kind (`<server>:ai:logs`): no module after the kind. */
+const isAiKind = (entry: string) => memberEntry(entry).part === "ai" && !entry.slice(entry.indexOf(":ai:") + 4).includes("/");
 /** The ☆ an entry of this connection covers. */
 function covered(entry: string): string[] {
   if (entry === id.value) return stars.value;
   if (entry === `${id.value}:tunnel`) return props.server.forwards.map((f) => f.key);
+  if (isAiKind(entry)) return [entry, ...props.server.ai.filter((a) => aiCovers(entry, a)).map((a) => a.entry)];
   return [entry];
 }
 /** The entry of the group that ticks this ☆ (itself or an older, broader one). */
@@ -38,7 +42,7 @@ function toggle(g: FavoriteGroup) {
     return;
   }
   // an older entry covers several ☆: keep the others as entries of their own (adding the first one replaces it)
-  const rest = covered(by).filter((s) => s !== props.entry);
+  const rest = covered(by).filter((s) => s !== props.entry && s !== by);
   void o.run(async () => {
     if (!rest.length) await api.favoriteToggle(g.id, by);
     for (const s of rest) await api.favoriteToggle(g.id, s);
@@ -56,7 +60,12 @@ const items = computed<MenuItem[]>(() => {
   list.push({ label: "New Favorites Group…", icon: "plus", action: () => emit("newGroup", props.entry) });
   return list;
 });
-const tip = computed(() => (isMount.value ? "Favorites – the mount" : "Favorites – this module"));
+const tip = computed(() => {
+  if (isMount.value) return "Favorites – the mount";
+  if (isAiKind(props.entry)) return "Favorites – AI access of all of them (also ones added later)";
+  if (memberEntry(props.entry).part === "ai") return "Favorites – AI access of this source";
+  return "Favorites – this module";
+});
 </script>
 
 <template>

@@ -30,6 +30,9 @@
 //   tunnels_disconnect_all                           → void
 //   group_connect         { group }                  → void   (tunnels + mounts of a favorites group)
 //   group_disconnect      { group }                  → void
+//   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
+//   ai_end_access         { ids: string[] }          → void
+//   ai_end_all                                       → void   (every log / file source AI assistants can read now)
 //   terminal_open         { server }                 → void   (log in via the app, then open the terminal app)
 //   terminal_close        { server }                 → void   (close the terminal connection, keep mounts)
 //   terminals_close_all                              → void
@@ -447,9 +450,27 @@ export interface ServerView {
   moduleTeams: Record<string, string[]>;
   /** Device keys of the modules switched off on this device (ADR 0053) – `deviceKey` in stores/connections. */
   modulesOff: string[];
+  /** Log and file sources AI assistants may read, with their access (ADR 0066) – module rows in Connect and the panel. */
+  ai: AiSourceView[];
   /** Buttons of the row: one per module (switched-off modules left out). */
   /** filesNote: why a files module has no browser (protocol scp – no SFTP); shown on a disabled button. */
   modules: { terminal: boolean; files: boolean; filesNote: string | null; mount: boolean };
+}
+/** A log or file source as a module row (ADR 0066): access like a tunnel – off, busy (logging in), on. */
+export interface AiSourceView {
+  /** `log:<connection>/<module>`, `files:<connection>[/<name>|/mount]`. */
+  id: string;
+  kind: "logs" | "files";
+  /** Log module name / file module key (`files`, `mount`, a name). */
+  module: string;
+  /** Device key of the module (ADR 0053 / 0063). */
+  deviceKey: string;
+  /** The log file / the remote start folder ("" = login folder). */
+  target: string;
+  state: "off" | "busy" | "on";
+  message: string | null;
+  /** Favorite member entry `<connection>:ai:<kind>/<module>`. */
+  entry: string;
 }
 export interface FavoriteGroup {
   id: string;
@@ -482,7 +503,7 @@ export interface Overview {
   favorites: FavoriteGroup[];
   connectionBlocker: string | null;
   mountBlocker: string | null;
-  counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number };
+  counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number; aiOpen: number };
   lock: LockState;
   touch: TouchNotice | null;
   mcpEnabled: boolean;
@@ -1225,6 +1246,13 @@ export interface UiState {
   connectView?: ConnectView;
   /** Connection map: also the connections not ticked for Connect. */
   connectMapAll?: boolean;
+  /** Connect: groups folded by the user (group names) – ADR 0066. */
+  connectGroupsFolded?: string[];
+  /** Connect / menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. */
+  connectAiOpen?: string[];
+  panelAiOpen?: string[];
+  /** Menu bar panel: groups pinned open (group names). */
+  panelPinned?: string[];
 }
 export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
@@ -1640,6 +1668,9 @@ export const api = {
   disconnectAll: () => call<void>("tunnels_disconnect_all"),
   connectGroup: (group: string) => call<void>("group_connect", { group }),
   disconnectGroup: (group: string) => call<void>("group_disconnect", { group }),
+  aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),
+  aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
+  aiEndAll: () => call<void>("ai_end_all"),
   openTerminal: (server: string) => call<void>("terminal_open", { server }),
   closeTerminal: (server: string) => call<void>("terminal_close", { server }),
   closeAllTerminals: () => call<void>("terminals_close_all"),
