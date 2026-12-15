@@ -368,7 +368,9 @@ pub struct Settings {
     pub connect_servers: BTreeSet<String>,
     /// Modules switched off on this device while their connection is in Connect, key `<server id>/<module key>`
     /// (`ModuleKind::device_key`). Only kept for ticked connections: unticking a connection, ticking it again or
-    /// switching off its last module clears its entries (`set_connect`, `set_module`).
+    /// switching off its last module clears its entries (`set_connect`, `set_module`). Connections without host
+    /// have no Connect checkbox: their entries stay while the connection exists (`set_local_module`, ADR 0053
+    /// addendum 2026-12-15).
     #[serde(default)]
     pub disabled_modules: BTreeSet<String>,
     /// Local port per forward key (`<id>` / `<id>#<n>`); 0 = forward explicitly disabled by the user.
@@ -835,6 +837,18 @@ impl Settings {
         }
     }
 
+    /// Switches one module of a connection without host (MCP by URL, APIs, local folders, `SQLite` files on this
+    /// computer – ADR 0053 addendum 2026-12-15): no Connect checkbox is its parent, so an entry is simply "off" and
+    /// switching every module off changes nothing else.
+    pub fn set_local_module(&mut self, connection: &str, module_key: &str, on: bool) {
+        let entry = format!("{connection}/{module_key}");
+        if on {
+            self.disabled_modules.remove(&entry);
+        } else {
+            self.disabled_modules.insert(entry);
+        }
+    }
+
     fn clear_disabled_modules(&mut self, server_id: &str) {
         let prefix = format!("{server_id}/");
         self.disabled_modules.retain(|k| !k.starts_with(&prefix));
@@ -884,6 +898,18 @@ mod tests {
         s.set_module("ab", ":terminal", false, &all);
         s.set_connect("a", false);
         assert!(s.module_off("ab", ":terminal"));
+    }
+
+    /// ADR 0053 addendum 2026-12-15: a module of a connection without host is switched on its own – no parent.
+    #[test]
+    fn local_module_switches_need_no_connect_selection() {
+        let mut s = Settings::default();
+        s.set_local_module("api", "billing", false);
+        s.set_local_module("api", "open", false);
+        assert!(s.module_off("api", "billing") && s.module_off("api", "open"));
+        assert!(s.connect_servers.is_empty());
+        s.set_local_module("api", "billing", true);
+        assert!(!s.module_off("api", "billing") && s.module_off("api", "open"));
     }
 
     /// Builds before 2026-11-29 stored `launchAtLogin` without ever writing the login item: still pending once. A

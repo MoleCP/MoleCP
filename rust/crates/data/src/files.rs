@@ -125,8 +125,8 @@ pub fn sources(app: &dyn TunnelInfo) -> Vec<FileSource> {
         let connect = server.is_some_and(|s| settings.connect_servers.contains(&s.id));
         for m in &c.modules {
             let Some(ai) = m.kind.file_ai() else { continue };
-            // a module switched off on this device is no source (ADR 0053)
-            if server.is_some_and(|s| settings.module_off(&s.id, &m.kind.device_key())) {
+            // a module switched off on this device is no source (ADR 0053) – also a local folder (addendum)
+            if settings.module_off(c.name(), &m.kind.device_key()) {
                 continue;
             }
             // your settings of the module (ADR 0048): AI access and path on this device

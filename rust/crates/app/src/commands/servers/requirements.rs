@@ -352,13 +352,14 @@ impl Usage {
             clickhouse_http: database_over(DatabaseEngine::Clickhouse, Wire::Http),
             mongodb: database(DatabaseEngine::Mongodb),
             redis: database(DatabaseEngine::Redis),
-            sqlite_local: active.iter().any(|s| {
+            // SQLite files on this computer (connections without host) count unless switched off (ADR 0053 addendum)
+            sqlite_local: active.iter().copied().chain(&catalog.local_databases).any(|s| {
                 s.database_sources().iter().any(|d| {
                     (d.data_tab || d.ai != AiAccess::Off)
                         && !view.module_off(s, &d.label)
-                        && d.sqlite
-                            .as_ref()
-                            .is_some_and(|(_, f)| f.process == molecp_core::models::SqliteProcess::Local)
+                        && d.sqlite.as_ref().is_some_and(|(_, f)| {
+                            s.host.is_empty() || f.process == molecp_core::models::SqliteProcess::Local
+                        })
                 })
             }),
             // a direct one is always a source (Data tab, gateway); a tunnelled one when its connection is active

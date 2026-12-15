@@ -27,8 +27,10 @@ const sections = computed(() => {
   return result.sort((a, b) => Number(b.drafts.some((d) => d.jumpHost)) - Number(a.drafts.some((d) => d.jumpHost)));
 });
 const inConnect = (id: string) => o.byId.get(id)?.inConnect ?? false;
-/** A module switched off on this device (ADR 0053) – shown dimmed; the connection's checkbox is mixed then. */
+/** A module switched off on this device (ADR 0053) – shown dimmed; an SSH connection's checkbox is mixed then. */
 const moduleOff = (d: ConnectionDraft, m: ModuleDraft) => {
+  // a connection without host has no Connect checkbox – its modules are switched on their own (ADR 0053 addendum)
+  if (!d.host.trim()) return (o.data?.localModulesOff[cs.savedId(d) ?? ""] ?? []).includes(deviceKey(m));
   const s = o.byId.get(cs.savedId(d) ?? "");
   return !!s && s.inConnect && s.modulesOff.includes(deviceKey(m));
 };

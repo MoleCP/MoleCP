@@ -231,8 +231,13 @@ impl CatalogUpdater {
     /// changed after it – the user's wish, changes are noticed without a click. Never prompts, never logs in anywhere.
     pub fn update_local_files(self: &Arc<Self>, app: &dyn TunnelInfo, secrets: &dyn SecretAccess) {
         let catalog = app.servers();
+        let settings = app.settings();
         for server in &catalog.local_databases {
             for source in server.database_sources() {
+                // a file switched off on this device is not read (ADR 0053 addendum 2026-12-15)
+                if settings.module_off(&server.id, &source.label) {
+                    continue;
+                }
                 let Some((path, _)) = &source.sqlite else { continue };
                 let changed = match (crate::sqlite::local_modified(path), self.store.modified(&source.id)) {
                     (Some(file), Some(catalog)) => file > catalog.0,

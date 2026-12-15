@@ -27,3 +27,18 @@ mount they don't need); switching off the whole connection was the only way to h
 **Consequences:** Renaming a module in the editor keeps the old key – the renamed module is on again (the stale entry is
 dropped when the connection is ticked / unticked or removed). Removing a connection prunes its entries
 (`Catalog::prune_selection`).
+
+**Addendum 2026-12-15 – connections without host get the switches too.** The user (translated): "I found modules
+where this is not possible, with others it is" – API modules of a connection by URL had no checkbox, the same API in
+an SSH connection had one; MCP servers behaved the same ("partly possible"). API modules (ADR 0060) did not exist when
+this was decided.
+- Every module of a connection without host (MCP by URL, API, local folder, `SQLite` file on this computer) has the
+  checkbox. There is no Connect checkbox as parent: an entry `<connection>/<module key>` in `disabledModules` simply
+  means "off" (`Settings::set_local_module`); switching every module off changes nothing else, and the entries are
+  kept while the connection exists without host (`Catalog::prune_selection`).
+- The guards are the same calls keyed by the connection name: remote MCP tools and Data tab sources, API tools,
+  `list_servers` / `find` / `query` and the Data tab for `SQLite` files, file sources (local folders now checked by
+  the connection, not only an SSH server), the `SQLite` catalog updater, Requirements (`sqlite3` now counts for
+  `SQLite` files on this computer as well – it was missing before).
+- The overview sends `localModulesOff` (connection → device keys) for the checkboxes and the dimmed module chips in
+  Connections; the `set_module` command decides by the connection's host which rule applies.

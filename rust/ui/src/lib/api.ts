@@ -496,6 +496,8 @@ export interface Overview {
   hasServers: boolean;
   /** All non-jump servers in yaml order (UI groups/filters them). */
   servers: ServerView[];
+  /** Connections without host → device keys of their modules switched off on this device (ADR 0053 addendum). */
+  localModulesOff: Record<string, string[]>;
   /** Group order (yaml order of first appearance). */
   groups: string[];
   favorites: FavoriteGroup[];
@@ -1175,7 +1177,8 @@ export interface Settings {
   identityAssignments: Record<string, string>;
   selectedServers: string[];
   connectServers: string[];
-  /** Modules switched off on this device while their connection is in Connect (ADR 0053): "<server>/<deviceKey>". */
+  /** Modules switched off on this device (ADR 0053): "<server>/<deviceKey>" – while an SSH connection is in Connect;
+   *  modules of connections without host have no Connect parent (addendum 2026-12-15). */
   disabledModules: string[];
   portOverrides: Record<string, number>;
   mountOverrides: Record<string, string>;

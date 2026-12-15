@@ -70,6 +70,10 @@ entries are sorted by build date, newest first.
   version).
 - Claude Desktop shows tools that you switched on or added in MoleCP only after a restart (it ignores the
   "tool list changed" notice that Claude Code follows).
+- **Switch off modules of connections without SSH**: MCP servers and APIs reached by URL, local folders and SQLite
+  files on this computer now have the same checkbox as the modules of SSH connections (**Connections**, module
+  tile). A module switched off is no longer offered to AI assistants or shown in the Data tab – only for you on this
+  computer. Requirements now also lists `sqlite3` for SQLite files on this computer.
 
 ### Build 2026-12-14
 
