@@ -771,7 +771,9 @@ impl FileAccess {
 
     fn read_raw(&self, source: &FileSource, abs: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
         if source.kind != SourceKind::Local {
-            return self.remote.read(&source.id, abs, sink);
+            // stops with the AI assistant's call (`crate::cancel`) – a large SCP / SFTP read
+            let mut sink = |chunk: &[u8]| !crate::cancel::requested() && sink(chunk);
+            return self.remote.read(&source.id, abs, &mut sink);
         }
         let mut file = std::fs::File::open(abs).map_err(|e| format!("{abs}: {e}"))?;
         let mut buffer = vec![0u8; 64 * 1024];

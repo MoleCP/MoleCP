@@ -67,8 +67,20 @@ onBeforeUnmount(() => {
 });
 
 const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", monitor: "heartbeat", config: "gear", logs: "log", other: "ellipsis" };
-const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished" };
-const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" ? "warn" : "bad");
+const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished", cancelled: "Cancelled" };
+const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" || e.status === "cancelled" ? "warn" : "bad");
+/** Connecting a tunnel and proposing a change wait for a dialog the user answers – they are not stopped here. */
+const stoppable = (e: McpLogEntry) => isRunning(e) && e.tool !== "connect_server" && e.kind !== "config";
+/** Calls a Stop was sent for (the row shows "stopping…" until the end arrives) */
+const stopping = ref(new Set<string>());
+async function stop(e: McpLogEntry) {
+  stopping.value = new Set([...stopping.value, e.id]);
+  try {
+    if (!(await api.mcpLogCancel(e.id))) act.error = `${toolText(e)} could not be stopped – it has ended or waits for a dialog.`;
+  } catch (err) {
+    act.error = errorText(err);
+  }
+}
 const timeText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const durationText = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 const sizeText = bytesText;
@@ -242,10 +254,15 @@ async function doDelete() {
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
               </button>
             </span>
-            <span v-if="isRunning(e)" class="status d-row"><span class="d-spinner" />running</span>
+            <span v-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
             <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
-            <span class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
+            <span v-if="stoppable(e)" class="dur d-row stop-cell">
+              <button v-if="!stopping.has(e.id)" class="d-icon-btn stop" v-dtip="'Stop this call – the assistant gets “Cancelled by the user”'" aria-label="Stop" @click.stop="stop(e)">
+                <Icon name="stop" :size="11" />
+              </button>
+            </span>
+            <span v-else class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
           </div>
           <div v-if="act.expanded === e.id" class="detail">
             <pre v-if="e.error" class="selectable error">{{ e.error }}</pre>
@@ -331,6 +348,8 @@ async function doDelete() {
 .status.ok { color: var(--d-ok); }
 .status.warn { color: var(--d-orange); }
 .status.bad { color: var(--d-error); }
+.stop-cell { justify-content: flex-end; }
+.stop-cell .stop { height: 18px; padding: 1px 3px; color: var(--d-error); }
 .dur { flex: none; width: 52px; text-align: right; }
 .bytes { flex: none; width: 58px; text-align: right; }
 .detail { padding: 2px 0 10px 72px; display: flex; flex-direction: column; gap: 6px; }

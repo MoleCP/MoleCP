@@ -231,6 +231,8 @@ pub enum ClientStatus {
     TooMuchOutput,
     /// The program could not be started (message names the program and the cause).
     SpawnFailed(String),
+    /// The user stopped the AI assistant's call on the Activity page ([`crate::cancel`]) – the client was killed.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +338,11 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
             let _ = child.kill();
             let _ = child.wait();
             break ClientStatus::TimedOut;
+        }
+        if crate::cancel::requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            break ClientStatus::Cancelled;
         }
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -742,6 +749,7 @@ impl DatabaseConnection {
                 MAX_CLIENT_STDOUT / 1024 / 1024
             ),
             ClientStatus::SpawnFailed(message) => message,
+            ClientStatus::Cancelled => crate::cancel::CANCELLED.to_owned(),
             ClientStatus::Exited(code) => format!("exited with code {code}"),
         }
     }
@@ -796,6 +804,7 @@ impl DatabaseConnection {
                 MAX_CLIENT_STDOUT / 1024 / 1024
             )),
             ClientStatus::SpawnFailed(message) => Err(message),
+            ClientStatus::Cancelled => Err(crate::cancel::CANCELLED.to_owned()),
         }
     }
 

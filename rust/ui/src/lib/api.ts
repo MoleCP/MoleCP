@@ -1032,7 +1032,7 @@ export interface LogSourceView {
 /** What a logged MCP call works on – the flow view groups its targets by it. */
 export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
-export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
+export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished" | "cancelled";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
 export interface McpLogEntry {
   id: string;
@@ -1807,6 +1807,8 @@ export const api = {
   mcpLogDay: (day: string, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, before, limit }),
   mcpLogDelete: () => call<McpLogState>("mcp_log_delete"),
   mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
+  /** Stops a running call (the assistant gets "Cancelled by the user"); false = it ended meanwhile or cannot be stopped */
+  mcpLogCancel: (id: string) => call<boolean>("mcp_log_cancel", { call: id }),
   mcpSessionsEnd: () => call<McpLogState>("mcp_sessions_end"),
   resetPreview: (level: ResetLevel) => call<ResetPreview>("reset_preview", { level }),
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),

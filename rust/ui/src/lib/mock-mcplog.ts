@@ -45,6 +45,10 @@ const SCRIPT: Script[] = [
   { client: "Claude Desktop", session: 6230, tool: "refresh_catalog", kind: "database", target: "crm-db1", ms: 2400, bytes: 180 },
   { client: "Claude Code", session: 4711, tool: "aggregate_logs", kind: "logs", target: "log:web1/access", request: "status = 404 · from 24h · count by remote_addr · top 10", details: { mode: "full", files: "2", transferred: "18432" }, ms: 1800, bytes: 1_100 },
   { client: "Claude Code", session: 4711, tool: "search_logs", kind: "logs", target: "log:web1/access", request: 'path contains "/checkout" · status >= 500 · from 1h · limit 50', details: { mode: "full", files: "1", transferred: "64210" }, ms: 950, bytes: 7_400 },
+  {
+    client: "Claude Code", session: 4711, tool: "aggregate_logs", kind: "logs", target: "log:web1/access", request: "from 7d · count by status",
+    details: { mode: "full", files: "8", transferred: "2140" }, ms: 20_000, bytes: 2_600,
+  },
 ];
 
 const DAY = new Date().toISOString().slice(0, 10);
@@ -83,12 +87,13 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     entries = [...entries, entry].slice(-500);
     mockEmit("mcp-log", { entries: [entry] });
     window.setTimeout(() => {
+      if (!entries.some((e) => e.id === entry.id && e.ms === undefined)) return; // stopped meanwhile
       const done: McpLogEntry = { ...entry, status: s.status ?? "ok", error: s.error, ms: s.ms, bytes: s.bytes };
       entries = entries.map((e) => (e.id === done.id ? done : e));
       const today = files.find((f) => f.day === DAY);
       if (today && settings().mcpLogEnabled) today.bytes += 320;
       mockEmit("mcp-log", { entries: [done] });
-    }, Math.min(s.ms, 3500));
+    }, s.ms > 10_000 ? s.ms : Math.min(s.ms, 3500));
   }
   window.setInterval(call, 2800);
 
@@ -110,5 +115,18 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
       return state();
     },
     mcp_log_open_folder: () => undefined,
+    mcp_log_cancel: (a) => {
+      const running = entries.find((e) => e.id === a.call && e.ms === undefined);
+      if (!running) return false;
+      window.setTimeout(() => {
+        const done: McpLogEntry = {
+          ...running, status: "cancelled", error: "Cancelled by the user in MoleCP.", ms: Date.now() - running.time, bytes: 64,
+          details: { ...running.details, cancelled: "by the user" },
+        };
+        entries = entries.map((e) => (e.id === done.id ? done : e));
+        mockEmit("mcp-log", { entries: [done] });
+      }, 400);
+      return true;
+    },
   };
 }

@@ -14,6 +14,7 @@ pub mod access;
 pub mod api;
 pub mod app_update;
 pub mod browser;
+pub mod cancel;
 pub mod catalog_store;
 pub mod control;
 pub mod db;

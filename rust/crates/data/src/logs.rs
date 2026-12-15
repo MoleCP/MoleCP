@@ -329,8 +329,9 @@ impl Logs {
         let mut out = Vec::new();
         let end = files.run_stream(key, &script.command, &script.stdin, SMALL_TIME, &mut |chunk| {
             out.extend_from_slice(chunk);
-            u64::try_from(out.len()).unwrap_or(u64::MAX) < SMALL_OUTPUT
+            u64::try_from(out.len()).unwrap_or(u64::MAX) < SMALL_OUTPUT && !crate::cancel::requested()
         })?;
+        stopped()?;
         if end.code != 0 && out.is_empty() {
             return Err(explain(&end.stderr).unwrap_or_else(|| format!("The command ended with code {}", end.code)));
         }
@@ -534,8 +535,9 @@ impl Logs {
                 let mut out = Vec::new();
                 let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
                     out.extend_from_slice(chunk);
-                    true
+                    !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = out.len() as u64;
                 let text = String::from_utf8_lossy(&out);
                 note_end(&mut report, &end.stderr, end.timed_out, limits);
@@ -566,8 +568,9 @@ impl Logs {
                 let mut raw = Vec::new();
                 let end = files.run_stream(&key, &script.command, &script.stdin, local_time, &mut |chunk| {
                     raw.extend_from_slice(chunk);
-                    (raw.len() as u64) < limits.transfer_bytes
+                    (raw.len() as u64) < limits.transfer_bytes && !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = raw.len() as u64;
                 note_end(&mut report, &end.stderr, end.timed_out, limits);
                 if raw.len() as u64 >= limits.transfer_bytes {
@@ -591,8 +594,9 @@ impl Logs {
                 let mut raw = Vec::new();
                 files.read_from(&key, &current.path, start, &mut |chunk| {
                     raw.extend_from_slice(chunk);
-                    (raw.len() as u64) < limits.transfer_bytes
+                    (raw.len() as u64) < limits.transfer_bytes && !crate::cancel::requested()
                 })?;
+                stopped()?;
                 report.transferred = raw.len() as u64;
                 report.files = vec![current.path.clone()];
                 report.partial = start > 0 || list.len() > 1;
@@ -1195,6 +1199,16 @@ impl LogAccess {
             mask: source.module.mask_ips,
         };
         Ok(log_tools::answer(&request, &report.outcome, &info, lim.answer_bytes))
+    }
+}
+
+/// `Err` once the user stopped the AI assistant's call ([`crate::cancel`]): a run ends after the command it was in
+/// (the stream itself ends at once – `RemoteFiles::run_stream` watches the same flag).
+fn stopped() -> Result<(), String> {
+    if crate::cancel::requested() {
+        Err(crate::cancel::CANCELLED.to_owned())
+    } else {
+        Ok(())
     }
 }
 

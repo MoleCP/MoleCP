@@ -40,6 +40,9 @@ pub fn busy<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: i64) -> bool 
     })
 }
 
+/// Detail of a call the user stopped on the Activity page – its end is recorded as [`Status::Cancelled`].
+pub const CANCELLED_DETAIL: &str = "cancelled";
+
 /// What a call works on – the flow view groups its targets by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,6 +84,8 @@ pub enum Status {
     Excluded,
     /// No end was reported (the MCP process ended during the call).
     Unfinished,
+    /// The user stopped the call on the Activity page ([`CANCELLED_DETAIL`]).
+    Cancelled,
 }
 
 impl Status {
@@ -90,7 +95,7 @@ impl Status {
             Self::Running => 0,
             Self::Ok => 1,
             Self::Error | Self::Unfinished => 2,
-            Self::Denied | Self::Rejected | Self::Excluded => 3,
+            Self::Denied | Self::Rejected | Self::Excluded | Self::Cancelled => 3,
         }
     }
 }
@@ -156,6 +161,9 @@ impl Entry {
     /// recorded stays.
     pub fn finish(&mut self, error: Option<&str>, ms: u64, bytes: Option<u64>) {
         self.set_status(if error.is_some() { Status::Error } else { Status::Ok });
+        if self.details.contains_key(CANCELLED_DETAIL) {
+            self.set_status(Status::Cancelled);
+        }
         self.error = error.map(error_text).filter(|e| !e.is_empty());
         self.ms = Some(ms);
         self.bytes = bytes;

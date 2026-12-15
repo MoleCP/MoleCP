@@ -81,7 +81,7 @@ impl RemoteFiles for EngineFiles {
         limit: Duration,
         sink: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<StreamEnd, String> {
-        self.0.files_run_stream(key, command, stdin, limit, sink)
+        self.0.files_run_stream(key, command, stdin, limit, None, sink)
     }
     fn read_from(&self, key: &str, path: &str, start: u64, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
         self.0.files_read_from(key, path, start, sink)

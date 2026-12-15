@@ -114,3 +114,14 @@ pub async fn mcp_sessions_end(app: AppHandle) -> CmdResult<McpLogState> {
     })
     .await
 }
+
+/// "Stop" on a running call: the assistant gets "Cancelled by the user" at once and the work stops where it can
+/// (`molecp_data::cancel`). `false` = the call ended meanwhile or cannot be stopped (connecting, a proposal – they
+/// wait for a dialog the user answers).
+#[tauri::command]
+pub async fn mcp_log_cancel(app: AppHandle, call: String) -> CmdResult<bool> {
+    if call.is_empty() || call.len() > 64 {
+        return Err("Invalid call".to_owned());
+    }
+    blocking(app, move |core, _| Ok(core.cancel_mcp_call(&call))).await
+}

@@ -100,3 +100,18 @@ window would drop its table, results and selection of the other database.
 **Addendum 2026-12-03:** default retention 1 day (today only) instead of 7, choices 1 / 3 / 7 / 14 / 30 days in
 Settings → MCP and the setup wizard (user: "default 1 day, still off, adjustable by dropdown"). A value stored by an
 earlier build stays as it is (also one outside the choices – the dropdown then shows it as an extra entry).
+
+**Addendum 2026-12-15 – stopping a call (translated user wish: "it would be good to be able to cancel activities
+that run long"):** a running call has
+a **Stop** button on the Activity page (`mcp_log_cancel`). The MCP process handles one message at a time, so a
+log run of minutes blocked the assistant. A control request tagged with a call id runs on a worker thread
+(`molecp_data::cancel::Calls`, `ControlHandler::handle_call`); the socket thread answers with whatever comes first –
+the worker's answer or `{"ok":false,"error":"Cancelled by the user in MoleCP."}` from the Stop. The worker sees a
+flag on its own thread (`cancel::requested`): log runs end their remote command (the stream's watchdog polls the
+flag – a jq evaluation prints nothing until it is done), database clients are killed, file reads stop, API and remote
+MCP calls are not sent once stopped (a confirmation answered after the Stop must not send what the assistant was
+told is cancelled). A curl already sent ends by its own limits; its answer is dropped. Not stoppable: `connect` and
+`config` – they wait for a dialog the user answers, and a proposal applied after "cancelled" would contradict the
+answer. The entry gets the detail `cancelled` before the answer goes out and ends as status `cancelled` (rank like
+denied; not counted as a problem in the badge).
+
