@@ -61,7 +61,11 @@ fn requests(conds: Vec<Condition>, group: &[&str], metric: Metric) -> Vec<Reques
     vec![
         Request {
             query: q.clone(),
-            mode: Mode::Rows { limit: 3, fields: None },
+            mode: Mode::Rows {
+                limit: 3,
+                fields: None,
+                by_time: false,
+            },
         },
         Request {
             query: q.clone(),
@@ -145,6 +149,7 @@ fn jq_matches_local() {
             mode: Mode::Rows {
                 limit: 10,
                 fields: Some(vec!["remote_addr".into(), "status".into()]),
+                by_time: false,
             },
         }],
         ACCESS,
@@ -167,6 +172,21 @@ fn jq_matches_local() {
         ),
         json_lines,
     );
+    // several files of a wildcard path one after another: the newest rows by time, lines without one oldest
+    for limit in [1, 2, 3] {
+        compare(
+            &j,
+            &[Request {
+                query: Query::default(),
+                mode: Mode::Rows {
+                    limit,
+                    fields: None,
+                    by_time: true,
+                },
+            }],
+            json_lines,
+        );
+    }
     compare(
         &j,
         &requests(

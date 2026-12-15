@@ -652,6 +652,8 @@ export interface LogLivePoll {
   rotations: number;
   mode: "full" | "reduced" | "minimal";
   interval: number;
+  /** The file followed – for a wildcard path the newest file it matched at the start. */
+  file: string;
 }
 export interface LogDataState {
   connected: boolean;

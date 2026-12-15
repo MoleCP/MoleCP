@@ -22,6 +22,11 @@ entries are sorted by build date, newest first.
 - **AI access in favorites**: the ☆ of a log or file row – or of the folded row for all of them – adds its AI access
   to a favorites group. **Connect all** of the group opens it (one login after another), **Disconnect all** closes it.
   Adding a whole connection to a favorite still means its tunnels and mount only.
+- **Wildcards in log paths**: a log module reads several files of the same format as one – `*` and `?` in the file
+  name, e.g. `/var/log/nginx/*.access.log` for the access logs of all sites. Counts and groups cover every matching
+  file; **Rows** shows the newest lines by time across them. **Preview** and **Live** use the newest matching file.
+- **Detect Logs… lists each file once**: on servers where the login cannot read every folder under `/var/log`, each
+  log was suggested twice.
 - **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
   pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
 

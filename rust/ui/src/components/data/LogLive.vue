@@ -202,6 +202,7 @@ const status = computed(() => {
 
   <div v-if="info" class="d-bar status">
     <span :style="{ color: running ? 'var(--d-ok)' : 'var(--d-muted)' }">{{ running ? (paused ? "● live – paused" : "● live") : "stopped" }}</span>
+    <span v-if="info.file" class="d-mono d-muted nowrap" v-dtip="`Followed: ${info.file}`">{{ info.file.split("/").pop() }}</span>
     <span class="d-ellipsis d-muted">{{ status }}</span>
     <span v-if="info.note" class="limit">{{ info.note }}</span>
     <span v-if="info.error" class="d-error-text">{{ info.error }}</span>

@@ -139,6 +139,10 @@ pub enum Mode {
     Rows {
         limit: usize,
         fields: Option<Vec<String>>,
+        /// The newest by the lines' time, not by their place in the stream: a wildcard path reads several logs one
+        /// after another (ADR 0062 addendum 2026-12-15). Lines without a time count as the oldest; equal times keep
+        /// the stream's order. The jq program does the same (`$p.by_time`).
+        by_time: bool,
     },
     Aggregate(Aggregation),
 }
@@ -246,7 +250,7 @@ impl<'a> Evaluator<'a> {
             self.out.last = Some(self.out.last.map_or(t, |l| l.max(t)));
         }
         match &self.request.mode {
-            Mode::Rows { limit, fields } => {
+            Mode::Rows { limit, fields, by_time } => {
                 let r = record
                     .fields
                     .iter()
@@ -254,8 +258,10 @@ impl<'a> Evaluator<'a> {
                     .map(|(k, v)| (k.clone(), capped(v)))
                     .collect();
                 self.rows.push_back(Row { t: record.time, r });
-                if self.rows.len() > *limit {
+                if !*by_time && self.rows.len() > *limit {
                     self.rows.pop_front();
+                } else if *by_time && self.rows.len() > 2 * *limit {
+                    newest_by_time(&mut self.rows, *limit);
                 }
             }
             Mode::Aggregate(a) => {
@@ -296,6 +302,12 @@ impl<'a> Evaluator<'a> {
     }
 
     pub fn finish(mut self) -> Outcome {
+        if let Mode::Rows {
+            limit, by_time: true, ..
+        } = &self.request.mode
+        {
+            newest_by_time(&mut self.rows, *limit);
+        }
         self.out.rows = self.rows.into_iter().collect();
         if let Mode::Aggregate(a) = &self.request.mode {
             #[allow(clippy::cast_precision_loss)]
@@ -322,6 +334,13 @@ impl<'a> Evaluator<'a> {
         }
         self.out
     }
+}
+
+/// Keeps the `limit` rows with the latest time (stable: `None` first, like jq's `sort_by(.t)`), oldest first.
+fn newest_by_time(rows: &mut VecDeque<Row>, limit: usize) {
+    rows.make_contiguous().sort_by_key(|r| r.t);
+    let drop = rows.len().saturating_sub(limit);
+    rows.drain(..drop);
 }
 
 /// Value order (largest first, then key text) or key order (jq's order of values).
@@ -405,6 +424,7 @@ mod tests {
             mode: Mode::Rows {
                 limit: 2,
                 fields: Some(vec!["ip".into()]),
+                by_time: false,
             },
         };
         let mut e = Evaluator::new(&p, &rows);
@@ -415,6 +435,21 @@ mod tests {
         assert_eq!((o.scanned, o.parsed, o.unparsed, o.matched), (5, 4, 1, 3));
         assert_eq!(o.rows.len(), 2);
         assert_eq!(o.rows[1].r, json!({"ip": "192.0.2.1"}).as_object().cloned().unwrap());
+        let by_time = Request {
+            query: Query::default(),
+            mode: Mode::Rows {
+                limit: 2,
+                fields: Some(vec!["ip".into()]),
+                by_time: true,
+            },
+        };
+        let mut e = Evaluator::new(&p, &by_time);
+        for l in lines.iter().rev() {
+            e.feed(l);
+        }
+        let o = e.finish();
+        let times: Vec<Option<i64>> = o.rows.iter().map(|r| r.t).collect();
+        assert_eq!(times, [Some(1_765_569_720_000), Some(1_765_569_780_000)]);
         let agg = Request {
             query: q,
             mode: Mode::Aggregate(Aggregation::new(vec!["ip".into()], None, Metric::Count, 1).unwrap()),

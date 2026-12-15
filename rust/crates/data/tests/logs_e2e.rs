@@ -277,7 +277,11 @@ fn log_hosts_in_every_mode() {
                 None,
             )
             .unwrap(),
-            mode: EvalMode::Rows { limit: 5, fields: None },
+            mode: EvalMode::Rows {
+                limit: 5,
+                fields: None,
+                by_time: false,
+            },
         };
         let report = logs
             .run(&files, &events, &request, &limits(&settings, &events.module))
@@ -309,6 +313,7 @@ fn log_hosts_in_every_mode() {
             mode: EvalMode::Rows {
                 limit: 100,
                 fields: Some(vec!["user".into(), "object".into()]),
+                by_time: false,
             },
         };
         let report = logs

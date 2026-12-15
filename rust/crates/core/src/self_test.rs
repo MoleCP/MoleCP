@@ -58,7 +58,8 @@ fn proposals(c: &mut Checks) {
     );
 }
 
-/// Log modules (ADR 0062): a shared file names files and patterns – never a glob, `..`, a pattern with an unknown
+/// Log modules (ADR 0062): a shared file names files and patterns – wildcards only in the file name (addendum
+/// 2026-12-15), never `[`, `..`, a pattern with an unknown
 /// placeholder or a table name that needs quoting; table logs need a database module of the same connection.
 fn log_modules(c: &mut Checks) {
     let head =
@@ -71,11 +72,14 @@ fn log_modules(c: &mut Checks) {
     c.expect(
         load("      format: json\n      path: /var/log/app/events.json\n").is_ok()
             && load("      format: pattern\n      path: /var/log/a.log\n      pattern: \"{ip} [{time:%d/%b/%Y:%H:%M:%S %z}] {rest}\"\n").is_ok()
-            && load("      format: table\n      database: db\n      table: mysql.slow_log\n").is_ok(),
-        "logs: json / pattern / table modules load",
+            && load("      format: table\n      database: db\n      table: mysql.slow_log\n").is_ok()
+            && load("      format: json\n      path: /var/log/nginx/*.access.log\n").is_ok(),
+        "logs: json / pattern / table modules and wildcard file names load",
     );
     c.expect(
-        load("      format: json\n      path: /var/log/*.log\n").is_err()
+        load("      format: json\n      path: /var/log/*/access.log\n").is_err()
+            && load("      format: json\n      path: /var/log/*\n").is_err()
+            && load("      format: json\n      path: /var/log/[a].log\n").is_err()
             && load("      format: json\n      path: /var/log/../../etc/shadow\n").is_err()
             && load("      format: json\n      path: var/log/a\n").is_err()
             && load("      format: pattern\n      path: /a\n      pattern: \"{a}{b}\"\n").is_err()
@@ -85,7 +89,7 @@ fn log_modules(c: &mut Checks) {
             && load("      format: json\n      path: /a\n      time-field: \"a b\"\n").is_err()
             && load("      format: json\n      path: /a\n      max-time: 999999\n").is_err()
             && load("      format: shell\n      path: /a\n").is_err(),
-        "logs: globs, .., relative paths, bad patterns / tables / fields / limits are refused",
+        "logs: wildcards in folders, [ ], .., relative paths, bad patterns / tables / fields / limits are refused",
     );
 }
 

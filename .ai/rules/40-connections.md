@@ -83,7 +83,8 @@ connections:
       - type: logs                # a server log (ADR 0062), evaluated on the server – never copied whole
         name: access
         format: pattern           # json | logfmt | csv | pattern | text | table
-        path: /var/log/nginx/access.log   # absolute; rotated copies (`.1`, `.2.gz`) read too (`rotated: no` = only this file)
+        path: /var/log/nginx/access.log   # absolute; rotated copies (`.1`, `.2.gz`) read too (`rotated: no` = only this file);
+                                  # `*` / `?` in the file name only = several logs as one (`/var/log/nginx/*.access.log`)
         pattern: '{remote_addr} - {remote_user} [{time:%d/%b/%Y:%H:%M:%S %z}] "{method} {path} {protocol}" {status} {bytes} {referer:quoted} {user_agent:quoted}'
                                   # csv: `columns` (else the header line), `delimiter` , ; tab |
                                   # table: `database` (a database module of this connection) + `table`, read with SQL
@@ -110,10 +111,14 @@ connections:
 ```
 
 - Log modules (ADR 0062): every value reaches the server only as a quoted positional parameter of a fixed script
-  (`molecp_ssh::log_cmd`); patterns, field names and paths are checked by `molecp_core::log_format`
+  (`molecp_ssh::log_cmd`); patterns, field names and paths are checked by `molecp_core::log_format` (a path's `*` / `?`
+  reach only the listing's `find -name`; every reading script takes concrete files and refuses wildcards)
   (`Connection::problem`). The mode is decided per run from what the server offers (jq ≥ 1.6 full, else reduced,
   no shell → SFTP only). The scripts must run with GNU, BusyBox **and** BSD tools (macOS / FreeBSD
-  servers; the macOS CI runs `logs_local` against them): no `find -printf` / `stat -c` without a BSD fallback. The catalog (`catalog/logs-*.json`) holds structure only, never values.
+  servers; the macOS CI runs `logs_local` against them): no `find -printf` / `stat -c` without a BSD fallback. Choose
+  a tool variant by a probe, never by `variant1 || variant2` on the real command – a command that printed its output
+  and still ended with an error (GNU find and one unreadable folder) runs twice (duplicates in "Detect Logs…",
+  2026-12-15). The catalog (`catalog/logs-*.json`) holds structure only, never values.
 
 - Teams per module (ADR 0063): a module's `teams` must be tags of its connection, never on a personal module
   (`Connection::problem`). A team export for team T (`sharing::export(…, for_team)`) takes only T's modules and leaves

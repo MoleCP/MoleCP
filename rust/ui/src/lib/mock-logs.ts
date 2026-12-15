@@ -169,7 +169,7 @@ function livePoll(id: string, after: number): LogLivePoll | null {
   if (!l) return null;
   if (l.running) liveRows(l);
   const rows = l.rows.filter((r) => r.seq > after).slice(-1000);
-  return { running: l.running, error: null, note: l.note, rows, last: l.rows.at(-1)?.seq ?? 0, gap: false, lines: l.made, matched: l.rows.at(-1)?.seq ?? 0, unparsed: 0, transferred: l.made * 180, skipped: 0, rotations: 0, mode: "full", interval: l.interval };
+  return { running: l.running, error: null, note: l.note, rows, last: l.rows.at(-1)?.seq ?? 0, gap: false, lines: l.made, matched: l.rows.at(-1)?.seq ?? 0, unparsed: 0, transferred: l.made * 180, skipped: 0, rotations: 0, mode: "full", interval: l.interval, file: "/var/log/nginx/access.log" };
 }
 
 export const logHandlers: Record<string, (a: Args) => unknown> = {
