@@ -25,7 +25,7 @@ export function targetKey(e: McpLogEntry): string {
 export function targetTitle(kind: McpLogKind, target: string): string {
   if (kind === "catalog") return "Catalog & glossary";
   if (target) return target;
-  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : "Other";
+  return kind === "files" ? "File sources" : kind === "remote" ? "Remote MCP" : kind === "database" ? "Databases" : kind === "monitor" ? "Monitor" : kind === "config" ? "Configuration" : kind === "api" ? "APIs" : kind === "logs" ? "Logs" : "Other";
 }
 export const clientTitle = (e: McpLogEntry) => e.client || "AI assistant";
 

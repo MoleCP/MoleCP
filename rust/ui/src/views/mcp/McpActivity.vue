@@ -66,7 +66,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
 });
 
-const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", other: "ellipsis" };
+const KIND_ICON: Record<string, IconName> = { catalog: "table", database: "database", files: "folder", remote: "sparkles", api: "braces", monitor: "heartbeat", config: "gear", logs: "log", other: "ellipsis" };
 const STATUS_TEXT: Record<string, string> = { ok: "OK", error: "Error", denied: "Denied", rejected: "Rejected", excluded: "Excluded", unfinished: "Unfinished" };
 const statusClass = (e: McpLogEntry) => (e.status === "ok" ? "ok" : e.status === "denied" || e.status === "rejected" || e.status === "excluded" ? "warn" : "bad");
 const timeText = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -87,6 +87,9 @@ const DETAIL_LABEL: Record<string, string> = {
   sha256: "SHA-256",
   tool: "Remote tool",
   write: "Write access",
+  mode: "Mode",
+  files: "Files read",
+  transferred: "Transferred",
 };
 
 /** Tools whose request is the SQL that ran (`browse_table`: the statement the app built) */
@@ -227,7 +230,7 @@ async function doDelete() {
             <span class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
             <span class="tool d-row" :title="e.tool"><Icon :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" /><span class="d-ellipsis">{{ toolText(e) }}</span></span>
             <span class="d-caption target d-ellipsis">{{ targetText(e) }}</span>
-            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' }">{{ e.request ?? "" }}</span>
+            <span class="request d-ellipsis" :class="{ mono: e.kind === 'database' || e.kind === 'remote' || e.kind === 'api' || e.kind === 'logs' }">{{ e.request ?? "" }}</span>
             <span class="acts d-row">
               <button v-if="hasSql(e)" class="d-icon-btn" :disabled="isCut(e)" v-dtip="openTip(e)" aria-label="Open in Query" @click.stop="openInQuery(e)">
                 <DIcon name="open-query" :size="12" />
@@ -265,7 +268,7 @@ async function doDelete() {
             </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">
-                <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" ? sizeText(Number(value)) : value }}</span>
+                <span class="d-muted">{{ DETAIL_LABEL[key] ?? key }}</span><span class="selectable">{{ key === "size" || key === "transferred" ? sizeText(Number(value)) : value }}</span>
               </template>
               <span class="d-muted">Client</span><span>{{ clientTitle(e) }} (session {{ e.session }})</span>
               <span v-if="e.bytes !== undefined" class="d-muted">Answer</span><span v-if="e.bytes !== undefined">{{ bytesText(e.bytes) }} ({{ e.bytes.toLocaleString() }} bytes – content not recorded)</span>

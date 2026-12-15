@@ -1030,7 +1030,7 @@ export interface LogSourceView {
   catalog: LogCatalog | null;
 }
 /** What a logged MCP call works on – the flow view groups its targets by it. */
-export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "other";
+export type McpLogKind = "catalog" | "database" | "files" | "remote" | "monitor" | "api" | "config" | "logs" | "other";
 /** excluded: the request went to an excluded API operation or remote tool and was refused (ADR 0060). */
 export type McpLogStatus = "running" | "ok" | "error" | "denied" | "rejected" | "excluded" | "unfinished";
 /** One AI assistant tool call (ADR 0040): request and outcome, never the answer. */
