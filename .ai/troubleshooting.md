@@ -598,3 +598,17 @@ setup, states and recent logs without secrets.
 - **Cause:** UAC installer detection – an executable without a manifest whose name contains `update`, `setup`,
   `install` or `patch` needs admin rights (seen 2026-12-13 with `tests/updater.rs`).
 - **Fix:** rename the test file / binary (`25-rust.md` → Tests). The CI runner is an administrator and does not show it.
+
+## Assistant: "read_config / propose_config_change do not exist" although AI Assistants → Access → Changes is on
+- **Cause:** the client works with a cached tool list – no `molecp-cli --mcp` process was running at all
+  (`ps -eo args | grep -- --mcp` empty, seen 2026-12-15), so neither `tools/list` nor `notifications/tools/list_changed`
+  could reach it; the assistant's "reload" only searched that cache.
+- **Check:** `{"op":"configTools"}` on the control socket lists both tools; a probe `initialize` + `tools/list` to
+  `…/molecp-cli --mcp` (stdin kept open a few seconds) shows them.
+- **Fix:** reconnect MoleCP in the client – Claude Code: `/mcp` → MoleCP → Reconnect (or a new session); Claude
+  Desktop: quit and start it again.
+- **Claude Desktop does not restart an ended server:** `~/Library/Logs/Claude/mcp-server-molecp.log` showed "Server
+  transport closed unexpectedly" (the `--mcp` process ended – e.g. "End Old Sessions" after an update) and no
+  "Server started" afterwards for hours; the chat still offered the old tools. A connector toggle only logged
+  "Shutting down server…". Only quitting Claude Desktop completely (⌘Q) and starting it again starts the server – check
+  for a new "Server started and connected successfully" + `tools/list` in that log.

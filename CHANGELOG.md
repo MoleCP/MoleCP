@@ -34,6 +34,14 @@ entries are sorted by build date, newest first.
   your key, token or password (shown as "saved" only), log in in the browser, choose certificate files and click
   **Test Login** to see whether the server accepts it. The values stay in this computer's secret store – never in the
   connection file or an export.
+- **Assistants add MCP servers and APIs correctly**: when you allow changes (AI Assistants → Access → Changes →
+  Connections), an assistant now knows how to write an MCP server or API with its login (e.g. a key in an
+  `x-api-key` header) – you still confirm every proposal and enter the key yourself under Your settings. Without
+  that switch, assistants now tell you where to turn it on instead of guessing.
+- **Reviewing MCP tools**: tools a server does not mark as read only or writing are no longer pre-set to Write – each
+  shows “Choose…” and Confirm leaves it out until you decide. “set all: Read / Write / Excluded” (or “set shown” after a
+  search) changes every tool at once. When tools are set to Write while writing tools are off, the card says that they
+  are not offered and offers “Allow writing tools…” – before, such a server could end up with no tool offered at all.
 - **Folding is remembered**: groups in Connect can be folded with the arrow in front of the name, and the groups you
   pin open in the menu bar panel stay pinned – both also after restarting MoleCP.
 

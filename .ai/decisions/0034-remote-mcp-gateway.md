@@ -48,3 +48,11 @@ with the saved login (MCP: a fresh session with `tools/list`; API: `GET` of the 
 base URL) – 401 / 403 = refused, it never prompts beyond the normal unlock and needs a connected tunnel. An AI call
 without a login asks only for browser kinds (`ask_remote_login`); a missing key / password fails with a hint to Your
 settings.
+**Addendum 2026-12-15 (review of unmarked tools):** a server without `readOnlyHint` got Write suggested for every tool;
+one "Confirm" with write access off left none of its 74 tools for the assistant. Now a new tool without the hint has
+no suggestion ("Choose…" in the card) and Confirm sends no decision for it – the backend still treats it as pending
+(`ToolState::New(Write)`, never offered). "set all" / "set shown" choose for many tools at once. A tool set to Write is
+**not** offered as read-only while write access is off (asked 2026-12-15, declined): MoleCP cannot keep an MCP tool from
+writing – unlike an API operation, whose method shows it – so the switch would then let the writing tools run without
+asking. Instead the card warns how many Write tools are not offered and links to "Allow writing tools…" (each call
+asks). No suggestion from tool names – they come from the server like the hint.
