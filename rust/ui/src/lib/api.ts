@@ -100,12 +100,10 @@
 //   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
 //   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
 //   mcp_log_open_folder                              → void
-//   mcp_sessions_end                                 → McpLogState  (ends the MCP processes of a former build)
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
 //   page_window_open      { page }                   → void   (a sidebar page in its own window, #/page/<page>; not data/activity)
 //   Settings: settings_patch { mcpLogEnabled, mcpLogDays }
 //   event "mcp-log" { entries: McpLogEntry[] }       → changed entries (started / details / finished), ≤ 10/s
-//   event "mcp-sessions" {}                          → the MCP processes of a former build changed (reload the state)
 //
 // Update check (ADR 0057, Settings → General → Version, panel header)
 //   update_state                                     → UpdateView | null
@@ -1038,15 +1036,6 @@ export interface McpLogState {
   /** Day files, newest first */
   files: { day: string; bytes: number }[];
   folder: string;
-  /** MCP processes of a former build still running – their calls are not recorded */
-  outdatedSessions: OutdatedMcpSession[];
-}
-export interface OutdatedMcpSession {
-  pid: number;
-  /** The program that started it ("Claude Code", "Claude", …) */
-  client: string | null;
-  /** The build it reported – null: a build from before this check */
-  build: string | null;
 }
 export interface FileEntryView {
   path: string;
@@ -1749,7 +1738,6 @@ export const api = {
   mcpLogDay: (day: string, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, before, limit }),
   mcpLogDelete: () => call<McpLogState>("mcp_log_delete"),
   mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
-  mcpSessionsEnd: () => call<McpLogState>("mcp_sessions_end"),
   resetPreview: (level: ResetLevel) => call<ResetPreview>("reset_preview", { level }),
   resetRun: (level: ResetLevel) => call<ResetResult>("reset_run", { level }),
   resetQuit: () => call<void>("reset_quit"),

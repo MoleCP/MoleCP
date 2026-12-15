@@ -224,14 +224,13 @@ fn mcp_stdio_round_trip() {
     let path = common::socket_path("m");
     let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: vec![glossary.clone()],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
-        heartbeat: None,
     };
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
@@ -304,7 +303,7 @@ fn mcp_stdio_round_trip() {
 
     // app not running
     let gone = McpEnv {
-        control_socket: common::socket_path("none"),
+        link: mcp_stdio::Link::Socket(common::socket_path("none")),
         ..env
     };
     let answer = mcp_stdio::call("list_servers", &json!({}), &gone);
@@ -389,14 +388,13 @@ fn activity_log_records_requests_not_answers() {
     handler.set_log(log.clone());
     let _server = ControlServer::start(&path, handler).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: vec![dir.join("glossary.yaml")],
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
-        heartbeat: None,
     };
     let session = |calls: &[Value]| {
         let input: String = calls
@@ -505,14 +503,13 @@ fn tool_list_change_reaches_a_running_session() {
     let store = CatalogStore::new(dir.join("catalog"));
     let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: Vec::new(),
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: Some(Duration::from_millis(250)),
-        heartbeat: None,
     };
     let (reader, mut writer) = std::io::pipe().unwrap();
     let output = SharedOutput::default();
@@ -562,14 +559,13 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     control.set_log(log.clone());
     let _server = ControlServer::start(&path, control).unwrap();
     let env = McpEnv {
-        control_socket: path.clone(),
+        link: mcp_stdio::Link::Socket(path.clone()),
         catalog: store,
         default_glossaries: Vec::new(),
         version: "7.0.0".into(),
         poll_interval: Duration::from_millis(20),
         connect_timeout: Duration::from_secs(2),
         tool_watch: None,
-        heartbeat: None,
     };
     let run = |calls: &[Value]| -> Vec<Value> {
         let input: String = calls
@@ -641,5 +637,85 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     app.settings.lock().unwrap().mcp_parallel.enabled = false;
     let off = run(std::slice::from_ref(&batch));
     assert_eq!(text(&off[0]), molecp_catalog::parallel::SWITCHED_OFF);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `--mcp` is a relay (ADR 0067): it answers by itself while the app does not run, reaches the MCP server inside the
+/// app once it does, answers a call cut off by a stop, and after the app came back tells the client
+/// `tools/list_changed` and relays again – without a new process.
+#[test]
+fn relay_survives_app_restarts() {
+    use molecp_data::mcp_relay::{self, RelayEnv};
+    use std::io::Write as _;
+    let dir = common::temp_dir("relay");
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("r");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let env = RelayEnv {
+        socket: path.clone(),
+        retry: Duration::from_millis(200),
+        version: "7.0.0".into(),
+    };
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let output = SharedOutput::default();
+    let text = |reply: &Value| {
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    std::thread::scope(|scope| {
+        let out = output.clone();
+        let env = &env;
+        scope.spawn(move || mcp_relay::run(std::io::BufReader::new(reader), out, env).unwrap());
+        let mut send = |m: Value| writer.write_all(format!("{m}\n").as_bytes()).unwrap();
+        let call = |id: i64| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "list_servers", "arguments": {}}});
+
+        // no app: answered by the relay
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        send(call(3));
+        assert_eq!(
+            output.wait_for(|m| m["id"] == 1)["result"]["serverInfo"]["name"],
+            "MoleCP"
+        );
+        assert!(
+            output.wait_for(|m| m["id"] == 2)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 5
+        );
+        let reply = output.wait_for(|m| m["id"] == 3);
+        assert_eq!(
+            (text(&reply), reply["result"]["isError"].clone()),
+            (molecp_catalog::mcp::NOT_RUNNING.to_owned(), json!(true))
+        );
+
+        // the app starts: the MCP server inside it answers
+        let server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+        send(call(4));
+        assert!(text(&output.wait_for(|m| m["id"] == 4)).contains("dbsrv"));
+
+        // the app stops (MCP access off / quit): the session ends, the relay answers again
+        drop(server);
+        std::thread::sleep(Duration::from_millis(100));
+        send(call(5));
+        assert_eq!(
+            text(&output.wait_for(|m| m["id"] == 5)),
+            molecp_catalog::mcp::NOT_RUNNING
+        );
+
+        // the app is back: list_changed without a request, then relayed calls again
+        let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+        output.wait_for(|m| m["method"] == "notifications/tools/list_changed");
+        send(call(6));
+        assert!(text(&output.wait_for(|m| m["id"] == 6)).contains("dbsrv"));
+        drop(writer);
+    });
+    // every request got exactly one answer
+    for id in 1..=6 {
+        assert_eq!(output.messages().iter().filter(|m| m["id"] == id).count(), 1, "id {id}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

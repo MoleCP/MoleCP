@@ -57,8 +57,6 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     target: s.target, request: s.request, details: s.details, status: s.status ?? "ok", error: s.error, ms: s.ms, bytes: s.bytes,
   }));
 
-  // one session of a former build (an AI client kept its MCP process across an app update)
-  let outdated: McpLogState["outdatedSessions"] = [{ pid: 4711, client: "Claude", build: null }];
   // live while MCP is on; day files only with "Write log files" (ADR 0040 addendum 2026-11-30)
   const recording = () => settings().mcpEnabled;
   const state = (): McpLogState => ({
@@ -68,7 +66,6 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
     recent: entries.slice(),
     files: files.filter((f) => f.bytes > 0 || f.day !== DAY),
     folder: "~/Library/Logs/MoleCP",
-    outdatedSessions: outdated,
   });
 
   function call() {
@@ -131,10 +128,6 @@ export function mcpLogHandlers(settings: () => Settings): Record<string, (a: Arg
 
   return {
     mcp_log_state: () => state(),
-    mcp_sessions_end: () => {
-      outdated = [];
-      return state();
-    },
     mcp_log_day: (a) => {
       const day = String(a.day ?? "");
       const before = typeof a.before === "number" ? a.before : null;

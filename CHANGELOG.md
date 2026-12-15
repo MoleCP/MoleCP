@@ -19,9 +19,13 @@ entries are sorted by build date, newest first.
   Detection and preview now keep one login while you set up logs (ended after 5 minutes without a click or when
   you leave the connection) – no new login or security key touch for every click. **Detect Logs…** remembers its
   result and offers **Read Again**.
+- **No more restarting your assistant after a MoleCP update**: MoleCP's MCP server now runs inside the app; the
+  process your assistant starts only passes messages through and reconnects by itself when MoleCP restarts. A call
+  that runs during the restart is answered with "call the tool again". **End Old Sessions** in Activity is gone.
+  Restart your assistants **once** after installing this build (their running process is still the former
+  version).
 - Claude Desktop shows tools that you switched on or added in MoleCP only after a restart (it ignores the
-  "tool list changed" notice that Claude Code follows). **End Old Sessions** ends only sessions of a former MoleCP
-  version; restart Claude Desktop afterwards.
+  "tool list changed" notice that Claude Code follows).
 
 ### Build 2026-12-14
 

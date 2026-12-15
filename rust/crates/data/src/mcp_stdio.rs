@@ -1,34 +1,32 @@
-//! `--mcp`: MCP server over stdio (JSON-RPC 2.0, one message per line) for Claude Code, Claude Desktop and Cursor.
-//! Read-only: the tools answer from the glossary and the catalog files; tunnels and
-//! queries are *requests* to the running app over the control socket (approval dialog, read-only check, the database
-//! login's password stays in the app – ADR 0015, 0019, 0025). Tool texts and scope rules: `molecp_catalog::mcp`.
+//! The MCP server (JSON-RPC 2.0, one message per line) for Claude Code, Claude Desktop, Codex and the other clients.
+//! It runs **inside the app** (ADR 0067): `molecp-cli --mcp` is only a relay (`mcp_relay`) that hands the client's
+//! lines to the control socket (`{"op":"mcpSession"}`), and the app runs [`run`] on that connection – so an app
+//! update changes the MCP server at once, and an assistant never keeps a former version. Read-only: the tools answer
+//! from the glossary and the catalog files; tunnels and queries go to the control handler (approval dialog,
+//! read-only check, the database login's password stays in the app – ADR 0015, 0019, 0025). Tool texts and scope
+//! rules: `molecp_catalog::mcp`.
 //!
 //! Every `tools/call` runs on a thread of its own (ADR 0066): an assistant that sends several calls in one turn gets
 //! them in parallel, within the user's limits (`Gate`: calls at once overall, per server, one per target); calls that
 //! wait for the user (`connect_server` waits up to 3 minutes for the tunnel) take no place. `run_parallel` runs a
 //! batch of reading calls and answers with all of them (or the finished ones after `wait` seconds).
-//! All output goes through one locked writer; a closed stdout (`BrokenPipe`) ends the loop quietly.
+//! All output goes through one locked writer; a closed output (`BrokenPipe`) ends the loop quietly.
 //!
-//! Remote tools (gateway, ADR 0034) change while a session runs – login, review, write access. The client reads
-//! `tools/list` once at its start, so a watcher thread compares the reviewed tools with the last listed ones and sends
-//! `notifications/tools/list_changed` (capability `listChanged`); seen 2026-11-26: tools confirmed after the
-//! assistant's start never reached it ("not available in this session").
+//! Tools change while a session runs – login, review, write access, switches in AI Assistants → Access. A watcher
+//! thread compares the offered tools with the last listed ones and sends `notifications/tools/list_changed`
+//! (capability `listChanged`); seen 2026-11-26: tools confirmed after the assistant's start never reached it. Claude
+//! Code re-lists on it, Claude Desktop does not (2026-12-15).
 //!
-//! MCP activity log (ADR 0040): every `tools/call` is announced to the app (`logStart`) and finished (`logEnd`); the
-//! app answers with a call id only while the log is on, and the control requests of that call carry it. The answer
-//! itself never leaves this process for the log – only its size in bytes, and the text of a failed call.
-//!
-//! Heartbeat (ADR 0040 addendum 2026-11-30): a `hello` to the app at start and every 30 s. Every control request
-//! carries this build (`control::send`), so after an app update the app lists this process as outdated even while
-//! the assistant is idle – before, only processes that happened to make a request were found and "End Old Sessions"
-//! missed the quiet ones.
+//! MCP activity log (ADR 0040): every `tools/call` is announced (`logStart`) and finished (`logEnd`); the handler
+//! answers with a call id only while the log is on, and the requests of that call carry it. The answer itself never
+//! goes to the log – only its size in bytes, and the text of a failed call.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use molecp_catalog::mcp::{self, CallContext, ToolCall};
@@ -41,13 +39,40 @@ use crate::control;
 use crate::glossary_store;
 use crate::updater::date_text;
 
-/// Where the MCP process finds the app and the files.
+/// How the MCP server reaches the control handler.
+#[derive(Clone)]
+pub enum Link {
+    /// Inside the app (ADR 0067): requests go straight to the handler; `requester` and `session` name the relay's
+    /// client (approval dialogs, activity log).
+    App {
+        handler: Arc<control::ControlHandler>,
+        requester: Option<String>,
+        session: u32,
+    },
+    /// Over the control socket (tests and tools that talk to a running app from outside).
+    Socket(PathBuf),
+}
+
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::App { requester, session, .. } => f
+                .debug_struct("App")
+                .field("requester", requester)
+                .field("session", session)
+                .finish_non_exhaustive(),
+            Self::Socket(path) => f.debug_tuple("Socket").field(path).finish(),
+        }
+    }
+}
+
+/// Where the MCP server finds the app and the files.
 #[derive(Debug, Clone)]
 pub struct McpEnv {
-    pub control_socket: PathBuf,
+    pub link: Link,
     pub catalog: CatalogStore,
     /// Glossary files of the settings (`glossaryPath` or the own copy, then `glossaryExtraPaths`) – used for the
-    /// `initialize` instructions and when the app does not name its glossaries.
+    /// `initialize` instructions and when the handler does not name its glossaries.
     pub default_glossaries: Vec<PathBuf>,
     /// `serverInfo.version`.
     pub version: String,
@@ -55,24 +80,46 @@ pub struct McpEnv {
     pub poll_interval: Duration,
     /// How long `connect_server` waits for the tunnel (180 s).
     pub connect_timeout: Duration,
-    /// How often the remote tools are compared with the listed ones (5 s); `None` = no watcher (tests).
+    /// How often the offered tools are compared with the listed ones (5 s); `None` = no watcher (tests).
     pub tool_watch: Option<Duration>,
-    /// How often this process says `hello` to the app (30 s); `None` = no heartbeat (tests).
-    pub heartbeat: Option<Duration>,
 }
 
 impl McpEnv {
-    /// Defaults of the real app: control socket, catalog folder, `glossaries` = the settings' glossary files.
-    pub fn new(default_glossaries: Vec<PathBuf>, version: &str) -> Self {
+    /// The session of one relay connection inside the app (ADR 0067).
+    pub fn in_app(
+        handler: Arc<control::ControlHandler>,
+        requester: Option<String>,
+        session: u32,
+        default_glossaries: Vec<PathBuf>,
+    ) -> Self {
         Self {
-            control_socket: control::default_socket_path(),
-            catalog: CatalogStore::default(),
+            catalog: handler.updater.store.clone(),
+            link: Link::App {
+                handler,
+                requester,
+                session,
+            },
             default_glossaries,
-            version: version.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             poll_interval: Duration::from_millis(500),
             connect_timeout: Duration::from_secs(mcp::CONNECT_TIMEOUT_SECS),
             tool_watch: Some(Duration::from_secs(5)),
-            heartbeat: Some(Duration::from_secs(30)),
+        }
+    }
+
+    /// One request to the control handler (`None` = no app answers – only over a socket).
+    pub fn request(&self, request: &Value) -> Option<Value> {
+        match &self.link {
+            Link::App { handler, requester, .. } => Some(handler.handle(request, requester.as_deref())),
+            Link::Socket(path) => control::send(path, request),
+        }
+    }
+
+    /// The client process the activity log names (the relay's pid inside the app).
+    fn session(&self) -> u32 {
+        match &self.link {
+            Link::App { session, .. } => *session,
+            Link::Socket(_) => std::process::id(),
         }
     }
 }
@@ -128,7 +175,7 @@ pub fn run(input: impl BufRead, output: impl Write + Send, env: &McpEnv) -> std:
             writer: Mutex::new(output),
         },
         watch: Mutex::new(ToolWatch::default()),
-        gate: Gate::default(),
+        gate: shared_gate(),
         batches: Batches::default(),
     };
     let done = AtomicBool::new(false);
@@ -136,9 +183,6 @@ pub fn run(input: impl BufRead, output: impl Write + Send, env: &McpEnv) -> std:
     std::thread::scope(|scope| {
         if let Some(interval) = env.tool_watch {
             scope.spawn(move || watch_tools(interval, env, &ctx.output, &ctx.watch, done));
-        }
-        if let Some(interval) = env.heartbeat {
-            scope.spawn(move || heartbeat(interval, env, done));
         }
         let result = serve(input, ctx, scope);
         done.store(true, Ordering::SeqCst);
@@ -151,23 +195,8 @@ struct Ctx<'a, W: Write> {
     env: &'a McpEnv,
     output: Output<W>,
     watch: Mutex<ToolWatch>,
-    gate: Gate,
+    gate: &'static Gate,
     batches: Batches,
-}
-
-/// `hello` to the app at start and every `interval` until stdin ends – the app learns this process and its build
-/// (`mcp_sessions`). No app running: the request just fails.
-fn heartbeat(interval: Duration, env: &McpEnv, done: &AtomicBool) {
-    let step = Duration::from_millis(250);
-    let mut waited = interval;
-    while !done.load(Ordering::SeqCst) {
-        if waited >= interval {
-            waited = Duration::ZERO;
-            let _ = control::send(&env.control_socket, &json!({"op": "hello"}));
-        }
-        std::thread::sleep(step);
-        waited += step;
-    }
 }
 
 /// Tells the client when the reviewed remote tools differ from the ones it listed (until stdin ends).
@@ -362,7 +391,13 @@ fn dispatch(name: &str, arguments: &Value, env: &McpEnv, tag: Option<&str>) -> V
 
 /// The user's limits, read from the app before every call (a change applies to the next call).
 fn limits(env: &McpEnv) -> parallel::Limits {
-    parallel::Limits::from_reply(control::send(&env.control_socket, &json!({"op": "parallel"})).as_ref())
+    parallel::Limits::from_reply(env.request(&json!({"op": "parallel"})).as_ref())
+}
+
+/// The app's gate (sessions run inside the app since ADR 0067).
+fn shared_gate() -> &'static Gate {
+    static GATE: std::sync::OnceLock<Gate> = std::sync::OnceLock::new();
+    GATE.get_or_init(Gate::default)
 }
 
 #[derive(Debug, Default)]
@@ -372,8 +407,9 @@ struct GateState {
     servers: HashMap<String, u32>,
 }
 
-/// The places for calls of this MCP process: `overall` at once, `per_server` per server, one per exact target (two
-/// runs on one log source or database would share its session).
+/// The places for calls: `overall` at once, `per_server` per server, one per exact target (two runs on one log
+/// source or database would share its session). One gate for every session of the app (ADR 0067) – two assistants
+/// together stay within the limits too.
 #[derive(Debug, Default)]
 struct Gate {
     state: Mutex<GateState>,
@@ -487,7 +523,7 @@ impl Batch {
     }
 }
 
-/// Batches of this MCP process until they are collected (kept at most [`BATCH_KEEP`] after they finished).
+/// Batches of this session until they are collected (kept at most [`BATCH_KEEP`] after they finished).
 #[derive(Debug, Default)]
 struct Batches {
     next: Mutex<u32>,
@@ -675,7 +711,7 @@ fn collect_parallel<W: Write + Send>(arguments: &Value, ctx: &Ctx<'_, W>) -> Val
 /// off). Both change at runtime (summaries "Never", reviews) – the watcher compares this list.
 fn remote_tools(env: &McpEnv) -> Vec<Value> {
     let list = |op: &str| {
-        control::send(&env.control_socket, &json!({"op": op}))
+        env.request(&json!({"op": op}))
             .and_then(|r| r.get("tools").and_then(Value::as_array).cloned())
             .unwrap_or_default()
     };
@@ -693,14 +729,14 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
 /// Announces a tool call to the app: the call id while the activity log is on, `None` otherwise (or no app).
 /// `batch`: the batch id and the part's number (`None` = the `run_parallel` call itself) – ADR 0066.
 fn log_start(name: &str, arguments: &Value, env: &McpEnv, batch: Option<(&str, Option<u32>)>) -> Option<String> {
-    let mut request = json!({"op": "logStart", "tool": name, "arguments": arguments, "session": std::process::id()});
+    let mut request = json!({"op": "logStart", "tool": name, "arguments": arguments, "session": env.session()});
     if let (Some((batch, part)), Some(object)) = (batch, request.as_object_mut()) {
         object.insert("batch".to_owned(), json!(batch));
         if let Some(part) = part {
             object.insert("part".to_owned(), json!(part));
         }
     }
-    control::send(&env.control_socket, &request)?
+    env.request(&request)?
         .get("call")
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -727,10 +763,8 @@ fn log_end(call: &str, result: &Value, elapsed: Duration, waited: Duration, env:
     let bytes = result.to_string().len();
     let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
     let waited = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
-    let _ = control::send(
-        &env.control_socket,
-        &json!({"op": "logEnd", "call": call, "error": error, "ms": ms, "bytes": bytes, "waited": waited}),
-    );
+    let _ =
+        env.request(&json!({"op": "logEnd", "call": call, "error": error, "ms": ms, "bytes": bytes, "waited": waited}));
 }
 
 /// A control request carrying the call id of the activity log (the app attaches what it executes).
@@ -743,10 +777,10 @@ fn tagged(mut request: Value, call: Option<&str>) -> Value {
 
 /// A file tool call through the app (approval, login and reading happen there).
 fn file_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": "files", "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(
+        json!({"op": "files", "name": name, "arguments": arguments}),
+        call,
+    )) else {
         return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
     };
     let text = reply
@@ -771,10 +805,7 @@ fn file_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) ->
 /// A tool answered by the app with one text (configuration changes, ADR 0065: the proposal waits for the user's
 /// decision in the app's dialog).
 fn app_text_call(op: &str, name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": op, "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(json!({"op": op, "name": name, "arguments": arguments}), call)) else {
         return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
     };
     let text = reply
@@ -789,10 +820,10 @@ fn app_text_call(op: &str, name: &str, arguments: &Value, env: &McpEnv, call: Op
 
 /// A monitor tool (ADR 0058): answered by the app from the last results – never a new request.
 fn monitor_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": "monitor", "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(
+        json!({"op": "monitor", "name": name, "arguments": arguments}),
+        call,
+    )) else {
         return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
     };
     let text = reply
@@ -807,10 +838,10 @@ fn monitor_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>)
 
 /// An API tool (ADR 0060): answered by the app – the description, review, login and request stay there.
 fn api_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": "api", "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(
+        json!({"op": "api", "name": name, "arguments": arguments}),
+        call,
+    )) else {
         return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
     };
     let text = reply
@@ -826,10 +857,10 @@ fn api_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> 
 /// A remote tool call through the app (approval, tunnel, token stay there); the remote result goes back as it is.
 fn remote_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
     let text_result = |text: &str| json!({"content": [{"type": "text", "text": text}], "isError": true});
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": "remoteCall", "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(
+        json!({"op": "remoteCall", "name": name, "arguments": arguments}),
+        call,
+    )) else {
         return text_result(mcp::NOT_RUNNING);
     };
     if let Some(result) = reply.get("result").filter(|r| r.get("content").is_some()) {
@@ -877,11 +908,11 @@ fn api_hint(arguments: &Value, env: &McpEnv) -> String {
     if keywords.trim().is_empty() {
         return String::new();
     }
-    let hits: Vec<(String, String)> =
-        control::send(&env.control_socket, &json!({"op": "apiFind", "keywords": keywords}))
-            .and_then(|r| r.get("hits").cloned())
-            .and_then(|h| serde_json::from_value(h).ok())
-            .unwrap_or_default();
+    let hits: Vec<(String, String)> = env
+        .request(&json!({"op": "apiFind", "keywords": keywords}))
+        .and_then(|r| r.get("hits").cloned())
+        .and_then(|h| serde_json::from_value(h).ok())
+        .unwrap_or_default();
     if hits.is_empty() {
         return String::new();
     }
@@ -899,27 +930,27 @@ fn log_hint(arguments: &Value, env: &McpEnv) -> String {
     if keywords.trim().is_empty() {
         return String::new();
     }
-    let hits: Vec<(String, String)> =
-        control::send(&env.control_socket, &json!({"op": "logFind", "keywords": keywords}))
-            .and_then(|r| r.get("hits").cloned())
-            .and_then(|h| serde_json::from_value(h).ok())
-            .unwrap_or_default();
+    let hits: Vec<(String, String)> = env
+        .request(&json!({"op": "logFind", "keywords": keywords}))
+        .and_then(|r| r.get("hits").cloned())
+        .and_then(|h| serde_json::from_value(h).ok())
+        .unwrap_or_default();
     molecp_logs::tools::keyword_pointer(&hits)
 }
 
 /// "Server logs: n log sources" for `list_servers` – an assistant asked for logs looks there first.
 fn log_overview(env: &McpEnv) -> String {
-    control::send(&env.control_socket, &json!({"op": "logOverview"}))
+    env.request(&json!({"op": "logOverview"}))
         .and_then(|r| r.get("text").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_default()
 }
 
 /// A log tool (ADR 0062): answered by the app – access, login and the run on the server stay there.
 fn log_tool_call(name: &str, arguments: &Value, env: &McpEnv, call: Option<&str>) -> Value {
-    let Some(reply) = control::send(
-        &env.control_socket,
-        &tagged(json!({"op": "logs", "name": name, "arguments": arguments}), call),
-    ) else {
+    let Some(reply) = env.request(&tagged(
+        json!({"op": "logs", "name": name, "arguments": arguments}),
+        call,
+    )) else {
         return json!({"content": [{"type": "text", "text": mcp::NOT_RUNNING}], "isError": true});
     };
     let text = reply
@@ -946,8 +977,7 @@ pub fn call(name: &str, arguments: &Value, env: &McpEnv) -> Answer {
 
 /// [`call`] with the activity log's call id on the control requests.
 fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&str>) -> Answer {
-    let socket = &env.control_socket;
-    let Some(info) = control::send(socket, &json!({"op": "servers", "all": true})) else {
+    let Some(info) = env.request(&json!({"op": "servers", "all": true})) else {
         return Answer::error(mcp::NOT_RUNNING);
     };
     let glossary_paths: Vec<PathBuf> = match info.get("glossaries").and_then(Value::as_array) {
@@ -967,7 +997,7 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
         ToolCall::Connect { server, prefix } => prefixed(&prefix, &connect(&server, env, log_call)),
         ToolCall::Refresh { server } => {
             let id = server.get("id").and_then(Value::as_str).unwrap_or_default();
-            match control::send(socket, &tagged(mcp::refresh_request(id), log_call)) {
+            match env.request(&tagged(mcp::refresh_request(id), log_call)) {
                 None => Answer::error(mcp::NOT_RUNNING),
                 Some(reply) => mcp::refresh_answer(&reply),
             }
@@ -975,7 +1005,7 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
         ToolCall::Browse { server, prefix } => {
             let answer = match mcp::browse_request(&server, arguments) {
                 Err(answer) => answer,
-                Ok(request) => match control::send(socket, &tagged(request, log_call)) {
+                Ok(request) => match env.request(&tagged(request, log_call)) {
                     None => Answer::error(mcp::NOT_RUNNING),
                     Some(reply) => mcp::query_answer(&reply),
                 },
@@ -983,13 +1013,13 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
             prefixed(&prefix, &answer)
         }
         ToolCall::Describe { answer, server, table } => {
-            let reply = control::send(socket, &tagged(mcp::structure_request(&server, &table), log_call));
+            let reply = env.request(&tagged(mcp::structure_request(&server, &table), log_call));
             mcp::with_structure(answer, &server, reply.as_ref())
         }
         ToolCall::Query { server, prefix } => {
             let answer = match mcp::query_request(&server, arguments) {
                 Err(answer) => answer,
-                Ok(request) => match control::send(socket, &tagged(request, log_call)) {
+                Ok(request) => match env.request(&tagged(request, log_call)) {
                     None => Answer::error(mcp::NOT_RUNNING),
                     Some(reply) => mcp::query_answer(&reply),
                 },
@@ -1002,7 +1032,7 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
 /// Asks the app to connect, then waits for the tunnel (the user approves and logs in with the security key).
 fn connect(server: &Value, env: &McpEnv, log_call: Option<&str>) -> Answer {
     let id = server.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let Some(reply) = control::send(&env.control_socket, &tagged(mcp::connect_request(&id), log_call)) else {
+    let Some(reply) = env.request(&tagged(mcp::connect_request(&id), log_call)) else {
         return Answer::error(mcp::NOT_RUNNING);
     };
     if let Some(done) = mcp::connect_answer(&id, &reply) {
@@ -1012,7 +1042,7 @@ fn connect(server: &Value, env: &McpEnv, log_call: Option<&str>) -> Answer {
     let mut last = String::new();
     while Instant::now() < deadline {
         std::thread::sleep(env.poll_interval);
-        let Some(info) = control::send(&env.control_socket, &json!({"op": "servers", "all": true})) else {
+        let Some(info) = env.request(&json!({"op": "servers", "all": true})) else {
             continue;
         };
         let servers = info

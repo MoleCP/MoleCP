@@ -62,7 +62,7 @@ colored badges do not fit template images, a title text ("✦ 2") would change i
 touch keeps the hand icon on macOS. No animation (every frame would be an icon swap over D-Bus / the status item) and
 no "failed" badge that stays (the Activity tab shows that) – the badge is a "something is reading now" light.
 
-**Addendum 2026-11-30 – MCP processes of a former build (translated user report: "the activity of what ran through
+**Addendum 2026-11-30 (superseded by ADR 0067 – the MCP server now runs inside the app) – MCP processes of a former build (translated user report: "the activity of what ran through
 MoleCP was not shown"):** the entries come from the `--mcp` process, and a client keeps that process across an app
 update – it still ran the former `molecp-cli` and nothing reached the log, while a fresh process logged at once.
 `control::send` adds `"build"` (`molecp_data::mcp_sessions::BUILD` = package version + `MOLECP_BUILD_TIME`, the same

@@ -210,14 +210,14 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
-| `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel) |
-| `data/src/mcp_stdio.rs` | `molecp-cli --mcp`: stdio MCP server – every tool call on its own thread behind the `Gate`, `run_parallel` batches (ADR 0066) |
+| `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel, `mcpSession` connections of the relay – ADR 0067) |
+| `data/src/mcp_stdio.rs` | The MCP server, run inside the app on a relay's session (ADR 0067; `Link::App` → the control handler) – every tool call on its own thread behind the `Gate`, `run_parallel` batches (ADR 0066) |
+| `data/src/mcp_relay.rs` | `molecp-cli --mcp` (ADR 0067): small, stable relay stdio ↔ control socket session – reconnects after an app restart, answers itself while no app runs |
 | `data/src/registration.rs` | MCP registration: `Client` = the one table of AI clients (Claude Code, Claude Desktop, Codex, VS Code, Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode – name, config file, format, setup kind, detection); add a client only there |
 | `data/src/access.rs` / `data/src/ids.rs` | Traits the app implements for this crate; ids for logins/query tabs (re-export of `platform::ids`) |
 | `data/src/remote.rs` | Remote MCP servers (ADR 0034): HTTP over the system curl (request on stdin), sessions, OAuth login, tool cache, review |
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
-| `data/src/mcp_sessions.rs` | MCP processes of a former build (ADR 0040 addendum 2026-11-30): build id sent with every control request, outdated `--mcp` peers, "End Old Sessions" |
 | `data/src/proposals.rs` | `read_config` / `propose_config_change` (ADR 0065): areas the user allowed (`aiChanges`), validation like an import, refusal without a dialog, the dialog view, waiting proposals per assistant, apply through the normal save paths (connections via `TunnelInfo::save_connections`, Monitor, glossary files) |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
 | `data/src/monitor.rs` | Monitor runner (ADR 0058): store, scheduler (≤ 4 parallel), one curl per request (config + secrets on stdin), OAuth client credentials, states + history, notifications through a hook, `monitor_status` / `monitor_page` |

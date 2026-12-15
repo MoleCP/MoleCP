@@ -13,7 +13,7 @@ the slowest in a row, and an assistant had no way to ask for a fan-out itself. L
 and closed their own file session – one login (security key: one touch) per click.
 
 **Decision – parallel calls:**
-- **Every `tools/call` runs on its own thread** of the `--mcp` process; replies go out when they are done (JSON-RPC
+- **Every `tools/call` runs on its own thread** of the MCP server (inside the app since ADR 0067 – one gate for all assistants); replies go out when they are done (JSON-RPC
   ids pair them). A `Gate` in the process limits what runs at once: overall (default 4, 1–8), per server (default
   2, 1–4) and **one call per exact target** (the activity log's target – the same database, log, file source), so
   an assistant never runs two queries on one database connection or two jq runs over one log at the same time.
@@ -32,7 +32,7 @@ and closed their own file session – one login (security key: one touch) per cl
   enabling a feature needed a restart of Claude Desktop, Claude Code re-lists at once) – a stable list avoids
   that for this feature.
 - **Settings** `mcpParallel { enabled (true), overall, perServer, maxCalls, waitSeconds }`, AI Assistants →
-  Access → **Parallel requests**; the `--mcp` process asks the app (control op `parallel`) per batch and per call,
+  Access → **Parallel requests**; the MCP server reads them (control op `parallel`) per batch and per call,
   so a change applies without restarting the assistant. The values are clamped by `parallel::Limits::clamped` on
   both sides.
 - **Activity / log** (0040): each part is an entry of its own with `batch` (id), `part` (1…n) and `waitedMs` (time

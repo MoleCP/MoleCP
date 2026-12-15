@@ -496,10 +496,6 @@ impl AppCore {
         control_handler.set_monitor(monitor.clone());
         control_handler.set_apis(apis.clone());
         control_handler.set_logs(logs.clone());
-        let session_events = app.clone();
-        control_handler.sessions.set_on_change(Box::new(move || {
-            let _ = session_events.emit("mcp-sessions", serde_json::json!({}));
-        }));
 
         let core = Self {
             app: app.clone(),
@@ -529,11 +525,6 @@ impl AppCore {
             eprintln!("{e}");
         }
         core
-    }
-
-    /// MCP processes of a former build that talked to the control socket (MCP → Activity).
-    pub fn mcp_sessions(&self) -> &Arc<molecp_data::mcp_sessions::McpSessions> {
-        &self.control_handler.sessions
     }
 
     /// Starts or stops the MCP control socket (AI Assistants → Access applies at once – before 2026-11-29 it needed a

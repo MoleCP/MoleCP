@@ -42,8 +42,6 @@ function openLogSettings() {
   void api.openMainWindow("access");
 }
 /** MCP processes of a former build (still running after an app update): their calls are missing below */
-const outdated = computed(() => state.value?.outdatedSessions ?? []);
-const outdatedClients = computed(() => [...new Set(outdated.value.map((s) => s.client || "AI assistant"))].join(", "));
 const totalBytes = computed(() => (state.value?.files ?? []).reduce((sum, f) => sum + f.bytes, 0));
 
 // `now` drives pulses and the one-minute window: fast while something moves, slow otherwise, never while hidden
@@ -250,21 +248,6 @@ async function doDelete() {
       <button class="d-icon-btn" :disabled="!state?.files.length && !act.live.length" v-dtip="state?.files.length ? `Delete the log (${sizeText(totalBytes)})` : 'Clear the calls shown here'" aria-label="Delete Log" @click="confirmDelete = true"><Icon name="trash" :size="14" /></button>
     </div>
 
-    <div v-if="outdated.length" class="d-row outdated" role="status">
-      <Icon name="warning" :size="14" style="flex: none" />
-      <span class="d-grow">
-        {{ outdated.length === 1 ? "An AI assistant session uses" : `${outdated.length} AI assistant sessions use` }} an older
-        MoleCP version ({{ outdatedClients }}) – their calls are not recorded here and they miss newer tools.
-      </span>
-      <button
-        class="d-btn"
-        :disabled="act.ending"
-        v-dtip="'Ends these MoleCP processes. Then reconnect MoleCP in the assistant – Claude Code: /mcp, Claude Desktop: restart it'"
-        @click="act.endOldSessions()"
-      >
-        <Icon name="stop" :size="12" />End Old Sessions
-      </button>
-    </div>
 
     <div v-if="state && !recording && !act.live.length && act.view === 'live'" class="d-center d-col off">
       <Icon name="eye" :size="22" class="d-muted" />
@@ -394,8 +377,6 @@ async function doDelete() {
 
 <style scoped>
 .head { flex: none; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--d-line); }
-.outdated { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); color: var(--d-warn); font-size: 12px; line-height: 1.4; }
-.outdated .d-btn { flex: none; }
 .filters { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); }
 .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--d-accent); color: var(--d-accent); background: none; border-radius: 10px; padding: 0 8px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
 .chip:hover { background: var(--d-accent-soft); }

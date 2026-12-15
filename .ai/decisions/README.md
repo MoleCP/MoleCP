@@ -72,3 +72,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0064 | Windows: Win32-OpenSSH with Direct logins, named pipes, Credential Manager, Windows 10 22H2+ |
 | 0065 | Configuration changes proposed by AI assistants (connections, Monitor checks, glossary terms): opt-in per area, a dialog with the diff and risks, applied only by the user's click, never deleted |
 | 0066 | Parallel MCP calls: every tool call on its own thread with overall / per-server / per-target caps, `run_parallel` + `run_parallel_result` batches shown grouped in Activity; one editor session per connection for setting up logs, "Add Logs from Server…" multi-select |
+| 0067 | `molecp-cli --mcp` is a relay to the MCP server inside the app (`mcpSession` on the control socket): app updates reach running assistants, no "End Old Sessions" – supersedes the 0040 addendum 2026-11-30 |
