@@ -319,19 +319,25 @@ const tlsTip =
         </FormRow>
         <FormRow label="Read">
           <Segmented
-            :model-value="module.sqliteLocal ? 'local' : 'server'"
-            :options="[{ value: 'server', label: 'on the server (recommended)' }, { value: 'local', label: 'on this computer' }]"
-            @update:model-value="module.sqliteLocal = $event === 'local'; cs.touch()"
+            v-model="module.sqliteProcess"
+            :options="[
+              { value: 'auto', label: 'automatically (recommended)' },
+              { value: 'server', label: 'on the server' },
+              { value: 'local', label: 'on this computer' },
+            ]"
+            @update:model-value="cs.touch()"
           />
         </FormRow>
         <FormRow>
           <span class="muted small">{{
-            module.sqliteLocal
+            module.sqliteProcess === "local"
               ? "A copy of the file is fetched over SSH and read with sqlite3 on this computer – nothing has to be installed on the server."
-              : "sqlite3 runs on the server (version 3.37 or newer must be installed there); only results travel."
+              : module.sqliteProcess === "server"
+                ? "sqlite3 runs on the server (version 3.37 or newer must be installed there); only results travel."
+                : "On the server when sqlite3 3.37 or newer is installed there (only results travel), else a copy is fetched and read on this computer. Test shows which way was chosen."
           }}</span>
         </FormRow>
-        <template v-if="module.sqliteLocal">
+        <template v-if="module.sqliteProcess !== 'server'">
           <FormRow label="Cache">
             <input v-model="module.cacheHours" class="port" inputmode="numeric" placeholder="24" v-tip="'Hours the copy is kept – 0 = fetch it for every query'" />
             <span class="muted">hours – encrypted unless you switch it off under Your settings</span>

@@ -917,21 +917,29 @@ fn sqlite_connection(
         })?)
     };
     let settings = app.settings();
-    let client = if on_this_computer || file.process == SqliteProcess::Local {
-        Some(
-            client_path(DatabaseEngine::Sqlite, settings.client_setting(DatabaseEngine::Sqlite)).ok_or_else(|| {
-                DatabaseError::new(format!(
-                    "No sqlite3 on this computer – install it with `{}` or set the path in Settings → Tools.",
-                    install_hint(DatabaseEngine::Sqlite)
-                ))
-            })?,
-        )
+    let local_client = || client_path(DatabaseEngine::Sqlite, settings.client_setting(DatabaseEngine::Sqlite));
+    let client = if file.process == SqliteProcess::Auto && !on_this_computer {
+        // only needed when the server cannot read the file – the error then names both ways (ADR 0052 addendum)
+        local_client()
+    } else if on_this_computer || file.process == SqliteProcess::Local {
+        Some(local_client().ok_or_else(|| {
+            DatabaseError::new(format!(
+                "No sqlite3 on this computer – install it with `{}` or set the path in Settings → Tools.",
+                install_hint(DatabaseEngine::Sqlite)
+            ))
+        })?)
     } else {
         None
     };
     // encryption switched off for this database on this device: no key needed (ADR 0052 addendum 2026-12-03)
     let plain = settings.sqlite_cache_plain.contains(&source.id);
-    let key = (!on_this_computer && !plain && file.process == SqliteProcess::Local && file.cache_hours > 0)
+    // `auto` before its probe may still read a copy: the key is made then (once, never prompting)
+    let may_copy = match file.process {
+        SqliteProcess::Local => true,
+        SqliteProcess::Server => false,
+        SqliteProcess::Auto => crate::sqlite::auto_choice(&source.id).is_none_or(|c| !c.on_server),
+    };
+    let key = (!on_this_computer && !plain && may_copy && file.cache_hours > 0)
         .then(|| sqlite_cache_key(secrets))
         .flatten();
     let runtime = molecp_platform::paths::app_runtime_dir();

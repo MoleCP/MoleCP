@@ -432,8 +432,11 @@ pub enum ForwardKind {
 /// Where a `SQLite` file is read (ADR 0052).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SqliteProcess {
-    /// `sqlite3` on the server over the connection's ssh login (recommended – needs sqlite3 there).
+    /// Default (ADR 0052 addendum 2026-12-15): `sqlite3` on the server when a probe finds 3.37 or newer there, else a
+    /// copy read on this computer – decided once per app run and module (`molecp_data::sqlite`).
     #[default]
+    Auto,
+    /// `sqlite3` on the server over the connection's ssh login – never a copy, an error when sqlite3 is missing.
     Server,
     /// A copy fetched to this computer (cached encrypted) and read with the local `sqlite3`.
     Local,
@@ -442,6 +445,7 @@ pub enum SqliteProcess {
 impl SqliteProcess {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::Server => "server",
             Self::Local => "local",
         }
@@ -449,6 +453,7 @@ impl SqliteProcess {
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "auto" => Some(Self::Auto),
             "server" => Some(Self::Server),
             "local" => Some(Self::Local),
             _ => None,

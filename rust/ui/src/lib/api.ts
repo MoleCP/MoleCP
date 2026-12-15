@@ -690,7 +690,7 @@ export interface ModuleDraft {
   target: string;
   dataTab: boolean;
   /** database, SQLite (ADR 0052): read a copy on this computer instead of sqlite3 on the server. */
-  sqliteLocal: boolean;
+  sqliteProcess: "auto" | "server" | "local";
   /** SQLite: cache hours of the local copy, whole number ("" = 24). */
   cacheHours: string;
   /** ClickHouse: `protocol: http` – curl and the HTTP port (8123) instead of clickhouse-client (no Windows build). */

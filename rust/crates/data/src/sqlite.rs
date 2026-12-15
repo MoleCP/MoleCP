@@ -73,6 +73,57 @@ impl Drop for DownloadGuard<'_> {
     }
 }
 
+/// How a `process: auto` module is read (ADR 0052 addendum 2026-12-15) – the probe's outcome, per database source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoChoice {
+    /// `sqlite3` on the server; `false` = a copy read on this computer.
+    pub on_server: bool,
+    /// What the probe found (`sqlite3 3.45.1 on the server`, `no sqlite3 on the server`, …).
+    pub reason: String,
+}
+
+/// Probe outcomes of this app run: decided once per source – the server's tools rarely change, and a probe before
+/// every query would cost an ssh round trip each. "Test" in Connections probes again (`forget_choice`), and a
+/// server read that fails because sqlite3 went away probes again too.
+static CHOICES: Mutex<BTreeMap<String, AutoChoice>> = Mutex::new(BTreeMap::new());
+
+/// The choice of a `process: auto` source once a read decided it (`None` before the first read).
+pub fn auto_choice(source: &str) -> Option<AutoChoice> {
+    CHOICES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(source)
+        .cloned()
+}
+
+/// Probe the server again on the next read.
+pub fn forget_choice(source: &str) {
+    CHOICES.lock().unwrap_or_else(PoisonError::into_inner).remove(source);
+}
+
+fn set_choice(source: &str, choice: AutoChoice) {
+    CHOICES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(source.to_owned(), choice);
+}
+
+/// The probe command: the fixed script through `sh -c` (the login shell may be fish or csh), quoted like every
+/// remote command.
+pub fn probe_command() -> Result<String, String> {
+    Ok(format!("sh -c {}", molecp_ssh::remote_cmd::quote(sqlite::PROBE)?))
+}
+
+/// May this source end up reading a copy on this computer (cache settings, the local `sqlite3`)? `auto` only once
+/// its probe chose the copy.
+pub fn reads_copy(source: &str, process: SqliteProcess) -> bool {
+    match process {
+        SqliteProcess::Local => true,
+        SqliteProcess::Server => false,
+        SqliteProcess::Auto => auto_choice(source).is_some_and(|c| !c.on_server),
+    }
+}
+
 /// The remote command (`ssh <alias> -- <command>`): the path is the only value reaching the server's shell and goes
 /// through `remote_cmd::quote` (single quotes, control characters refused).
 pub fn remote_command(path: &str) -> Result<String, String> {
@@ -215,41 +266,104 @@ impl SqliteAccess {
         }
         let path = self.open()?;
         match self.file.process {
-            SqliteProcess::Server => {
-                let command = remote_command(&path)?;
-                let out = self
-                    .files()?
-                    .run(
-                        &self.session(),
-                        &command,
-                        sqlite::script(statement, max_rows).as_bytes(),
-                    )
-                    .map_err(|e| server_error(&e))?;
-                Ok(sqlite::parse(&out))
-            }
-            SqliteProcess::Local => {
-                let client = self.client.as_ref().ok_or_else(|| {
-                    format!(
-                        "No sqlite3 on this computer – install it with `{}`",
-                        crate::db::install_hint(molecp_core::models::DatabaseEngine::Sqlite)
-                    )
-                })?;
-                match self.copy(&path)? {
-                    Copy::File(file) => run_local(client, LocalDatabase::File(&file), statement, max_rows),
-                    Copy::Bytes(bytes) => {
-                        let memory = molecp_platform::memfile::MemFile::create("molecp-sqlite", &bytes, &self.temp_dir)
-                            .map_err(|e| format!("Could not prepare the copy: {e}"))?;
-                        drop(bytes);
-                        run_local(client, LocalDatabase::Copy(memory.path()), statement, max_rows)
-                    }
+            SqliteProcess::Server => self.run_on_server(&path, statement, max_rows),
+            SqliteProcess::Local => self.run_on_copy(&path, statement, max_rows, None),
+            SqliteProcess::Auto => {
+                let choice = match auto_choice(&self.source) {
+                    Some(choice) => choice,
+                    None => self.probe()?,
+                };
+                if !choice.on_server {
+                    return self.run_on_copy(&path, statement, max_rows, Some(&choice.reason));
                 }
+                match self.run_on_server(&path, statement, max_rows) {
+                    // sqlite3 gone since the probe (uninstalled, other host behind the name): decide again once
+                    Err(error) if is_missing_sqlite(&error) => {
+                        forget_choice(&self.source);
+                        let choice = self.probe()?;
+                        if choice.on_server {
+                            self.run_on_server(&path, statement, max_rows)
+                        } else {
+                            self.run_on_copy(&path, statement, max_rows, Some(&choice.reason))
+                        }
+                    }
+                    result => result,
+                }
+            }
+        }
+    }
+
+    /// `process: auto`: asks the server which `sqlite3` it has and remembers the outcome for this app run. A probe
+    /// that could not run (no answer) chooses the copy for this read without remembering it.
+    fn probe(&self) -> Result<AutoChoice, String> {
+        let command = probe_command()?;
+        match self.files()?.run(&self.session(), &command, b"") {
+            Ok(out) => {
+                let probe = sqlite::ServerProbe::parse(&out);
+                let choice = AutoChoice {
+                    on_server: probe.usable(),
+                    reason: probe.reason(),
+                };
+                set_choice(&self.source, choice.clone());
+                Ok(choice)
+            }
+            Err(error) => Ok(AutoChoice {
+                on_server: false,
+                reason: format!("the server answered no command ({})", first_line(&error)),
+            }),
+        }
+    }
+
+    fn run_on_server(&self, path: &str, statement: &str, max_rows: i64) -> Result<TabularResult, String> {
+        let command = remote_command(path)?;
+        let out = self
+            .files()?
+            .run(
+                &self.session(),
+                &command,
+                sqlite::script(statement, max_rows).as_bytes(),
+            )
+            .map_err(|e| server_error(&e))?;
+        Ok(sqlite::parse(&out))
+    }
+
+    /// Reads the copy; `auto` names why the server could not read the file itself (`process: auto`).
+    fn run_on_copy(
+        &self,
+        path: &str,
+        statement: &str,
+        max_rows: i64,
+        auto: Option<&str>,
+    ) -> Result<TabularResult, String> {
+        let client = self.client.as_ref().ok_or_else(|| {
+            let install = crate::db::install_hint(molecp_core::models::DatabaseEngine::Sqlite);
+            match auto {
+                Some(reason) => format!(
+                    "The file cannot be read on the server ({reason}) and this computer has no sqlite3 for a copy – \
+                     install sqlite3 3.37 or newer on the server, or here with `{install}`"
+                ),
+                None => format!("No sqlite3 on this computer – install it with `{install}`"),
+            }
+        })?;
+        match self.copy(path, auto)? {
+            Copy::File(file) => run_local(client, LocalDatabase::File(&file), statement, max_rows),
+            Copy::Bytes(bytes) => {
+                let memory = molecp_platform::memfile::MemFile::create("molecp-sqlite", &bytes, &self.temp_dir)
+                    .map_err(|e| format!("Could not prepare the copy: {e}"))?;
+                drop(bytes);
+                run_local(client, LocalDatabase::Copy(memory.path()), statement, max_rows)
             }
         }
     }
 
     /// The copy: the cached one while the remote file is unchanged and the hours did not pass, else a fresh
     /// download (cached again – encrypted, or as a plain file when the user switched the encryption off).
-    fn copy(&self, path: &str) -> Result<Copy, String> {
+    fn copy(&self, path: &str, auto: Option<&str>) -> Result<Copy, String> {
+        // where a too big file can be read instead
+        let instead = match auto {
+            Some(reason) => format!("{reason} – install sqlite3 3.37 or newer there to read it on the server"),
+            None => "read it on the server (process: server)".to_owned(),
+        };
         let stat = self.files()?.stat(&self.session(), path)?;
         let state = format!(
             "{} {}",
@@ -274,7 +388,7 @@ impl SqliteAccess {
             .is_some_and(|s| usize::try_from(s).map_or(true, |s| s > MAX_COPY))
         {
             return Err(format!(
-                "The file is larger than {} MB – read it on the server (process: server)",
+                "The file is larger than {} MB, too big for a copy on this computer – {instead}",
                 MAX_COPY / 1024 / 1024
             ));
         }
@@ -291,7 +405,7 @@ impl SqliteAccess {
             !too_big
         })?;
         if too_big {
-            return Err("The file grew beyond the copy limit – read it on the server (process: server)".into());
+            return Err(format!("The file grew beyond the copy limit – {instead}"));
         }
         // a cache that cannot be written only costs the next download
         if hours > 0 {
@@ -332,15 +446,34 @@ pub fn local_modified(path: &str) -> Option<i64> {
 
 /// sqlite3 missing on the server is the common first-time error – say what to do.
 fn server_error(error: &str) -> String {
-    if error.contains("sqlite3: command not found") || error.contains("sqlite3: not found") {
-        "sqlite3 is not installed on the server – install it there (e.g. apt install sqlite3), or read a copy on this \
-         computer (Processing: on this computer)"
+    if is_not_installed(error) {
+        "sqlite3 is not installed on the server – install it there (e.g. apt install sqlite3), or let MoleCP decide \
+         (Read: automatically) to read a copy on this computer"
             .to_owned()
-    } else if error.contains("unknown option: -safe") || error.contains("-safe") && error.contains("unknown") {
-        "The server's sqlite3 is older than 3.37 (no safe mode) – update it, or read a copy on this computer".to_owned()
+    } else if is_too_old(error) {
+        "The server's sqlite3 is older than 3.37 (no safe mode) – update it, or let MoleCP decide (Read: \
+         automatically) to read a copy on this computer"
+            .to_owned()
     } else {
         error.to_owned()
     }
+}
+
+fn is_not_installed(error: &str) -> bool {
+    error.contains("sqlite3: command not found") || error.contains("sqlite3: not found")
+}
+
+fn is_too_old(error: &str) -> bool {
+    error.contains("unknown option: -safe") || error.contains("-safe") && error.contains("unknown")
+}
+
+/// A server read failed because sqlite3 is missing or too old (the texts of `server_error`).
+fn is_missing_sqlite(error: &str) -> bool {
+    error.starts_with("sqlite3 is not installed on the server") || error.starts_with("The server's sqlite3 is older")
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default().trim()
 }
 
 /// Encrypted copies of fetched files: `<dir>/<source>.bin` (0600), the plain text never on disk.
@@ -477,6 +610,140 @@ impl SqliteCache {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::access::{Listed, ListedKind};
+
+    /// A "server" that is this computer: commands run with `/bin/sh -c` and only the tools linked into `bin` on
+    /// `PATH`, files are read in place; records which way a query went.
+    #[cfg(unix)]
+    struct ShellServer {
+        bin: PathBuf,
+        log: Mutex<Vec<String>>,
+    }
+
+    #[cfg(unix)]
+    impl RemoteFiles for ShellServer {
+        fn open(&self, _: &str, _: &str, _: &str, _: bool, _: bool) -> Result<String, String> {
+            Ok("/".into())
+        }
+        fn is_open(&self, _: &str) -> bool {
+            true
+        }
+        fn close(&self, _: &str) {}
+        fn list(&self, _: &str, _: &str) -> Result<Vec<Listed>, String> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, _: &str, path: &str) -> Result<Listed, String> {
+            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            Ok(Listed {
+                name: path.into(),
+                kind: ListedKind::File,
+                size: Some(meta.len()),
+                modified: Some(0),
+            })
+        }
+        fn read(&self, _: &str, path: &str, sink: &mut dyn FnMut(&[u8]) -> bool) -> Result<(), String> {
+            self.log.lock().unwrap().push("read".into());
+            sink(&std::fs::read(path).map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        fn run(&self, _: &str, command: &str, stdin: &[u8]) -> Result<String, String> {
+            use std::io::Write as _;
+            self.log
+                .lock()
+                .unwrap()
+                .push(command.split_whitespace().next().unwrap_or_default().into());
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", command])
+                .env("PATH", &self.bin)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            child.stdin.take().unwrap().write_all(stdin).unwrap();
+            let out = child.wait_with_output().map_err(|e| e.to_string())?;
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).into_owned())
+            }
+        }
+    }
+
+    /// `process: auto` (ADR 0052 addendum 2026-12-15): sqlite3 on the server reads there; without it the copy is
+    /// read on this computer – the same rows either way.
+    #[cfg(unix)]
+    #[test]
+    fn auto_reads_on_the_server_or_a_copy() {
+        let Some(client) = crate::db::detect_client(molecp_core::models::DatabaseEngine::Sqlite) else {
+            eprintln!("skipped: no sqlite3");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("molecp-sqlite-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("t.db");
+        std::fs::create_dir_all(&dir).unwrap();
+        let status = std::process::Command::new(&client)
+            .arg(&file)
+            .arg("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'München');")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        for (with_sqlite, source) in [(true, "auto-server"), (false, "auto-copy")] {
+            let bin = dir.join(format!("bin-{with_sqlite}"));
+            std::fs::create_dir_all(&bin).unwrap();
+            let mut tools = vec![("sh", PathBuf::from("/bin/sh")), ("head", which("head"))];
+            if with_sqlite {
+                tools.push(("sqlite3", client.clone()));
+            }
+            for (name, target) in tools {
+                std::os::unix::fs::symlink(target, bin.join(name)).unwrap();
+            }
+            let server = Arc::new(ShellServer {
+                bin,
+                log: Mutex::new(Vec::new()),
+            });
+            let access = SqliteAccess {
+                source: source.into(),
+                server: "s".into(),
+                path: file.to_string_lossy().into_owned(),
+                file: SqliteFile {
+                    process: SqliteProcess::Auto,
+                    cache_hours: 0,
+                },
+                files: Some(server.clone()),
+                client: Some(client.clone()),
+                cache: SqliteCache::new(dir.join("cache")),
+                key: None,
+                plain: false,
+                temp_dir: dir.clone(),
+            };
+            forget_choice(source);
+            for _ in 0..2 {
+                let rows = access.query("SELECT name FROM items", 10).unwrap();
+                assert_eq!(rows.rows, vec![vec![Some("München".to_owned())]]);
+            }
+            let choice = auto_choice(source).unwrap();
+            assert_eq!(choice.on_server, with_sqlite, "{choice:?}");
+            assert!(reads_copy(source, SqliteProcess::Auto) != with_sqlite);
+            // probed once, then two reads the chosen way
+            let log = server.log.lock().unwrap().clone();
+            let way = if with_sqlite { "sqlite3" } else { "read" };
+            assert_eq!(log, vec!["sh", way, way], "{log:?}");
+            forget_choice(source);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn which(tool: &str) -> PathBuf {
+        ["/usr/bin", "/bin"]
+            .iter()
+            .map(|d| Path::new(d).join(tool))
+            .find(|p| p.exists())
+            .unwrap()
+    }
 
     fn key() -> MasterKey {
         MasterKey::from_bytes(&[7u8; sealed::KEY_LEN]).unwrap()

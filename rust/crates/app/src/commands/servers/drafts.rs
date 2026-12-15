@@ -105,6 +105,16 @@ pub enum TlsDraft {
     Verify,
 }
 
+/// `process:` of a `SQLite` module (ADR 0052 addendum 2026-12-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SqliteProcessDraft {
+    #[default]
+    Auto,
+    Server,
+    Local,
+}
+
 /// `cloud:` of a connection (ADR 0047): `none` = ssh reaches the host itself (directly or via a jump host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -282,8 +292,8 @@ pub struct ModuleDraft {
     pub data_tab: bool,
     /// Database: TLS of the client connection (ADR 0047).
     pub tls: TlsDraft,
-    /// `SQLite` (ADR 0052): read a copy on this computer instead of `sqlite3` on the server.
-    pub sqlite_local: bool,
+    /// `SQLite` (ADR 0052): where the file is read – automatically (default), on the server, or as a copy here.
+    pub sqlite_process: SqliteProcessDraft,
     /// `SQLite`: hours the local copy is cached, whole number; empty = the default (24).
     pub cache_hours: String,
     /// `ClickHouse`: `protocol: http` – curl and the HTTP port instead of `clickhouse-client` (ADR 0052 addendum).
@@ -571,7 +581,11 @@ impl ModuleDraft {
                 };
                 d.clickhouse_http = db.protocol == DatabaseProtocol::Http;
                 if let Some(s) = db.sqlite {
-                    d.sqlite_local = s.process == SqliteProcess::Local;
+                    d.sqlite_process = match s.process {
+                        SqliteProcess::Auto => SqliteProcessDraft::Auto,
+                        SqliteProcess::Server => SqliteProcessDraft::Server,
+                        SqliteProcess::Local => SqliteProcessDraft::Local,
+                    };
                     d.cache_hours = s.cache_hours.to_string();
                 }
             }
@@ -880,10 +894,10 @@ impl ModuleDraft {
                         DatabaseProtocol::Native
                     },
                     sqlite: (engine == DatabaseEngine::Sqlite).then(|| SqliteFile {
-                        process: if self.sqlite_local {
-                            SqliteProcess::Local
-                        } else {
-                            SqliteProcess::Server
+                        process: match self.sqlite_process {
+                            SqliteProcessDraft::Auto => SqliteProcess::Auto,
+                            SqliteProcessDraft::Server => SqliteProcess::Server,
+                            SqliteProcessDraft::Local => SqliteProcess::Local,
                         },
                         cache_hours: match trim_blank(&self.cache_hours) {
                             "" => DEFAULT_CACHE_HOURS,

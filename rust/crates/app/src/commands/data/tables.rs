@@ -144,7 +144,9 @@ fn sqlite_copy(data: &DataState, server_id: &str) -> CmdResult<Option<(String, m
     Ok(source
         .db
         .sqlite
-        .filter(|(_, file)| !source.server.host.is_empty() && file.process == molecp_core::models::SqliteProcess::Local)
+        .filter(|(_, file)| {
+            !source.server.host.is_empty() && molecp_data::sqlite::reads_copy(&source.db.id, file.process)
+        })
         .map(|(_, file)| (source.db.id.clone(), file)))
 }
 

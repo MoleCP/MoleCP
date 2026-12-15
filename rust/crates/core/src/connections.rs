@@ -554,7 +554,7 @@ pub struct DatabaseModule {
     pub ai: AiAccess,
     /// `tls:` – encryption of the client connection through the tunnel (ADR 0047).
     pub tls: DatabaseTls,
-    /// `engine: sqlite` (ADR 0052): `process: server | local`, `cache-hours` – the file is `target`.
+    /// `engine: sqlite` (ADR 0052): `process: auto | server | local`, `cache-hours` – the file is `target`.
     pub sqlite: Option<SqliteFile>,
     /// `protocol: http` (`ClickHouse` only, ADR 0052 addendum 2026-12-14): the target is the HTTP port.
     pub protocol: DatabaseProtocol,
@@ -886,7 +886,7 @@ impl Connection {
             if !self.has_ssh()
                 && let ModuleKind::Database(d) = &module.kind
                 && d.sqlite
-                    .is_some_and(|s| s.process != SqliteProcess::Server || s.cache_hours != DEFAULT_CACHE_HOURS)
+                    .is_some_and(|s| s.process != SqliteProcess::Auto || s.cache_hours != DEFAULT_CACHE_HOURS)
             {
                 return Some(format!(
                     "{label}: SQLite file “{}” on this computer takes no process / cache-hours",
@@ -1972,9 +1972,9 @@ fn module(item: &Value) -> Result<Module, String> {
                 sqlite: if engine == DatabaseEngine::Sqlite {
                     Some(SqliteFile {
                         process: match str_of(item, "process") {
-                            None => SqliteProcess::Server,
+                            None => SqliteProcess::Auto,
                             Some(p) => SqliteProcess::parse(&lower(&p))
-                                .ok_or_else(|| format!("unknown SQLite process “{p}” (server, local)"))?,
+                                .ok_or_else(|| format!("unknown SQLite process “{p}” (auto, server, local)"))?,
                         },
                         cache_hours: match port_of(item, "cache-hours")? {
                             None => DEFAULT_CACHE_HOURS,
@@ -2221,7 +2221,7 @@ fn render_connection(out: &mut String, c: &Connection) {
                     let _ = writeln!(out, "        protocol: {}", d.protocol.as_str());
                 }
                 if let Some(s) = d.sqlite {
-                    if s.process != SqliteProcess::Server {
+                    if s.process != SqliteProcess::Auto {
                         let _ = writeln!(out, "        process: {}", s.process.as_str());
                     }
                     if s.cache_hours != DEFAULT_CACHE_HOURS {
