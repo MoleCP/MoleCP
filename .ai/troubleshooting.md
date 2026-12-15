@@ -599,6 +599,14 @@ setup, states and recent logs without secrets.
   in the usual system folders and (since 2026-12-02) `~/.local/bin`; anything else needs its path in Settings →
   Databases. Same for MongoDB's mongosh archive.
 
+## CI on main: "macOS (clippy, tests)" cancelled after 15 minutes, no step ran
+- **Cause:** "The job was not acquired by Runner of type hosted even after multiple attempts" (annotation of the job)
+  – GitHub had no free macOS arm64 runner ("Due to capacity constraints … longer queue times"). Not the code: seen
+  2026-12-14/15 on most pushes to main; the same job passed in ≈3 minutes when it got a runner.
+- **Fix:** `.github/workflows/runner-retry.yml` re-runs such a job automatically (only when every unsuccessful job of
+  the run was never acquired, for CI only while the commit is still main's head). Cancelled again: Actions → the run →
+  "Re-run failed jobs".
+
 ## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
 - **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and
   needs MinGW's `dlltool.exe` (seen 2026-12-13 on the test PC).

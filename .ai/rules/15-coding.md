@@ -77,7 +77,9 @@ distilled from the existing code and from bugs that happened.
   branch (`fix/…`, `feat/…`, `docs/…`, `ci/…`), push it, open a PR; the CI jobs `Linux (fmt, clippy, tests,
   regression)` and `Windows (clippy, tests)` must pass. `macOS (clippy, tests)` runs only on `main` (user, 2026-12-14
   – skipped on PRs); macOS-only code (`cfg(target_os = "macos")`) is therefore first checked after the merge – watch
-  that run. Only the user merges – never merge a PR, never push to `main`,
+  that run. A macOS job "cancelled" without any step ("The job was not acquired by Runner of type hosted") is
+  GitHub's arm64 runner capacity, not the code: `.github/workflows/runner-retry.yml` re-runs it once on its own
+  (CI only while the commit is main's head; Release too) – re-run it by hand if it is cancelled again. Only the user merges – never merge a PR, never push to `main`,
   never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
   Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
 - Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real
