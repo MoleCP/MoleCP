@@ -407,8 +407,8 @@ struct GateState {
     servers: HashMap<String, u32>,
 }
 
-/// The places for calls: `overall` at once, `per_server` per server, one per exact target (two runs on one log
-/// source or database would share its session). One gate for every session of the app (ADR 0069) – two assistants
+/// The places for calls: `overall` at once, `per_server` per server, one per exact target where the slot is
+/// exclusive (two runs on one log source or database would share its session; remote MCP and API calls are not). One gate for every session of the app (ADR 0069) – two assistants
 /// together stay within the limits too.
 #[derive(Debug, Default)]
 struct Gate {
@@ -430,7 +430,7 @@ impl Gate {
         loop {
             let free = state.running < limits.effective_overall()
                 && slot.as_ref().is_none_or(|s| {
-                    state.targets.get(&s.target).copied().unwrap_or(0) == 0
+                    (!s.exclusive || state.targets.get(&s.target).copied().unwrap_or(0) == 0)
                         && state.servers.get(&s.server).copied().unwrap_or(0) < limits.per_server
                 });
             if free {
@@ -1094,6 +1094,7 @@ mod tests {
             Some(parallel::Slot {
                 target: target.to_owned(),
                 server: target.split('/').next().unwrap_or_default().to_owned(),
+                exclusive: true,
             })
         };
         let (running, most, same_target, most_web1) = (
@@ -1141,6 +1142,40 @@ mod tests {
         assert_eq!(gate.state.lock().map(|s| s.running).unwrap_or_default(), 1);
         drop(first);
         assert_eq!(gate.state.lock().map(|s| s.running).unwrap_or_default(), 0);
+    }
+
+    /// Remote MCP and API calls (ADR 0068 addendum 2026-12-16): one target, several calls at once – up to the
+    /// per-server limit.
+    #[test]
+    fn shared_targets_run_together_up_to_the_server_limit() {
+        use std::sync::atomic::AtomicU32;
+        let gate = Gate::default();
+        let limits = parallel::Limits {
+            overall: 8,
+            per_server: 3,
+            ..parallel::Limits::default()
+        };
+        let slot = parallel::Slot {
+            target: "infra · docs".into(),
+            server: "infra".into(),
+            exclusive: false,
+        };
+        let (running, most) = (AtomicU32::new(0), AtomicU32::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                let (gate, running, most, slot) = (&gate, &running, &most, slot.clone());
+                scope.spawn(move || {
+                    let permit = gate.acquire(Some(slot), limits);
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(40));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    drop(permit);
+                });
+            }
+        });
+        let most = most.load(Ordering::SeqCst);
+        assert!((2..=3).contains(&most), "ran {most} at once");
     }
 
     #[test]

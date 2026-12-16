@@ -474,7 +474,7 @@ impl Remote {
         curl: &std::path::Path,
         secrets: &dyn SecretAccess,
         ep: &Endpoint,
-        force_refresh: bool,
+        rejected: Option<&str>,
     ) -> Result<Parts, RemoteError> {
         let tls = app
             .settings()
@@ -486,7 +486,7 @@ impl Remote {
             .logins
             .parts(curl, secrets, &ep.secret_account(), &ep.login, &tls, true)?;
         if ep.login.auth == HttpAuth::McpOauth {
-            let token = Self::bearer(curl, secrets, ep, force_refresh)?;
+            let token = self.bearer(curl, secrets, ep, rejected)?;
             parts
                 .headers
                 .push(("Authorization".to_owned(), format!("Bearer {token}")));
@@ -494,18 +494,28 @@ impl Remote {
         Ok(parts)
     }
 
-    /// The server's own OAuth: a valid access token (refreshed when it expired or `force_refresh`).
+    /// The server's own OAuth: a valid access token – refreshed when it expired or the server `rejected` it. One
+    /// refresh at a time, the saved tokens read again under the lock: parallel calls of one server (ADR 0068
+    /// addendum 2026-12-16) would otherwise refresh with the same refresh token, and the server rotating it refuses
+    /// the second one.
     fn bearer(
+        &self,
         curl: &std::path::Path,
         secrets: &dyn SecretAccess,
         ep: &Endpoint,
-        force_refresh: bool,
+        rejected: Option<&str>,
     ) -> Result<String, RemoteError> {
+        let usable = |t: &Tokens| !t.expired(now()) && rejected.is_none_or(|r| r != t.access_token);
         let tokens = Self::tokens(secrets, ep, true)?.ok_or(RemoteError::NeedsLogin)?;
-        let now = now();
-        if !force_refresh && !tokens.expired(now) {
+        if usable(&tokens) {
             return Ok(tokens.access_token);
         }
+        let _refreshing = self.logins.refresh_lock();
+        let tokens = Self::tokens(secrets, ep, true)?.ok_or(RemoteError::NeedsLogin)?;
+        if usable(&tokens) {
+            return Ok(tokens.access_token);
+        }
+        let now = now();
         let refresh = tokens.refresh_token.clone().ok_or(RemoteError::NeedsLogin)?;
         let body = pure::form(&[
             ("grant_type", "refresh_token"),
@@ -600,7 +610,7 @@ impl Remote {
         let curl = molecp_engine::config::Tools::curl()
             .ok_or_else(|| RemoteError::Failed("curl is not installed (MoleCP → Requirements)".into()))?;
         let (url, connect_to) = Self::target(app, ep)?;
-        let mut login = self.auth_parts(app, &curl, secrets, ep, false)?;
+        let mut login = self.auth_parts(app, &curl, secrets, ep, None)?;
         let oauth = ep.login.auth == HttpAuth::McpOauth;
         for attempt in 0..3 {
             let session = locked(&self.sessions).get(&ep.key).cloned();
@@ -611,7 +621,7 @@ impl Remote {
                     let init = pure::initialize_request(1, &self.version);
                     let response = Self::post(&curl, &url, connect_to.as_ref(), Some(&login), None, &init)?;
                     if response.status == 401 && oauth && attempt == 0 {
-                        login = self.auth_parts(app, &curl, secrets, ep, true)?;
+                        login = self.auth_parts(app, &curl, secrets, ep, Some(&bearer_of(&login)))?;
                         continue;
                     }
                     check_status(&response)?;
@@ -645,7 +655,7 @@ impl Remote {
                     locked(&self.sessions).remove(&ep.key);
                 }
                 401 if oauth && attempt == 0 => {
-                    login = self.auth_parts(app, &curl, secrets, ep, true)?;
+                    login = self.auth_parts(app, &curl, secrets, ep, Some(&bearer_of(&login)))?;
                     locked(&self.sessions).remove(&ep.key);
                 }
                 _ => {
@@ -919,6 +929,18 @@ impl Remote {
 }
 
 /// Unix seconds (token expiry).
+/// The access token a request was sent with (its `Authorization: Bearer` header) – after a 401 it counts as
+/// rejected, a different saved one was refreshed by a parallel call meanwhile.
+fn bearer_of(parts: &Parts) -> String {
+    parts
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Bearer "))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn now() -> u64 {
     u64::try_from(molecp_platform::time::unix_now()).unwrap_or(0)
 }

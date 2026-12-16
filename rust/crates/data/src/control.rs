@@ -175,6 +175,11 @@ pub struct ControlHandler {
     denied_at: Mutex<HashMap<String, Instant>>,
     /// One approval dialog at a time.
     dialog: Mutex<()>,
+    /// One browser login for a call at a time, and how many finished per module (key = secret account): calls of
+    /// one server run in parallel (ADR 0068 addendum 2026-12-16) – a call that waited while another logged in sends
+    /// again instead of asking a second time.
+    login_running: Mutex<()>,
+    logins_done: Mutex<HashMap<String, u64>>,
 }
 
 impl std::fmt::Debug for ControlHandler {
@@ -206,7 +211,17 @@ impl ControlHandler {
             proposals: crate::proposals::Proposals::default(),
             denied_at: Mutex::new(HashMap::new()),
             dialog: Mutex::new(()),
+            login_running: Mutex::new(()),
+            logins_done: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn logins_done(&self, account: &str) -> u64 {
+        locked(&self.logins_done).get(account).copied().unwrap_or(0)
+    }
+
+    fn login_finished(&self, account: &str) {
+        *locked(&self.logins_done).entry(account.to_owned()).or_default() += 1;
     }
 
     pub fn set_files(&self, files: Arc<crate::files::FileAccess>) {
@@ -770,8 +785,18 @@ impl ControlHandler {
             return failed(crate::cancel::CANCELLED.to_owned());
         }
         let send = || apis.send(self.app.as_ref(), self.secrets.as_ref(), &settings, &prepared);
+        let account = ep.secret_account();
+        let logins_before = self.logins_done(&account);
         let result = match send() {
             Err(crate::api::ApiError::NeedsLogin) if ep.module.login.auth.needs_browser() => {
+                let _login = locked(&self.login_running);
+                if self.logins_done(&account) != logins_before {
+                    // a parallel call of this module logged in while this one waited
+                    return match send() {
+                        Ok(text) => json!({"ok": true, "text": text, "isError": false}),
+                        Err(e) => failed(e.text(ep)),
+                    };
+                }
                 let allowed = {
                     let _dialog = locked(&self.dialog);
                     self.approver.ask_remote_login(&ep.title(), requester)
@@ -787,7 +812,10 @@ impl ControlHandler {
                     apis.login_browser(self.secrets.as_ref(), ep, &|url: &str| self.approver.open_url(url))
                 };
                 match login {
-                    Ok(()) => send(),
+                    Ok(()) => {
+                        self.login_finished(&account);
+                        send()
+                    }
                     Err(text) => return failed(format!("{}: login failed – {text}", ep.title())),
                 }
             }
@@ -900,11 +928,14 @@ impl ControlHandler {
                 &arguments,
             )
         };
+        let logins_before = self.logins_done(&ep.secret_account());
         let result = match call() {
-            Err(RemoteError::NeedsLogin) if ep.login.auth.needs_browser() => match self.login_for_call(ep, requester) {
-                Ok(()) => call(),
-                Err(text) => return failed(text),
-            },
+            Err(RemoteError::NeedsLogin) if ep.login.auth.needs_browser() => {
+                match self.login_for_call(ep, requester, logins_before) {
+                    Ok(()) => call(),
+                    Err(text) => return failed(text),
+                }
+            }
             other => other,
         };
         match result {
@@ -915,7 +946,14 @@ impl ControlHandler {
 
     /// No (valid) login for a remote tool call: ask the user like a tunnel approval, then run the OAuth login in the
     /// browser (≤ 5 minutes). The dialog lock is held only while asking – the login itself waits for the browser.
-    fn login_for_call(&self, ep: &Endpoint, requester: Option<&str>) -> Result<(), String> {
+    /// `logins_before`: the module's finished logins before the call was sent – a parallel call that logged in
+    /// meanwhile counts, and this one just sends again.
+    fn login_for_call(&self, ep: &Endpoint, requester: Option<&str>, logins_before: u64) -> Result<(), String> {
+        let account = ep.secret_account();
+        let _login = locked(&self.login_running);
+        if self.logins_done(&account) != logins_before {
+            return Ok(());
+        }
         let allowed = {
             let _dialog = locked(&self.dialog);
             self.approver.ask_remote_login(&ep.title(), requester)
@@ -937,7 +975,9 @@ impl ControlHandler {
                     let _ = self.approver.open_url(url);
                 },
             )
-            .map_err(|e| format!("{}: login failed – {e}", ep.title()))
+            .map_err(|e| format!("{}: login failed – {e}", ep.title()))?;
+        self.login_finished(&account);
+        Ok(())
     }
 
     /// The tunnel a remote MCP server is reached through: approval, connect, wait (≤ 3 minutes – login with the
@@ -957,14 +997,14 @@ impl ControlHandler {
                 return Err(format!("Unknown connection {server_id}"));
             };
             let note = title.to_owned();
-            let approved = {
-                let _dialog = locked(&self.dialog);
-                self.approver.ask_tunnel_approval(server, requester, Some(&note))
-            };
-            if !approved {
-                return Err(format!("The user did not allow connecting {server_id}."));
+            let _dialog = locked(&self.dialog);
+            // a parallel call to the same module may have been allowed to connect while this one waited
+            if !self.app.is_active(key) {
+                if !self.approver.ask_tunnel_approval(server, requester, Some(&note)) {
+                    return Err(format!("The user did not allow connecting {server_id}."));
+                }
+                self.app.connect(key);
             }
-            self.app.connect(key);
         }
         let deadline = Instant::now() + Duration::from_secs(180);
         while Instant::now() < deadline {
