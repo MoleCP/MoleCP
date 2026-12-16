@@ -121,14 +121,20 @@ pub fn limited(statement: &str, max_rows: i64) -> String {
 /// Arguments for a database copy fed on stdin (`-deserialize /dev/stdin`): sqlite3 reads the whole copy into its own
 /// memory – it never opens a path of it (a memory file's `/proc` link cannot be opened by path). The statement is the
 /// last argument (like `psql -c`).
+///
+/// `-cmd` carries the dot commands only; the hardening statements are SQL arguments of their own after the file, run
+/// one by one right before the statement (`-bail` stops at the first error). As a `-cmd` the PRAGMA made macOS'
+/// sqlite3 print nothing and still exit 0 – every query of a copy came back empty there (macOS CI, 2026-12-16;
+/// Linux' sqlite3 3.43 – 3.51 read it fine).
 pub fn stdin_copy_arguments(statement: &str, max_rows: i64) -> Vec<String> {
     let mut args: Vec<String> = ARGUMENTS.iter().map(|a| (*a).to_owned()).collect();
     args.push("-deserialize".into());
-    for command in HARDENING_COMMANDS.iter().chain(OUTPUT_COMMANDS) {
+    for command in OUTPUT_COMMANDS {
         args.push("-cmd".into());
         args.push((*command).to_owned());
     }
     args.push("/dev/stdin".into());
+    args.extend(HARDENING_COMMANDS.iter().map(|c| (*c).to_owned()));
     args.push(limited(statement, max_rows));
     args
 }
@@ -182,6 +188,7 @@ pub fn batch_text(result: &TabularResult) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -190,6 +197,22 @@ mod tests {
         assert!(script("SELECT 1", 5).contains("SELECT * FROM (SELECT 1) LIMIT 5;\n"));
         assert!(script("EXPLAIN SELECT 1", 5).ends_with("\nEXPLAIN SELECT 1;\n"));
         assert!(script("SELECT 1", 5).starts_with("PRAGMA trusted_schema=OFF;\n.headers on\n"));
+    }
+
+    #[test]
+    fn stdin_copy_runs_sql_only_after_the_file() {
+        let args = stdin_copy_arguments("SELECT 1", 5);
+        let file = args.iter().position(|a| a == "/dev/stdin").unwrap();
+        // every `-cmd` is a dot command – SQL there came back empty on macOS
+        for (i, arg) in args.iter().enumerate() {
+            if arg == "-cmd" {
+                assert!(args[i + 1].starts_with('.'), "{args:?}");
+            }
+        }
+        assert_eq!(
+            args[file + 1..],
+            ["PRAGMA trusted_schema=OFF;", "SELECT * FROM (SELECT 1) LIMIT 5"]
+        );
     }
 
     #[test]
