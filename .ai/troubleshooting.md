@@ -19,6 +19,14 @@ setup, states and recent logs without secrets.
 
 ## Connecting / tunnels
 
+### "Could not write config: … is not a folder of this user (another user's folder or a link) – remove it and try again"
+- **Cause:** the app's runtime / temp folder (Linux without `XDG_RUNTIME_DIR` and `/run/user/<uid>`: `/tmp/molecp-<uid>`)
+  exists but belongs to another user or is a symbolic link. The app refuses to write `connections.conf`, terminal
+  scripts or downloads there – another user could read or swap them (audit 2026-12-15). Same text with "No temp
+  folder" for AI file reads over SCP and "Cannot create a temporary folder" for drags.
+- **Fix:** check who owns the folder (`ls -ld <folder>`); remove it if it is not yours (ask the admin if someone
+  else created it on purpose) and try again – the app creates it 0700 for you.
+
 ### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)
 - **Cause:** macOS' own `/usr/bin/ssh` is used – it cannot use FIDO keys and skips the key silently
   (log: `ignoring authenticator-hosted key … no SecurityKeyProvider`).
@@ -590,6 +598,21 @@ setup, states and recent logs without secrets.
 - ClickHouse's `curl https://clickhouse.com/ | sh` only downloads `./clickhouse` into the current folder. MoleCP looks
   in the usual system folders and (since 2026-12-02) `~/.local/bin`; anything else needs its path in Settings →
   Databases. Same for MongoDB's mongosh archive.
+
+## CI on main: "macOS (clippy, tests)" cancelled after 15 minutes, no step ran
+- **Cause:** "The job was not acquired by Runner of type hosted even after multiple attempts" (annotation of the job)
+  – GitHub had no free macOS arm64 runner ("Due to capacity constraints … longer queue times"). Not the code: seen
+  2026-12-14/15 on most pushes to main; the same job passed in ≈3 minutes when it got a runner.
+- **Fix:** `.github/workflows/runner-retry.yml` re-runs such a job automatically (only when every unsuccessful job of
+  the run was never acquired, for CI only while the commit is still main's head). Cancelled again: Actions → the run →
+  "Re-run failed jobs".
+
+## Data tab: "Could not check sqlite3 on the server: … – try again, or choose where the file is read"
+- **Cause:** a SQLite module with `process: auto` (default) could not run its probe (`sqlite3 -version`) – network error,
+  timeout, a dropped master, or a login whose shell ends without a message (`/bin/false`). Since 2026-12-16 the app does
+  not fall back to a copy then (ADR 0052 addendum): only a login that refuses commands (SFTP-only, nologin) reads a copy.
+- **Fix:** try again once the connection works; for a login without shell set Connections → the module → Read: on this
+  computer (`process: local`).
 
 ## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
 - **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and

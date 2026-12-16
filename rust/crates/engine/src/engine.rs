@@ -396,7 +396,11 @@ impl Engine {
             &molecp_platform::paths::tilde(&path),
             &molecp_platform::time::local_timestamp(now),
         );
-        molecp_platform::fs::write_private(&path, text.as_bytes()).map_err(|e| format!("Could not write config: {e}"))
+        // the runtime folder may be a fixed name in `/tmp` (Linux without a runtime folder): only this user's own
+        // folder – a swapped config would run any `ProxyCommand` (audit 2026-12-15)
+        molecp_platform::fs::create_owned_private_dir(&self.cfg.paths.dir)
+            .and_then(|()| molecp_platform::fs::write_private(&path, text.as_bytes()))
+            .map_err(|e| format!("Could not write config: {e}"))
     }
 
     pub(crate) fn config_arg(&self) -> String {

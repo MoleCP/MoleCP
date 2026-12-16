@@ -50,7 +50,7 @@ impl Default for EnginePaths {
         Self {
             dir: molecp_platform::paths::app_runtime_dir(),
             log_dir: molecp_platform::paths::log_dir(),
-            drag_dir: std::env::temp_dir().join("molecp-drag"),
+            drag_dir: molecp_platform::paths::temp_work_dir().join("molecp-drag"),
             downloads: molecp_platform::paths::home().join("Downloads"),
         }
     }

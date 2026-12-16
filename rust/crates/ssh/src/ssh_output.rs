@@ -227,6 +227,25 @@ pub enum ShellCheck {
     Unclear,
 }
 
+/// The server refused to run a command for this login (an SFTP-only account, a `nologin` shell) – the error text of a
+/// remote command that failed. Log modules then read with SFTP only (ADR 0062), a `SQLite` module with
+/// `process: auto` reads a copy (ADR 0052 addendum). Anything else (ssh failed, timeout, a dropped master) is no such
+/// refusal: the caller shows the error instead of switching to another way (audit 2026-12-16 – a short network error
+/// copied the whole database file to this computer).
+pub fn shell_refused(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    [
+        "sftp connections only",
+        "only sftp",
+        "this service allows sftp",
+        "not allowed to execute",
+        "shell request failed",
+        "account is currently not available",
+    ]
+    .iter()
+    .any(|w| e.contains(w))
+}
+
 /// Longest server message [`ShellCheck::Refused`] keeps.
 pub const SHELL_MESSAGE_MAX: usize = 160;
 

@@ -293,8 +293,9 @@ impl SqliteAccess {
         }
     }
 
-    /// `process: auto`: asks the server which `sqlite3` it has and remembers the outcome for this app run. A probe
-    /// that could not run (no answer) chooses the copy for this read without remembering it.
+    /// `process: auto`: asks the server which `sqlite3` it has and remembers the outcome for this app run. A login
+    /// that runs no commands (SFTP-only, nologin) reads the copy; any other failure (network, timeout, a dropped
+    /// master) is shown – it never makes a whole copy of the database on this computer (audit 2026-12-16).
     fn probe(&self) -> Result<AutoChoice, String> {
         let command = probe_command()?;
         match self.files()?.run(&self.session(), &command, b"") {
@@ -307,10 +308,19 @@ impl SqliteAccess {
                 set_choice(&self.source, choice.clone());
                 Ok(choice)
             }
-            Err(error) => Ok(AutoChoice {
-                on_server: false,
-                reason: format!("the server answered no command ({})", first_line(&error)),
-            }),
+            Err(error) if molecp_ssh::ssh_output::shell_refused(&error) => {
+                let choice = AutoChoice {
+                    on_server: false,
+                    reason: format!("the login runs no commands on the server ({})", first_line(&error)),
+                };
+                set_choice(&self.source, choice.clone());
+                Ok(choice)
+            }
+            Err(error) => Err(format!(
+                "Could not check sqlite3 on the server: {} – try again, or choose where the file is read (Read: on \
+                 the server / on this computer)",
+                first_line(&error)
+            )),
         }
     }
 
@@ -529,10 +539,16 @@ impl SqliteCache {
         })
     }
 
+    /// The cache folder: this user's own and private, in a folder nobody else can change
+    /// (`fs::create_owned_private_dir` – the runtime folder may be a fixed name in `/tmp` on Linux).
+    fn private_dir(&self) -> Result<(), String> {
+        molecp_platform::fs::create_owned_private_dir(&self.dir).map_err(|e| e.to_string())
+    }
+
     /// Stores `data` as a plain database file (0600) – only when the user switched the encryption off.
     pub fn store_plain(&self, source: &str, state: &str, now: i64, data: &[u8]) -> Result<PathBuf, String> {
         self.remove(source);
-        molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
+        self.private_dir()?;
         let file = self.plain_file(source);
         molecp_platform::fs::write_private(&file, data).map_err(|e| e.to_string())?;
         let meta = format!("{CACHE_MAGIC}\n{state}\n{now}\n");
@@ -568,7 +584,7 @@ impl SqliteCache {
         let sealed = sealed::seal(key, &nonce, &plain).ok_or("Could not encrypt the cached copy")?;
         // a plain copy from before the user switched the encryption on goes now
         self.remove(source);
-        molecp_platform::fs::create_private_dir(&self.dir).map_err(|e| e.to_string())?;
+        self.private_dir()?;
         molecp_platform::fs::write_private(&self.file(source), &sealed).map_err(|e| e.to_string())
     }
 
@@ -724,6 +740,34 @@ mod tests {
             assert_eq!(log, vec!["sh", way, way], "{log:?}");
             forget_choice(source);
         }
+        // the probe fails for another reason than a refused shell (here: no `sh` at all, like a network error):
+        // an error, never a copy of the whole file
+        let bin = dir.join("bin-broken");
+        std::fs::create_dir_all(&bin).unwrap();
+        let server = Arc::new(ShellServer {
+            bin,
+            log: Mutex::new(Vec::new()),
+        });
+        let access = SqliteAccess {
+            source: "auto-broken".into(),
+            server: "s".into(),
+            path: file.to_string_lossy().into_owned(),
+            file: SqliteFile {
+                process: SqliteProcess::Auto,
+                cache_hours: 0,
+            },
+            files: Some(server.clone()),
+            client: Some(client.clone()),
+            cache: SqliteCache::new(dir.join("cache")),
+            key: None,
+            plain: false,
+            temp_dir: dir.clone(),
+        };
+        forget_choice("auto-broken");
+        let error = access.query("SELECT name FROM items", 10).unwrap_err();
+        assert!(error.contains("Could not check sqlite3 on the server"), "{error}");
+        assert!(auto_choice("auto-broken").is_none(), "nothing remembered");
+        assert_eq!(server.log.lock().unwrap().clone(), vec!["sh"], "no read of the file");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

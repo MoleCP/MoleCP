@@ -49,6 +49,11 @@ distilled from the existing code and from bugs that happened.
   ssh, the user's shell or the database clients.
 - Secrets go to child processes via environment or stdin, never via argv (visible in `ps`) and never into logs,
   diagnostics, crash output or `Debug`/`description` strings.
+- Folders with a name others can guess (a fixed name, a pid, a time) never go into a folder other users share
+  (`/tmp` on Linux): use `paths::temp_work_dir` / the app runtime folder and create them with
+  `fs::create_owned_private_dir` – an existing folder of another user or a link is refused (audit 2026-12-15:
+  `/tmp/molecp-drag` and `/tmp/molecp-<uid>` could be created first by another user, who then reads or swaps
+  downloaded files and `connections.conf`).
 - Files the app writes: `0600`, folders `0700`; write atomically (temp file in the same folder + rename); write
   through symlinks of user files (`~/.ssh/config`), never replace the link.
 - Never touch mount points with file system calls (see `25-rust.md` → Lessons from the field) – any language.
@@ -72,7 +77,9 @@ distilled from the existing code and from bugs that happened.
   branch (`fix/…`, `feat/…`, `docs/…`, `ci/…`), push it, open a PR; the CI jobs `Linux (fmt, clippy, tests,
   regression)` and `Windows (clippy, tests)` must pass. `macOS (clippy, tests)` runs only on `main` (user, 2026-12-14
   – skipped on PRs); macOS-only code (`cfg(target_os = "macos")`) is therefore first checked after the merge – watch
-  that run. Only the user merges – never merge a PR, never push to `main`,
+  that run. A macOS job "cancelled" without any step ("The job was not acquired by Runner of type hosted") is
+  GitHub's arm64 runner capacity, not the code: `.github/workflows/runner-retry.yml` re-runs it once on its own
+  (CI only while the commit is main's head; Release too) – re-run it by hand if it is cancelled again. Only the user merges – never merge a PR, never push to `main`,
   never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
   Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
 - Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real

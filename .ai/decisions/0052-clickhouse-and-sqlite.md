@@ -113,3 +113,18 @@ whether sqlite3 can run on the server, and use the current copy only as fallback
   `auto` from the start. The cache key is made only when a copy may be read.
 - Known limit, unchanged: a copy misses a database's `-wal` file – with `auto` that happens only on servers without
   a usable sqlite3; install it there to read WAL databases current.
+
+## Addendum 2026-12-16 – a copy only when the login runs no commands; untrusted schema
+
+Security audit of `process: auto` (supersedes "A probe that could not run chooses the copy for that read only"):
+- A failed probe chooses the copy only when the server refused to run a command for this login – an SFTP-only account
+  or a `nologin` shell (`molecp_ssh::ssh_output::shell_refused`, the same rule log modules use for their SFTP-only mode;
+  remembered like any probe outcome). Any other failure (network, timeout, a dropped master) is shown as "Could not
+  check sqlite3 on the server" and nothing is copied: a short network error had copied the whole database file to this
+  computer – also for an AI assistant's query. A login whose shell is `/bin/false` (exit 1 without a message) is no
+  recognized refusal: choose `process: local` there.
+- With `auto` the server decides, by its probe answer, whether its file is opened on this computer – a server someone
+  else controls can make that happen. Every sqlite3 run therefore starts with `PRAGMA trusted_schema=OFF` (views and
+  triggers of the file may call only functions marked harmless – SQLite's advice for untrusted files) on top of
+  `-readonly -safe`. `.dbconfig defensive on` was left out: it prints its state into the result and adds little to
+  `-readonly`. Not covered: a crafted file that hits a memory bug in the local sqlite3 – keep sqlite3 updated.

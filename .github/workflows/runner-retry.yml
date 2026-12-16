@@ -1,0 +1,64 @@
+# Re-runs a job that no GitHub-hosted runner picked up. Since 2026-12-14 the macOS job of CI on main was "cancelled"
+# again and again without running a single step: "The job was not acquired by Runner of type hosted even after
+# multiple attempts" – GitHub's capacity for macOS arm64 runners ("jobs targeting macOS arm64 runners may experience
+# longer queue times"), not a failure of the code. When the same job got a runner it passed in ≈3 minutes.
+#
+# Only that case is re-run: every job of the run that did not succeed was cancelled with this annotation (a real test
+# failure, a cancel by hand or by a newer push never triggers a retry), at most until attempt 3, and for CI only while
+# the run's commit is still the head of main (a re-run of an older commit would cancel the newer run – the CI
+# concurrency group cancels in progress). The workflow only reads ids from the event – it never checks out or runs
+# code of the triggering run.
+name: Runner retry
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    name: Re-run jobs no runner picked up
+    if: >-
+      github.event.workflow_run.conclusion != 'success'
+      && github.event.workflow_run.run_attempt < 3
+      && github.event.workflow_run.event != 'pull_request'
+      && (github.event.workflow_run.name != 'CI' || github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Re-run when every unsuccessful job was never acquired by a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$WORKFLOW" = CI ]; then
+            main=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            if [ "$main" != "$HEAD_SHA" ]; then
+              echo "main moved on ($main) – its own run checks it"; exit 0
+            fi
+          fi
+          unsuccessful=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion)"')
+          if [ -z "$unsuccessful" ]; then
+            echo "no unsuccessful job"; exit 0
+          fi
+          while read -r id conclusion; do
+            if [ "$conclusion" != cancelled ]; then
+              echo "job $id: $conclusion – a real result, no retry"; exit 0
+            fi
+            # a job's id is its check run id
+            if ! gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' \
+                | grep -q 'was not acquired by Runner'; then
+              echo "job $id: cancelled for another reason – no retry"; exit 0
+            fi
+          done <<< "$unsuccessful"
+          echo "Re-running the jobs no runner picked up:"; echo "$unsuccessful"
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

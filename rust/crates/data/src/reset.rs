@@ -55,7 +55,7 @@ impl Paths {
                 }
             },
             former_dir: paths::former_app_ssh_dir(),
-            temp_dir: std::env::temp_dir(),
+            temp_dir: paths::temp_work_dir(),
             webview_dirs: paths::webview_dirs(),
             autostart: molecp_platform::autostart::entry_path().ok(),
             autostart_registry: molecp_platform::autostart::registry_entry_exists(),

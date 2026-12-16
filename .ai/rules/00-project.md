@@ -262,7 +262,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `~/.local/state/molecp/log/`): `session-*.log`, `mount-*.log`, `tunnel-*.log` (all attempts appended,
   `=== Connect <time> ===`), `browse-*.log` (file browser's ssh), `upload-*.log`, `test-login*.log`, `shell-check-*.log` (shell check before a terminal opens). `~/.ssh/molecp/`
   of builds before 2026-11-29 is removed once at launch (`Engine::clean_former_dir`).
-- `molecp-drag/` in the temp folder – files dragged from the file browser (cleared when the first browser opens and at
+- `molecp-drag/` in `paths::temp_work_dir` (the temp folder; Linux: the app runtime folder – `/tmp` is shared) – files dragged from the file browser (cleared when the first browser opens and at
   quit); downloads write `.<name>.molecp-download` next to the target until complete.
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
@@ -271,7 +271,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060); `catalog/logs-<connection id>@<module>.json` – the structure of a log module (fields, kinds, files, mode – never values, ADR 0062; rebuilt on the next access);
   `catalog/filecat-<source>.json` – file catalog of a file source (paths, sizes, times,
-  SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` in the temp folder
+  SHA-256, AI summaries – never content, ADR 0037). SCP reads go through `molecp-files-<pid>/` next to `molecp-drag/`
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).

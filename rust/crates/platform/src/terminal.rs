@@ -250,6 +250,8 @@ pub fn write_script(dir: &Path, name: &str, command: &str) -> Result<PathBuf, Te
     }
     let extension = if cfg!(target_os = "macos") { "command" } else { "sh" };
     let path = dir.join(format!("{name}.{extension}"));
+    // the script runs as this user: only into this user's own folder (audit 2026-12-15)
+    crate::fs::create_owned_private_dir(dir).map_err(TerminalError::Io)?;
     crate::fs::write_private(&path, script_body(command).as_bytes()).map_err(TerminalError::Io)?;
     #[cfg(unix)]
     {
