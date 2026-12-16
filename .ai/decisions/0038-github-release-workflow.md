@@ -35,3 +35,13 @@ check links the file for the user's computer by its exact name.
 no PDF any more – GitHub renders it, nothing has to be rendered or committed before a tag, and the release has no
 guide file. The release notes link the guide at the tagged commit. (User, translated: "we can probably drop the PDF
 guide. A Markdown file is enough.")
+
+**Addendum 2026-12-16 (notes since the previous version, never GitHub's generated notes):** the notes are every
+`### Build` section of `CHANGELOG.md` since the previous version – from the newest section down to the one whose
+`- **Version x.y.z**` line names an older version (that one belongs to the previous release). 0.16.0 spans five builds;
+with only the newest section the release page and the app's What's new window (ADR 0057, which reads the release
+notes) missed four of them. Releases 0.11.0–0.15.0 were created by hand on GitHub with "Generate release notes"
+("What's Changed … by @…", "Full Changelog") – the workflow then only uploaded the files. It now writes the changelog
+notes into an existing release too, so a release created by hand (or a re-run) ends with the changelog notes. Create
+releases by pushing the tag, not in the web form. The app reads up to 64 KB of notes per release
+(`update::NOTES_MAX_BYTES`, was 16 KB – 0.16.0's notes are 16.8 KB).
