@@ -8,7 +8,9 @@
 #   Actions → Release → Run workflow                   test build: packages as workflow artifacts, no release
 #
 # The tag must start with "v" + the package version (rust/Cargo.toml, tauri.conf.json, ui/package.json). The release
-# notes are the newest "### Build" section of CHANGELOG.md plus the install notes below.
+# notes are every "### Build" section of CHANGELOG.md since the previous version (down to the section whose
+# "- **Version x.y.z**" line names an older version) plus the install notes below – no GitHub-generated notes
+# ("What's Changed … by @…"): a release created by hand on GitHub gets these notes too.
 # macOS: ad-hoc signed with hardened runtime, not notarized (no Developer ID yet) – users remove the quarantine.
 # Linux arm64 runs on GitHub's arm64 runner (free for public repositories), not emulated.
 name: Release
@@ -168,14 +170,32 @@ jobs:
       - name: Checksums
         run: |
           cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-      - name: Release notes (newest "### Build" section of CHANGELOG.md + install notes)
+      - name: Release notes (the "### Build" sections of CHANGELOG.md since the previous version + install notes)
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
+          # Sections from the newest one on; a section whose "- **Version x.y.z**" line names another (older) version
+          # belongs to the previous release and ends the notes. The first "## " heading (the previous stage) too.
+          awk -v version="$VERSION" '
+            function flush() { if (section != "") printf "%s", section; section = "" }
+            /^## / && started { exit }
+            /^### Build / { started = 1; flush() }
+            !started { next }
+            /^- \*\*Version [0-9]/ {
+              v = $0; sub(/^- \*\*Version /, "", v); sub(/\*\*.*/, "", v)
+              if (v != version) { section = ""; exit }
+            }
+            { section = section $0 "\n" }
+            END { flush() }
+          ' CHANGELOG.md > changelog.md
+          if [[ ! -s changelog.md ]]; then
+            echo "No ### Build section in CHANGELOG.md" >&2
+            exit 1
+          fi
           {
-            awk '/^### Build /{ if (found) exit; found = 1; next } found && /^## /{ exit } found' CHANGELOG.md
+            cat changelog.md
             cat <<EOF
 
           ## Install
@@ -212,6 +232,9 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # created by hand on GitHub (maybe with generated "What's Changed … by @…" notes) or a re-run:
+            # the notes come from the changelog in every case
+            gh release edit "$TAG" --notes-file notes.md
             gh release upload "$TAG" dist/* --clobber
           else
             flags=(--draft --verify-tag --title "MoleCP $VERSION Beta ($TAG)" --notes-file notes.md)

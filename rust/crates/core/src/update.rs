@@ -15,8 +15,9 @@ pub const REPOSITORY: &str = "MoleCP/MoleCP";
 pub const RELEASES_API_URL: &str = "https://api.github.com/repos/MoleCP/MoleCP/releases?per_page=20";
 /// Product name in the file names of the release (`tauri.conf.json` `productName`).
 const PRODUCT: &str = "MoleCP";
-/// Release notes read per release (bytes) – longer text is cut and points to the release page.
-const NOTES_MAX_BYTES: usize = 16 * 1024;
+/// Release notes read per release (bytes) – longer text is cut and points to the release page. The notes hold every
+/// build section since the previous version (`release.yml`): 0.16.0's five builds were 16.8 KB.
+const NOTES_MAX_BYTES: usize = 64 * 1024;
 /// Releases whose notes are shown (newest first) – someone far behind gets the release page for the rest.
 const NOTES_MAX_RELEASES: usize = 5;
 /// Blocks per release – a list of a thousand one-line items is no changelog.

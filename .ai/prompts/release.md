@@ -25,8 +25,9 @@ Build a new version of MoleCP:
 7. Install on my Mac only when I ask for it (quit the app, replace it, `open -g`).
 8. GitHub release (only when I ask): `CHANGELOG.md` section final (drop "not yet released"), user guide committed,
    then tag `v<version>` (further builds of the same version: `v<version>-beta.<n>`, a pre-release) and push the
-   tag. `.github/workflows/release.yml` builds macOS + Linux amd64/arm64 and creates a **draft** release (ADR 0038);
-   check its files and notes, I publish it.
+   tag. `.github/workflows/release.yml` builds macOS + Linux amd64/arm64 and creates a **draft** release (ADR 0038)
+   whose notes are the build sections since the previous version; check its files and notes, I publish it – without
+   "Generate release notes" (no "What's Changed … by @…").
 9. Summary: what is new, which files I have to send (`rust/release/MoleCP.dmg` or the Linux packages,
    a link to the user guide + the team export `connections_team_<team>.yaml`), notes for users (Gatekeeper, import),
    what could not be tested.
