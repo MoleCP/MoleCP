@@ -72,7 +72,7 @@ entries are sorted by build date, newest first.
   "is 192.0.2.10 in any of the access logs?" searches every log at the same time – and gets the answers together,
   or what is done after a wait time plus the rest later. The **Activity** page groups the calls of a batch under
   one row with a progress bar and a time bar per call (waiting grey, running colored), and the data flow shows
-  "batch k/n parallel".
+  "batch k/n done".
 - **Add Logs from Server…**: in the connection editor (Add module), read the server's log folders once and tick the
   logs you want – MoleCP suggests a format and a module name for each and creates one Logs module per file.
   Detection and preview now keep one login while you set up logs (ended after 5 minutes without a click or when
@@ -89,6 +89,11 @@ entries are sorted by build date, newest first.
   files on this computer now have the same checkbox as the modules of SSH connections (**Connections**, module
   tile). A module switched off is no longer offered to AI assistants or shown in the Data tab – only for you on this
   computer. Requirements now also lists `sqlite3` for SQLite files on this computer.
+- **Activity**: a running batch shows the same count in the data flow and in its row – “batch 5/6 done” / “5/6 done”
+  (the data flow showed the calls still running, which read like progress backwards).
+- The stop button of a running call in **Activity** is a filled square now – the outline looked like a missing icon.
+- **Release notes cover every build of a version**: on the GitHub release page and in the *What's new* window, not
+  only the newest build.
 
 ### Build 2026-12-14
 

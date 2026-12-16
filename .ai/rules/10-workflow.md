@@ -24,8 +24,10 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   a full build yet; the release workflow runs it as a preview job that never holds back the macOS / Linux release).
 - GitHub releases (ADR 0038): a pushed tag `v<version>[-<suffix>]` runs `.github/workflows/release.yml` – one job per
   platform calls `rust/build.sh` (`MOLECP_BUILD_TIME` from the first job, Linux arm64 on the native arm64 runner),
-  then a **draft** release with packages, `SHA256SUMS`, a link to the user guide and the newest `### Build` section of
-  `CHANGELOG.md` as notes. Tag or push only when the user asks; publishing the draft is the user's click.
+  then a **draft** release with packages, `SHA256SUMS`, a link to the user guide and every `### Build` section of
+  `CHANGELOG.md` since the previous version (down to the older `- **Version x.y.z**` line) as notes – never GitHub's
+  generated notes ("What's Changed … by @…"; ADR 0038 addendum 2026-12-16): create the release by pushing the tag, not
+  in GitHub's release form. Tag or push only when the user asks; publishing the draft is the user's click.
   Keep the workflow a thin caller of `build.sh` – build steps belong in the script, not in YAML.
 - `rust/build.sh` removes `rust/ui/node_modules` after a successful run (the project lives in a synced folder); while
   iterating use `--keep-build`. Cargo's target dir lives outside the project (`~/Library/Caches/molecp-cargo`).
