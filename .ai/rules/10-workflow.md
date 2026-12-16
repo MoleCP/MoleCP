@@ -116,6 +116,10 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
 - Guide screenshots / the Activity GIF in a Linux container running as root (cloud sessions): Chromium refuses to
   start without `--no-sandbox` – start it yourself (`--headless=new --no-sandbox --remote-debugging-port=9333
   --remote-allow-origins='*'`) and run `shots.mjs` / `activity-gif.mjs` with `MOLECP_DEVTOOLS=1`.
+- Cloud sessions run as **root**: ownership and permission checks (`fs::create_owned_private_dir`, `peer::trusted_dir`)
+  pass there for folders a normal user does not own (`/tmp`) – a check that ran green as root failed on the GitHub
+  runner (2026-12-16). Run such tests as a normal user too (`useradd -m tester`, test binaries copied to its home,
+  `TMPDIR` in its home – the sandbox's `/tmp` is 0700 root).
 - Linux: `rust/docker/linux.sh cargo test|clippy …` headless; GUI, tray, FUSE and security keys need a real desktop
   (`docs/linux-cachyos-dev.md`).
 - Check CPU after UI changes (`ps -o pcpu= -p <pid>`) – event floods and re-render loops show up there first.

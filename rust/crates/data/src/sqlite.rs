@@ -529,12 +529,9 @@ impl SqliteCache {
         })
     }
 
-    /// The cache folder and the runtime folder above it, both this user's own and private
+    /// The cache folder: this user's own and private, in a folder nobody else can change
     /// (`fs::create_owned_private_dir` – the runtime folder may be a fixed name in `/tmp` on Linux).
     fn private_dir(&self) -> Result<(), String> {
-        if let Some(parent) = self.dir.parent() {
-            molecp_platform::fs::create_owned_private_dir(parent).map_err(|e| e.to_string())?;
-        }
         molecp_platform::fs::create_owned_private_dir(&self.dir).map_err(|e| e.to_string())
     }
 

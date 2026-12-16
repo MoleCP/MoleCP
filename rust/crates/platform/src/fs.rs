@@ -32,7 +32,9 @@ pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 /// another user could have created it first and then read or swap what the app writes there – downloaded server
 /// files, `connections.conf` (a swapped config runs any `ProxyCommand`) – audit 2026-12-15. The folder must be this
 /// user's own real folder: one of this user that is open to others is made private (0700), one of another user or a
-/// symbolic link is refused. Windows: the folder is under `%LOCALAPPDATA%` / `%TEMP%` of this user already.
+/// symbolic link is refused. Its parent must be a folder only its owner can replace entries in (`peer::trusted_dir`:
+/// this user's or root's, no group/other write bit unless sticky like `/tmp`) – an own folder inside another user's
+/// folder could be renamed away and swapped. Windows: the folder is under `%LOCALAPPDATA%` / `%TEMP%` of this user.
 pub fn create_owned_private_dir(dir: &Path) -> std::io::Result<()> {
     create_private_dir(dir)?;
     #[cfg(unix)]
@@ -45,6 +47,18 @@ pub fn create_owned_private_dir(dir: &Path) -> std::io::Result<()> {
                 format!(
                     "{} is not a folder of this user (another user's folder or a link) – remove it and try again",
                     dir.display()
+                ),
+            ));
+        }
+        if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty())
+            && !crate::peer::trusted_dir(parent)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is in a folder others can change ({}) – use a folder of this user",
+                    dir.display(),
+                    parent.display()
                 ),
             ));
         }
@@ -165,6 +179,18 @@ mod tests {
         std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
         create_owned_private_dir(&open).unwrap();
         assert_eq!(mode(&open), 0o700, "an own folder open to others is made private");
+
+        let shared = base.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let error = create_owned_private_dir(&shared.join("inner")).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "parent writable by others, not sticky"
+        );
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        create_owned_private_dir(&shared.join("inner")).unwrap();
 
         let link = base.join("link");
         std::os::unix::fs::symlink(&fresh, &link).unwrap();
