@@ -1,7 +1,7 @@
 //! Self-test cases of this crate (`mcpScope`, ADR 0025) – check names are stable.
 
 use molecp_core::check::Checks;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::mcp::{in_connect, not_in_connect_note};
 
@@ -45,6 +45,15 @@ fn parallel(c: &mut Checks) {
     c.expect(
         wild.effective_overall() == 1 && wild.per_server <= 4 && wild.max_calls <= 32 && wild.wait_seconds <= 600,
         "parallel: limits stay in range, switched off = one call at a time",
+    );
+    let exclusive = |tool: &str, arguments: Value| crate::parallel::slot(tool, &arguments).map(|s| s.exclusive);
+    c.expect(
+        exclusive("search_logs", json!({"source": "web1/access"})) == Some(true)
+            && exclusive("query", json!({"server": "db1"})) == Some(true)
+            && exclusive("read_file", json!({"source": "files:web1", "path": "a"})) == Some(true)
+            && exclusive("shop__docs__search", json!({})) == Some(false)
+            && exclusive("api_call", json!({"api": "shop/billing", "operation": "getInvoice"})) == Some(false),
+        "parallel: one call per log / database / file source, remote MCP and API calls share their target",
     );
 }
 
@@ -333,7 +342,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 28);
+        assert_eq!(c.results.len(), 29);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

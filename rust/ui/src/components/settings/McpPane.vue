@@ -196,7 +196,7 @@ const regText = (r: McpRegistration | null, name: string) =>
       </div>
       <span class="muted">Assistants may send several calls at once, or one <span class="mono">run_parallel</span> batch of reading calls
         (e.g. the same log search on every server) – MoleCP runs them side by side within these limits; one call per log
-        source or database at a time. A batch answers with what finished after the chosen time, the rest is collected
+        source or database at a time (remote MCP servers and APIs: up to the per-server limit). A batch answers with what finished after the chosen time, the rest is collected
         later. Off: one call after the other. Every call is checked like a single one; the Activity page shows a batch as
         a group with a time line.</span>
     </SettingsRow>

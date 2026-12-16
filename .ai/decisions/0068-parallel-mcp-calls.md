@@ -56,3 +56,22 @@ and closed their own file session – one login (security key: one touch) per cl
 per-run limits of logs (transfer, time, rows). Order of the activity log entries is no longer the order of the
 requests. Not chosen: streaming partial answers through MCP progress notifications – clients show them, but do not
 hand them to the model; the `wait` + `run_parallel_result` pair gives partial answers to the model itself.
+
+**Addendum 2026-12-16 – remote MCP and API calls share their target:** a batch of nine calls to one remote MCP
+server ran one after another (user, screenshot of the Activity page, translated: "the tasks still ran one after
+another"): the gate's target of a gateway tool is `<connection> · <module>`, the same for every call. The reason for
+one call per target – two runs would share one session (database client, jq run, file session) – does not hold for
+remote MCP servers and API modules: every call is an HTTP request of its own (curl), and streamable HTTP allows
+concurrent requests in one MCP session. `parallel::Slot` therefore carries `exclusive` (false for kind `remote` and
+`api`); such calls are limited by the per-server and overall limits only. What had relied on the serialization:
+- **Token refresh** – parallel calls with an expired OAuth token would refresh with the same refresh token, and a
+  server rotating it (OAuth 2.1) refuses the second one: the login looked lost. One refresh at a time
+  (`http_login::Logins::refresh_lock`), the saved tokens read again under the lock; after a 401 the rejected token is
+  compared with the saved one (`remote::bearer_of`) – a different one was refreshed meanwhile and is used.
+- **Login dialogs** – every call that found no login would ask for a browser login in turn. One login for a call at
+  a time (`ControlHandler::login_running`); a call that waited while another one logged in the same module
+  (`logins_done` changed since it sent) sends again instead of asking.
+- **Tunnel approval** – the "connect?" question is asked again under the dialog lock only while the module is still
+  not active (also two different targets of one server could ask twice before).
+- Two calls without an MCP session may each initialize one; the later id is kept, the other session is left to the
+  server's timeout (harmless, only on the first calls).

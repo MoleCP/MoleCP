@@ -262,6 +262,10 @@ pub fn curl() -> Result<PathBuf, String> {
 #[derive(Default)]
 pub struct Logins {
     client_tokens: Mutex<HashMap<String, (String, Instant)>>,
+    /// Held while a saved token is refreshed (ADR 0068 addendum 2026-12-16): API and remote MCP calls of one module
+    /// may run at the same time, and two refreshes with one refresh token would make the second fail where the
+    /// server rotates it (OAuth 2.1) – the login looked lost. The holder reads the saved tokens again first.
+    refreshing: Mutex<()>,
 }
 
 impl std::fmt::Debug for Logins {
@@ -271,6 +275,11 @@ impl std::fmt::Debug for Logins {
 }
 
 impl Logins {
+    /// One token refresh at a time (see `refreshing`).
+    pub fn refresh_lock(&self) -> MutexGuard<'_, ()> {
+        locked(&self.refreshing)
+    }
+
     /// The login parts of a request for the module saved under `account`. The MCP server's own `oauth` adds only its
     /// TLS files here – its token comes from `crate::remote`.
     pub fn parts(
@@ -357,11 +366,19 @@ impl Logins {
             HttpAuth::OauthCode | HttpAuth::Oidc | HttpAuth::OauthDevice => {
                 let tokens = secret.tokens.clone().ok_or(LoginError::NeedsLogin)?;
                 let token = if tokens.expired(now()) {
-                    let fresh = refresh(curl, &tokens, &secret.secret)?;
-                    let mut saved_again = secret.clone();
-                    saved_again.tokens = Some(fresh.clone());
-                    save(secrets, account, &saved_again);
-                    fresh.access_token
+                    let _refreshing = self.refresh_lock();
+                    // a parallel call may have refreshed while this one waited
+                    let current = read(secrets, account, interactive)?;
+                    let tokens = current.tokens.clone().ok_or(LoginError::NeedsLogin)?;
+                    if tokens.expired(now()) {
+                        let fresh = refresh(curl, &tokens, &current.secret)?;
+                        let mut saved_again = current;
+                        saved_again.tokens = Some(fresh.clone());
+                        save(secrets, account, &saved_again);
+                        fresh.access_token
+                    } else {
+                        tokens.access_token
+                    }
                 } else {
                     tokens.access_token
                 };

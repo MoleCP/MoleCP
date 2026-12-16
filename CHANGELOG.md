@@ -8,6 +8,10 @@ entries are sorted by build date, newest first.
 ### Build 2026-12-15
 
 - **Version 0.16.0** – contains this build and the builds of 2026-12-11 to 2026-12-14 below.
+- **Parallel calls to one remote MCP server or API**: calls of an assistant to the same remote MCP server or API
+  module now run side by side (within the "per server" limit) – before, a batch of nine calls to one MCP server ran
+  one after another. Databases, logs and file sources still take one call at a time. When the login expired, the
+  parallel calls refresh it once and ask for a browser login only once.
 - **Security fixes (audit)**: on Linux, files downloaded by dragging or read by an AI assistant over SCP no longer
   pass through fixed folder names in the shared `/tmp` – another user on the same computer could have created that
   folder first and read the files. MoleCP now uses its private runtime folder and refuses a runtime or temp folder that

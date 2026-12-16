@@ -177,17 +177,20 @@ pub fn wait_seconds(arguments: &Value, default: u32) -> u32 {
         .clamp(MIN_WAIT_SECONDS, MAX_WAIT_SECONDS)
 }
 
-/// What a call works on, for the limits: the exact target (one call at a time – two runs on the same log source or
-/// database would share one session) and its server (at most `per_server` at a time). `None` = no target (catalog
-/// answers, lists) – only the overall limit applies.
+/// What a call works on, for the limits: the exact target and its server (at most `per_server` at a time).
+/// `None` = no target (catalog answers, lists) – only the overall limit applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     pub target: String,
     pub server: String,
+    /// One call at a time on the target: two runs on the same log source, database or file source would share one
+    /// session. Remote MCP servers and API modules take each call as an HTTP request of its own (ADR 0068 addendum
+    /// 2026-12-16 – nine calls to one MCP server ran one after another) and are limited per server only.
+    pub exclusive: bool,
 }
 
 pub fn slot(tool: &str, arguments: &Value) -> Option<Slot> {
-    let (_, target, _) = mcp_log::describe(tool, arguments);
+    let (kind, target, _) = mcp_log::describe(tool, arguments);
     let target = target?;
     // `web1/access`, `db1/postgres`, `web1 · access` (remote gateway): the connection comes first
     let server = target
@@ -196,7 +199,12 @@ pub fn slot(tool: &str, arguments: &Value) -> Option<Slot> {
         .filter(|s| !s.is_empty())
         .unwrap_or(&target)
         .to_owned();
-    Some(Slot { target, server })
+    let exclusive = !matches!(kind, mcp_log::Kind::Remote | mcp_log::Kind::Api);
+    Some(Slot {
+        target,
+        server,
+        exclusive,
+    })
 }
 
 /// One part of a batch as the answer shows it.
@@ -417,9 +425,16 @@ mod tests {
         );
         assert_eq!(slot("list_servers", &json!({})), None);
         assert_eq!(
-            slot("shop__common__search", &json!({})).map(|s| s.server),
-            Some("shop".into())
+            slot("shop__common__search", &json!({})).map(|s| (s.server, s.exclusive)),
+            Some(("shop".into(), false))
         );
+        assert_eq!(
+            slot("api_call", &json!({"api": "shop/billing", "operation": "getInvoice"}))
+                .map(|s| (s.server, s.exclusive)),
+            Some(("shop".into(), false))
+        );
+        assert!(slot("query", &json!({"server": "db1"})).is_some_and(|s| s.exclusive));
+        assert!(slot("read_file", &json!({"source": "files:web1"})).is_some_and(|s| s.exclusive));
     }
 
     #[test]
