@@ -89,6 +89,7 @@ entries are sorted by build date, newest first.
   files on this computer now have the same checkbox as the modules of SSH connections (**Connections**, module
   tile). A module switched off is no longer offered to AI assistants or shown in the Data tab – only for you on this
   computer. Requirements now also lists `sqlite3` for SQLite files on this computer.
+- The stop button of a running call in **Activity** is a filled square now – the outline looked like a missing icon.
 - **Release notes cover every build of a version**: on the GitHub release page and in the *What's new* window, not
   only the newest build.
 

@@ -340,7 +340,7 @@ async function doDelete() {
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
             <span v-if="stoppable(e)" class="dur d-row stop-cell">
               <button v-if="!stopping.has(e.id)" class="d-icon-btn stop" v-dtip="'Stop this call – the assistant gets “Cancelled by the user”'" aria-label="Stop" @click.stop="stop(e)">
-                <Icon name="stop" :size="11" />
+                <Icon name="stop" :size="11" filled />
               </button>
             </span>
             <span v-else class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
