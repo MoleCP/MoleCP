@@ -14,7 +14,9 @@ const BASE = process.env.MOLECP_UI_URL ?? "http://localhost:5199/";
 const OUT = process.argv[2];
 const CHROME = process.env.MOLECP_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ATTACH = process.env.MOLECP_DEVTOOLS === "1";
-const [W, H, SCALE, FPS, SECONDS, WARMUP_MS] = [1100, 620, 2, 7, 16, 14_000];
+// 1280 px wide: the sidebar (ADR 0061) takes ≈200 px, the call list keeps its columns. The GIF is scaled to OUT_W
+// (2× the README's 860 px) – sharp there, a third smaller than the 2× capture.
+const [W, H, SCALE, FPS, SECONDS, WARMUP_MS, OUT_W] = [1280, 720, 2, 7, 16, 14_000, 1720];
 if (!OUT) {
   console.error("usage: node docs/guide/activity-gif.mjs <out.gif>");
   process.exit(2);
@@ -69,10 +71,13 @@ try {
     if (wait > 0) await sleep(wait);
   }
   ws.close();
-  const filter = "split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
-  const ff = spawnSync("ffmpeg", ["-loglevel", "error", "-y", "-framerate", String(FPS), "-i", join(work, "f%04d.png"), "-vf", filter, "-loop", "0", OUT], { stdio: "inherit" });
+  // a 2× screenshot can take longer than a frame: play the frames at the rate they were taken, so the GIF runs in
+  // real time instead of fast-forward
+  const fps = (frames / ((Date.now() - start) / 1000)).toFixed(2);
+  const filter = `scale=${OUT_W}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`;
+  const ff = spawnSync("ffmpeg", ["-loglevel", "error", "-y", "-framerate", fps, "-i", join(work, "f%04d.png"), "-vf", filter, "-loop", "0", OUT], { stdio: "inherit" });
   if (ff.status !== 0) throw new Error("ffmpeg failed");
-  console.log("wrote", OUT, `(${frames} frames, ${((Date.now() - start) / 1000).toFixed(1)} s recorded)`);
+  console.log("wrote", OUT, `(${frames} frames at ${fps} fps)`);
 } finally {
   chrome?.kill();
   await sleep(300);

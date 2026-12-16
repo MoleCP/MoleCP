@@ -2,7 +2,7 @@
 
 Connections to your servers, databases, files and team MCP servers – from the menu bar.
 
-Beta · macOS and Linux. Screenshots show demo data in dark mode.
+Beta · macOS, Linux and Windows (preview). Screenshots show demo data in dark mode.
 
 1. [What MoleCP does](#1-what-molecp-does)
 2. [Install](#2-install)
@@ -295,7 +295,7 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 
 ### Other assistants
 
-Any assistant that can start a local (“stdio”) MCP server works the same way: name the server **MoleCP** and let it start `molecp-cli` with the argument `--mcp` – no environment variables, no API key. The command – or a ready `mcpServers` entry to paste – is copied by **AI Assistants → Access → Other assistants**: on macOS `/Applications/MoleCP.app/Contents/MacOS/molecp-cli`, with the Linux .deb `/usr/bin/molecp-cli`, with the AppImage the AppImage file itself.
+Any assistant that can start a local (“stdio”) MCP server works the same way: name the server **MoleCP** and let it start `molecp-cli` with the argument `--mcp` – no environment variables, no API key. The command – or a ready `mcpServers` entry to paste – is copied by **AI Assistants → Access → Other assistants**: on macOS `/Applications/MoleCP.app/Contents/MacOS/molecp-cli`, with the Linux .deb `/usr/bin/molecp-cli`, with the AppImage the AppImage file itself, on Windows `%LOCALAPPDATA%\MoleCP\molecp-cli.exe`.
 
 - **GitHub Copilot** in VS Code: *MCP: Open User Configuration* (or `code --add-mcp`); **Copilot CLI**: `/mcp add`.
 - **OpenAI Codex** (CLI, IDE extension and ChatGPT desktop app share one config): `codex mcp add MoleCP -- <command> --mcp`. ChatGPT in the browser cannot start local servers.
