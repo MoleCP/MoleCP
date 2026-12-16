@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-15
 
+- **Version 0.16.0** – contains this build and the builds of 2026-12-11 to 2026-12-14 below.
 - **Security fixes (audit)**: on Linux, files downloaded by dragging or read by an AI assistant over SCP no longer
   pass through fixed folder names in the shared `/tmp` – another user on the same computer could have created that
   folder first and read the files. MoleCP now uses its private runtime folder and refuses a runtime or temp folder that
@@ -184,7 +185,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-10
 
-- **Version 0.15.0** (was 0.14.0).
+- **Version 0.15.0**
 - **New… → API**: the new-connection wizard has an **API** tile. It creates a connection with just an API module –
   reached directly by its base URL, or through a tunnel when you enter a server's host. Connections that hold only
   APIs show the API icon in the list.
@@ -250,7 +251,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-08
 
-- **Version 0.14.0** (was 0.13.0).
+- **Version 0.14.0**
 - **Monitor – watch web pages** (optional, off by default; Settings → General → Monitor, the setup wizard asks
   once): a new **Monitor** tab checks status and HTML pages on a schedule – directly or through a connection's tunnel
   (`{port}` = the module's local port; a check never opens a tunnel, it waits). Rules added with **+** raise
@@ -278,7 +279,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-07
 
-- **Version 0.13.0** (was 0.12.0).
+- **Version 0.13.0**
 - **SSH options per connection**: the connection editor has a new section **SSH Options** (and connections.yaml an
   `ssh:` block): IP version (*IPv4 only* helps with `.local` names), compression, connect timeout, keepalive, and
   older algorithms for servers that offer nothing newer (host key, key, key exchange, ciphers – always added to ssh's
@@ -308,7 +309,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-03
 
-- **Version 0.12.0** (was 0.11.0).
+- **Version 0.12.0**
 - **Setup wizard**: at the very first start MoleCP opens a short setup – requirements, your SSH login, importing
   connections (file or ~/.ssh/config), security, how the app runs and AI assistants. Every step explains its options
   and applies them right away; *Skip setup* keeps the defaults. Run it again any time from **Settings → General →
@@ -354,7 +355,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-02
 
-- **Version 0.11.0** (was 0.10.0) – contains this build and the builds of 2026-12-01 and 2026-11-30 below.
+- **Version 0.11.0** – contains this build and the builds of 2026-12-01 and 2026-11-30 below.
 - **SQLite on a server**: the Data tab showed the file as disconnected, "Connect" and Reload did nothing. A SQLite
   file needs no tunnel – it now counts as connected, and opening it in the Data tab reads its tables right away. The
   Connect tab shows it with a green dot and "No tunnel" instead of a port field and a greyed-out Connect button.
@@ -536,7 +537,7 @@ entries are sorted by build date, newest first.
   Code)") and **End Old Sessions** ends them; then reconnect MoleCP in the assistant (Claude Code: `/mcp`, Claude
   Desktop: restart it). From this build on, MoleCP's MCP process reports itself every 30 seconds, so after the next
   update also idle sessions are listed.
-- **Version 0.10.0** (was 0.9.0). Saved passwords move to a new format on first use – an older MoleCP no longer
+- **Version 0.10.0**. Saved passwords move to a new format on first use – an older MoleCP no longer
   finds them and asks again.
 - **Saved passwords are encrypted with a master key**: passphrases, PINs and passwords live in an encrypted file
   (`secrets.bin`); the Keychain (Linux: secret store) keeps only its master key. Existing saved values move over by

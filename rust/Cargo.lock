@@ -2494,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-api"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-core",
  "saphyr-parser",
@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-app"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "gtk",
  "ksni",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-askpass"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-auth",
  "molecp-platform",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-auth"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-core",
  "molecp-platform",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-catalog"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-cli"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-api",
  "molecp-auth",
@@ -2575,11 +2575,11 @@ dependencies = [
 
 [[package]]
 name = "molecp-core"
-version = "0.15.0"
+version = "0.16.0"
 
 [[package]]
 name = "molecp-data"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "flate2",
  "molecp-api",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-engine"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-catalog",
  "molecp-core",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-logs"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-platform"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "block2",
  "libc",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-sql"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "molecp-core",
  "serde",
@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "molecp-ssh"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",

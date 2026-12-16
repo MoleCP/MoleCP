@@ -6,6 +6,9 @@ Build a new version of MoleCP:
    `rust/crates/app/src/commands/mod.rs`) plus the build time; the package version (`0.12.0`) lives in
    `rust/Cargo.toml` (`workspace.package.version`), `rust/crates/app/tauri.conf.json` and `rust/ui/package.json`.
 2. `CHANGELOG.md`: add or extend a section `### Build <date>` under `## Beta` – user-oriented, short, English.
+   A new version gets one line at the top of the newest build section: `- **Version <x.y.z>**`, plus "– contains
+   this build and the builds of <dates> below." when several builds came since the last release – no "(was …)":
+   the previous version is the next such line further down (user, 2026-12-16).
 3. Check first: `rust/cargo fmt --check`, `rust/cargo clippy --workspace --all-targets --locked -- -D warnings`,
    `rust/cargo test --locked`, `cd rust/ui && npm run build`, `tests/regression.sh`.
 4. Docs: bring README and `docs/guide/user-guide.md` up to date; after UI changes take the screenshots in
