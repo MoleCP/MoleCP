@@ -128,3 +128,6 @@ Security audit of `process: auto` (supersedes "A probe that could not run choose
   triggers of the file may call only functions marked harmless – SQLite's advice for untrusted files) on top of
   `-readonly -safe`. `.dbconfig defensive on` was left out: it prints its state into the result and adds little to
   `-readonly`. Not covered: a crafted file that hits a memory bug in the local sqlite3 – keep sqlite3 updated.
+  A copy on stdin (`-deserialize /dev/stdin`) gets the PRAGMA as an SQL argument after the file, never as `-cmd`:
+  as a `-cmd` macOS' sqlite3 printed nothing and exited 0 – every query of a copy came back empty (macOS CI,
+  2026-12-16; Linux read it fine). `-cmd` carries dot commands only (`sqlite::stdin_copy_arguments`).

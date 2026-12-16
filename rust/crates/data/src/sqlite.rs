@@ -873,6 +873,9 @@ mod tests {
         );
         let limited = run_local(&client, copy, "SELECT id FROM items", 1).unwrap();
         assert_eq!(limited.rows.len(), 1);
+        // the hardening reached the copy's connection
+        let trusted = run_local(&client, copy, "PRAGMA trusted_schema", 10).unwrap();
+        assert_eq!(trusted.rows, [vec![Some("0".into())]]);
         // the user's own file: opened read-only
         let write = run_local(&client, LocalDatabase::File(&file), "DELETE FROM items", 10);
         assert!(write.is_err_and(|e| e.contains("readonly")));
