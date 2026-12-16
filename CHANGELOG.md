@@ -12,6 +12,10 @@ entries are sorted by build date, newest first.
   folder first and read the files. MoleCP now uses its private runtime folder and refuses a runtime or temp folder that
   belongs to someone else (the message names the folder to remove). The JSON parser was updated: a crafted answer of a
   remote MCP server or API could crash the app before.
+- **SQLite read automatically – no copy after a network error**: when MoleCP cannot ask the server about its sqlite3
+  (network error, timeout), it now shows the error instead of fetching a copy of the whole database file; a copy is
+  only read for logins that run no commands (SFTP-only, nologin). Database files are opened with untrusted views and
+  triggers kept from calling anything but harmless functions.
 - **SQLite on a server: read there when possible, else a copy**: a SQLite module now checks once whether the
   server has `sqlite3` 3.37 or newer. If it has, the file is read on the server (only results travel); if not, MoleCP
   fetches a copy and reads it on this computer – instead of failing with "sqlite3 is not installed". This is the new

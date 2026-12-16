@@ -218,20 +218,6 @@ fn explain(stderr: &str) -> Option<String> {
     Some(line.to_owned())
 }
 
-/// Shell access refused (an SFTP-only account) – the minimal mode is the fallback.
-fn no_shell(error: &str) -> bool {
-    let e = error.to_ascii_lowercase();
-    [
-        "sftp connections only",
-        "only sftp",
-        "this service allows sftp",
-        "not allowed to execute",
-        "shell request failed",
-    ]
-    .iter()
-    .any(|w| e.contains(w))
-}
-
 impl Logs {
     pub fn new(cache_dir: PathBuf) -> Self {
         Self {
@@ -302,7 +288,7 @@ impl Logs {
                 let full = probe.jq.as_deref().is_some_and(molecp_logs::jq::version_ok);
                 (if full { Mode::Full } else { Mode::Reduced }, probe)
             }
-            Err(e) if !no_shell(&e) => {
+            Err(e) if !molecp_ssh::ssh_output::shell_refused(&e) => {
                 files.close(&key);
                 return Err(e);
             }
@@ -1378,7 +1364,6 @@ mod tests {
             explain("cat: /var/log/x: Permission denied\nmolecp-log: reader ended (1)")
                 .is_some_and(|e| e.contains("adm"))
         );
-        assert!(no_shell("This service allows sftp connections only."));
         let mut gz = Vec::new();
         {
             use std::io::Write as _;

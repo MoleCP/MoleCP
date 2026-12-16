@@ -76,12 +76,25 @@ impl ServerProbe {
 /// statement – a SELECT / WITH limited to `max_rows` by an outer query (the caller sees `max_rows` rows and reports
 /// the limit); EXPLAIN as it is.
 pub fn script(statement: &str, max_rows: i64) -> String {
-    let mut out = OUTPUT_COMMANDS.join("\n");
+    let mut out = HARDENING_COMMANDS
+        .iter()
+        .chain(OUTPUT_COMMANDS)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
     out.push('\n');
     out += &limited(statement, max_rows);
     out += ";\n";
     out
 }
+
+/// Run before anything reads the database: the file may come from a server someone else controls (`process: auto`
+/// reads a copy here when the server says it has no sqlite3 – audit 2026-12-16). `trusted_schema=OFF` keeps views
+/// and triggers of the file from calling any function that is not marked harmless (`SQLite`'s advice for untrusted
+/// files; since 3.31, older versions ignore the pragma) and prints nothing. `-safe` stays the line against the shell's
+/// own commands and functions (`.shell`, `writefile()`), `-readonly` against writes – `.dbconfig defensive on` would
+/// add little on top and prints its state into the result.
+pub const HARDENING_COMMANDS: &[&str] = &["PRAGMA trusted_schema=OFF;"];
 
 /// The output format as dot commands (also passed one by one with `-cmd` when stdin carries the database copy).
 /// `ascii`, not `list`: since sqlite3 3.50 the list mode escapes control characters by default (`--escape symbol`) –
@@ -111,7 +124,7 @@ pub fn limited(statement: &str, max_rows: i64) -> String {
 pub fn stdin_copy_arguments(statement: &str, max_rows: i64) -> Vec<String> {
     let mut args: Vec<String> = ARGUMENTS.iter().map(|a| (*a).to_owned()).collect();
     args.push("-deserialize".into());
-    for command in OUTPUT_COMMANDS {
+    for command in HARDENING_COMMANDS.iter().chain(OUTPUT_COMMANDS) {
         args.push("-cmd".into());
         args.push((*command).to_owned());
     }
@@ -176,7 +189,7 @@ mod tests {
     fn script_limits_selects_only() {
         assert!(script("SELECT 1", 5).contains("SELECT * FROM (SELECT 1) LIMIT 5;\n"));
         assert!(script("EXPLAIN SELECT 1", 5).ends_with("\nEXPLAIN SELECT 1;\n"));
-        assert!(script("SELECT 1", 5).starts_with(".headers on\n"));
+        assert!(script("SELECT 1", 5).starts_with("PRAGMA trusted_schema=OFF;\n.headers on\n"));
     }
 
     #[test]

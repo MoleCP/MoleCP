@@ -144,6 +144,15 @@ fn shell_checks(c: &mut Checks) {
             && shell_check(Some(-1), "") == ShellCheck::Unclear,
         "shell check: ssh errors and timeouts are unclear",
     );
+    c.expect(
+        ssh_output::shell_refused("This service allows sftp connections only.")
+            && ssh_output::shell_refused("This account is currently not available.")
+            && ssh_output::shell_refused("subsystem request failed\nshell request failed on channel 0")
+            && !ssh_output::shell_refused("The server did not answer within 2 minutes")
+            && !ssh_output::shell_refused("Control socket connect(/x/cm-a): No such file or directory")
+            && !ssh_output::shell_refused("ssh: connect to host h port 22: Connection refused"),
+        "shell refused: SFTP-only and nologin logins, never ssh or network errors",
+    );
     let long = "x".repeat(SHELL_MESSAGE_MAX + 50);
     let refused = |output: &str| match shell_check(Some(1), output) {
         ShellCheck::Refused { message } => message,

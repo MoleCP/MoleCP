@@ -607,6 +607,13 @@ setup, states and recent logs without secrets.
   the run was never acquired, for CI only while the commit is still main's head). Cancelled again: Actions → the run →
   "Re-run failed jobs".
 
+## Data tab: "Could not check sqlite3 on the server: … – try again, or choose where the file is read"
+- **Cause:** a SQLite module with `process: auto` (default) could not run its probe (`sqlite3 -version`) – network error,
+  timeout, a dropped master, or a login whose shell ends without a message (`/bin/false`). Since 2026-12-16 the app does
+  not fall back to a copy then (ADR 0052 addendum): only a login that refuses commands (SFTP-only, nologin) reads a copy.
+- **Fix:** try again once the connection works; for a login without shell set Connections → the module → Read: on this
+  computer (`process: local`).
+
 ## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
 - **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and
   needs MinGW's `dlltool.exe` (seen 2026-12-13 on the test PC).
