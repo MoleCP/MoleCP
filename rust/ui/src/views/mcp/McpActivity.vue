@@ -334,7 +334,7 @@ async function doDelete() {
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
               </button>
             </span>
-            <span v-if="!part && group && groupRunning(group)" class="status d-row"><span class="d-spinner" />{{ doneOf(group) }}/{{ callsOf(group) }}</span>
+            <span v-if="!part && group && groupRunning(group)" class="status d-row"><span class="d-spinner" />{{ doneOf(group) }}/{{ callsOf(group) }} done</span>
             <span v-else-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
             <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
@@ -425,7 +425,7 @@ async function doDelete() {
 .acts { flex: none; width: 48px; gap: 0; justify-content: flex-end; }
 .acts .d-icon-btn { height: 18px; padding: 1px 3px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
-.status { flex: none; width: 76px; gap: 5px; font-size: 11px; }
+.status { flex: none; width: 76px; gap: 5px; font-size: 11px; white-space: nowrap; }
 .status.ok { color: var(--d-ok); }
 .status.warn { color: var(--d-orange); }
 .status.bad { color: var(--d-error); }

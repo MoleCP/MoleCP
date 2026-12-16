@@ -121,16 +121,21 @@ const firstRunning = (list: McpLogEntry[]) => Math.min(...list.filter(isRunning)
 const latest = (list: McpLogEntry[]) => Math.max(...list.map(endTime));
 const bytesOf = (list: McpLogEntry[]) => list.reduce((sum, e) => sum + (e.bytes ?? 0), 0);
 
-/** "batch 4/6 parallel" in the hub while a run_parallel batch runs: its parts running now / its calls. */
+/** "batch 5/6 done" in the hub while a run_parallel batch runs: its calls finished / its calls – the same count as the
+ *  batch's row in the list (a "running now" count read like progress backwards, and counted calls that still waited
+ *  for a free place; how many calls run is the hub's second line). Several batches at once are added up. */
 const batchText = computed(() => {
-  const open = act.live.filter((e) => e.tool === "run_parallel" && e.batch);
-  const parts = act.live.filter((e) => e.batch && e.part !== undefined && open.some((p) => p.session === e.session && p.batch === e.batch));
-  const runningParts = parts.filter(isRunning);
-  if (!runningParts.length) return "";
-  const total = open
-    .filter((p) => runningParts.some((r) => r.session === p.session && r.batch === p.batch))
-    .reduce((sum, p) => sum + Number(p.details?.calls ?? 0), 0);
-  return total ? `batch ${runningParts.length}/${total} parallel` : `${runningParts.length} parallel`;
+  const partsOf = (b: McpLogEntry) => act.live.filter((e) => e.part !== undefined && e.session === b.session && e.batch === b.batch);
+  const running = act.live.filter((e) => e.tool === "run_parallel" && e.batch && partsOf(e).some(isRunning));
+  if (!running.length) return "";
+  let done = 0;
+  let total = 0;
+  for (const b of running) {
+    const parts = partsOf(b);
+    done += parts.filter((e) => !isRunning(e)).length;
+    total += Number(b.details?.calls ?? 0) || parts.length;
+  }
+  return `batch ${done}/${total} done`;
 });
 const clients = computed(() => nodes(clientTitle, clientTitle, () => "window"));
 const targets = computed(() =>
@@ -214,7 +219,7 @@ function leave() {
       <Icon :name="n.icon" :size="14" /><span class="label">{{ n.title }}</span><span class="count">{{ n.count }}</span>
     </button>
     <div class="node hub" :class="{ busy: act.running.length > 0 }" :style="{ top: `${centerY - 26}px`, left: `${MID_START}%`, width: `${MID_END - MID_START}%` }">
-      <strong>MoleCP<span v-if="batchText" class="batch" title="Calls of a run_parallel batch running right now">{{ batchText }}</span></strong>
+      <strong>MoleCP<span v-if="batchText" class="batch" title="Calls of the running run_parallel batch that are finished / all its calls">{{ batchText }}</span></strong>
       <span class="sub">{{ act.running.length ? `${act.running.length} running` : `${total} call(s) / min` }}{{ totalBytes ? ` · ${bytesText(totalBytes)}` : "" }}</span>
     </div>
     <button

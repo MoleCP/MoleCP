@@ -38,7 +38,7 @@ and closed their own file session – one login (security key: one touch) per cl
 - **Activity / log** (0040): each part is an entry of its own with `batch` (id), `part` (1…n) and `waitedMs` (time
   in the gate before it ran); the batch itself is an entry of kind `batch` with a `calls` detail. The Activity list
   groups the parts under the batch (fold, progress, a time bar per part: grey = waited, colored = ran); the data
-  flow shows "batch k/n parallel" at MoleCP. Answers are still never recorded.
+  flow shows "batch k/n done" at MoleCP (addendum 2026-12-16: the same count as the list – it was the parts running now, read like progress backwards). Answers are still never recorded.
 
 **Decision – setting up logs:**
 - **One editor session per connection** (`log-setup:<connection>`, a file session as in 0062): detection, preview
