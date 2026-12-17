@@ -205,6 +205,15 @@ export const logHandlers: Record<string, (a: Args) => unknown> = {
     dataOpen.add(find(a).id);
     return dataState(a);
   },
+  log_data_refresh: (a) => {
+    const s = find(a);
+    if (s.format === "table") throw new Error("A log table has no field list here – open its database module");
+    dataOpen.add(s.id);
+    s.catalog ??= { ...accessCatalog, format: s.format, files: [{ path: s.path, size: 2_400_118, compressed: false, first: null, last: null }], mode: "full" };
+    s.catalog.updated = Math.floor(Date.now() / 1000);
+    s.updated = new Date().toISOString();
+    return dataState(a);
+  },
   log_data_close: (a) => {
     dataOpen.delete(find(a).id);
     live.delete(find(a).id);

@@ -339,6 +339,31 @@ impl DataContext {
         DataError::Query(error)
     }
 
+    /// The server says a table is unknown that the stored table list still names: the list is outdated (ADR 0027
+    /// addendum 2026-12-17). A name the list does not know – a typo in a query – is no reason to read it again.
+    /// Columns count only for a table page ([`Self::column_gone`]): in a query an unknown column may belong to another
+    /// table of the list.
+    fn table_gone(&self, source: &Source, error: &str) -> bool {
+        let Some(molecp_sql::client::UnknownName::Table(name)) =
+            molecp_sql::client::unknown_name(source.db.engine, error)
+        else {
+            return false;
+        };
+        self.updater
+            .store
+            .load(&source.db.id)
+            .is_some_and(|catalog| catalog.tables.iter().any(|t| t.name.eq_ignore_ascii_case(&name)))
+    }
+
+    /// A table page failed on a column the table list gives this table (the page lists binary columns by name, and
+    /// the filter may name one): the column was dropped or renamed – the list is outdated.
+    fn column_gone(source: &Source, table: &CatalogTable, error: &str) -> bool {
+        matches!(
+            molecp_sql::client::unknown_name(source.db.engine, error),
+            Some(molecp_sql::client::UnknownName::Column(name)) if table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+        )
+    }
+
     /// "Reload": collects the catalog again (interactive – the user clicked).
     pub fn collect_catalog(&self, source: &str) {
         if mcp_data::is_mcp(source) {
@@ -419,7 +444,7 @@ impl DataContext {
                 done(statement, Ok(result), more)
             }
             Err(error) => {
-                if connection.is_unknown_object(&error) {
+                if connection.is_unknown_object(&error) || Self::column_gone(&source, &request.table, &error) {
                     self.collect_catalog(&source.db.id);
                 }
                 done(statement, Err(self.query_error(&source, &connection, error)), false)
@@ -590,6 +615,9 @@ impl DataContext {
                 finish(outcome, Ok(rows))
             }
             Err(error) => {
+                if self.table_gone(&source, &error) {
+                    self.collect_catalog(&source.db.id);
+                }
                 let error = self.query_error(&source, &connection, error);
                 finish(outcome, Err(error))
             }

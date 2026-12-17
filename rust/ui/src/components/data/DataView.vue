@@ -4,7 +4,6 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { isNoSql, type DataPaneKind, type DataWindowState } from "../../lib/api-data";
 import { useDataBrowser } from "../../stores/dataBrowser";
-import { useDataShared } from "../../stores/dataShared";
 import { browserKey } from "./browserKey";
 import { vDtip } from "./tooltip";
 import DataPane from "./DataPane.vue";
@@ -24,7 +23,6 @@ import "./data.css";
 
 const props = withDefaults(defineProps<{ windowId: string; initial?: DataWindowState | null }>(), { initial: null });
 const browser = useDataBrowser(props.windowId);
-const shared = useDataShared();
 provide(browserKey, browser);
 
 const sidebarWidth = ref(270);
@@ -67,7 +65,7 @@ function openInQuery() {
         <p>In Connections, tick “Connect” for a connection with a database, MCP server or Logs module.</p>
       </div>
       <!-- a log (ADR 0062): its own pane – time window, conditions, Rows / Group by -->
-      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" @changed="shared.loadServers()" />
+      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" />
       <template v-else>
         <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">
           <template v-if="browser.pane === 'query'">
@@ -117,11 +115,11 @@ function openInQuery() {
     </div>
 
     <DModal v-if="browser.connectPrompt" :width="400" @close="browser.cancelConnect()">
-      <h2>Connect to {{ browser.server?.kind === "mcp" ? browser.server.title : browser.connectPrompt }}?</h2>
+      <h2>Connect to {{ browser.server?.title ?? browser.connectPrompt }}?</h2>
       <p v-if="browser.server?.kind === 'mcp'" style="margin: 0; line-height: 1.4" class="d-muted">
         The MCP server is not connected. Connect it now?{{ browser.server.mcp?.direct ? "" : " Its tunnel starts first with your usual SSH login, e.g. with your security key." }}{{ browser.server.mcp?.oauth && !browser.server.mcp.loggedIn ? " The login opens in your browser." : "" }}
       </p>
-      <p v-else style="margin: 0; line-height: 1.4" class="d-muted">The tunnel is not connected. Connect now? You'll log in as usual.</p>
+      <p v-else style="margin: 0; line-height: 1.4" class="d-muted">The tunnel is not connected. Connect now? You'll log in as usual, then the table list is read fresh.</p>
       <div class="d-actions">
         <button class="d-btn" @click="browser.cancelConnect()">Cancel</button>
         <button class="d-btn d-primary" @click="browser.confirmConnect()">Connect</button>

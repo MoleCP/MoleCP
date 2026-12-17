@@ -38,7 +38,8 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
   icon-only only in compact rows/toolbars, then with a tooltip and `aria-label`. Use the bundled inline-SVG sets
   (`components/ui/Icon.vue`, `components/data/DIcon.vue`) and add new paths there – no icon fonts, no remote assets
   (strict CSP), no emoji in the UI. One icon per meaning across the app (the same module icon in list, Connect,
-  panel and Data tab).
+  panel and Data tab). Context menus of the Data tab give their items icons too (`menuIcon` in
+  `components/data/menu.ts`, user 2026-12-17).
 - The window should rarely appear on its own: in menu bar mode the app starts without window; don't add flows that
   open/activate the main window unless the user triggered them. The exceptions: the setup wizard window
   (`#/setup`) at a real first start (no settings, no connections – also after a full Reset); later only from Settings →

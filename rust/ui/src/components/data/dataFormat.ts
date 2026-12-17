@@ -121,6 +121,18 @@ export function dateText(iso: string): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Age of a time for a caption: "just now", "12 min ago", "3 h ago", "2 days ago" ("" when unreadable). */
+export function ageText(iso: string, now: number): string {
+  const at = new Date(iso).getTime();
+  if (isNaN(at)) return "";
+  const minutes = Math.max(0, Math.floor((now - at) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
 export const engineTitle = (engine: Engine | null) =>
   engine === "postgresql" ? "PostgreSQL" : engine === "mysql" ? "MySQL" : engine === "clickhouse" ? "ClickHouse" : engine === "sqlite" ? "SQLite" : engine === "mongodb" ? "MongoDB" : engine === "redis" ? "Redis" : "SQL database";
 

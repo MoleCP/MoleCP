@@ -4,16 +4,18 @@
 // – the complete evaluation ("which IP sees a 404 most often?"). Sorting applies to the loaded rows. The status line
 // names what was scanned and transferred and every limit that cut the result. The Data tab has a session of its own:
 // reading a log here never counts as access for AI assistants. "Live" follows the end of the current file (LogLive).
-import { computed, ref, watch } from "vue";
-import { api, type LogCondition, type LogDataState, type LogRunArgs, type LogRunView } from "../../lib/api";
+import { computed, nextTick, ref, watch } from "vue";
+import { api, type LogCondition, type LogRunArgs, type LogRunView } from "../../lib/api";
+import { useBrowser } from "./browserKey";
 import { vDtip } from "./tooltip";
 import DIcon from "./DIcon.vue";
 import LogLive from "./LogLive.vue";
 
 const props = defineProps<{ id: string }>();
-const emit = defineEmits<{ changed: [] }>();
+const browser = useBrowser();
 
-const state = ref<LogDataState | null>(null);
+// the log's state lives in the browser store: the sidebar shows its fields and files (ADR 0062)
+const state = computed(() => browser.logState);
 const busy = ref<string | null>(null);
 const error = ref<string | null>(null);
 const result = ref<LogRunView | null>(null);
@@ -47,36 +49,19 @@ const metricField = ref("");
 const top = ref(20);
 const limit = ref(500);
 
-async function load() {
-  error.value = null;
-  result.value = null;
-  try {
-    state.value = await api.logDataState(props.id);
-  } catch (e) {
-    error.value = String(e);
-  }
-}
-watch(() => props.id, () => void load(), { immediate: true });
+watch(
+  () => props.id,
+  () => {
+    error.value = null;
+    result.value = null;
+  },
+);
 
 const fields = computed(() => state.value?.source.catalog?.fields.map((f) => f.name) ?? []);
 const timeField = computed(() => state.value?.source.catalog?.timeField ?? null);
 
-async function connect() {
-  busy.value = "connect";
-  error.value = null;
-  try {
-    state.value = await api.logDataOpen(props.id);
-    emit("changed");
-  } catch (e) {
-    error.value = String(e);
-  } finally {
-    busy.value = null;
-  }
-}
-async function disconnect() {
-  state.value = await api.logDataClose(props.id).catch(() => state.value);
-  emit("changed");
-}
+const connect = () => void browser.logConnect();
+const disconnect = () => void browser.logDisconnect();
 
 /** A typed value: numbers stay numbers, `true` / `false` booleans, lists for `in`. */
 function typed(v: string, op: LogCondition["op"]): unknown {
@@ -121,7 +106,7 @@ async function run() {
     resultKind.value = kind;
     sortKey.value = null;
     shown.value = PAGE;
-    if (!state.value?.connected) state.value = await api.logDataState(props.id);
+    if (!state.value?.connected) void browser.loadLogState();
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -208,10 +193,64 @@ function addCondition(field = "", value = "") {
 function filterOn(field: string, v: unknown) {
   addCondition(field, v === null || v === undefined ? "null" : typeof v === "object" ? JSON.stringify(v) : String(v));
 }
+
+// Rows: the fields chosen in the sidebar (double-click) in their order, else every field of the result
+const chosen = computed(() => browser.logColumns[props.id] ?? []);
+const columns = computed(() => (chosen.value.length ? chosen.value : (result.value?.columns ?? [])));
+
+const paneEl = ref<HTMLElement | null>(null);
+/** A condition on `field` with the caret in its value (sidebar filter icon / menu). */
+function conditionOn(field: string, op: LogCondition["op"]) {
+  const empty = conditions.value.find((c) => c.field === field && c.op === op && !c.value.trim());
+  if (!empty) conditions.value.push({ field, op, value: "" });
+  const index = empty ? conditions.value.indexOf(empty) : conditions.value.length - 1;
+  void nextTick(() => paneEl.value?.querySelectorAll<HTMLInputElement>(".cond-value")[index]?.focus());
+}
+/** Group by form for a sidebar action; `runNow` runs it (Top Values, per hour – one click for the common question). */
+function aggregate(group: string[], hour: boolean, kind: NonNullable<LogRunArgs["metric"]>, field = "", runNow = true) {
+  view.value = "aggregate";
+  groupBy.value = group.length ? group : [""];
+  bucket.value = hour ? "hour" : "";
+  metric.value = kind;
+  metricField.value = field;
+  if (!hour) top.value = 10;
+  if (runNow) void run();
+}
+watch(
+  () => browser.logAction,
+  (action) => {
+    if (!action) return;
+    browser.logAction = null;
+    switch (action.kind) {
+      case "condition":
+      case "cidr":
+        conditionOn(action.field, action.kind === "cidr" ? "cidr" : "=");
+        break;
+      case "top":
+        aggregate([action.field], false, "count");
+        break;
+      case "topPerHour":
+        aggregate([action.field], true, "count");
+        break;
+      case "perHour":
+        aggregate([], true, "count");
+        break;
+      case "avgPerHour":
+        aggregate([], true, "avg", action.field);
+        break;
+      case "group": {
+        view.value = "aggregate";
+        const names = groupBy.value.filter(Boolean);
+        if (!names.includes(action.field) && names.length < 4) groupBy.value = [...names, action.field];
+        break;
+      }
+    }
+  },
+);
 </script>
 
 <template>
-  <div class="d-col d-grow log-pane">
+  <div ref="paneEl" class="d-col d-grow log-pane">
     <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">
       <DIcon name="lines" class="d-muted" />
       <b class="d-ellipsis" style="user-select: text">{{ state?.source.title ?? id }}</b>
@@ -221,8 +260,8 @@ function filterOn(field: string, v: unknown) {
         <span class="d-caption" style="color: var(--d-ok)">● {{ state.mode === "full" ? "jq on the server" : state.mode === "reduced" ? "no jq – reduced" : "SFTP only" }}</span>
         <button v-dtip="'Ends this log’s session in the Data tab'" class="d-link" @click="disconnect">Disconnect</button>
       </template>
-      <button v-else class="d-btn" :disabled="busy !== null" v-dtip="'Logs in with the connection (possibly with your security key) and checks what the server offers'" @click="connect">
-        <span v-if="busy === 'connect'" class="d-spinner" />Connect
+      <button v-else class="d-btn" :disabled="busy !== null || browser.logBusy !== null" v-dtip="'Logs in with the connection (possibly with your security key), checks what the server offers and reads the fields'" @click="connect">
+        <span v-if="browser.logBusy" class="d-spinner" />Connect
       </button>
       <span class="d-segmented">
         <button :class="{ 'd-active': view === 'search' }" style="min-width: 76px" @click="view = 'search'">Rows</button>
@@ -258,7 +297,7 @@ function filterOn(field: string, v: unknown) {
         <select v-model="c.op" class="d-input" style="width: 120px">
           <option v-for="o in OPS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <input v-model="c.value" class="d-input d-grow" :placeholder="c.op === 'in' ? 'a, b, c' : c.op === 'cidr' ? '192.0.2.0/24' : 'value'" @keydown.enter="submit" />
+        <input v-model="c.value" class="d-input d-grow cond-value" :placeholder="c.op === 'in' ? 'a, b, c' : c.op === 'cidr' ? '192.0.2.0/24' : 'value'" @keydown.enter="submit" />
         <button class="d-icon-btn" v-dtip="'Remove'" @click="conditions.splice(i, 1)"><DIcon name="x" :size="11" /></button>
       </div>
       <div v-if="view === 'aggregate'" class="d-row" style="gap: 6px; flex-wrap: wrap">
@@ -288,25 +327,30 @@ function filterOn(field: string, v: unknown) {
 
     <LogLive v-if="view === 'live'" ref="liveView" :id="id" :connected="state?.connected === true" :args="liveArgs" :fields="fields" @filter="filterOn" />
     <template v-else>
-    <div v-if="error" class="d-error-text selectable" style="padding: 8px 12px; white-space: pre-wrap">{{ error }}</div>
-    <div v-if="!result && !error" class="d-empty">
+    <div v-if="error || browser.logError" class="d-error-text selectable" style="padding: 8px 12px; white-space: pre-wrap">{{ error ?? browser.logError }}</div>
+    <div v-if="!result && !error && !browser.logError" class="d-empty">
       <DIcon name="lines" :size="34" />
       <h3>{{ state?.connected ? "Choose a window and Run" : "Not connected" }}</h3>
-      <p>Rows shows the newest matching lines. Group by counts over the whole window – e.g. group by the client address with the condition status = 404. Click a value to filter on it.</p>
+      <p>Rows shows the newest matching lines. Group by counts over the whole window – e.g. group by the client address with the condition status = 404. Click a value to filter on it. In the sidebar, a field's icons add a condition or show its top values; double-click a field to show it as a column of Rows.</p>
     </div>
 
+    <div v-if="result && resultKind === 'search' && chosen.length" class="d-row d-caption chosen">
+      <span class="d-muted">Columns:</span>
+      <span v-for="c in chosen" :key="c" class="chip">{{ c }}<button v-dtip="'Hide this column'" class="d-icon-btn" :aria-label="`Hide ${c}`" @click="browser.toggleLogColumn(c)"><DIcon name="x" :size="9" /></button></span>
+      <button class="d-link" @click="browser.setLogColumns([])">Show All</button>
+    </div>
     <div v-if="result" class="d-grow table-wrap">
       <table v-if="resultKind === 'search'" class="grid">
         <thead>
           <tr>
             <th @click="sortBy('#t')">time{{ arrow("#t") }}</th>
-            <th v-for="c in result.columns" :key="c" @click="sortBy(c)">{{ c }}{{ arrow(c) }}</th>
+            <th v-for="c in columns" :key="c" @click="sortBy(c)">{{ c }}{{ arrow(c) }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(r, i) in rows.slice(0, shown)" :key="i">
             <td class="d-num nowrap">{{ time(r.t) }}</td>
-            <td v-for="c in result.columns" :key="c" :class="{ 'd-num': typeof r.r[c] === 'number' }" v-dtip="'Click: filter on this value'" @click="filterOn(c, r.r[c])">{{ cell(r.r[c]) }}</td>
+            <td v-for="c in columns" :key="c" :class="{ 'd-num': typeof r.r[c] === 'number' }" v-dtip="'Click: filter on this value'" @click="filterOn(c, r.r[c])">{{ cell(r.r[c]) }}</td>
           </tr>
         </tbody>
       </table>
@@ -360,4 +404,7 @@ function filterOn(field: string, v: unknown) {
 .status { flex: none; gap: 10px; padding: 4px 10px; font-size: 11.5px; border-top: 1px solid var(--d-line); }
 .limit { color: var(--d-orange); white-space: nowrap; }
 .selectable { user-select: text; }
+.chosen { flex: none; gap: 6px; padding: 4px 10px; border-bottom: 1px solid var(--d-line); flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 7px; border-radius: 9px; background: var(--d-accent-soft, rgba(10, 102, 217, 0.12)); color: var(--d-accent); font-family: var(--d-mono, ui-monospace, monospace); }
+.chip .d-icon-btn { height: 16px; min-width: 16px; padding: 0; }
 </style>

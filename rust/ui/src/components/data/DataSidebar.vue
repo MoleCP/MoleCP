@@ -1,20 +1,34 @@
 <script setup lang="ts">
 // Sidebar: server pull-down (always opens below the button, status dot + badge), new window, tunnel line, table
 // search (also column names), reload, database/table tree from the data catalog.
-import { computed, h } from "vue";
+import { computed, h, onBeforeUnmount, onMounted, ref } from "vue";
 import { useBrowser } from "./browserKey";
-import { compactRows, engineTitle } from "./dataFormat";
-import { openMenu, openMenuBelow } from "./menu";
+import { ageText, compactRows, dateText, engineTitle } from "./dataFormat";
+import { menuIcon, openMenu, openMenuBelow, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
 import type { DataServer } from "../../lib/api-data";
 import DIcon from "./DIcon.vue";
 import SourceIcon from "./SourceIcon.vue";
+import LogSidebar from "./LogSidebar.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 
 const browser = useBrowser();
 const shared = useDataShared();
 const searching = computed(() => browser.search.trim().length > 0);
+// age of the table list ("Tables read 3 h ago") – a clock tick a minute is enough for that caption
+const now = ref(Date.now());
+let clock = 0;
+onMounted(() => (clock = window.setInterval(() => (now.value = Date.now()), 60_000)));
+onBeforeUnmount(() => window.clearInterval(clock));
+const listAge = computed(() => {
+  const updated = browser.catalog?.updated;
+  if (!updated || copy.value) return null;
+  const text = ageText(updated, now.value);
+  if (!text) return null;
+  const old = now.value - new Date(updated).getTime() > 24 * 3600 * 1000;
+  return { text: `Tables read ${text}`, tip: `The table list was read ${dateText(updated)}. Reload reads it again – connecting from the Data page does too.`, old };
+});
 const statusTitle = { connected: "connected", connecting: "connecting", failed: "failed", disconnected: "not connected" } as const;
 const sourceTitle = (s: { kind: string; engine: Parameters<typeof engineTitle>[0] }) => (s.kind === "mcp" ? "MCP server" : s.kind === "log" ? "Log" : engineTitle(s.engine));
 // an MCP server is connected while a session is open (ADR 0036 addendum) – "tunnel connected" would be wrong there
@@ -40,7 +54,7 @@ function chooseServer(event: MouseEvent) {
       checked: s.id === browser.serverId,
       tip: `${sourceTitle(s)} · ${connectionTip(s)}`,
       icon: () => h(SourceIcon, { kind: s.kind, tunnel: s.tunnel.state }),
-      action: () => void browser.setServer(s.id),
+      action: () => void browser.chooseServer(s.id),
     })),
   );
 }
@@ -80,7 +94,49 @@ function isOpen(schema: string, count: number): boolean {
 
 function tableMenu(event: MouseEvent, table: string) {
   event.preventDefault();
-  openMenu(event.clientX, event.clientY, [{ label: "Open in New Window", action: () => void browser.openWindow(table) }]);
+  const items: MenuItem[] = [{ label: "Open in New Window", icon: menuIcon("window-plus"), action: () => void browser.openWindow(table) }, { separator: true }];
+  if (table === browser.tableId) {
+    items.push({
+      label: "Reload Rows and Structure",
+      icon: menuIcon("table"),
+      action: () => {
+        void browser.loadData(true);
+        void browser.loadStructure(true);
+      },
+    });
+  }
+  items.push(reloadItem());
+  openMenu(event.clientX, event.clientY, items);
+}
+
+/** Reload item of the schema / table menus: the table list of the whole source (the catalog is read per database
+ *  source, not per schema); not connected → connect, which reads it fresh (user 2026-12-16). */
+function reloadItem(): MenuItem {
+  if (!browser.tunnelConnected) {
+    const state = browser.server?.tunnel;
+    const possible = state?.state === "failed" || (state?.state === "disconnected" && (state.blocker === null || !!browser.server?.mcp?.direct));
+    return { label: "Connect and Reload Tables", icon: menuIcon("reload"), action: possible ? () => browser.connect() : undefined };
+  }
+  return { label: copy.value ? "Fetch Fresh Copy and Reload Tables" : "Reload Tables", icon: menuIcon("reload"), action: browser.collecting ? undefined : () => void browser.collectCatalog() };
+}
+
+/** "New Query in <schema>": a query tab that runs in that database (PostgreSQL: the database of "db.schema"). */
+function newQueryIn(schema: string) {
+  const database = browser.engine === "postgresql" ? (schema.split(".")[0] ?? schema) : schema;
+  void browser.newQuery("", database).then(() => browser.setPane("query"));
+}
+
+function schemaMenu(event: MouseEvent, schema: string) {
+  event.preventDefault();
+  const items: MenuItem[] = [];
+  if (browser.hasQueryPane && !browser.noQueryTool) items.push({ label: `New Query in ${schema}`, icon: menuIcon("cursor"), action: () => newQueryIn(schema) }, { separator: true });
+  items.push(reloadItem());
+  if (browser.server?.kind !== "mcp") {
+    items.push({ separator: true }, { label: "Show Overview", icon: menuIcon("cylinder"), action: () => browser.selectSchema(schema) });
+    // the overview of the chosen schema is a separate read (sizes, collations)
+    if (browser.schemaId === schema && !browser.tableId) items.push({ label: "Reload Overview", icon: menuIcon("reload"), action: browser.loadingOverview ? undefined : () => void browser.loadOverview(true) });
+  }
+  openMenu(event.clientX, event.clientY, items);
 }
 </script>
 
@@ -142,16 +198,19 @@ function tableMenu(event: MouseEvent, table: string) {
         </button>
       </div>
     </div>
-    <div v-if="browser.server?.kind === 'log'" class="d-caption d-muted" style="padding: 4px 10px; line-height: 1.4">
-      A server log: choose a time window and conditions on the right. Fields and files are in AI Assistants → Sources → Logs.
+    <div v-if="listAge && browser.server?.kind !== 'log'" v-dtip="listAge.tip" class="d-caption d-ellipsis" :class="listAge.old ? 'd-warn-text' : 'd-faint'" style="padding: 0 10px 4px">
+      <template v-if="browser.collecting">Reading tables…</template>
+      <template v-else>{{ listAge.text }}</template>
     </div>
+    <LogSidebar v-if="browser.server?.kind === 'log'" />
     <div v-else class="d-tree d-grow">
       <template v-for="schema in browser.schemas" :key="schema.name">
         <div
-          v-dtip="browser.server?.kind === 'mcp' ? 'Click: fold' : 'Click: overview of the tables (engine, rows, sizes, collations) · arrow: fold'"
+          v-dtip="browser.server?.kind === 'mcp' ? 'Click: fold · right-click: reload' : 'Click: overview of the tables (engine, rows, sizes, collations) · arrow: fold · right-click: reload'"
           class="d-tree-row d-tree-schema"
           :class="{ 'd-tree-on': schema.name === browser.schemaId && !browser.tableId }"
           @click="browser.server?.kind === 'mcp' ? browser.toggleSchema(schema.name) : browser.selectSchema(schema.name)"
+          @contextmenu="schemaMenu($event, schema.name)"
         >
           <span class="d-tree-fold" @click.stop="!searching && browser.toggleSchema(schema.name)">
             <DIcon :name="isOpen(schema.name, browser.schemas.length) ? 'chevron-down' : 'chevron-right'" :size="10" class="d-muted" />

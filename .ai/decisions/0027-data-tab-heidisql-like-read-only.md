@@ -118,3 +118,25 @@ virtualized columns (`ResultGrid.vue`). PostgreSQL is untested end to end (no se
 - **`SET @var` scripts in MCP `query`:** `variables::prepare_script` = the Query tab's `prepare` with the whole script
   selected (SETs + exactly one statement); a script without SET is passed unchanged. The read-only check
   (`read_only::check` – MCP also allows SHOW/DESCRIBE/EXPLAIN) runs on the result as the last step.
+
+## Addendum 2026-12-16: connect on choosing a source, fresh table list after a Data tab connect
+
+- **Connect question when a source is chosen** (user, translated: "I would like a Connect pop-up after all when I
+  actively choose a connection in the drop-down that is not connected yet"): `chooseServer` in the browser store shows
+  the existing connect dialog after a pick in the server pull-down when the source is disconnected (without a
+  `blocker`, or a direct MCP server) or failed. Only that click – a source chosen for the user (start, removed source,
+  MCP activity → Open in Query) never asks. Still nothing connects without the user's "Connect" (see above).
+- **Fresh table list after a connect from the Data tab**: the automatic update on every tunnel connect stays
+  unforced (reconnects after a network change would reload again and again), so a list younger than a day stayed.
+  A connect started in the Data tab (sidebar link, error card, connect dialog, schema menu) marks the source; when
+  its state turns "connected" the store forces `collectCatalog` – without fetching a new SQLite copy ("Fetch fresh"
+  does that). The catalog is read per database source, so "Reload Tables" in the schema / table context menu reloads
+  the whole list, not one schema.
+- **Outdated list read again on facts (2026-12-17):** `molecp_sql::client::unknown_name` reads the table or column
+  an "unknown …" error names (MySQL / MariaDB 1146 / 1054, PostgreSQL `relation` / `column … does not exist`,
+  ClickHouse 60 / 47, SQLite `no such table / column`; last part of a qualified name). A Query tab run that fails on a
+  **table** the stored list names collects the catalog (`Data::table_gone`); a table page that fails on a **column**
+  the list gives that table does too (`column_gone` – the page names binary columns, the filter may name one). Columns
+  in a free query do not count: an unknown column there may belong to another table of the list. A name the list
+  does not know (a typo) never reads the list. The age of the list is shown below the filter field (orange after a
+  day).
