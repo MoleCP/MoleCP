@@ -45,3 +45,18 @@ notes) missed four of them. Releases 0.11.0–0.15.0 were created by hand on Git
 notes into an existing release too, so a release created by hand (or a re-run) ends with the changelog notes. Create
 releases by pushing the tag, not in the web form. The app reads up to 64 KB of notes per release
 (`update::NOTES_MAX_BYTES`, was 16 KB – 0.16.0's notes are 16.8 KB).
+
+**Addendum 2026-12-17 (Linux AppImage installer):** the release carries `install-linux.sh` (from
+`packaging/install-linux.sh`, copied in by the release job, listed in `SHA256SUMS`). Installing the AppImage by hand
+– download, `~/Applications`, rename without version, `chmod +x`, start once for the start menu entry – was too much
+for normal users on Arch / CachyOS (user, translated: "installing AppImages on Arch is a bit complicated for normal
+users"). `curl -fsSL …/releases/latest/download/install-linux.sh | bash` does those steps for the user, without root:
+it picks this processor's AppImage from the newest release's `SHA256SUMS`, checks the checksum and the AppImage
+header, replaces `~/Applications/MoleCP.AppImage` by a rename (a running app keeps its file and is never stopped –
+tunnels), names the FUSE package when `fusermount3` / `fusermount` is missing and starts the app once. Run again it
+updates; given a downloaded file it installs that one (checked against a `SHA256SUMS` next to it). The app itself
+still never downloads or installs (ADR 0057). The AppImage runtime Tauri bundles is static – `fuse2` / libfuse2 is not
+needed (checked on the 0.16.0 AppImage), only the `fusermount` tool of `fuse3`.
+Rejected for now: an AUR package (`molecp-bin`) – the Arch-native way with updates through `yay` / `paru`, but it
+needs an AUR account and a maintained PKGBUILD per release (backlog); a pacman package in the release (a fourth
+Linux format for `build.sh` and the update check).

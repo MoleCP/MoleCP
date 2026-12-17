@@ -49,7 +49,17 @@ The main window has a **sidebar** with three groups. **Work**: Connect (⌘1), D
 
 ### Linux
 
-Install the `.deb` package or start the AppImage. Save the AppImage without the version in its name, as `~/Applications/MoleCP.AppImage` (made executable with `chmod +x`): “Open at login” and the AI assistants’ setup store its path, so replace the file under the same name when you update. GNOME needs the AppIndicator extension for the tray icon; without a tray everything works from the main window.
+Debian, Ubuntu and their relatives: install the `.deb` package (`sudo apt install ./MoleCP_<version>_amd64.deb`).
+
+Any other distribution (Arch, CachyOS, Manjaro, Fedora, …): open a terminal and run
+
+    curl -fsSL https://github.com/MoleCP/MoleCP/releases/latest/download/install-linux.sh | bash
+
+It needs no administrator password: it downloads the AppImage for your processor from the newest release, checks it against the release's checksums, saves it as `~/Applications/MoleCP.AppImage`, makes it executable and starts MoleCP – which adds itself to the start menu. To update, run the same command again (quit MoleCP first, or restart it afterwards – the script never stops a running MoleCP). Already downloaded the AppImage? `bash install-linux.sh MoleCP_<version>_amd64.AppImage` installs that file. If FUSE is missing, the script names the package to install (`fuse3`).
+
+By hand: save the AppImage without the version in its name, as `~/Applications/MoleCP.AppImage`, and make it executable (`chmod +x`): “Open at login” and the AI assistants’ setup store its path, so replace the file under the same name when you update.
+
+GNOME needs the AppIndicator extension for the tray icon; without a tray everything works from the main window.
 
 ### Windows (preview – 10 22H2 or 11)
 
@@ -80,7 +90,7 @@ What differs from macOS and Linux:
 
 ### Updates
 
-MoleCP asks GitHub for new versions at launch and once a day (**Settings → General → Updates → Check for new versions**, on by default; **Check Now** asks right away). When a newer version is published it shows **Version … is available** with a **Download** link for exactly the file your computer needs – the disk image on a Mac, the AppImage or the `.deb` on Linux, for your processor – plus a link to the release notes. The panel shows a small **Update …** link next to the version. MoleCP never downloads or installs anything itself: your browser downloads the file, you quit MoleCP and replace the app as described above. Beta builds and pre-releases are not offered.
+MoleCP asks GitHub for new versions at launch and once a day (**Settings → General → Updates → Check for new versions**, on by default; **Check Now** asks right away). When a newer version is published it shows **Version … is available** with a **Download** link for exactly the file your computer needs – the disk image on a Mac, the AppImage or the `.deb` on Linux, for your processor – plus a link to the release notes. The panel shows a small **Update …** link next to the version. MoleCP never downloads or installs anything itself: your browser downloads the file, you quit MoleCP and replace the app as described above (Linux AppImage: run the install command again). Beta builds and pre-releases are not offered.
 
 Once per new version, shortly after MoleCP starts, a small **Update Available** window shows what changed in every version newer than yours, with **Download Update** and **Release Notes**. It does not take the keyboard – you can keep typing in the app you are in – and it does not come back for the same version. Tick **Don't show update notices in a popup** in it (or untick **Show new versions in a popup at app start** in Settings) to switch it off; the link in the panel and Settings stay. **What's new** in Settings opens the window any time.
 

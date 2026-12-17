@@ -7,6 +7,12 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-17
 
+- **Linux: install the AppImage with one command** (Arch, CachyOS, Fedora and every other distribution without
+  `.deb`): `curl -fsSL https://github.com/MoleCP/MoleCP/releases/latest/download/install-linux.sh | bash` downloads
+  the AppImage for your processor, checks its checksum, saves it as `~/Applications/MoleCP.AppImage`, makes it
+  executable and starts MoleCP, which adds itself to the start menu – no administrator password. Run it again to
+  update; a running MoleCP is never stopped. The AppImage needs no `fuse2` (only `fuse3`, which most desktops have –
+  the script names the package if it is missing).
 - **Data page – connect when you pick a database**: choosing a database or MCP server in the server list that is
   not connected asks right away whether to connect it. Connecting from the Data page reads the table list fresh –
   before, a list younger than a day stayed as it was.
