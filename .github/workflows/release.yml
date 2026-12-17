@@ -167,6 +167,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # the AppImage installer: fetches releases/latest/download/SHA256SUMS and the AppImage named there
+      - name: Linux install script
+        run: install -m 0755 packaging/install-linux.sh dist/install-linux.sh
       - name: Checksums
         run: |
           cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
@@ -215,9 +218,11 @@ jobs:
           - **macOS**: open the disk image and drag \`MoleCP\` onto \`Applications\`. The app is not notarized; remove
             the download quarantine once: \`xattr -dr com.apple.quarantine "/Applications/MoleCP.app"\` (or System
             Settings → Privacy & Security → Open Anyway).
-          - **Linux**: \`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`, or save the AppImage as
-            \`~/Applications/MoleCP.AppImage\` (\`chmod +x\`) and replace it under that name on updates: "Open at
-            login" and the MCP setup store its path.
+          - **Linux**: \`sudo apt install ./MoleCP_${VERSION}_amd64.deb\`. Any other distribution (Arch, CachyOS,
+            Fedora, …) – one command installs the AppImage for you and, run again, updates it:
+            \`curl -fsSL https://github.com/${REPO}/releases/latest/download/install-linux.sh | bash\`
+            (by hand: save the AppImage as \`~/Applications/MoleCP.AppImage\`, \`chmod +x\`, and replace it under
+            that name on updates – "Open at login" and the MCP setup store its path).
           - **Windows** (preview): run the installer (per user, no admin). It is not signed: SmartScreen → More info →
             Run anyway. Mounts are not available on Windows yet.
           - User guide: https://github.com/${REPO}/blob/${TAG}/docs/guide/user-guide.md. Checksums: \`sha256sum -c SHA256SUMS\`.

@@ -14,6 +14,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   disconnected". Not `tauri-plugin-updater` (own HTTP/TLS stack, ADR 0001). macOS only after notarization (Keychain
   prompts after every ad-hoc build), `.deb` needs root.
 
+- AUR package `molecp-bin` (ADR 0038 addendum 2026-12-17): Arch users would install and update with `yay` / `paru`
+  and get the dependencies (`webkit2gtk-4.1`, `openssh`, …) resolved. Needs an AUR account and a PKGBUILD updated
+  per release (could be a release job with an AUR SSH key as secret). Until then `install-linux.sh`.
+
 ## Navigation (ADR 0061)
 - Sidebar badge and panel "Attention" entry for Sources reviews waiting (remote MCP tools, API operations) – needs a
   cheap count from the backend instead of loading every review.

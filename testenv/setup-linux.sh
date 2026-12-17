@@ -43,7 +43,7 @@ run() {
 # ---------------------------------------------------------------- packages
 if command -v pacman >/dev/null; then
     PM=pacman
-    PACKAGES=(openssh libfido2 sshfs fuse3 fuse2 mariadb-clients postgresql docker docker-compose docker-buildx
+    PACKAGES=(openssh libfido2 sshfs fuse3 mariadb-clients postgresql docker docker-compose docker-buildx
         gst-plugins-base gst-plugins-good zsh)
     missing() { pacman -T "${PACKAGES[@]}" 2>/dev/null || true; }
     install() { run sudo pacman -S --needed "$@"; }
@@ -74,7 +74,7 @@ else
 fi
 
 bold "1. System packages ($PM)"
-echo "  OpenSSH + libfido2: security keys and PIN retries · sshfs/fuse3: SFTP mounts (fuse2: starting AppImages)"
+echo "  OpenSSH + libfido2: security keys and PIN retries · sshfs/fuse3: SFTP mounts and starting AppImages"
 echo "  mysql/mariadb + psql: Data tab and MCP · docker: test servers · GStreamer: media of the web view (silences"
 echo "  \"GStreamer element appsink not found\") · zsh: building the app yourself (rust/build.sh)"
 MISSING=()

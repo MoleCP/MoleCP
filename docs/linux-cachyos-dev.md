@@ -11,12 +11,12 @@ host and security key, and offers to run the test environment setup. `--check` o
 
 ```bash
 sudo pacman -Syu
-sudo pacman -S --needed openssh libfido2 sshfs fuse3 fuse2 mariadb-clients postgresql \
+sudo pacman -S --needed openssh libfido2 sshfs fuse3 mariadb-clients postgresql \
     docker docker-compose docker-buildx gst-plugins-base gst-plugins-good zsh
 ```
 
 - `libfido2` – security key support for OpenSSH + `fido2-token` (PIN retries in the app)
-- `sshfs fuse3` – SFTP mounts; `fuse2` – needed to start AppImages
+- `sshfs fuse3` – SFTP mounts and starting AppImages (`fusermount3`; the AppImage runtime is static, no `fuse2`)
 - `mariadb-clients` – the `mariadb` client (Arch has no MySQL client; it reads MySQL 8 servers fine), `postgresql` – `psql`
 - `gst-plugins-base gst-plugins-good` – media for WebKitGTK (without them the terminal shows "GStreamer element
   appsink not found" – harmless)
@@ -88,7 +88,14 @@ MCP): `testenv/setup.sh --credentials`.
 
 ## 5. App
 
-**Prebuilt AppImage** (built on the Mac with `rust/build.sh` or `rust/build.sh --linux` → `rust/release/`):
+**Released AppImage** (newest GitHub release; run again to update):
+
+```bash
+curl -fsSL https://github.com/MoleCP/MoleCP/releases/latest/download/install-linux.sh | bash
+```
+
+**Prebuilt AppImage** (built on the Mac with `rust/build.sh` or `rust/build.sh --linux` → `rust/release/`) – the same
+script installs a local file: `packaging/install-linux.sh rust/release/*_amd64.AppImage --no-start`, or by hand:
 
 ```bash
 mkdir -p ~/Applications
