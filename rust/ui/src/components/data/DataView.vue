@@ -4,7 +4,6 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { isNoSql, type DataPaneKind, type DataWindowState } from "../../lib/api-data";
 import { useDataBrowser } from "../../stores/dataBrowser";
-import { useDataShared } from "../../stores/dataShared";
 import { browserKey } from "./browserKey";
 import { vDtip } from "./tooltip";
 import DataPane from "./DataPane.vue";
@@ -24,7 +23,6 @@ import "./data.css";
 
 const props = withDefaults(defineProps<{ windowId: string; initial?: DataWindowState | null }>(), { initial: null });
 const browser = useDataBrowser(props.windowId);
-const shared = useDataShared();
 provide(browserKey, browser);
 
 const sidebarWidth = ref(270);
@@ -67,7 +65,7 @@ function openInQuery() {
         <p>In Connections, tick “Connect” for a connection with a database, MCP server or Logs module.</p>
       </div>
       <!-- a log (ADR 0062): its own pane – time window, conditions, Rows / Group by -->
-      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" @changed="shared.loadServers()" />
+      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" />
       <template v-else>
         <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">
           <template v-if="browser.pane === 'query'">

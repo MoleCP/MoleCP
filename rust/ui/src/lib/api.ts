@@ -1800,6 +1800,8 @@ export const api = {
   logDataState: (id: string) => call<LogDataState>("log_data_state", { id }),
   logDataOpen: (id: string) => call<LogDataState>("log_data_open", { id }),
   logDataClose: (id: string) => call<LogDataState>("log_data_close", { id }),
+  /** Data tab sidebar Reload / Connect: the field list and files read again (logs in if needed). */
+  logDataRefresh: (id: string) => call<LogDataState>("log_data_refresh", { id }),
   logDataRun: (id: string, kind: "search" | "aggregate", args: LogRunArgs) => call<LogRunView>("log_data_run", { id, kind, args }),
   logLiveStart: (id: string, args: LogRunArgs) => call<LogLivePoll>("log_live_start", { id, args }),
   logLivePoll: (id: string, after: number) => call<LogLivePoll | null>("log_live_poll", { id, after }),

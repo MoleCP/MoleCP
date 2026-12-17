@@ -18,6 +18,11 @@ entries are sorted by build date, newest first.
   ago", orange after a day) – a hint when Reload makes sense.
 - **Icons in the Data page's context menus** (tables, schemas, query tabs, grid cells and column headers) – quicker
   to scan.
+- **Data page – fields and files of a log in the sidebar**: a log module shows its fields (kind, share, the time
+  field) and its files (size, newest first) where a database shows its tables. Hover a field for **Add Condition**
+  and **Top Values** (Lines per Hour for the time field); right-click for more (Group by, per hour, average, CIDR for
+  addresses, Copy Field Name). **Double-click a field** to show it as a column of Rows – the chips above the grid
+  remove it again. **Reload** reads the field list fresh; connecting from the Data page does that too.
 - **Outdated table list read again by itself**: when a query fails on a table the list still shows, or a table page
   fails on one of the table's columns, MoleCP reads the table list again (a typo in a query reads nothing).
 

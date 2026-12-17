@@ -286,7 +286,8 @@ function exportRows(selected: number[] | null = null) {
   padding-top: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.d-mono {
+/* only the tool form's text areas – an unscoped `.d-mono` gave every monospace span a resize grip (2026-12-17) */
+textarea.d-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   resize: vertical;

@@ -10,6 +10,7 @@ import { useDataShared } from "../../stores/dataShared";
 import type { DataServer } from "../../lib/api-data";
 import DIcon from "./DIcon.vue";
 import SourceIcon from "./SourceIcon.vue";
+import LogSidebar from "./LogSidebar.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 
 const browser = useBrowser();
@@ -201,9 +202,7 @@ function schemaMenu(event: MouseEvent, schema: string) {
       <template v-if="browser.collecting">Reading tables…</template>
       <template v-else>{{ listAge.text }}</template>
     </div>
-    <div v-if="browser.server?.kind === 'log'" class="d-caption d-muted" style="padding: 4px 10px; line-height: 1.4">
-      A server log: choose a time window and conditions on the right. Fields and files are in AI Assistants → Sources → Logs.
-    </div>
+    <LogSidebar v-if="browser.server?.kind === 'log'" />
     <div v-else class="d-tree d-grow">
       <template v-for="schema in browser.schemas" :key="schema.name">
         <div

@@ -833,6 +833,18 @@ impl LogAccess {
         self.logs.open(self.remote.as_ref(), &source)
     }
 
+    /// The Data tab's Reload of the field list (the user's click, or its Connect): reads the structure over the Data
+    /// tab's own session and stores it where the Data Catalog reads it – never counts as access for AI assistants.
+    pub fn data_refresh(&self, id: &str) -> Result<LogCatalog, String> {
+        let source = self.data_source(id)?;
+        if !source.module.format.is_file() {
+            return Err("A log table has no field list here – open its database module".into());
+        }
+        let result = self.logs.refresh_catalog(self.remote.as_ref(), &source);
+        self.changed();
+        result
+    }
+
     pub fn data_close(&self, id: &str) {
         self.live.stop(id);
         if let Ok(source) = self.data_source(id) {

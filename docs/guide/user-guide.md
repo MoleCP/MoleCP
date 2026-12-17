@@ -234,6 +234,8 @@ Browse tables, filter, sort and run SELECT queries on the databases of your conn
 
 Log modules (section 10, *Server logs for your assistant*) show up in the source menu with a **LOG** badge. **Connect** opens the log in a session of the Data page – your assistant gets no access by that. **Rows** lists the newest matching lines (time window, conditions per field, text in the line, sort by clicking a column), **Group by** counts lines per field value or time bucket, or sums / averages a number field. The status line says whether the result is complete, how many lines were read and how much came to your computer.
 
+The **sidebar** lists the log's fields (kind, how often they occur, a clock at the time field) and its files with size, newest first – read when you connect, again with the reload button next to the filter. Hover a field: the funnel adds a condition for it, the bars show its top values (lines per hour for the time field). Right-click a field for more: group by it, top values per hour, the average per hour of a number, a CIDR condition for an address, or copy its name. **Double-click a field** to show it as a column of Rows; the chips above the grid remove a column again, **Show All** brings every column back. The columns are kept until MoleCP quits.
+
 ![A log in the Data page](img/data-logs.png)
 
 *Group by: requests per client address over the last 24 hours, counted on the server.*

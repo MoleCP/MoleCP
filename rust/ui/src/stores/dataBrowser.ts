@@ -26,7 +26,7 @@ import {
   type TabularResult,
 } from "../lib/api-data";
 import { useDataShared } from "./dataShared";
-import { api } from "../lib/api";
+import { api, type LogDataState } from "../lib/api";
 import { phraseQuery } from "../lib/search";
 
 export interface QueryOutcome {
@@ -63,6 +63,13 @@ export interface ExportSheetRequest {
   /** Local sort of a query result: display order as engine row indexes, and the sort for "All rows" */
   rowOrder?: number[] | null;
   sort?: { column: number; descending: boolean } | null;
+}
+
+/** What the Data sidebar asks the LogPane to do with a field (ADR 0062). */
+export interface LogAction {
+  kind: "condition" | "cidr" | "top" | "topPerHour" | "group" | "perHour" | "avgPerHour";
+  field: string;
+  seq: number;
 }
 
 export interface ValueViewRequest {
@@ -325,8 +332,14 @@ export function useDataBrowser(windowId: string) {
       if (pane.value === "query" && !hasQueryPane.value) pane.value = "data";
       rememberWindow();
       if (!id) return;
-      // a log (ADR 0062) has its own pane – no table list, no query tabs
-      if (server.value?.kind === "log") return;
+      logState.value = null;
+      logError.value = null;
+      logAction.value = null;
+      // a log (ADR 0062) has its own pane – no table list, no query tabs; the sidebar shows its fields and files
+      if (server.value?.kind === "log") {
+        void loadLogState();
+        return;
+      }
       await Promise.all([loadCatalog(true), loadQueries()]);
     }
 
@@ -469,6 +482,90 @@ export function useDataBrowser(windowId: string) {
         pendingQuery = false;
         void runQuery();
       }
+    }
+
+    // MARK: Logs (ADR 0062) – the sidebar shows the fields and files of the log catalog and hands its actions to the
+    // LogPane (user 2026-12-17, mockup `.ai/plan/mockups/data-sidebar.html` A)
+
+    const logState = ref<LogDataState | null>(null);
+    const logError = ref<string | null>(null);
+    const logBusy = ref<"connect" | "refresh" | null>(null);
+    /** A sidebar action the LogPane carries out: fill the form, Top Values runs at once. `seq` makes a repeat new. */
+    const logAction = ref<LogAction | null>(null);
+    let logActionSeq = 0;
+    /** Fields shown as the columns of Rows, per log source, in the order chosen (none = every field) – this app run. */
+    const logColumns = reactive<Record<string, string[]>>({});
+
+    async function loadLogState() {
+      const id = serverId.value;
+      if (!id) return;
+      try {
+        const state = await api.logDataState(id);
+        if (id === serverId.value) logState.value = state;
+      } catch (e) {
+        if (id === serverId.value) logError.value = errorText(e);
+      }
+    }
+
+    /** Connect (the user's click): logs in, then reads the field list fresh – like the table list of a database. */
+    async function logConnect() {
+      const id = serverId.value;
+      if (!id || logBusy.value) return;
+      logBusy.value = "connect";
+      logError.value = null;
+      try {
+        let state = await api.logDataOpen(id);
+        if (id === serverId.value) logState.value = state;
+        logBusy.value = "refresh";
+        state = await api.logDataRefresh(id);
+        if (id === serverId.value) logState.value = state;
+      } catch (e) {
+        if (id === serverId.value) logError.value = errorText(e);
+      } finally {
+        logBusy.value = null;
+        void shared.loadServers();
+      }
+    }
+
+    /** Reload: fields and files read again (logs in when the session is closed – the user clicked). */
+    async function logRefresh() {
+      const id = serverId.value;
+      if (!id || logBusy.value) return;
+      logBusy.value = "refresh";
+      logError.value = null;
+      try {
+        const state = await api.logDataRefresh(id);
+        if (id === serverId.value) logState.value = state;
+      } catch (e) {
+        if (id === serverId.value) logError.value = errorText(e);
+      } finally {
+        logBusy.value = null;
+        void shared.loadServers();
+      }
+    }
+
+    async function logDisconnect() {
+      const id = serverId.value;
+      if (!id) return;
+      const state = await api.logDataClose(id).catch(() => null);
+      if (state && id === serverId.value) logState.value = state;
+      void shared.loadServers();
+    }
+
+    function logDo(kind: LogAction["kind"], field: string) {
+      logAction.value = { kind, field, seq: ++logActionSeq };
+    }
+
+    /** Double-click on a field: shown as a column of Rows – or not any more. */
+    function toggleLogColumn(field: string) {
+      const id = serverId.value;
+      if (!id) return;
+      const list = logColumns[id] ?? [];
+      logColumns[id] = list.includes(field) ? list.filter((f) => f !== field) : [...list, field];
+    }
+
+    function setLogColumns(fields: string[]) {
+      if (serverId.value) logColumns[serverId.value] = fields;
     }
 
     // MARK: MCP login (ADR 0036) – right where the error is shown, not only in AI Assistants → Sources / Connections
@@ -1150,6 +1247,18 @@ export function useDataBrowser(windowId: string) {
       outcomes,
       editorSelection,
       exportRequest,
+      logState,
+      logError,
+      logBusy,
+      logAction,
+      logColumns,
+      loadLogState,
+      logConnect,
+      logRefresh,
+      logDisconnect,
+      logDo,
+      toggleLogColumn,
+      setLogColumns,
       valueView,
       message,
       server,

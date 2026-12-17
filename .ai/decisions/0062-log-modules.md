@@ -239,3 +239,30 @@ times on some systems: GNU `stat -f` prints file system data). The variant is no
   and paths the user never looked at.
 - Following several files in the live view at once: one position per file, interleaved lines – much more for a view
   the user can switch to the file they care about.
+
+## Addendum 2026-12-17: fields and files in the Data tab sidebar
+
+**Context:** The Data tab's sidebar lists tables for databases but stayed empty for a log (translated: "where the
+tables are for databases it is rather empty for other Data categories"). The user chose proposal A of
+`.ai/plan/mockups/data-sidebar.html`: the log's fields and files, with a double-click that shows a field as a column
+of Rows.
+
+**Decision:**
+- The sidebar of a log module shows the **catalog** the app already keeps (`catalog/logs-*.json`, structure only):
+  fields with kind, share and the time field, and the files with size and time (newest first). No new data is read
+  for it, and no value ever reaches the sidebar – the catalog holds none.
+- Quick actions are views on existing requests: the filter icon adds a condition row in the Rows / Group by pane, the
+  bars icon runs Group by over the field (Lines per Hour for the time field); the right-click menu adds CIDR for IP
+  fields, Group by entries, Top Values per Hour, Average per Hour for numbers, Show as Column and Copy Field Name.
+  Everything goes through the same `data_run` arguments as typed requests – one checked request format.
+- **Columns of Rows** (double-click, or the menu) are held per log for the app run in the window's store only – not
+  in `settings.json`. Rows always fetch whole records; the columns only choose what the grid shows.
+- **Reload** (`log_data_refresh` → `Logs::data_refresh`) reads the field list again over the Data tab's own session
+  (`log-data:`), so it never counts as AI access, and a log table (`format: table`) is refused – its fields are the
+  table's columns. Connecting a log from the Data tab reads the fields fresh, like the table list of a database.
+
+**Rejected:**
+- Value counts per field in the sidebar (top values next to each field): a run over the whole window per field the
+  user never asked for – the bars icon runs it on request.
+- Remembered searches (proposal B) now: a later step, then **personal** (device only, `settings.json`; user
+  2026-12-17) – never in connections.yaml or team exports.

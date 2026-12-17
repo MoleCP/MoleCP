@@ -214,6 +214,16 @@ pub async fn log_data_open(app: AppHandle, id: String) -> CmdResult<LogDataState
     .await
 }
 
+/// Data tab sidebar "Reload" and the Data tab's Connect: the field list and files read again (logs in if needed).
+#[tauri::command]
+pub async fn log_data_refresh(app: AppHandle, id: String) -> CmdResult<LogDataState> {
+    blocking(app, move |core, _| {
+        core.logs.data_refresh(&id)?;
+        data_state(core, &id)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn log_data_close(app: AppHandle, id: String) -> CmdResult<LogDataState> {
     blocking(app, move |core, _| {
