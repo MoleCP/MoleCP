@@ -40,6 +40,7 @@ import type {
   FileModuleView,
   SessionStatus,
   Settings,
+  ReviewsWaiting,
   SettingsStatus,
   TopologyNode,
   TopologyView,
@@ -185,7 +186,12 @@ const settings: Settings = {
   ui: {},
 };
 
-const tunnels = new Map<string, TunnelStatus>([["shop-db1", { state: "connected" }]]);
+const tunnels = new Map<string, TunnelStatus>([
+  ["shop-db1", { state: "connected" }],
+  // a failure on screen (red, ✕ / Clear errors) and one that faded to a grey note after it was seen
+  ["stats1", { state: "failed", message: "Connection closed by remote host – the jump host connection ended" }],
+  ["webstats-db1", { state: "disconnected", note: "Last attempt failed at 09:12: Connection refused" }],
+]);
 const mounts = new Map<string, MountStatus>([
   ["reports-sftp1", { state: "mounted", waitingForKey: false, reconnecting: false }],
   // a lost connection waiting for its next automatic attempt (countdown in the row)
@@ -1138,6 +1144,20 @@ function settingsStatus(): SettingsStatus {
       manualEntry: '{\n  "mcpServers": {\n    "MoleCP": {\n      "args": [\n        "--mcp"\n      ],\n      "command": "/Applications/MoleCP.app/Contents/MacOS/molecp-cli"\n    }\n  }\n}',
     },
     requirementsMissing: requirements().some((r) => !r.installed && !r.ignored),
+    reviews: mockReviews(),
+  };
+}
+/** Sources reviews waiting – summed from the mock remote servers and API modules like the backend does. */
+function mockReviews(): ReviewsWaiting {
+  const remote = [...remoteServers, dataMcpView()].filter((r) => r.pending > 0);
+  const apis = apiModules.filter((m) => m.pending > 0);
+  return {
+    remote: remote.reduce((n, r) => n + r.pending, 0),
+    apis: apis.reduce((n, m) => n + m.pending, 0),
+    sources: [
+      ...remote.map((r) => `${r.pending} tool${r.pending === 1 ? "" : "s"} (${r.title})`),
+      ...apis.map((m) => `${m.pending} API operation${m.pending === 1 ? "" : "s"} (${m.title})`),
+    ],
   };
 }
 function requirements(): Requirement[] {
@@ -1311,6 +1331,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
   mount: (a) => mount(str(a, "server")),
   unmount: (a) => unmount(str(a, "server")),
   unmount_all: () => [...mounts.keys()].forEach(unmount),
+  failures_seen: () => undefined,
+  failures_dismiss: (a) => {
+    const server = a["server"] ? str(a, "server") : null;
+    const ours = (id: string) => !server || id === server || id.startsWith(`${server}+`);
+    for (const [id, t] of [...tunnels]) if (ours(id) && (t.state === "failed" || t.note)) tunnels.delete(id);
+    for (const [id, m] of [...mounts]) if (ours(id) && (m.state === "failed" || m.note)) mounts.set(id, { state: "unmounted", waitingForKey: false, reconnecting: false });
+    changed();
+  },
   mount_open_folder: (a) => console.info("[mock] open folder", a["server"]),
   upload_choose: (a) => handlers["upload_paths"]?.({ server: a["server"], paths: ["/Users/demo/Desktop/report.pdf"] }),
   upload_paths: (a) => {

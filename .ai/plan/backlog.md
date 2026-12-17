@@ -19,8 +19,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   per release (could be a release job with an AUR SSH key as secret). Until then `install-linux.sh`.
 
 ## Navigation (ADR 0061)
-- Sidebar badge and panel "Attention" entry for Sources reviews waiting (remote MCP tools, API operations) – needs a
-  cheap count from the backend instead of loading every review.
+- Panel "Attention" entry for Sources reviews waiting (the sidebar badge exists since 2026-12-18 –
+  `commands/servers/reviews.rs`; the count is in `settings_status`).
+- Sources badge: fetching tools / loading an API description changes no settings, so the badge follows at the next
+  state change or window focus – an own event would make it immediate.
 - Remember the last Sources section per visit instead of globally (`ui.mcpSection`).
 - Command palette: recently used entries first; Data tab tables and saved queries as entries.
 

@@ -6,6 +6,7 @@ pub mod config;
 pub mod drops;
 mod engine;
 pub mod events;
+pub mod failures;
 pub mod files;
 pub mod hooks;
 mod hub;
@@ -21,4 +22,4 @@ pub mod ssh_state;
 pub mod tunnels;
 pub mod uploads;
 
-pub use engine::{Engine, ForwardInfo, LogAvailability, ServerStatus, SessionInfo, Snapshot};
+pub use engine::{Engine, FailureNotes, ForwardInfo, LogAvailability, ServerStatus, SessionInfo, Snapshot};

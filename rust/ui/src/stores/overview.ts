@@ -228,7 +228,29 @@ export const useOverview = defineStore("overview", () => {
     return { done, target, failed };
   });
 
+  /** Failures on Connect (`molecp_engine::failures`): `red` = still failed, `notes` = faded to a grey note.
+   *  Clear Errors shows while there is either. */
+  const failures = computed(() => {
+    let red = 0;
+    let notes = 0;
+    const add = (failed: boolean, note: string | null | undefined) => {
+      if (failed) red++;
+      else if (note) notes++;
+    };
+    for (const s of servers.value) {
+      for (const t of s.forwards.length > 1 ? s.forwards.map((f) => f.tunnel) : [s.tunnel]) add(t.state === "failed", t.note);
+      add(s.mount.state === "failed", s.mount.note);
+      if (s.session.terminalRequested) add(s.session.state === "failed", s.session.note);
+    }
+    return { red, notes };
+  });
+  /** Connect or the panel is on screen: the failures shown start their time to fade (the engine counts each once). */
+  function seeFailures() {
+    if (failures.value.red && document.visibilityState === "visible") void api.failuresSeen().catch(() => undefined);
+  }
+
   return {
+    failures, seeFailures,
     data, error, toasts, lockRemaining, servers, byId, blocker, mountBlocker, iconProgress,
     start, refresh, run, pushToast, dismissToast, membersOf, progress, groupPartlyActive, groupBusy, groupActive,
     isFavorite, isActive, tunnelActive, aiOpen,

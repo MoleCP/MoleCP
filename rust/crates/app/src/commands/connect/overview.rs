@@ -32,6 +32,8 @@ pub const WAITING_FOR_LOGIN: &str = "Waiting for another login…";
 pub struct TunnelView {
     pub state: &'static str,
     pub message: Option<String>,
+    /// Grey note of a faded failure while not connected (`molecp_engine::failures`).
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -44,6 +46,8 @@ pub struct MountView {
     pub reconnecting: bool,
     /// Unix seconds of the next attempt while the remount waits – the UI shows a countdown after `message`.
     pub retry_at: Option<i64>,
+    /// Grey note of a faded failure (`molecp_engine::failures`).
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -51,6 +55,8 @@ pub struct MountView {
 pub struct SessionView {
     pub state: &'static str,
     pub message: Option<String>,
+    /// Grey note of a faded failure (`molecp_engine::failures`).
+    pub note: Option<String>,
     pub terminal_ready: bool,
     pub terminal_requested: bool,
 }
@@ -343,10 +349,7 @@ impl Overview {
 
 /// "message – hint" (the row shows both; hints name the next step).
 fn with_hint(message: &str, hint: Option<&String>) -> String {
-    match hint {
-        Some(h) if !h.is_empty() => format!("{message} – {h}"),
-        _ => message.to_owned(),
-    }
+    molecp_engine::failures::failure_text(message, hint)
 }
 
 pub fn tunnel_view(status: &TunnelStatus) -> TunnelView {
@@ -358,7 +361,11 @@ pub fn tunnel_view(status: &TunnelStatus) -> TunnelView {
         TunnelStatus::Connected => ("connected", None),
         TunnelStatus::Failed { message, hint } => ("failed", Some(with_hint(message, hint.as_ref()))),
     };
-    TunnelView { state, message }
+    TunnelView {
+        state,
+        message,
+        note: None,
+    }
 }
 
 /// `None` = the server has no mount module (shown as unmounted). `reconnecting`: the automatic remount after a lost
@@ -380,6 +387,7 @@ pub fn mount_view(status: Option<&MountStatus>, reconnecting: bool, retry_at: Op
         waiting_for_key,
         reconnecting: reconnecting && status.is_some(),
         retry_at: retry_at.filter(|_| reconnecting && matches!(status, Some(MountStatus::Mounting { .. }))),
+        note: None,
     }
 }
 
@@ -394,6 +402,7 @@ pub fn session_view(status: &SessionStatus, terminal_ready: bool, terminal_reque
     SessionView {
         state,
         message,
+        note: None,
         terminal_ready,
         terminal_requested,
     }
@@ -497,11 +506,13 @@ fn forward_views(
                 },
                 open: f.open.clone(),
                 key: server.tunnel_key(index).unwrap_or_default(),
-                tunnel: tunnel_view(
-                    &status
-                        .and_then(|s| s.forwards.get(index))
-                        .map_or(TunnelStatus::Idle, |f| f.tunnel.clone()),
-                ),
+                tunnel: {
+                    let info = status.and_then(|s| s.forwards.get(index));
+                    TunnelView {
+                        note: info.and_then(|f| f.note.clone()),
+                        ..tunnel_view(&info.map_or(TunnelStatus::Idle, |f| f.tunnel.clone()))
+                    }
+                },
                 has_log: status.and_then(|s| s.forwards.get(index)).is_some_and(|f| f.has_log),
                 off: f.name.as_deref().is_some_and(|n| view.module_off(server, n)),
             }
@@ -667,7 +678,10 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 || status.is_some_and(|s| s.terminal_failed);
             let session = status.map_or_else(
                 || session_view(&SessionStatus::Idle, false, false),
-                |s| session_view(&s.terminal, s.terminal_ready, requested),
+                |s| SessionView {
+                    note: s.notes.terminal.clone(),
+                    ..session_view(&s.terminal, s.terminal_ready, requested)
+                },
             );
             ServerView {
                 id: server.id.clone(),
@@ -687,12 +701,18 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 identity: settings.assigned_identity(&server.id).map(|i| i.id),
                 ssh_user: view.ssh_user(server),
                 sftp: sftp_view(&view, server, status.and_then(|s| s.mount_path.as_ref())),
-                tunnel: tunnel_view(&tunnel),
-                mount: mount_view(
-                    status.and_then(|s| s.mount.as_ref()),
-                    status.is_some_and(|s| s.mount_reconnecting),
-                    status.and_then(|s| s.mount_retry_at),
-                ),
+                tunnel: TunnelView {
+                    note: status.and_then(|s| s.notes.tunnel.clone()),
+                    ..tunnel_view(&tunnel)
+                },
+                mount: MountView {
+                    note: status.and_then(|s| s.notes.mount.clone()),
+                    ..mount_view(
+                        status.and_then(|s| s.mount.as_ref()),
+                        status.is_some_and(|s| s.mount_reconnecting),
+                        status.and_then(|s| s.mount_retry_at),
+                    )
+                },
                 session,
                 browser: BrowserStates {
                     ssh: status.and_then(|s| s.browser.as_ref()).map(browser_state_name),
@@ -902,7 +922,8 @@ mod tests {
             tunnel_view(&failed),
             TunnelView {
                 state: "failed",
-                message: Some("Permission denied – ask for access".into())
+                message: Some("Permission denied – ask for access".into()),
+                note: None,
             }
         );
         assert_eq!(mount_view(None, false, None).state, "unmounted");

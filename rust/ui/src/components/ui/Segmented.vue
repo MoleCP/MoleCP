@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends string">
-defineProps<{ modelValue: T; options: { value: T; label: string }[]; disabled?: boolean }>();
+// `count`: something waiting in that section (orange number after the label, e.g. Sources reviews) – absent or 0 = none.
+defineProps<{ modelValue: T; options: { value: T; label: string; count?: number }[]; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: T] }>();
 </script>
 
@@ -13,7 +14,7 @@ const emit = defineEmits<{ "update:modelValue": [value: T] }>();
       :disabled="disabled"
       @click="emit('update:modelValue', o.value)"
     >
-      {{ o.label }}
+      {{ o.label }}<span v-if="o.count" class="count">{{ o.count > 99 ? "99+" : o.count }}</span>
     </button>
   </div>
 </template>
@@ -23,5 +24,6 @@ const emit = defineEmits<{ "update:modelValue": [value: T] }>();
 .segmented button { border: none; background: none; height: 20px; padding: 0 10px; border-radius: 5px; color: var(--fg); }
 .segmented button.active { background: var(--button); box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.2); }
 .segmented.disabled { opacity: 0.5; }
+.count { margin-left: 5px; font-size: 10px; font-weight: 600; color: var(--orange); }
 :root[data-theme="dark"] .segmented button.active { background: #636366; }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Sidebar of the main window (ADR 0061): Work · AI Assistants · Setup, the search field that opens the command
 // palette (⌘K) and Settings (⌘,) at its foot. Badges live here instead of on tabs: active connections, Monitor's worst
-// state, running / new MCP calls, unsaved connections, missing requirements. Collapsed = icons only (tooltip +
+// state, running / new MCP calls, Sources reviews waiting, unsaved connections, missing requirements. Collapsed = icons only (tooltip +
 // aria-label) – by the toggle or a narrow window. No OS code: shortcuts come from `lib/platform` (⌘ on macOS, Ctrl on
 // Linux and Windows). Right click on a page: Open in New Window (a page window `#/page/<page>`; Data and Activity open
 // their own Data / Activity window).
@@ -110,6 +110,14 @@ const monitorBadge = computed<Badge | null>(() => {
   return { kind: "count", text: String(failing), color: look.color, tip: `${s.ok}/${s.total} OK – worst: ${look.title.toLowerCase()}` };
 });
 
+// Sources: tools / API operations not offered until reviewed – orange like other "waiting for you" states
+const sourcesBadge = computed<Badge | null>(() => {
+  const r = st.status?.reviews;
+  const n = r ? r.remote + r.apis : 0;
+  if (!r || !n) return null;
+  return { kind: "count", text: n > 99 ? "99+" : String(n), color: "var(--orange)", tip: `${n} waiting for your review: ${r.sources.join(", ")}` };
+});
+
 const groups = computed<{ title: string; items: Item[] }[]>(() => {
   const work: Item[] = [
     { id: "connect", title: "Connect", icon: "boltHorizontal", key: "1", badge: connectBadge.value },
@@ -122,7 +130,7 @@ const groups = computed<{ title: string; items: Item[] }[]>(() => {
         { id: "activity", title: "Activity", icon: "pulse", key: "4", badge: activityBadge.value },
         { id: "glossary", title: "Glossary", icon: "book" },
         { id: "catalog", title: "Data Catalog", icon: "table" },
-        { id: "sources", title: "Sources", icon: "plug" },
+        { id: "sources", title: "Sources", icon: "plug", badge: sourcesBadge.value },
         { id: "access", title: "Access", icon: "shield" },
       ]
     : [{ id: "access", title: "Access", icon: "shield", badge: { kind: "text", text: "Off", tip: "AI assistants have no access – switch it on here" } }];

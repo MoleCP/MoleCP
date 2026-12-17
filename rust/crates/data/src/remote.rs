@@ -377,6 +377,11 @@ impl Remote {
         self.cache_dir.join(format!("mcp-{name}.json"))
     }
 
+    /// The stored tool list's file – its time and size tell the sidebar's review count when to count again.
+    pub fn cache_file(&self, ep: &Endpoint) -> PathBuf {
+        self.cache_path(ep)
+    }
+
     pub fn cached_tools(&self, ep: &Endpoint) -> ToolCache {
         std::fs::read_to_string(self.cache_path(ep))
             .ok()
