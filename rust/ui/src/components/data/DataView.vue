@@ -117,11 +117,11 @@ function openInQuery() {
     </div>
 
     <DModal v-if="browser.connectPrompt" :width="400" @close="browser.cancelConnect()">
-      <h2>Connect to {{ browser.server?.kind === "mcp" ? browser.server.title : browser.connectPrompt }}?</h2>
+      <h2>Connect to {{ browser.server?.title ?? browser.connectPrompt }}?</h2>
       <p v-if="browser.server?.kind === 'mcp'" style="margin: 0; line-height: 1.4" class="d-muted">
         The MCP server is not connected. Connect it now?{{ browser.server.mcp?.direct ? "" : " Its tunnel starts first with your usual SSH login, e.g. with your security key." }}{{ browser.server.mcp?.oauth && !browser.server.mcp.loggedIn ? " The login opens in your browser." : "" }}
       </p>
-      <p v-else style="margin: 0; line-height: 1.4" class="d-muted">The tunnel is not connected. Connect now? You'll log in as usual.</p>
+      <p v-else style="margin: 0; line-height: 1.4" class="d-muted">The tunnel is not connected. Connect now? You'll log in as usual, then the table list is read fresh.</p>
       <div class="d-actions">
         <button class="d-btn" @click="browser.cancelConnect()">Cancel</button>
         <button class="d-btn d-primary" @click="browser.confirmConnect()">Connect</button>

@@ -47,6 +47,9 @@ const paths: Record<string, string> = {
   dot: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   // temporary query tab (not saved) and "Keep" (save it)
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  pencil: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
+  filter: "M3 5h18l-7 8v6l-4-2v-4z",
+  "eye-off": "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.7 6.7C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.6-.6 5-1.5M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7s-.8 1.6-2.4 3.3",
   save: "M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7",
   // "Format" in the Query tab: lines with indented ones
   format: "M4 5h16M8 10h12M8 15h12M4 20h16",

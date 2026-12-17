@@ -354,6 +354,72 @@ pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
     }
 }
 
+/// The table or column an "unknown …" error of the server names (ADR 0027 addendum 2026-12-17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnknownName {
+    Table(String),
+    Column(String),
+}
+
+/// The name an "unknown table / column" error names – the last part of a qualified name, without quotes. Only a
+/// fact for the stale-catalog check: when the stored table list still names it, the list is outdated (a typo names
+/// nothing the list knows and reads nothing again). `None` for every other error and for `MongoDB` / `Redis`.
+pub fn unknown_name(engine: DatabaseEngine, error: &str) -> Option<UnknownName> {
+    let (table, column) = match engine {
+        DatabaseEngine::Mysql | DatabaseEngine::Mariadb => (
+            between(error, "Table '", "' doesn't exist"),
+            between(error, "Unknown column '", "' in "),
+        ),
+        DatabaseEngine::Postgresql => (
+            between(error, "relation \"", "\" does not exist"),
+            // qualified names come without quotes: `column o.status does not exist`
+            between(error, "column \"", "\" does not exist").or_else(|| between(error, "column ", " does not exist")),
+        ),
+        DatabaseEngine::Clickhouse => (
+            between(error, "Table ", " does not exist")
+                .or_else(|| between(error, "Table ", " doesn't exist"))
+                .or_else(|| quoted_after(error, "Unknown table expression identifier ")),
+            between(error, "Missing columns: '", "'").or_else(|| quoted_after(error, "Unknown expression identifier ")),
+        ),
+        DatabaseEngine::Sqlite => (
+            word_after(error, "no such table: "),
+            word_after(error, "no such column: "),
+        ),
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => (None, None),
+    };
+    let last = |name: &str| {
+        let part = name.rsplit('.').next().unwrap_or(name);
+        let part = part.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '[' | ']'));
+        (!part.is_empty() && !part.contains(char::is_whitespace)).then(|| part.to_owned())
+    };
+    if let Some(name) = table.and_then(last) {
+        return Some(UnknownName::Table(name));
+    }
+    column.and_then(last).map(UnknownName::Column)
+}
+
+/// The text between `start` and the next `end` on the same line.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let from = text.find(start)? + start.len();
+    let rest = &text[from..];
+    let rest = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    rest.find(end).map(|to| &rest[..to])
+}
+
+/// A name in quotes (`'x'` or `` `x` ``) right after `start`.
+fn quoted_after<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let rest = &text[text.find(start)? + start.len()..];
+    let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '`'))?;
+    let rest = &rest[1..];
+    rest.find(quote).map(|to| &rest[..to])
+}
+
+/// The word (up to white space) right after `start`.
+fn word_after<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let rest = &text[text.find(start)? + start.len()..];
+    Some(rest.split(char::is_whitespace).next().unwrap_or(rest))
+}
+
 /// Unknown table or database: the catalog of the server is probably outdated.
 pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
     match engine {

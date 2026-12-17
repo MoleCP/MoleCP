@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Data Sidebar for Logs and MCP Servers – Mockup</title>
+<!-- Mockup only (not app code): the Data tab sidebar for sources without a table list (user 2026-12-16, translated:
+     "where databases show the tables it is rather empty for other Data categories"). Styling copies the tokens of
+     rust/ui/src/style.css (via log-modules.html). Open in a browser. All names, hosts and addresses are invented
+     (example.com, 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24). -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 1180px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: #4a4a4a; margin-right: 52px; }
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -1px; border-radius: 6px; }
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n > b:first-child { display: block; margin-bottom: 2px; }
+  .side .n.q { background: #e8f1ff; border-color: #9cc0f5; }
+
+  /* main window with sidebar (ADR 0061) */
+  .main { display: grid; grid-template-columns: 188px 1fr; }
+  .sb { background: var(--bg); border-right: 0.5px solid var(--line-strong); padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; }
+  .sb .srch { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; margin-bottom: 6px; border-radius: 6px; background: var(--row-hover); color: var(--faint); font-size: 12px; }
+  .sb .grp { font-size: 11px; font-weight: 600; color: var(--muted); padding: 9px 8px 3px; }
+  .sb .it { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; }
+  .sb .it .ic { color: var(--accent); display: inline-flex; }
+  .sb .it.on { background: var(--accent); color: #fff; }
+  .sb .it.on .ic { color: #fff; }
+  .sb .it .b { margin-left: auto; font-size: 11px; color: var(--faint); }
+  .page { background: var(--pane); display: flex; min-width: 0; }
+
+  /* Data tab: its sidebar (DataSidebar.vue) and pane */
+  .ds { width: 270px; flex: none; background: #f2f2f4; border-right: 0.5px solid var(--line-strong); display: flex; flex-direction: column; min-height: 0; position: relative; }
+  .ds .head { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+  .pull { flex: 1; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 6px; background: var(--button); border: 0.5px solid var(--line-strong); border-radius: 6px; font-size: 12.5px; }
+  .ok { color: var(--green); }
+  .cap2 { font-size: 11.5px; }
+  .tree { flex: 1; min-height: 0; overflow: hidden; border-top: 0.5px solid var(--line); padding: 4px 6px; }
+  .sec { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .02em; }
+  .sec .cnt { margin-left: auto; font-weight: 400; font-size: 11px; background: rgba(0,0,0,.07); border-radius: 8px; padding: 0 6px; text-transform: none; }
+  .row { display: flex; align-items: center; gap: 6px; height: 23px; padding: 0 6px 0 20px; border-radius: 5px; white-space: nowrap; }
+  .row:hover, .row.hover { background: rgba(0,0,0,.05); }
+  .row.on { background: var(--accent); color: #fff; }
+  .row.on .faint, .row.on .muted, .row.on svg { color: rgba(255,255,255,.85) !important; }
+  .row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .row .acts { display: none; gap: 2px; }
+  .row.hover .acts { display: inline-flex; }
+  .row.hover .share { display: none; }
+  .mini { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 4px; color: var(--accent); }
+  .mini:hover { background: var(--accent-soft); }
+  .share { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .k { font-family: var(--mono); font-size: 10.5px; padding: 0 4px; border-radius: 3px; flex: none; width: 34px; text-align: center; }
+  .k.s { color: #c41a16; background: color-mix(in srgb, #c41a16 9%, transparent); }
+  .k.n { color: #1c00cf; background: color-mix(in srgb, #1c00cf 9%, transparent); }
+  .k.t { color: #2f8f5b; background: color-mix(in srgb, #2f8f5b 11%, transparent); }
+  .k.ip { color: #9b2393; background: color-mix(in srgb, #9b2393 9%, transparent); }
+  .k.o { color: var(--muted); background: var(--row-hover); }
+  .pin { color: var(--orange); }
+
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 0.5px solid var(--line); background: #f7f7f8; }
+  .ctl { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 0.5px solid var(--line); }
+  .r { display: flex; align-items: center; gap: 6px; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; }
+  .seg span { padding: 2px 10px; font-size: 12px; min-width: 60px; text-align: center; border-right: 0.5px solid var(--button-line); background: var(--button); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  table.t { border-collapse: collapse; width: 100%; font-size: 12px; }
+  table.t th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 0.5px solid var(--line-strong); white-space: nowrap; }
+  table.t td { padding: 3px 8px; border-bottom: 0.5px solid var(--line); white-space: nowrap; }
+  table.t td.m { font-family: var(--mono); font-size: 11.5px; }
+  table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .hb { height: 8px; border-radius: 4px; background: var(--accent); opacity: .7; }
+  .status { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-top: 0.5px solid var(--line-strong); font-size: 11.5px; color: var(--muted); margin-top: auto; }
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 30px; }
+  .empty h3 { margin: 0; color: var(--fg); font-size: 14px; }
+  .menu { position: absolute; z-index: 5; background: var(--pane); border-radius: 7px; box-shadow: var(--shadow); padding: 4px; min-width: 230px; font-size: 12.5px; }
+  .menu .mi { padding: 3px 10px; border-radius: 4px; display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .menu .mi svg { color: var(--muted); flex: none; }
+  .menu .mi.on svg { color: #fff; }
+  .menu .mi.on { background: var(--accent); color: #fff; }
+  .menu .mi .sc { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .menu .mi.on .sc { color: rgba(255,255,255,.8); }
+  .menu .sep { height: 0.5px; background: var(--line-strong); margin: 4px 6px; }
+  .menu .mh { padding: 3px 10px; font-size: 11px; color: var(--muted); }
+  .form { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .g2 { display: grid; grid-template-columns: 110px 1fr; gap: 7px 10px; align-items: center; }
+  .g2 > .l { text-align: right; color: var(--muted); }
+  .badge { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; white-space: nowrap; }
+  .badge.orange { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+  .badge.blue { background: var(--accent-soft); color: var(--accent); }
+  .badge.grey { background: var(--row-hover); color: var(--muted); }
+  pre.out { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; background: var(--row-hover); border-radius: 6px; padding: 8px 10px; white-space: pre; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+const P = {
+  gear: "M6.63 2.88L6.95 .98h2.1l.32 1.9 1.28.53 1.57-1.12 1.49 1.49-1.12 1.57.53 1.28 1.9.32v2.1l-1.9.32-.53 1.28 1.12 1.57-1.49 1.49-1.57-1.12-1.28.53-.32 1.9h-2.1l-.32-1.9-1.28-.53-1.57 1.12-1.49-1.49 1.12-1.57-.53-1.28-1.9-.32v-2.1l1.9-.32.53-1.28-1.12-1.57 1.49-1.49 1.57 1.12zM8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
+  x: "M4 4l8 8M12 4l-8 8", check: "M3 8.5 6.5 12 13 4.5", plus: "M8 3v10M3 8h10",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  db: "M2.5 3.5c0-1.1 2.5-2 5.5-2s5.5.9 5.5 2v9c0 1.1-2.5 2-5.5 2s-5.5-.9-5.5-2zM2.5 3.5c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  list: "M2 3h12v10H2zM2 6.3h12M2 9.6h12",
+  spark: "M8 1.5l1.3 4.2 4.2 1.3-4.2 1.3L8 12.5 6.7 8.3 2.5 7l4.2-1.3z",
+  book: "M2.5 2.5h4.5a1.5 1.5 0 0 1 1 .5 1.5 1.5 0 0 1 1-.5h4.5v10H9a1 1 0 0 0-1 1 1 1 0 0 0-1-1H2.5zM8 3v10.5",
+  table: "M2 3h12v10H2zM2 6.3h12M6 6.3V13",
+  tunnel: "M1.5 13V8a6.5 6.5 0 0 1 13 0v5M4.5 13V8a3.5 3.5 0 0 1 7 0v5",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6 14 14",
+  bolt: "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z",
+  stack: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3",
+  heart: "M1.5 8h3l1.5-3 2.5 6 1.5-3h4.5",
+  pulse: "M1.5 8.5h3l2-5 3 9 2-4h3",
+  plug: "M6 1.5v3.5M10 1.5v3.5M4 5h8v3a4 4 0 0 1-8 0zM8 12v2.5",
+  rack: "M2 2.5h12v4H2zM2 9.5h12v4H2zM4.5 4.5h.01M4.5 11.5h.01",
+  fileout: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M6 10h4M8.5 8.5 10 10l-1.5 1.5",
+  checklist: "M2 4l1.2 1.2L5.5 3M2 9l1.2 1.2L5.5 8M7.5 4.3h6.5M7.5 9.3h6.5M7.5 13h6.5",
+  log: "M3 1.5h10v13H3zM5.5 4.5h5M5.5 7h5M5.5 9.5h3.5M5.5 12h4.5",
+  terminal: "M2 2.5h12v11H2zM4.5 6l2 2-2 2M8 10.5h3.5",
+  folder: "M1.5 4h5l1.5 1.5h6.5v8h-13z",
+  filter: "M2 3h12L9.5 8.5V13l-3-1.5v-3z",
+  group: "M2.5 3h4v4h-4zM9.5 3h4v4h-4zM2.5 9h4v4h-4zM9.5 9h4v4h-4z",
+  clock: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 4v4l2.5 2",
+  eyeOff: "M2 2l12 12M6.6 6.6A2 2 0 0 0 9.4 9.4M4.2 4.3C2.3 5.6 1 8 1 8s2.5 5 7 5c1.4 0 2.6-.4 3.7-1M7 3.1C7.3 3 7.7 3 8 3c4.5 0 7 5 7 5s-.6 1.2-1.8 2.5",
+  export: "M8 10V1.5M4.5 5 8 1.5 11.5 5M2.5 10v3.5h11V10",
+  magic: "M2 14 10 6M9 2v2M12.5 3.5l-1.4 1.4M14 7h-2M11.5 9.5l-1.4-1.4",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const sidebar = (on) => {
+  const it = (icon, t, b = "") => `<div class="it ${t===on?"on":""}"><span class="ic">${I(icon,15)}</span>${t}${b?`<span class="b">${b}</span>`:""}</div>`;
+  return `<div class="sb"><div class="srch">${I("search",12)}Search and actions <span style="margin-left:auto">⌘K</span></div>
+    <div class="grp">Work</div>${it("bolt","Connect","3/5")}${it("stack","Data")}${it("heart","Monitor")}
+    <div class="grp">AI Assistants</div>${it("pulse","Activity")}${it("book","Glossary")}${it("table","Data Catalog")}${it("plug","Sources")}${it("shield","Access")}
+    <div class="grp">Setup</div>${it("rack","Connections")}${it("fileout","SSH Export")}${it("checklist","Requirements")}
+    <div class="spacer"></div><div class="it"><span class="ic">${I("gear",15)}</span>Settings</div></div>`;
+};
+const mainWin = (on, w, h, body) => `<div class="win" style="width:${w}px">${chrome("MoleCP")}<div class="main" style="height:${h}px">${sidebar(on)}<div class="page">${body}</div></div></div>`;
+
+Object.assign(P, {
+  lines: "M3 4h10M3 8h10M3 12h6",
+  chevD: "M4 6l4 4 4-4", chevR: "M6 4l4 4-4 4",
+  star: "M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z",
+  wrench: "M10.5 1.8a3.5 3.5 0 0 0-3.3 4.6L2 11.6V14h2.4l5.2-5.2a3.5 3.5 0 0 0 4.6-3.3l-2 2-2.2-.5-.5-2.2z",
+  play: "M5 3l8 5-8 5z",
+  win: "M2 3h12v10H2zM2 6h12M11 9v3M9.5 10.5h3",
+  copy: "M5 5h8v9H5zM3 11V2h8",
+  history: "M2.5 8a5.5 5.5 0 1 0 1.7-4M2 2v3h3M8 5v3l2 1.5",
+  eye: "M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+});
+const note = (t, b, q = false) => `<div class="n ${q ? "q" : ""}"><b>${t}</b>${b}</div>`;
+const mcpIcon = `<span class="badge blue" style="height:16px;padding:0 5px;font-weight:600">MCP</span>`;
+const logIcon = `<span style="color:var(--accent);display:inline-flex">${I("log",14)}</span>`;
+const dataWin = (w, h, sidebarHtml, paneHtml) => mainWin("Data", w, h, `${sidebarHtml}<div class="pane">${paneHtml}</div>`);
+
+/* the Data sidebar's head: pull-down, connection line, filter + reload, age */
+const head = (icon, title, conn, filter, age) => `<div class="head">
+    <div class="r"><div class="pull">${icon}<span class="ellipsis" style="flex:1">${title}</span>${I("chevD",11,'style="color:var(--muted)"')}</div><span class="icon-btn grey">${I("win",15)}</span></div>
+    ${conn}
+    ${filter ? `<div class="r"><input placeholder="${filter}" style="flex:1"><span class="icon-btn">${I("refresh",14)}</span></div>` : ""}
+    ${age ? `<div class="cap2 faint">${age}</div>` : ""}
+  </div>`;
+const logConn = `<div class="r cap2"><span class="ok">● Session open · jq 1.7</span><span class="spacer"></span><button class="link small">Disconnect</button></div>`;
+
+const FIELDS = [
+  ["t","time","time field", "100 %"],
+  ["ip","remote_addr","", "100 %"],
+  ["s","request.method","", "100 %"],
+  ["s","request.path","", "100 %"],
+  ["n","status","", "100 %"],
+  ["n","bytes","", "100 %"],
+  ["n","request_time","", "100 %"],
+  ["s","user_agent","", "98 %"],
+  ["s","referer","", "61 %"],
+  ["s","upstream","", "12 %"],
+];
+const kinds = { t: "time", ip: "ip", s: "text", n: "num", o: "obj" };
+const field = ([k, name, note, share], hover = false, on = false) => `<div class="row ${hover ? "hover" : ""} ${on ? "on" : ""}">
+    <span class="k ${k}">${kinds[k]}</span><span class="nm mono" style="font-size:12px">${name}</span>
+    ${note ? `<span class="faint" style="font-size:11px">${I("clock",11)}</span>` : ""}
+    <span class="share">${share}</span>
+    <span class="acts"><span class="mini" title="Add a condition">${I("filter",12)}</span><span class="mini" title="Top values">${I("group",12)}</span></span>
+  </div>`;
+const files = (open = true) => `<div class="sec">${I(open ? "chevD" : "chevR",10)} Files <span class="cnt">4</span></div>
+  ${open ? [
+    ["access.log", "12.4 MB", "today 00:00 – now"],
+    ["access.log.1", "48.1 MB", "Dec 15"],
+    ["access.log.2.gz", "6.2 MB", "Dec 14"],
+    ["access.log.3.gz", "5.9 MB", "Dec 13"],
+  ].map(([n, s, t]) => `<div class="row"><span style="color:var(--muted);display:inline-flex">${I("log",12)}</span><span class="nm mono" style="font-size:12px">${n}</span><span class="share">${s}</span></div><div style="padding:0 6px 2px 38px;font-size:11px" class="faint">${t}</div>`).join("") : ""}`;
+const logPaneTop = (view, chips) => `<div class="bar">${I("lines",14,'style="color:var(--muted)"')}<b>shop-web · access</b><span class="muted cap2 mono">/var/log/nginx/access.log</span><span class="spacer"></span><span class="seg"><span class="${view==="rows"?"on":""}">Rows</span><span class="${view==="group"?"on":""}">Group by</span><span>Live</span></span></div>
+  <div class="ctl"><div class="r"><select><option>last 24 hours</option></select><input placeholder="Text in the line (exact, case sensitive)" style="flex:1"><button class="btn primary small">${I("play",10)}Run</button></div>${chips}<div class="r"><button class="link small">+ Condition</button></div></div>`;
+
+/* 0 · today */
+function today() {
+  return dataWin(1100, 430, `<div class="ds">${head(logIcon, "shop-web · access", "", "", "")}
+      <div class="cap2 muted" style="padding:4px 10px;line-height:1.4">A server log: choose a time window and conditions on the right. Fields and files are in AI Assistants → Sources → Logs.</div>
+    </div>`,
+    `${logPaneTop("rows", "")}<div class="empty">${I("lines",34)}<h3>Choose a window and Run</h3><p style="max-width:420px;margin:0">Rows shows the newest matching lines. Group by counts over the whole window.</p></div>`);
+}
+
+/* 1 · fields + files */
+function fieldsShot() {
+  const sb = `<div class="ds">${head(logIcon, "shop-web · access", logConn, "Filter fields", "Fields read 2 h ago · 4 files")}
+    <div class="tree new">
+      <div class="sec">${I("chevD",10)} Fields <span class="cnt">10</span></div>
+      ${FIELDS.map((f, i) => field(f, i === 4)).join("")}
+      ${files(true)}
+    </div></div>`;
+  const pane = `${logPaneTop("rows", `<div class="r"><input value="status" style="width:180px"><select style="width:110px"><option>=</option></select><input value="" placeholder="value" style="flex:1" class="attention"><span class="icon-btn grey">${I("x",11)}</span></div>`)}
+    <div class="empty">${I("filter",30)}<h3>status = …</h3><p style="max-width:420px;margin:0">The field icon added a condition with the caret in the value field.</p></div>`;
+  return `<div class="stage">${dataWin(1140, 600, sb, pane)}<div class="side">
+    ${note("Fields like tables", "The log catalog's fields (already read for AI Assistants → Data Catalog → Logs): kind, share of lines, the time field with a clock. The filter field searches them – like tables and columns of a database.")}
+    ${note("One click on hover", `The filter icon adds a condition on the field (caret in the value), the grid icon shows its <b>top values</b> (Group by field, top 10 – one click, the answer to “which status codes / IPs?”).`)}
+    ${note("Files", "The current and rotated files with size and time range – what a run reads. Click: copy the path (or a “only this file” filter, later).")}
+    ${note("Age", "“Fields read 2 h ago” like the table list's age; Reload reads the structure again.")}
+    ${note("Question", "Double-click a field: add it as a column of Rows (when columns become selectable) – or leave it at the two icons?", true)}
+  </div></div>`;
+}
+
+/* 2 · right-click a field */
+function fieldMenu() {
+  const sb = `<div class="ds">${head(logIcon, "shop-web · access", logConn, "Filter fields", "Fields read 2 h ago · 4 files")}
+    <div class="tree">
+      <div class="sec">${I("chevD",10)} Fields <span class="cnt">10</span></div>
+      ${FIELDS.map((f, i) => field(f, false, i === 1)).join("")}
+      ${files(false)}
+    </div>
+    <div class="menu new" style="left:150px;top:150px">
+      <div class="mi on">${I("group",12)}Top Values<span class="sc">Group by, top 10</span></div>
+      <div class="mi">${I("filter",12)}Add Condition remote_addr = …</div>
+      <div class="mi">${I("filter",12)}Add Condition remote_addr in 192.0.2.0/24 …</div>
+      <div class="mi">${I("plus",12)}Add to Group by</div>
+      <div class="mi">${I("clock",12)}Top Values per Hour</div>
+      <div class="sep"></div>
+      <div class="mi">${I("copy",12)}Copy Field Name</div>
+    </div></div>`;
+  const rows = [["192.0.2.41", 18204], ["198.51.100.7", 9112], ["203.0.113.90", 4051], ["198.51.100.23", 2210], ["203.0.113.5", 1290], ["192.0.2.77", 904]];
+  const pane = `${logPaneTop("group", `<div class="r"><span class="cap2 muted">Group by</span><input value="remote_addr" style="width:170px"><select><option>no time buckets</option></select><select><option>count</option></select><span class="cap2 muted">top</span><input value="10" style="width:60px"></div>`)}
+    <div style="flex:1;overflow:hidden"><table class="t"><tr><th>remote_addr</th><th class="num">lines</th><th style="width:45%"></th></tr>
+    ${rows.map(([a, n]) => `<tr><td class="m">${a}</td><td class="num">${n.toLocaleString("en-US")}</td><td><div class="hb" style="width:${(n / 18204 * 100).toFixed(0)}%"></div></td></tr>`).join("")}
+    <tr><td class="muted">all other values</td><td class="num muted">12 381</td><td></td></tr></table></div>
+    <div class="status">${I("check",11)}<span>48 152 lines in the window · grouped on the server</span><span class="spacer"></span><span>2 files · 1.24 M lines scanned · 3.1 s</span></div>`;
+  return `<div class="stage">${dataWin(1140, 560, sb, pane)}<div class="side">
+    ${note("Quick actions", "Right-click a field: <b>Top Values</b> fills Group by (this field, count, top 10) and runs it – the most common question in one click. Conditions and “Add to Group by” only fill the form.")}
+    ${note("By kind", "IP fields offer a CIDR condition, number fields “Sum / Average of …”, the time field only “Top Values per Hour” (lines per hour).")}
+    ${note("Flat menu", "No submenus – like the other menus of the Data tab.")}
+  </div></div>`;
+}
+
+/* 3 · remembered searches */
+function searches() {
+  const S = [
+    [true, "404 per IP", "status = 404 · 24h · count by remote_addr"],
+    [true, "Server errors", "status ≥ 500 · 1h · rows"],
+    [false, "timeout in the line", "text “upstream timed out” · 24h"],
+    [false, "Slow requests", "request_time > 2 · 24h · rows"],
+    [false, "POST to /api/v1/login", "method = POST, path = /api/v1/login · 7d · per hour"],
+  ];
+  const sb = `<div class="ds">${head(logIcon, "shop-web · access", logConn, "Filter fields and searches", "Fields read 2 h ago · 4 files")}
+    <div class="tree">
+      <div class="new" style="padding-bottom:4px">
+      <div class="sec">${I("chevD",10)} Searches <span class="cnt">5</span></div>
+      ${S.map(([pin, name, what], i) => `<div class="row ${i === 0 ? "on" : ""}" style="height:auto;padding-top:3px;padding-bottom:3px;align-items:flex-start">
+          <span style="display:inline-flex;padding-top:1px" class="${pin ? "pin" : "faint"}">${I(pin ? "star" : "history",12)}</span>
+          <span style="display:flex;flex-direction:column;min-width:0;flex:1"><span class="nm">${name}</span><span class="${i === 0 ? "" : "faint"}" style="font-size:11px;overflow:hidden;text-overflow:ellipsis">${what}</span></span></div>`).join("")}
+      </div>
+      <div class="sec">${I("chevR",10)} Fields <span class="cnt">10</span></div>
+      ${files(false)}
+    </div></div>`;
+  const pane = `${logPaneTop("group", `<div class="r"><input value="status" style="width:180px"><select style="width:110px"><option>=</option></select><input value="404" style="flex:1"><span class="icon-btn grey">${I("x",11)}</span></div><div class="r"><span class="cap2 muted">Group by</span><input value="remote_addr" style="width:170px"><select><option>no time buckets</option></select><select><option>count</option></select><span class="cap2 muted">top</span><input value="10" style="width:60px"></div>`)}
+    <div class="empty">${I("group",30)}<h3>“404 per IP” restored</h3><p style="max-width:440px;margin:0">Window, text, conditions and Group by are back – Run (or a double-click on the search) runs it.</p></div>`;
+  return `<div class="stage">${dataWin(1140, 520, sb, pane)}<div class="side">
+    ${note("Searches", "The last 10 runs of this log (like the filter history of a table) – a click puts window, text, conditions and Group by back into the form; a double-click runs it.")}
+    ${note("Pinned", "Right-click: <b>Pin</b> (star, stays on top, own name), Rename…, Remove. Saved per device in settings.json – like query tabs, never in connections.yaml.")}
+    ${note("Question", "Should pinned searches travel with a team export (shared “standard questions” for a log) – or stay personal?", true)}
+  </div></div>`;
+}
+
+/* 4 · MCP server without a table tool */
+function mcpTools() {
+  const T = (name, role, extra = "", on = false) => `<div class="row ${on ? "on" : ""}"><span style="display:inline-flex" class="${on ? "" : "muted"}">${I("wrench",12)}</span><span class="nm mono" style="font-size:12px">${name}</span>${extra}</div>`;
+  const sb = `<div class="ds">${head(mcpIcon, "shop-db1 · common", `<div class="r cap2"><span class="ok">● Connected via tunnel</span><span class="spacer"></span><button class="link small">Disconnect</button></div>`, "Filter tools", "Tools read 20 min ago · 9 tools")}
+    <div class="tree new">
+      <div class="sec">${I("chevD",10)} Query <span class="cnt">1</span></div>
+      ${T("run_select", "query", `<span class="badge blue">query tool</span>`)}
+      <div class="sec">${I("chevD",10)} Describe <span class="cnt">1</span></div>
+      ${T("table_info", "structure", `<span class="badge blue">structure</span>`)}
+      <div class="sec">${I("chevD",10)} Other – read <span class="cnt">5</span></div>
+      ${T("order_status", "", "", true)}
+      ${T("customer_lookup", "")}
+      ${T("search_docs", "")}
+      ${T("plan_prices", "")}
+      ${T("health", "")}
+      <div class="sec">${I("chevD",10)} Waiting for review <span class="cnt" style="background:color-mix(in srgb,var(--orange) 18%,transparent);color:var(--orange)">2</span></div>
+      ${T("refund_order", "", `<span class="badge orange">review</span>`)}
+      ${T("send_mail", "", `<span class="badge orange">review</span>`)}
+    </div></div>`;
+  const pane = `<div class="bar">${I("wrench",14,'style="color:var(--muted)"')}<b>Tools of shop-db1 · common</b><span class="spacer"></span><span class="seg"><span>Data</span><span>Structure</span><span>Query</span><span class="on">Tools</span></span></div>
+    <div class="form"><div class="r"><b class="mono">order_status</b><span class="badge grey">read</span><span class="spacer"></span><span class="muted cap2">Returns the status and items of one order.</span></div>
+      <div class="g2"><span class="l">order_id</span><input value="100482" style="width:200px"><span class="l">with_items</span><span><input type="checkbox" checked> yes</span></div>
+      <div class="r"><button class="btn primary small">${I("play",10)}Call</button></div>
+      <pre class="out">{
+  "order_id": 100482,
+  "status": "shipped",
+  "plan": "plus",
+  "items": [ { "sku": "BOX-PLUS-M", "qty": 1 } ]
+}</pre></div>`;
+  return `<div class="stage">${dataWin(1140, 560, sb, pane)}<div class="side">
+    ${note("Tools instead of an empty tree", "An MCP server without a tool that lists tables shows its tools by role – the ones the Data tab uses (query, describe) first, then the other read tools, then those waiting for the review (AI Assistants → Sources).")}
+    ${note("Click = Tools pane", "A tool opens its form in the Tools pane (exists today); review tools open the review.")}
+    ${note("With a table tool", "Servers that list tables keep the table tree; their tools appear as a folded “Tools 9” section below it.")}
+  </div></div>`;
+}
+
+const shots = [
+  ["s0", "0 · Today: a log source in the Data tab", "The sidebar has one sentence – everything happens on the right; field names must be known (the field inputs only offer a datalist).", `<div class="stage">${today()}</div>`],
+  ["s1", "1 · Proposal A (recommended): fields and files in the sidebar", "The structure the log catalog already has (fields, kinds, share, files – never values) fills the sidebar. Hover a field: condition or top values with one click.", fieldsShot()],
+  ["s2", "2 · Right-click a field: quick actions", "Top Values runs Group by for the field at once; the rest fills the form.", fieldMenu()],
+  ["s3", "3 · Proposal B: remembered and pinned searches", "The searches of this log on top of the fields – a click brings a search back, pinned ones keep a name.", searches()],
+  ["s4", "4 · Proposal C: MCP server without a table tool", "Its tools grouped by role instead of “No table list”.", mcpTools()],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}<small>${s}</small></div>${html}</div>`).join("");
+</script>
+</body>
+</html>

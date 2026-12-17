@@ -96,6 +96,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
   remember open Data windows across restarts.
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
+- Data tab sidebar for sources without tables (proposed 2026-12-16, user: "rather empty" for logs; mockup
+  `mockups/data-sidebar.html`): logs – fields of
+  the log catalog (kind, share; click = condition / Group by), files with size and rotation, mode (jq / grep / SFTP),
+  remembered searches; MCP servers without a table tool – their tools by role (click = Tools pane with that tool);
+  Redis – key groups are there already. Also: schema menu "New Query in <schema>", tree reload per schema (needs a
+  per-schema catalog update).
   (`a:2:{…}` → tree); export straight to .xlsx; query history; column widths remembered per table; completion of functions
   and of columns in subqueries' own FROM.
 - AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms, Undo + "Changes"

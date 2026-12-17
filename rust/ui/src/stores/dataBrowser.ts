@@ -142,6 +142,9 @@ export function useDataBrowser(windowId: string) {
     /** Server whose tunnel the user is asked to connect – only set by actions the user started */
     const connectPrompt = ref<string | null>(null);
     let pendingQuery = false;
+    /** The user connected from the Data tab: read the table list again once the tunnel is up – the automatic update
+     *  on connect skips a list younger than a day, and the user expects what is on the server now (user 2026-12-16). */
+    let refreshOnConnect: string | null = null;
 
     const queryId = ref<string | null>(null);
     /** Set when a tab was opened for the user (MCP activity → "Open in Query", "Open in Query" of the Data pane): the
@@ -311,6 +314,7 @@ export function useDataBrowser(windowId: string) {
       reset();
       connectPrompt.value = null;
       pendingQuery = false;
+      refreshOnConnect = null;
       catalog.value = null;
       catalogError.value = null;
       // the spinner belonged to the previous server – the new one reports its own state with its catalog
@@ -402,7 +406,18 @@ export function useDataBrowser(windowId: string) {
     function confirmConnect() {
       const id = connectPrompt.value;
       connectPrompt.value = null;
-      if (id && id === serverId.value) void dataApi.connectTunnel(id).catch((e) => (message.value = errorText(e)));
+      if (id && id === serverId.value) connect();
+    }
+
+    /** The server pull-down: choosing a source that is not connected asks to connect it right away (user 2026-12-16)
+     *  – only for this click, never when a source is chosen for the user (start, removed source, MCP activity). */
+    async function chooseServer(id: string) {
+      await setServer(id);
+      const s = server.value;
+      if (id !== serverId.value || !s || s.kind === "log" || connectPrompt.value) return;
+      const tunnel = s.tunnel;
+      const possible = tunnel.state === "failed" || (tunnel.state === "disconnected" && (tunnel.blocker === null || (s.kind === "mcp" && !!s.mcp?.direct)));
+      if (possible) connectPrompt.value = id;
     }
 
     function cancelConnect() {
@@ -411,7 +426,13 @@ export function useDataBrowser(windowId: string) {
     }
 
     function connect() {
-      if (serverId.value) void dataApi.connectTunnel(serverId.value).catch((e) => (message.value = errorText(e)));
+      const id = serverId.value;
+      if (!id) return;
+      refreshOnConnect = id;
+      void dataApi.connectTunnel(id).catch((e) => {
+        refreshOnConnect = null;
+        message.value = errorText(e);
+      });
     }
 
     /** MCP server: ends the session (the dot turns grey; the next action asks to connect again). */
@@ -424,15 +445,21 @@ export function useDataBrowser(windowId: string) {
     function tunnelStatusChanged() {
       const state = server.value?.tunnel.state;
       if (state === "connected") {
-        reloadMissing();
+        const fresh = refreshOnConnect !== null && refreshOnConnect === serverId.value;
+        refreshOnConnect = null;
+        // a SQLite copy is not fetched again here – that is "Fetch fresh" (a big file takes a while)
+        if (fresh) void collectCatalog(false);
+        reloadMissing(!fresh);
       } else if (state === "failed" || state === "disconnected") {
         pendingQuery = false;
+        refreshOnConnect = null;
       }
     }
 
-    /** Reads again what failed or is missing (after connect, after an MCP login / unlock). */
-    function reloadMissing() {
-      if (!catalog.value) void loadCatalog(true);
+    /** Reads again what failed or is missing (after connect, after an MCP login / unlock). `catalog`: false when a
+     *  forced table list update runs already. */
+    function reloadMissing(catalogToo = true) {
+      if (!catalog.value && catalogToo) void loadCatalog(true);
       if (tableId.value) {
         if (!result.value || error.value) void loadData(false);
         if (!structure.value) void loadStructure(false);
@@ -504,14 +531,15 @@ export function useDataBrowser(windowId: string) {
       }
     }
 
-    /** Reload: the table list again – for a SQLite copy always from a freshly fetched file (user 2026-12-03). */
-    async function collectCatalog() {
+    /** Reload: the table list again – for a SQLite copy always from a freshly fetched file (user 2026-12-03), unless
+     *  `freshCopy` is false (after a connect). */
+    async function collectCatalog(freshCopy = true) {
       const id = serverId.value;
       if (!id || collecting.value) return;
       catalogError.value = null;
       collecting.value = true;
       try {
-        if (sqliteCopy.value) {
+        if (sqliteCopy.value && freshCopy) {
           await dataApi.sqliteRefresh(id);
           error.value = null;
           reloadTableAfterCollect = true;
@@ -950,6 +978,8 @@ export function useDataBrowser(windowId: string) {
             state.original = null;
           }
           noteTunnel(run.error, true);
+          // a table the list still names is gone: the engine reads the list again – show the spinner meanwhile
+          if (run.error.kind === "server" && id === serverId.value) void loadCatalog(false);
         } else {
           state.result = run.result;
           state.original = run.result;
@@ -1145,6 +1175,7 @@ export function useDataBrowser(windowId: string) {
       start,
       stop,
       setServer,
+      chooseServer,
       setPane,
       selectTable,
       selectSchema,

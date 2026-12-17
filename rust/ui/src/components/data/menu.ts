@@ -1,6 +1,7 @@
 // Context / pull-down menus of the Data and MCP tabs: one floating menu in <body>: ↑/↓ choose,
 // Return runs, Esc / click outside / scrolling closes. A pull-down always opens below its button (long server lists stay visible).
 import { createApp, defineComponent, h, nextTick, reactive, type VNodeChild } from "vue";
+import DIcon from "./DIcon.vue";
 import "./data.css";
 
 export type MenuItem =
@@ -90,7 +91,7 @@ const MenuHost = defineComponent({
               onMousedown: (e: MouseEvent) => e.stopPropagation(),
               onContextmenu: (e: MouseEvent) => e.preventDefault(),
             },
-            state.items.map((item, index) => {
+            state.items.map((item, index, all) => {
               if ("separator" in item) return h("div", { class: "d-menu-sep", key: `s${index}` });
               if ("header" in item) return h("div", { class: "d-menu-header", key: `h${index}` }, item.header);
               const disabled = item.disabled || !item.action;
@@ -98,15 +99,17 @@ const MenuHost = defineComponent({
                 "div",
                 {
                   key: index,
-                  class: ["d-menu-item", { "m-active": index === state.active, "m-disabled": disabled }],
+                  class: ["d-menu-item", { "m-active": index === state.active, "m-disabled": disabled, "m-nocheck": !marks(all).check }],
                   title: item.tip,
                   onMouseenter: () => (state.active = index),
                   onMouseleave: () => (state.active = -1),
                   onClick: () => run(index),
                 },
                 [
-                  h("span", { class: "m-check" }, item.checked ? "✓" : ""),
-                  item.icon ? item.icon() : null,
+                  // the check column only where an item can be ticked; items without an icon keep the icon's
+                  // place when others have one (labels stay in line)
+                  marks(all).check ? h("span", { class: "m-check" }, item.checked ? "✓" : "") : null,
+                  item.icon ? item.icon() : marks(all).icons ? h("span", { class: "m-icon-space" }) : null,
                   h("span", { class: "m-label" }, item.label),
                   item.hint ? h("span", { class: "m-hint" }, item.hint) : null,
                 ],
@@ -136,6 +139,24 @@ function ensureHost() {
 }
 
 /** Opens a menu at the mouse position (context menu). */
+/** Which columns a menu needs: a check column (some item has `checked`) and an icon column (some item has an icon). */
+function marks(items: MenuItem[]): { check: boolean; icons: boolean } {
+  let check = false;
+  let icons = false;
+  for (const item of items) {
+    if ("label" in item) {
+      check ||= item.checked !== undefined;
+      icons ||= item.icon !== undefined;
+    }
+  }
+  return { check: check || !icons, icons };
+}
+
+/** A menu item's icon from the Data tab's set (user 2026-12-17: icons make context menus quicker to read). */
+export function menuIcon(name: string): () => VNodeChild {
+  return () => h(DIcon, { name, size: 13, class: "m-icon" });
+}
+
 export function openMenu(x: number, y: number, items: MenuItem[], close?: () => void): void {
   ensureHost();
   onClose?.();

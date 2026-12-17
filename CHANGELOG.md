@@ -5,6 +5,22 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-17
+
+- **Data page – connect when you pick a database**: choosing a database or MCP server in the server list that is
+  not connected asks right away whether to connect it. Connecting from the Data page reads the table list fresh –
+  before, a list younger than a day stayed as it was.
+- **Data page – reload from the sidebar**: right-click a schema or table for **Reload Tables** (or *Connect and
+  Reload Tables*), **Show Overview** / **Reload Overview**, and **Reload Rows and Structure** of the open table.
+- **Query tabs close with a middle click**, like browser tabs.
+- **New Query in a schema**: right-click a schema for a query tab that runs in that database.
+- **Age of the table list**: below the filter field the sidebar says when the tables were read ("Tables read 3 h
+  ago", orange after a day) – a hint when Reload makes sense.
+- **Icons in the Data page's context menus** (tables, schemas, query tabs, grid cells and column headers) – quicker
+  to scan.
+- **Outdated table list read again by itself**: when a query fails on a table the list still shows, or a table page
+  fails on one of the table's columns, MoleCP reads the table list again (a typo in a query reads nothing).
+
 ### Build 2026-12-15
 
 - **Version 0.16.0** – contains this build and the builds of 2026-12-11 to 2026-12-14 below.

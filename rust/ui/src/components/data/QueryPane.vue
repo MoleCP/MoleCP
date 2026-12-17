@@ -13,7 +13,7 @@ import { keys } from "../../lib/platform";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
 import { hintLabel, hintTip, useIndexHints } from "./indexHints";
-import { openMenu } from "./menu";
+import { menuIcon, openMenu } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
 import DIcon from "./DIcon.vue";
@@ -83,16 +83,24 @@ function finishRename(save: boolean) {
   renaming.value = null;
   if (save && id && renameText.value.trim()) void browser.renameQuery(id, renameText.value);
 }
+// middle click closes a tab like in a browser (user 2026-12-16) – press and release on the same tab. mousedown/up
+// instead of auxclick: WebKit on older macOS has no auxclick; `prevent` keeps Linux / Windows from starting autoscroll.
+const middlePressed = ref<string | null>(null);
+function middleClose(id: string) {
+  const pressed = middlePressed.value;
+  middlePressed.value = null;
+  if (pressed === id && renaming.value !== id && browser.queries.length > 1) void browser.closeQuery(id);
+}
 function tabMenu(event: MouseEvent, id: string, name: string, temporary: boolean) {
   event.preventDefault();
   openMenu(event.clientX, event.clientY, [
-    { label: "Rename…", action: () => startRename(id, name) },
-    { label: "Duplicate", action: () => void browser.duplicateQuery(id) },
+    { label: "Rename…", icon: menuIcon("pencil"), action: () => startRename(id, name) },
+    { label: "Duplicate", icon: menuIcon("copy"), action: () => void browser.duplicateQuery(id) },
     temporary
-      ? { label: "Keep (Save Query)", action: () => void browser.setQueryTemporary(id, false) }
-      : { label: "Make Temporary", action: () => void browser.setQueryTemporary(id, true) },
+      ? { label: "Keep (Save Query)", icon: menuIcon("save"), action: () => void browser.setQueryTemporary(id, false) }
+      : { label: "Make Temporary", icon: menuIcon("clock"), action: () => void browser.setQueryTemporary(id, true) },
     { separator: true },
-    { label: "Close", action: browser.queries.length > 1 ? () => void browser.closeQuery(id) : undefined },
+    { label: "Close", icon: menuIcon("x"), action: browser.queries.length > 1 ? () => void browser.closeQuery(id) : undefined },
   ]);
 }
 function setDatabase(value: string) {
@@ -113,6 +121,8 @@ function setDatabase(value: string) {
           @click="browser.selectQuery(tab.id)"
           @dblclick="startRename(tab.id, tab.name)"
           @contextmenu="tabMenu($event, tab.id, tab.name, tab.temporary)"
+          @mousedown.middle.prevent="middlePressed = tab.id"
+          @mouseup.middle="middleClose(tab.id)"
         >
           <DIcon :name="tab.temporary ? 'clock' : 'lines'" :size="11" class="d-muted" />
           <input
@@ -129,7 +139,7 @@ function setDatabase(value: string) {
           />
           <span v-else class="d-ellipsis" style="max-width: 180px">{{ tab.name }}</span>
           <span v-if="browser.outcomes[tab.id]?.loading" class="d-spinner" style="width: 9px; height: 9px" />
-          <button v-if="browser.queries.length > 1" v-dtip="tab.temporary ? 'Close the tab' : 'Close the tab (deletes the query)'" class="d-icon-btn d-qclose" @click.stop="browser.closeQuery(tab.id)">
+          <button v-if="browser.queries.length > 1" v-dtip="tab.temporary ? 'Close the tab (or middle-click it)' : 'Close the tab – deletes the query (or middle-click the tab)'" class="d-icon-btn d-qclose" @click.stop="browser.closeQuery(tab.id)">
             <DIcon name="x" :size="9" />
           </button>
         </div>

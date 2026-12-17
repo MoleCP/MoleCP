@@ -194,6 +194,67 @@ fn qualify_tables(c: &mut Checks) {
 
 /// Warnings of the `mariadb` client must not hide the real error (Linux, seen with the test environment).
 fn client_noise(c: &mut Checks) {
+    use crate::client::{UnknownName, unknown_name};
+    let cases: [(DatabaseEngine, &str, Option<UnknownName>); 12] = [
+        (
+            MYSQL,
+            "ERROR 1146 (42S02) at line 1: Table 'shop.orders_old' doesn't exist",
+            Some(UnknownName::Table("orders_old".into())),
+        ),
+        (
+            MYSQL,
+            "ERROR 1054 (42S22) at line 1: Unknown column 'o.legacy_flag' in 'where clause'",
+            Some(UnknownName::Column("legacy_flag".into())),
+        ),
+        (
+            DatabaseEngine::Mariadb,
+            "ERROR 1054 (42S22): Unknown column 'status' in 'field list'",
+            Some(UnknownName::Column("status".into())),
+        ),
+        (
+            PG,
+            "ERROR:  relation \"public.orders_old\" does not exist\nLINE 1: SELECT",
+            Some(UnknownName::Table("orders_old".into())),
+        ),
+        (
+            PG,
+            "ERROR:  column \"legacy_flag\" does not exist",
+            Some(UnknownName::Column("legacy_flag".into())),
+        ),
+        (
+            PG,
+            "ERROR:  column o.legacy_flag does not exist",
+            Some(UnknownName::Column("legacy_flag".into())),
+        ),
+        (
+            DatabaseEngine::Clickhouse,
+            "Code: 60. DB::Exception: Table shop.orders_old does not exist. (UNKNOWN_TABLE)",
+            Some(UnknownName::Table("orders_old".into())),
+        ),
+        (
+            DatabaseEngine::Clickhouse,
+            "Code: 47. DB::Exception: Unknown expression identifier `legacy_flag` in scope",
+            Some(UnknownName::Column("legacy_flag".into())),
+        ),
+        (
+            DatabaseEngine::Sqlite,
+            "Parse error: no such column: o.legacy_flag",
+            Some(UnknownName::Column("legacy_flag".into())),
+        ),
+        (
+            DatabaseEngine::Sqlite,
+            "Error: no such table: orders_old",
+            Some(UnknownName::Table("orders_old".into())),
+        ),
+        (MYSQL, "ERROR 1064 (42000): You have an error in your SQL syntax", None),
+        (PG, "FATAL:  role \"bob\" does not exist", None),
+    ];
+    for (engine, error, expected) in cases {
+        c.expect(
+            unknown_name(engine, error) == expected,
+            &format!("client: unknown name in {error:?}"),
+        );
+    }
     let stderr = "WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.\n\
                   ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)\n";
     c.expect(

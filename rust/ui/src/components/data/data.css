@@ -552,6 +552,23 @@
   text-align: center;
   font-size: 11px;
 }
+.d-menu-item.m-nocheck {
+  padding-left: 9px;
+}
+.d-menu-item .m-icon {
+  flex: none;
+  color: var(--d-muted);
+}
+.d-menu-item .m-icon-space {
+  flex: none;
+  width: 13px;
+}
+.d-menu-item.m-active:not(.m-disabled) .m-icon {
+  color: #fff;
+}
+.d-menu-item.m-disabled .m-icon {
+  opacity: 0.5;
+}
 .d-menu-item .m-label {
   overflow: hidden;
   text-overflow: ellipsis;

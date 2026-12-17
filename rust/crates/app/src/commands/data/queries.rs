@@ -484,7 +484,9 @@ pub async fn data_query_run(
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
     let (selection, cursor) = validate::selection(&sql, selection_from, selection_to)?;
     let database = database_arg(database)?;
-    blocking(move || {
+    let watched = server_id.clone();
+    let worker = Arc::clone(&state);
+    let run = blocking(move || {
         let request = QueryRequest {
             server: server_id.clone(),
             script: sql,
@@ -525,7 +527,12 @@ pub async fn data_query_run(
         }
         run
     })
-    .await
+    .await?;
+    // a table the list still names is gone: `run_query` reads the list again – the sidebar follows when it is done
+    if run.error.is_some() && worker.data.updater.is_running(&watched) {
+        super::events::watch_catalog(&worker, &watched);
+    }
+    Ok(run)
 }
 
 fn item_kind(kind: ItemKind) -> &'static str {
