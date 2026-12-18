@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // Monitor tab (ADR 0058): the checks with their level (own color + icon), filter by level and text (`|` = or),
-// per check notifications and AI access, details of the selected check, a right-click menu per check (Edit, Use as
-// Template, Open in Browser, …) and a double-click that checks at once (or opens the editor when the check cannot
-// run). The checks run in Rust (`molecp_data::monitor`); this view only shows the state the "monitor" event brings.
+// per check notifications and AI access, details of the selected check with its messages (distinct results, ADR 0058
+// addendum 2026-12-18), a right-click menu per check (Edit, Use as Template, Open in Browser, …) and a double-click
+// that shows the messages (or opens the editor when the check cannot run). The checks run in Rust (`molecp_data::monitor`); this view only shows the state the "monitor" event brings.
 import { computed, ref } from "vue";
 import { api, type MonitorCheckView, type MonitorImportReview, type MonitorMcp, type MonitorState } from "../lib/api";
-import { barColor, STATE_LOOK } from "../lib/monitorLevels";
+import { barColor, seenSpan, STATE_LOOK } from "../lib/monitorLevels";
 import { showContextMenu } from "../lib/contextMenu";
 import { phraseQuery } from "../lib/search";
 import { moved, useDragSort } from "../lib/dragSort";
@@ -13,7 +13,7 @@ import { STATE_ORDER, useMonitor } from "../stores/monitor";
 import CheckEditor from "../components/monitor/CheckEditor.vue";
 import ExportDialog from "../components/monitor/ExportDialog.vue";
 import ImportReview from "../components/monitor/ImportReview.vue";
-import PageText from "../components/monitor/PageText.vue";
+import Messages from "../components/monitor/Messages.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../components/ui/MenuButton.vue";
@@ -28,7 +28,10 @@ const selectedId = ref<string | null>(null);
 const editing = ref<{ id: string | null; template?: string } | null>(null);
 const exporting = ref(false);
 const importing = ref<MonitorImportReview | null>(null);
-const pageOf = ref<MonitorCheckView | null>(null);
+/** The messages dialog: a check and the message to open on (`null` = its last result). */
+const messagesOf = ref<{ id: string; seq: number | null } | null>(null);
+// the live check – its messages count up while the dialog is open; a deleted check closes it
+const messagesCheck = computed(() => m.checks.find((c) => c.id === messagesOf.value?.id) ?? null);
 const notice = ref<string | null>(null);
 const confirmDelete = ref<string | null>(null);
 
@@ -76,13 +79,17 @@ function muteItems(c: MonitorCheckView): MenuItem[] {
 const canCheck = (c: MonitorCheckView) => c.active && !c.checking && c.state !== "broken" && c.state !== "login";
 const canOpen = (c: MonitorCheckView) => c.state !== "broken";
 
-/** Double-click: the page text window – what the check saw and its result, the usual question after an error (user,
+/** Double-click: the messages – what the check saw and its result, the usual question after an error (user,
  *  2026-12-11). A check that cannot run (dependency gone, login missing) opens the editor instead, where the missing
  *  piece is set. */
 function quick(c: MonitorCheckView) {
   selectedId.value = c.id;
   if (c.state === "broken" || c.state === "login") editing.value = { id: c.id };
-  else pageOf.value = c;
+  else showMessages(c);
+}
+
+function showMessages(c: MonitorCheckView, seq: number | null = null) {
+  messagesOf.value = { id: c.id, seq };
 }
 
 function openPage(c: MonitorCheckView) {
@@ -99,7 +106,7 @@ function rowMenu(e: MouseEvent, c: MonitorCheckView) {
     { label: "Use as Template for a New Check…", icon: "copy", action: () => (editing.value = { id: null, template: c.id }) },
     { divider: true },
     { label: "Check Now", icon: "refresh", disabled: !canCheck(c), action: () => void m.run(() => api.monitorCheckNow(c.id)) },
-    { label: "Show Page Text", icon: "log", action: () => (pageOf.value = c) },
+    { label: "Show Messages", icon: "log", action: () => showMessages(c) },
     { label: "Open in Browser", icon: "openExternal", disabled: !canOpen(c), action: () => openPage(c) },
     { label: "Copy URL", icon: "copy", action: () => void api.copyText(c.url) },
     { divider: true },
@@ -233,6 +240,24 @@ async function remove(c: MonitorCheckView) {
           </span>
           <span class="muted">Result</span><span class="selectable">{{ selected.summary }}<template v-if="selected.matched.length > 1"> · also: {{ selected.matched.slice(1).join(" · ") }}</template></span>
           <span class="muted">Checked</span><span>{{ time(selected.checkedAt) }} · every {{ every(selected.interval) }}</span>
+          <template v-if="selected.messages.length">
+            <span class="muted">Messages</span>
+            <div class="messages">
+              <button
+                v-for="msg in selected.messages"
+                :key="msg.seq"
+                class="message"
+                :aria-label="`Show message: ${STATE_LOOK[msg.level].title}, ${msg.matched[0] ?? 'no rule matched'}, ${msg.count} times`"
+                @click="showMessages(selected!, msg.seq)"
+              >
+                <Icon :name="STATE_LOOK[msg.level].icon" :size="12" :style="{ color: STATE_LOOK[msg.level].color }" />
+                <span class="ellipsis"><span class="mtitle">{{ STATE_LOOK[msg.level].title }}</span> · {{ msg.matched[0] ?? "No rule matched" }}</span>
+                <span class="muted count">×{{ msg.count }}</span>
+                <span class="muted small nowrap">{{ seenSpan(msg.first, msg.last) }}</span>
+                <Icon name="chevronRight" :size="10" class="faint" />
+              </button>
+            </div>
+          </template>
           <template v-if="selected.cert">
             <span class="muted">Certificate</span>
             <span class="selectable" :class="{ orange: selected.cert.days < 14, red: selected.cert.days < 0 }">expires {{ selected.cert.expires }} ({{ selected.cert.days }} days) · {{ selected.cert.issuer }}</span>
@@ -248,7 +273,7 @@ async function remove(c: MonitorCheckView) {
             <button class="link" @click="editing = { id: selected.id }"><Icon name="link" />Choose Dependency</button>
           </template>
           <template v-else>
-            <button class="link" v-tip="'Or double-click the check'" @click="pageOf = selected"><Icon name="log" />Show Page Text</button>
+            <button class="link" v-tip="'Or double-click the check'" @click="showMessages(selected!)"><Icon name="log" />Show Messages</button>
             <button class="link" :disabled="!selected.active || selected.checking" @click="m.run(() => api.monitorCheckNow(selected!.id))"><Icon name="refresh" />Check Now</button>
             <MenuButton :items="muteItems(selected)" button-class="link" align="left"><Icon name="bellOff" />Mute</MenuButton>
             <button class="link" @click="editing = { id: selected.id }"><Icon name="pencil" />Edit</button>
@@ -265,7 +290,15 @@ async function remove(c: MonitorCheckView) {
     <CheckEditor v-if="editing" :id="editing.id" :template="editing.template" @close="editing = null" @saved="(id) => { editing = null; selectedId = id; }" />
     <ExportDialog v-if="exporting" :checks="m.checks" @close="exporting = false" @done="(p) => { exporting = false; notice = `Exported to ${p}`; }" />
     <ImportReview v-if="importing" :review="importing" @close="importing = null" @done="(n) => { importing = null; notice = `Imported ${n} check(s) – new ones are paused`; }" />
-    <PageText v-if="pageOf" :check="pageOf" :can-open="canOpen(pageOf)" @open="openPage(pageOf)" @close="pageOf = null" />
+    <Messages
+      v-if="messagesOf && messagesCheck"
+      :key="messagesCheck.id"
+      :check="messagesCheck"
+      :seq="messagesOf.seq"
+      :can-open="canOpen(messagesCheck)"
+      @open="openPage(messagesCheck!)"
+      @close="messagesOf = null"
+    />
   </div>
 </template>
 
@@ -306,4 +339,14 @@ async function remove(c: MonitorCheckView) {
 .url .link { padding: 0; text-align: left; min-width: 0; }
 .nowrap { white-space: nowrap; }
 .actions .link { display: inline-flex; align-items: center; gap: 4px; }
+.messages { display: flex; flex-direction: column; border: 0.5px solid var(--line); border-radius: 6px; overflow: hidden; min-width: 0; }
+.message {
+  display: grid; grid-template-columns: 12px minmax(0, 1fr) auto minmax(80px, auto) 10px; gap: 8px; align-items: center;
+  padding: 3px 8px; border: none; border-bottom: 0.5px solid var(--line); background: none; color: var(--fg); text-align: left; font: inherit;
+}
+.message:last-child { border-bottom: none; }
+.message:hover { background: var(--row-hover); }
+.mtitle { font-weight: 500; }
+.count { text-align: right; }
+.faint { color: var(--faint); }
 </style>

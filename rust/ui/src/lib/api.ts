@@ -131,7 +131,8 @@
 //   monitor_set_mcp       { id, access: "off" | "status" | "content" } → void
 //   monitor_mute          { id, minutes: number | null } → void
 //   monitor_check_now     { id: string | null }      → void   (null = every active check)
-//   monitor_page_text     { id }                     → string | null (visible text of the last check, lines kept)
+//   monitor_message_text  { id, seq }                → string | null (page text of a message's last time, lines kept;
+//                                                       null = no answer or dropped to save memory)
 //   monitor_open_page     { id }                     → void   (the check's URL in the browser – from Rust, {port} resolved)
 //   monitor_export        { ids }                    → string | null (saved path; null = cancelled)
 //   monitor_import_pick                              → MonitorImportReview | null
@@ -1594,6 +1595,29 @@ export interface MonitorCheckView {
   checking: boolean;
   scriptRendered: boolean;
   hasPage: boolean;
+  /** Distinct results since MoleCP started, last seen first – memory only (ADR 0058 addendum 2026-12-18). */
+  messages: MonitorMessageView[];
+}
+
+/** One distinct result of a check: the same level and rules count up instead of being kept again. */
+export interface MonitorMessageView {
+  seq: number;
+  level: MonitorLevel;
+  /** The rules that matched its last time, highest level first. */
+  matched: string[];
+  count: number;
+  first: number;
+  last: number;
+  /** Runs of it in a row, [from, to] in unix seconds, oldest first. */
+  stretches: [number, number][];
+  status: number | null;
+  msMin: number | null;
+  msMax: number | null;
+  hasPage: boolean;
+  /** The page text was dropped to stay within the memory budget. */
+  pageDropped: boolean;
+  /** It is the check's last result. */
+  current: boolean;
 }
 
 export interface MonitorView {
@@ -1702,7 +1726,7 @@ export const api = {
   monitorSetMcp: (id: string, access: MonitorMcp) => call<void>("monitor_set_mcp", { id, access }),
   monitorMute: (id: string, minutes: number | null) => call<void>("monitor_mute", { id, minutes }),
   monitorCheckNow: (id: string | null) => call<void>("monitor_check_now", { id }),
-  monitorPageText: (id: string) => call<string | null>("monitor_page_text", { id }),
+  monitorMessageText: (id: string, seq: number) => call<string | null>("monitor_message_text", { id, seq }),
   monitorOpenPage: (id: string) => call<void>("monitor_open_page", { id }),
   monitorExport: (ids: string[]) => call<string | null>("monitor_export", { ids }),
   monitorImportPick: () => call<MonitorImportReview | null>("monitor_import_pick"),

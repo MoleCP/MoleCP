@@ -1,6 +1,6 @@
 // Browser mock of Monitor (ADR 0058): demo checks of the fictional shop in every state, the editor, test, export and
 // import – neutral names only (example.com, 127.0.0.1 tunnels).
-import type { CheckDraft, DependencyOption, MonitorCheckView, MonitorImportReview, MonitorTestResult, MonitorView } from "./api";
+import type { CheckDraft, DependencyOption, MonitorCheckView, MonitorImportReview, MonitorLevel, MonitorMessageView, MonitorTestResult, MonitorView } from "./api";
 import { mockEmit } from "./mock-data";
 
 type Args = Record<string, unknown>;
@@ -15,8 +15,39 @@ const spark = (pattern: string): MonitorCheckView["history"] =>
 const base = (v: Partial<MonitorCheckView> & Pick<MonitorCheckView, "id" | "name" | "url" | "state" | "summary">): MonitorCheckView => ({
   dependency: null, matched: [], checkedAt: now() - 40, status: 200, ms: 142, cert: null, history: spark("oooooooooooooooooooo"),
   active: true, notify: true, mcp: "status", interval: 60, mutedUntil: null, checking: false, scriptRendered: false, hasPage: true,
+  messages: [],
   ...v,
 });
+
+/** Messages like the runner keeps them: the history grouped by level (the current one first), times one interval apart. */
+function messagesOf(c: MonitorCheckView): MonitorMessageView[] {
+  const levels = c.history.map((h) => h.state).filter((s): s is MonitorLevel => s !== "none");
+  if (!levels.length) return [];
+  const end = c.checkedAt ?? now();
+  const at = (i: number) => end - (levels.length - 1 - i) * c.interval;
+  const byLevel = new Map<MonitorLevel, MonitorMessageView>();
+  levels.forEach((level, i) => {
+    const m = byLevel.get(level);
+    const t = at(i);
+    if (!m) {
+      byLevel.set(level, {
+        seq: byLevel.size, level, matched: level === "ok" ? [] : level === c.state ? c.matched : [level === "warning" ? "Slower than 2000 ms (2840 ms)" : "HTTP status 503"],
+        count: 1, first: t, last: t, stretches: [[t, t]], status: level === c.state ? c.status : 200, msMin: 90, msMax: 310,
+        hasPage: c.hasPage, pageDropped: false, current: false,
+      });
+      return;
+    }
+    m.count += 1;
+    m.last = t;
+    const lastStretch = m.stretches[m.stretches.length - 1];
+    if (lastStretch && levels[i - 1] === level) lastStretch[1] = t;
+    else m.stretches.push([t, t]);
+  });
+  const list = [...byLevel.values()].sort((a, b) => b.last - a.last);
+  const first = list[0];
+  if (first) first.current = true;
+  return list;
+}
 
 const checks: MonitorCheckView[] = [
   base({ id: "m-checkout", name: "Shop checkout", url: "https://shop.example.com/checkout", state: "blocker", summary: "Unreachable – Failed to connect to shop.example.com port 443: Connection refused", matched: ["Unreachable – Failed to connect to shop.example.com port 443: Connection refused"], status: null, ms: null, history: spark("oooooooooooooooobbbb"), mcp: "content", hasPage: true }),
@@ -29,6 +60,10 @@ const checks: MonitorCheckView[] = [
   base({ id: "m-reports", name: "Old reports", url: "http://127.0.0.1:{port}/reports", dependency: "reports1+web", state: "broken", summary: "Dependency reports1+web no longer exists", status: null, ms: null, history: spark("--------------------"), mcp: "off", hasPage: false }),
   base({ id: "m-wiki", name: "Wiki", url: "https://wiki.example.com/", state: "paused", summary: "Paused", active: false, mcp: "off" }),
 ];
+// Billing also went slow for a while before it failed – one more distinct message
+const billing = checks.find((c) => c.id === "m-billing");
+if (billing) billing.history = spark("ooowwwooooooooooooff");
+checks.forEach((c) => (c.messages = messagesOf(c)));
 
 const pages: Record<string, string> = {
   "m-billing": "Billing service\nStatus: degraded\nInvoice export delayed (queue 4,812)\nPayments: operational\nLast update 14:02",
@@ -97,6 +132,7 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     emit();
     setTimeout(() => {
       Object.assign(next, { state: "ok", summary: "200 · 131 ms", checkedAt: now(), status: 200, ms: 131, history: spark("o"), hasPage: true });
+      next.messages = messagesOf(next);
       pages[id] = "Demo page text";
       emit();
     }, 900);
@@ -146,11 +182,26 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     list.forEach((c) => (c.checking = true));
     emit();
     setTimeout(() => {
-      list.forEach((c) => Object.assign(c, { checking: false, checkedAt: now() }));
+      list.forEach((c) => {
+        Object.assign(c, { checking: false, checkedAt: now() });
+        // the same result again: the current message counts up, nothing new is kept
+        const m = c.messages.find((x) => x.current);
+        const run = m?.stretches[m.stretches.length - 1];
+        if (m && run) {
+          m.count += 1;
+          m.last = now();
+          run[1] = now();
+        }
+      });
       emit();
     }, 700);
   },
-  monitor_page_text: (a) => pages[str(a, "id")] ?? null,
+  monitor_message_text: (a) => {
+    const c = checks.find((x) => x.id === str(a, "id"));
+    const m = c?.messages.find((x) => x.seq === Number(a["seq"]));
+    if (!c || !m || !m.hasPage) return null;
+    return m.current ? (pages[c.id] ?? null) : m.level === "ok" ? "All systems operational" : "Status: degraded performance";
+  },
   monitor_open_page: (a) => {
     const c = checks.find((x) => x.id === str(a, "id"));
     if (!c) throw "The check no longer exists";

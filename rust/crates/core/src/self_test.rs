@@ -153,6 +153,40 @@ fn monitor_checks(c: &mut Checks) {
             .is_some_and(|m| !m.active && m.mcp == monitor::McpAccess::Off),
         "monitor: imported checks start paused and hidden from AI assistants",
     );
+    let mut log = monitor::MessageLog::default();
+    let slow = |ms: u32| Response {
+        status: Some(200),
+        ms,
+        text: "fine".into(),
+        ..Response::default()
+    };
+    let mut slow_check = check.clone();
+    slow_check.rules = vec![Rule {
+        level: Level::Warning,
+        condition: Condition::SlowerThan(2000),
+    }];
+    for (at, ms) in [(1, 2500), (2, 3100), (3, 100), (4, 2900)] {
+        let o = monitor::evaluate(&slow_check, &slow(ms), None);
+        log.record(at, &o, Some(200), Some(ms), Some("fine".into()));
+    }
+    for at in 5..40 {
+        let o = monitor::evaluate(
+            &bare,
+            &Response {
+                error: Some(format!("timeout after {at} ms")),
+                ..Response::default()
+            },
+            None,
+        );
+        log.record(at, &o, None, None, None);
+    }
+    let messages = log.messages();
+    c.expect(
+        messages.len() == 3
+            && messages.iter().map(|m| m.count).sum::<u32>() == 39
+            && messages.iter().all(|m| m.stretches.len() <= monitor::MAX_STRETCHES),
+        "monitor: the same message is kept once and counted – measured values (ms, curl's numbers) don't make it new",
+    );
 }
 
 /// `|` separates alternatives in every search field (user, 2026-12-08); words / phrase rules stay per field.

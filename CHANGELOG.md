@@ -7,6 +7,13 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-18
 
+- **Monitor – click through a check's messages**: a check now keeps its different results since MoleCP started,
+  OK included – the same result again only counts up (“×6, 09:12 – 09:42”) instead of being kept twice. The detail
+  pane lists them; **Show Messages** (double-click, right-click or a click on a message) steps through them with
+  ‹ / › or the arrow keys and shows each one's page text. At most 10 messages per check and 16 MB of page text for
+  all checks together; kept in memory only, never on disk.
+- **Monitor – Copy no longer next to Close**: in the messages window **Copy** is a small link at the text box (it
+  shows “Copied”); the footer has only **Close**.
 - **Sources badge**: the sidebar counts the tools of remote MCP servers and the API operations waiting for your
   review (orange, the tooltip names them); the Sources page shows the numbers on its **Remote Servers** and **APIs**
   buttons. Only sources you use count – reached directly, or through a connection ticked for Connect.

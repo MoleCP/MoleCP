@@ -131,9 +131,14 @@ pub async fn monitor_open_page(app: AppHandle, id: String) -> CmdResult<()> {
     .await
 }
 
+/// The page text of one message of a check ("Show Messages"); `None` = no answer, or dropped to save memory.
 #[tauri::command]
-pub async fn monitor_page_text(app: AppHandle, id: String) -> CmdResult<Option<String>> {
-    blocking(app, move |core, _| Ok(monitor(core).page_text(checked_id(&id)?))).await
+pub async fn monitor_message_text(app: AppHandle, id: String, seq: u64) -> CmdResult<Option<String>> {
+    blocking(
+        app,
+        move |core, _| Ok(monitor(core).message_text(checked_id(&id)?, seq)),
+    )
+    .await
 }
 
 /// Saves the chosen checks as a monitor file (never secrets, never MCP choices). `None` = cancelled.
