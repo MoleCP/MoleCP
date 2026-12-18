@@ -79,3 +79,23 @@ check (a touch per interval with security keys).
 - **Page text keeps lines** (`visible_text`): block elements (`p`, `div`, `br`, `li`, `tr`, headings, …) start a line,
   the HTML source's own line breaks don't; plain text / JSON keep their lines. Rules and "page changed" read
   `flat_text` (one line, as before), so a line break never changes whether a rule matches.
+
+**Addendum 2026-12-18 (messages per check, user wish – translated: "click through a server's messages, but don't keep
+the same message twice; not too many, so memory can't overflow; never on disk"):**
+- Each check keeps its **messages** – distinct results – instead of only the last page text
+  (`molecp_core::monitor::MessageLog`, fed by the runner). The same level with the same hits counts up (count, first /
+  last time, up to 20 runs in a row, status, fastest / slowest answer) and keeps the page text of its **last** time.
+  OK is a message too (user's choice), so "was it fine in between?" is answered.
+- "The same hits" = `Outcome::keys`: the rule without what changes every run – the response time of *slower than*,
+  the days of *certificate expires*, the digits in curl's error text ("after 3 ms"). Otherwise every slow answer or
+  timeout would be a new message. The text shown is that of the last time (with its values).
+- **Limits:** 10 messages per check (the least recently seen goes first, OK ones before the others; the current one
+  never); page text ≤ 100 000 characters each (as before); all page texts together ≤ 16 MB – above it the least
+  recently seen messages lose their text (the line stays, marked "dropped"), never the page of a check's last result.
+  **Memory only**: no file, no log, nothing for Reset to remove; gone at quit. Changing a check's URL, rules or
+  dependency clears its messages (they no longer describe what it checks); renaming does not.
+- UI: "Show Page Text" became **Show Messages** (right-click, detail pane, double-click): ‹ / › and ← / → step
+  through the messages, chips jump; the detail pane lists them, a click opens the dialog there. **Copy** sits at the
+  text box as a link with "Copied" feedback, the footer has only **Close** (user: a grey Copy next to a blue Close
+  read as "close" and got the clicks). `monitor_page_text` was replaced by `monitor_message_text { id, seq }`.
+- AI assistants are unchanged: `monitor_status` / `monitor_page` see the last result only.

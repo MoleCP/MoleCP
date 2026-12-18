@@ -854,58 +854,271 @@ pub struct Outcome {
     pub level: Level,
     /// "Text contains “degraded”" – the rules that matched, highest level first.
     pub matched: Vec<String>,
+    /// One per `matched`: the same hit without what changes from run to run (the response time of "slower than", the
+    /// days of a certificate, the numbers in curl's error text) – the same `keys` are the same message
+    /// ([`MessageLog`]).
+    pub keys: Vec<String>,
 }
 
 /// Applies the rules. `previous_hash`: [`text_hash`] of the previous check's text (for "page changed").
 /// An unreachable page without an "unreachable" rule is a failure – never OK.
 pub fn evaluate(check: &Check, response: &Response, previous_hash: Option<&str>) -> Outcome {
-    let mut hits: Vec<(Level, String)> = Vec::new();
+    let mut hits: Vec<(Level, String, String)> = Vec::new();
     let text = flat_text(&response.text).to_lowercase();
     for rule in &check.rules {
         let hit = match &rule.condition {
-            Condition::Unreachable => response.error.as_ref().map(|e| format!("Unreachable – {e}")),
+            Condition::Unreachable => response.error.as_ref().map(|e| unreachable_hit(e)),
             _ if response.error.is_some() => None,
             Condition::TextContains(words) => words
                 .iter()
                 .find(|w| text.contains(&w.to_lowercase()))
-                .map(|w| format!("Text contains “{w}”")),
+                .map(|w| same(format!("Text contains “{w}”"))),
             Condition::TextMissing(words) => words
                 .iter()
                 .find(|w| !text.contains(&w.to_lowercase()))
-                .map(|w| format!("Text misses “{w}”")),
+                .map(|w| same(format!("Text misses “{w}”"))),
             Condition::Status(ranges) => response
                 .status
                 .filter(|s| ranges.iter().any(|r| r.contains(*s)))
-                .map(|s| format!("HTTP status {s}")),
-            Condition::SlowerThan(ms) => {
-                (response.ms > *ms).then(|| format!("Slower than {ms} ms ({} ms)", response.ms))
-            }
+                .map(|s| same(format!("HTTP status {s}"))),
+            Condition::SlowerThan(ms) => (response.ms > *ms).then(|| {
+                (
+                    format!("Slower than {ms} ms ({} ms)", response.ms),
+                    format!("Slower than {ms} ms"),
+                )
+            }),
             Condition::Redirected => response
                 .final_url
                 .as_deref()
                 .filter(|f| !same_page(f, &check.url))
-                .map(|f| format!("Redirected to {f}")),
-            Condition::CertExpires(days) => response
-                .cert_days
-                .filter(|d| *d < i64::from(*days))
-                .map(|d| format!("Certificate expires in {d} days")),
+                .map(|f| same(format!("Redirected to {f}"))),
+            Condition::CertExpires(days) => response.cert_days.filter(|d| *d < i64::from(*days)).map(|d| {
+                (
+                    format!("Certificate expires in {d} days"),
+                    format!("Certificate expires in less than {days} days"),
+                )
+            }),
             Condition::Changed => previous_hash
                 .filter(|h| *h != page_hash(&response.text))
-                .map(|_| "Page changed".to_owned()),
+                .map(|_| same("Page changed".to_owned())),
         };
-        if let Some(h) = hit {
-            hits.push((rule.level, h));
+        if let Some((text, key)) = hit {
+            hits.push((rule.level, text, key));
         }
     }
     if let Some(e) = &response.error
         && !check.rules.iter().any(|r| r.condition == Condition::Unreachable)
     {
-        hits.push((Level::Failure, format!("Unreachable – {e}")));
+        let (text, key) = unreachable_hit(e);
+        hits.push((Level::Failure, text, key));
     }
     hits.sort_by(|a, b| b.0.cmp(&a.0));
     Outcome {
         level: hits.first().map_or(Level::Ok, |h| h.0),
+        keys: hits.iter().map(|h| h.2.clone()).collect(),
         matched: hits.into_iter().map(|h| h.1).collect(),
+    }
+}
+
+/// A hit whose text is its own message key.
+fn same(text: String) -> (String, String) {
+    (text.clone(), text)
+}
+
+/// "Unreachable – <curl's error>"; the key without the numbers in it – curl names the milliseconds it waited
+/// ("Failed to connect … after 3 ms"), which would make every timeout a message of its own.
+fn unreachable_hit(error: &str) -> (String, String) {
+    let mut key = String::from("Unreachable – ");
+    let mut digits = false;
+    for ch in error.chars() {
+        if ch.is_ascii_digit() {
+            if !digits {
+                key.push('#');
+            }
+            digits = true;
+        } else {
+            key.push(ch);
+            digits = false;
+        }
+    }
+    (format!("Unreachable – {error}"), key)
+}
+
+// MARK: messages
+
+/// Messages kept per check (ADR 0058 addendum 2026-12-18) – the least recently seen goes first, OK ones before the
+/// others.
+pub const MAX_MESSAGES: usize = 10;
+/// Runs of the same message in a row kept per message (first / last time and the count stay exact).
+pub const MAX_STRETCHES: usize = 20;
+/// Page texts of all checks together, in bytes: above it the least recently seen messages lose their text (the line
+/// stays). Memory only – messages are never written to disk.
+pub const PAGE_BUDGET: usize = 16 * 1024 * 1024;
+
+/// One distinct result of a check: the same level and the same hits ([`Outcome::keys`]) count up instead of being
+/// kept again (user, 2026-12-18: "click through a server's messages, but don't keep the same message twice").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// Stable within the check's log – the UI asks for a message's page text by it.
+    pub seq: u64,
+    pub level: Level,
+    keys: Vec<String>,
+    /// The hits of its last time (with the values of that run).
+    pub matched: Vec<String>,
+    pub count: u32,
+    /// Unix times of its first and last time.
+    pub first: i64,
+    pub last: i64,
+    /// Runs of this message in a row (`from`, `to`), oldest first.
+    pub stretches: Vec<(i64, i64)>,
+    /// HTTP status of its last time (`None`: no answer).
+    pub status: Option<u16>,
+    /// Fastest and slowest answer in ms.
+    pub ms: Option<(u32, u32)>,
+    /// Visible text of its last time (`None`: no answer, or dropped by the page budget – see `page_dropped`).
+    pub page: Option<String>,
+    pub page_dropped: bool,
+}
+
+/// The messages of one check, in memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessageLog {
+    messages: Vec<Message>,
+    next_seq: u64,
+    /// The message of the last result: a repeat extends its last stretch, its page is never dropped.
+    current: Option<u64>,
+}
+
+impl MessageLog {
+    /// Records one result. `page`: the visible text (`None` without an answer). Returns the message's `seq`.
+    pub fn record(
+        &mut self,
+        at: i64,
+        outcome: &Outcome,
+        status: Option<u16>,
+        ms: Option<u32>,
+        page: Option<String>,
+    ) -> u64 {
+        let in_a_row = self.current;
+        let found = self
+            .messages
+            .iter_mut()
+            .find(|m| m.level == outcome.level && m.keys == outcome.keys);
+        let seq = if let Some(m) = found {
+            m.count = m.count.saturating_add(1);
+            m.last = at;
+            m.matched.clone_from(&outcome.matched);
+            m.status = status;
+            m.ms = match (m.ms, ms) {
+                (Some((lo, hi)), Some(v)) => Some((lo.min(v), hi.max(v))),
+                (old, None) => old,
+                (None, Some(v)) => Some((v, v)),
+            };
+            m.page = page;
+            m.page_dropped = false;
+            if let Some(last) = m.stretches.last_mut()
+                && in_a_row == Some(m.seq)
+            {
+                last.1 = at;
+            } else {
+                m.stretches.push((at, at));
+                if m.stretches.len() > MAX_STRETCHES {
+                    m.stretches.remove(0);
+                }
+            }
+            m.seq
+        } else {
+            let seq = self.next_seq;
+            self.next_seq += 1;
+            self.messages.push(Message {
+                seq,
+                level: outcome.level,
+                keys: outcome.keys.clone(),
+                matched: outcome.matched.clone(),
+                count: 1,
+                first: at,
+                last: at,
+                stretches: vec![(at, at)],
+                status,
+                ms: ms.map(|v| (v, v)),
+                page,
+                page_dropped: false,
+            });
+            seq
+        };
+        self.current = Some(seq);
+        while self.messages.len() > MAX_MESSAGES {
+            let oldest = self
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.seq != seq)
+                .min_by_key(|(_, m)| (m.level != Level::Ok, m.last, m.seq))
+                .map(|(i, _)| i);
+            match oldest {
+                Some(i) => {
+                    self.messages.remove(i);
+                }
+                None => break,
+            }
+        }
+        seq
+    }
+
+    /// Newest (last seen) first.
+    pub fn messages(&self) -> Vec<&Message> {
+        let mut out: Vec<&Message> = self.messages.iter().collect();
+        out.sort_by(|a, b| b.last.cmp(&a.last).then(b.seq.cmp(&a.seq)));
+        out
+    }
+
+    pub fn get(&self, seq: u64) -> Option<&Message> {
+        self.messages.iter().find(|m| m.seq == seq)
+    }
+
+    /// The message of the last result.
+    pub fn current(&self) -> Option<&Message> {
+        self.current.and_then(|seq| self.get(seq))
+    }
+
+    /// Bytes of the page texts kept.
+    pub fn page_bytes(&self) -> usize {
+        self.messages
+            .iter()
+            .filter_map(|m| m.page.as_ref())
+            .map(String::len)
+            .sum()
+    }
+}
+
+/// Keeps the page texts of all checks within `budget` bytes: the least recently seen messages lose their text first.
+/// The page of every check's last result stays (Show Messages opens on it, `monitor_page` hands it to AI assistants)
+/// – so a budget smaller than those pages together is exceeded by them alone.
+pub fn trim_pages<'a>(logs: impl IntoIterator<Item = &'a mut MessageLog>, budget: usize) {
+    let mut logs: Vec<&mut MessageLog> = logs.into_iter().collect();
+    let mut total: usize = logs.iter().map(|l| l.page_bytes()).sum();
+    if total <= budget {
+        return;
+    }
+    let mut candidates: Vec<(i64, usize, u64)> = Vec::new();
+    for (i, log) in logs.iter().enumerate() {
+        for m in &log.messages {
+            if m.page.is_some() && Some(m.seq) != log.current {
+                candidates.push((m.last, i, m.seq));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    for (_, i, seq) in candidates {
+        if total <= budget {
+            break;
+        }
+        if let Some(m) = logs[i].messages.iter_mut().find(|m| m.seq == seq)
+            && let Some(page) = m.page.take()
+        {
+            total -= page.len();
+            m.page_dropped = true;
+        }
     }
 }
 
@@ -1617,5 +1830,140 @@ checks:
         let exported = export(&merged, &["A1".into()]);
         assert!(!exported.contains("mcp:") && !exported.contains("Docs"));
         assert_eq!(review(&mine, &mine)[0].change, Change::Same);
+    }
+
+    fn hit(level: Level, text: &str) -> Outcome {
+        Outcome {
+            level,
+            matched: vec![text.into()],
+            keys: vec![text.into()],
+        }
+    }
+
+    #[test]
+    fn message_keys_ignore_measured_values() {
+        let file = parse(SAMPLE, &mut ids()).unwrap();
+        let mut c = file.checks[0].clone();
+        c.rules = vec![
+            Rule {
+                level: Level::Warning,
+                condition: Condition::SlowerThan(2000),
+            },
+            Rule {
+                level: Level::Notice,
+                condition: Condition::CertExpires(14),
+            },
+        ];
+        let mut slow = response("x");
+        slow.ms = 3480;
+        slow.cert_days = Some(9);
+        let o = evaluate(&c, &slow, None);
+        assert_eq!(
+            o.matched,
+            ["Slower than 2000 ms (3480 ms)", "Certificate expires in 9 days"]
+        );
+        assert_eq!(
+            o.keys,
+            ["Slower than 2000 ms", "Certificate expires in less than 14 days"]
+        );
+        let down = |e: &str| Response {
+            error: Some(e.into()),
+            ..Response::default()
+        };
+        let a = evaluate(&c, &down("Failed to connect to a port 443 after 3 ms"), None);
+        let b = evaluate(&c, &down("Failed to connect to a port 443 after 1250 ms"), None);
+        assert_eq!(a.keys, b.keys);
+        assert_eq!(a.keys, ["Unreachable – Failed to connect to a port # after # ms"]);
+        assert_ne!(a.matched, b.matched);
+    }
+
+    #[test]
+    fn same_messages_count_up() {
+        let mut log = MessageLog::default();
+        let ok = hit(Level::Ok, "x");
+        let ok = Outcome {
+            matched: Vec::new(),
+            keys: Vec::new(),
+            ..ok
+        };
+        let down = hit(Level::Failure, "Text contains “maintenance”");
+        let a = log.record(10, &ok, Some(200), Some(120), Some("fine".into()));
+        log.record(20, &ok, Some(200), Some(310), Some("fine".into()));
+        let b = log.record(30, &down, Some(503), Some(200), Some("maintenance".into()));
+        log.record(40, &down, Some(503), Some(240), Some("maintenance 2".into()));
+        assert_eq!(log.record(50, &ok, Some(200), Some(100), Some("fine again".into())), a);
+        let list = log.messages();
+        assert_eq!(list.len(), 2, "one entry per distinct message");
+        assert_eq!((list[0].seq, list[0].count, list[0].ms), (a, 3, Some((100, 310))));
+        assert_eq!(
+            list[0].stretches,
+            [(10, 20), (50, 50)],
+            "a repeat in a row extends its stretch"
+        );
+        assert_eq!((list[0].first, list[0].last), (10, 50));
+        let m = log.get(b).unwrap();
+        assert_eq!(
+            (m.count, m.stretches.as_slice(), m.page.as_deref()),
+            (2, &[(30, 40)][..], Some("maintenance 2"))
+        );
+        assert_eq!(log.current().map(|m| m.seq), Some(a));
+    }
+
+    #[test]
+    fn messages_stay_within_their_limits() {
+        let mut log = MessageLog::default();
+        let ok = Outcome::default();
+        log.record(0, &ok, Some(200), Some(1), Some("ok".into()));
+        for i in 0..12 {
+            log.record(
+                i64::from(i) + 1,
+                &hit(Level::Warning, &format!("Text contains “w{i}”")),
+                None,
+                None,
+                None,
+            );
+        }
+        let list = log.messages();
+        assert_eq!(list.len(), MAX_MESSAGES);
+        assert!(list.iter().all(|m| m.level == Level::Warning), "OK goes first");
+        assert_eq!(list.last().map(|m| m.last), Some(3), "then the least recently seen");
+        let mut stretched = MessageLog::default();
+        for i in 0..50 {
+            let level = if i % 2 == 0 { Level::Ok } else { Level::Failure };
+            stretched.record(
+                i,
+                &Outcome {
+                    level,
+                    ..Outcome::default()
+                },
+                None,
+                None,
+                None,
+            );
+        }
+        assert!(
+            stretched
+                .messages()
+                .iter()
+                .all(|m| m.stretches.len() == MAX_STRETCHES && m.count == 25)
+        );
+
+        let mut first = MessageLog::default();
+        let mut second = MessageLog::default();
+        let page = |n: usize| Some("x".repeat(n));
+        first.record(1, &hit(Level::Failure, "old"), None, None, page(400));
+        first.record(5, &ok, None, None, page(400));
+        second.record(2, &hit(Level::Warning, "older"), None, None, page(400));
+        second.record(3, &ok, None, None, page(400));
+        trim_pages([&mut first, &mut second], 900);
+        let kept = |l: &MessageLog| l.messages().iter().map(|m| m.page.is_some()).collect::<Vec<_>>();
+        assert_eq!((kept(&first), kept(&second)), (vec![true, false], vec![true, false]));
+        assert!(first.messages()[1].page_dropped);
+        trim_pages([&mut first, &mut second], 0);
+        assert_eq!(
+            first.page_bytes() + second.page_bytes(),
+            800,
+            "the last result's page always stays"
+        );
     }
 }

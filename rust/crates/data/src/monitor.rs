@@ -16,8 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use molecp_core::monitor::{
-    self as pure, Auth, CertInfo, Check, Condition, Dependency, Level, McpAccess, MonitorFile, Notify, Outcome,
-    Response, Rule,
+    self as pure, Auth, CertInfo, Check, Condition, Dependency, Level, McpAccess, MessageLog, MonitorFile, Notify,
+    Outcome, Response, Rule,
 };
 use molecp_core::search::SearchQuery;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ use crate::remote::{self, Request};
 const MAX_PARALLEL: usize = 4;
 /// Body bytes kept for the rules; the rest is read and dropped (curl ends by itself, `max-time`).
 const MAX_BODY: usize = 2 * 1024 * 1024;
-/// Visible text kept for "Show Page Text" and `monitor_page`.
+/// Visible text kept per message ("Show Messages") and for `monitor_page`.
 const MAX_PAGE_CHARS: usize = 100_000;
 /// Results kept per check (the sparkline).
 const HISTORY: usize = 20;
@@ -74,8 +74,34 @@ pub struct CheckView {
     pub checking: bool,
     /// The page shows almost no text – it renders with JavaScript.
     pub script_rendered: bool,
-    /// The page text of the last check is kept ("Show Page Text").
+    /// The page text of the last check is kept.
     pub has_page: bool,
+    /// The distinct results since MoleCP started, last seen first (ADR 0058 addendum 2026-12-18) – memory only.
+    pub messages: Vec<MessageView>,
+}
+
+/// One distinct result of a check ([`pure::Message`]) – its page text comes on request (`message_text`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageView {
+    pub seq: u64,
+    /// `ok` … `blocker`.
+    pub level: String,
+    /// The hits of its last time, highest level first.
+    pub matched: Vec<String>,
+    pub count: u32,
+    pub first: i64,
+    pub last: i64,
+    /// Runs of it in a row, `[from, to]` (unix times), oldest first.
+    pub stretches: Vec<[i64; 2]>,
+    pub status: Option<u16>,
+    pub ms_min: Option<u32>,
+    pub ms_max: Option<u32>,
+    pub has_page: bool,
+    /// The page text was dropped to stay within the memory budget.
+    pub page_dropped: bool,
+    /// It is the check's last result.
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -359,7 +385,8 @@ struct State {
     confirmed: Level,
     pending: Option<(Level, u32)>,
     muted_until: Option<i64>,
-    page: Option<String>,
+    /// Distinct results with the page text of each one's last time – memory only, never written to disk.
+    messages: MessageLog,
     hash: Option<String>,
     script_rendered: bool,
     /// OAuth access token and its end (memory only).
@@ -548,7 +575,13 @@ impl Monitor {
                     }
                     state.hash = Some(pure::page_hash(&done.response.text));
                     state.script_rendered = done.script_rendered;
-                    state.page = Some(done.response.text.chars().take(MAX_PAGE_CHARS).collect());
+                    let page = done
+                        .response
+                        .status
+                        .map(|_| done.response.text.chars().take(MAX_PAGE_CHARS).collect());
+                    state
+                        .messages
+                        .record(now, &done.outcome, done.response.status, Some(done.response.ms), page);
                     notice = confirm(state, &check, &done.outcome, now);
                     state.last = Some(LastRun {
                         at: now,
@@ -560,6 +593,7 @@ impl Monitor {
                     });
                 }
             }
+            pure::trim_pages(inner.states.values_mut().map(|s| &mut s.messages), pure::PAGE_BUDGET);
         }
         {
             let mut inner = locked(&self.inner);
@@ -780,8 +814,31 @@ impl Monitor {
         Ok(url)
     }
 
+    /// The page text of the last check.
     pub fn page_text(&self, id: &str) -> Option<String> {
-        locked(&self.inner).states.get(id).and_then(|s| s.page.clone())
+        locked(&self.inner)
+            .states
+            .get(id)
+            .and_then(|s| s.messages.current())
+            .and_then(|m| m.page.clone())
+    }
+
+    /// The page text of one message's last time ("Show Messages").
+    pub fn message_text(&self, id: &str, seq: u64) -> Option<String> {
+        locked(&self.inner)
+            .states
+            .get(id)
+            .and_then(|s| s.messages.get(seq))
+            .and_then(|m| m.page.clone())
+    }
+
+    /// Drops the messages of a check whose request or rules changed – they no longer describe what it checks.
+    fn forget_messages(&self, old: Option<&Check>, new: &Check) {
+        let changed = old.is_some_and(|o| o.url != new.url || o.rules != new.rules || o.dependency != new.dependency);
+        if changed && let Some(s) = locked(&self.inner).states.get_mut(&new.id) {
+            s.messages = MessageLog::default();
+            s.hash = None;
+        }
     }
 
     // MARK: changes
@@ -846,6 +903,7 @@ impl Monitor {
         if !keep_login {
             self.secrets.delete(&pure::secret_account(&id));
         }
+        self.forget_messages(old.as_ref(), &check);
         let mut inner = locked(&self.inner);
         let state = inner.states.entry(id.clone()).or_default();
         state.token = None;
@@ -861,9 +919,9 @@ impl Monitor {
     pub fn save(&self, draft: &CheckDraft, secret: Option<&str>) -> Result<String, String> {
         let check = draft.to_check()?;
         let id = check.id.clone();
-        let keep_login = locked(&self.inner)
-            .file
-            .find(&id)
+        let old = locked(&self.inner).file.find(&id).cloned();
+        let keep_login = old
+            .as_ref()
             .is_some_and(|old| old.auth.kind() == check.auth.kind() && old.hosts() == check.hosts());
         self.update(|f| {
             match f.checks.iter_mut().find(|c| c.id == check.id) {
@@ -882,6 +940,7 @@ impl Monitor {
             _ if !check.auth.needs_secret() || !keep_login => self.secrets.delete(&account),
             _ => {}
         }
+        self.forget_messages(old.as_ref(), &check);
         let mut inner = locked(&self.inner);
         let state = inner.states.entry(id.clone()).or_default();
         state.token = None;
@@ -1242,6 +1301,7 @@ impl Done {
             outcome: Outcome {
                 level: Level::Failure,
                 matched: vec![text.to_owned()],
+                keys: vec![text.to_owned()],
             },
             response: Response::default(),
             cert: None,
@@ -1388,8 +1448,33 @@ fn view_of(check: &Check, saved: Option<&State>, dependency: Option<String>) -> 
         muted_until: saved.and_then(|st| st.muted_until).filter(|until| *until > now),
         checking: saved.is_some_and(|st| st.running),
         script_rendered: saved.is_some_and(|st| st.script_rendered),
-        has_page: saved.is_some_and(|st| st.page.is_some()),
+        has_page: saved
+            .and_then(|st| st.messages.current())
+            .is_some_and(|m| m.page.is_some()),
+        messages: saved.map(|st| messages_of(&st.messages)).unwrap_or_default(),
     }
+}
+
+fn messages_of(log: &MessageLog) -> Vec<MessageView> {
+    let current = log.current().map(|m| m.seq);
+    log.messages()
+        .into_iter()
+        .map(|m| MessageView {
+            seq: m.seq,
+            level: m.level.as_str().to_owned(),
+            matched: m.matched.clone(),
+            count: m.count,
+            first: m.first,
+            last: m.last,
+            stretches: m.stretches.iter().map(|(a, b)| [*a, *b]).collect(),
+            status: m.status,
+            ms_min: m.ms.map(|r| r.0),
+            ms_max: m.ms.map(|r| r.1),
+            has_page: m.page.is_some(),
+            page_dropped: m.page_dropped,
+            current: Some(m.seq) == current,
+        })
+        .collect()
 }
 
 fn status_line(c: &CheckView) -> String {
@@ -1586,6 +1671,7 @@ mod tests {
         Outcome {
             level,
             matched: vec!["Unreachable – refused".into()],
+            keys: vec!["Unreachable – refused".into()],
         }
     }
 
