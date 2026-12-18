@@ -29,6 +29,12 @@ const dot = computed(() => {
   if (v.tunnel.state === "connected" || mounted.value || v.session.state === "ready" || o.aiOpen(v)) return "green";
   return "";
 });
+/** A failure or a faded one's note on this row – right click offers to dismiss them. */
+const hasFailure = computed(() => {
+  const v = s.value;
+  const tunnels = [v.tunnel, ...v.forwards.map((f) => f.tunnel)];
+  return tunnels.some((t) => t.state === "failed" || !!t.note) || v.mount.state === "failed" || !!v.mount.note || v.session.state === "failed" || !!v.session.note;
+});
 const retryIn = useSecondsUntil(() => s.value.mount.retryAt);
 const help = computed(() => {
   const v = s.value;
@@ -36,9 +42,11 @@ const help = computed(() => {
   if (v.tunnel.state === "connected") lines.push(`Tunnel connected (localhost:${portsText(v, ", ")})`);
   else if (v.tunnel.state === "connecting") lines.push(`Tunnel: ${v.tunnel.message ?? ""}`);
   else if (v.tunnel.state === "failed") lines.push(`Tunnel failed: ${v.tunnel.message ?? ""}`);
+  else if (v.tunnel.note) lines.push(`Tunnel: ${v.tunnel.note}`);
   if (mounted.value) lines.push(`Mounted at ${v.sftp?.mountPath ?? ""}`);
   else if (v.mount.state === "busy") lines.push(withCountdown(v.mount.message ?? "", retryIn.value));
   else if (v.mount.state === "failed") lines.push(`Mount failed: ${v.mount.message ?? ""}`);
+  else if (v.mount.note) lines.push(`Mount: ${v.mount.note}`);
   if (v.session.state === "ready") lines.push("Terminal connection open");
   if (v.upload) lines.push(v.upload.message);
   if (!lines.length) lines.push(v.host);
@@ -74,6 +82,7 @@ function context(e: MouseEvent) {
     items.push({ label: "Upload Files…", disabled: !!o.blocker, action: () => void o.run(() => api.uploadChoose(v.id)) });
   }
   for (const f of v.forwards) for (const c of f.copyItems) items.push({ label: `Copy ${c.title}`, action: () => void api.copyText(c.value) });
+  if (hasFailure.value) items.push({ label: "Dismiss Errors", icon: "x", action: () => void o.run(() => api.failuresDismiss(v.id)) });
   showContextMenu(e, items);
 }
 </script>

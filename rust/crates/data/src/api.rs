@@ -267,6 +267,11 @@ impl Apis {
         self.cache_dir.join(format!("api-{name}.json"))
     }
 
+    /// The stored description's file – its time and size tell the sidebar's review count when to count again.
+    pub fn spec_file(&self, ep: &ApiEndpoint) -> PathBuf {
+        self.spec_path(&ep.key)
+    }
+
     /// The stored description (`None` = not loaded yet or unreadable).
     pub fn stored(&self, ep: &ApiEndpoint) -> Option<StoredSpec> {
         std::fs::read_to_string(self.spec_path(&ep.key))

@@ -136,6 +136,8 @@ pub(crate) struct Tunnels {
     running: HashMap<String, Running>,
     queue: Vec<Queued>,
     logs: HashMap<String, Arc<LogBuffer>>,
+    /// When failures happened / were seen, faded notes (`failures`).
+    pub(crate) marks: crate::failures::Marks,
 }
 
 /// Does tunnel `key` belong to `id` – the key itself, or a module tunnel of server `id` (ADR 0033)?
@@ -187,8 +189,45 @@ impl Tunnels {
             .any(|id| matches!(self.status(id), TunnelStatus::Connecting { .. }))
     }
 
-    fn set(&mut self, fx: &mut Fx, id: &str, status: TunnelStatus) {
+    /// Failed entries with their text ("message – hint") – `failures` module.
+    pub(crate) fn failures(&self) -> Vec<(String, String)> {
+        self.statuses
+            .iter()
+            .filter_map(|(id, s)| match s {
+                TunnelStatus::Failed { message, hint } => {
+                    Some((id.clone(), crate::failures::failure_text(message, hint.as_ref())))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The grey note of a faded failure: of the tunnel, or of a server's first module tunnel with one.
+    pub fn note(&self, id: &str) -> Option<String> {
+        if models::split_tunnel_key(id).is_some() {
+            return self.marks.note(id);
+        }
+        let mut keys: Vec<&String> = self.statuses.keys().filter(|k| belongs(k, id)).collect();
+        keys.sort();
+        keys.into_iter().find_map(|k| self.marks.note(k))
+    }
+
+    pub(crate) fn failed_ids(&self) -> Vec<String> {
+        self.failures().into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Entries showing a faded failure's grey note.
+    pub(crate) fn noted_ids(&self) -> Vec<String> {
+        self.statuses
+            .keys()
+            .filter(|id| self.marks.has_note(id))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: TunnelStatus) {
         if self.statuses.get(id) != Some(&status) {
+            self.marks.changed(id, matches!(status, TunnelStatus::Failed { .. }));
             self.statuses.insert(id.to_owned(), status);
             fx.status(id);
         }

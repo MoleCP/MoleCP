@@ -149,6 +149,12 @@ onBeforeUnmount(() => {
   if (following) act.detach();
 });
 
+// the panel shows failures (red dots): once it is open they start their time to fade (molecp_engine::failures)
+watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
+const onVisible = () => o.seeFailures();
+document.addEventListener("visibilitychange", onVisible);
+onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible));
+
 // The native panel window takes the size of the content (scrolling only beyond 460 px of list). Measured from the
 // parts' natural heights: the filler between list and footer takes whatever the window has more (Linux compositors
 // do not always shrink the window – the footer stays at the bottom then, 2026-11-28), so the panel's own height

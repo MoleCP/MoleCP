@@ -10,6 +10,7 @@ import { useOverview } from "../../stores/overview";
 import KnownHostConflicts from "../KnownHostConflicts.vue";
 import Icon from "../ui/Icon.vue";
 import BrowserButton from "./BrowserButton.vue";
+import FailureLine from "./FailureLine.vue";
 import FavoriteMenu from "./FavoriteMenu.vue";
 
 const props = defineProps<{ server: ServerView; dropTarget?: boolean; standalone?: boolean }>();
@@ -59,7 +60,8 @@ const conflicts = computed(() => (sftp.value.ownHost ? props.server.knownHostCon
       </template>
       <span v-else class="muted small ellipsis">{{ title }}</span>
       <span v-if="m.state === 'busy'" class="muted small">{{ busyText }}</span>
-      <span v-if="m.state === 'failed'" class="red small selectable">{{ m.message }}</span>
+      <FailureLine v-if="m.state === 'failed'" :server="server.id" :text="m.message ?? 'Failed'" />
+      <FailureLine v-else-if="m.state === 'unmounted' && m.note" :server="server.id" :text="m.note" faded />
       <span v-if="upload" class="small row up" :class="{ muted: upload.state === 'uploading', green: upload.state === 'done', red: upload.state === 'failed' }">
         <Icon :name="upload.state === 'uploading' ? 'upload' : upload.state === 'done' ? 'checkCircle' : 'xOctagon'" />
         <span class="selectable">{{ upload.message }}</span>

@@ -311,6 +311,8 @@ export interface TunnelStatus {
   state: "disconnected" | "connecting" | "connected" | "failed";
   /** Progress ("2/2 stats1 (via SalesJump)") or failure text. */
   message?: string;
+  /** Grey note of a faded failure while disconnected ("Last attempt failed at 14:32: …"). */
+  note?: string | null;
 }
 export interface MountStatus {
   state: "unmounted" | "busy" | "mounted" | "failed";
@@ -321,10 +323,14 @@ export interface MountStatus {
   reconnecting: boolean;
   /** Unix seconds of the next automatic attempt while the remount waits – shown as a countdown after `message`. */
   retryAt?: number | null;
+  /** Grey note of a faded failure while unmounted. */
+  note?: string | null;
 }
 export interface SessionStatus {
   state: "idle" | "connecting" | "ready" | "failed";
   message?: string;
+  /** Grey note of a faded failure. */
+  note?: string | null;
   /** A terminal uses the master (button green). */
   terminalReady: boolean;
   /** A terminal asked for this login or failed (status text "Terminal: …" is shown only then). */
@@ -1351,6 +1357,16 @@ export interface SettingsStatus {
     manualEntry: string;
   };
   requirementsMissing: boolean;
+  /** Sources reviews waiting (sources in use only): the sidebar badge and the Sources page's section counts. */
+  reviews: ReviewsWaiting;
+}
+export interface ReviewsWaiting {
+  /** Tools of remote MCP servers */
+  remote: number;
+  /** Operations of API modules */
+  apis: number;
+  /** One line per source for the tooltip ("2 tools (shop · common)") */
+  sources: string[];
 }
 export interface Requirement {
   id: string;
@@ -1710,6 +1726,10 @@ export const api = {
   mount: (server: string) => call<void>("mount", { server }),
   unmount: (server: string) => call<void>("unmount", { server }),
   unmountAll: () => call<void>("unmount_all"),
+  /** Connect / the panel is on screen: failures shown start their time to fade (10 minutes). */
+  failuresSeen: () => call<void>("failures_seen"),
+  /** ✕ on a row (one connection) or Clear Errors (all): failures and grey notes go; logs stay. */
+  failuresDismiss: (server?: string) => call<void>("failures_dismiss", { server: server ?? null }),
   openMountFolder: (server: string) => call<void>("mount_open_folder", { server }),
   uploadChoose: (server: string) => call<void>("upload_choose", { server }),
   uploadPaths: (server: string, paths: string[]) => call<void>("upload_paths", { server, paths }),

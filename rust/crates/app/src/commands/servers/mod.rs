@@ -26,6 +26,7 @@ pub mod pin_retries;
 pub mod remote_mcp;
 pub mod requirements;
 pub mod reset;
+pub mod reviews;
 pub mod secrets;
 pub mod settings;
 pub mod ssh_export;

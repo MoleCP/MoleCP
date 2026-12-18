@@ -77,6 +77,8 @@ pub const COMMANDS: &[&str] = &[
     "mount",
     "unmount",
     "unmount_all",
+    "failures_seen",
+    "failures_dismiss",
     "mount_open_folder",
     "upload_choose",
     "upload_paths",
@@ -161,6 +163,8 @@ pub fn handler() -> Handler {
         mount,
         unmount,
         unmount_all,
+        failures_seen,
+        failures_dismiss,
         mount_open_folder,
         upload_choose,
         upload_paths,
@@ -895,6 +899,32 @@ async fn unmount(app: AppHandle, server: String) -> CmdResult<()> {
     blocking(app, move |core| {
         self::server(core, &server)?;
         core.engine.unmount(&server);
+        Ok(())
+    })
+    .await
+}
+
+/// Connect or the panel shows the connections: failures on screen start their time to fade (`molecp_engine::failures`).
+#[tauri::command]
+async fn failures_seen(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        core.engine.failures_seen();
+        Ok(())
+    })
+    .await
+}
+
+/// ✕ on a row (`server`) or "Clear Errors" (none): failures and grey notes go back to "not connected".
+#[tauri::command]
+async fn failures_dismiss(app: AppHandle, server: Option<String>) -> CmdResult<()> {
+    blocking(app, move |core| {
+        match server.as_deref() {
+            Some(id) => {
+                self::server(core, id)?;
+                core.engine.failures_dismiss(molecp_engine::failures::Scope::Server(id));
+            }
+            None => core.engine.failures_dismiss(molecp_engine::failures::Scope::All),
+        }
         Ok(())
     })
     .await
@@ -1675,6 +1705,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 78);
+        assert_eq!(COMMANDS.len(), 80);
     }
 }

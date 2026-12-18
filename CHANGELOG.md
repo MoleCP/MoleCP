@@ -5,6 +5,17 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-18
+
+- **Sources badge**: the sidebar counts the tools of remote MCP servers and the API operations waiting for your
+  review (orange, the tooltip names them); the Sources page shows the numbers on its **Remote Servers** and **APIs**
+  buttons. Only sources you use count – reached directly, or through a connection ticked for Connect.
+- **Errors on the Connect page no longer stay forever**: **✕** next to a tunnel, mount or terminal error dismisses
+  that connection's errors, **Clear errors** in the toolbar all of them (the button shows only while there are any;
+  the logs stay). An error you have seen on the Connect page or in the menu bar panel turns into a grey note after
+  10 minutes (“Last attempt failed at 14:32: …”) and no longer raises the ⚠︎ next to the menu bar icon. In the panel,
+  right-click a row → **Dismiss Errors**.
+
 ### Build 2026-12-17
 
 - **Linux: install the AppImage with one command** (Arch, CachyOS, Fedora and every other distribution without

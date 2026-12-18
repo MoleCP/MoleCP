@@ -24,12 +24,13 @@ const section = computed<SourcesSection>({
   },
   set: (v) => st.setUi("mcpSection", v),
 });
-const options: { value: SourcesSection; label: string }[] = [
-  { value: "remote", label: "Remote Servers" },
-  { value: "apis", label: "APIs" },
+// the sections with reviews waiting carry their count (the same numbers as the sidebar badge)
+const options = computed<{ value: SourcesSection; label: string; count?: number }[]>(() => [
+  { value: "remote", label: "Remote Servers", count: st.status?.reviews.remote },
+  { value: "apis", label: "APIs", count: st.status?.reviews.apis },
   { value: "files", label: "File Sources" },
   { value: "logs", label: "Logs" },
-];
+]);
 const off = computed(() => !st.settings?.mcpEnabled);
 </script>
 

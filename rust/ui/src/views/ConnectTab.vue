@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Connect tab: favorites, groups, tunnels, terminals, SFTP rows.
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../lib/api";
 import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
@@ -54,6 +54,11 @@ const favSort = useDragSort((from, to) => {
   void o.run(() => api.favoriteOrder(ids), "Could not sort the favorites");
 });
 const canSortFavorites = computed(() => groups.value.length > 1 && groups.value.length === (o.data?.favorites.length ?? 0));
+// failures on screen start their time to fade (molecp_engine::failures) – also when the window comes back
+watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
+const onVisible = () => o.seeFailures();
+document.addEventListener("visibilitychange", onVisible);
+onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible));
 const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
 /** Groups the user folded – remembered across app runs (ADR 0066); a filter shows every hit unfolded. */
 const foldedGroups = computed(() => new Set(st.ui("connectGroupsFolded") ?? []));
@@ -141,6 +146,12 @@ onBeforeUnmount(() => unlisten?.());
         v-tip="'AI assistants can no longer read any log or file source until access is given again'"
         @click="o.run(api.aiEndAll)"
       ><Icon name="sparkles" />End AI access ({{ counts.aiOpen }})</button>
+      <button
+        v-if="o.failures.red + o.failures.notes > 0"
+        class="btn"
+        v-tip="'Removes the error messages of all connections – their logs stay'"
+        @click="o.run(() => api.failuresDismiss())"
+      ><Icon name="x" />Clear errors</button>
       <span class="spacer" />
       <LockIndicator />
     </div>

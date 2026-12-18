@@ -683,6 +683,7 @@ impl Engine {
                             local_port: view.forward_port(s, i).and_then(|p| u16::try_from(p).ok()),
                             engine: f.engine().map(|e| e.as_str().to_owned()),
                             tunnel: st.tunnels.status(&key),
+                            note: st.tunnels.note(&key),
                             has_log: st.tunnels.has_log(&key) || self.cfg.paths.tunnel_log(&key).exists(),
                             key,
                         }
@@ -723,6 +724,11 @@ impl Engine {
                         session: self.cfg.paths.session_log(&s.id).exists(),
                         mount: self.cfg.paths.mount_log(&s.id).exists() || st.mounts.has_log(&s.id),
                         upload: self.cfg.paths.upload_log(&s.id).exists(),
+                    },
+                    notes: FailureNotes {
+                        tunnel: st.tunnels.note(&s.id),
+                        terminal: st.sessions.marks.note(&s.id),
+                        mount: st.mounts.marks.note(&s.id),
                     },
                 }
             })
@@ -836,6 +842,16 @@ pub struct ServerStatus {
     /// Browsers of named files modules (ADR 0048): module name → state (only while connecting or ready).
     pub module_browsers: BTreeMap<String, crate::browser::BrowserState>,
     pub logs: LogAvailability,
+    /// Grey notes of faded failures (`failures`): tunnel (the first module with one), terminal login, mount.
+    pub notes: FailureNotes,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureNotes {
+    pub tunnel: Option<String>,
+    pub terminal: Option<String>,
+    pub mount: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -849,6 +865,8 @@ pub struct ForwardInfo {
     /// Tunnel key `<server>+<module>` (ADR 0033) and its own state.
     pub key: String,
     pub tunnel: TunnelStatus,
+    /// The grey note of a faded failure (`failures`).
+    pub note: Option<String>,
     pub has_log: bool,
 }
 

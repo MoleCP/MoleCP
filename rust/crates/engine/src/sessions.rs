@@ -103,6 +103,8 @@ pub(crate) struct Sessions {
     /// Masters the app is closing itself (`-O exit` / `-O stop` running): their socket disappearing is expected –
     /// `-O stop` removes it while a mount keeps using the master, which must not count as a lost master.
     closing: HashSet<String>,
+    /// When failures happened / were seen, faded notes (`failures`).
+    pub(crate) marks: crate::failures::Marks,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -142,6 +144,11 @@ impl Sessions {
         self.failed_terminals.contains(alias)
     }
 
+    /// Dismissed failures: their terminal row goes too (`failures`).
+    pub(crate) fn forget_failed_terminals(&mut self, matches: impl Fn(&str) -> bool) {
+        self.failed_terminals.retain(|alias| !matches(alias));
+    }
+
     pub fn all(&self) -> Vec<SessionInfo> {
         let mut list: Vec<SessionInfo> = self
             .statuses
@@ -157,8 +164,36 @@ impl Sessions {
         list
     }
 
-    fn set(&mut self, fx: &mut Fx, alias: &str, status: SessionStatus) {
+    /// Failed entries with their text ("message – hint") – `failures` module.
+    pub(crate) fn failures(&self) -> Vec<(String, String)> {
+        self.statuses
+            .iter()
+            .filter_map(|(id, s)| match s {
+                SessionStatus::Failed { message, hint } => {
+                    Some((id.clone(), crate::failures::failure_text(message, hint.as_ref())))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn failed_ids(&self) -> Vec<String> {
+        self.failures().into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Entries showing a faded failure's grey note.
+    pub(crate) fn noted_ids(&self) -> Vec<String> {
+        self.statuses
+            .keys()
+            .filter(|id| self.marks.has_note(id))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn set(&mut self, fx: &mut Fx, alias: &str, status: SessionStatus) {
         if self.statuses.get(alias) != Some(&status) {
+            self.marks
+                .changed(alias, matches!(status, SessionStatus::Failed { .. }));
             self.statuses.insert(alias.to_owned(), status);
             fx.status(alias);
         }

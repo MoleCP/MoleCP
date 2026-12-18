@@ -187,6 +187,8 @@ pub(crate) struct Mounts {
     remount_runs: u64,
     /// At most 3 automatic remounts per mount in 10 minutes (a connection that keeps dropping is reported instead).
     remount_limiter: ReconnectLimiter,
+    /// When failures happened / were seen, faded notes (`failures`).
+    pub(crate) marks: crate::failures::Marks,
 }
 
 impl Mounts {
@@ -231,8 +233,35 @@ impl Mounts {
         self.waiting_for_key.iter().any(|(i, _)| i == id)
     }
 
-    fn set(&mut self, fx: &mut Fx, id: &str, status: MountStatus) {
+    /// Failed entries with their text ("message – hint") – `failures` module.
+    pub(crate) fn failures(&self) -> Vec<(String, String)> {
+        self.statuses
+            .iter()
+            .filter_map(|(id, s)| match s {
+                MountStatus::Failed { message, hint } => {
+                    Some((id.clone(), crate::failures::failure_text(message, hint.as_ref())))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn failed_ids(&self) -> Vec<String> {
+        self.failures().into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Entries showing a faded failure's grey note.
+    pub(crate) fn noted_ids(&self) -> Vec<String> {
+        self.statuses
+            .keys()
+            .filter(|id| self.marks.has_note(id))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: MountStatus) {
         if self.statuses.get(id) != Some(&status) {
+            self.marks.changed(id, matches!(status, MountStatus::Failed { .. }));
             self.statuses.insert(id.to_owned(), status);
             fx.status(id);
         }

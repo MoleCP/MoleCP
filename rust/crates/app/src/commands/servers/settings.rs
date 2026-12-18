@@ -418,6 +418,8 @@ pub struct SettingsStatus {
     pub glossary: GlossaryStatus,
     pub mcp: McpStatus,
     pub requirements_missing: bool,
+    /// Sources reviews waiting – the sidebar badge and the Sources page's section counts.
+    pub reviews: super::reviews::ReviewsWaiting,
 }
 
 /// One SSH identity in Settings → Logins & Keychain (ADR 0030).
@@ -599,6 +601,7 @@ fn status(core: &AppCore, state: &ServersState) -> SettingsStatus {
         requirements_missing: requirements::all(&catalog, &settings, &ctx)
             .iter()
             .any(|r| !r.installed && !r.ignored),
+        reviews: super::reviews::waiting(core, &settings),
     }
 }
 

@@ -6,6 +6,7 @@ import { api, type ForwardView, type ServerView } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import FavoriteMenu from "./FavoriteMenu.vue";
+import FailureLine from "./FailureLine.vue";
 import ForwardPortField from "./ForwardPortField.vue";
 
 const props = defineProps<{ server: ServerView; forward: ForwardView }>();
@@ -18,7 +19,13 @@ const active = computed(() => t.value.state === "connecting" || t.value.state ==
 const dot = computed(() =>
   noTunnel.value ? "green" : ({ disconnected: "", connecting: "orange", connected: "green", failed: "red" })[t.value.state],
 );
-const statusText = computed(() => (t.value.state === "connected" ? "Connected" : t.value.state === "disconnected" ? null : t.value.message ?? null));
+const statusText = computed(() =>
+  t.value.state === "connected" || t.value.state === "connecting" ? (t.value.state === "connected" ? "Connected" : t.value.message ?? null) : null,
+);
+/** A failure (red) or a faded one's grey note, with ✕ (dismisses the connection's failures). */
+const failure = computed(() =>
+  t.value.state === "failed" ? { text: t.value.message ?? "Failed", faded: false } : t.value.note ? { text: t.value.note, faded: true } : null,
+);
 /** A SQLite file (ADR 0052) is read in the Data tab with the query – no tunnel, no port, nothing to connect. */
 const noTunnel = computed(() => f.value.engine === "sqlite");
 const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.kind === "mcp" ? "sparkles" : "transfer"));
@@ -30,7 +37,8 @@ const icon = computed(() => (f.value.kind === "database" ? "database" : f.value.
     <Icon :name="icon" :size="14" class="muted" />
     <div class="col grow info">
       <span class="ellipsis">{{ f.label }} <span class="muted small">→ {{ f.target }}</span></span>
-      <span v-if="statusText" class="small selectable two" :class="t.state === 'failed' ? 'red' : 'muted'">{{ statusText }}</span>
+      <span v-if="statusText" class="small selectable two muted">{{ statusText }}</span>
+      <FailureLine v-if="failure" :server="server.id" :text="failure.text" :faded="failure.faded" />
     </div>
     <template v-if="!noTunnel">
       <ForwardPortField :server="server.id" :forward="f" :disabled="active" hide-label>
