@@ -55,6 +55,7 @@ struct Server {
     child: Child,
     port: u16,
     cert: PathBuf,
+    runtime: Option<Runtime>,
     _dir: tempdir::Dir,
 }
 
@@ -105,11 +106,19 @@ fn start_server() -> Option<Server> {
     if !made {
         return None;
     }
+    // the server trusts the test CA of `testdata` and the one made for this run
+    let runtime = runtime_certs(&dir.0);
+    let mut cas = std::fs::read_to_string(testdata("ca.pem")).unwrap();
+    if let Some(rt) = &runtime {
+        cas.push_str(&std::fs::read_to_string(&rt.ca).unwrap());
+    }
+    let cas_file = dir.0.join("cas.pem");
+    std::fs::write(&cas_file, cas).unwrap();
     let mut child = Command::new("python3")
         .args(["-I", "-c", SERVER])
         .arg(&cert)
         .arg(&key)
-        .arg(testdata("ca.pem"))
+        .arg(&cas_file)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -121,6 +130,7 @@ fn start_server() -> Option<Server> {
         child,
         port,
         cert,
+        runtime,
         _dir: dir,
     })
 }
@@ -147,7 +157,128 @@ fn get(server: &Server, tls: &TlsFiles, mtls: bool, pass: &str) -> Result<String
     Ok(answer.body)
 }
 
+/// Runs `openssl` quietly; `false` when it is missing or fails.
+fn openssl(args: &[&str]) -> bool {
+    Command::new("openssl")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A further CA made for this run with an RSA and an EC client certificate (PEM + `.p12` with and without the CA
+/// in it) – Schannel (Windows) treats key types and chains differently from OpenSSL. `None` when openssl can't.
+struct Runtime {
+    ca: String,
+    files: std::collections::BTreeMap<&'static str, String>,
+}
+
+fn runtime_certs(dir: &Path) -> Option<Runtime> {
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let (ca, ca_key) = (at("rt-ca.pem"), at("rt-ca.key"));
+    let ok = openssl(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Shop Runtime CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
+        "-keyout",
+        &ca_key,
+        "-out",
+        &ca,
+    ]);
+    if !ok {
+        return None;
+    }
+    let mut files = std::collections::BTreeMap::new();
+    for (kind, newkey) in [("rsa", "rsa:2048"), ("ec", "ec")] {
+        let (cert, key) = (at(&format!("rt-{kind}.pem")), at(&format!("rt-{kind}.key")));
+        let mut args = vec!["req", "-x509", "-newkey", newkey];
+        if kind == "ec" {
+            args.extend(["-pkeyopt", "ec_paramgen_curve:P-256"]);
+        }
+        args.extend([
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=Erika Musterfrau",
+            "-CA",
+            &ca,
+            "-CAkey",
+            &ca_key,
+            "-addext",
+            "basicConstraints=CA:FALSE",
+            "-addext",
+            "keyUsage=critical,digitalSignature",
+            "-addext",
+            "extendedKeyUsage=clientAuth",
+            "-keyout",
+            &key,
+            "-out",
+            &cert,
+        ]);
+        if !openssl(&args) {
+            return None;
+        }
+        for (chain, name) in [(true, "chain"), (false, "leaf")] {
+            let p12 = at(&format!("rt-{kind}-{name}.p12"));
+            let mut args = vec![
+                "pkcs12", "-export", "-inkey", &key, "-in", &cert, "-passout", "pass:rt", "-out", &p12,
+            ];
+            if chain {
+                args.extend(["-certfile", &ca]);
+            }
+            if !openssl(&args) {
+                return None;
+            }
+            files.insert(
+                if kind == "rsa" {
+                    if chain { "rsa-chain" } else { "rsa-leaf" }
+                } else if chain {
+                    "ec-chain"
+                } else {
+                    "ec-leaf"
+                },
+                p12,
+            );
+        }
+        files.insert(if kind == "rsa" { "rsa-pem" } else { "ec-pem" }, cert);
+        files.insert(if kind == "rsa" { "rsa-key" } else { "ec-key" }, key);
+    }
+    Some(Runtime { ca, files })
+}
+
+/// curl with a `.p12` as it is, without MoleCP's rewrite – tells a Schannel limit apart from our file.
+fn raw_p12(server: &Server, path: &str, pass: &str) -> Result<String, String> {
+    let request = Request {
+        method: "GET",
+        url: format!("https://127.0.0.1:{}/", server.port),
+        headers: Vec::new(),
+        body: None,
+        connect_to: None,
+        options: vec![
+            ("cert-type", Some("P12".into())),
+            ("cert", Some(path.to_owned())),
+            ("pass", Some(pass.to_owned())),
+            ("cacert", Some(server.cert.to_string_lossy().into_owned())),
+        ],
+        files: Vec::new(),
+    };
+    remote::send(Path::new("curl"), &request).map(|a| a.body)
+}
+
 #[test]
+#[allow(clippy::too_many_lines)]
 fn client_certificates_with_curl() {
     let Some(server) = start_server() else {
         eprintln!("skipped: python3 / openssl not available");
@@ -155,49 +286,101 @@ fn client_certificates_with_curl() {
     };
     let own_ca = server.cert.to_string_lossy().into_owned();
     let tls = |cert: &str, key: &str| TlsFiles {
-        client_cert: if cert.is_empty() { String::new() } else { testdata(cert) },
-        client_key: if key.is_empty() { String::new() } else { testdata(key) },
+        client_cert: cert.to_owned(),
+        client_key: key.to_owned(),
         ca_file: own_ca.clone(),
         ..TlsFiles::default()
     };
+    let data = |name: &str| testdata(name);
+    let rt = server.runtime.as_ref();
+    let rt_file = |name: &str| rt.and_then(|r| r.files.get(name).cloned()).unwrap_or_default();
 
-    // both PKCS#12 flavors reach curl as one normalized file – the legacy one (RC2 / 3DES) included
-    for file in ["client-modern.p12", "client-legacy.p12"] {
-        assert_eq!(
-            get(&server, &tls(file, ""), true, PASS).unwrap(),
-            "hello Max Mustermann",
-            "{file}"
+    // every way a certificate can reach curl; all must say hello – collected first, so one CI run shows all of them
+    let max = "hello Max Mustermann";
+    let erika = "hello Erika Musterfrau";
+    let mut cases: Vec<(&str, &str, Result<String, String>)> = vec![
+        (
+            "p12 modern (EC + CA)",
+            max,
+            get(&server, &tls(&data("client-modern.p12"), ""), true, PASS),
+        ),
+        (
+            "p12 legacy RC2/3DES (EC + CA)",
+            max,
+            get(&server, &tls(&data("client-legacy.p12"), ""), true, PASS),
+        ),
+        (
+            "PEM cert + key",
+            max,
+            get(&server, &tls(&data("client.pem"), &data("client.key")), true, ""),
+        ),
+        (
+            "PEM with key inside",
+            max,
+            get(&server, &tls(&data("client-with-key.pem"), ""), true, ""),
+        ),
+        (
+            "PEM + encrypted key",
+            max,
+            get(
+                &server,
+                &tls(&data("client.pem"), &data("client-key-enc.pem")),
+                true,
+                PASS,
+            ),
+        ),
+    ];
+    if rt.is_some() {
+        for name in ["rsa-chain", "rsa-leaf", "ec-chain", "ec-leaf"] {
+            cases.push((name, erika, get(&server, &tls(&rt_file(name), ""), true, "rt")));
+        }
+        cases.push((
+            "rsa-pem",
+            erika,
+            get(&server, &tls(&rt_file("rsa-pem"), &rt_file("rsa-key")), true, ""),
+        ));
+        // without MoleCP's rewrite: what curl itself makes of the files (reported, not asserted)
+        for name in ["rsa-chain", "rsa-leaf", "ec-chain", "ec-leaf"] {
+            let outcome = raw_p12(&server, &rt_file(name), "rt");
+            eprintln!("raw curl {name}: {outcome:?}");
+        }
+        eprintln!(
+            "raw curl testdata modern: {:?}",
+            raw_p12(&server, &data("client-modern.p12"), PASS)
         );
     }
-    // PEM certificate + key, separately and in one file
-    assert_eq!(
-        get(&server, &tls("client.pem", "client.key"), true, "").unwrap(),
-        "hello Max Mustermann"
-    );
-    assert_eq!(
-        get(&server, &tls("client-with-key.pem", ""), true, "").unwrap(),
-        "hello Max Mustermann"
-    );
-    // an encrypted PEM key with its passphrase
-    assert_eq!(
-        get(&server, &tls("client.pem", "client-key-enc.pem"), true, PASS).unwrap(),
-        "hello Max Mustermann"
+    let mut failed = Vec::new();
+    for (name, expected, outcome) in &cases {
+        eprintln!("{name}: {outcome:?}");
+        if outcome.as_deref() != Ok(*expected) {
+            failed.push(format!("{name}: {outcome:?}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "client certificates that did not work:\n{}",
+        failed.join("\n")
     );
 
     // a wrong passphrase is caught before curl runs
-    let wrong = get(&server, &tls("client-modern.p12", ""), true, "wrong").unwrap_err();
+    let wrong = get(&server, &tls(&data("client-modern.p12"), ""), true, "wrong").unwrap_err();
     assert!(wrong.to_lowercase().contains("passphrase"), "{wrong}");
     // mtls without a choice names where to choose
     let none = get(&server, &tls("", ""), true, "").unwrap_err();
     assert!(none.contains("Certificate"), "{none}");
-    // no certificate offered: the server refuses, the error names the next step
+    // no certificate offered: the server refuses. With TLS 1.3 the server checks the certificate after the
+    // handshake – curl sees its alert ("certificate required", explained) or, when the server closed first, only a
+    // reset (seen on the Linux CI runner 2026-12-19).
     let refused = get(&server, &tls("", ""), false, "").unwrap_err();
-    assert!(refused.to_lowercase().contains("certificate"), "{refused}");
+    assert!(
+        refused.to_lowercase().contains("certificate") || refused.to_lowercase().contains("reset"),
+        "{refused}"
+    );
     // without the own CA the server's certificate is not trusted – the hint points to Own CA
     let untrusted = get(
         &server,
         &TlsFiles {
-            client_cert: testdata("client-modern.p12"),
+            client_cert: data("client-modern.p12"),
             ..TlsFiles::default()
         },
         true,
