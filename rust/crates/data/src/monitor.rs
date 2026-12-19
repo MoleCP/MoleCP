@@ -1559,12 +1559,11 @@ fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Resp
             None => (*name).to_owned(),
         });
     }
-    let client_cert = request.options.iter().any(|(name, _)| *name == "cert");
     let mut run = run_curl(curl, &config);
     // Apple's LibreSSL curl and an OpenSSL 4 server: once more with TLS 1.2 (ADR 0070)
     if let Ok((status, stderr, ..)) = &run
         && !status.as_ref().is_ok_and(std::process::ExitStatus::success)
-        && molecp_api::client_cert::retry_with_tls12(stderr, client_cert)
+        && molecp_api::client_cert::retry_with_tls12(stderr)
     {
         config.push("tls-max = \"1.2\"".to_owned());
         run = run_curl(curl, &config);

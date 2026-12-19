@@ -443,7 +443,7 @@ fn client_certificates_with_curl() {
     // reset (seen on the Linux CI runner 2026-12-19).
     let refused = get(&server, &tls("", ""), false, "").unwrap_err();
     let lower = refused.to_lowercase();
-    // Apple's `LibreSSL` curl sees only "decode error" (TLS 1.3) or "handshake failure" – no retry without a certificate
+    // Apple's `LibreSSL` curl: after its TLS 1.2 retry only "handshake failure" – no hint to give
     assert!(
         windows || lower.contains("libressl") || lower.contains("certificate") || lower.contains("reset"),
         "{refused}"
