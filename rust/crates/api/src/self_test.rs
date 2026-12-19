@@ -87,14 +87,13 @@ fn client_certs(c: &mut Checks) {
     let retry = crate::client_cert::retry_with_tls12;
     let decode = "curl: (35) LibreSSL/3.3.6: error:1404B41A:SSL routines:ST_CONNECT:tlsv1 alert decode error";
     c.expect(
-        retry(decode, true)
-            && !retry(decode, false)
+        retry(decode)
+            && !retry("curl: (35) OpenSSL/3.0.13: error:0A000126:SSL routines::tlsv1 alert decode error")
             && !retry(
-                "curl: (35) OpenSSL/3.0.13: error:0A000412:SSL routines::sslv3 alert bad certificate",
-                true,
+                "curl: (35) LibreSSL/3.3.6: error:1401E418:SSL routines:CONNECT_CR_FINISHED:tlsv1 alert unknown ca",
             )
-            && !retry("curl: (56) Recv failure: Connection reset by peer", true),
-        "client cert: only LibreSSL's decode error with a client certificate is tried again with TLS 1.2",
+            && !retry("curl: (56) Recv failure: Connection reset by peer"),
+        "client cert: only LibreSSL's decode error is tried again with TLS 1.2",
     );
 }
 

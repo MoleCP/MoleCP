@@ -79,10 +79,11 @@ every file case with `LibreSSL/3.3.6: … tlsv1 alert decode error`. Probes on t
 whenever the server asks for a client certificate – valid RSA and EC certificates, PEM and PKCS#12 alike; the same
 certificates work when the server stops at TLS 1.2, with Homebrew's OpenSSL curl, and against Apple's Python
 (LibreSSL). Real servers built with OpenSSL 4 will show the same.
-- **Decision:** a call with a client certificate that fails with LibreSSL's "alert decode error" is sent once more
-  with `tls-max = "1.2"` in the curl config (`molecp_api::client_cert::retry_with_tls12`; API / MCP calls in
+- **Decision:** a call that fails with LibreSSL's "alert decode error" is sent once more with `tls-max = "1.2"` in
+  the curl config (`molecp_api::client_cert::retry_with_tls12`; API / MCP calls in
   `molecp_data::remote::send`, Monitor checks in `monitor::fetch`). The alert ends the handshake before curl sent the
-  request, so nothing reaches the server twice; other errors and calls without a certificate are never retried.
+  request, so nothing reaches the server twice; other errors are never retried. Also without a certificate: the
+  decode error hides the real cause (none chosen, server not trusted → Own CA), TLS 1.2 shows it.
 - Not chosen: TLS 1.2 for every call with a certificate (gives up TLS 1.3 for every working server and every
   OpenSSL / Schannel curl); preferring Homebrew curl (a Requirements entry for every macOS user of the feature).
 - The e2e test makes its runtime certificates with `req -new` + `x509 -req` and an own config file – the runner's

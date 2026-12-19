@@ -243,8 +243,7 @@ fn send_with(curl: &std::path::Path, request: &Request, tls12: bool) -> Result<H
     let status = child.wait().map_err(|e| format!("curl: {e}"))?;
     if !status.success() {
         let text = stderr.trim();
-        let client_cert = request.options.iter().any(|(name, _)| *name == "cert");
-        if !tls12 && molecp_api::client_cert::retry_with_tls12(text, client_cert) {
+        if !tls12 && molecp_api::client_cert::retry_with_tls12(text) {
             return send_with(curl, request, true);
         }
         return Err(if text.is_empty() {
