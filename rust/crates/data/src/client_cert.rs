@@ -641,9 +641,9 @@ mod tests {
 
     #[test]
     fn legacy_p12_reaches_curl_as_a_new_file_under_a_random_passphrase() {
-        let parts = Certificates::default()
-            .parts(&NoSecrets, &tls_file(&testdata("client-legacy.p12")), true, PASS, false)
-            .unwrap();
+        // the file logic itself – on Windows `parts` refuses files before it (`files_are_refused_on_windows`)
+        let mut parts = TlsParts::default();
+        file_parts(&testdata("client-legacy.p12"), None, PASS, &mut parts).unwrap();
         let get = |name: &str| {
             parts
                 .options
@@ -662,7 +662,7 @@ mod tests {
     #[test]
     fn wrong_passphrase_and_missing_choice_are_named() {
         let certs = Certificates::default();
-        let wrong = certs.parts(&NoSecrets, &tls_file(&testdata("client-modern.p12")), true, "x", false);
+        let wrong = file_parts(&testdata("client-modern.p12"), None, "x", &mut TlsParts::default());
         assert!(matches!(wrong, Err(CertProblem::Failed(t)) if t.contains("passphrase does not open")));
         let none = certs.parts(&NoSecrets, &TlsFiles::default(), true, "", false);
         assert!(matches!(none, Err(CertProblem::Failed(t)) if t.contains("not chosen")));
@@ -678,16 +678,31 @@ mod tests {
             key: Some(testdata("client.key")),
         });
         tls.set_ca(CaChoice::File(testdata("ca.pem")));
-        let parts = Certificates::default()
-            .parts(&NoSecrets, &tls, true, "", false)
-            .unwrap();
+        let mut parts = TlsParts::default();
+        file_parts(&testdata("client.pem"), Some(&testdata("client.key")), "", &mut parts).unwrap();
         let names: Vec<&str> = parts.options.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["cert", "key", "cacert"]);
+        assert_eq!(names, ["cert", "key"]);
         assert!(parts.files.is_empty());
         let view = describe_identity(&NoSecrets, &tls, None).unwrap();
         assert_eq!(view.info.unwrap().name, "Max Mustermann");
-        assert!(!view.needs_key && view.problem.is_none());
+        assert!(!view.needs_key);
+        assert_eq!(view.problem.is_none(), files_usable());
         assert_eq!(describe_ca(&tls).unwrap().info.unwrap().name, "Shop Test Root CA");
+        // the own CA file is used on every computer, Windows included
+        let ca_only = Certificates::default()
+            .parts(&NoSecrets, &tls, false, "", false)
+            .unwrap();
+        assert_eq!(ca_only.options, [("cacert", Some(testdata("ca.pem")))]);
+    }
+
+    #[test]
+    fn files_are_refused_on_windows() {
+        let r = Certificates::default().parts(&NoSecrets, &tls_file(&testdata("client.pem")), true, "", false);
+        if files_usable() {
+            assert!(r.is_ok());
+        } else {
+            assert_eq!(r.err(), Some(CertProblem::Failed(WINDOWS_FILE.into())));
+        }
     }
 
     #[test]
