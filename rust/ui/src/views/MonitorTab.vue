@@ -87,8 +87,25 @@ type Group = (typeof groups.value)[number];
 const looseTitle = computed(() => (hasFolders.value ? "No folder" : ""));
 
 // Checks sort by drag and drop inside their folder (handle at the row's left edge) – only while every check is shown;
-// folders sort by their own handle. A check changes folders with Edit → Folder or "Move to".
+// folders sort by their own handle. A check changes folders by dropping it onto a folder line (or "No folder"), with
+// Edit → Folder or "Move to" – it lands at the end of that folder, which opens.
 const dragGroup = ref<string | null>(null);
+const dropTargets = {
+  at(x: number, y: number): string | null {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-folder]");
+    const target = el?.dataset.dropFolder;
+    // over its own folder line the row sorts as usual
+    return target === undefined || target === dragGroup.value ? null : target;
+  },
+  drop(target: string, from: number) {
+    const g = groups.value.find((x) => (x.folder?.id ?? "") === dragGroup.value);
+    const c = g?.visible[from];
+    if (!c) return;
+    if (target && !openIds.value.has(target)) setOpen([...openIds.value, target]);
+    selectCheck(c);
+    void m.run(() => api.monitorMove([c.id], target || null));
+  },
+};
 const sorter = useDragSort((from, to) => {
   const g = groups.value.find((x) => (x.folder?.id ?? "") === dragGroup.value);
   if (!g) return;
@@ -97,17 +114,24 @@ const sorter = useDragSort((from, to) => {
   // the group's checks take their new order in the places they had in the file
   const ids = m.checks.map((c) => (g.checks.some((x) => x.id === c.id) ? (order[i++]?.id ?? c.id) : c.id));
   void m.run(() => api.monitorOrder(ids));
-});
+}, dropTargets);
 const canSort = (g: Group) => !filtering.value && g.open && g.visible.length > 1;
+/** The handle shows when the row can be sorted or moved onto another folder. */
+const canDrag = (g: Group) => canSort(g) || (hasFolders.value && !filtering.value);
 function startSort(e: PointerEvent, g: Group, i: number) {
   dragGroup.value = g.folder?.id ?? "";
-  sorter.start(e, i);
+  sorter.start(e, i, canSort(g));
 }
 function keySort(e: KeyboardEvent, g: Group, i: number) {
+  if (!canSort(g)) return;
   dragGroup.value = g.folder?.id ?? "";
   sorter.key(e, i, g.visible.length);
 }
 const sorting = (g: Group) => !!sorter.state.value && dragGroup.value === (g.folder?.id ?? "");
+/** The folder (id, "" = no folder) a dragged check would be moved to. */
+const dropOn = computed(() => sorter.state.value?.target ?? null);
+/** "No folder" as a drop target while a check of a folder is dragged and no loose check exists. */
+const looseDropZone = computed(() => hasFolders.value && !!sorter.state.value && dragGroup.value !== "" && !groups.value.some((g) => !g.folder));
 const folderSorter = useDragSort((from, to) => {
   const list = m.view?.folders ?? [];
   void m.run(() => api.monitorFolderOrder(moved(list, from, to).map((f) => f.id)));
@@ -329,7 +353,8 @@ async function remove(c: MonitorCheckView) {
           <div
             v-if="g.folder"
             class="fline"
-            :class="{ sel: selectedFolderId === g.folder.id }"
+            :class="{ sel: selectedFolderId === g.folder.id, 'drop-on': dropOn === g.folder.id }"
+            :data-drop-folder="g.folder.id"
             role="button"
             tabindex="0"
             :aria-expanded="g.open"
@@ -375,7 +400,7 @@ async function remove(c: MonitorCheckView) {
             ><Icon :name="g.folder.notify === 'off' ? 'bellOff' : 'bell'" /><span v-if="g.folder.notify === 'bundled'" class="bundled">1</span></button>
             <span class="fmenu" @click.stop @dblclick.stop><MenuButton :items="folderItems(g)" button-class="icon-btn grey" tip="Folder actions"><Icon name="ellipsis" /></MenuButton></span>
           </div>
-          <div v-else-if="looseTitle && g.checks.length" class="fline loose">
+          <div v-else-if="looseTitle && g.checks.length" class="fline loose" :class="{ 'drop-on': dropOn === '' }" data-drop-folder="">
             <span class="ficon"><Icon name="folder" :size="15" class="faint" /></span>
             <span class="fname muted">{{ looseTitle }}</span>
           </div>
@@ -391,10 +416,10 @@ async function remove(c: MonitorCheckView) {
               @contextmenu="rowMenu($event, c)"
             >
               <button
-                v-if="canSort(g)"
+                v-if="canDrag(g)"
                 class="sort-handle"
                 :class="{ active: sorting(g) && sorter.state.value?.from === i }"
-                v-tip="'Drag to sort (↑ / ↓)'"
+                v-tip="canSort(g) ? (hasFolders ? 'Drag to sort or onto a folder (↑ / ↓)' : 'Drag to sort (↑ / ↓)') : 'Drag onto a folder to move it'"
                 aria-label="Move check"
                 @click.stop
                 @pointerdown.stop="startSort($event, g, i)"
@@ -439,6 +464,10 @@ async function remove(c: MonitorCheckView) {
           <div v-else-if="g.folder && !g.checks.length" class="more muted small">
             Empty – <button class="link small" @click="editing = { id: null, folder: g.folder.id }">New Check in this Folder…</button>
           </div>
+        </div>
+        <div v-if="looseDropZone" class="fline loose" :class="{ 'drop-on': dropOn === '' }" data-drop-folder="">
+          <span class="ficon"><Icon name="folder" :size="15" class="faint" /></span>
+          <span class="fname muted">{{ looseTitle }} – drop here to take it out of its folder</span>
         </div>
       </div>
       <div v-if="selectedGroup && selectedGroup.folder" class="detail">
@@ -587,6 +616,7 @@ async function remove(c: MonitorCheckView) {
 }
 .fline.sel { background: var(--row-select); }
 .fline.loose { grid-template-columns: 34px 1fr; background: none; }
+.fline.drop-on { background: var(--row-select); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .fline .sort-handle { position: absolute; left: -8px; top: 50%; transform: translateY(-50%); }
 .group[data-sort-row]:hover .fline:not(:hover) .sort-handle:not(.active),
 .group[data-sort-row]:hover .item:not(:hover) .sort-handle:not(.active) { opacity: 0; }

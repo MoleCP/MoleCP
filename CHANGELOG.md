@@ -9,9 +9,9 @@ entries are sorted by build date, newest first.
 
 - **Monitor folders**: group your checks in folders (**New Folder**), expand and collapse them, and see each folder's
   summary at a glance – counts per level, the worst level and the combined history of the last checks. Selecting a
-  folder shows its overview with the checks that need attention, **Check Folder Now** and **Mute Folder**. A
-  collapsed folder still shows its checks from a level on (**Always show**, by default from warning; a check can set
-  its own level). In the menu bar panel each folder appears expanded, as a drop-down, as one summary line or not at
+  folder shows its overview with the checks that need attention, **Check Folder Now** and **Mute Folder**. Drag a
+  check onto a folder line to move it there. A collapsed folder still shows its checks from a level on (**Always
+  show**, by default from warning; a check can set its own level). In the menu bar panel each folder appears expanded, as a drop-down, as one summary line or not at
   all, and a folder can bundle its notifications into one. Exports carry the folders along; a file with folders is
   written as version 3 (older builds ask to update).
 - **Client certificates without converting**: an MCP / API module with **Client certificate** now takes the

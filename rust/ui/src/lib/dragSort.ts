@@ -5,11 +5,21 @@
 //
 // Rows of one list carry `data-sort-row` and sit inside one element with `data-sort-list`; the handle calls `start`
 // with its row index. The caller gets the new order as (from, to) – `to` is the final index of the moved row.
+// Optional drop targets outside the list (a Monitor check onto a folder line, user 2026-12-19): while the pointer is
+// over one, the row is not sorted – releasing it there hands (target, from) to the caller instead.
 import { ref } from "vue";
 
 export interface DragState {
   from: number;
   to: number;
+  /** The drop target under the pointer (`DropTargets.at`), if any – then `to` stays `from`. */
+  target?: string;
+}
+
+export interface DropTargets {
+  /** The target under the pointer, or null to sort as usual. */
+  at: (x: number, y: number) => string | null;
+  drop: (target: string, from: number) => void;
 }
 
 /** `ids` → the list with the item at `from` moved to final index `to`. */
@@ -21,7 +31,7 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-export function useDragSort(drop: (from: number, to: number) => void) {
+export function useDragSort(drop: (from: number, to: number) => void, targets?: DropTargets) {
   /** The row being moved and where it would land – for the insertion line (`lineBefore` / `lineAfter`). */
   const state = ref<DragState | null>(null);
   let mids: number[] = [];
@@ -33,14 +43,17 @@ export function useDragSort(drop: (from: number, to: number) => void) {
     return list ? [...list.querySelectorAll<HTMLElement>("[data-sort-row]")].filter((r) => r.closest("[data-sort-list]") === list) : [];
   }
 
-  function start(e: PointerEvent, index: number) {
+  /** `reorder: false` – the row may only go onto a drop target (its list cannot be sorted right now). */
+  function start(e: PointerEvent, index: number, reorder = true) {
     if (e.button !== 0) return;
     const handle = e.currentTarget as HTMLElement;
-    mids = rowsOf(handle).map((r) => {
-      const b = r.getBoundingClientRect();
-      return b.top + b.height / 2;
-    });
-    if (mids.length < 2) return;
+    mids = reorder
+      ? rowsOf(handle).map((r) => {
+          const b = r.getBoundingClientRect();
+          return b.top + b.height / 2;
+        })
+      : [];
+    if (mids.length < 2 && !targets) return;
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     startY = e.clientY;
@@ -50,8 +63,13 @@ export function useDragSort(drop: (from: number, to: number) => void) {
       if (!state.value) return;
       if (!moving && Math.abs(ev.clientY - startY) < 4) return;
       moving = true;
+      const target = targets?.at(ev.clientX, ev.clientY) ?? null;
+      if (target !== null) {
+        state.value = { from: index, to: index, target };
+        return;
+      }
       // final index = how many other rows lie above the pointer
-      const to = mids.filter((m, i) => i !== index && m < ev.clientY).length;
+      const to = mids.length < 2 ? index : mids.filter((m, i) => i !== index && m < ev.clientY).length;
       state.value = { from: index, to };
     };
     const end = (ev: PointerEvent) => {
@@ -61,7 +79,9 @@ export function useDragSort(drop: (from: number, to: number) => void) {
       window.removeEventListener("keydown", cancel);
       const s = state.value;
       state.value = null;
-      if (ev.type === "pointerup" && s && moving && s.to !== s.from) drop(s.from, s.to);
+      if (ev.type !== "pointerup" || !s || !moving) return;
+      if (s.target !== undefined) targets?.drop(s.target, s.from);
+      else if (s.to !== s.from) drop(s.from, s.to);
     };
     const cancel = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;

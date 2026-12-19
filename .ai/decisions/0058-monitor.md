@@ -129,5 +129,6 @@ the folder"; mockups accepted as drawn):**
   user's choice on this device), new checks start paused as before.
 - **AI proposals (ADR 0065)** neither see nor set folders: `read_config` shows checks without them, a changed check
   keeps its folder, a new one starts without – organizing is the user's.
-- Moving a check: editor (**Folder**) and right-click → Move to …; dragging a check onto a folder line is not built
-  (backlog).
+- Moving a check: drag it by its handle onto a folder line (or "No folder", shown as a drop line while dragging when
+  no loose check exists) – it lands at the end of that folder, which opens; over its own folder line the row sorts as
+  usual (`lib/dragSort.ts` drop targets). Also the editor (**Folder**) and right-click → Move to ….
