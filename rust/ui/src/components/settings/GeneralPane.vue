@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { api, type Appearance } from "../../lib/api";
+import { api, type Appearance, type PanelSettings } from "../../lib/api";
 import { reloadAppUpdate, useAppUpdate } from "../../lib/appUpdate";
 // The original artwork (with name) – the app icon is a simplified, bigger variant (icons/app-icon.svg).
 import logoUrl from "../../assets/logo.svg";
-import { appInfo, isMac } from "../../lib/platform";
+import { appInfo, isMac, isWindows } from "../../lib/platform";
 import { applyAppearance } from "../../lib/theme";
 import { useSettings } from "../../stores/settings";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
+import HotkeyField from "./HotkeyField.vue";
 import ResetDialog from "./ResetDialog.vue";
 import SettingsRow from "./SettingsRow.vue";
 import TerminalCommand from "./TerminalCommand.vue";
@@ -35,6 +36,12 @@ const APPEARANCES: { value: Appearance; label: string }[] = [
 function setAppearance(value: Appearance) {
   applyAppearance(value); // this window at once – the others follow the app's "appearance" event
   void st.patch({ appearance: value });
+}
+const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "" };
+const panel = computed<PanelSettings>(() => ({ ...PANEL_DEFAULTS, ...s.value?.panel }));
+/** The whole object goes to Rust – a patch replaces `panel` as a unit. */
+function setPanel(change: Partial<PanelSettings>) {
+  void st.patch({ panel: { ...panel.value, ...change } });
 }
 const update = useAppUpdate();
 const updateError = ref<string | null>(null);
@@ -123,6 +130,36 @@ async function copyDiagnostics() {
         <input type="checkbox" :checked="s.menuBarEnabled" @change="st.patch({ menuBarEnabled: !s.menuBarEnabled })" />
         Show icon in the {{ isMac() ? "menu bar" : "tray" }} – the app keeps running when the window is closed
       </label>
+    </SettingsRow>
+    <SettingsRow label="Menu bar panel">
+      <div class="row">
+        <span>Recent connections</span>
+        <select :value="panel.recent" aria-label="Recent connections" @change="setPanel({ recent: Number(($event.target as HTMLSelectElement).value) })">
+          <option v-for="n in [0, 1, 2, 3, 4, 5]" :key="n" :value="n">{{ n === 0 ? "Off" : n }}</option>
+        </select>
+        <span class="muted">rows above the favorites – the last tunnels and mounts that are not up</span>
+      </div>
+      <label class="check" v-tip="'A copy button appears when the mouse is over a connected row'">
+        <input type="checkbox" :checked="panel.copyButton" @change="setPanel({ copyButton: !panel.copyButton })" />
+        Copy button for 127.0.0.1:port
+      </label>
+      <label class="check" v-tip="'The timeout lock of the saved values (Lock / Unlock…) and whether a security key is plugged in'">
+        <input type="checkbox" :checked="panel.lockKey" @change="setPanel({ lockKey: !panel.lockKey })" />
+        Lock and security key status
+      </label>
+      <label class="check">
+        <input type="checkbox" :checked="panel.aiRunning" @change="setPanel({ aiRunning: !panel.aiRunning })" />
+        Running AI assistant calls with Stop
+      </label>
+      <label class="check">
+        <input type="checkbox" :checked="panel.networkBanner" @change="setPanel({ networkBanner: !panel.networkBanner })" />
+        Progress while connections come back after a network change
+      </label>
+      <div class="row">
+        <span>Shortcut</span>
+        <HotkeyField />
+      </div>
+      <span class="muted">Opens and closes the panel from any app{{ !isMac() && !isWindows() ? " (X11 only – most Wayland desktops do not pass global shortcuts to apps)" : "" }}.</span>
     </SettingsRow>
     <SettingsRow label="Terminal app">
       <div class="row">

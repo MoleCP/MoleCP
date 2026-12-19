@@ -22,4 +22,6 @@ pub mod ssh_state;
 pub mod tunnels;
 pub mod uploads;
 
-pub use engine::{Engine, FailureNotes, ForwardInfo, LogAvailability, ServerStatus, SessionInfo, Snapshot};
+pub use engine::{
+    Engine, FailureNotes, ForwardInfo, LogAvailability, NetworkRunView, ServerStatus, SessionInfo, Snapshot,
+};

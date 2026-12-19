@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Server line in the panel: status dot, name, ports (or mount folder), mount/browser/terminal buttons, one switch.
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { api, type ServerView } from "../../lib/api";
 import type { MenuItem } from "../ui/MenuButton.vue";
 import { showContextMenu } from "../../lib/contextMenu";
@@ -8,6 +8,7 @@ import { useSecondsUntil, withCountdown } from "../../lib/countdown";
 import { basename, portsText } from "../../lib/format";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
+import { useSettings } from "../../stores/settings";
 import BrowserButton from "../connect/BrowserButton.vue";
 import PanelAiRows from "./PanelAiRows.vue";
 import Icon from "../ui/Icon.vue";
@@ -16,6 +17,7 @@ import Switch from "../ui/Switch.vue";
 
 const props = defineProps<{ server: ServerView }>();
 const o = useOverview();
+const st = useSettings();
 const s = computed(() => props.server);
 const active = computed(() => s.value.tunnel.state === "connecting" || s.value.tunnel.state === "connected");
 const mounted = computed(() => s.value.mount.state === "mounted");
@@ -53,6 +55,40 @@ const help = computed(() => {
   if (v.sftp) lines.push("Right-click: Upload Files…");
   if (v.forwards.some((f) => f.engine)) lines.push("Right-click: copy the database command or JDBC URL");
   return lines.join("\n");
+});
+
+// ADR 0071: "Retry" on a failed row – the same as switching it off and on again
+const tunnelFailed = computed(() => s.value.tunnel.state === "failed" || s.value.forwards.some((f) => f.tunnel.state === "failed"));
+const mountFailed = computed(() => s.value.mount.state === "failed");
+function retry() {
+  const id = s.value.id;
+  void o.run(async () => {
+    if (tunnelFailed.value) await api.connect(id);
+    if (mountFailed.value) await api.mount(id);
+  });
+}
+const retryTip = computed(() =>
+  [tunnelFailed.value ? s.value.tunnel.message ?? s.value.forwards.find((f) => f.tunnel.state === "failed")?.tunnel.message : null, mountFailed.value ? s.value.mount.message : null]
+    .filter(Boolean)
+    .join("\n") + "\nClick to try again",
+);
+
+// ADR 0071: copy `127.0.0.1:<port>` of a connected forward (shown on hover, Settings → General → Menu bar panel)
+const copyOn = computed(() => st.settings?.panel?.copyButton ?? true);
+const copied = ref<string | null>(null);
+function copyAddress(key: string, port: string) {
+  const address = `127.0.0.1:${port}`;
+  void api.copyText(address).then(() => {
+    copied.value = key;
+    window.setTimeout(() => {
+      if (copied.value === key) copied.value = null;
+    }, 1500);
+  });
+}
+/** The one forward of a row without module lines, when it is up. */
+const single = computed(() => {
+  const f = s.value.forwards[0];
+  return !modular.value && f && f.portText && s.value.tunnel.state === "connected" ? f : null;
 });
 
 function toggleTunnel(on: boolean) {
@@ -103,6 +139,15 @@ function context(e: MouseEvent) {
       @click="o.run(() => api.openMountFolder(server.id))"
     >{{ server.sftp?.mountPath ? basename(server.sftp.mountPath) : "mount" }}</button>
     <span v-else-if="!modular" class="ports muted ellipsis" :class="{ off: !active }" v-tip="`Local port(s): localhost:${ports}`">{{ ports }}</span>
+    <button
+      v-if="copyOn && single"
+      class="icon-btn grey copy"
+      :class="{ shown: copied === single.key }"
+      :aria-label="`Copy 127.0.0.1:${single.portText}`"
+      v-tip="copied === single.key ? 'Copied' : `Copy 127.0.0.1:${single.portText}`"
+      @click="copyAddress(single.key, single.portText)"
+    ><Icon :name="copied === single.key ? 'check' : 'copy'" /></button>
+    <button v-if="tunnelFailed || mountFailed" class="link small retry" :disabled="!!o.blocker" v-tip="retryTip" @click="retry">Retry</button>
     <button
       v-if="server.sftp && server.canForward"
       class="icon-btn"
@@ -157,6 +202,15 @@ function context(e: MouseEvent) {
       <span class="spacer" />
       <span class="ports muted" :class="{ off: !moduleActive(f.tunnel.state) }" v-tip="`localhost:${f.portText || '–'} → ${f.target}`">{{ f.portText || "off" }}</span>
       <button
+        v-if="copyOn && f.portText && f.tunnel.state === 'connected'"
+        class="icon-btn grey copy"
+        :class="{ shown: copied === f.key }"
+        :aria-label="`Copy 127.0.0.1:${f.portText}`"
+        v-tip="copied === f.key ? 'Copied' : `Copy 127.0.0.1:${f.portText}`"
+        @click="copyAddress(f.key, f.portText)"
+      ><Icon :name="copied === f.key ? 'check' : 'copy'" /></button>
+      <button v-if="f.tunnel.state === 'failed'" class="link small retry" :disabled="!!o.blocker" v-tip="`${f.tunnel.message ?? ''}\nClick to try again`" @click="o.run(() => api.connect(f.key))">Retry</button>
+      <button
         v-if="f.open"
         class="icon-btn grey"
         :disabled="f.tunnel.state !== 'connected'"
@@ -189,4 +243,8 @@ function context(e: MouseEvent) {
 .prow :deep(.icon-btn) { width: 20px; height: 20px; }
 .pmod { height: 20px; padding-left: 14px; }
 .mname { font-size: 11.5px; }
+/* the copy button appears on hover (keyboard focus too) – its place is kept, so the row never shifts */
+.copy { visibility: hidden; }
+.prow:hover .copy, .copy:focus-visible, .copy.shown { visibility: visible; }
+.retry { flex: none; }
 </style>

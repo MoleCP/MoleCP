@@ -55,6 +55,10 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
             // only files the user picked in a native panel (AI Assistants → Glossary) – ADR 0044
             return Err("Glossary files are changed in MCP → Glossary".to_owned());
         }
+        if key == "recentConnections" {
+            // the panel's recent list follows what came up (ADR 0071) – only the app writes it
+            return Err("The recent connections are kept by the app".to_owned());
+        }
         if key == "ui" {
             let Value::Object(changes) = value else {
                 return Err("Invalid UI state".to_owned());
@@ -107,6 +111,12 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
     settings.log_max_rows = settings.log_max_rows.clamp(1, 10_000);
     settings.log_max_answer_kb = settings.log_max_answer_kb.clamp(16, 4096);
     settings.log_max_grid_rows = settings.log_max_grid_rows.clamp(100, 50_000);
+    settings.panel.recent = settings
+        .panel
+        .recent
+        .min(molecp_engine::settings::PanelSettings::MAX_RECENT);
+    settings.panel.hotkey = settings.panel.hotkey.trim().to_owned();
+    crate::hotkey::parse(&settings.panel.hotkey)?;
     validate_identities(&settings)?;
     Ok(settings)
 }
@@ -244,6 +254,12 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
             // the scheduler starts the due checks at once; the tab and the panel follow the event
             core.monitor.wake();
             let _ = core.app.emit("monitor", core.monitor.view());
+        }
+        if before.panel.hotkey != after.panel.hotkey
+            && let Err(e) = crate::hotkey::apply(&handle, &after.panel.hotkey)
+        {
+            // registered elsewhere already: the setting stays, the user sees why it does nothing
+            alert(core, "Menu bar panel shortcut", &e);
         }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);

@@ -28,6 +28,7 @@
 //   tunnel_disconnect     { server }                 → void
 //   tunnels_connect       { servers: string[] }      → void   ("Connect all" of a group)
 //   tunnels_disconnect_all                           → void
+//   network_run_stop                                 → void   (ADR 0071: what still comes back after a network change stops)
 //   group_connect         { group }                  → void   (tunnels + mounts of a favorites group)
 //   group_disconnect      { group }                  → void
 //   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
@@ -524,6 +525,35 @@ export interface Overview {
   /** MCP access on – the live activity needs no log files (ADR 0040 addendum 2026-11-30) */
   activityEnabled: boolean;
   terminalAppName: string;
+  /** A connection ticked for Connect logs in with a security key: is one plugged in? null = none needs one (ADR 0071). */
+  securityKey: { present: boolean } | null;
+  /** Connections coming back after a network change (ADR 0071) – the panel's banner; null = none (any more). */
+  networkRun: NetworkRun | null;
+  /** Module tunnels (`<server>+<module>`) / mounts (`<server>:mount`) that came up, newest first (ADR 0071). */
+  recent: RecentUse[];
+}
+export interface NetworkRun {
+  done: number;
+  failed: number;
+  total: number;
+  /** Tunnel key or server id coming up right now. */
+  current: string | null;
+}
+export interface RecentUse {
+  entry: string;
+  /** Unix seconds */
+  at: number;
+}
+/** Settings → General → Menu bar panel (ADR 0071). */
+export interface PanelSettings {
+  /** "Recent" rows (0 = none, at most 5). */
+  recent: number;
+  copyButton: boolean;
+  lockKey: boolean;
+  aiRunning: boolean;
+  networkBanner: boolean;
+  /** Global shortcut (Tauri accelerator, e.g. "Alt+CommandOrControl+M"); "" = none. */
+  hotkey: string;
 }
 export type LogChannel = "tunnel" | "mount" | "session" | "browse";
 export interface LogText {
@@ -1267,6 +1297,8 @@ export interface Settings {
   updateCheck: boolean;
   /** What's new window at app start, once per version (ADR 0057 addendum) – default on */
   updatePopup: boolean;
+  /** Menu bar panel parts and its global shortcut (ADR 0071). */
+  panel: PanelSettings;
   /** The version whose What's new window was shown */
   updateShown?: string | null;
   /** MoleCP → Requirements → Ignore: ids of missing tools that raise no warning. */
@@ -1831,6 +1863,7 @@ export const api = {
   disconnect: (server: string) => call<void>("tunnel_disconnect", { server }),
   connectMany: (servers: string[]) => call<void>("tunnels_connect", { servers }),
   disconnectAll: () => call<void>("tunnels_disconnect_all"),
+  networkRunStop: () => call<void>("network_run_stop"),
   connectGroup: (group: string) => call<void>("group_connect", { group }),
   disconnectGroup: (group: string) => call<void>("group_disconnect", { group }),
   aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),

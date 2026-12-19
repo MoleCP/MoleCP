@@ -30,6 +30,22 @@ export function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** "just now", "12 min ago", "3 h ago", "yesterday", the weekday within a week, else the date – the panel's recent
+ *  rows (ADR 0071). Calendar days of the local time zone. */
+export function agoText(unix: number, now = Date.now()): string {
+  const seconds = Math.max(0, now / 1000 - unix);
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  const then = new Date(unix * 1000);
+  const today = new Date(now);
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(today) - midnight(then)) / 86_400_000);
+  if (days === 0) return `${Math.floor(seconds / 3600)} h ago`;
+  if (days === 1) return "yesterday";
+  if (days < 7) return then.toLocaleDateString(undefined, { weekday: "short" });
+  return then.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 /** Connect tab filter: name, host or group contains the text or one of its `|` alternatives (Catalog.grouped). */
 export function matchesFilter(s: ServerView, filter: string): boolean {
   return phraseQuery(filter).matches(s.displayName, s.host, s.group);

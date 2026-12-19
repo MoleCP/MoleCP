@@ -261,6 +261,9 @@ impl Mounts {
 
     pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: MountStatus) {
         if self.statuses.get(id) != Some(&status) {
+            if status == MountStatus::Mounted {
+                fx.used.push(format!("{id}:mount"));
+            }
             self.marks.changed(id, matches!(status, MountStatus::Failed { .. }));
             self.statuses.insert(id.to_owned(), status);
             fx.status(id);

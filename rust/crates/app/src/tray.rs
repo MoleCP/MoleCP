@@ -47,7 +47,6 @@ pub fn panel_bottom_anchor() -> Option<f64> {
 
 #[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::Manager as _;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let icon = tauri::image::Image::from_bytes(status::icon_bytes(status::Icon::Idle, false))?;
@@ -63,29 +62,66 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                let Some(panel) = app.get_webview_window("panel") else {
-                    return;
-                };
-                if panel.is_visible().unwrap_or(false) {
-                    let _ = panel.hide();
-                    return;
-                }
-                // Center the panel under the icon (physical pixels of the icon's screen).
-                let scale = panel.scale_factor().unwrap_or(1.0);
-                let pos = rect.position.to_physical::<f64>(scale);
-                let size = rect.size.to_physical::<f64>(scale);
-                let width = panel.outer_size().map_or(340.0 * scale, |s| f64::from(s.width));
-                let x = pos.x + size.width / 2.0 - width / 2.0;
-                let y = pos.y + size.height + 4.0;
-                let _ = panel.set_position(tauri::PhysicalPosition::new(x, y));
-                let _ = panel.show();
-                let _ = panel.set_focus();
+                toggle_panel_under(tray.app_handle(), Some(rect));
             }
         })
         .build(app)?;
     status::watch(app, &tray);
     Ok(())
+}
+
+/// Shows the panel centered under the status item (`rect`; none known = the middle of the screen) or hides it.
+#[cfg(target_os = "macos")]
+fn toggle_panel_under(app: &AppHandle, rect: Option<tauri::Rect>) {
+    use tauri::Manager as _;
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
+    };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = panel.hide();
+        return;
+    }
+    if let Some(rect) = rect {
+        // Center the panel under the icon (physical pixels of the icon's screen).
+        let scale = panel.scale_factor().unwrap_or(1.0);
+        let pos = rect.position.to_physical::<f64>(scale);
+        let size = rect.size.to_physical::<f64>(scale);
+        let width = panel.outer_size().map_or(340.0 * scale, |s| f64::from(s.width));
+        let x = pos.x + size.width / 2.0 - width / 2.0;
+        let y = pos.y + size.height + 4.0;
+        let _ = panel.set_position(tauri::PhysicalPosition::new(x, y));
+    } else {
+        let _ = panel.center();
+    }
+    let _ = panel.show();
+    let _ = panel.set_focus();
+}
+
+/// The global shortcut (ADR 0071): the panel opens where a click on the menu bar / tray icon opens it, or closes.
+#[cfg(target_os = "macos")]
+pub fn toggle_panel_by_shortcut(app: &AppHandle) {
+    let rect = app.tray_by_id("main").and_then(|t| t.rect().ok().flatten());
+    toggle_panel_under(app, rect);
+}
+
+/// Linux: no tray icon position is known (StatusNotifierItem) – the panel opens at the mouse pointer (X11; Wayland
+/// lets the compositor place it, and most Wayland desktops do not deliver global shortcuts to apps at all).
+#[cfg(target_os = "linux")]
+pub fn toggle_panel_by_shortcut(app: &AppHandle) {
+    #[allow(clippy::cast_possible_truncation)] // screen coordinates
+    let (x, y) = app.cursor_position().map_or((0, 0), |p| (p.x as i32, p.y as i32));
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || linux::toggle_panel(&app, x, y, None));
+}
+
+#[cfg(windows)]
+pub fn toggle_panel_by_shortcut(app: &AppHandle) {
+    let Some(rect) = app.tray_by_id("main").and_then(|t| t.rect().ok().flatten()) else {
+        crate::commands::show_main(app);
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || windows::toggle_panel(&app, rect));
 }
 
 /// Menu bar icon state: outline / filled network symbol (something active),
@@ -711,7 +747,7 @@ mod linux {
     }
 
     /// Left click on the icon: show the panel at the click (hosts send 0,0 when they don't know it), or hide it.
-    fn toggle_panel(app: &AppHandle, x: i32, y: i32, token: Option<String>) {
+    pub(super) fn toggle_panel(app: &AppHandle, x: i32, y: i32, token: Option<String>) {
         let Some(panel) = app.get_webview_window("panel") else {
             crate::commands::show_main(app);
             return;
@@ -1295,7 +1331,7 @@ mod windows {
 
     /// Left click: the panel at the icon – above it with the task bar at the bottom (it then grows upwards), below it
     /// with the task bar at the top – or hidden when it is open.
-    fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
+    pub(super) fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
         let Some(panel) = app.get_webview_window("panel") else {
             crate::commands::show_main(app);
             return;
@@ -1473,6 +1509,7 @@ mod tests {
             mount_blocker: None,
             drop_notices: Vec::new(),
             security_key_present: true,
+            security_key_used: false,
             active_tunnels: 0,
             mounted: 0,
         };
@@ -1485,6 +1522,7 @@ mod tests {
             conflicts: Vec::new(),
             mcp_busy: false,
             ai_sources: Vec::new(),
+            network_run: None,
         };
         let o = overview::build(&catalog, &settings, &inputs);
         let label = super::status::build(&o);

@@ -420,6 +420,16 @@ impl AppCore {
         engine.on_tunnel_connected(Arc::new(move |id: &str| {
             on_updater.update_tunnel(on_access.as_ref(), on_secrets.as_ref(), id, false, false);
         }));
+        // The menu bar panel's "Recent" rows (ADR 0071): a module tunnel or mount that came up moves to the front.
+        // Off the engine's call path – saving the settings takes the engine's lock again.
+        let recent_access = access.clone();
+        engine.on_used(Arc::new(move |entry: &str| {
+            let (access, entry) = (recent_access.clone(), entry.to_owned());
+            std::thread::spawn(move || {
+                let now = molecp_platform::time::unix_now();
+                access.update(&mut |s| molecp_engine::settings::note_recent(&mut s.recent_connections, &entry, now));
+            });
+        }));
         engine.start_watchers();
         // MongoDB (ADR 0054 addendum): a kept-open mongosh lives only while its tunnel is connected and the saved
         // passwords are unlocked – checked every second, off the main thread

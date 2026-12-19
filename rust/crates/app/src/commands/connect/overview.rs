@@ -338,6 +338,19 @@ pub struct Overview {
     #[serde(skip)]
     pub mcp_busy: bool,
     pub terminal_app_name: String,
+    /// A connection ticked for Connect logs in with a security key: whether one is plugged in (ADR 0071 – the panel's
+    /// header). `None` = no connection needs one.
+    pub security_key: Option<SecurityKeyView>,
+    /// The reconnect run after a network change while something still comes back (ADR 0071 – the panel's banner).
+    pub network_run: Option<molecp_engine::NetworkRunView>,
+    /// Module tunnels / mounts that came up, newest first (ADR 0071 – the panel's "Recent" rows).
+    pub recent: Vec<molecp_engine::settings::RecentUse>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityKeyView {
+    pub present: bool,
 }
 
 impl Overview {
@@ -664,6 +677,7 @@ pub struct Inputs {
     pub mcp_busy: bool,
     /// AI sources of the connections in Connect: (server id, row) in module order (ADR 0066).
     pub ai_sources: Vec<(String, AiSourceView)>,
+    pub network_run: Option<molecp_engine::NetworkRunView>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -807,6 +821,11 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         activity_enabled: settings.mcp_enabled,
         mcp_busy: settings.mcp_enabled && inputs.mcp_busy,
         terminal_app_name: inputs.terminal_app_name.clone(),
+        security_key: snapshot.security_key_used.then_some(SecurityKeyView {
+            present: snapshot.security_key_present,
+        }),
+        network_run: inputs.network_run.clone(),
+        recent: settings.recent_connections.clone(),
     }
 }
 
@@ -833,6 +852,7 @@ pub fn collect(core: &AppCore) -> Overview {
         conflicts: super::known_hosts::conflicts(&catalog.servers, &super::known_hosts::user_files()),
         mcp_busy: core.mcp_log.busy(),
         ai_sources: ai_sources(core),
+        network_run: core.engine.network_run(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -979,6 +999,7 @@ mod tests {
             mount_blocker: Some("sshfs missing".into()),
             drop_notices: Vec::new(),
             security_key_present: true,
+            security_key_used: false,
             active_tunnels: 0,
             mounted: 0,
         };
@@ -1009,6 +1030,7 @@ mod tests {
                     entry: "s1:ai:files/files".into(),
                 },
             )],
+            network_run: None,
         };
         let o = build(&catalog, &settings, &inputs);
         assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");
