@@ -85,8 +85,9 @@ certificates work when the server stops at TLS 1.2, with Homebrew's OpenSSL curl
   request, so nothing reaches the server twice; other errors and calls without a certificate are never retried.
 - Not chosen: TLS 1.2 for every call with a certificate (gives up TLS 1.3 for every working server and every
   OpenSSL / Schannel curl); preferring Homebrew curl (a Requirements entry for every macOS user of the feature).
-- The e2e test makes its runtime certificates with `req -new` + `x509 -req` – the runner's `openssl` is 1.1.1, which
-  has no `req -CA`; Apple's curl also reads no `.p12` with a non-ASCII passphrase (`mac verify failure`) – harmless,
+- The e2e test makes its runtime certificates with `req -new` + `x509 -req` and an own config file – the runner's
+  `openssl` is 1.1.1, which has no `req -CA` and adds its default CA extensions next to `-addext` (a doubled
+  `basicConstraints` that OpenSSL 4 refuses: "unknown ca"); Apple's curl also reads no `.p12` with a non-ASCII passphrase (`mac verify failure`) – harmless,
   MoleCP hands curl the rewritten file with an ASCII passphrase.
 
 **Consequences:** New dependencies `p12-keystore`, `x509-parser`, `base64` in `molecp-api` (pure Rust), macOS
