@@ -199,35 +199,42 @@ fn runtime_certs(dir: &Path) -> Option<Runtime> {
     if !ok {
         return None;
     }
+    // `x509 -req` signs with every openssl in use (the macOS runner has 1.1.1) – `req -CA` needs OpenSSL 3
+    let ext = at("rt-client.ext");
+    let ext_text = "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n";
+    std::fs::write(&ext, ext_text).ok()?;
     let mut files = std::collections::BTreeMap::new();
-    for (kind, newkey) in [("rsa", "rsa:2048"), ("ec", "ec")] {
-        let (cert, key) = (at(&format!("rt-{kind}.pem")), at(&format!("rt-{kind}.key")));
-        let mut args = vec!["req", "-x509", "-newkey", newkey];
+    for (kind, newkey, serial) in [("rsa", "rsa:2048", "1001"), ("ec", "ec", "1002")] {
+        let (cert, key, csr) = (
+            at(&format!("rt-{kind}.pem")),
+            at(&format!("rt-{kind}.key")),
+            at(&format!("rt-{kind}.csr")),
+        );
+        let mut args = vec!["req", "-new", "-newkey", newkey];
         if kind == "ec" {
             args.extend(["-pkeyopt", "ec_paramgen_curve:P-256"]);
         }
-        args.extend([
-            "-nodes",
-            "-days",
-            "2",
-            "-subj",
-            "/CN=Erika Musterfrau",
-            "-CA",
-            &ca,
-            "-CAkey",
-            &ca_key,
-            "-addext",
-            "basicConstraints=CA:FALSE",
-            "-addext",
-            "keyUsage=critical,digitalSignature",
-            "-addext",
-            "extendedKeyUsage=clientAuth",
-            "-keyout",
-            &key,
-            "-out",
-            &cert,
-        ]);
-        if !openssl(&args) {
+        args.extend(["-nodes", "-subj", "/CN=Erika Musterfrau", "-keyout", &key, "-out", &csr]);
+        let signed = openssl(&args)
+            && openssl(&[
+                "x509",
+                "-req",
+                "-in",
+                &csr,
+                "-CA",
+                &ca,
+                "-CAkey",
+                &ca_key,
+                "-set_serial",
+                serial,
+                "-days",
+                "2",
+                "-extfile",
+                &ext,
+                "-out",
+                &cert,
+            ]);
+        if !signed {
             return None;
         }
         for (chain, name) in [(true, "chain"), (false, "leaf")] {
@@ -415,8 +422,9 @@ fn client_certificates_with_curl() {
     // reset (seen on the Linux CI runner 2026-12-19).
     let refused = get(&server, &tls("", ""), false, "").unwrap_err();
     let lower = refused.to_lowercase();
+    // Apple's `LibreSSL` curl sees only "decode error" (TLS 1.3) or "handshake failure" – no retry without a certificate
     assert!(
-        windows || lower.contains("certificate") || lower.contains("reset"),
+        windows || lower.contains("libressl") || lower.contains("certificate") || lower.contains("reset"),
         "{refused}"
     );
     // without the own CA the server's certificate is not trusted – the hint points to Own CA

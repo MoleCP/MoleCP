@@ -1559,53 +1559,29 @@ fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Resp
             None => (*name).to_owned(),
         });
     }
-    let failed = |e: String| {
-        (
-            Response {
-                error: Some(e),
-                ..Response::default()
-            },
-            0,
-            None,
-        )
-    };
-    let child = molecp_platform::command::command(curl)
-        .args(["-q", "-sS", "-K", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => return failed(format!("curl could not be started: {e}")),
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all((config.join("\n") + "\n").as_bytes());
+    let client_cert = request.options.iter().any(|(name, _)| *name == "cert");
+    let mut run = run_curl(curl, &config);
+    // Apple's LibreSSL curl and an OpenSSL 4 server: once more with TLS 1.2 (ADR 0070)
+    if let Ok((status, stderr, ..)) = &run
+        && !status.as_ref().is_ok_and(std::process::ExitStatus::success)
+        && molecp_api::client_cert::retry_with_tls12(stderr, client_cert)
+    {
+        config.push("tls-max = \"1.2\"".to_owned());
+        run = run_curl(curl, &config);
     }
-    let err_reader = child.stderr.take().map(|err| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = err.take(4 * 1024 * 1024).read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    });
-    let mut body = Vec::new();
-    let mut total = 0usize;
-    if let Some(mut out) = child.stdout.take() {
-        let mut buf = vec![0u8; 64 * 1024];
-        while let Ok(n) = out.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            total += n;
-            if body.len() < MAX_BODY {
-                let take = n.min(MAX_BODY - body.len());
-                body.extend_from_slice(&buf[..take]);
-            }
+    let (status, stderr, body, total) = match run {
+        Ok(run) => run,
+        Err(e) => {
+            return (
+                Response {
+                    error: Some(e),
+                    ..Response::default()
+                },
+                0,
+                None,
+            );
         }
-    }
-    let status = child.wait();
-    let stderr = err_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+    };
     let w = pure::parse_write_out(&stderr);
     let ok = status.as_ref().is_ok_and(std::process::ExitStatus::success);
     if !ok || w.status.is_none() {
@@ -1641,6 +1617,48 @@ fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Resp
         total,
         w.cert,
     )
+}
+
+/// One curl run with `config` on stdin: exit status, stderr (errors + `--write-out`), the first 2 MB of the body and
+/// the body's full size. `Err` = curl could not be started.
+type CurlRun = (std::io::Result<std::process::ExitStatus>, String, Vec<u8>, usize);
+
+fn run_curl(curl: &std::path::Path, config: &[String]) -> Result<CurlRun, String> {
+    let child = molecp_platform::command::command(curl)
+        .args(["-q", "-sS", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = child.map_err(|e| format!("curl could not be started: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all((config.join("\n") + "\n").as_bytes());
+    }
+    let err_reader = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = err.take(4 * 1024 * 1024).read_to_end(&mut bytes);
+            String::from_utf8_lossy(&bytes).into_owned()
+        })
+    });
+    let mut body = Vec::new();
+    let mut total = 0usize;
+    if let Some(mut out) = child.stdout.take() {
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            total += n;
+            if body.len() < MAX_BODY {
+                let take = n.min(MAX_BODY - body.len());
+                body.extend_from_slice(&buf[..take]);
+            }
+        }
+    }
+    let status = child.wait();
+    let stderr = err_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+    Ok((status, stderr, body, total))
 }
 
 #[cfg(test)]

@@ -232,6 +232,9 @@ general rules in `15-coding.md` apply as well.
 - Windows sockets reset a connection closed with unread data – a test HTTP server must read the whole request
   before answering, or curl loses the answer. Windows' curl writes stderr in text mode (`\n` → `\r\n`): parsers of
   tool output split lines tolerantly (`monitor::parse_write_out`, seen 2026-12-13 on the Windows runner).
+- The macOS runner's tools are old or Apple's own: `openssl` 1.1.1 (no `req -CA` – sign with `x509 -req`),
+  `/usr/bin/curl` with LibreSSL 3.3.6 (no `.p12` with a non-ASCII passphrase), but `python3` with OpenSSL 4 – a test
+  server there speaks TLS 1.3 that LibreSSL partly fails (ADR 0070 addendum 2026-12-19).
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.
