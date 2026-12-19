@@ -1,0 +1,60 @@
+# TEMP-TEST probe: which client certificate variants Apple's curl (LibreSSL) takes – removed after the fix
+name: macOS client certificate probe
+on:
+  push:
+    branches: [ci/macos-cert-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: probe
+        shell: bash
+        run: |
+          set -u
+          T=rust/crates/api/src/testdata
+          W=$(mktemp -d)
+          /usr/bin/curl -V | head -1
+          ls -la /opt/homebrew/opt/curl/bin/curl 2>/dev/null && /opt/homebrew/opt/curl/bin/curl -V | head -1
+          python3 -c 'import ssl,sys; print(sys.version, ssl.OPENSSL_VERSION)'
+          which -a openssl; openssl version; /opt/homebrew/bin/openssl version 2>/dev/null
+          O=/opt/homebrew/bin/openssl; [ -x "$O" ] || O=openssl
+          $O req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout $W/s.key -out $W/s.pem 2>/dev/null
+          $O req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=RT CA" -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout $W/ca.key -out $W/ca.pem 2>/dev/null
+          $O req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Erika" -CA $W/ca.pem -CAkey $W/ca.key -addext basicConstraints=CA:FALSE -addext extendedKeyUsage=clientAuth -keyout $W/r.key -out $W/r.pem 2>/dev/null
+          $O pkcs12 -export -inkey $W/r.key -in $W/r.pem -passout pass:rt -out $W/r.p12
+          cat $T/ca.pem $W/ca.pem > $W/cas.pem
+          cat > $W/srv.py <<'PY'
+          import http.server, ssl, sys
+          cert, key, ca, maxv = sys.argv[1:5]
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  b = b"hello"
+                  self.send_response(200); self.send_header("Content-Length", "5"); self.end_headers(); self.wfile.write(b)
+              def log_message(self, *a): pass
+          ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          ctx.load_cert_chain(cert, key); ctx.load_verify_locations(ca); ctx.verify_mode = ssl.CERT_REQUIRED
+          if maxv == "12": ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+          srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+          srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+          print(srv.server_address[1], flush=True); srv.serve_forever()
+          PY
+          for maxv in 13 12; do
+            python3 $W/srv.py $W/s.pem $W/s.key $W/cas.pem $maxv > $W/port 2>$W/srv-$maxv.err & PID=$!
+            sleep 2; P=$(head -1 $W/port)
+            for C in /usr/bin/curl /opt/homebrew/opt/curl/bin/curl; do
+              [ -x $C ] || continue
+              for tls in "" "--tls-max 1.2"; do
+                for v in "ec-pem|--cert $T/client.pem --key $T/client.key" "ec-p12|--cert-type P12 --cert $T/client-modern.p12 --pass Straße-1" "rsa-pem|--cert $W/r.pem --key $W/r.key" "rsa-p12|--cert-type P12 --cert $W/r.p12 --pass rt"; do
+                  n=${v%%|*}; a=${v#*|}
+                  out=$($C -q -sS --cacert $W/s.pem $tls $a https://127.0.0.1:$P/ 2>&1)
+                  echo "server-max=$maxv curl=$C tls='$tls' $n => $out"
+                done
+              done
+            done
+            echo "--- verbose ec-pem server-max=$maxv"
+            /usr/bin/curl -q -v --cacert $W/s.pem --cert $T/client.pem --key $T/client.key https://127.0.0.1:$P/ 2>&1 | grep -E "TLS|SSL|alert|\*" | head -40
+            kill $PID; cat $W/srv-$maxv.err | tail -5
+          done
