@@ -87,6 +87,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
   color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel
   keeping the host name (`connect-to` like the remote MCP gateway).
+- Monitor folders (ADR 0058 addendum 2026-12-19): drag a check onto a folder line to move it (now: editor or
+  right-click → Move to …); subfolders only if one level proves too flat.
 - Search fields: `|` alternatives work everywhere (2026-12-08); a hint in the placeholder or a tooltip could make it
   discoverable.
 - Connection map (`2026-12-connection-map.md`): collapse big groups that are not on an active path into one node

@@ -137,6 +137,13 @@
 //   monitor_export        { ids }                    → string | null (saved path; null = cancelled)
 //   monitor_import_pick                              → MonitorImportReview | null
 //   monitor_import_apply  { ids }                    → number (new checks start paused)
+//   monitor_folder_save   { folder: MonitorFolderView } → string (id; id "" = a new folder, added last)
+//   monitor_folder_delete { id }                     → void   (its checks stay, without a folder)
+//   monitor_folder_order  { ids }                    → void   (every folder id once)
+//   monitor_move          { ids, folder: string | null } → void (checks into a folder, after its others; null = none)
+//   monitor_folder_set_active { id, active }         → void   (pause / resume every check of the folder)
+//   monitor_folder_mute   { id, minutes: number | null } → void
+//   monitor_folder_check_now { id }                  → void   (the folder's active checks)
 //   event "monitor" MonitorView                      → a check ran / changed
 //
 // Reset (ADR 0039, Settings → General → Reset)
@@ -1331,6 +1338,8 @@ export interface UiState {
   panelAiOpen?: string[];
   /** Menu bar panel: groups pinned open (group names). */
   panelPinned?: string[];
+  /** Monitor: expanded folders (folder ids) – ADR 0058 addendum 2026-12-19. */
+  monitorFoldersOpen?: string[];
 }
 export type ConnectView = "list" | "map";
 export type PathField = "sshfsPath" | "mysqlPath" | "psqlPath" | "clickhousePath" | "sqlitePath" | "mongoshPath" | "redisCliPath" | "terminalApp" | "mountBase";
@@ -1636,6 +1645,30 @@ export interface MonitorCheckView {
   hasPage: boolean;
   /** Distinct results since MoleCP started, last seen first – memory only (ADR 0058 addendum 2026-12-18). */
   messages: MonitorMessageView[];
+  /** The folder's id (ADR 0058 addendum 2026-12-19) – null = no folder. */
+  folder: string | null;
+  /** Its own "always show" – null = the folder's. */
+  showFrom: MonitorShowFrom | null;
+}
+
+/** "Always show": which checks stay visible under a collapsed folder (`always` only for a check's own choice). */
+export type MonitorShowFrom = "never" | Exclude<MonitorLevel, "ok"> | "always";
+export type MonitorPanelMode = "expanded" | "dropdown" | "line" | "hidden";
+export type MonitorFolderNotify = "checks" | "off" | "bundled";
+
+/** A folder of checks (ADR 0058 addendum 2026-12-19) – also the folder dialog's form (`id` "" = new). */
+export interface MonitorFolderView {
+  id: string;
+  name: string;
+  showFrom: Exclude<MonitorShowFrom, "always">;
+  panel: MonitorPanelMode;
+  /** The folder line shows the counts per level. */
+  counts: boolean;
+  /** The folder line shows the combined history (worst result per run). */
+  history: boolean;
+  /** The folder icon takes the worst level's color. */
+  color: boolean;
+  notify: MonitorFolderNotify;
 }
 
 /** One distinct result of a check: the same level and rules count up instead of being kept again. */
@@ -1662,6 +1695,8 @@ export interface MonitorMessageView {
 export interface MonitorView {
   enabled: boolean;
   loadError: string | null;
+  /** In their order; checks without a folder come after them. */
+  folders: MonitorFolderView[];
   checks: MonitorCheckView[];
 }
 
@@ -1687,6 +1722,8 @@ export interface CheckDraft {
   rules: MonitorRuleDraft[];
   notify: { enabled: boolean; from: Exclude<MonitorLevel, "ok">; after: number; recovery: boolean };
   mcp: MonitorMcp;
+  folder: string | null;
+  showFrom: MonitorShowFrom | null;
   secretSaved: boolean;
 }
 
@@ -1712,6 +1749,8 @@ export interface MonitorImportItem {
   hosts: string[];
   needsLogin: boolean;
   broken: boolean;
+  /** The folder (name) a new check goes into. */
+  folder: string | null;
 }
 
 export interface MonitorImportReview {
@@ -1777,6 +1816,13 @@ export const api = {
   monitorExport: (ids: string[]) => call<string | null>("monitor_export", { ids }),
   monitorImportPick: () => call<MonitorImportReview | null>("monitor_import_pick"),
   monitorImportApply: (ids: string[]) => call<number>("monitor_import_apply", { ids }),
+  monitorFolderSave: (folder: MonitorFolderView) => call<string>("monitor_folder_save", { folder }),
+  monitorFolderDelete: (id: string) => call<void>("monitor_folder_delete", { id }),
+  monitorFolderOrder: (ids: string[]) => call<void>("monitor_folder_order", { ids }),
+  monitorMove: (ids: string[], folder: string | null) => call<void>("monitor_move", { ids, folder }),
+  monitorFolderSetActive: (id: string, active: boolean) => call<void>("monitor_folder_set_active", { id, active }),
+  monitorFolderMute: (id: string, minutes: number | null) => call<void>("monitor_folder_mute", { id, minutes }),
+  monitorFolderCheckNow: (id: string) => call<void>("monitor_folder_check_now", { id }),
 
   // overview
   overview: () => call<Overview>("overview"),

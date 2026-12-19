@@ -2,7 +2,9 @@
 //! `molecp_data::monitor`; every command checks its input there again (`CheckDraft::to_check`). Secrets go from the
 //! editor to Rust once and never back (`secretSaved` only).
 
-use molecp_data::monitor::{CheckDraft, DependencyOption, ImportItem, Monitor, MonitorView, TestResult, Typed};
+use molecp_data::monitor::{
+    CheckDraft, DependencyOption, FolderView, ImportItem, Monitor, MonitorView, TestResult, Typed,
+};
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -16,6 +18,13 @@ fn checked_id(id: &str) -> CmdResult<&str> {
         return Err("Invalid check id".into());
     }
     Ok(id)
+}
+
+fn checked_ids(ids: &[String]) -> CmdResult<()> {
+    for id in ids {
+        checked_id(id)?;
+    }
+    Ok(())
 }
 
 fn secret_value(secret: Option<String>) -> CmdResult<Option<String>> {
@@ -124,6 +133,72 @@ pub async fn monitor_set_notify(app: AppHandle, id: String, enabled: bool) -> Cm
 #[tauri::command]
 pub async fn monitor_set_mcp(app: AppHandle, id: String, access: String) -> CmdResult<()> {
     blocking(app, move |core, _| monitor(core).set_mcp(checked_id(&id)?, &access)).await
+}
+
+// MARK: folders (ADR 0058 addendum 2026-12-19)
+
+/// Saves a folder from its dialog (`id` empty = new). Returns the id.
+#[tauri::command]
+pub async fn monitor_folder_save(app: AppHandle, folder: FolderView) -> CmdResult<String> {
+    if !folder.id.is_empty() {
+        checked_id(&folder.id)?;
+    }
+    blocking(app, move |core, _| monitor(core).save_folder(&folder)).await
+}
+
+/// Deletes a folder; its checks stay without a folder.
+#[tauri::command]
+pub async fn monitor_folder_delete(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).delete_folder(checked_id(&id)?)).await
+}
+
+/// The folders in a new order (drag and drop): `ids` = every folder id once.
+#[tauri::command]
+pub async fn monitor_folder_order(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
+    blocking(app, move |core, _| monitor(core).reorder_folders(&ids)).await
+}
+
+/// Moves checks into a folder (null = no folder).
+#[tauri::command]
+pub async fn monitor_move(app: AppHandle, ids: Vec<String>, folder: Option<String>) -> CmdResult<()> {
+    checked_ids(&ids)?;
+    blocking(app, move |core, _| {
+        let folder = folder.as_deref().map(checked_id).transpose()?;
+        monitor(core).move_checks(&ids, folder)
+    })
+    .await
+}
+
+/// Pauses or resumes every check of a folder.
+#[tauri::command]
+pub async fn monitor_folder_set_active(app: AppHandle, id: String, active: bool) -> CmdResult<()> {
+    blocking(app, move |core, _| {
+        monitor(core).set_folder_active(checked_id(&id)?, active)
+    })
+    .await
+}
+
+/// Mutes every check of a folder for 1–1440 minutes; null unmutes.
+#[tauri::command]
+pub async fn monitor_folder_mute(app: AppHandle, id: String, minutes: Option<u32>) -> CmdResult<()> {
+    if minutes.is_some_and(|m| m == 0 || m > 24 * 60) {
+        return Err("Mute for 1 minute to 24 hours".into());
+    }
+    blocking(app, move |core, _| {
+        monitor(core).mute_folder(checked_id(&id)?, minutes);
+        Ok(())
+    })
+    .await
+}
+
+/// Runs the active checks of a folder now.
+#[tauri::command]
+pub async fn monitor_folder_check_now(app: AppHandle, id: String) -> CmdResult<()> {
+    blocking(app, move |core, _| {
+        monitor(core).check_folder_now(checked_id(&id)?);
+        Ok(())
+    })
+    .await
 }
 
 /// Mutes notifications for 1–1440 minutes; null unmutes.

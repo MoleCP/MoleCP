@@ -36,6 +36,8 @@ const CHANGE = { new: "New", changed: "Changed", same: "Same" } as const;
         <span class="name ellipsis">{{ i.name }}</span>
         <span class="chip" :class="i.change">{{ CHANGE[i.change] }}</span>
         <span class="muted small ellipsis">{{ i.hosts.join(", ") }}</span>
+        <span v-if="i.folder && i.change === 'new'" class="muted small row" v-tip="'Goes into this folder – it is added when there is none of that name'"><Icon name="folder" :size="11" />{{ i.folder }}</span>
+        <span v-else />
         <span v-if="i.needsLogin" class="orange small row" v-tip="'Login values are never part of a file – enter it in the check after the import'"><Icon name="key" :size="11" />login</span>
         <span v-if="i.broken" class="muted small row" v-tip="'The module it depends on does not exist here – choose another one after the import'"><Icon name="linkOff" :size="11" />broken</span>
       </label>
@@ -53,7 +55,7 @@ const CHANGE = { new: "New", changed: "Changed", same: "Same" } as const;
 
 <style scoped>
 .list { display: flex; flex-direction: column; border: 0.5px solid var(--line); border-radius: 6px; max-height: 320px; overflow: auto; }
-.item { display: grid; grid-template-columns: 18px minmax(120px, 1fr) 64px minmax(80px, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 0.5px solid var(--line); }
+.item { display: grid; grid-template-columns: 18px minmax(120px, 1fr) 64px minmax(80px, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 0.5px solid var(--line); }
 .item:last-child { border-bottom: none; }
 .name { font-weight: 500; }
 .chip { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; text-align: center; background: var(--row-hover); color: var(--muted); }

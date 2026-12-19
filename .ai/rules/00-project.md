@@ -64,7 +64,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/config.rs` | SSH config rendering: the user's generated file and the app-internal `connections.conf` (`single_line`) |
 | `core/src/ssh_config.rs` | Reader of the user's `~/.ssh/config` + every `Include` like ssh (files injected, depth 16) – SSH export conflict check, ssh config import; read only on request (ADR 0055) |
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
-| `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
+| `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks and folders as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
 | `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
@@ -280,7 +280,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
-- `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks – never login values (those are `monitor <id>`
+- `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks and their folders – never login values (those are `monitor <id>`
   entries in `secrets.bin`; certificate / CA choice per check in `settings.json` → `monitorChecks`, ADR 0070); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the

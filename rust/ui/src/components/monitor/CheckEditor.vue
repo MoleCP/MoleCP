@@ -2,19 +2,21 @@
 // Monitor (ADR 0058): add / edit one check – URL, optional module it depends on (searchable), login, rules added with
 // "+", notifications and what AI assistants may see. Rust checks everything again on save (`CheckDraft::to_check`).
 // A login value travels to Rust once and never back ("saved" only). `template`: a new check prefilled from another one
-// ("Use as Template") – everything but the id and the saved login value, which a copy never takes over.
+// ("Use as Template") – everything but the id and the saved login value, which a copy never takes over. `folder`: the
+// folder a new check starts in (New Check of a folder – ADR 0058 addendum 2026-12-19).
 import { computed, onMounted, ref } from "vue";
-import { api, type CertState, type CheckDraft, type DependencyOption, type MonitorAuthKind, type MonitorRuleDraft, type MonitorTestResult } from "../../lib/api";
+import { api, type CertState, type CheckDraft, type DependencyOption, type MonitorAuthKind, type MonitorRuleDraft, type MonitorShowFrom, type MonitorTestResult } from "../../lib/api";
 import { CONDITIONS, STATE_LOOK } from "../../lib/monitorLevels";
+import { SHOW_FROM_TITLE } from "../../lib/monitorFolders";
 import { storeName } from "../../lib/platform";
-import { LEVELS } from "../../stores/monitor";
+import { LEVELS, useMonitor } from "../../stores/monitor";
 import CertificateRows from "../servers/CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
 import SearchSelect, { type SearchOption } from "../ui/SearchSelect.vue";
 
-const props = defineProps<{ id: string | null; template?: string | null }>();
+const props = defineProps<{ id: string | null; template?: string | null; folder?: string | null }>();
 const emit = defineEmits<{ close: []; saved: [id: string] }>();
 
 const draft = ref<CheckDraft | null>(null);
@@ -33,11 +35,24 @@ onMounted(async () => {
     const [d, list] = await Promise.all([api.monitorDraft(props.id ?? props.template ?? null), api.monitorDependencies()]);
     // a copy: empty id = a new check on save; it starts active like any new check
     draft.value = props.template && !props.id ? { ...d, id: "", name: `${d.name} (copy)`, active: true, secretSaved: false } : d;
+    if (!props.id && !props.template && props.folder) draft.value.folder = props.folder;
     deps.value = list;
   } catch (e) {
     error.value = String(e);
   }
 });
+
+const mon = useMonitor();
+const folders = computed(() => mon.view?.folders ?? []);
+const currentFolder = computed(() => folders.value.find((f) => f.id === draft.value?.folder) ?? null);
+/** The check's own "always show" – "" = the folder's. */
+const showFrom = computed<MonitorShowFrom | "">({
+  get: () => draft.value?.showFrom ?? "",
+  set: (v) => {
+    if (draft.value) draft.value.showFrom = v || null;
+  },
+});
+const SHOW_CHOICES: MonitorShowFrom[] = ["never", "notice", "warning", "failure", "blocker", "always"];
 
 const KIND_TITLE: Record<DependencyOption["kind"], string> = { forward: "forward", database: "database", mcp: "MCP server" };
 const depOptions = computed<SearchOption[]>(() => {
@@ -164,6 +179,21 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
       <div class="grid">
         <span class="lbl">Name</span>
         <input v-model="draft.name" placeholder="e.g. Shop checkout" />
+
+        <template v-if="folders.length">
+          <span class="lbl">Folder</span>
+          <div class="row">
+            <select v-model="draft.folder">
+              <option :value="null">No folder</option>
+              <option v-for="f in folders" :key="f.id" :value="f.id">{{ f.name }}</option>
+            </select>
+            <span class="muted">always show</span>
+            <select v-model="showFrom" :disabled="!draft.folder" v-tip="'Shown under the folder line while the folder is collapsed – in Monitor and the menu bar panel'">
+              <option value="">Folder default{{ currentFolder ? ` (${SHOW_FROM_TITLE[currentFolder.showFrom].toLowerCase()})` : "" }}</option>
+              <option v-for="v in SHOW_CHOICES" :key="v" :value="v">{{ SHOW_FROM_TITLE[v] }}</option>
+            </select>
+          </div>
+        </template>
 
         <span class="lbl">Depends on</span>
         <div class="col">

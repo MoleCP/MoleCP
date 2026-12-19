@@ -104,3 +104,30 @@ the same message twice; not too many, so memory can't overflow; never on disk"):
 bearer, basic, Digest, NTLM, Negotiate, OAuth client credentials, AWS SigV4, client certificate (`mtls: yes`) and an
 own CA – browser logins are refused for a background check. `monitors.yaml` stays `version: 1` in the old spelling
 while only the former kinds are used, otherwise `version: 2`. Details in ADR 0070.
+
+**Addendum 2026-12-19 (folders, user wish – translated: "folders/groups for the Monitor that can be expanded; an
+option that single monitors are always shown from severity X; a folder option drop-down in the overview; a summary at
+the folder"; mockups accepted as drawn):**
+- `monitors.yaml` gets a `folders:` list (`molecp_core::monitor::Folder`: `id`, `name`, `show-from`, `panel`,
+  `counts` / `history` / `color` written only when `no`, `notify` only when not `checks`) and a check gets `folder:`
+  (a folder id) and `show-from:`. **One level** – no subfolders (a tree costs drag-and-drop and panel space for little
+  gain). Names unique (case ignored), ≤ 60 characters; a check naming an unknown folder refuses the file (untrusted
+  input – never silently moved out).
+- **Always show** (`ShowFrom`: `never` | a level | `always`): a collapsed folder still lists checks whose level is at
+  least this. Folder default `warning` (a failure must never hide in a folded folder); a check may override it, a
+  folder may not be `always` (that is just "expanded"). Login missing / broken count as warning. Filters and level
+  chips ignore folding.
+- **Panel mode** per folder: `expanded` | `dropdown` (default) | `line` (summary only, click opens the Monitor page)
+  | `hidden`. The drop-down's open state is memory only; the main window's folded folders are `ui.monitorFoldersOpen`.
+- **Folder notifications**: `checks` (each check's own setting), `off`, `bundled` – one notification per folder whose
+  tag (`monitor-folder-<id>`) replaces the previous one, title "<folder>: <check> – <level>"; the check's own level
+  and repeat rules still decide *whether* it fires.
+- **Version 3**: only a file that uses folders or `show-from` is written as v3; others stay v1 / v2 so older builds
+  keep reading them.
+- **Export / import**: the export carries the folders of the exported checks. The import maps a folder by id, then by
+  name (case ignored) and adds a missing one; a changed check keeps its local folder (where a check lives is the
+  user's choice on this device), new checks start paused as before.
+- **AI proposals (ADR 0065)** neither see nor set folders: `read_config` shows checks without them, a changed check
+  keeps its folder, a new one starts without – organizing is the user's.
+- Moving a check: editor (**Folder**) and right-click → Move to …; dragging a check onto a folder line is not built
+  (backlog).
