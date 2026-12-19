@@ -1,5 +1,5 @@
 # Client certificates without converting: .p12 files and the system certificate store
-Status: planned
+Status: planned – decisions agreed by the user 2026-12-19, mockup `mockups/client-certificates.html`
 
 ## Goal
 Translated from the user's request (2026-12-19): "I'd like it to be user-friendly – nobody should have to convert
@@ -22,7 +22,7 @@ device setting (`apiModules` / `mcpRemote`), its passphrase stays in `secrets.bi
 - Windows' `curl.exe` uses Schannel – a PEM certificate + key is probably not readable there at all (unverified).
 - Not tested end to end: no https test server with client certificates (`backlog.md` → API modules).
 
-## Decisions (proposed – the user decides the points marked **OK?**)
+## Decisions (agreed by the user 2026-12-19: the new dependency, non-exportable keys to the backlog, the optional sealed copy)
 
 ### 1. Every choice becomes one PKCS#12 for curl
 Whatever the user picks – a `.p12` / `.pfx`, a PEM pair, a Keychain identity – MoleCP hands curl one PKCS#12 that it
@@ -39,7 +39,7 @@ passphrase that exists only in memory** (curl gets it as `pass` in the stdin con
 - Rejected: curl reading the user's file directly (legacy algorithms, no early check, Schannel unclear); writing a
   decrypted PEM key to a temp file (plain key on disk on macOS / Windows).
 
-### 2. Read PKCS#12 in Rust – new dependency `p12-keystore` (**OK?** ADR 0001: new crates need the user's OK)
+### 2. Read PKCS#12 in Rust – new dependency `p12-keystore` (user's OK 2026-12-19, ADR 0001)
 `p12-keystore` 0.4 (pure Rust, RustCrypto: `pkcs12`, `pkcs5`, `pkcs8`, `cms`, `der`, `x509-parser`; legacy
 algorithms behind features `rc2` / `des`; reads and writes). `aes`, `cbc`, `hmac`, `sha2` are already in the tree;
 new are mainly `x509-parser` (+ `nom`), `der`, `cms`, `rc2`, `des`, `rand`. No C code – cross builds stay as they are.
@@ -66,13 +66,15 @@ new are mainly `x509-parser` (+ `nom`), `der`, `cms`, `rc2`, `des`, `rand`. No C
   passphrase) until the timeout lock or quit – the lock forgets it like the other remembered secrets (`Auth::lock_now`).
 - Keys that cannot leave the Keychain (Secure Enclave, smart card / CryptoTokenKit, many MDM / SCEP profiles that set
   "not exportable") cannot be used through curl. The picker shows them greyed with "This key can't leave the
-  Keychain – MoleCP can't use it yet". **OK?** Supporting them needs TLS inside MoleCP with the key signing in the
+  Keychain – MoleCP can't use it yet" (backlog – user 2026-12-19). Supporting them needs TLS inside MoleCP with the key signing in the
   Keychain (a local bridge, e.g. rustls with a custom signer) – a second HTTP/TLS path next to curl (ADR 0034) and a
   much larger change → backlog, own ADR if wanted.
+- **Keep a copy** (user 2026-12-19): a checkbox under the chosen Keychain certificate, off by default – the exported
+  PKCS#12 is sealed in `secrets.bin` (entry `client-cert <SHA-256>`, protected like every other saved value, listed
+  in Settings → Logins & Keychain → Saved), so macOS asks once instead of every app run. Off by default because it
+  copies the key out of the Keychain. Several modules with the same certificate share one export / one copy.
 - Open: whether macOS offers "Always Allow" for the export prompt or asks for the login password every app run
-  (verify on the dev Mac, step 9). **OK?** If it asks every run: optionally keep the exported PKCS#12 sealed in
-  `secrets.bin` (protected like every other saved value) – off by default, because it copies the key out of the
-  Keychain.
+  (verify on the dev Mac).
 
 ### 4. Windows certificate store: Schannel uses it directly
 - Windows' `curl.exe` (Schannel) accepts `cert = "CurrentUser\MY\<SHA-1 thumbprint>"`: the key never leaves the
@@ -108,6 +110,8 @@ read when the user picks it (to show the details and check the passphrase) and a
 replace it – details refreshed, "the file changed" when the fingerprint differs).
 
 ## UX (Connections → the module → Your settings → Login; same in AI Assistants → Sources → APIs / Remote Servers)
+Mockup: `mockups/client-certificates.html` (7 screens: choice menu, Keychain picker, chosen certificate with Own CA
+and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store picker + Linux, messages).
 - **Certificate** row: `Choose…` opens a small choice (icon + text, rule 00): **File…** (`.p12`, `.pfx`, `.pem`,
   `.crt`) and, on macOS / Windows, **From Keychain…** / **From Certificate Store…**.
 - The store picker is a compact list like the browser's: name (CN), issuer, "valid until", greyed entries with the
@@ -122,8 +126,9 @@ replace it – details refreshed, "the file changed" when the fingerprint differ
 - No change for the team: the connection editor keeps the single "client certificate" checkbox.
 
 ## Steps
+- [x] Mockup `mockups/client-certificates.html` (2026-12-19).
 - [ ] ADR 0070 "Client certificates from files and system stores" (decisions 1–7, the rejected options, the
-      dependency) – after the user's OK on the points marked **OK?**.
+      dependency, the optional sealed copy).
 - [ ] Pure module for PKCS#12 / PEM (format detection, limits, details, passphrase check, normalized PKCS#12 with a
       random passphrase) – home: `molecp-api` (`api/src/client_cert.rs`; it already holds HTTP request building) or a
       small new pure crate; self-test cases in that crate's `self_test.rs`: modern / legacy (RC2, 3DES) PKCS#12, PEM
@@ -136,7 +141,8 @@ replace it – details refreshed, "the file changed" when the fingerprint differ
 - [ ] `engine/src/settings.rs`: `ClientIdentity` + CA choice, reading the old `clientCert` / `clientKey` keys; tests.
 - [ ] `data/src/http_login.rs`: build the curl options per call (`cert-type = P12`, `cert`, `pass` / Schannel store
       path, `cacert` from a `MemFile`); the `MemFile`s live in the request parts until curl ended; Keychain export
-      cached per app run, dropped on lock / quit; the Monitor's curl does not change.
+      cached per app run (one per certificate), dropped on lock / quit; "Keep a copy" seals it in `secrets.bin`
+      (`molecp_ssh::secrets::label` + Settings → Logins & Keychain list); the Monitor's curl does not change.
 - [ ] Error mapping for Test Login and AI calls (curl exit 35 / 56 / 58 + stderr, TLS alerts) with the next step.
 - [ ] App commands (`commands/servers/module_login.rs`): pick file (filter extended), list store identities / CAs,
       choose one, details of the current choice; nothing secret to the web view (the passphrase only goes to Rust).
@@ -166,8 +172,7 @@ replace it – details refreshed, "the file changed" when the fingerprint differ
   an MDM-installed / non-exportable identity is shown greyed, a Windows smart card certificate, the real server.
 
 ## Open points
-- The user's OK for: the new dependency `p12-keystore` (decision 2), non-exportable Keychain keys only as a backlog
-  item (decision 3), an optional sealed copy of an exported Keychain key (decision 3, only if macOS asks every run).
+- The mockup's review by the user (wording, where "Keep a copy" sits, the greyed entries).
 - Monitor checks (ADR 0058) have no client certificate today – same picker later?
 - Browsers preselect certificates by the CA names the server sends; MoleCP could probe the server and put matching
   certificates first – only if lists get long.

@@ -59,6 +59,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   Settings → Requirements / the module card instead of failing at the first call.
 - Test server: https with an own test CA (client certificates / `mtls`, `ca-file`), dynamic client registration and
   two combined header keys are not in `testenv/api` yet; NTLM / Kerberos need a domain – only the user can test them.
+- Client certificates whose key can't leave the store (Secure Enclave, smart card / CryptoTokenKit, MDM profiles
+  marked not exportable) on macOS, and Linux NSS databases / PKCS#11: need TLS inside MoleCP with the key signing in
+  the store (a local bridge next to curl) – out of `2026-12-client-certificates.md` (user, 2026-12-19); own ADR.
 - Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
   description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
 
