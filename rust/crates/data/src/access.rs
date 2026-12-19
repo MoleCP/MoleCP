@@ -84,6 +84,16 @@ pub trait SecretAccess: Send + Sync {
     fn save(&self, account: &str, value: &Secret);
     /// Removes the saved value and forgets it for this session.
     fn delete(&self, account: &str);
+    /// Counts the locks (timeout, "Lock now", key removal): values remembered beside the store – a client certificate
+    /// exported from the Keychain (ADR 0070) – are forgotten when it changed.
+    fn lock_generation(&self) -> u64 {
+        0
+    }
+    /// Runs something that shows a system prompt (the Keychain's export question), so the focused window gets the
+    /// focus back afterwards (rule 25: `focus::keep`).
+    fn system_prompt(&self, run: &mut dyn FnMut()) {
+        run();
+    }
 }
 
 /// Login, listing and reading of remote file sources (ADR 0037) – implemented by the app on top of the engine

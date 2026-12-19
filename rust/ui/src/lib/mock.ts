@@ -48,6 +48,9 @@ import type {
   UpdateAvailable,
   UpdateView,
   UploadStatus,
+  CertInfo,
+  CertState,
+  CertStoreEntry,
 } from "./api";
 import { phraseQuery, wordsQuery } from "./search";
 
@@ -587,7 +590,63 @@ function groupAi(gid: string): string[] {
 
 // ---------------------------------------------------------------- module logins (ADR 0034 addendum 2026-12-15)
 const mockLogins = new Map<string, NonNullable<ModuleLoginView["saved"]>>();
-const mockLoginFiles = new Map<string, Record<string, string>>();
+
+// ---------------------------------------------------------------- client certificates (ADR 0070)
+const YEAR = 365 * 86_400;
+const NOW = Math.floor(Date.UTC(2026, 11, 19) / 1000);
+function certInfo(name: string, issuer: string, until: number, extra: Partial<CertInfo> = {}): CertInfo {
+  const sha256 = Array.from(name + issuer).map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("").padEnd(64, "0").slice(0, 64);
+  return { name, subject: `CN=${name}, O=Shop`, issuer, notBefore: NOW - YEAR, notAfter: until, sha256, clientAuth: true, ca: false, ...extra };
+}
+const validity = (until: number): CertStoreEntry["validity"] =>
+  until < NOW ? { state: "expired" } : until - NOW < 30 * 86_400 ? { state: "expiring", days: Math.floor((until - NOW) / 86_400) } : { state: "valid" };
+const storeEntry = (info: CertInfo, place: string, unusable: string | null = null): CertStoreEntry => ({
+  info, validity: validity(info.notAfter), thumbprint: info.sha256.slice(0, 40), place, unusable,
+});
+const MOCK_IDENTITIES: CertStoreEntry[] = [
+  storeEntry(certInfo("Max Mustermann", "Shop Internal CA", NOW + 2 * YEAR), "Keychain"),
+  storeEntry(certInfo("max.mustermann@example.com", "Shop Partner CA", NOW + 21 * 86_400), "Keychain"),
+  storeEntry(certInfo("Max Mustermann (Device)", "Shop Device CA", NOW + YEAR), "Secure Enclave", "This key can't leave the Keychain – MoleCP can't use it yet"),
+  storeEntry(certInfo("Max Mustermann", "Shop Internal CA", NOW - 40 * 86_400), "Keychain", "Expired"),
+];
+const MOCK_CAS: CertStoreEntry[] = [
+  storeEntry(certInfo("Shop Internal CA", "Shop Internal CA", NOW + 8 * YEAR, { ca: true }), "Keychain"),
+  storeEntry(certInfo("Shop Test Root CA", "Shop Test Root CA", NOW + 15 * YEAR, { ca: true }), "Keychain"),
+];
+const mockCerts = new Map<string, CertState>();
+function certStateOf(key: string): CertState {
+  let st = mockCerts.get(key);
+  if (!st) {
+    st = { store: "keychain", files: true, certificate: null, ca: null };
+    mockCerts.set(key, st);
+  }
+  return st;
+}
+function certChoose(key: string, part: string, source: string, id: string | null): CertState {
+  const st = certStateOf(key);
+  const fileView = (file: string, info: CertInfo | null, more: Partial<NonNullable<CertState["certificate"]>> = {}) => ({
+    source: "file" as const, file, path: `~/certs/${file}`, keyPath: null, kind: "pkcs12" as const, info,
+    validity: info ? validity(info.notAfter) : null, needsKey: false, needsPass: true, keepCopy: null, problem: null, ...more,
+  });
+  if (part === "certificate") {
+    if (source === "none") st.certificate = null;
+    else if (source === "file") st.certificate = fileView("max-mustermann.p12", certInfo("Max Mustermann", "Shop Internal CA", NOW + 2 * YEAR));
+    else {
+      const e = MOCK_IDENTITIES.find((x) => x.info.sha256 === id || x.thumbprint === id);
+      st.certificate = e ? { source: source === "certStore" ? "certStore" : "keychain", file: null, path: null, keyPath: null, kind: null, info: e.info, validity: e.validity, needsKey: false, needsPass: false, keepCopy: false, problem: null } : null;
+    }
+  } else if (part === "key" && st.certificate) {
+    st.certificate = { ...st.certificate, keyPath: source === "none" ? null : "~/certs/client.key", needsKey: source === "none" };
+  } else if (part === "ca") {
+    if (source === "none") st.ca = null;
+    else if (source === "file") st.ca = { ...fileView("shop-ca.pem", MOCK_CAS[0]!.info), kind: "pem", needsPass: false };
+    else {
+      const e = MOCK_CAS.find((x) => x.info.sha256 === id);
+      st.ca = e ? { source: "keychain", file: null, path: null, keyPath: null, kind: null, info: e.info, validity: e.validity, needsKey: false, needsPass: false, keepCopy: null, problem: null } : null;
+    }
+  }
+  return st;
+}
 function moduleLoginView(a: Args): ModuleLoginView {
   const connection = str(a, "connection");
   const name = str(a, "module");
@@ -601,10 +660,8 @@ function moduleLoginView(a: Args): ModuleLoginView {
   const browser = ["oauth", "oauth-code", "oidc", "oauth-device"].includes(auth);
   const needsId = auth === "aws-sigv4" || (["basic", "digest", "ntlm"].includes(auth) && !m.api.user);
   const ready = auth === "none" || auth === "negotiate" ? true : browser ? saved.tokens : saved.secret && (!needsId || saved.id);
-  const files = mockLoginFiles.get(key) ?? {};
   return {
     key, auth, browser, mtls: m.api.mtls, user: m.api.user, saved, ready,
-    clientCert: files["clientCert"] ?? "", clientKey: files["clientKey"] ?? "", caFile: files["caFile"] ?? "",
     tunnelServer: m.tunnel ? connection : "", tunnelState: m.tunnel ? "connected" : "",
   };
 }
@@ -796,7 +853,7 @@ const apiModules: ApiModuleView[] = [
       apiOp("rotateKeys", "POST", "/admin/keys", "Rotate signing keys", ["admin"], { choice: "excluded", locked: true, excluded: "team rule tag:admin", offered: null }),
       apiOp("exportCustomers", "GET", "/customers/export", "Export all customers as CSV", ["customers"], { choice: "excluded", excluded: "your review", offered: null }),
     ],
-    pending: 1, unusedRules: [], secretSaved: true, idSaved: false, certPassSaved: false, loggedIn: false, clientCert: "", clientKey: "", caFile: "", warning: null,
+    pending: 1, unusedRules: [], secretSaved: true, idSaved: false, certPassSaved: false, loggedIn: false, warning: null,
   },
 ];
 function apiUpdate(key: string, change: (m: ApiModuleView) => void): ApiModuleView {
@@ -1538,12 +1595,6 @@ const handlers: Record<string, (a: Args) => unknown> = {
   api_write_access: (a) => apiUpdate(str(a, "key"), (m) => (m.writeAccess = a["on"] === true)),
   api_save_login: (a) => apiUpdate(str(a, "key"), (m) => (m.secretSaved = a["clear"] === true ? false : m.secretSaved || !!a["secret"])),
   api_login: (a) => apiUpdate(str(a, "key"), (m) => (m.loggedIn = true)),
-  api_pick_file: (a) => apiUpdate(str(a, "key"), (m) => {
-    const path = a["clear"] === true ? "" : "~/certs/billing-client.pem";
-    if (a["file"] === "caFile") m.caFile = path;
-    else if (a["file"] === "clientKey") m.clientKey = path;
-    else m.clientCert = path;
-  }),
   module_login: (a) => moduleLoginView(a),
   module_login_save: (a) => {
     const v = moduleLoginView(a);
@@ -1562,12 +1613,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (v.ready === false) return { outcome: "failed", text: v.browser ? "Not logged in – click Log in first" : "No value saved – enter it and click Save first" };
     return str(a, "kind") === "mcp" ? { outcome: "ok", text: "Login accepted – the server offers 4 tools" } : { outcome: "ok", text: "Login accepted – GET /openapi.json answered HTTP 200" };
   },
-  module_login_pick_file: (a) => {
-    const v = moduleLoginView(a);
-    const path = a["clear"] === true ? "" : "~/certs/client.pem";
-    mockLoginFiles.set(v.key, { ...(mockLoginFiles.get(v.key) ?? {}), [str(a, "file")]: path });
-    return moduleLoginView(a);
+  cert_state: (a) => certStateOf(str(a, "key")),
+  cert_choose: (a) => certChoose(str(a, "key"), str(a, "part"), str(a, "source"), typeof a["id"] === "string" ? a["id"] : null),
+  cert_keep_copy: (a) => {
+    const st = certStateOf(str(a, "key"));
+    if (st.certificate) st.certificate.keepCopy = a["keep"] === true;
+    return st;
   },
+  cert_store_list: (a) => (str(a, "part") === "ca" ? MOCK_CAS : MOCK_IDENTITIES),
   remote_mcp_list: () => [...remoteServers, dataMcpView()],
   // like the app: the login fetches the tools right away
   remote_mcp_login: (a) =>

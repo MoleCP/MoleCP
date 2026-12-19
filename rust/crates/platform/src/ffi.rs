@@ -6,6 +6,10 @@
 #[cfg(unix)]
 pub mod auth;
 
+/// Keychain export of a client certificate (ADR 0070) – `ffi/keychain.rs`.
+#[cfg(target_os = "macos")]
+pub mod keychain;
+
 /// Win32 calls (ADR 0064) – `ffi/windows.rs`.
 #[cfg(windows)]
 pub mod windows;

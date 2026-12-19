@@ -57,8 +57,16 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Data tab: `GET` operations that return lists as tables (through `remote_data`'s JSON → rows), like MCP servers.
 - Requirements: `ntlm`, `negotiate` and `aws-sigv4` need curl with that feature – read `curl -V` and say it in
   Settings → Requirements / the module card instead of failing at the first call.
-- Test server: https with an own test CA (client certificates / `mtls`, `ca-file`), dynamic client registration and
-  two combined header keys are not in `testenv/api` yet; NTLM / Kerberos need a domain – only the user can test them.
+- Test server: https with an own test CA (client certificates / `mtls`, own CA), dynamic client registration and
+  two combined header keys are not in `testenv/api` yet (client certificates are covered by the local
+  `crates/data/tests/client_cert_e2e.rs`, ADR 0070); NTLM / Kerberos need a domain – only the user can test them.
+- Client certificates whose key can't leave the store (Secure Enclave, smart card / CryptoTokenKit, MDM profiles
+  marked not exportable) on macOS, and Linux NSS databases / PKCS#11: need TLS inside MoleCP with the key signing in
+  the store (a local bridge next to curl) – out of `2026-12-client-certificates.md` (user, 2026-12-19); own ADR.
+- Client certificates (ADR 0070): "Copy Diagnostics" could name the kind of choice and its validity per module (never
+  a path's content or a fingerprint list); browsers put certificates first whose CA the server names – only if lists
+  get long. Windows: an "Import into Certificate Store…" button for a `.p12` / `.pfx` (today the user double-clicks
+  the file – files themselves can't be used there, ADR 0070); it changes the user's store, so only on request.
 - Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
   description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
 

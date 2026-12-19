@@ -130,7 +130,8 @@ connections:
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /
   excluded); `exclude` from the file cannot be undone on a device. Device settings (`apiModules`: review, write
   access, client certificate / key / CA file) and login values (`api <connection id>/<module>` in `secrets.bin`)
-  never go into the file. `mtls: yes` asks for a client certificate on the device.
+  never go into the file. `mtls: yes` asks for a client certificate on the device (ADR 0070: a `.p12` / `.pfx` or PEM file, a macOS Keychain
+  identity or a Windows store certificate – chosen per device in `TlsFiles`, never in the file).
 
 - `cloud:` (ADR 0047) instead of a network route: `type: aws-ssm`, `region`, optional `profile`; `host` is the
   instance id (`i-…` / `mi-…`), no `via` with it. Rendered as a fixed `ProxyCommand` (`aws ssm start-session …`,

@@ -5,10 +5,11 @@
 // exclusions locked). Only reviewed, unchanged operations reach AI assistants; excluded ones stay invisible and are
 // refused.
 import { computed, ref } from "vue";
-import { api, type ApiAccess, type ApiModuleView } from "../../lib/api";
+import { api, type ApiAccess, type ApiModuleView, type CertState } from "../../lib/api";
 import { wordsQuery } from "../../lib/search";
 import { thisDevice } from "../../lib/platform";
 import { API_AUTH } from "../../stores/connections";
+import CertificateRows from "../servers/CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
@@ -25,6 +26,10 @@ const choices = ref<Record<string, ApiAccess>>({});
 const secret = ref("");
 const keyId = ref("");
 const certPass = ref("");
+const certRows = ref<InstanceType<typeof CertificateRows> | null>(null);
+const certState = ref<CertState | null>(null);
+/** The chosen certificate file is encrypted (PKCS#12 / encrypted PEM key) – or a passphrase is saved already. */
+const needsPass = computed(() => props.module.mtls && (!!certState.value?.certificate?.needsPass || props.module.certPassSaved === true));
 
 async function run(what: string, f: () => Promise<ApiModuleView | null>) {
   busy.value = what;
@@ -61,7 +66,7 @@ const saved = (v: boolean | null) => (v === null ? "locked" : v ? "saved" : "not
 function saveLogin() {
   const [s, i, c] = [secret.value, keyId.value, certPass.value];
   secret.value = keyId.value = certPass.value = "";
-  void run("login-save", () => api.apiSaveLogin(m().key, s || null, i || null, c || null, false));
+  void run("login-save", () => api.apiSaveLogin(m().key, s || null, i || null, c || null, false)).then(() => certRows.value?.load());
 }
 
 const choice = (id: string, fallback: ApiAccess) => choices.value[id] ?? fallback;
@@ -158,26 +163,13 @@ const size = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} 
         ><Icon name="trash" />Forget Login</button>
       </div>
       <p v-if="deviceCode" class="small row selectable">Confirm the code <b class="mono">{{ deviceCode.userCode }}</b> on {{ deviceCode.url }}</p>
-      <div v-if="secretLabel || module.auth === 'aws-sigv4' || module.mtls" class="row fields">
+      <div v-if="secretLabel || module.auth === 'aws-sigv4' || needsPass" class="row fields">
         <input v-if="module.auth === 'aws-sigv4'" v-model="keyId" :placeholder="`Access key id (${saved(module.idSaved)})`" autocomplete="off" />
         <PasswordInput v-if="secretLabel" v-model="secret" :placeholder="`${secretLabel} (${saved(module.secretSaved)})`" autocomplete="off" />
-        <PasswordInput v-if="module.mtls" v-model="certPass" :placeholder="`Key passphrase (${saved(module.certPassSaved)})`" autocomplete="off" />
+        <PasswordInput v-if="needsPass" v-model="certPass" :placeholder="`Key passphrase (${saved(module.certPassSaved)})`" autocomplete="off" />
         <button class="btn" :disabled="busy !== null || !(secret || keyId || certPass)" @click="saveLogin()"><Icon name="key" />Save</button>
       </div>
-      <div v-if="module.mtls" class="row files small">
-        <span class="muted">Certificate:</span>
-        <span class="selectable mono grow ellipsis">{{ module.clientCert || "not chosen" }}</span>
-        <button class="link" @click="run('cert', () => api.apiPickFile(module.key, 'clientCert', false))">Choose…</button>
-        <span class="muted">Key:</span>
-        <span class="selectable mono ellipsis">{{ module.clientKey || "in the certificate file" }}</span>
-        <button class="link" @click="run('key', () => api.apiPickFile(module.key, 'clientKey', false))">Choose…</button>
-      </div>
-      <div class="row files small">
-        <span class="muted">Own CA:</span>
-        <span class="selectable mono grow ellipsis">{{ module.caFile || "system certificates" }}</span>
-        <button class="link" v-tip="'For an internal TLS certificate – the check is never switched off'" @click="run('ca', () => api.apiPickFile(module.key, 'caFile', false))">Choose…</button>
-        <button v-if="module.caFile" class="link" @click="run('ca', () => api.apiPickFile(module.key, 'caFile', true))">Remove</button>
-      </div>
+      <CertificateRows ref="certRows" owner="api" :owner-key="module.key" :mtls="module.mtls" plain @state="certState = $event" />
     </div>
 
     <div class="row write">

@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Client Certificates – Mockup</title>
+<!-- Mockup only (not app code) for ../2026-12-client-certificates.md: client certificates of MCP / API modules from .p12 /
+     PEM files, the macOS Keychain and the Windows certificate store. Styling copies the tokens of rust/ui/src/style.css
+     and the icon paths of components/ui/Icon.vue. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; font-size: 13px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 980px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  /* window chrome */
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; font-size: 13px; color: #4a4a4a; margin-right: 52px; }
+  /* new parts */
+  .new { position: relative; background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; }
+  /* connections page */
+  .page { display: grid; grid-template-columns: 270px 1fr; height: 690px; }
+  .clist { border-right: 0.5px solid var(--line-strong); display: flex; flex-direction: column; background: var(--bg); }
+  .clist .tools { display: flex; gap: 6px; padding: 8px; border-bottom: 0.5px solid var(--line-strong); align-items: center; }
+  .clist .grp { padding: 8px 10px 3px; }
+  .crow { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: 6px; margin: 0 6px; }
+  .crow.sel { background: var(--row-select); }
+  .crow .name { font-weight: 500; }
+  .chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+  .chip { display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 5px; border-radius: 4px; background: var(--pane); border: 0.5px solid var(--line-strong); font-size: 11px; color: var(--fg); white-space: nowrap; }
+  .chip.team { color: var(--muted); background: transparent; }
+  .chip.personal { border-style: dashed; color: var(--muted); }
+  .chip .mt { color: var(--accent); display: inline-flex; align-items: center; gap: 2px; }
+  .chip.dim { opacity: .35; }
+  .form { background: var(--pane); overflow: hidden; display: flex; flex-direction: column; }
+  .form .fhead { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 0.5px solid var(--line-strong); }
+  .form .fbody { padding: 10px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+  .fsec { display: flex; flex-direction: column; gap: 6px; }
+  .frow { display: grid; grid-template-columns: 110px 1fr; column-gap: 10px; align-items: center; min-height: 22px; }
+  .frow > .l { text-align: right; color: var(--muted); }
+  .frow > .c { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+  .tag { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 3px 0 6px; border-radius: 10px; background: var(--accent-soft); color: var(--fg); font-size: 12px; }
+  .tag .x { color: var(--muted); display: inline-flex; padding: 0 2px; }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; height: 20px; }
+  .seg span { padding: 0 8px; display: inline-flex; align-items: center; font-size: 11.5px; background: var(--button); border-right: 0.5px solid var(--button-line); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .module { border: 0.5px solid var(--line-strong); border-radius: 7px; background: var(--pane); }
+  .module.personal { border-style: dashed; }
+  .module.problem { border-color: var(--orange); box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 20%, transparent); }
+  .mhead { display: flex; align-items: center; gap: 7px; padding: 6px 8px; }
+  .mhead .mtitle { font-weight: 600; }
+  .mbody { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 6px; border-top: 0.5px solid var(--line); }
+  .sw { width: 26px; height: 15px; border-radius: 8px; background: var(--green); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; right: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; }
+  .mteams { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .mteams.own { color: var(--accent); }
+  .warnline { display: flex; gap: 6px; align-items: flex-start; color: var(--orange); font-size: 12px; padding: 0 10px 8px; }
+  .savebar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 0.5px solid var(--line-strong); margin-top: auto; }
+  /* modal */
+  .modal { width: 560px; background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+  .modal .mh { padding: 12px 16px 6px; font-weight: 600; font-size: 13.5px; }
+  .modal .mb { padding: 4px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .modal .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 0.5px solid var(--line-strong); }
+  .elist { border: 0.5px solid var(--line-strong); border-radius: 6px; padding: 4px; display: flex; flex-direction: column; }
+  .eitem { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 5px; }
+  .eitem.out { color: var(--faint); }
+  .count { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .count b { color: var(--fg); font-weight: 500; }
+  .rv { border: 0.5px solid var(--line-strong); border-radius: 7px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+  .rv .accent { color: var(--accent); }
+  .risk { color: var(--orange); gap: 5px; }
+  .keep { color: var(--green); gap: 5px; align-items: flex-start; }
+  /* panel */
+  .panel { width: 340px; background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+  .panel .ph { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  .panel .search { flex: 1; height: 24px; border-radius: 6px; border: 0.5px solid var(--field-line); display: flex; align-items: center; gap: 6px; padding: 0 7px; color: var(--faint); }
+  .panel .team { padding: 0 10px 8px; display: flex; align-items: center; gap: 6px; }
+  .prow { display: flex; align-items: center; gap: 8px; padding: 5px 10px; }
+  .prow.sub { padding-left: 30px; font-size: 12px; }
+  .prow .nm { font-weight: 500; }
+  /* yaml */
+  pre.yaml { margin: 0; background: #1e1f24; color: #d6d6dc; border-radius: 10px; padding: 12px 14px; font: 12px/1.5 var(--mono); box-shadow: var(--shadow); }
+  pre.yaml .k { color: #8ab4f8; }
+  pre.yaml .c { color: #7d8590; }
+  pre.yaml .n { background: rgba(61,139,255,.22); border-radius: 3px; outline: 1px dashed rgba(61,139,255,.7); }
+  pre.yaml .gone { color: #6b6f78; text-decoration: line-through; }
+  /* annotations */
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n.q { background: #eaf2ff; border-color: #a9c6f5; }
+  .num { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: #e0a800; color: #fff; font-weight: 700; font-size: 11px; align-items: center; justify-content: center; margin-right: 5px; }
+  .q .num { background: #3d7be0; }
+</style>
+<style>
+  /* client certificate mockup */
+  .form, .form .fbody { overflow: visible; }
+  .lcard { border: 0.5px solid var(--line-strong); border-radius: 7px; background: var(--pane); padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; }
+  .lcard .frow { grid-template-columns: 96px 1fr; }
+  .ys { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: .02em; display: flex; align-items: center; gap: 6px; }
+  .menu { position: absolute; z-index: 6; width: 250px; background: var(--pane); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; }
+  .menu .mi.hl { background: var(--accent); color: #fff; }
+  .menu .mi.hl .muted { color: rgba(255,255,255,.8); }
+  .menu .sep { height: .5px; background: var(--line); margin: 3px 6px; }
+  .ident { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--green) 9%, var(--pane)); border: .5px solid color-mix(in srgb, var(--green) 40%, transparent); max-width: 100%; }
+  .ident.warn { background: color-mix(in srgb, var(--orange) 9%, var(--pane)); border-color: color-mix(in srgb, var(--orange) 45%, transparent); }
+  .ident b { font-weight: 600; }
+  .src { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); border: .5px solid var(--line-strong); border-radius: 4px; padding: 0 4px; height: 16px; }
+  .picker { width: 620px; }
+  .picker .mb { display: flex; flex-direction: column; gap: 8px; }
+  .picker .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 0.5px solid var(--line-strong); }
+  .plist { border: .5px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .pi { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: .5px solid var(--line); }
+  .pi:last-child { border-bottom: none; }
+  .pi.sel { background: var(--row-select); }
+  .pi.off { color: var(--faint); }
+  .pi.off .why { color: var(--muted); }
+  .pi .ic { color: var(--accent); display: flex; }
+  .pi.off .ic { color: var(--faint); }
+  .pi .why { font-size: 11.5px; display: flex; align-items: center; gap: 4px; }
+  .msg { display: flex; gap: 7px; align-items: flex-start; font-size: 12px; padding: 6px 8px; border-radius: 6px; background: var(--pane); border: .5px solid var(--line-strong); }
+  .msg .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .msgs { display: flex; flex-direction: column; gap: 6px; width: 640px; }
+  /* macOS system prompt (illustrative) */
+  .sys { width: 380px; background: #f2f2f2; border-radius: 12px; box-shadow: var(--shadow); padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; font-size: 12.5px; flex: none; }
+  .sys .lk { width: 46px; height: 46px; border-radius: 10px; background: linear-gradient(#d7d7dc, #b9b9c0); display: flex; align-items: center; justify-content: center; color: #555; }
+  .sys input { width: 100%; height: 24px; }
+  .sys .bs { display: flex; gap: 6px; width: 100%; }
+  .sys .bs .btn { flex: 1; justify-content: center; }
+  /* windows chrome */
+  .wbar { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 0 0 12px; background: #fff; border-bottom: .5px solid var(--line-strong); font-size: 12px; }
+  .wbar .wb { width: 44px; height: 30px; display: inline-flex; align-items: center; justify-content: center; color: #333; }
+  .win.w10 { border-radius: 8px; }
+  .entries { border: .5px solid var(--line-strong); border-radius: 6px; background: var(--pane); }
+  .entries .e { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: .5px solid var(--line); }
+  .entries .e:last-child { border-bottom: none; }
+  /* monitor check editor (components/monitor/CheckEditor.vue) */
+  .ce { width: 640px; overflow: visible; }
+  .ce .grid { display: grid; grid-template-columns: 82px 1fr; gap: 8px 12px; align-items: baseline; }
+  .ce .lbl { text-align: right; }
+  .ce .colx { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .ce .wide { display: flex; gap: 6px; align-items: center; }
+  .ce .wide input { flex: 1; min-width: 0; }
+  .ce .sect { font-weight: 600; margin-top: 4px; padding-top: 8px; border-top: 0.5px solid var(--line); }
+  .ce .rule { display: grid; grid-template-columns: 18px 100px 170px 1fr 22px; gap: 6px; align-items: center; }
+  .optlist { position: absolute; z-index: 6; width: 300px; background: var(--pane); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; font-size: 12.5px; }
+  .optlist .g { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; padding: 5px 8px 2px; }
+  .optlist .o { padding: 3px 8px 3px 20px; border-radius: 4px; display: flex; justify-content: space-between; gap: 8px; }
+  .optlist .o.on { background: var(--accent); color: #fff; }
+  .optlist .o.nw::after { content: "new"; font-size: 10px; color: var(--accent); }
+  .optlist .o.on.nw::after { color: #fff; }
+  .optlist .o.off { color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+const P = {
+  server: "M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  terminal: "M1.5 2.5h13v11h-13zM4 6l2.5 2L4 10M8 10.5h4",
+  cert: "M1.5 2.5h13v8.5h-5M1.5 2.5v8.5h4M4 5h8M4 7.5h3.5M10.5 8a1.8 1.8 0 1 0 .01 0zM9.6 11.2l-.6 3.3 1.5-.9 1.5.9-.6-3.3",
+  key: "M10.5 8a3.5 3.5 0 1 0-3.3-2.3L1.5 11.5v3h3v-1.5H6V11.5h1.5l1.2-1.2A3.5 3.5 0 0 0 10.5 8zM11 4.5h.01",
+  file: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13",
+  card: "M1.5 3.5h13v9h-13zM3.5 6h3v3h-3zM9 6.5h3.5M9 9h2",
+  lock: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  lockOpen: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  plug: "M6 1.5v3M10 1.5v3M4.5 4.5h7v3a3.5 3.5 0 0 1-7 0zM8 11v3.5",
+  person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  check: "M3 8.5 6.5 12 13 4.5",
+  checkCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  xCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5.5 5.5l5 5M10.5 5.5l-5 5",
+  x: "M4 4l8 8M12 4l-8 8",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  clock: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 4v4l2.5 1.5",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  search: "M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5",
+  chevron: "M4 6l4 4 4-4",
+  plus: "M8 3v10M3 8h10",
+  minus: "M3 8h10",
+  square: "M3.5 3.5h9v9h-9z",
+  folder: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+};
+const I = (n, s = 14, extra = "") => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" ${extra}><path d="${P[n]}"/></svg>`;
+const chrome = (title) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${title}</span></div>`;
+const wchrome = (title) => `<div class="wbar">${I("sparkles", 13)}<span class="grow">${title}</span><span class="wb">${I("minus", 12)}</span><span class="wb">${I("square", 11)}</span><span class="wb">${I("x", 12)}</span></div>`;
+const frow = (l, c, cls = "") => `<div class="frow ${cls}"><span class="l">${l}</span><span class="c">${c}</span></div>`;
+const side = (notes) => `<div class="side">${notes.map(([n, t, q]) => `<div class="n ${q ? "q" : ""}"><span class="num">${n}</span>${t}</div>`).join("")}</div>`;
+const src = (kind) => ({ keychain: `<span class="src">${I("key", 10)}Keychain</span>`, file: `<span class="src">${I("file", 10)}File</span>`, store: `<span class="src">${I("shield", 10)}Certificate Store</span>` })[kind];
+
+// Fictional example (rule 50): an MCP server of the shop that wants OAuth + a client certificate.
+const ME = { cn: "Max Mustermann", issuer: "Shop Issuing CA 1", until: "2027-06-30" };
+
+/* ---------- the login part of the module (Connections → module → Your settings) ---------- */
+function login({ cert = "none", ca = "none", remember = false, test = null, menu = false, passphrase = null, keyRow = false, note = "" } = {}) {
+  let certRow;
+  if (cert === "none") {
+    certRow = `<span class="muted small">not chosen</span><button class="btn small new" style="padding-right:5px">${I("cert", 12)}Choose…${I("chevron", 11)}</button>`;
+  } else if (cert === "keychain") {
+    certRow = `<span class="ident new">${I("cert", 13)}<b>${ME.cn}</b><span class="muted small">${ME.issuer} · valid until ${ME.until}</span>${src("keychain")}</span><button class="link small">Change…</button><button class="link small">Remove</button>`;
+  } else if (cert === "p12") {
+    certRow = `<span class="ident new">${I("cert", 13)}<b>${ME.cn}</b><span class="muted small">${ME.issuer} · valid until ${ME.until}</span>${src("file")}</span><button class="link small">Change…</button><button class="link small">Remove</button>
+      <span class="muted small mono" style="flex-basis:100%">~/Documents/certs/max-mustermann.p12</span>`;
+  } else if (cert === "pem") {
+    certRow = `<span class="ident new">${I("cert", 13)}<b>${ME.cn}</b><span class="muted small">${ME.issuer} · valid until ${ME.until}</span>${src("file")}</span><button class="link small">Change…</button><button class="link small">Remove</button>
+      <span class="muted small mono" style="flex-basis:100%">~/certs/max.crt</span>`;
+  } else if (cert === "expiring") {
+    certRow = `<span class="ident warn new">${I("cert", 13)}<b>${ME.cn}</b><span class="orange small">expires in 12 days (2027-01-01)</span>${src("keychain")}</span><button class="link small">Change…</button><button class="link small">Remove</button>`;
+  } else if (cert === "store") {
+    certRow = `<span class="ident new">${I("card", 13)}<b>${ME.cn}</b><span class="muted small">${ME.issuer} · valid until ${ME.until} · on a smart card</span>${src("store")}</span><button class="link small">Change…</button><button class="link small">Remove</button>`;
+  }
+  const caRow = ca === "none"
+    ? `<span class="muted small">system certificates</span><button class="btn small" style="padding-right:5px">Choose…${I("chevron", 11)}</button>`
+    : `<span class="ident new">${I("shield", 13)}<b>Shop Root CA</b><span class="muted small">valid until 2035-12-31</span>${src("keychain")}</span><button class="link small">Change…</button><button class="link small">Remove</button>`;
+  const passRow = passphrase === null ? "" : frow("", `<span class="new row" style="padding:2px 4px;gap:6px"><input type="password" value="${passphrase === "wrong" ? "xxxxxxxx" : ""}" placeholder="Passphrase of the .p12 file" class="${passphrase === "wrong" ? "attention" : ""}" style="width:220px">${I("lockOpen", 13, 'style="color:var(--muted)"')}<button class="btn small">${I("key", 12)}Save</button></span>
+     ${passphrase === "wrong" ? `<span class="red small row" style="gap:4px;flex-basis:100%">${I("xCircle", 12)}The passphrase does not open max-mustermann.p12 – nothing was saved.</span>` : passphrase === "saved" ? `<span class="green small row" style="gap:4px">${I("lockOpen", 12)}saved</span>` : `<span class="muted small" style="flex-basis:100%">Checked right away – the file is read on this computer only.</span>`}`);
+  const keyLine = keyRow ? frow("Key", `<span class="muted small mono">~/certs/max.key</span><span class="muted small">(PEM, encrypted – passphrase saved)</span><button class="link small">Choose…</button>`, "new") : "";
+  const rememberLine = cert === "keychain" || cert === "expiring" ? frow("", `<label class="check small new" style="padding:2px 6px"><input type="checkbox" ${remember ? "checked" : ""}>Keep a copy with my saved values, so macOS asks only once</label><span class="faint" title="">${I("info", 12)}</span>`) : "";
+  const testLine = test === "ok" ? frow("", `<span class="small row green" style="gap:4px">${I("checkCircle", 12)}Logged in with ${ME.cn} – 14 tools</span>`)
+    : test === "refused" ? frow("", `<span class="small row red" style="gap:4px">${I("xCircle", 12)}The server refused the certificate (TLS alert “unknown CA”) – it does not accept certificates of ${ME.issuer}.</span>`) : "";
+  return `<div class="lcard" style="position:relative">
+    <span class="ys">${I("person", 12)}Your settings</span>
+    ${frow("Login", `<span class="small">OAuth + client certificate</span><span class="small row green" style="gap:4px">${I("lockOpen", 12)}logged in</span><span class="muted small">· your values – only in this computer's secret store</span>`)}
+    ${frow("Certificate", certRow)}
+    ${passRow}${keyLine}${rememberLine}
+    ${frow("Own CA", caRow)}
+    ${frow("", `<button class="btn">${I("person")}Log in Again…</button><button class="btn">${I("plug")}Test Login</button><button class="btn">${I("trash")}Forget Login</button>`)}
+    ${testLine}
+    ${note}
+    ${menu ? `<div class="menu" style="left:190px;top:84px">
+      <div class="mi">${I("file")}<div class="col"><span>File…</span><span class="muted small">.p12, .pfx, .pem, .crt</span></div></div>
+      <div class="mi hl">${I("key")}<div class="col"><span>From Keychain…</span><span class="muted small">the certificates your browser offers</span></div></div>
+    </div>` : ""}
+  </div>`;
+}
+
+function editorWith(loginHtml, { width = 1000 } = {}) {
+  return `<div class="win" style="width:${width}px">${chrome("MoleCP – Connections")}
+  <div class="page" style="height:auto;min-height:520px">
+    <div class="clist">
+      <div class="tools"><input type="search" placeholder="Filter" style="flex:1"></div>
+      <div class="grp section-title">Shop</div>
+      <div class="crow sel"><span class="muted">${I("sparkles")}</span><div class="col grow"><span class="name">shop-assistant</span><span class="muted small ellipsis">https://mcp.shop.example.com/mcp</span></div></div>
+      <div class="crow"><span class="muted">${I("server")}</span><div class="col grow"><span class="name">shop-app1</span><span class="muted small ellipsis">app1.shop.example.com · via ShopJump</span></div></div>
+    </div>
+    <div class="form">
+      <div class="fhead">${I("sparkles")}<b>shop-assistant</b><span class="muted small">MCP server, reached directly</span></div>
+      <div class="fbody">
+        <div class="module"><div class="mhead"><span class="sw"></span>${I("sparkles")}<span class="mtitle">MCP server <span class="mono" style="font-weight:400">assistant</span></span><span class="muted small ellipsis grow">https://mcp.shop.example.com/mcp</span></div>
+          <div class="mbody">
+            ${frow("URL", `<input value="https://mcp.shop.example.com/mcp" style="width:320px">`)}
+            ${frow("Login", `<select style="width:180px"><option>OAuth (the server's own)</option></select><label class="check"><input type="checkbox" checked>client certificate</label><span class="muted small">each user chooses it in Your settings – unchanged</span>`)}
+            ${loginHtml}
+          </div></div>
+      </div>
+    </div>
+  </div></div>`;
+}
+
+/* ---------- pickers ---------- */
+const ITEMS = [
+  { cn: ME.cn, sub: `${ME.issuer} · valid until ${ME.until}`, where: "login", sel: true },
+  { cn: "Max Mustermann (Device)", sub: "Shop Device CA · valid until 2027-09-01", where: "System", off: "lock", why: "Its key can't leave the Keychain (installed by your organization's profile) – MoleCP can't use it yet" },
+  { cn: "Max Mustermann", sub: "Shop Issuing CA 1 · expired 2025-11-30", where: "login", off: "clock", why: "Expired" },
+  { cn: "max.mustermann@example.com", sub: "Example Mail CA · valid until 2027-02-01", where: "login", off: "info", why: "Only for e-mail, not for logins" },
+];
+function picker({ title, intro, items = ITEMS, foot, w = false, smart = false }) {
+  const list = items.map((it) => `<div class="pi ${it.sel ? "sel" : ""} ${it.off ? "off" : ""}">
+      <span class="ic">${I(it.card ? "card" : "cert", 16)}</span>
+      <div class="col"><span><b style="font-weight:${it.off ? 400 : 600}">${it.cn}</b></span><span class="small ${it.off ? "" : "muted"}">${it.sub}</span>${it.off ? `<span class="why">${I(it.off, 11)}${it.why}</span>` : it.note ? `<span class="why muted">${I("info", 11)}${it.note}</span>` : ""}</div>
+      <span class="muted small">${it.where}</span></div>`).join("");
+  return `<div class="${w ? "win w10" : "modal"} picker" style="${w ? "width:620px" : ""}">
+    ${w ? wchrome("MoleCP – Choose a Certificate") : `<div class="mh row">${I("key")}Choose a Certificate from the Keychain</div>`}
+    <div class="mb" style="${w ? "padding:12px 16px 10px;background:var(--pane)" : ""}">
+      <span class="muted small">${intro}</span>
+      <div class="row"><input type="search" placeholder="Search name or issuer (a | b)" style="flex:1"><label class="check small"><input type="checkbox" checked>Show certificates MoleCP can't use (${items.filter((i) => i.off).length})</label></div>
+      <div class="plist">${list}</div>
+      <span class="muted small row" style="gap:5px;align-items:flex-start">${I("info", 12)}<span>${foot}</span></span>
+    </div>
+    <div class="mf" style="${w ? "background:var(--pane)" : ""}"><button class="btn">Cancel</button><button class="btn primary">${I("check", 12)}Use Certificate</button></div>
+  </div>`;
+}
+
+/* ---------- Monitor: New / Edit Check with the module logins ---------- */
+function checkEditor({ open = false } = {}) {
+  const kinds = [
+    ["", [["None", false]]],
+    ["Key or token", [["API key (header, query, cookie)", true], ["Bearer token", false]]],
+    ["User + password", [["Basic", false], ["Digest", true], ["NTLM", true], ["Kerberos (your system's ticket)", true]]],
+    ["OAuth", [["Client credentials", false, true]]],
+    ["Other", [["AWS Signature V4", true]]],
+  ];
+  const list = kinds.map(([g, os]) => `${g ? `<div class="g">${g}</div>` : ""}${os.map(([o, nw, on]) => `<div class="o ${nw ? "nw" : ""} ${on ? "on" : ""}">${o}</div>`).join("")}`).join("")
+    + `<div class="g">Need a browser – not for checks</div><div class="o off">Browser login, device code, OpenID Connect</div>`;
+  return `<div class="modal ce" style="position:relative">
+    <div class="mh">Edit Check</div>
+    <div class="mb">
+      <div class="grid">
+        <span class="lbl">Name</span><input value="Shop assistant health">
+        <span class="lbl">Depends on</span><div class="colx"><select style="align-self:flex-start;width:260px"><option>Nothing – direct request</option></select></div>
+        <span class="lbl">URL</span><input class="mono" value="https://mcp.shop.example.com/health">
+        <span class="lbl">Every</span><div class="row"><select><option>5 minutes</option></select><span class="muted">timeout</span><select><option>20 s</option></select><label class="check"><input type="checkbox" checked>Active</label></div>
+        <span class="lbl">Login</span>
+        <div class="colx new" style="padding:6px">
+          <div class="row"><select style="width:240px"><option>OAuth client credentials</option></select><label class="check"><input type="checkbox" checked>client certificate</label></div>
+          <div class="wide"><span class="muted">Token URL</span><input class="mono" value="https://login.shop.example.com/oauth/token"></div>
+          <div class="wide"><span class="muted">Client id</span><input value="shop-monitor"><span class="muted">Scopes</span><input value="health.read"></div>
+          <div class="wide"><span class="muted">Client secret</span><input type="password" placeholder="saved – type to replace"></div>
+          <div class="wide"><span class="muted" style="width:72px">Certificate</span><span class="ident">${I("cert", 13)}<b>${ME.cn}</b><span class="muted small">valid until ${ME.until}</span>${src("keychain")}</span><button class="link small">Change…</button></div>
+          <div class="wide"><span class="muted" style="width:72px">Own CA</span><span class="ident">${I("shield", 13)}<b>Shop Root CA</b>${src("keychain")}</span><button class="link small">Change…</button></div>
+          <span class="muted small">Saved in your secret store – never exported. Sent only to this URL's host and the token URL. Certificate and CA are chosen on this computer; an export or a copy of the check leaves them out.</span>
+        </div>
+      </div>
+      <div class="sect">Rules <span class="muted small" style="font-weight:400">– the highest matching level wins</span></div>
+      <div class="rule"><span class="red">${I("xCircle", 13)}</span><select><option>Failure</option></select><select><option>Unreachable</option></select><span class="muted small">no value</span><button class="icon-btn grey">${I("x")}</button></div>
+      <div class="rule"><span class="orange">${I("warning", 13)}</span><select><option>Warning</option></select><select><option>Certificate expires in</option></select><input value="14"><button class="icon-btn grey">${I("x")}</button></div>
+    </div>
+    <div class="mf"><button class="btn">${I("plug", 12)}Test</button><span class="spacer"></span><button class="btn">Cancel</button><button class="btn primary">${I("check", 12)}Save</button></div>
+    ${open ? `<div class="optlist" style="left:112px;top:180px">${list}</div>` : ""}
+  </div>`;
+}
+
+/* ---------- shots ---------- */
+const shots = [
+  ["s1", "1 · Connections → MCP module → Your settings: “Choose…” offers the file or the Keychain",
+   "The team's connection keeps saying only “client certificate”. Each user picks theirs here. macOS: File… or From Keychain… – Windows: File… or From Certificate Store… – Linux: only File… (a plain button, no menu). Dashed = new.",
+   `<div class="stage">${editorWith(login({ menu: true }))}${side([
+     ["1", "Today this row is a PEM path + a separate key path. The menu replaces both “Choose…” links."],
+     ["2", "“From Keychain…” is the browser's way: pick from what is there, nothing to export or convert."],
+     ["3", "The file kind is detected by its content, not by the extension – a .crt that holds PKCS#12 works too."],
+   ])}</div>`],
+
+  ["s2", "2 · From Keychain… – the same certificates the browser shows",
+   "Listing needs no password. Only certificates with a private key are offered; the others are shown greyed with the reason (switch them off with the checkbox). Search with | like every filter.",
+   `<div class="stage">${picker({
+     title: "Keychain",
+     intro: "Certificates with a private key from your keychains. The first login per app run asks macOS to let MoleCP use the key.",
+     foot: "MoleCP remembers the certificate's fingerprint, not its name – a renewed certificate shows up as “no longer in the Keychain, choose the new one”.",
+   })}${side([
+     ["1", "Greyed with a lock: keys that can't leave the Keychain (Secure Enclave, smart card, many company profiles). They need TLS inside MoleCP – backlog, as decided."],
+     ["2", "Expired and e-mail-only certificates are listed so nobody wonders where they went."],
+     ["?", "If your certificate came from a company profile (MDM), it is probably the locked kind – check in Keychain Access: certificate → key → “Get Info” → Access Control.", true],
+   ])}</div>`],
+
+  ["s3", "3 · After the choice – what is used, until when, from where",
+   "The row shows name · issuer · validity · source. No key file and no passphrase for a Keychain certificate. “Own CA” offers the Keychain too – an internal server's certificate is usually issued by a CA the browser trusts through the Keychain but curl doesn't.",
+   `<div class="stage">${login({ cert: "keychain", ca: "keychain", remember: false, test: "ok" })}${side([
+     ["1", "Keep a copy (your choice “Option in secrets.bin”): off by default. On: the exported certificate is sealed in secrets.bin like your other saved values, so macOS asks once instead of every app run. It shows up in Settings → Logins & Keychain and can be removed there."],
+     ["2", "Own CA → From Keychain… lists the CAs marked as trusted in your keychains (public data, no prompt). Windows needs no choice here – Schannel already trusts the Windows store."],
+   ])}</div>`],
+
+  ["s4", "4 · Files as they were handed out: .p12 / .pfx and PEM",
+   "Top left: a .p12 that needs its passphrase – checked when saving. Top right: wrong passphrase – said right there, not at the first AI call. Bottom left: a PEM certificate without the key inside – only then the Key row appears.",
+   `<div style="display:grid;grid-template-columns:680px 680px;gap:16px 26px;align-items:start">
+     ${login({ cert: "p12", passphrase: "empty" })}
+     ${login({ cert: "p12", passphrase: "wrong" })}
+     ${login({ cert: "pem", keyRow: true })}
+     ${side([
+       ["1", "A .p12 / .pfx is read on this computer when you pick it: name, issuer and validity are shown at once, old encryptions (RC2, 3DES) included – no openssl, no conversion."],
+       ["2", "The passphrase goes to the secret store only after it opened the file."],
+       ["3", "PEM still works: with the key inside the file there is no Key row; an encrypted key uses the same passphrase field."],
+     ])}
+   </div>`],
+
+  ["s5", "5 · First use per app run: macOS asks once",
+   "When the first login or AI call needs the certificate, macOS asks whether MoleCP may use the key (wording and buttons are macOS's – to be checked on the dev Mac). The window that had the focus gets it back afterwards (focus::keep).",
+   `<div class="stage" style="align-items:flex-start">
+     <div class="sys"><div class="lk">${I("lock", 26)}</div><b>MoleCP wants to export key “${ME.cn}” from your keychain.</b><span class="muted">To allow this, enter the “login” keychain password.</span><input type="password" value="xxxxxxxxxx"><div class="bs"><button class="btn">Always Allow</button><button class="btn">Deny</button><button class="btn primary">Allow</button></div><span class="faint small">illustrative – the real prompt is drawn by macOS</span></div>
+     <div class="col" style="gap:8px;width:430px">
+       <span class="section-title">Settings → Logins &amp; Keychain → Saved</span>
+       <div class="entries">
+         <div class="e">${I("key")}<span class="grow">Passphrase · id_ed25519</span><button class="icon-btn grey">${I("trash")}</button></div>
+         <div class="e">${I("key")}<span class="grow">Login · shop-assistant / assistant</span><button class="icon-btn grey">${I("trash")}</button></div>
+         <div class="e new">${I("cert")}<span class="grow">Client certificate · ${ME.cn} <span class="muted small">(copy from the Keychain)</span></span><button class="icon-btn grey">${I("trash")}</button></div>
+       </div>
+       <span class="muted small">Only with “Keep a copy” on. Without it the export lives in memory and is forgotten at the timeout lock or quit – the next app run asks again.</span>
+     </div>
+     ${side([
+       ["1", "Denied or cancelled → the call fails with “macOS did not allow using the certificate – try again”; nothing is removed."],
+       ["2", "Several modules with the same certificate share one export – one prompt, not one per module."],
+     ])}
+   </div>`],
+
+  ["s6", "6 · Windows: From Certificate Store… (Linux: files only)",
+   "Windows' curl uses the store directly: no export, the key never leaves Windows – smart cards and non-exportable keys work (Windows asks for the card's PIN itself). Linux has no common store for apps; the row offers only “Choose File…”.",
+   `<div class="stage" style="align-items:flex-start">${picker({
+     w: true, title: "Store",
+     intro: "Current user › Personal – certificates with a private key that allow client logins.",
+     items: [
+       { cn: ME.cn, sub: `${ME.issuer} · valid until ${ME.until}`, where: "Personal", sel: true },
+       { cn: "Max Mustermann", sub: "Shop Smart Card CA · valid until 2028-03-31", where: "Smart card", card: true, note: "Windows asks for the card's PIN when it is used" },
+       { cn: "Max Mustermann", sub: "Shop Issuing CA 1 · expired 2025-11-30", where: "Personal", off: "clock", why: "Expired" },
+     ],
+     foot: "MoleCP stores only the store and the thumbprint. Nothing is exported.",
+   })}
+   <div class="col" style="gap:8px;width:470px">
+     <span class="section-title">Linux</span>
+     <div class="lcard">${frow("Certificate", `<span class="muted small">not chosen</span><button class="btn small new">${I("file", 12)}Choose File…</button><span class="muted small">.p12, .pfx, .pem, .crt</span>`)}${frow("Own CA", `<span class="muted small">system certificates</span><button class="link small">Choose File…</button>`)}</div>
+   </div></div>`],
+
+  ["s7", "7 · Messages that say what to do (Test Login, AI calls, Sources)",
+   "Each failure names the cause and the next step instead of a curl exit code.",
+   `<div class="stage"><div class="msgs">
+     <div class="msg"><span class="red">${I("xCircle")}</span><div class="t"><b>The server refused the certificate</b><span class="muted">TLS alert “unknown CA” – mcp.shop.example.com does not accept certificates of ${ME.issuer}. Is it the one your browser uses for this site?</span></div></div>
+     <div class="msg"><span class="orange">${I("warning")}</span><div class="t"><b>The server wants a client certificate</b><span class="muted">This connection doesn't ask for one. Ask whoever maintains the team's connections to tick “client certificate” for the module.</span></div></div>
+     <div class="msg"><span class="orange">${I("cert")}</span><div class="t"><b>${ME.cn} is no longer in the Keychain</b><span class="muted">Renewed or removed. <button class="link small">Choose…</button> the new one.</span></div></div>
+     <div class="msg"><span class="orange">${I("shield")}</span><div class="t"><b>The server's own certificate is not trusted</b><span class="muted">Issued by “Shop Root CA”, which curl doesn't know. <button class="link small">Own CA → From Keychain…</button> – the check is never switched off.</span></div></div>
+     <div class="msg"><span class="red">${I("key")}</span><div class="t"><b>Certificate and key don't belong together</b><span class="muted">~/certs/max.key is not the key of ~/certs/max.crt.</span></div></div>
+     <div class="msg"><span class="muted">${I("refresh")}</span><div class="t"><b>The file changed since you chose it</b><span class="muted">max-mustermann.p12 now holds a certificate valid until 2028-01-31 – used from now on.</span></div></div>
+     <div class="msg"><span class="orange">${I("clock")}</span><div class="t"><b>Expires in 12 days</b><span class="muted">Shown in the row (right), on the module in AI Assistants → Sources and in “Copy Diagnostics”. Expired = red, calls are not sent.</span></div></div>
+   </div>${login({ cert: "expiring", ca: "keychain", remember: true })}</div>`],
+
+  ["s8", "8 · Monitor → Edit Check: the same logins as an API module",
+   "Left: the login list – the API module's kinds that need nobody at the screen (“new” = not in the Monitor today); browser logins are listed greyed with the reason. Right: OAuth client credentials plus a client certificate and the server's CA from the Keychain. Existing checks and monitors.yaml files keep working unchanged.",
+   `<div class="stage" style="align-items:flex-start">${checkEditor({ open: true })}${checkEditor()}${side([
+     ["1", "One implementation: the Monitor takes its login parts from the same code as API and MCP modules – a new login kind or the certificate picker reaches all three."],
+     ["2", "monitors.yaml stays version 1 while only none / bearer / basic / OAuth client credentials are used, so an export still opens in older builds."],
+     ["3", "An imported check with “client certificate” stays paused until you choose yours here."],
+   ])}</div>`],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div>${html}</div>`).join("");
+</script>
+</body>
+</html>

@@ -752,9 +752,6 @@ export interface ModuleLoginView {
   saved: { secret: boolean; id: boolean; certPass: boolean; tokens: boolean } | null;
   /** Everything the kind needs is saved; null = cannot tell (locked). */
   ready: boolean | null;
-  clientCert: string;
-  clientKey: string;
-  caFile: string;
   /** Server id of the tunnel ("" = direct). */
   tunnelServer: string;
   tunnelState: string;
@@ -951,10 +948,51 @@ export interface ApiModuleView {
   idSaved: boolean | null;
   certPassSaved: boolean | null;
   loggedIn: boolean | null;
-  clientCert: string;
-  clientKey: string;
-  caFile: string;
   warning: string | null;
+}
+/** Client certificates (ADR 0070). */
+export type CertOwner = "api" | "mcp" | "monitor";
+export type CertPart = "certificate" | "key" | "ca";
+export type CertSource = "file" | "keychain" | "certStore" | "none";
+export interface CertInfo {
+  name: string;
+  subject: string;
+  issuer: string;
+  /** Unix seconds. */
+  notBefore: number;
+  notAfter: number;
+  sha256: string;
+  clientAuth: boolean;
+  ca: boolean;
+}
+export type CertValidity = { state: "valid" } | { state: "expiring"; days: number } | { state: "expired" } | { state: "notYetValid" };
+export interface CertView {
+  source: "file" | "keychain" | "certStore";
+  file: string | null;
+  path: string | null;
+  keyPath: string | null;
+  kind: "pkcs12" | "pem" | "der" | null;
+  info: CertInfo | null;
+  validity: CertValidity | null;
+  needsKey: boolean;
+  needsPass: boolean;
+  /** null = locked, cannot tell. */
+  keepCopy: boolean | null;
+  problem: string | null;
+}
+export interface CertState {
+  store: "keychain" | "certStore" | null;
+  /** A client certificate may come from a file (false on Windows: its curl can't use one – the store instead). */
+  files: boolean;
+  certificate: CertView | null;
+  ca: CertView | null;
+}
+export interface CertStoreEntry {
+  info: CertInfo;
+  validity: CertValidity;
+  thumbprint: string;
+  place: string;
+  unusable: string | null;
 }
 export type SummaryConsent = "ask" | "always" | "session" | "never";
 export interface FileSourceView {
@@ -1571,6 +1609,7 @@ const b = (ref: BrowserRef) => ({ server: ref.server, sftp: ref.sftp });
 
 // ---------- Monitor (ADR 0058) ----------
 export type MonitorLevel = "ok" | "notice" | "warning" | "failure" | "blocker";
+export type MonitorAuthKind = "none" | "api-key" | "bearer" | "basic" | "digest" | "ntlm" | "negotiate" | "oauth-client" | "aws-sigv4";
 export type MonitorState = MonitorLevel | "paused" | "waiting" | "broken" | "login" | "locked" | "pending";
 export type MonitorMcp = "off" | "status" | "content";
 
@@ -1640,7 +1679,11 @@ export interface CheckDraft {
   interval: number;
   timeout: number;
   active: boolean;
-  auth: { kind: "none" | "bearer" | "basic" | "oauth"; user: string; tokenUrl: string; clientId: string; scope: string };
+  /** The module logins without a browser (ADR 0070); `scope` = scopes separated by spaces. */
+  auth: {
+    kind: MonitorAuthKind; user: string; tokenUrl: string; clientId: string; scope: string;
+    keyIn: "" | "header" | "query" | "cookie"; keyName: string; region: string; service: string; mtls: boolean;
+  };
   rules: MonitorRuleDraft[];
   notify: { enabled: boolean; from: Exclude<MonitorLevel, "ok">; after: number; recovery: boolean };
   mcp: MonitorMcp;
@@ -1717,8 +1760,11 @@ export const api = {
   monitorState: () => call<MonitorView>("monitor_state"),
   monitorDraft: (id: string | null) => call<CheckDraft>("monitor_draft", { id }),
   monitorDependencies: () => call<DependencyOption[]>("monitor_dependencies"),
-  monitorSave: (draft: CheckDraft, secret: string | null) => call<string>("monitor_save", { draft, secret }),
-  monitorTest: (draft: CheckDraft, secret: string | null) => call<MonitorTestResult>("monitor_test", { draft, secret }),
+  /** Login values go to Rust once and never come back (null keeps the saved one). */
+  monitorSave: (draft: CheckDraft, secret: string | null, id: string | null, certPass: string | null) =>
+    call<string>("monitor_save", { draft, secret, id, certPass }),
+  monitorTest: (draft: CheckDraft, secret: string | null, id: string | null, certPass: string | null) =>
+    call<MonitorTestResult>("monitor_test", { draft, secret, id, certPass }),
   monitorDelete: (id: string) => call<void>("monitor_delete", { id }),
   monitorOrder: (ids: string[]) => call<void>("monitor_order", { ids }),
   monitorSetActive: (id: string, active: boolean) => call<void>("monitor_set_active", { id, active }),
@@ -1806,7 +1852,6 @@ export const api = {
   apiSaveLogin: (key: string, secret: string | null, id: string | null, certPass: string | null, clear: boolean) =>
     call<ApiModuleView>("api_save_login", { key, secret, id, certPass, clear }),
   apiLogin: (key: string) => call<ApiModuleView>("api_login", { key }),
-  apiPickFile: (key: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) => call<ApiModuleView>("api_pick_file", { key, file, clear }),
   /** Connections → an API / MCP module → Your settings → Login (ADR 0034 addendum 2026-12-15). Values go to Rust once
    * and never come back; empty = keep, clear = remove all. */
   moduleLogin: (kind: LoginModuleKind, connection: string, module: string) =>
@@ -1817,8 +1862,13 @@ export const api = {
     call<ModuleLoginView>("module_login_browser", { kind, connection, module }),
   moduleLoginTest: (kind: LoginModuleKind, connection: string, module: string) =>
     call<ModuleLoginTest>("module_login_test", { kind, connection, module }),
-  moduleLoginPickFile: (kind: LoginModuleKind, connection: string, module: string, file: "clientCert" | "clientKey" | "caFile", clear: boolean) =>
-    call<ModuleLoginView>("module_login_pick_file", { kind, connection, module, file, clear }),
+  /** The Certificate / Own CA rows of a login (ADR 0070): public certificate details only. `key` = the module key
+   * (`<connection id>/<module>`) or the Monitor check id. */
+  certState: (owner: CertOwner, key: string) => call<CertState>("cert_state", { owner, key }),
+  certChoose: (owner: CertOwner, key: string, part: CertPart, source: CertSource, id: string | null) =>
+    call<CertState>("cert_choose", { owner, key, part, source, id }),
+  certKeepCopy: (owner: CertOwner, key: string, keep: boolean) => call<CertState>("cert_keep_copy", { owner, key, keep }),
+  certStoreList: (part: CertPart) => call<CertStoreEntry[]>("cert_store_list", { part }),
   remoteMcpList: () => call<RemoteServerView[]>("remote_mcp_list"),
   remoteMcpLogin: (key: string) => call<RemoteServerView>("remote_mcp_login", { key }),
   remoteMcpLogout: (key: string) => call<RemoteServerView>("remote_mcp_logout", { key }),

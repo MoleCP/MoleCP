@@ -36,6 +36,54 @@ pub fn run(c: &mut Checks) {
     descriptions(c);
     excluded(c, &spec);
     requests(c, &spec);
+    client_certs(c);
+}
+
+/// Client certificate files (ADR 0070): read by content, old encryptions opened, a wrong passphrase is a value (no
+/// panic, nothing saved), the PKCS#12 for curl opens only with its new passphrase, hostile files are refused.
+fn client_certs(c: &mut Checks) {
+    use crate::client_cert::{CertError, FileKind, detect, normalize_pkcs12, read_pem, read_pkcs12};
+    const PASS: &str = "Straße-1";
+    let legacy = include_bytes!("testdata/client-legacy.p12");
+    let modern = include_bytes!("testdata/client-modern.p12");
+    c.expect(
+        detect(legacy) == Ok(FileKind::Pkcs12) && detect(include_bytes!("testdata/client.pem")) == Ok(FileKind::Pem),
+        "client cert: the file kind comes from the content",
+    );
+    c.expect(
+        read_pkcs12(legacy, PASS).is_ok_and(|id| id.info.name == "Max Mustermann") && read_pkcs12(modern, PASS).is_ok(),
+        "client cert: RC2 / 3DES and AES PKCS#12 files are read",
+    );
+    c.expect(
+        read_pkcs12(modern, "Strasse-1") == Err(CertError::WrongPassphrase),
+        "client cert: a wrong passphrase is reported, not guessed",
+    );
+    let pass = crate::client_cert::passphrase(&[3; 24]);
+    c.expect(
+        normalize_pkcs12(legacy, PASS, &pass).is_ok_and(|out| {
+            read_pkcs12(&out, &pass).is_ok() && read_pkcs12(&out, PASS) == Err(CertError::WrongPassphrase)
+        }),
+        "client cert: the file for curl is encrypted again under the app's passphrase",
+    );
+    let mut cut = legacy.to_vec();
+    cut.truncate(cut.len() / 2);
+    c.expect(
+        read_pkcs12(&cut, PASS).is_err()
+            && detect(&vec![b'a'; crate::client_cert::MAX_FILE_BYTES + 1]) == Err(CertError::TooLarge)
+            && read_pem(b"-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n").is_err(),
+        "client cert: cut, oversized and broken files are refused",
+    );
+    let crafted = crate::client_cert::CertInfo::of_der(&[0x30, 0x03, 0x02, 0x01, 0x03]);
+    c.expect(crafted.is_err(), "client cert: a PFX header alone is no certificate");
+    let explain = crate::client_cert::explain_tls_error;
+    c.expect(
+        explain("curl: (56) OpenSSL SSL_read: error:0A00045C:SSL routines::tlsv13 alert certificate required")
+            .is_some_and(|t| t.contains("asks for a client certificate"))
+            && explain("SSL certificate problem: unable to get local issuer certificate")
+                .is_some_and(|t| t.contains("Own CA"))
+            && explain("Could not resolve host: api.example.com").is_none(),
+        "client cert: TLS errors name the next step, other errors stay as they are",
+    );
 }
 
 fn params(v: &Value) -> Map<String, Value> {
@@ -160,7 +208,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 13);
+        assert_eq!(c.results.len(), 20);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

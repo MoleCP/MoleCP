@@ -16,14 +16,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use molecp_core::monitor::{
-    self as pure, Auth, CertInfo, Check, Condition, Dependency, Level, McpAccess, MessageLog, MonitorFile, Notify,
-    Outcome, Response, Rule,
+    self as pure, CertInfo, Check, Condition, Dependency, Level, McpAccess, MessageLog, MonitorFile, Notify, Outcome,
+    Response, Rule,
 };
 use molecp_core::search::SearchQuery;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::access::{SecretAccess, StoredSecret, TunnelInfo, TunnelStatus};
+use crate::http_login::{self, HttpSecret, LoginError, Logins, Parts};
 use crate::remote::{self, Request};
 
 /// Requests at the same time – a long list of checks must not flood the network or the servers.
@@ -159,6 +160,8 @@ pub struct DependencyDraft {
     pub label: String,
 }
 
+/// A check's login in the editor (ADR 0070): the keys of an API module's login. `scope` holds the scopes separated by
+/// spaces; `kind` is `HttpAuth::as_str` (`oauth` of older builds = `oauth-client`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthDraft {
@@ -171,6 +174,87 @@ pub struct AuthDraft {
     pub client_id: String,
     #[serde(default)]
     pub scope: String,
+    #[serde(default)]
+    pub key_in: String,
+    #[serde(default)]
+    pub key_name: String,
+    #[serde(default)]
+    pub region: String,
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub mtls: bool,
+}
+
+impl AuthDraft {
+    fn of(a: &pure::HttpLogin) -> Self {
+        let text = |v: &Option<String>| v.clone().unwrap_or_default();
+        Self {
+            kind: a.auth.as_str().into(),
+            user: text(&a.user),
+            token_url: text(&a.token_url),
+            client_id: text(&a.client_id),
+            scope: a.scopes.join(" "),
+            key_in: a.key_in.map(|k| k.as_str().to_owned()).unwrap_or_default(),
+            key_name: text(&a.key_name),
+            region: text(&a.region),
+            service: text(&a.service),
+            mtls: a.client_cert,
+        }
+    }
+
+    fn to_login(&self) -> Result<pure::HttpLogin, String> {
+        use pure::HttpAuth as A;
+        let opt = |v: &str| Some(v.trim().to_owned()).filter(|v| !v.is_empty());
+        let auth = match self.kind.as_str() {
+            "" | "none" => pure::HttpAuth::None,
+            "oauth" => pure::HttpAuth::OauthClient,
+            k => pure::HttpAuth::parse(k)
+                .filter(|a| pure::login_offered(*a))
+                .ok_or_else(|| format!("Unknown login “{k}”"))?,
+        };
+        let key_in = match self.key_in.as_str() {
+            "" => None,
+            k => Some(molecp_core::connections::ApiKeyIn::parse(k).ok_or_else(|| format!("Unknown key place “{k}”"))?),
+        };
+        let uses = |kinds: &[pure::HttpAuth]| kinds.contains(&auth);
+        Ok(pure::HttpLogin {
+            auth,
+            key_in: key_in.filter(|_| uses(&[A::ApiKey])),
+            key_name: opt(&self.key_name).filter(|_| uses(&[A::ApiKey])),
+            user: opt(&self.user).filter(|_| uses(&[A::Basic, A::Digest, A::Ntlm])),
+            token_url: opt(&self.token_url).filter(|_| uses(&[A::OauthClient])),
+            client_id: opt(&self.client_id).filter(|_| uses(&[A::OauthClient])),
+            scopes: if uses(&[A::OauthClient]) {
+                self.scope.split_whitespace().map(str::to_owned).collect()
+            } else {
+                Vec::new()
+            },
+            region: opt(&self.region).filter(|_| uses(&[A::AwsSigv4])),
+            service: opt(&self.service).filter(|_| uses(&[A::AwsSigv4])),
+            client_cert: self.mtls,
+            ..pure::HttpLogin::default()
+        })
+    }
+}
+
+/// Login values typed in the editor – sent to Rust once, never back.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Typed<'a> {
+    /// Key, token, password, client secret or AWS secret access key.
+    pub secret: Option<&'a str>,
+    /// User name (basic / digest / NTLM without one in the check) or AWS access key id.
+    pub id: Option<&'a str>,
+    /// Passphrase of the client certificate.
+    pub cert_pass: Option<&'a str>,
+}
+
+impl Typed<'_> {
+    fn any(&self) -> bool {
+        [self.secret, self.id, self.cert_pass]
+            .iter()
+            .any(|v| v.is_some_and(|v| !v.trim().is_empty()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,32 +277,7 @@ pub struct NotifyDraft {
 
 impl CheckDraft {
     fn of(c: &Check, secret_saved: bool) -> Self {
-        let auth = match &c.auth {
-            Auth::None => AuthDraft {
-                kind: "none".into(),
-                ..AuthDraft::default()
-            },
-            Auth::Bearer => AuthDraft {
-                kind: "bearer".into(),
-                ..AuthDraft::default()
-            },
-            Auth::Basic { user } => AuthDraft {
-                kind: "basic".into(),
-                user: user.clone(),
-                ..AuthDraft::default()
-            },
-            Auth::OAuth {
-                token_url,
-                client_id,
-                scope,
-            } => AuthDraft {
-                kind: "oauth".into(),
-                token_url: token_url.clone(),
-                client_id: client_id.clone(),
-                scope: scope.clone(),
-                ..AuthDraft::default()
-            },
-        };
+        let auth = AuthDraft::of(&c.auth);
         Self {
             id: c.id.clone(),
             name: c.name.clone(),
@@ -254,19 +313,7 @@ impl CheckDraft {
 
     /// The check this draft describes – checked like a loaded file (`Check::problem`).
     pub fn to_check(&self) -> Result<Check, String> {
-        let auth = match self.auth.kind.as_str() {
-            "none" | "" => Auth::None,
-            "bearer" => Auth::Bearer,
-            "basic" => Auth::Basic {
-                user: self.auth.user.trim().to_owned(),
-            },
-            "oauth" => Auth::OAuth {
-                token_url: self.auth.token_url.trim().to_owned(),
-                client_id: self.auth.client_id.trim().to_owned(),
-                scope: self.auth.scope.trim().to_owned(),
-            },
-            other => return Err(format!("Unknown login “{other}”")),
-        };
+        let auth = self.auth.to_login()?;
         let mut rules = Vec::new();
         for r in &self.rules {
             let level = Level::parse(&r.level).ok_or_else(|| format!("Unknown level “{}”", r.level))?;
@@ -362,6 +409,8 @@ enum Blocked {
     Broken(String),
     Login,
     Locked,
+    /// `mtls: yes` without a certificate chosen on this device (an imported check, ADR 0070).
+    Certificate,
 }
 
 #[derive(Debug, Clone)]
@@ -389,8 +438,6 @@ struct State {
     messages: MessageLog,
     hash: Option<String>,
     script_rendered: bool,
-    /// OAuth access token and its end (memory only).
-    token: Option<(String, i64)>,
 }
 
 #[derive(Debug, Default)]
@@ -410,6 +457,8 @@ pub struct Monitor {
     path: PathBuf,
     app: Arc<dyn TunnelInfo>,
     secrets: Arc<dyn SecretAccess>,
+    /// The module logins (ADR 0070): OAuth client credentials tokens in memory, by `monitor <id>`.
+    logins: Logins,
     inner: Mutex<Inner>,
     wake: Condvar,
     on_change: Mutex<Option<Hook>>,
@@ -437,6 +486,7 @@ impl Monitor {
             path,
             app,
             secrets,
+            logins: Logins::default(),
             inner: Mutex::new(Inner::default()),
             wake: Condvar::new(),
             on_change: Mutex::new(None),
@@ -548,13 +598,11 @@ impl Monitor {
         let mut notice = None;
         if let Some(check) = check {
             let previous_hash = locked(&self.inner).states.get(id).and_then(|s| s.hash.clone());
-            let token = locked(&self.inner).states.get(id).and_then(|s| s.token.clone());
-            let run = self.execute(&check, previous_hash.as_deref(), token);
+            let run = self.execute(&check, previous_hash.as_deref(), None);
             let now = molecp_platform::time::unix_now();
             let mut inner = locked(&self.inner);
             let state = inner.states.entry(id.to_owned()).or_default();
             state.next = now + i64::from(check.interval);
-            state.token = run.token;
             match run.result {
                 Err(blocked) => {
                     state.last = Some(LastRun {
@@ -610,73 +658,75 @@ impl Monitor {
         self.changed();
     }
 
-    /// Dependency, login and request of one check – also "Test Now" of an unsaved draft.
-    fn execute(&self, check: &Check, previous_hash: Option<&str>, token: Option<(String, i64)>) -> Run {
-        let blocked = |b: Blocked, token| Run { result: Err(b), token };
+    /// Dependency, login and request of one check – also "Test Now" of an unsaved draft. `typed`: values typed in the
+    /// editor and not saved yet ("Test"), over the saved ones.
+    fn execute(&self, check: &Check, previous_hash: Option<&str>, typed: Option<Typed<'_>>) -> Run {
+        let blocked = |b: Blocked| Run { result: Err(b) };
         let port = match &check.dependency {
             None => None,
             Some(d) => match self.resolve(d) {
-                Dep::Missing => return blocked(Blocked::Broken(d.label.clone()), token),
-                Dep::Down(label) => return blocked(Blocked::Waiting(label), token),
+                Dep::Missing => return blocked(Blocked::Broken(d.label.clone())),
+                Dep::Down(label) => return blocked(Blocked::Waiting(label)),
                 Dep::Up(port) => Some(port),
             },
-        };
-        let secret = if check.auth.needs_secret() {
-            match self.secrets.stored_secret(&pure::secret_account(&check.id), false) {
-                StoredSecret::Found(s) => Some(s.expose().to_owned()),
-                StoredSecret::NotSaved => return blocked(Blocked::Login, token),
-                StoredSecret::Locked | StoredSecret::Unreadable => return blocked(Blocked::Locked, token),
-            }
-        } else {
-            None
         };
         let Some(curl) = molecp_engine::config::Tools::curl() else {
             return Run {
                 result: Ok(Done::failed("curl is not installed (MoleCP → Requirements)")),
-                token,
             };
         };
-        let url = pure::resolved_url(&check.url, port);
-        let mut token = token;
-        let basic = match (&check.auth, &secret) {
-            (Auth::Basic { user }, Some(p)) => Some(format!("{user}:{p}")),
-            _ => None,
-        };
-        let header = match (&check.auth, secret) {
-            (Auth::Bearer, Some(s)) => Some(format!("Authorization: Bearer {s}")),
-            (
-                Auth::OAuth {
-                    token_url,
-                    client_id,
-                    scope,
-                },
-                Some(s),
-            ) => {
-                let now = molecp_platform::time::unix_now();
-                let valid = token
-                    .as_ref()
-                    .filter(|(_, end)| *end > now + 30)
-                    .map(|(t, _)| t.clone());
-                let access = match valid {
-                    Some(t) => t,
-                    None => match oauth_token(&curl, token_url, client_id, &s, scope) {
-                        Ok((t, seconds)) => {
-                            token = Some((t.clone(), now + seconds));
-                            t
-                        }
-                        Err(e) => {
-                            return Run {
-                                result: Ok(Done::failed(&format!("OAuth login failed – {e}"))),
-                                token: None,
-                            };
-                        }
-                    },
-                };
-                Some(format!("Authorization: Bearer {access}"))
+        let account = pure::secret_account(&check.id);
+        let interactive = typed.is_some();
+        let needs_saved = pure::needs_secret(&check.auth) || check.auth.client_cert;
+        let mut secret = if needs_saved {
+            match http_login::read(self.secrets.as_ref(), &account, interactive) {
+                Ok(s) => s,
+                Err(_) => return blocked(Blocked::Locked),
             }
-            _ => None,
+        } else {
+            HttpSecret::default()
         };
-        let (response, body_len, cert) = fetch(&curl, &url, check.timeout, header.as_deref(), basic.as_deref());
+        if let Some(t) = typed {
+            for (field, value) in [
+                (&mut secret.secret, t.secret),
+                (&mut secret.id, t.id),
+                (&mut secret.cert_pass, t.cert_pass),
+            ] {
+                if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
+                    v.clone_into(field);
+                }
+            }
+        }
+        let tls = self
+            .app
+            .settings()
+            .monitor_checks
+            .get(&check.id)
+            .map(|d| d.tls.clone())
+            .unwrap_or_default();
+        let parts = match self.logins.parts_with(
+            &curl,
+            self.secrets.as_ref(),
+            &account,
+            &check.auth,
+            &tls,
+            interactive,
+            &secret,
+        ) {
+            Ok(p) => p,
+            Err(LoginError::NeedsLogin) => return blocked(Blocked::Login),
+            Err(LoginError::Locked) => return blocked(Blocked::Locked),
+            Err(LoginError::Failed(text)) if text.contains("not chosen") => {
+                return blocked(Blocked::Certificate);
+            }
+            Err(LoginError::Failed(text)) => {
+                return Run {
+                    result: Ok(Done::failed(&text)),
+                };
+            }
+        };
+        let url = pure::resolved_url(&check.url, port);
+        let (response, body_len, cert) = fetch(&curl, &url, check.timeout, parts);
         let outcome = pure::evaluate(check, &response, previous_hash);
         let script_rendered = response.error.is_none() && pure::looks_script_rendered(body_len, &response.text);
         Run {
@@ -686,7 +736,6 @@ impl Monitor {
                 cert,
                 script_rendered,
             }),
-            token,
         }
     }
 
@@ -750,7 +799,7 @@ impl Monitor {
     }
 
     fn secret_saved(&self, check: &Check) -> bool {
-        check.auth.needs_secret()
+        (pure::needs_secret(&check.auth) || check.auth.client_cert)
             && !matches!(
                 self.secrets.stored_secret(&pure::secret_account(&check.id), false),
                 StoredSecret::NotSaved
@@ -899,14 +948,14 @@ impl Monitor {
         })?;
         let keep_login = old
             .as_ref()
-            .is_some_and(|o| o.auth.kind() == check.auth.kind() && o.hosts() == check.hosts());
+            .is_some_and(|o| o.auth.auth == check.auth.auth && o.hosts() == check.hosts());
         if !keep_login {
             self.secrets.delete(&pure::secret_account(&id));
         }
+        self.logins.forget(&pure::secret_account(&id));
         self.forget_messages(old.as_ref(), &check);
         let mut inner = locked(&self.inner);
         let state = inner.states.entry(id.clone()).or_default();
-        state.token = None;
         state.requested = check.active;
         state.next = 0;
         drop(inner);
@@ -914,15 +963,26 @@ impl Monitor {
         Ok(id)
     }
 
-    /// Saves a check from the editor. `secret`: a new token / password / client secret (`None` keeps the saved one).
-    /// Returns the id. The check runs right after (when active).
-    pub fn save(&self, draft: &CheckDraft, secret: Option<&str>) -> Result<String, String> {
+    /// Saves a check from the editor. `typed`: new login values (empty fields keep the saved ones). Returns the id.
+    /// The check runs right after (when active). A certificate passphrase must open the chosen file (ADR 0070).
+    pub fn save(&self, draft: &CheckDraft, typed: Typed<'_>) -> Result<String, String> {
         let check = draft.to_check()?;
         let id = check.id.clone();
+        let account = pure::secret_account(&id);
+        if let Some(pass) = typed.cert_pass.filter(|p| !p.trim().is_empty()) {
+            let tls = self
+                .app
+                .settings()
+                .monitor_checks
+                .get(&id)
+                .map(|d| d.tls.clone())
+                .unwrap_or_default();
+            crate::client_cert::check_passphrase(&tls, pass.trim())?;
+        }
         let old = locked(&self.inner).file.find(&id).cloned();
         let keep_login = old
             .as_ref()
-            .is_some_and(|old| old.auth.kind() == check.auth.kind() && old.hosts() == check.hosts());
+            .is_some_and(|old| old.auth.auth == check.auth.auth && old.hosts() == check.hosts());
         self.update(|f| {
             match f.checks.iter_mut().find(|c| c.id == check.id) {
                 Some(c) => *c = check.clone(),
@@ -930,20 +990,28 @@ impl Monitor {
             }
             Ok(())
         })?;
-        let account = pure::secret_account(&id);
-        match secret.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(value) if check.auth.needs_secret() => {
-                self.secrets
-                    .save(&account, &crate::access::Secret::new(value.to_owned()));
-            }
+        let uses_values = pure::needs_secret(&check.auth) || check.auth.client_cert;
+        if !uses_values || !keep_login {
             // another login kind or another host: the old value must not be sent there
-            _ if !check.auth.needs_secret() || !keep_login => self.secrets.delete(&account),
-            _ => {}
+            self.secrets.delete(&account);
         }
+        if uses_values && typed.any() {
+            fn trimmed(v: Option<&str>) -> Option<&str> {
+                v.map(str::trim).filter(|v| !v.is_empty())
+            }
+            http_login::save_values(
+                self.secrets.as_ref(),
+                &account,
+                trimmed(typed.secret),
+                trimmed(typed.id),
+                trimmed(typed.cert_pass),
+                false,
+            )?;
+        }
+        self.logins.forget(&account);
         self.forget_messages(old.as_ref(), &check);
         let mut inner = locked(&self.inner);
         let state = inner.states.entry(id.clone()).or_default();
-        state.token = None;
         state.requested = check.active;
         state.next = 0;
         drop(inner);
@@ -957,6 +1025,10 @@ impl Monitor {
             Ok(())
         })?;
         self.secrets.delete(&pure::secret_account(id));
+        self.logins.forget(&pure::secret_account(id));
+        self.app.update_settings(&mut |s| {
+            s.monitor_checks.remove(id);
+        });
         locked(&self.inner).states.remove(id);
         self.changed();
         Ok(())
@@ -1020,8 +1092,9 @@ impl Monitor {
     }
 
     /// "Test Now" of the editor: runs the draft once (blocking), without touching the saved state.
-    pub fn test(&self, draft: &CheckDraft, secret: Option<&str>) -> TestResult {
-        let mut check = match draft.to_check() {
+    /// "Test" in the editor: one request with the draft – typed values over the saved ones, never saved here.
+    pub fn test(&self, draft: &CheckDraft, typed: Typed<'_>) -> TestResult {
+        let check = match draft.to_check() {
             Ok(c) => c,
             Err(e) => {
                 return TestResult {
@@ -1031,61 +1104,12 @@ impl Monitor {
                 };
             }
         };
-        if let Some(value) = secret.map(str::trim).filter(|s| !s.is_empty()) {
-            // the typed value is used for this run only: a temporary account would touch the store – run directly
-            return self.test_with_secret(&mut check, value);
+        if typed.any() {
+            // a token of the saved client secret must not stand for the typed one
+            self.logins.forget(&pure::secret_account(&check.id));
         }
-        let run = self.execute(&check, None, None);
+        let run = self.execute(&check, None, Some(typed));
         test_result(&run)
-    }
-
-    fn test_with_secret(&self, check: &mut Check, value: &str) -> TestResult {
-        let Some(curl) = molecp_engine::config::Tools::curl() else {
-            return TestResult {
-                state: "error".into(),
-                summary: "curl is not installed (MoleCP → Requirements)".into(),
-                matched: Vec::new(),
-            };
-        };
-        let port = match &check.dependency {
-            None => None,
-            Some(d) => match self.resolve(d) {
-                Dep::Up(p) => Some(p),
-                Dep::Missing => return blocked_result(&Blocked::Broken(d.label.clone())),
-                Dep::Down(l) => return blocked_result(&Blocked::Waiting(l)),
-            },
-        };
-        let url = pure::resolved_url(&check.url, port);
-        let (header, basic) = match &check.auth {
-            Auth::Bearer => (Some(format!("Authorization: Bearer {value}")), None),
-            Auth::Basic { user } => (None, Some(format!("{user}:{value}"))),
-            Auth::OAuth {
-                token_url,
-                client_id,
-                scope,
-            } => match oauth_token(&curl, token_url, client_id, value, scope) {
-                Ok((t, _)) => (Some(format!("Authorization: Bearer {t}")), None),
-                Err(e) => {
-                    return TestResult {
-                        state: "failure".into(),
-                        summary: format!("OAuth login failed – {e}"),
-                        matched: Vec::new(),
-                    };
-                }
-            },
-            Auth::None => (None, None),
-        };
-        let (response, body_len, cert) = fetch(&curl, &url, check.timeout, header.as_deref(), basic.as_deref());
-        let outcome = pure::evaluate(check, &response, None);
-        test_result(&Run {
-            result: Ok(Done {
-                outcome,
-                script_rendered: response.error.is_none() && pure::looks_script_rendered(body_len, &response.text),
-                response,
-                cert,
-            }),
-            token: None,
-        })
     }
 
     // MARK: export / import
@@ -1312,7 +1336,6 @@ impl Done {
 
 struct Run {
     result: Result<Done, Blocked>,
-    token: Option<(String, i64)>,
 }
 
 /// Confirms a level after `after` checks in a row (OK at once) and builds the notification of a confirmed change.
@@ -1361,6 +1384,10 @@ fn blocked_text(b: &Blocked) -> (&'static str, String) {
         Blocked::Broken(label) => ("broken", format!("Dependency {label} no longer exists")),
         Blocked::Login => ("login", "Login missing – enter the value in the check".into()),
         Blocked::Locked => ("locked", "Saved values are locked – unlock MoleCP".into()),
+        Blocked::Certificate => (
+            "login",
+            "Client certificate missing – choose it in the check's login".into(),
+        ),
     }
 }
 
@@ -1498,14 +1525,16 @@ fn status_line(c: &CheckView) -> String {
 
 /// One request: body on stdout (the first 2 MB kept), curl's errors and `--write-out` on stderr. Secrets go in the
 /// config on stdin.
-fn fetch(
-    curl: &std::path::Path,
-    url: &str,
-    timeout: u32,
-    header: Option<&str>,
-    basic: Option<&str>,
-) -> (Response, usize, Option<CertInfo>) {
+fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Response, usize, Option<CertInfo>) {
     let v = remote::config_value;
+    // the login's query pairs go to the URL, its cookies into one header; the certificate files live in `request`
+    // until curl ended (ADR 0070)
+    let mut request = Request {
+        url: url.to_owned(),
+        ..Request::default()
+    };
+    parts.apply(&mut request);
+    let url = request.url.as_str();
     let mut config = vec![
         format!("url = {}", v(url)),
         "proto = \"=http,https\"".to_owned(),
@@ -1520,12 +1549,15 @@ fn fetch(
         format!("header = {}", v("Accept: text/html,application/json;q=0.9,*/*;q=0.8")),
         format!("write-out = {}", v(pure::WRITE_OUT)),
     ];
-    if let Some(h) = header {
-        // curl drops Authorization on a redirect to another host (only `location-trusted` would keep it)
-        config.push(format!("header = {}", v(h)));
+    // curl drops Authorization on a redirect to another host (only `location-trusted` would keep it)
+    for (name, value) in &request.headers {
+        config.push(format!("header = {}", v(&format!("{name}: {value}"))));
     }
-    if let Some(b) = basic {
-        config.push(format!("user = {}", v(b)));
+    for (name, value) in &request.options {
+        config.push(match value {
+            Some(value) => format!("{name} = {}", v(value)),
+            None => (*name).to_owned(),
+        });
     }
     let failed = |e: String| {
         (
@@ -1609,51 +1641,6 @@ fn fetch(
         total,
         w.cert,
     )
-}
-
-/// OAuth 2 client credentials: the access token and its lifetime in seconds (default 300).
-pub(crate) fn oauth_token(
-    curl: &std::path::Path,
-    token_url: &str,
-    client_id: &str,
-    secret: &str,
-    scope: &str,
-) -> Result<(String, i64), String> {
-    let mut pairs = vec![
-        ("grant_type", "client_credentials"),
-        ("client_id", client_id),
-        ("client_secret", secret),
-    ];
-    if !scope.is_empty() {
-        pairs.push(("scope", scope));
-    }
-    let request = Request {
-        method: "POST",
-        url: token_url.to_owned(),
-        headers: vec![
-            ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
-            ("Accept".into(), "application/json".into()),
-        ],
-        body: Some(molecp_catalog::remote::form(&pairs)),
-        connect_to: None,
-        options: Vec::new(),
-    };
-    let response = remote::send(curl, &request)?;
-    if !(200..300).contains(&response.status) {
-        return Err(format!("the token endpoint answered {}", response.status));
-    }
-    let json: Value = serde_json::from_str(&response.body).map_err(|_| "the token answer is no JSON".to_owned())?;
-    let token = json
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
-        .ok_or("the token answer has no access_token")?;
-    let seconds = json
-        .get("expires_in")
-        .and_then(Value::as_i64)
-        .unwrap_or(300)
-        .clamp(30, 86_400);
-    Ok((token.to_owned(), seconds))
 }
 
 #[cfg(test)]
@@ -1740,28 +1727,32 @@ mod tests {
             return; // no curl on this machine
         };
         let port = serve(3);
-        let (r, _, cert) = fetch(&curl, &format!("http://127.0.0.1:{port}/status"), 5, None, None);
+        let (r, _, cert) = fetch(&curl, &format!("http://127.0.0.1:{port}/status"), 5, Parts::default());
         assert_eq!(
             (r.status, r.text.as_str(), cert),
             (Some(200), "Billing is degraded", None),
             "{curl:?}: {:?}",
             r.error
         );
-        let (moved, _, _) = fetch(&curl, &format!("http://127.0.0.1:{port}/old"), 5, None, None);
+        let (moved, _, _) = fetch(&curl, &format!("http://127.0.0.1:{port}/old"), 5, Parts::default());
         assert_eq!(moved.final_url, Some(format!("http://127.0.0.1:{port}/login")));
         let closed = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let (down, _, _) = fetch(&curl, &format!("http://127.0.0.1:{closed}/"), 5, None, None);
+        let (down, _, _) = fetch(&curl, &format!("http://127.0.0.1:{closed}/"), 5, Parts::default());
         assert!(down.error.is_some() && down.status.is_none(), "{down:?}");
     }
 
     #[test]
     fn drafts_round_trip() {
         let mut c = check(2);
-        c.auth = Auth::Basic { user: "mon".into() };
+        c.auth = pure::HttpLogin {
+            auth: pure::HttpAuth::Basic,
+            user: Some("mon".into()),
+            ..pure::HttpLogin::default()
+        };
         c.rules.push(Rule {
             level: Level::Warning,
             condition: Condition::Status(vec![pure::StatusRange { from: 500, to: 599 }]),
@@ -1771,5 +1762,19 @@ mod tests {
         let mut bad = draft.clone();
         bad.rules[1].value = "abc".into();
         assert!(bad.to_check().is_err());
+        // ADR 0070: module logins; browser kinds are not offered, `oauth` of older builds = oauth-client
+        c.auth = pure::HttpLogin {
+            auth: pure::HttpAuth::ApiKey,
+            key_in: Some(molecp_core::connections::ApiKeyIn::Query),
+            key_name: Some("apikey".into()),
+            client_cert: true,
+            ..pure::HttpLogin::default()
+        };
+        assert_eq!(CheckDraft::of(&c, false).to_check().unwrap(), c);
+        let mut browser = CheckDraft::of(&c, false);
+        browser.auth.kind = "oidc".into();
+        assert!(browser.to_check().is_err());
+        browser.auth.kind = "oauth".into();
+        assert_eq!(browser.auth.to_login().unwrap().auth, pure::HttpAuth::OauthClient);
     }
 }

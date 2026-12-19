@@ -7,12 +7,11 @@ use molecp_core::connections::HttpLogin;
 use molecp_data::TunnelInfo as _;
 use molecp_data::http_login::{self, LoginTest, SavedState};
 use molecp_data::{api, remote};
-use molecp_engine::settings::TlsFiles;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _};
 
-use super::api::ApiFile;
-use super::{CmdResult, blocking, panels};
+use super::certificates::{self, CertOwner};
+use super::{CmdResult, blocking};
 use crate::core::AppCore;
 
 /// Which module type the commands address.
@@ -73,18 +72,6 @@ impl Target {
         }
     }
 
-    fn tls(&self, core: &AppCore) -> TlsFiles {
-        let settings = core.settings();
-        match self {
-            Self::Api(e) => api::device(&settings, e).tls,
-            Self::Mcp(e) => settings
-                .mcp_remote
-                .get(&e.key)
-                .map(|d| d.tls.clone())
-                .unwrap_or_default(),
-        }
-    }
-
     /// Saved values changed: cached tokens (and the MCP session logged in with the old values) go.
     fn forget(&self, core: &AppCore) {
         match self {
@@ -110,9 +97,6 @@ pub struct ModuleLoginView {
     pub saved: Option<SavedState>,
     /// Everything the kind needs is saved; `None` = cannot tell (locked).
     pub ready: Option<bool>,
-    pub client_cert: String,
-    pub client_key: String,
-    pub ca_file: String,
     /// Server id of the tunnel ("" = direct).
     pub tunnel_server: String,
     /// `connected`, `connecting`, `disconnected`, `failed`, or "" when direct.
@@ -122,7 +106,6 @@ pub struct ModuleLoginView {
 fn view(core: &AppCore, t: &Target) -> ModuleLoginView {
     let login = t.login();
     let saved = http_login::state(core.secrets.as_ref(), &t.account());
-    let tls = t.tls(core);
     let (tunnel_server, tunnel_state) = t.tunnel().map_or((String::new(), ""), |(server, _, key)| {
         (server.clone(), core.access.tunnel_state(key).name())
     });
@@ -134,9 +117,6 @@ fn view(core: &AppCore, t: &Target) -> ModuleLoginView {
         user: login.user.clone().unwrap_or_default(),
         ready: http_login::ready(login, saved),
         saved,
-        client_cert: tls.client_cert,
-        client_key: tls.client_key,
-        ca_file: tls.ca_file,
         tunnel_server,
         tunnel_state,
     }
@@ -173,6 +153,13 @@ pub async fn module_login_save(
 ) -> CmdResult<ModuleLoginView> {
     blocking(app, move |core, _| {
         let t = Target::find(core, kind, &connection, &module)?;
+        let owner = match kind {
+            LoginModule::Api => CertOwner::Api,
+            LoginModule::Mcp => CertOwner::Mcp,
+        };
+        if !clear {
+            certificates::check_passphrase(core, owner, t.key(), cert_pass.as_deref())?;
+        }
         http_login::save_values(
             core.secrets.as_ref(),
             &t.account(),
@@ -251,53 +238,6 @@ pub async fn module_login_test(
             Target::Api(e) => core.apis.test_login(core.access.as_ref(), core.secrets.as_ref(), e),
             Target::Mcp(e) => core.remote.test_login(core.access.as_ref(), core.secrets.as_ref(), e),
         })
-    })
-    .await
-}
-
-/// Chooses (or with `clear` removes) a certificate / key / CA file of this device. Only the path is stored.
-#[tauri::command]
-pub async fn module_login_pick_file(
-    app: AppHandle,
-    kind: LoginModule,
-    connection: String,
-    module: String,
-    file: ApiFile,
-    clear: bool,
-) -> CmdResult<ModuleLoginView> {
-    blocking(app, move |core, _| {
-        let t = Target::find(core, kind, &connection, &module)?;
-        let path = if clear {
-            String::new()
-        } else {
-            let title = match file {
-                ApiFile::ClientCert => "Client certificate (PEM)",
-                ApiFile::ClientKey => "Client key (PEM)",
-                ApiFile::CaFile => "CA certificate (PEM)",
-            };
-            let Some(path) = panels::pick_file(core, title, None, None) else {
-                return Ok(view(core, &t));
-            };
-            let text = path.to_string_lossy().into_owned();
-            if text.chars().any(char::is_control) {
-                return Err("The file path contains control characters".into());
-            }
-            text
-        };
-        let key = t.key().to_owned();
-        core.update_settings(|s| {
-            let tls = match &t {
-                Target::Api(_) => &mut s.api_modules.entry(key.clone()).or_default().tls,
-                Target::Mcp(_) => &mut s.mcp_remote.entry(key.clone()).or_default().tls,
-            };
-            match file {
-                ApiFile::ClientCert => tls.client_cert.clone_from(&path),
-                ApiFile::ClientKey => tls.client_key.clone_from(&path),
-                ApiFile::CaFile => tls.ca_file.clone_from(&path),
-            }
-        });
-        t.forget(core);
-        Ok(view(core, &t))
     })
     .await
 }

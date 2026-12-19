@@ -1,0 +1,105 @@
+format: molecp-monitors
+version: 2
+checks:
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D801
+    name: Shop API key
+    url: https://api.shop.example.com/health
+    interval: 60
+    timeout: 10
+    auth:
+      kind: api-key
+      key-in: header
+      key-name: X-Api-Key
+    rules:
+      - level: failure
+        when: status
+        value: 5xx
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D802
+    name: Partner portal with certificate
+    url: https://partner.example.com/status
+    interval: 60
+    timeout: 10
+    auth:
+      kind: none
+      mtls: yes
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D803
+    name: Billing with token and certificate
+    url: https://billing.example.com/ping
+    interval: 60
+    timeout: 10
+    auth:
+      kind: oauth-client
+      token-url: https://login.example.com/oauth/token
+      client-id: molecp-monitor
+      scopes:
+        - billing.read
+        - status
+      mtls: yes
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D804
+    name: Intranet digest
+    url: https://intranet.example.com/
+    interval: 60
+    timeout: 10
+    auth:
+      kind: digest
+      user: monitor
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D805
+    name: Windows share status
+    url: https://files.example.com/status
+    interval: 60
+    timeout: 10
+    auth:
+      kind: ntlm
+      user: SHOP\monitor
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D806
+    name: Kerberos portal
+    url: https://sso.example.com/
+    interval: 60
+    timeout: 10
+    auth:
+      kind: negotiate
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes
+  - id: 0A1B2C3D-4E5F-4061-8273-94A5B6C7D807
+    name: Object store
+    url: https://s3.eu-central-1.example.com/shop-assets/health.txt
+    interval: 60
+    timeout: 10
+    auth:
+      kind: aws-sigv4
+      user: AKIAEXAMPLE
+      region: eu-central-1
+      service: s3
+    notify:
+      enabled: yes
+      from: failure
+      after: 2
+      recovery: yes

@@ -87,6 +87,12 @@ impl SecretAccess for SecretBridge {
     fn delete(&self, account: &str) {
         self.0.forget(account);
     }
+    fn lock_generation(&self) -> u64 {
+        self.0.lock_generation()
+    }
+    fn system_prompt(&self, run: &mut dyn FnMut()) {
+        self.0.system_prompt(run);
+    }
 }
 
 /// `TunnelInfo` for the data crate on top of the engine; settings changes are saved to the settings file.

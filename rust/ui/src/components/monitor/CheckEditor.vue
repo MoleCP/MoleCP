@@ -4,10 +4,11 @@
 // A login value travels to Rust once and never back ("saved" only). `template`: a new check prefilled from another one
 // ("Use as Template") – everything but the id and the saved login value, which a copy never takes over.
 import { computed, onMounted, ref } from "vue";
-import { api, type CheckDraft, type DependencyOption, type MonitorRuleDraft, type MonitorTestResult } from "../../lib/api";
+import { api, type CertState, type CheckDraft, type DependencyOption, type MonitorAuthKind, type MonitorRuleDraft, type MonitorTestResult } from "../../lib/api";
 import { CONDITIONS, STATE_LOOK } from "../../lib/monitorLevels";
 import { storeName } from "../../lib/platform";
 import { LEVELS } from "../../stores/monitor";
+import CertificateRows from "../servers/CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
@@ -19,6 +20,9 @@ const emit = defineEmits<{ close: []; saved: [id: string] }>();
 const draft = ref<CheckDraft | null>(null);
 const deps = ref<DependencyOption[]>([]);
 const secret = ref("");
+const userId = ref("");
+const certPass = ref("");
+const certState = ref<CertState | null>(null);
 const error = ref<string | null>(null);
 const saving = ref(false);
 const testing = ref(false);
@@ -66,14 +70,37 @@ const INTERVALS = [30, 60, 120, 300, 600, 900, 1800, 3600, 21600, 86400];
 const intervalLabel = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
 const TIMEOUTS = [5, 10, 20, 30, 60];
 
+/** The module logins without a browser – a check runs in the background (ADR 0070). */
+const KINDS: { value: MonitorAuthKind; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "api-key", label: "API key" },
+  { value: "bearer", label: "Bearer token" },
+  { value: "basic", label: "Basic (user + password)" },
+  { value: "digest", label: "Digest" },
+  { value: "ntlm", label: "NTLM" },
+  { value: "negotiate", label: "Kerberos (Negotiate)" },
+  { value: "oauth-client", label: "OAuth client credentials" },
+  { value: "aws-sigv4", label: "AWS Signature V4" },
+];
 const secretLabel = computed(() => {
   switch (draft.value?.auth.kind) {
+    case "api-key": return "API key";
     case "bearer": return "Token";
-    case "basic": return "Password";
-    case "oauth": return "Client secret";
+    case "basic": case "digest": case "ntlm": return "Password";
+    case "oauth-client": return "Client secret";
+    case "aws-sigv4": return "Secret access key";
     default: return "";
   }
 });
+/** The second value: AWS access key id, or the user name when the check names none (saved on this device). */
+const idLabel = computed(() => {
+  const a = draft.value?.auth;
+  if (a?.kind === "aws-sigv4") return "Access key id";
+  return "";
+});
+const usesUser = computed(() => ["basic", "digest", "ntlm"].includes(draft.value?.auth.kind ?? ""));
+const needsPass = computed(() => !!draft.value?.auth.mtls && !!certState.value?.certificate?.needsPass);
+const savedPlaceholder = computed(() => (draft.value?.secretSaved ? "saved – type to replace" : props.template ? "enter again – a copy never takes it over" : "not saved yet"));
 
 function addRule() {
   draft.value?.rules.push({ level: "warning", when: "text-contains", value: "" });
@@ -91,8 +118,10 @@ const problem = computed(() => {
   if (!/^https?:\/\/[^\s/?#]+/.test(d.url.trim())) return "The URL must start with http:// or https:// and name a host.";
   if (d.url.includes("{port}") && !d.dependency) return "{port} needs a module the check depends on.";
   if (d.timeout >= d.interval) return "The timeout must be shorter than the interval.";
-  if (d.auth.kind === "basic" && (!d.auth.user.trim() || d.auth.user.includes(":"))) return "Enter the user name (without “:”).";
-  if (d.auth.kind === "oauth" && (!d.auth.tokenUrl.trim() || !d.auth.clientId.trim())) return "Enter the token URL and the client id.";
+  if (usesUser.value && (!d.auth.user.trim() || d.auth.user.includes(":"))) return "Enter the user name (without “:”).";
+  if (d.auth.kind === "oauth-client" && (!d.auth.tokenUrl.trim() || !d.auth.clientId.trim())) return "Enter the token URL and the client id.";
+  if (d.auth.kind === "api-key" && !d.auth.keyName.trim()) return "Enter the name of the key (header, query or cookie).";
+  if (d.auth.kind === "aws-sigv4" && (!d.auth.region.trim() || !d.auth.service.trim())) return "Enter the AWS region and service.";
   for (const r of d.rules) {
     const n = needs(r).needs;
     if (n !== "none" && !r.value.trim()) return `“${needs(r).label}” needs a value.`;
@@ -105,7 +134,7 @@ async function save() {
   saving.value = true;
   error.value = null;
   try {
-    const id = await api.monitorSave(draft.value, secret.value || null);
+    const id = await api.monitorSave(draft.value, secret.value || null, userId.value || null, certPass.value || null);
     emit("saved", id);
   } catch (e) {
     error.value = String(e);
@@ -118,7 +147,7 @@ async function runTest() {
   testing.value = true;
   test.value = null;
   try {
-    test.value = await api.monitorTest(draft.value, secret.value || null);
+    test.value = await api.monitorTest(draft.value, secret.value || null, userId.value || null, certPass.value || null);
   } catch (e) {
     test.value = { state: "error", summary: String(e), matched: [] };
   } finally {
@@ -159,22 +188,47 @@ const testLook = computed(() => (test.value && test.value.state !== "error" ? ST
 
         <span class="lbl">Login</span>
         <div class="col">
-          <select v-model="draft.auth.kind">
-            <option value="none">None</option>
-            <option value="bearer">Bearer token</option>
-            <option value="basic">User + password</option>
-            <option value="oauth">OAuth client credentials</option>
-          </select>
-          <div v-if="draft.auth.kind === 'basic'" class="row wide"><span class="muted">User</span><input v-model="draft.auth.user" /></div>
-          <template v-if="draft.auth.kind === 'oauth'">
-            <div class="row wide"><span class="muted">Token URL</span><input v-model="draft.auth.tokenUrl" class="mono" placeholder="https://login.example.com/oauth/token" /></div>
-            <div class="row wide"><span class="muted">Client id</span><input v-model="draft.auth.clientId" /><span class="muted">Scope</span><input v-model="draft.auth.scope" placeholder="optional" /></div>
-          </template>
-          <div v-if="draft.auth.kind !== 'none'" class="row wide">
-            <span class="muted">{{ secretLabel }}</span>
-            <PasswordInput v-model="secret" autocomplete="off" :placeholder="draft.secretSaved ? 'saved – type to replace' : template ? 'enter again – a copy never takes it over' : 'not saved yet'" />
+          <div class="row">
+            <select v-model="draft.auth.kind">
+              <option v-for="k in KINDS" :key="k.value" :value="k.value">{{ k.label }}</option>
+            </select>
+            <label class="check" v-tip="'A client certificate, with any login – chosen on this computer, never exported'"><input v-model="draft.auth.mtls" type="checkbox" />Client certificate</label>
           </div>
-          <span v-if="draft.auth.kind !== 'none'" class="muted small">Saved in the {{ storeName() }} – never exported. It is sent only to this URL's host{{ draft.auth.kind === 'oauth' ? ' and the token URL' : '' }}.</span>
+          <div v-if="draft.auth.kind === 'api-key'" class="row wide">
+            <span class="muted">Key</span>
+            <select v-model="draft.auth.keyIn" class="short">
+              <option value="">in a header</option>
+              <option value="query">in the query</option>
+              <option value="cookie">in a cookie</option>
+            </select>
+            <input v-model="draft.auth.keyName" placeholder="name, e.g. X-Api-Key" />
+          </div>
+          <div v-if="usesUser" class="row wide"><span class="muted">User</span><input v-model="draft.auth.user" /></div>
+          <template v-if="draft.auth.kind === 'oauth-client'">
+            <div class="row wide"><span class="muted">Token URL</span><input v-model="draft.auth.tokenUrl" class="mono" placeholder="https://login.example.com/oauth/token" /></div>
+            <div class="row wide"><span class="muted">Client id</span><input v-model="draft.auth.clientId" /><span class="muted">Scopes</span><input v-model="draft.auth.scope" placeholder="optional" /></div>
+          </template>
+          <div v-if="draft.auth.kind === 'aws-sigv4'" class="row wide">
+            <span class="muted">Region</span><input v-model="draft.auth.region" placeholder="eu-central-1" class="short" />
+            <span class="muted">Service</span><input v-model="draft.auth.service" placeholder="execute-api" class="short" />
+          </div>
+          <div v-if="idLabel" class="row wide">
+            <span class="muted">{{ idLabel }}</span>
+            <input v-model="userId" autocomplete="off" :placeholder="savedPlaceholder" />
+          </div>
+          <div v-if="secretLabel" class="row wide">
+            <span class="muted">{{ secretLabel }}</span>
+            <PasswordInput v-model="secret" autocomplete="off" :placeholder="savedPlaceholder" />
+          </div>
+          <template v-if="draft.auth.mtls">
+            <CertificateRows v-if="draft.id && id" owner="monitor" :owner-key="draft.id" :mtls="true" plain @state="certState = $event" />
+            <span v-else class="muted small">Save the check first, then choose its certificate here.</span>
+            <div v-if="needsPass" class="row wide">
+              <span class="muted">Passphrase</span>
+              <PasswordInput v-model="certPass" autocomplete="off" placeholder="of the certificate file" />
+            </div>
+          </template>
+          <span v-if="draft.auth.kind !== 'none' || draft.auth.mtls" class="muted small">Saved in the {{ storeName() }} – never exported. It is sent only to this URL's host{{ draft.auth.kind === 'oauth-client' ? ' and the token URL' : '' }}.</span>
         </div>
       </div>
 

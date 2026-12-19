@@ -17,6 +17,7 @@ pub mod secrets;
 
 // Watchers and system integration (owned by the platform port)
 pub mod autostart;
+pub mod certstore;
 pub mod command;
 pub mod desktop;
 pub mod fido;

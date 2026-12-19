@@ -12,7 +12,8 @@ use crate::text::{has_control_characters, trim_blank};
 use crate::yaml::{self, Value};
 
 pub const FORMAT: &str = "molecp-monitors";
-pub const VERSION: i64 = 1;
+/// The newest version this build reads – 2 adds the module logins (ADR 0070).
+pub const VERSION: i64 = 2;
 /// Interval limits in seconds: at least 30 s (servers, firewalls), at most a day.
 pub const MIN_INTERVAL: u32 = 30;
 pub const MAX_INTERVAL: u32 = 86_400;
@@ -93,38 +94,51 @@ impl McpAccess {
     }
 }
 
-/// Login of a check. Secret values (token, password, client secret) never live here – only in the secret store
-/// (account [`secret_account`]).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Auth {
-    #[default]
-    None,
-    /// `Authorization: Bearer <token>`.
-    Bearer,
-    /// HTTP basic login; the password is the secret.
-    Basic { user: String },
-    /// OAuth 2 client credentials (a background check has nobody to log in in a browser); the client secret is the
-    /// secret, the access token is kept in memory only.
-    OAuth {
-        token_url: String,
-        client_id: String,
-        scope: String,
-    },
+/// Login of a check (ADR 0070): the login of API / MCP modules – one reader, check and writer – without the kinds
+/// that need someone in a browser (`oauth-code`, `oauth-device`, `oidc`, MCP `oauth`): a check runs in the background.
+/// Secret values (key, token, password, client secret, certificate passphrase) never live here – only in the secret
+/// store (account [`secret_account`]); the client certificate / CA choice is a device setting (`monitorChecks`).
+pub use crate::connections::{HttpAuth, HttpLogin};
+
+/// The login needs a saved value (key, token, password, client secret).
+pub fn needs_secret(login: &HttpLogin) -> bool {
+    !matches!(login.auth, HttpAuth::None | HttpAuth::Negotiate)
 }
 
-impl Auth {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Auth::None => "none",
-            Auth::Bearer => "bearer",
-            Auth::Basic { .. } => "basic",
-            Auth::OAuth { .. } => "oauth",
-        }
-    }
+/// A login a check may use: every module kind without a browser login.
+pub fn login_offered(auth: HttpAuth) -> bool {
+    !auth.needs_browser()
+}
 
-    /// The login needs a saved secret.
-    pub fn needs_secret(&self) -> bool {
-        !matches!(self, Auth::None)
+/// The spelling of builds before ADR 0070 (none, bearer, basic with user, oauth client credentials) – a file that
+/// uses only these stays `version: 1`, so an export still opens in older builds.
+fn old_spelling(a: &HttpLogin) -> bool {
+    let plain = a.key_in.is_none()
+        && a.key_name.is_none()
+        && a.authorization_url.is_none()
+        && a.device_url.is_none()
+        && a.discovery_url.is_none()
+        && a.region.is_none()
+        && a.service.is_none()
+        && !a.client_cert;
+    let nothing_else = a.user.is_none() && a.token_url.is_none() && a.client_id.is_none() && a.scopes.is_empty();
+    plain
+        && match a.auth {
+            HttpAuth::None | HttpAuth::Bearer => nothing_else,
+            HttpAuth::Basic => {
+                a.user.is_some() && a.token_url.is_none() && a.client_id.is_none() && a.scopes.is_empty()
+            }
+            HttpAuth::OauthClient => a.user.is_none() && a.token_url.is_some() && a.client_id.is_some(),
+            _ => false,
+        }
+}
+
+/// The version a file is written with: 1 while every check uses the old login spelling, else 2.
+pub fn file_version(file: &MonitorFile) -> i64 {
+    if file.checks.iter().all(|c| old_spelling(&c.auth)) {
+        1
+    } else {
+        VERSION
     }
 }
 
@@ -331,7 +345,7 @@ pub struct Check {
     pub timeout: u32,
     /// `false` = paused by the user (also every imported check).
     pub active: bool,
-    pub auth: Auth,
+    pub auth: HttpLogin,
     pub rules: Vec<Rule>,
     pub notify: Notify,
     pub mcp: McpAccess,
@@ -348,7 +362,7 @@ impl Check {
             interval: 60,
             timeout: 10,
             active: true,
-            auth: Auth::None,
+            auth: HttpLogin::default(),
             rules: vec![Rule {
                 level: Level::Blocker,
                 condition: Condition::Unreachable,
@@ -398,28 +412,21 @@ impl Check {
                 "{title}: the timeout must be 1–{MAX_TIMEOUT} s and shorter than the interval"
             ));
         }
-        match &self.auth {
-            Auth::Basic { user } if user.is_empty() || user.contains(':') || bad(user) => {
-                return Some(format!("{title}: the user name is empty or contains “:”"));
-            }
-            Auth::OAuth {
-                token_url,
-                client_id,
-                scope,
-            } => {
-                if let Some(p) = url_problem(token_url) {
-                    return Some(format!("{title}: token URL – {p}"));
-                }
-                if !token_url.starts_with("https://") && !is_loopback_url(token_url) {
-                    return Some(format!(
-                        "{title}: the token URL must be https (the client secret is sent to it)"
-                    ));
-                }
-                if client_id.is_empty() || bad(client_id) || bad(scope) {
-                    return Some(format!("{title}: the OAuth client id is missing"));
-                }
-            }
-            _ => {}
+        let a = &self.auth;
+        if a.auth.needs_browser() {
+            return Some(format!(
+                "{title}: login {} needs someone in a browser – a check runs in the background (use oauth-client)",
+                a.auth.as_str()
+            ));
+        }
+        if let Some((field, _)) = a.values().into_iter().find(|(_, v)| v.is_some_and(bad)) {
+            return Some(format!("{title}: the login's {field} contains control characters"));
+        }
+        if a.user.as_deref().is_some_and(|u| u.contains(':')) {
+            return Some(format!("{title}: the user name contains “:”"));
+        }
+        if let Some(p) = crate::connections::login_problem(a) {
+            return Some(format!("{title}: {p}"));
         }
         for rule in &self.rules {
             if rule.level == Level::Ok {
@@ -451,7 +458,8 @@ impl Check {
     /// Hosts this check calls (the review shows them before an import).
     pub fn hosts(&self) -> Vec<String> {
         let mut out = vec![host_of(&self.url)];
-        if let Auth::OAuth { token_url, .. } = &self.auth {
+        // the client secret goes to the token URL
+        if let Some(token_url) = &self.auth.token_url {
             out.push(host_of(token_url));
         }
         out.retain(|h| !h.is_empty());
@@ -509,10 +517,6 @@ pub fn host_of(url: &str) -> String {
         authority.split(':').next().unwrap_or_default().to_owned()
     };
     host.to_lowercase()
-}
-
-fn is_loopback_url(url: &str) -> bool {
-    matches!(host_of(url).as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
 /// The URL a run calls: `{port}` replaced by the module's local port.
@@ -618,11 +622,38 @@ fn flag(v: &Value, key: &str, default: bool) -> Result<bool, String> {
     }
 }
 
+/// A login kind of a check: `oauth` (version 1) = OAuth client credentials; browser kinds are refused.
+fn login_kind(kind: &str) -> Result<HttpAuth, String> {
+    if kind == "oauth" {
+        return Ok(HttpAuth::OauthClient);
+    }
+    match HttpAuth::parse(kind) {
+        Some(a) if login_offered(a) => Ok(a),
+        Some(a) => Err(format!(
+            "login {} needs someone in a browser – a check runs in the background (use oauth-client)",
+            a.as_str()
+        )),
+        None => Err(format!("unknown login “{kind}”")),
+    }
+}
+
 fn parse_check(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Check, String> {
     const KEYS: [&str; 11] = [
         "id", "name", "url", "requires", "interval", "timeout", "active", "auth", "rules", "notify", "mcp",
     ];
-    const AUTH_KEYS: [&str; 5] = ["kind", "user", "token-url", "client-id", "scope"];
+    const AUTH_KEYS: [&str; 11] = [
+        "kind",
+        "user",
+        "token-url",
+        "client-id",
+        "scope",
+        "scopes",
+        "key-in",
+        "key-name",
+        "region",
+        "service",
+        "mtls",
+    ];
     if !item.is_map() {
         return Err("Monitor file: every check must be a map".into());
     }
@@ -645,30 +676,28 @@ fn parse_check(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Check
         }),
     };
     let auth = match item.get("auth") {
-        None | Some(Value::Null) => Auth::None,
-        Some(Value::Scalar(s)) if trim_blank(s) == "none" => Auth::None,
-        Some(Value::Scalar(s)) if trim_blank(s) == "bearer" => Auth::Bearer,
+        None | Some(Value::Null) => HttpLogin::default(),
+        Some(Value::Scalar(s)) => HttpLogin {
+            auth: login_kind(trim_blank(s)).map_err(at)?,
+            ..HttpLogin::default()
+        },
         Some(a @ Value::Map(m)) => {
             if let Some(k) = m.keys().find(|k| !AUTH_KEYS.contains(&k.as_str())) {
                 return Err(at(format!(
                     "unknown login key “{k}” – secrets are never part of a check"
                 )));
             }
-            match text(a, "kind").as_deref() {
-                Some("none") => Auth::None,
-                Some("bearer") => Auth::Bearer,
-                Some("basic") => Auth::Basic {
-                    user: text(a, "user").unwrap_or_default(),
-                },
-                Some("oauth") => Auth::OAuth {
-                    token_url: text(a, "token-url").unwrap_or_default(),
-                    client_id: text(a, "client-id").unwrap_or_default(),
-                    scope: text(a, "scope").unwrap_or_default(),
-                },
-                other => return Err(at(format!("unknown login “{}”", other.unwrap_or_default()))),
+            // the kind is read here (`oauth` of version 1 = client credentials), the other keys like a module's
+            let mut login = crate::connections::http_login_keyed(a, "", false).map_err(at)?;
+            login.auth = login_kind(text(a, "kind").as_deref().unwrap_or("none")).map_err(at)?;
+            if login.scopes.is_empty()
+                && let Some(scope) = text(a, "scope")
+            {
+                login.scopes = scope.split_whitespace().map(str::to_owned).collect();
             }
+            login
         }
-        Some(_) => return Err(at("“auth” must be none, bearer or a map with kind basic / oauth".into())),
+        Some(_) => return Err(at("“auth” must be a login kind or a map with “kind”".into())),
     };
     let mut rules = Vec::new();
     if let Some(list) = item.get("rules").and_then(Value::as_list) {
@@ -742,7 +771,7 @@ fn q(value: &str) -> String {
 
 /// `monitors.yaml` as the app writes it (also an export).
 pub fn render(file: &MonitorFile) -> String {
-    let mut out = format!("format: {FORMAT}\nversion: {VERSION}\n");
+    let mut out = format!("format: {FORMAT}\nversion: {}\n", file_version(file));
     if file.checks.is_empty() {
         out.push_str("checks:\n");
         return out;
@@ -752,6 +781,37 @@ pub fn render(file: &MonitorFile) -> String {
         render_check(&mut out, c);
     }
     out
+}
+
+/// A check's login: the version 1 spelling where it fits (see [`old_spelling`]), else the module keys under `kind`.
+fn render_auth(out: &mut String, a: &HttpLogin) {
+    if old_spelling(a) {
+        match a.auth {
+            HttpAuth::Bearer => out.push_str("    auth: bearer\n"),
+            HttpAuth::Basic => {
+                let _ = writeln!(
+                    out,
+                    "    auth:\n      kind: basic\n      user: {}",
+                    q(a.user.as_deref().unwrap_or_default())
+                );
+            }
+            HttpAuth::OauthClient => {
+                let _ = writeln!(
+                    out,
+                    "    auth:\n      kind: oauth\n      token-url: {}\n      client-id: {}",
+                    q(a.token_url.as_deref().unwrap_or_default()),
+                    q(a.client_id.as_deref().unwrap_or_default())
+                );
+                if !a.scopes.is_empty() {
+                    let _ = writeln!(out, "      scope: {}", q(&a.scopes.join(" ")));
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    let _ = writeln!(out, "    auth:\n      kind: {}", a.auth.as_str());
+    crate::connections::render_login_keys(out, a, "      ");
 }
 
 fn render_check(out: &mut String, c: &Check) {
@@ -772,28 +832,7 @@ fn render_check(out: &mut String, c: &Check) {
     if !c.active {
         out.push_str("    active: no\n");
     }
-    match &c.auth {
-        Auth::None => {}
-        Auth::Bearer => out.push_str("    auth: bearer\n"),
-        Auth::Basic { user } => {
-            let _ = writeln!(out, "    auth:\n      kind: basic\n      user: {}", q(user));
-        }
-        Auth::OAuth {
-            token_url,
-            client_id,
-            scope,
-        } => {
-            let _ = writeln!(
-                out,
-                "    auth:\n      kind: oauth\n      token-url: {}\n      client-id: {}",
-                q(token_url),
-                q(client_id)
-            );
-            if !scope.is_empty() {
-                let _ = writeln!(out, "      scope: {}", q(scope));
-            }
-        }
-    }
+    render_auth(out, &c.auth);
     if !c.rules.is_empty() {
         out.push_str("    rules:\n");
         for r in &c.rules {
@@ -1546,7 +1585,7 @@ pub fn review(current: &MonitorFile, incoming: &MonitorFile) -> Vec<ReviewItem> 
                 name: c.name.clone(),
                 change,
                 hosts: c.hosts(),
-                needs_login: c.auth.needs_secret(),
+                needs_login: needs_secret(&c.auth) || c.auth.client_cert,
             }
         })
         .collect()
@@ -1650,7 +1689,8 @@ checks:
             c.rules[1].condition,
             Condition::TextContains(vec!["degraded".into(), "\"status\":\"down\"".into()])
         );
-        assert_eq!(c.auth, Auth::Basic { user: "monitor".into() });
+        assert_eq!(c.auth.auth, HttpAuth::Basic);
+        assert_eq!(c.auth.user.as_deref(), Some("monitor"));
         assert_eq!(c.mcp, McpAccess::Content);
         assert_eq!(
             render(&MonitorFile::default()),
@@ -1678,12 +1718,48 @@ checks:
         );
         assert!(parse(&SAMPLE.replace("http://127.0.0.1", "file://127.0.0.1"), &mut ids()).is_err());
         assert!(parse(&SAMPLE.replace("interval: 60", "interval: 5"), &mut ids()).is_err());
-        assert!(parse(&SAMPLE.replace("version: 1", "version: 2"), &mut ids()).is_err());
+        assert!(parse(&SAMPLE.replace("version: 1", "version: 3"), &mut ids()).is_err());
+        // a background check has nobody to log in in a browser (ADR 0070)
+        assert!(parse(&SAMPLE.replace("kind: basic", "kind: oauth-code"), &mut ids()).is_err());
+        assert!(parse(&SAMPLE.replace("kind: basic", "kind: oauth-device"), &mut ids()).is_err());
         let no_dep = SAMPLE.replace(
             "    requires:\n      connection: 91B2\n      module: grafana\n      label: shop-prod+grafana\n",
             "",
         );
         assert!(parse(&no_dep, &mut ids()).is_err(), "{{port}} without a dependency");
+    }
+
+    /// ADR 0070: the module logins; version 1 files read and write unchanged, a new kind makes the file version 2.
+    #[test]
+    fn module_logins_and_versions() {
+        let old = SAMPLE.replace(
+            "    auth:\n      kind: basic\n      user: monitor\n",
+            "    auth:\n      kind: oauth\n      token-url: https://auth.example.com/token\n      client-id: shop\n      scope: read status\n",
+        );
+        let file = parse(&old, &mut ids()).unwrap();
+        let a = &file.checks[0].auth;
+        assert_eq!((a.auth, a.scopes.len()), (HttpAuth::OauthClient, 2));
+        let text = render(&file);
+        assert!(
+            text.starts_with("format: molecp-monitors\nversion: 1\n") && text.contains("      scope: read status\n")
+        );
+        assert_eq!(parse(&text, &mut ids()).unwrap(), file);
+        let new = SAMPLE.replace("version: 1", "version: 2").replace(
+            "    auth:\n      kind: basic\n      user: monitor\n",
+            "    auth:\n      kind: api-key\n      key-in: query\n      key-name: apikey\n      mtls: yes\n",
+        );
+        let file = parse(&new, &mut ids()).unwrap();
+        let a = &file.checks[0].auth;
+        assert_eq!(
+            (a.auth, a.key_name.as_deref(), a.client_cert),
+            (HttpAuth::ApiKey, Some("apikey"), true)
+        );
+        let text = render(&file);
+        assert!(text.contains("version: 2\n") && text.contains("      kind: api-key\n      key-in: query\n"));
+        assert_eq!(parse(&text, &mut ids()).unwrap(), file);
+        assert!(review(&MonitorFile::default(), &file).iter().all(|r| r.needs_login));
+        // an api-key without its name is refused like a module's
+        assert!(parse(&new.replace("      key-name: apikey\n", ""), &mut ids()).is_err());
     }
 
     fn response(text: &str) -> Response {

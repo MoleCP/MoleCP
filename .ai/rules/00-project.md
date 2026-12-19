@@ -136,6 +136,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `api/src/rules.rs` | Team rules + the user's review → each operation's state (read / write / excluded, pending), what an assistant is offered |
 | `api/src/request.rs` | Building a call from the assistant's arguments (path/query/header/cookie, body), denied headers, method overrides, `excluded_by` on the built request |
 | `api/src/tools.rs` | `api_list` / `api_describe` / `api_call` definitions and texts, the neutral "not available" answer, the wrapped API answer |
+| `api/src/client_cert.rs` | Client certificates (ADR 0070), pure: file kind by content, PKCS#12 (legacy too) read and rewritten under a random passphrase, PEM / DER, certificate details + validity, TLS error → next step |
 | `api/src/self_test.rs` | Self-test cases: descriptions, rules, request checks, YAML limits |
 | `logs/src/lib.rs` | Log modules, pure (ADR 0062) root: any server log in generic formats, evaluated on the server |
 | `logs/src/time.rs` | Time layouts → Unix ms (UTC), auto layouts, time fields tried, user times (`24h`, dates), RFC 3339 output |
@@ -156,6 +157,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/secrets.rs` | Secret store: macOS Keychain / Linux Secret Service / Windows Credential Manager (ADR 0064), the one JSON item (ADR 0007); `store_provider` (who serves the Secret Service) |
 | `platform/src/localauth.rs` | Unlock prompt after the timeout lock (Touch ID / Mac password; Linux: own dialog) |
 | `platform/src/fido.rs` | Security key plugged in? (IOKit / udev / Windows device manager, usage page `0xF1D0`, never opens the device) |
+| `platform/src/certstore.rs` / `platform/src/ffi/keychain.rs` | System certificate stores (ADR 0070): macOS Keychain identities / trusted CAs (list without a prompt, `SecItemExport` as PKCS#12), Windows `CurrentUser\MY` (Schannel reference), Linux none |
 | `platform/src/net.rs` | Network change detection (LAN ↔ WLAN; Windows: adapter list polled) |
 | `platform/src/mounts.rs` | Mount table (`getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo`) and unmount helpers |
 | `platform/src/peer.rs` | IPC sockets and peer lookups for the askpass peer check (ADR 0022) |
@@ -222,6 +224,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/files.rs` | File sources (ADR 0037): sources, access, metadata walk, read with SHA-256, search, summaries with consent, clearing – the file tools of the control socket |
 | `data/src/reset.rs` | Reset (ADR 0039): plan (what exists, sizes) and run – folders, logs, catalogs, secret item, login item, desktop entry, SSH export, MCP entries; app and `molecp-cli --reset` |
 | `data/src/http_login.rs` | Logins of API and MCP modules (ADR 0060, ADR 0034 addendum 2026-12-15): saved values (one JSON per module, former MCP token entries read), what a login adds to a request (headers, query, cookies, curl options), client credentials tokens, browser / device login, "Test Login" outcome |
+| `data/src/client_cert.rs` | Client certificates of logins (ADR 0070): the curl options + memory files per call, Keychain exports cached per app run and lock generation, the optional sealed copy (`client-cert <sha256>`), views for the certificate rows and pickers |
 | `data/src/proposals.rs` | `read_config` / `propose_config_change` (ADR 0065): areas the user allowed (`aiChanges`), validation like an import, refusal without a dialog, the dialog view, waiting proposals per assistant, apply through the normal save paths (connections via `TunnelInfo::save_connections`, Monitor, glossary files) |
 | `data/src/cancel.rs` | Stopping an AI assistant call from the Activity page (ADR 0040 addendum 2026-12-15): tagged control requests on a worker thread, the early "cancelled" answer, the per-thread stop flag (log runs, database clients, file reads, API / remote sends) |
 | `data/src/mcp_log.rs` | MCP activity log (ADR 0040): day files `mcp-YYYY-MM-DD.jsonl`, size cap, retention, live entries + changes for the `mcp-log` event – fed by the control socket's `logStart` / `logEnd` |
@@ -238,7 +241,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux / Windows left click, ADR 0032 / 0064), Linux `ksni` menu and Windows native menu from one model (right click) |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
@@ -278,7 +281,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks – never login values (those are `monitor <id>`
-  entries in `secrets.bin`); page texts, history and OAuth tokens stay in memory.
+  entries in `secrets.bin`; certificate / CA choice per check in `settings.json` → `monitorChecks`, ADR 0070); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
   version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), changes proposed by AI assistants (`aiChanges { connections, monitor, glossary }`, all default off – ADR 0065), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
@@ -287,7 +290,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), parallel MCP calls (`mcpParallel { enabled, overall 4, perServer 2, maxCalls 16, waitSeconds 60 }` – ADR 0068), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
-  access, operation review, client certificate / key / CA file per module – ADR 0060), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
+  access, operation review, client certificate (file, Keychain or Windows store) / key / own CA per module – ADR 0060, 0070), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;

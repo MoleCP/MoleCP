@@ -100,6 +100,10 @@ pub fn label(account: &str, home: &str, database_title: impl Fn(&str) -> Option<
             database_title(id).unwrap_or_else(|| "deleted login".to_owned())
         );
     }
+    if let Some(sha) = account.strip_prefix("client-cert ") {
+        // a kept Keychain copy of a client certificate (ADR 0070)
+        return format!("Client certificate copy – {}", sha.get(..16).unwrap_or(sha));
+    }
     if account.contains("PIN") {
         // "Enter PIN for ED25519-SK key /path/id_ed25519_sk: "
         if let Some(index) = account.find(" key ") {
