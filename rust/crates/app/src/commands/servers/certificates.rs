@@ -46,6 +46,8 @@ pub enum CertSource {
 pub struct CertState {
     /// `keychain` (macOS), `certStore` (Windows) or none (files only).
     pub store: Option<&'static str>,
+    /// A client certificate may come from a file (not on Windows – Schannel's curl can't use one).
+    pub files: bool,
     pub certificate: Option<CertView>,
     pub ca: Option<CertView>,
 }
@@ -128,6 +130,7 @@ impl Owner {
             .unwrap_or_default();
         CertState {
             store: client_cert::store_name(),
+            files: client_cert::files_usable(),
             certificate: client_cert::describe_identity(core.secrets.as_ref(), &tls, Some(&pass)),
             ca: client_cert::describe_ca(&tls),
         }
@@ -175,6 +178,9 @@ pub async fn cert_choose(
         let o = Owner::find(core, owner, &key)?;
         let current = o.tls(core);
         match (part, source) {
+            (CertPart::Certificate | CertPart::Key, CertSource::File) if !client_cert::files_usable() => {
+                return Err(client_cert::WINDOWS_FILE.into());
+            }
             (CertPart::Certificate, CertSource::File) => {
                 let Some(path) = pick(core, "Client certificate", &["p12", "pfx", "pem", "crt", "cer"])? else {
                     return Ok(o.state(core));

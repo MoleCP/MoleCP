@@ -982,6 +982,8 @@ export interface CertView {
 }
 export interface CertState {
   store: "keychain" | "certStore" | null;
+  /** A client certificate may come from a file (false on Windows: its curl can't use one – the store instead). */
+  files: boolean;
   certificate: CertView | null;
   ca: CertView | null;
 }

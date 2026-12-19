@@ -617,7 +617,7 @@ const mockCerts = new Map<string, CertState>();
 function certStateOf(key: string): CertState {
   let st = mockCerts.get(key);
   if (!st) {
-    st = { store: "keychain", certificate: null, ca: null };
+    st = { store: "keychain", files: true, certificate: null, ca: null };
     mockCerts.set(key, st);
   }
   return st;

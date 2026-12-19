@@ -49,8 +49,12 @@ const choose = (part: CertPart, source: CertSource, id: string | null = null) =>
 
 const storeLabel = computed(() => (state.value?.store === "certStore" ? "Certificate Store" : "Keychain"));
 function menu(part: "certificate" | "ca"): MenuItem[] {
-  const items: MenuItem[] = [{ label: "File…", icon: "folder", action: () => void choose(part, "file") }];
   const store = state.value?.store;
+  // Windows' curl can't use a certificate file – the store is the way there (the own CA may still be a file)
+  const items: MenuItem[] =
+    part === "certificate" && state.value?.files === false
+      ? []
+      : [{ label: "File…", icon: "folder", action: () => void choose(part, "file") }];
   if (store === "keychain" || (store === "certStore" && part === "certificate"))
     items.push({ label: `From ${storeLabel.value}…`, icon: store === "keychain" ? "key" : "shield", action: () => void openPicker(part) });
   return items;
@@ -116,7 +120,7 @@ const showKey = computed(() => !!cert.value && cert.value.source === "file" && (
         <span class="src" v-tip="cert.path ?? undefined"><Icon :name="sourceIcon(cert)" :size="10" />{{ sourceText(cert) }}</span>
       </span>
     </template>
-    <span v-else class="muted grow">not chosen</span>
+    <span v-else class="muted grow">not chosen<template v-if="state?.files === false"> – import a .p12 / .pfx into your certificate store (double-click it), then choose it here</template></span>
     <Spinner v-if="busy === 'certificate'" :size="10" />
     <MenuButton :items="menu('certificate')" button-class="link small" align="left" :disabled="busy !== null">Choose…</MenuButton>
     <button v-if="cert" class="link small" :disabled="busy !== null" @click="choose('certificate', 'none')">Remove</button>

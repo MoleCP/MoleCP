@@ -10,7 +10,8 @@ entries are sorted by build date, newest first.
 - **Client certificates without converting**: an MCP / API module with **Client certificate** now takes the
   certificate the way you have it – a `.p12` / `.pfx` file as you received it (old exports of Keychain Access or
   Windows included), a PEM certificate with its key, or, on macOS, a certificate **from the Keychain** (the same list
-  the browser's picker shows; Windows: **from the certificate store**). The passphrase is checked when you save, and
+  the browser's picker shows). On Windows the certificate comes **from the certificate store** – import the file
+  there with a double-click first, Windows' curl can't use certificate files. The passphrase is checked when you save, and
   the row shows name, issuer and expiry (orange 30 days before, red when expired). The server's own CA can come from
   the Keychain too (**Own CA**). macOS asks once per app run to export a Keychain key – **Keep a copy** seals it in
   your saved values so it asks only once. Errors name the next step (certificate refused, wrong passphrase, server

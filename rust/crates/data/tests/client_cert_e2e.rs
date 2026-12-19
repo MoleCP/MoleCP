@@ -258,23 +258,40 @@ fn runtime_certs(dir: &Path) -> Option<Runtime> {
     Some(Runtime { ca, files })
 }
 
-/// curl with a `.p12` as it is, without MoleCP's rewrite – tells a Schannel limit apart from our file.
-fn raw_p12(server: &Server, path: &str, pass: &str) -> Result<String, String> {
-    let request = Request {
-        method: "GET",
-        url: format!("https://127.0.0.1:{}/", server.port),
-        headers: Vec::new(),
-        body: None,
-        connect_to: None,
-        options: vec![
-            ("cert-type", Some("P12".into())),
-            ("cert", Some(path.to_owned())),
-            ("pass", Some(pass.to_owned())),
-            ("cacert", Some(server.cert.to_string_lossy().into_owned())),
-        ],
-        files: Vec::new(),
-    };
-    remote::send(Path::new("curl"), &request).map(|a| a.body)
+/// SHA-1 thumbprint (hex) of a PEM certificate – the Windows store's key for it.
+fn thumbprint(pem: &str) -> Option<String> {
+    let out = Command::new("openssl")
+        .args(["x509", "-noout", "-fingerprint", "-sha1", "-in", pem])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(text.split_once('=')?.1.trim().replace(':', "").to_ascii_lowercase())
+}
+
+/// A `.p12` imported into `CurrentUser\MY` for the test and removed again (Windows only).
+struct Imported(String);
+
+impl Imported {
+    fn new(p12: &str, pem: &str, pass: &str) -> Option<Self> {
+        let sha1 = thumbprint(pem)?;
+        let ok = Command::new("certutil")
+            .args(["-f", "-user", "-p", pass, "-importPFX", "My", p12])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then_some(Self(sha1))
+    }
+}
+
+impl Drop for Imported {
+    fn drop(&mut self) {
+        let _ = Command::new("certutil")
+            .args(["-user", "-delstore", "My", &self.0])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[test]
@@ -298,7 +315,7 @@ fn client_certificates_with_curl() {
     // every way a certificate can reach curl; all must say hello – collected first, so one CI run shows all of them
     let max = "hello Max Mustermann";
     let erika = "hello Erika Musterfrau";
-    let mut cases: Vec<(&str, &str, Result<String, String>)> = vec![
+    let mut files: Vec<(&str, &str, Result<String, String>)> = vec![
         (
             "p12 modern (EC + CA)",
             max,
@@ -332,28 +349,53 @@ fn client_certificates_with_curl() {
     ];
     if rt.is_some() {
         for name in ["rsa-chain", "rsa-leaf", "ec-chain", "ec-leaf"] {
-            cases.push((name, erika, get(&server, &tls(&rt_file(name), ""), true, "rt")));
+            files.push((name, erika, get(&server, &tls(&rt_file(name), ""), true, "rt")));
         }
-        cases.push((
+        files.push((
             "rsa-pem",
             erika,
             get(&server, &tls(&rt_file("rsa-pem"), &rt_file("rsa-key")), true, ""),
         ));
-        // without MoleCP's rewrite: what curl itself makes of the files (reported, not asserted)
-        for name in ["rsa-chain", "rsa-leaf", "ec-chain", "ec-leaf"] {
-            let outcome = raw_p12(&server, &rt_file(name), "rt");
-            eprintln!("raw curl {name}: {outcome:?}");
-        }
-        eprintln!(
-            "raw curl testdata modern: {:?}",
-            raw_p12(&server, &data("client-modern.p12"), PASS)
-        );
     }
+    let windows = !client_cert::files_usable();
     let mut failed = Vec::new();
-    for (name, expected, outcome) in &cases {
+    for (name, expected, outcome) in &files {
         eprintln!("{name}: {outcome:?}");
-        if outcome.as_deref() != Ok(*expected) {
+        // Windows: Schannel's curl can't use a file (client_cert::WINDOWS_FILE) – refused before curl runs
+        let good = if windows {
+            outcome.as_ref().is_err_and(|e| e == client_cert::WINDOWS_FILE)
+        } else {
+            outcome.as_deref() == Ok(*expected)
+        };
+        if !good {
             failed.push(format!("{name}: {outcome:?}"));
+        }
+    }
+    // Windows: the certificate store, with an RSA and an EC key – as a user's import (double-click) puts them there
+    if windows && rt.is_some() {
+        for kind in ["rsa", "ec"] {
+            let imported = Imported::new(
+                &rt_file(&format!("{kind}-leaf")),
+                &rt_file(&format!("{kind}-pem")),
+                "rt",
+            );
+            let outcome = match &imported {
+                Some(Imported(sha1)) => get(
+                    &server,
+                    &TlsFiles {
+                        client_store: sha1.clone(),
+                        ca_file: own_ca.clone(),
+                        ..TlsFiles::default()
+                    },
+                    true,
+                    "",
+                ),
+                None => Err("certutil could not import the file".into()),
+            };
+            eprintln!("certificate store {kind}: {outcome:?}");
+            if outcome.as_deref() != Ok(erika) {
+                failed.push(format!("certificate store {kind}: {outcome:?}"));
+            }
         }
     }
     assert!(
@@ -364,7 +406,7 @@ fn client_certificates_with_curl() {
 
     // a wrong passphrase is caught before curl runs
     let wrong = get(&server, &tls(&data("client-modern.p12"), ""), true, "wrong").unwrap_err();
-    assert!(wrong.to_lowercase().contains("passphrase"), "{wrong}");
+    assert!(windows || wrong.to_lowercase().contains("passphrase"), "{wrong}");
     // mtls without a choice names where to choose
     let none = get(&server, &tls("", ""), true, "").unwrap_err();
     assert!(none.contains("Certificate"), "{none}");
@@ -372,20 +414,12 @@ fn client_certificates_with_curl() {
     // handshake – curl sees its alert ("certificate required", explained) or, when the server closed first, only a
     // reset (seen on the Linux CI runner 2026-12-19).
     let refused = get(&server, &tls("", ""), false, "").unwrap_err();
+    let lower = refused.to_lowercase();
     assert!(
-        refused.to_lowercase().contains("certificate") || refused.to_lowercase().contains("reset"),
+        windows || lower.contains("certificate") || lower.contains("reset"),
         "{refused}"
     );
     // without the own CA the server's certificate is not trusted – the hint points to Own CA
-    let untrusted = get(
-        &server,
-        &TlsFiles {
-            client_cert: data("client-modern.p12"),
-            ..TlsFiles::default()
-        },
-        true,
-        PASS,
-    )
-    .unwrap_err();
+    let untrusted = get(&server, &TlsFiles::default(), false, "").unwrap_err();
     assert!(untrusted.contains("Own CA"), "{untrusted}");
 }

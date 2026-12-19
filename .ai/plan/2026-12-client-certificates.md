@@ -36,7 +36,8 @@ device setting (`apiModules` / `mcpRemote`), its passphrase stays in `secrets.bi
 ### 1. Every choice becomes one PKCS#12 for curl
 **As built (ADR 0070):** only PKCS#12 files and Keychain exports are rewritten; PEM / DER files go to curl unchanged
 (`cert`, `key`, `pass`; DER with `cert-type = DER`) – curl on OpenSSL / LibreSSL reads them, and rewriting would mean
-decrypting the user's key in our process only to encrypt it again. Windows' Schannel and a PEM pair stays unverified.
+decrypting the user's key in our process only to encrypt it again. Windows: no files at all – Schannel's curl fails
+with every file (PEM unreadable, PKCS#12 keys not persisted); the certificate store is the only way there (ADR 0070).
 Whatever the user picks – a `.p12` / `.pfx`, a PEM pair, a Keychain identity – MoleCP hands curl one PKCS#12 that it
 wrote itself for this call: encrypted with AES-256-CBC / PBKDF2-HMAC-SHA256 (PBES2), MAC SHA-256, under a **random
 passphrase that exists only in memory** (curl gets it as `pass` in the stdin config, with `cert-type = P12`).

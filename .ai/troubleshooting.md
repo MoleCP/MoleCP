@@ -639,3 +639,17 @@ setup, states and recent logs without secrets.
   "Server started" afterwards for hours; the chat still offered the old tools. A connector toggle only logged
   "Shutting down server…". Only quitting Claude Desktop completely (⌘Q) and starting it again starts the server – check
   for a new "Server started and connected successfully" + `tools/list` in that log.
+
+## Client certificates (ADR 0070)
+
+### Windows: `schannel: Failed to import cert file …, last error is 0x80092002` / `AcquireCredentialsHandle failed: SEC_E_UNKNOWN_CREDENTIALS` / `InitializeSecurityContext failed: SEC_E_INTERNAL_ERROR` with a client certificate
+- **Cause:** Windows' `curl.exe` (Schannel) and a certificate *file*: it reads no PEM (0x80092002), and a `.p12` it
+  imports only for the call – EC keys fail with `SEC_E_UNKNOWN_CREDENTIALS`, RSA keys in the handshake with
+  `SEC_E_INTERNAL_ERROR` (Windows CI runner 2026-12-19, also with files made by OpenSSL). Not a broken file.
+- **Fix:** import the `.p12` / `.pfx` into the certificate store (double-click it, store location *Current User*),
+  then Login → Certificate → **From Certificate Store…**. MoleCP no longer offers files on Windows.
+
+### Linux / macOS: the request without a certificate fails with `Connection reset by peer` instead of "certificate required"
+- **Cause:** TLS 1.3 checks the client certificate after the handshake; a server that closes right after its alert
+  is sometimes seen by curl only as a reset (Linux CI 2026-12-19).
+- **Fix:** tick **Client certificate** in the module's / check's login and choose one.

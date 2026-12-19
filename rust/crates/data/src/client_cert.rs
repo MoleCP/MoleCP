@@ -143,6 +143,9 @@ impl Certificates {
                             .into(),
                     ));
                 }
+                ClientIdentity::File { .. } if !files_usable() => {
+                    return Err(CertProblem::Failed(WINDOWS_FILE.into()));
+                }
                 ClientIdentity::File { path, key } => file_parts(&path, key.as_deref(), cert_pass, &mut parts)?,
                 ClientIdentity::Keychain { sha256 } => {
                     let ready = self.keychain(secrets, &sha256, interactive)?;
@@ -510,7 +513,13 @@ pub fn store_cas() -> Result<Vec<StoreEntry>, String> {
 pub fn describe_identity(secrets: &dyn SecretAccess, tls: &TlsFiles, cert_pass: Option<&str>) -> Option<CertView> {
     match tls.identity() {
         ClientIdentity::None => None,
-        ClientIdentity::File { path, key } => Some(describe_file(&path, key.as_deref(), cert_pass.unwrap_or(""))),
+        ClientIdentity::File { path, key } => {
+            let mut view = describe_file(&path, key.as_deref(), cert_pass.unwrap_or(""));
+            if !files_usable() {
+                view.problem = Some(WINDOWS_FILE.into());
+            }
+            Some(view)
+        }
         ClientIdentity::Keychain { sha256 } => {
             let mut view = CertView::new(Source::Keychain);
             view.keep_copy = Certificates::has_copy(secrets, &sha256);
@@ -581,6 +590,18 @@ pub fn describe_ca(tls: &TlsFiles) -> Option<CertView> {
 }
 
 /// Which store pickers this computer offers: `keychain`, `certStore` or none (Linux: files only).
+/// Windows' `curl.exe` (Schannel) cannot use a client certificate file: it does not read PEM at all, and a
+/// PKCS#12 it imports only for the call (not persisted) fails – EC keys with `SEC_E_UNKNOWN_CREDENTIALS`, RSA keys
+/// in the handshake with `SEC_E_INTERNAL_ERROR` (seen on the Windows CI runner 2026-12-19, also with files OpenSSL
+/// made). The certificate store is the way there, as for the browser.
+pub const WINDOWS_FILE: &str = "Windows' curl can't use a certificate file – import it into your certificate store \
+                                (double-click the .p12 / .pfx file), then choose From Certificate Store…";
+
+/// Whether a client certificate may come from a file on this computer (not on Windows – `WINDOWS_FILE`).
+pub fn files_usable() -> bool {
+    certstore::store_kind() != Some(StoreKind::Windows)
+}
+
 pub fn store_name() -> Option<&'static str> {
     match certstore::store_kind() {
         Some(StoreKind::Keychain) => Some("keychain"),

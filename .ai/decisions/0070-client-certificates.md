@@ -28,8 +28,7 @@ finds it. Monitor checks (0058) had their own, smaller login model (none, bearer
   legacy provider. The passphrase is checked when the user saves it ("wrong passphrase" right there).
 - **PEM / DER are handed to curl unchanged** (`cert`, `key`, `pass`; DER with `cert-type = DER`) – a deviation from
   the plan's decision 1 ("every choice becomes one PKCS#12"): curl on OpenSSL / LibreSSL reads them itself, and
-  rewriting would mean decrypting the user's key in our process only to encrypt it again. Windows' Schannel curl may
-  not read a PEM pair – there the `.p12` or the certificate store is the way (unverified, see below).
+  rewriting would mean decrypting the user's key in our process only to encrypt it again.
 - **macOS Keychain:** `molecp_platform::certstore` lists identities and trusted CAs without a prompt; the setting
   stores the certificate's SHA-256. The first use per app run exports the identity (`SecItemExport`, PKCS#12 – macOS
   asks) through `SecretAccess::system_prompt` (focus handling, rule 25); the export is kept in memory per certificate
@@ -38,9 +37,16 @@ finds it. Monitor checks (0058) had their own, smaller login model (none, bearer
   out of the Keychain): the export is sealed in `secrets.bin` as `client-cert <sha256>` (JSON `{p12, pass}`), listed
   in Settings → Logins & Keychain, so macOS asks once. Keys that cannot leave the Keychain (Secure Enclave, smart
   cards, MDM "not exportable") are shown greyed with the reason – backlog.
-- **Windows certificate store:** Schannel's curl takes `cert = "CurrentUser\MY\<SHA-1>"` – the key never leaves
-  the store, smart cards and non-exportable keys work. The picker lists `CurrentUser\MY` certificates with a private
-  key. Schannel verifies the server against the Windows store, so there is no "Own CA from the store" on Windows.
+- **Windows: the certificate store only.** Schannel's curl takes `cert = "CurrentUser\MY\<SHA-1>"` – the key never
+  leaves the store, smart cards and non-exportable keys work. The picker lists `CurrentUser\MY` certificates with a
+  private key. Schannel verifies the server against the Windows store, so there is no "Own CA from the store" on
+  Windows (an own CA file still works). **Certificate files are not offered there** (`client_cert::files_usable`,
+  `WINDOWS_FILE`; the command refuses them too): the Windows CI runner (Server 2025, 2026-12-19) showed that
+  Schannel's curl reads no PEM (`0x80092002`) and fails with every PKCS#12 – also ones OpenSSL made, with or without
+  the CA inside – because it imports the key only for the call (`PKCS12_NO_PERSIST_KEY`): EC keys with
+  `SEC_E_UNKNOWN_CREDENTIALS`, RSA keys in the handshake with `SEC_E_INTERNAL_ERROR`. The same certificates work once
+  imported into the store (the e2e test imports them with `certutil`). The row tells the user to import the file
+  (double-click) and choose it from the store.
 - **Linux:** files only (no common application certificate store; NSS / PKCS#11 → backlog).
 - **Own CA from the Keychain** (macOS): a trusted CA is written as PEM into a `MemFile` for `cacert`. The check is
   never switched off.
@@ -70,10 +76,11 @@ finds it. Monitor checks (0058) had their own, smaller login model (none, bearer
 **Consequences:** New dependencies `p12-keystore`, `x509-parser`, `base64` in `molecp-api` (pure Rust), macOS
 `security-framework-sys` / `core-foundation` in `molecp-platform`. The secrets file may hold a copy of a Keychain key
 (opt-in, sealed like every other value). Not verified here (needs the user's machines): the macOS export prompt
-(how often, "Always Allow"), greyed MDM / Secure Enclave identities, Windows smart cards and whether Schannel reads a
-PEM pair, macOS' LibreSSL curl with the normalized PKCS#12. Verified: `crates/data/tests/client_cert_e2e.rs` – the
-system curl (OpenSSL 3) against a Python server with `CERT_REQUIRED`: modern and legacy `.p12`, PEM pair, PEM with
-key inside, encrypted PEM key, own CA, wrong passphrase, missing choice, no certificate, untrusted server.
+(how often, "Always Allow"), greyed MDM / Secure Enclave identities, Windows smart cards, macOS' LibreSSL curl with
+the normalized PKCS#12. Verified: `crates/data/tests/client_cert_e2e.rs` – the system curl against a Python server
+with `CERT_REQUIRED`: on Linux (OpenSSL 3) modern and legacy `.p12`, RSA / EC keys with and without the CA in the
+file, PEM pair, PEM with key inside, encrypted PEM key, own CA, wrong passphrase, missing choice, no certificate,
+untrusted server; on Windows the certificate store with RSA and EC keys and the refusal of files.
 
 **Rejected:** curl reading the user's `.p12` directly (legacy algorithms fail on OpenSSL 3, no early check);
 decrypting a key into a plain temp file (readable on disk on macOS / Windows); curl's Keychain support (only the

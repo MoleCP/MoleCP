@@ -64,8 +64,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   marked not exportable) on macOS, and Linux NSS databases / PKCS#11: need TLS inside MoleCP with the key signing in
   the store (a local bridge next to curl) – out of `2026-12-client-certificates.md` (user, 2026-12-19); own ADR.
 - Client certificates (ADR 0070): "Copy Diagnostics" could name the kind of choice and its validity per module (never
-  a path's content or a fingerprint list); a PEM pair on Windows' Schannel curl is unverified – rewrite it to PKCS#12
-  there if it fails; browsers put certificates first whose CA the server names – only if lists get long.
+  a path's content or a fingerprint list); browsers put certificates first whose CA the server names – only if lists
+  get long. Windows: an "Import into Certificate Store…" button for a `.p12` / `.pfx` (today the user double-clicks
+  the file – files themselves can't be used there, ADR 0070); it changes the user's store, so only on request.
 - Open questions from planning (not decided by the user yet): uploaded descriptions in a team export, APIs without a
   description, GraphQL; the defaults 2 MB answer cap / 60 calls a minute are fixed values today.
 
