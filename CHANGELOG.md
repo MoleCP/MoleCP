@@ -19,6 +19,8 @@ entries are sorted by build date, newest first.
 - **Monitor checks with every API login**: API key, bearer, user + password (Basic, Digest, NTLM), Kerberos, OAuth
   client credentials with scopes, AWS Signature V4 – and client certificates with an own CA. Existing checks and
   exports stay as they are; a file with one of the new logins is written as version 2 (older builds ask to update).
+- **macOS: client certificates with newer servers**: macOS' own curl could not log in with a client certificate to
+  servers on TLS 1.3 with OpenSSL 4 (“tlsv1 alert decode error”). MoleCP now tries such a call once more with TLS 1.2.
 
 ### Build 2026-12-18
 

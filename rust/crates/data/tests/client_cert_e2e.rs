@@ -174,12 +174,39 @@ struct Runtime {
     files: std::collections::BTreeMap<&'static str, String>,
 }
 
+/// Extensions of the runtime CA and client certificates – nothing from openssl's default config.
+const RUNTIME_CNF: &str = "[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = Erika Musterfrau
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[client]
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+";
+
 fn runtime_certs(dir: &Path) -> Option<Runtime> {
     let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
     let (ca, ca_key) = (at("rt-ca.pem"), at("rt-ca.key"));
+    // An own config: OpenSSL 1.1.1 (macOS runner) adds its default `v3_ca` extensions next to `-addext` – the
+    // doubled basicConstraints made OpenSSL 4 refuse the CA ("unknown ca", 2026-12-19). `x509 -req` signs with every
+    // openssl in use – `req -CA` needs OpenSSL 3.
+    let cnf = at("rt.cnf");
+    std::fs::write(&cnf, RUNTIME_CNF).ok()?;
     let ok = openssl(&[
         "req",
         "-x509",
+        "-config",
+        &cnf,
+        "-extensions",
+        "ca",
         "-newkey",
         "rsa:2048",
         "-nodes",
@@ -187,10 +214,6 @@ fn runtime_certs(dir: &Path) -> Option<Runtime> {
         "2",
         "-subj",
         "/CN=Shop Runtime CA",
-        "-addext",
-        "basicConstraints=critical,CA:TRUE",
-        "-addext",
-        "keyUsage=critical,keyCertSign,cRLSign",
         "-keyout",
         &ca_key,
         "-out",
@@ -200,34 +223,39 @@ fn runtime_certs(dir: &Path) -> Option<Runtime> {
         return None;
     }
     let mut files = std::collections::BTreeMap::new();
-    for (kind, newkey) in [("rsa", "rsa:2048"), ("ec", "ec")] {
-        let (cert, key) = (at(&format!("rt-{kind}.pem")), at(&format!("rt-{kind}.key")));
-        let mut args = vec!["req", "-x509", "-newkey", newkey];
+    for (kind, newkey, serial) in [("rsa", "rsa:2048", "1001"), ("ec", "ec", "1002")] {
+        let (cert, key, csr) = (
+            at(&format!("rt-{kind}.pem")),
+            at(&format!("rt-{kind}.key")),
+            at(&format!("rt-{kind}.csr")),
+        );
+        let mut args = vec!["req", "-new", "-config", &cnf, "-newkey", newkey];
         if kind == "ec" {
             args.extend(["-pkeyopt", "ec_paramgen_curve:P-256"]);
         }
-        args.extend([
-            "-nodes",
-            "-days",
-            "2",
-            "-subj",
-            "/CN=Erika Musterfrau",
-            "-CA",
-            &ca,
-            "-CAkey",
-            &ca_key,
-            "-addext",
-            "basicConstraints=CA:FALSE",
-            "-addext",
-            "keyUsage=critical,digitalSignature",
-            "-addext",
-            "extendedKeyUsage=clientAuth",
-            "-keyout",
-            &key,
-            "-out",
-            &cert,
-        ]);
-        if !openssl(&args) {
+        args.extend(["-nodes", "-subj", "/CN=Erika Musterfrau", "-keyout", &key, "-out", &csr]);
+        let signed = openssl(&args)
+            && openssl(&[
+                "x509",
+                "-req",
+                "-in",
+                &csr,
+                "-CA",
+                &ca,
+                "-CAkey",
+                &ca_key,
+                "-set_serial",
+                serial,
+                "-days",
+                "2",
+                "-extfile",
+                &cnf,
+                "-extensions",
+                "client",
+                "-out",
+                &cert,
+            ]);
+        if !signed {
             return None;
         }
         for (chain, name) in [(true, "chain"), (false, "leaf")] {
@@ -415,8 +443,9 @@ fn client_certificates_with_curl() {
     // reset (seen on the Linux CI runner 2026-12-19).
     let refused = get(&server, &tls("", ""), false, "").unwrap_err();
     let lower = refused.to_lowercase();
+    // Apple's `LibreSSL` curl: after its TLS 1.2 retry only "handshake failure" – no hint to give
     assert!(
-        windows || lower.contains("certificate") || lower.contains("reset"),
+        windows || lower.contains("libressl") || lower.contains("certificate") || lower.contains("reset"),
         "{refused}"
     );
     // without the own CA the server's certificate is not trusted – the hint points to Own CA

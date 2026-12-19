@@ -211,6 +211,15 @@ pub fn curl_config(request: &Request) -> String {
 
 /// Runs curl: `-q` first (no `~/.curlrc`), `-sS`, headers to stdout (`-D -`), the request from stdin (`-K -`).
 pub fn send(curl: &std::path::Path, request: &Request) -> Result<HttpResponse, String> {
+    send_with(curl, request, false)
+}
+
+/// `tls12`: the second try of `client_cert::retry_with_tls12` (Apple's `LibreSSL` curl and an `OpenSSL` 4 server).
+fn send_with(curl: &std::path::Path, request: &Request, tls12: bool) -> Result<HttpResponse, String> {
+    let mut config = curl_config(request);
+    if tls12 {
+        config.push_str("tls-max = \"1.2\"\n");
+    }
     let mut child = molecp_platform::command::command(curl)
         .args(["-q", "-sS", "--http1.1", "-D", "-", "-K", "-"])
         .stdin(Stdio::piped())
@@ -219,9 +228,7 @@ pub fn send(curl: &std::path::Path, request: &Request) -> Result<HttpResponse, S
         .spawn()
         .map_err(|e| format!("curl could not be started: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(curl_config(request).as_bytes())
-            .map_err(|e| format!("curl: {e}"))?;
+        stdin.write_all(config.as_bytes()).map_err(|e| format!("curl: {e}"))?;
     }
     let mut stdout = Vec::new();
     let mut stderr = String::new();
@@ -236,6 +243,9 @@ pub fn send(curl: &std::path::Path, request: &Request) -> Result<HttpResponse, S
     let status = child.wait().map_err(|e| format!("curl: {e}"))?;
     if !status.success() {
         let text = stderr.trim();
+        if !tls12 && molecp_api::client_cert::retry_with_tls12(text) {
+            return send_with(curl, request, true);
+        }
         return Err(if text.is_empty() {
             format!("curl failed ({status})")
         } else if let Some(hint) = molecp_api::client_cert::explain_tls_error(text) {

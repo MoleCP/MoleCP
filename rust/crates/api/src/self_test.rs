@@ -84,6 +84,17 @@ fn client_certs(c: &mut Checks) {
             && explain("Could not resolve host: api.example.com").is_none(),
         "client cert: TLS errors name the next step, other errors stay as they are",
     );
+    let retry = crate::client_cert::retry_with_tls12;
+    let decode = "curl: (35) LibreSSL/3.3.6: error:1404B41A:SSL routines:ST_CONNECT:tlsv1 alert decode error";
+    c.expect(
+        retry(decode)
+            && !retry("curl: (35) OpenSSL/3.0.13: error:0A000126:SSL routines::tlsv1 alert decode error")
+            && !retry(
+                "curl: (35) LibreSSL/3.3.6: error:1401E418:SSL routines:CONNECT_CR_FINISHED:tlsv1 alert unknown ca",
+            )
+            && !retry("curl: (56) Recv failure: Connection reset by peer"),
+        "client cert: only LibreSSL's decode error is tried again with TLS 1.2",
+    );
 }
 
 fn params(v: &Value) -> Map<String, Value> {
@@ -208,7 +219,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 20);
+        assert_eq!(c.results.len(), 21);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

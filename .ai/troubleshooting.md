@@ -649,6 +649,15 @@ setup, states and recent logs without secrets.
 - **Fix:** import the `.p12` / `.pfx` into the certificate store (double-click it, store location *Current User*),
   then Login → Certificate → **From Certificate Store…**. MoleCP no longer offers files on Windows.
 
+### macOS: `LibreSSL/3.3.6: error:1404B41A:SSL routines:ST_CONNECT:tlsv1 alert decode error` with a client certificate
+- **Cause:** Apple's `/usr/bin/curl` (LibreSSL 3.3.6) against a TLS 1.3 server built with OpenSSL 4 fails as soon as
+  the server asks for a client certificate – also a valid one (macOS CI 2026-12-19: Python 3.15 with OpenSSL 4.1 as
+  server; the same certificates work over TLS 1.2, with an OpenSSL curl and against an older server). Without a
+  certificate the message is the same or `sslv3 alert handshake failure`.
+- **Fix:** none needed since the build of 2026-12-19 – MoleCP tries such a call once more with TLS 1.2 (`tls-max`,
+  the error comes before the request is sent). Still failing: the server refuses TLS 1.2 – ask for TLS 1.2 to be
+  allowed for client certificates, or install Homebrew `curl` (MoleCP uses `/usr/bin/curl` first).
+
 ### Linux / macOS: the request without a certificate fails with `Connection reset by peer` instead of "certificate required"
 - **Cause:** TLS 1.3 checks the client certificate after the handshake; a server that closes right after its alert
   is sometimes seen by curl only as a reset (Linux CI 2026-12-19).

@@ -340,6 +340,18 @@ pub fn to_pem(ders: &[Vec<u8>]) -> String {
     out
 }
 
+/// Whether a failed curl call is tried once more with TLS 1.2 (`tls-max = 1.2`).
+///
+/// Apple's `/usr/bin/curl` (`LibreSSL` 3.3.6) against a TLS 1.3 server built with `OpenSSL` 4 ends the handshake with
+/// "tlsv1 alert decode error" as soon as the server asks for a client certificate – with a valid certificate as well
+/// as without one; with TLS 1.2 the same certificate works, and without one the real cause (no certificate, server
+/// not trusted) shows (macOS CI 2026-12-19; an `OpenSSL` curl never sees it). The error comes in the handshake, before
+/// curl sent the request, so the second try never sends a request twice.
+pub fn retry_with_tls12(error: &str) -> bool {
+    let t = error.to_ascii_lowercase();
+    t.contains("libressl") && t.contains("alert decode error")
+}
+
 /// What a curl error about TLS means for the user, with the next step (ADR 0070) – `None` for other errors. `text` is
 /// curl's stderr; the TLS libraries word their alerts differently (OpenSSL / `LibreSSL` "alert …", Schannel
 /// `SEC_E_…`), so several spellings are matched.
