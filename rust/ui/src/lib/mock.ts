@@ -844,7 +844,7 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
 const remoteServers: RemoteServerView[] = [
   {
     key: "M1/common", title: "team-mcp · common", connection: "team-mcp", url: "https://mcp.example.com/mcp", oauth: true,
-    loggedIn: false, tunnelServer: "", tunnelState: "", writeAccess: false, fetched: "2026-11-24 09:12:00", pending: 2, warning: null,
+    loggedIn: false, tunnelServer: "", tunnelState: "", writeAccess: false, fetched: "2026-11-24 09:12:00", pending: 2, counted: true, warning: null,
     tools: [
       { name: "list_tables", description: "Lists the tables of the warehouse", readOnlyHint: true, state: "confirmed", access: "read" },
       { name: "query", description: "Runs a read-only SQL query", readOnlyHint: true, state: "changed", access: "read" },
@@ -858,7 +858,7 @@ function dataMcpView(): RemoteServerView {
   return {
     key: MCP_KEY, title: "shop-db1 · common", connection: "shop-db1", url: "http://mcp.example.test:8080/mcp", oauth: true,
     loggedIn: mcpMock.loggedIn, tunnelServer: "shop-db1", tunnelState: "connected", writeAccess: false, fetched: mcpMock.fetched,
-    tools, pending: tools.filter((t) => t.state !== "confirmed").length, warning: null,
+    tools, pending: tools.filter((t) => t.state !== "confirmed").length, counted: true, warning: null,
   };
 }
 const apiOp = (id: string, method: string, path: string, summary: string, tags: string[], state: Partial<ApiOperationView> = {}): ApiOperationView => ({
@@ -880,7 +880,7 @@ const apiModules: ApiModuleView[] = [
       apiOp("rotateKeys", "POST", "/admin/keys", "Rotate signing keys", ["admin"], { choice: "excluded", locked: true, excluded: "team rule tag:admin", offered: null }),
       apiOp("exportCustomers", "GET", "/customers/export", "Export all customers as CSV", ["customers"], { choice: "excluded", excluded: "your review", offered: null }),
     ],
-    pending: 1, unusedRules: [], secretSaved: true, idSaved: false, certPassSaved: false, loggedIn: false, warning: null,
+    pending: 1, counted: true, unusedRules: [], secretSaved: true, idSaved: false, certPassSaved: false, loggedIn: false, warning: null,
   },
 ];
 function apiUpdate(key: string, change: (m: ApiModuleView) => void): ApiModuleView {
@@ -1609,7 +1609,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (decisions[2] === "takeOver") added.push({ ...emptyDraft(), scope: "personal", aliasList: ["colleague-box"], group: "sales", host: "box.example.com", modules: [mod("forward", { name: "notebook", localPort: "48777", target: "127.0.0.1:8888" })] });
     return added;
   },
-  api_modules: () => apiModules,
+  // copies, like the app's JSON answers – views must not share objects the mock changes later
+  api_modules: () => structuredClone(apiModules),
   api_operation_text: (a) =>
     `Operation ${str(a, "operation")} of billing-api/billing\n\nParameters:\n- id (path, string, required) – invoice number\n\nAnswer 200 (application/json):\n{ "id": string, "customer": string, "amount": number, "status": "open" | "paid" | "refunded" }`,
   api_load: (a) => apiUpdate(str(a, "key"), (m) => Object.assign(m, { loaded: "2026-12-10 14:20:00", loadedFrom: m.specSource })),
@@ -1652,7 +1653,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     return st;
   },
   cert_store_list: (a) => (str(a, "part") === "ca" ? MOCK_CAS : MOCK_IDENTITIES),
-  remote_mcp_list: () => [...remoteServers, dataMcpView()],
+  remote_mcp_list: () => structuredClone([...remoteServers, dataMcpView()]),
   // like the app: the login fetches the tools right away
   remote_mcp_login: (a) =>
     remoteUpdate(str(a, "key"), (s) => {

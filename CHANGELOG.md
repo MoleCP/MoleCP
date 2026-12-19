@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-19
 
+- **Connect toolbar in one line**: chips show what is up (tunnels, mounts, terminals, AI access) – click one to see
+  only those connections. **End…** collects Disconnect all tunnels, Unmount all, Close terminal connections and End AI
+  access with their counts, plus **End everything**; the page's explanation moved behind **ⓘ**.
+- **Sources → To Review**: new and changed tools of remote MCP servers and new API operations of all sources you use in
+  one list – choose, then one **Confirm**. The menu bar panel's “… to review” line opens it.
 - **Menu bar panel quick actions**: the header shows chips per kind (tunnels, mounts, terminals, AI) – click one to
   filter **Active**. **Recent** lists your last connections and mounts with a switch. Hover a connected forward to
   copy `127.0.0.1:port`. Failed rows get **Retry**, two or more failures **Retry all** under Attention, and Attention

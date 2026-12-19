@@ -23,6 +23,13 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   state change or window focus – an own event would make it immediate.
 - Remember the last Sources section per visit instead of globally (`ui.mcpSection`).
 - Command palette: recently used entries first; Data tab tables and saved queries as entries.
+- Proposals of 2026-12-19 not built yet (the Connect toolbar and To Review were – ADR 0061 addendum): back / forward
+  between pages (⌘[ / ⌘], a "← Back to …" chip after a jump, history in memory with page + section + selection);
+  Connect rows with status · name · module chips · one main action, the rest on hover and in a "…" / right-click menu
+  (clickable mockup `mockups/connect-rows.html`); Connections detail in tabs (Overview · Modules · Your settings · AI &
+  Logins, modules as compact rows); one page header for all pages (title, sections, actions, "?" popover instead of
+  cut-off descriptions); palette prefixes (`>` actions, `@` connections, `#` tables, `/` pages); ⌘F focuses the page
+  filter; AI pages greyed instead of hidden while MCP is off; a badge click opens the page already filtered.
 
 ## Cloud access (ADR 0047 – AWS Session Manager and database TLS done 2026-12-01)
 - **Azure Bastion**: `az network bastion tunnel` opens a local port (no stdio for a `ProxyCommand`) – would need a

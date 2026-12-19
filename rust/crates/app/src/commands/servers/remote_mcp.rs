@@ -24,6 +24,7 @@ pub struct RemoteToolView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // a view for the UI: independent flags
 pub struct RemoteServerView {
     pub key: String,
     pub title: String,
@@ -42,6 +43,8 @@ pub struct RemoteServerView {
     pub tools: Vec<RemoteToolView>,
     /// Tools that wait for the user's review (new or changed).
     pub pending: usize,
+    /// Its waiting tools count for the sidebar badge and Sources → To Review (in use – `reviews::remote_counted`).
+    pub counted: bool,
     /// The connection is not encrypted (http:// to another machine without a tunnel – ADR 0046); `None` = fine.
     pub warning: Option<String>,
 }
@@ -86,6 +89,7 @@ fn view(core: &AppCore, ep: &Endpoint) -> RemoteServerView {
         write_access: device.is_some_and(|d| d.write_access),
         fetched: cache.fetched,
         pending: tools.iter().filter(|t| t.state != "confirmed").count(),
+        counted: super::reviews::remote_counted(&settings, ep),
         tools,
         warning: molecp_core::connections::is_unencrypted_mcp_url(&ep.url, ep.tunnel.is_some())
             .then(|| format!("{} is {}", ep.url, molecp_core::connections::UNENCRYPTED_MCP_WARNING)),

@@ -105,7 +105,7 @@ pub const MAIN_PAGES: &[&str] = &[
 /// Sections of a page (`SourcesSection` in api.ts) – only "sources" has some.
 fn page_sections(page: &str) -> &'static [&'static str] {
     if page == "sources" {
-        &["remote", "apis", "files", "logs"]
+        &["review", "remote", "apis", "files", "logs"]
     } else {
         &[]
     }
@@ -296,6 +296,10 @@ mod tests {
         assert_eq!(
             main_query(Some("sources"), Some("apis")).as_deref(),
             Some("tab=sources&section=apis")
+        );
+        assert_eq!(
+            main_query(Some("sources"), Some("review")).as_deref(),
+            Some("tab=sources&section=review")
         );
         // a section of another page, or an unknown one, is dropped – the page still opens
         assert_eq!(main_query(Some("data"), Some("apis")).as_deref(), Some("tab=data"));

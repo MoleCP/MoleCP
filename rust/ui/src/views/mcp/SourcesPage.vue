@@ -8,6 +8,7 @@ import { useSettings } from "../../stores/settings";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import Segmented from "../../components/ui/Segmented.vue";
 import RemoteServers from "./RemoteServers.vue";
+import ReviewQueue from "./ReviewQueue.vue";
 import ApiModules from "./ApiModules.vue";
 import FileSources from "./FileSources.vue";
 import LogSources from "./LogSources.vue";
@@ -15,7 +16,7 @@ import "../../components/data/data.css";
 
 const st = useSettings();
 const catalog = useMcpCatalog();
-const SECTIONS: SourcesSection[] = ["remote", "apis", "files", "logs"];
+const SECTIONS: SourcesSection[] = ["review", "remote", "apis", "files", "logs"];
 const section = computed<SourcesSection>({
   // settings of builds before ADR 0061 may hold "general" (the former MCP settings section) under this key
   get: () => {
@@ -24,8 +25,11 @@ const section = computed<SourcesSection>({
   },
   set: (v) => st.setUi("mcpSection", v),
 });
-// the sections with reviews waiting carry their count (the same numbers as the sidebar badge)
+// the sections with reviews waiting carry their count (the same numbers as the sidebar badge); "To Review" collects
+// them in one list and shows only while something waits – or while it is the open section (no jump after Confirm)
+const waiting = computed(() => (st.status ? st.status.reviews.remote + st.status.reviews.apis : 0));
 const options = computed<{ value: SourcesSection; label: string; count?: number }[]>(() => [
+  ...(waiting.value || section.value === "review" ? [{ value: "review" as const, label: "To Review", count: waiting.value }] : []),
   { value: "remote", label: "Remote Servers", count: st.status?.reviews.remote },
   { value: "apis", label: "APIs", count: st.status?.reviews.apis },
   { value: "files", label: "File Sources" },
@@ -40,7 +44,9 @@ const off = computed(() => !st.settings?.mcpEnabled);
       <h1>Sources</h1>
       <Segmented v-model="section" :options="options" />
       <span class="muted ellipsis">{{
-        section === "remote"
+        section === "review"
+          ? "New and changed tools and API operations of the sources you use – nothing is offered to AI assistants before you review it."
+          : section === "remote"
           ? "Remote MCP servers of your connections: MoleCP passes their tools on to your AI assistant – only reviewed tools, and read-only by default."
           : section === "apis"
             ? "REST APIs of your connections: AI assistants see only the operations you reviewed – read-only by default; excluded operations stay invisible and are refused."
@@ -50,7 +56,8 @@ const off = computed(() => !st.settings?.mcpEnabled);
       }}</span>
     </div>
     <div class="d-root" :class="{ dim: off }" style="flex-direction: column">
-      <RemoteServers v-if="section === 'remote'" />
+      <ReviewQueue v-if="section === 'review'" />
+      <RemoteServers v-else-if="section === 'remote'" />
       <ApiModules v-else-if="section === 'apis'" />
       <FileSources v-else-if="section === 'files'" />
       <LogSources v-else />

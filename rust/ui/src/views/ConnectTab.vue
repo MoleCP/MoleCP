@@ -1,9 +1,12 @@
 <script setup lang="ts">
-// Connect tab: favorites, groups, tunnels, terminals, SFTP rows.
+// Connect tab: favorites, groups, tunnels, terminals, SFTP rows. The toolbar has one line: filter, List / Map, a chip per
+// kind that is up (a filter like the panel's header chips – lib/activeKinds.ts), the "End…" menu for the bulk actions
+// and the page's explanation behind "?" (formerly a footer line).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../lib/api";
 import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
+import { activeChips, hasKind, KIND_TITLE, NO_COUNTS, type ActiveKind } from "../lib/activeKinds";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import AiRows from "../components/connect/AiRows.vue";
@@ -17,6 +20,7 @@ import LogViewer from "../components/LogViewer.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
+import MenuButton, { type MenuItem } from "../components/ui/MenuButton.vue";
 import { phraseQuery } from "../lib/search";
 import { moved, useDragSort } from "../lib/dragSort";
 
@@ -31,6 +35,8 @@ const view = computed({
   set: (v: "list" | "map") => st.setUi("connectView", v),
 });
 const filter = ref("");
+/** A chip's kind: only the connections with that kind up (a second click on the chip shows all again). */
+const kindFilter = ref<ActiveKind | null>(null);
 const log = ref<{ server: string; channel: LogChannel } | null>(null);
 const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
 const dropServer = ref<string | null>(null);
@@ -39,10 +45,15 @@ const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tun
 const serverGroups = computed(() => {
   const d = o.data;
   if (!d) return [];
-  const list = o.servers.filter((s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value));
+  const kind = kindFilter.value;
+  const list = o.servers.filter(
+    (s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value) && (!kind || hasKind(kind, s, o)),
+  );
   return groupServers(d.groups, list);
 });
 const groups = computed(() => {
+  // favorite groups are no connections of one kind – a chip filter shows only the connections
+  if (kindFilter.value) return [];
   const all = o.data?.favorites ?? [];
   const query = phraseQuery(filter.value);
   if (query.empty) return all;
@@ -59,10 +70,66 @@ watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
 const onVisible = () => o.seeFailures();
 document.addEventListener("visibilitychange", onVisible);
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible));
-const counts = computed(() => o.data?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
+const counts = computed(() => o.data?.counts ?? NO_COUNTS);
+const chips = computed(() => activeChips(counts.value));
+// the kind went down (e.g. the last tunnel disconnected): show everything again
+watch(chips, (list) => {
+  if (kindFilter.value && !list.some((c) => c.kind === kindFilter.value)) kindFilter.value = null;
+});
+function chooseKind(kind: ActiveKind) {
+  kindFilter.value = kindFilter.value === kind ? null : kind;
+  if (kindFilter.value) view.value = "list";
+}
+const n = (count: number) => (count ? ` (${count})` : "");
+/** "End…": the bulk actions, each with its count – a kind with nothing up stays disabled. */
+const endItems = computed<MenuItem[]>(() => {
+  const c = counts.value;
+  const items: MenuItem[] = [
+    { label: `Disconnect all tunnels${n(c.activeTunnels)}`, icon: "stop", disabled: !c.activeTunnels, action: () => void o.run(api.disconnectAll) },
+    { label: `Unmount all${n(c.mounted)}`, icon: "eject", disabled: !c.mounted, action: () => void o.run(api.unmountAll) },
+    {
+      label: `Close terminal connections${n(c.terminalsReady)}`,
+      icon: "terminal",
+      disabled: !c.terminalsReady,
+      tip: "Closes the logged-in terminal connections and ends the terminal sessions running on them",
+      action: () => void o.run(api.closeAllTerminals),
+    },
+    {
+      label: `End AI access${n(c.aiOpen)}`,
+      icon: "sparkles",
+      disabled: !c.aiOpen,
+      tip: "AI assistants can no longer read any log or file source until access is given again",
+      action: () => void o.run(api.aiEndAll),
+    },
+    { divider: true },
+    { label: "End everything", icon: "xOctagon", danger: true, disabled: !anyUp.value, action: endEverything },
+  ];
+  return items;
+});
+const anyUp = computed(() => {
+  const c = counts.value;
+  return c.activeTunnels + c.mounted + c.terminalsReady + c.aiOpen > 0;
+});
+/** One after another, like the single items – mounts after the tunnels, terminals last. */
+function endEverything() {
+  const c = counts.value;
+  void o.run(async () => {
+    if (c.aiOpen) await api.aiEndAll();
+    if (c.activeTunnels) await api.disconnectAll();
+    if (c.mounted) await api.unmountAll();
+    if (c.terminalsReady) await api.closeAllTerminals();
+  });
+}
+const help = computed(() => {
+  const ticked = o.data ? o.data.servers.filter((s) => s.inConnect).length : 0;
+  return (
+    "Shows the connections ticked under “Connect” in Connections. Tunnels use the current settings and are closed when " +
+    `the app quits; SFTP mounts stay mounted.${ticked ? ` ${plural(ticked, "connection")} ticked.` : ""}`
+  );
+});
 /** Groups the user folded – remembered across app runs (ADR 0066); a filter shows every hit unfolded. */
 const foldedGroups = computed(() => new Set(st.ui("connectGroupsFolded") ?? []));
-const isFolded = (name: string) => foldedGroups.value.has(name) && !filter.value.trim();
+const isFolded = (name: string) => foldedGroups.value.has(name) && !filter.value.trim() && !kindFilter.value;
 function toggleFold(name: string) {
   const next = new Set(foldedGroups.value);
   if (next.has(name)) next.delete(name);
@@ -127,33 +194,38 @@ onBeforeUnmount(() => unlisten?.());
           @click="view = 'map'"
         ><Icon name="map" :size="12" />Map</button>
       </div>
-      <span class="muted">{{ counts.activeTunnels }} active<template v-if="counts.aiOpen"> · {{ counts.aiOpen }} open for AI</template></span>
-      <button class="btn" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">
-        <Icon name="stop" :size="11" filled />Disconnect all
-      </button>
-      <button
-        v-if="counts.terminalsReady > 0"
-        class="btn"
-        v-tip="'Closes the logged-in terminal connections and ends the terminal sessions running on them'"
-        @click="o.run(api.closeAllTerminals)"
-      ><Icon name="terminal" />Close terminal connections ({{ counts.terminalsReady }})</button>
-      <button v-if="counts.mounted > 0" class="btn" @click="o.run(api.unmountAll)">
-        <Icon name="eject" />Unmount all ({{ counts.mounted }})
-      </button>
-      <button
-        v-if="counts.aiOpen > 0"
-        class="btn"
-        v-tip="'AI assistants can no longer read any log or file source until access is given again'"
-        @click="o.run(api.aiEndAll)"
-      ><Icon name="sparkles" />End AI access ({{ counts.aiOpen }})</button>
+      <button class="icon-btn grey" :aria-label="help" v-tip="help"><Icon name="info" /></button>
+      <span class="spacer" />
+      <span class="chips row" role="group" aria-label="Active">
+        <button
+          v-for="c in chips"
+          :key="c.kind"
+          class="chip"
+          :class="{ on: kindFilter === c.kind }"
+          :aria-pressed="kindFilter === c.kind"
+          v-tip="`${c.tip} – ${kindFilter === c.kind ? 'show all connections' : 'show only these'}`"
+          @click="chooseKind(c.kind)"
+        ><Icon :name="c.icon" :size="11" />{{ c.count }}</button>
+        <span v-if="!chips.length" class="muted small">Nothing active</span>
+      </span>
+      <MenuButton
+        :items="endItems"
+        :disabled="!anyUp"
+        button-class="btn"
+        tip="End tunnels, mounts, terminal connections or AI access"
+      ><Icon name="stop" :size="11" filled />End…</MenuButton>
       <button
         v-if="o.failures.red + o.failures.notes > 0"
-        class="btn"
-        v-tip="'Removes the error messages of all connections – their logs stay'"
+        class="icon-btn grey"
+        aria-label="Clear errors"
+        v-tip="'Clear errors – removes the error messages of all connections, their logs stay'"
         @click="o.run(() => api.failuresDismiss())"
-      ><Icon name="x" />Clear errors</button>
-      <span class="spacer" />
+      ><Icon name="x" /></button>
       <LockIndicator />
+    </div>
+    <div v-if="kindFilter" class="kind-bar row small">
+      <span class="muted">Only connections with {{ KIND_TITLE[kindFilter].toLowerCase() }}</span>
+      <button class="link small" @click="kindFilter = null">Show all</button>
     </div>
     <TouchBanner />
     <div v-if="o.blocker" class="blocker row">
@@ -168,7 +240,10 @@ onBeforeUnmount(() => unlisten?.());
       <button class="btn" @click="emit('openServers')"><Icon name="rack" />Open Connections…</button>
     </Empty>
     <template v-else-if="view === 'list' && !serverGroups.length && !groups.length">
-      <Empty v-if="!filter.trim()" icon="server" title="No connections selected" description="In Connections, tick “Connect” next to the connections you use.">
+      <Empty v-if="kindFilter && !filter.trim()" icon="search" title="Nothing of this kind is up any more">
+        <button class="btn" @click="kindFilter = null">Show All</button>
+      </Empty>
+      <Empty v-else-if="!filter.trim()" icon="server" title="No connections selected" description="In Connections, tick “Connect” next to the connections you use.">
         <button class="btn" @click="emit('openServers')">Choose Connections…</button>
       </Empty>
       <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
@@ -241,13 +316,6 @@ onBeforeUnmount(() => unlisten?.());
       </section>
     </div>
 
-    <div class="divider" />
-    <div class="footer muted small">
-      Shows the connections ticked under “Connect” in Connections. Tunnels use the current settings and are closed when the
-      app quits; SFTP mounts stay mounted.
-      <span v-if="o.data && o.data.servers.length">· {{ plural(o.data.servers.filter((s) => s.inConnect).length, "connection") }} ticked</span>
-    </div>
-
     <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
     <GroupNameModal
       v-if="groupPrompt"
@@ -262,7 +330,7 @@ onBeforeUnmount(() => unlisten?.());
 <style scoped>
 .tab { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .toolbar { padding: 9px 12px; flex-wrap: wrap; row-gap: 6px; }
-.search { gap: 6px; padding: 0 8px; height: 26px; width: 260px; border-radius: 7px; background: var(--field); border: 0.5px solid var(--line); }
+.search { gap: 6px; padding: 0 8px; height: 26px; width: 220px; border-radius: 7px; background: var(--field); border: 0.5px solid var(--line); }
 .search input { border: none; background: none; box-shadow: none; padding: 0; height: 24px; flex: 1; }
 .blocker { padding: 0 14px 10px; }
 .list { flex: 1; padding: 0 16px 12px; background: var(--pane); }
@@ -271,7 +339,12 @@ onBeforeUnmount(() => unlisten?.());
 .fav-item { display: flex; align-items: center; }
 .fav-item .sort-handle { margin-left: -2px; }
 .fav-row { flex: 1; min-width: 0; }
-.footer { padding: 7px 12px; flex: none; }
+.chips { gap: 4px; flex: none; }
+.chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border: none; border-radius: 5px;
+  background: var(--row-hover); color: var(--fg); font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.chip:hover { background: var(--line-strong); }
+.chip.on { background: var(--accent); color: #fff; }
+.kind-bar { gap: 8px; padding: 0 14px 8px; }
 .fold-head { gap: 5px; border: none; background: none; padding: 0; color: var(--fg); text-align: left; cursor: pointer; }
 .chev { transition: transform 0.12s; }
 .chev.open { transform: rotate(90deg); }

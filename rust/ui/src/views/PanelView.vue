@@ -24,6 +24,7 @@ import PanelNetworkBanner from "../components/panel/PanelNetworkBanner.vue";
 import LockIndicator from "../components/LockIndicator.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
+import { activeChips, hasKind, KIND_TITLE, type ActiveKind } from "../lib/activeKinds";
 
 const o = useOverview();
 o.start();
@@ -45,26 +46,10 @@ const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: tr
 const ps = computed<PanelSettings>(() => ({ ...PANEL_DEFAULTS, ...st.settings?.panel }));
 const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
 
-// Header chips (ADR 0071): one per kind that is up – a click shows only those under "Active", a second click all.
-type ActiveKind = "tunnel" | "mount" | "terminal" | "ai";
+// Header chips (ADR 0071, lib/activeKinds.ts – the same in Connect's toolbar): one per kind that is up – a click shows
+// only those under "Active", a second click all.
 const activeFilter = ref<ActiveKind | null>(null);
-const KIND_TEST: Record<ActiveKind, (s: ServerView) => boolean> = {
-  tunnel: (s) => o.tunnelActive(s),
-  mount: (s) => s.mount.state === "mounted",
-  terminal: (s) => s.session.state === "ready",
-  ai: (s) => o.aiOpen(s),
-};
-const KIND_TITLE: Record<ActiveKind, string> = { tunnel: "Tunnels", mount: "Mounted", terminal: "Terminals", ai: "AI access" };
-const chips = computed(() => {
-  const c = counts.value;
-  const list: { kind: ActiveKind; count: number; icon: IconName; tip: string }[] = [
-    { kind: "tunnel", count: c.activeTunnels, icon: "transfer", tip: `${c.activeTunnels} tunnel${c.activeTunnels === 1 ? "" : "s"}` },
-    { kind: "mount", count: c.mounted, icon: "drive", tip: `${c.mounted} mounted` },
-    { kind: "terminal", count: c.readyMasters, icon: "terminal", tip: `${c.readyMasters} terminal connection${c.readyMasters === 1 ? "" : "s"}` },
-    { kind: "ai", count: c.aiOpen, icon: "sparkles", tip: `${c.aiOpen} source${c.aiOpen === 1 ? "" : "s"} open for AI assistants` },
-  ];
-  return list.filter((x) => x.count > 0);
-});
+const chips = computed(() => activeChips(counts.value));
 watch(chips, (list) => {
   if (activeFilter.value && !list.some((c) => c.kind === activeFilter.value)) activeFilter.value = null;
 });
@@ -73,7 +58,7 @@ function chooseKind(kind: ActiveKind) {
 }
 const active = computed(() => {
   const kind = activeFilter.value;
-  return o.servers.filter(kind ? KIND_TEST[kind] : o.isActive);
+  return o.servers.filter(kind ? (s) => hasKind(kind, s, o) : o.isActive);
 });
 
 // Recent (ADR 0071): module tunnels / mounts that were up before and are not now – newest first.
@@ -217,7 +202,7 @@ const attention = computed(() => {
     const parts = [];
     if (reviews.remote) parts.push(`${reviews.remote} tool${reviews.remote === 1 ? "" : "s"}`);
     if (reviews.apis) parts.push(`${reviews.apis} API operation${reviews.apis === 1 ? "" : "s"}`);
-    list.push({ key: "reviews", text: `${parts.join(" and ")} to review`, tip: `${reviews.sources.join("\n")}\nOpens AI Assistants → Sources`, color: "var(--accent)", page: "sources", section: reviews.remote ? "remote" : "apis" });
+    list.push({ key: "reviews", text: `${parts.join(" and ")} to review`, tip: `${reviews.sources.join("\n")}\nOpens AI Assistants → Sources`, color: "var(--accent)", page: "sources", section: "review" });
   }
   if (st.status?.requirementsMissing) {
     list.push({ key: "requirements", text: "A needed tool is missing", tip: "Opens Requirements – install commands for every tool", color: "var(--orange)", page: "requirements" });

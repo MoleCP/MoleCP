@@ -45,7 +45,7 @@ export const MAIN_PAGES: MainPage[] = [
   "export",
   "requirements",
 ];
-const sourcesSections: SourcesSection[] = ["remote", "apis", "files"];
+const sourcesSections: SourcesSection[] = ["review", "remote", "apis", "files", "logs"];
 export const SETTINGS_TABS: SettingsTab[] = ["general", "logins", "network", "tools"];
 
 /** A settings tab id – also the ids of builds before ADR 0061 (stored `ui.settingsTab`, old links): their content

@@ -238,7 +238,8 @@ export type MainPage =
   | "export"
   | "requirements";
 /** Sources page (AI Assistants): remote MCP servers, APIs, file sources. */
-export type SourcesSection = "remote" | "apis" | "files" | "logs";
+/** "review" = everything waiting for the user's review across remote servers and APIs (To Review). */
+export type SourcesSection = "review" | "remote" | "apis" | "files" | "logs";
 /** Settings window (ADR 0061): app behavior only. */
 export type SettingsTab = "general" | "logins" | "network" | "tools";
 
@@ -935,6 +936,8 @@ export interface RemoteServerView {
   fetched: string;
   tools: RemoteToolView[];
   pending: number;
+  /** Its waiting tools count for the sidebar badge and Sources → To Review (the source is in use). */
+  counted: boolean;
   /** Not encrypted: http:// to another machine without a tunnel (ADR 0046); null = fine. */
   warning: string | null;
 }
@@ -979,6 +982,8 @@ export interface ApiModuleView {
   specFormat: string;
   operations: ApiOperationView[];
   pending: number;
+  /** Its waiting operations count for the sidebar badge and Sources → To Review (AI access on, in use). */
+  counted: boolean;
   unusedRules: string[];
   /** null = the saved values are locked. */
   secretSaved: boolean | null;
