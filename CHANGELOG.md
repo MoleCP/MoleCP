@@ -7,6 +7,14 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-19
 
+- **Connect rows, new layout**: one row per connection – ☆, status, name (host on hover), a chip per module, then
+  terminal, file browser, Finder and upload always in the same columns, and one main button. A chip connects only its
+  module; its ▾ (or right click) has Open, copy address / client command / JDBC URL, the local port, favorites and the
+  log. The mount is a chip too (user and mount point in its menu), AI access of logs and file sources is one chip per
+  kind with a switch per source. The ☆ lists everything a favorites group can hold (whole connection, each module, the
+  mount, AI access); several file browser targets sit behind one button. The eye button in the toolbar shows buttons
+  and host names always instead of on hover; buttons a connection does not have are faint and dashed. Keyboard: ↑ / ↓,
+  Return, Space for the menu.
 - **Connect toolbar in one line**: chips show what is up (tunnels, mounts, terminals, AI access) – click one to see
   only those connections. **End…** collects Disconnect all tunnels, Unmount all, Close terminal connections and End AI
   access with their counts, plus **End everything**; the page's explanation moved behind **ⓘ**.

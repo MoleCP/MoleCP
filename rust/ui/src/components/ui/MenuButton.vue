@@ -1,5 +1,7 @@
 <script setup lang="ts">
-// Flat pop-up menu (no submenus – UX preference). Items: label, optional check mark, disabled, danger, divider.
+// Flat pop-up menu (no submenus – UX preference). Items: label, optional check mark, disabled, danger, divider, a
+// section header, a grey detail on the right (`meta`), and items that keep the menu open (switches like the ☆ list
+// of a Connect row – the menu shows the new state at once).
 import { nextTick, onBeforeUnmount, ref } from "vue";
 import { vTip } from "../../lib/tip";
 import Icon, { type IconName } from "./Icon.vue";
@@ -11,12 +13,25 @@ export interface MenuItem {
   danger?: boolean;
   divider?: boolean;
   tip?: string;
+  /** A section title instead of an item (not clickable). */
+  header?: string;
+  /** Grey detail on the right (a port, a path). */
+  meta?: string;
+  /** Picking it keeps the menu open (a switch among several). */
+  keepOpen?: boolean;
   /** Leading icon (icons help recognition – rules/00). */
   icon?: IconName;
   action?: () => void;
 }
 
-const props = defineProps<{ items: MenuItem[]; disabled?: boolean; tip?: string; align?: "left" | "right"; buttonClass?: string }>();
+const props = defineProps<{
+  items: MenuItem[];
+  disabled?: boolean;
+  tip?: string;
+  align?: "left" | "right";
+  buttonClass?: string;
+  ariaLabel?: string;
+}>();
 const emit = defineEmits<{ close: [] }>();
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -50,8 +65,8 @@ function close() {
   window.removeEventListener("mousedown", outside, true);
 }
 function pick(item: MenuItem) {
-  if (item.disabled) return;
-  close();
+  if (item.disabled || item.header !== undefined) return;
+  if (!item.keepOpen) close();
   item.action?.();
 }
 /** Opens the menu from code (e.g. again after an item loaded more entries). */
@@ -64,13 +79,22 @@ onBeforeUnmount(close);
 
 <template>
   <span ref="root" class="menu-root">
-    <button type="button" :class="buttonClass ?? 'icon-btn'" :disabled="disabled" v-tip="tip" @click.stop="toggle">
+    <button
+      type="button"
+      :class="buttonClass ?? 'icon-btn'"
+      :disabled="disabled"
+      :aria-label="ariaLabel"
+      :aria-expanded="open"
+      v-tip="tip"
+      @click.stop="toggle"
+    >
       <slot />
     </button>
     <Teleport to="body">
       <div v-if="open" ref="menu" class="menu" :style="{ left: `${pos.left}px`, top: `${pos.top}px` }" role="menu">
         <template v-for="(item, i) in items" :key="i">
           <div v-if="item.divider" class="sep" />
+          <div v-else-if="item.header !== undefined" class="header">{{ item.header }}</div>
           <div
             v-else
             class="item"
@@ -79,7 +103,7 @@ onBeforeUnmount(close);
             v-tip="item.tip"
             @click="pick(item)"
           >
-            <span class="mark">{{ item.checked ? "✓" : "" }}</span><Icon v-if="item.icon" :name="item.icon" :size="13" class="micon" />{{ item.label }}
+            <span class="mark">{{ item.checked ? "✓" : "" }}</span><Icon v-if="item.icon" :name="item.icon" :size="13" class="micon" />{{ item.label }}<span v-if="item.meta" class="meta">{{ item.meta }}</span>
           </div>
         </template>
       </div>
@@ -101,4 +125,6 @@ onBeforeUnmount(close);
 .mark { width: 16px; flex: none; text-align: center; font-size: 11px; }
 .sep { height: 0.5px; background: var(--line-strong); margin: 4px 6px; }
 .micon { margin-right: 6px; vertical-align: -2px; }
+.header { padding: 4px 10px 2px 20px; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.meta { margin-left: auto; padding-left: 16px; font-size: 11px; opacity: 0.6; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 </style>

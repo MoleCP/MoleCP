@@ -1370,8 +1370,14 @@ export interface UiState {
   connectMapAll?: boolean;
   /** Connect: groups folded by the user (group names) – ADR 0066. */
   connectGroupsFolded?: string[];
-  /** Connect / menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. */
-  connectAiOpen?: string[];
+  /** Connect: the row buttons (terminal, file browser, Finder, upload) on hover (default) or always (plan 2026-12-19). */
+  connectButtons?: "hover" | "always";
+  /** Connect: host names next to the name on hover (default) or always. */
+  connectHosts?: "hover" | "always";
+  /** Connect: buttons of modules a connection does not have, faint and dashed (default) or hidden. */
+  connectUnavailable?: "shown" | "hidden";
+  /** Menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. Connect showed them as rows
+   *  too before its module chips (`connectAiOpen` of older settings files is ignored). */
   panelAiOpen?: string[];
   /** Menu bar panel: groups pinned open (group names). */
   panelPinned?: string[];

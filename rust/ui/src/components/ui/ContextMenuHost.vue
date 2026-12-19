@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { contextMenu } from "../../lib/contextMenu";
+import Icon from "./Icon.vue";
 import type { MenuItem } from "./MenuButton.vue";
 
 const el = ref<HTMLElement | null>(null);
@@ -30,7 +31,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", close);
 });
 function pick(item: MenuItem) {
-  if (item.disabled) return;
+  if (item.disabled || item.header !== undefined) return;
   close();
   item.action?.();
 }
@@ -41,8 +42,10 @@ function pick(item: MenuItem) {
     <div v-if="contextMenu" ref="el" class="menu" :style="{ left: `${pos.left}px`, top: `${pos.top}px` }" role="menu" @contextmenu.prevent>
       <template v-for="(item, i) in contextMenu.items" :key="i">
         <div v-if="item.divider" class="sep" />
+        <div v-else-if="item.header !== undefined" class="header">{{ item.header }}</div>
         <div v-else class="item" :class="{ disabled: item.disabled, danger: item.danger }" @click="pick(item)">
-          <span class="mark">{{ item.checked ? "✓" : "" }}</span>{{ item.label }}
+          <span class="mark">{{ item.checked ? "✓" : "" }}</span><Icon v-if="item.icon" :name="item.icon" :size="13" class="micon" />{{ item.label
+          }}<span v-if="item.meta" class="meta">{{ item.meta }}</span>
         </div>
       </template>
     </div>
@@ -58,4 +61,7 @@ function pick(item: MenuItem) {
 .item.danger:hover { color: #fff; }
 .mark { width: 16px; flex: none; text-align: center; font-size: 11px; }
 .sep { height: 0.5px; background: var(--line-strong); margin: 4px 6px; }
+.micon { margin-right: 6px; vertical-align: -2px; flex: none; }
+.header { padding: 4px 10px 2px 20px; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.meta { margin-left: auto; padding-left: 16px; font-size: 11px; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; }
 </style>

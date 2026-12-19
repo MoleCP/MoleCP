@@ -9,24 +9,25 @@ import { groupServers, matchesFilter, plural } from "../lib/format";
 import { activeChips, hasKind, KIND_TITLE, NO_COUNTS, type ActiveKind } from "../lib/activeKinds";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
-import AiRows from "../components/connect/AiRows.vue";
 import ConnectionMap from "../components/connect/ConnectionMap.vue";
-import ConnectionRow from "../components/connect/ConnectionRow.vue";
+import ConnectRow from "../components/connect/ConnectRow.vue";
 import FavoriteGroupRow from "../components/connect/FavoriteGroupRow.vue";
+import ForwardPortField from "../components/connect/ForwardPortField.vue";
 import GroupNameModal from "../components/connect/GroupNameModal.vue";
-import SftpRow from "../components/connect/SftpRow.vue";
+import MountSettingsModal from "../components/connect/MountSettingsModal.vue";
 import LockIndicator from "../components/LockIndicator.vue";
 import LogViewer from "../components/LogViewer.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
+import Modal from "../components/ui/Modal.vue";
 import MenuButton, { type MenuItem } from "../components/ui/MenuButton.vue";
+import { fileManager } from "../lib/platform";
 import { phraseQuery } from "../lib/search";
 import { moved, useDragSort } from "../lib/dragSort";
 
 const emit = defineEmits<{ openServers: [] }>();
 /** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
-const mountOnly = (s: ServerView) => s.modules.mount && s.sftp !== null && !s.canForward && !s.modules.terminal;
 const o = useOverview();
 const st = useSettings();
 /** List or connection map (plan 2026-12-connection-map.md) – remembered in `ui.connectView`. */
@@ -40,6 +41,46 @@ const kindFilter = ref<ActiveKind | null>(null);
 const log = ref<{ server: string; channel: LogChannel } | null>(null);
 const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
 const dropServer = ref<string | null>(null);
+/** Local port of one module (chip menu → Local Port…) and your mount settings (mount chip → User and Mount Point…). */
+const portEdit = ref<{ server: string; index: number } | null>(null);
+const mountEdit = ref<string | null>(null);
+const serverById = (id: string) => o.servers.find((s) => s.id === id);
+const portForward = computed(() => {
+  const p = portEdit.value;
+  const s = p ? serverById(p.server) : undefined;
+  const f = s?.forwards.find((x) => x.index === p?.index);
+  return s && f ? { server: s, forward: f, active: f.tunnel.state === "connecting" || f.tunnel.state === "connected" } : null;
+});
+const mountServer = computed(() => (mountEdit.value ? serverById(mountEdit.value) : undefined));
+
+// View options of the list (eye button, saved in `ui`): buttons and host names on hover by default (user, 2026-12-19)
+const showButtons = computed(() => st.ui("connectButtons") === "always");
+const showHosts = computed(() => st.ui("connectHosts") === "always");
+const hideUnavailable = computed(() => st.ui("connectUnavailable") === "hidden");
+const viewItems = computed<MenuItem[]>(() => [
+  { header: "Show" },
+  {
+    label: "Buttons Always",
+    checked: showButtons.value,
+    keepOpen: true,
+    tip: "Off: terminal, file browser, Finder and upload show when the pointer is on the row",
+    action: () => st.setUi("connectButtons", showButtons.value ? "hover" : "always"),
+  },
+  {
+    label: "Host Names Always",
+    checked: showHosts.value,
+    keepOpen: true,
+    tip: "Off: next to the name when the pointer is on the row – the filter finds them either way",
+    action: () => st.setUi("connectHosts", showHosts.value ? "hover" : "always"),
+  },
+  {
+    label: "Unavailable Buttons",
+    checked: !hideUnavailable.value,
+    keepOpen: true,
+    tip: "Faint, dashed buttons where a connection has no such module",
+    action: () => st.setUi("connectUnavailable", hideUnavailable.value ? "shown" : "hidden"),
+  },
+]);
 
 const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tunnel.state === "connected";
 const serverGroups = computed(() => {
@@ -195,6 +236,14 @@ onBeforeUnmount(() => unlisten?.());
         ><Icon name="map" :size="12" />Map</button>
       </div>
       <button class="icon-btn grey" :aria-label="help" v-tip="help"><Icon name="info" /></button>
+      <MenuButton
+        v-if="view === 'list'"
+        :items="viewItems"
+        align="left"
+        :button-class="showButtons || showHosts ? 'icon-btn' : 'icon-btn grey'"
+        tip="Show buttons and host names always or on hover (saved)"
+        aria-label="View options"
+      ><Icon name="eye" /></MenuButton>
       <span class="spacer" />
       <span class="chips row" role="group" aria-label="Active">
         <button
@@ -249,7 +298,20 @@ onBeforeUnmount(() => unlisten?.());
       <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
     </template>
     <ConnectionMap v-else-if="view === 'map'" :filter="filter" @log="(server, channel) => (log = { server, channel })" />
-    <div v-else class="list scroll">
+    <div
+      v-else
+      class="list scroll connect-list"
+      :class="{ 'buttons-hover': !showButtons, 'hosts-always': showHosts, 'hide-na': hideUnavailable }"
+      data-connect-list
+    >
+      <div class="cgrid colhead" aria-hidden="true">
+        <span /><span /><span class="l">Connection</span><span class="l">Modules</span>
+        <span class="cell" v-tip="'Terminal'"><Icon name="terminal" :size="12" /></span>
+        <span class="cell" v-tip="'File browser'"><Icon name="transfer" :size="12" /></span>
+        <span class="cell" v-tip="`Open the mount in ${fileManager()}`"><Icon name="folder" :size="12" /></span>
+        <span class="cell" v-tip="'Upload'"><Icon name="upload" :size="12" /></span>
+        <span /><span />
+      </div>
       <section v-if="groups.length" data-sort-list>
         <div class="head"><span class="section-title">Favorites</span></div>
         <div
@@ -291,32 +353,28 @@ onBeforeUnmount(() => unlisten?.());
           >{{ serverGroupState(dep.items).allActive ? "Disconnect all" : "Connect all" }}</button>
         </div>
         <div v-for="s in isFolded(dep.name) ? [] : dep.items" :key="s.id" class="item">
-          <!-- an SFTP account (only files/mount, no tunnel, no terminal) is one row (ADR 0033) -->
-          <SftpRow
-            v-if="mountOnly(s)"
-            standalone
+          <ConnectRow
             :server="s"
             :drop-target="dropServer === s.id"
-            @log="log = { server: s.id, channel: $event }"
+            @log="(server, channel) => (log = { server, channel })"
             @new-group="groupPrompt = { mode: 'new', server: $event }"
+            @port="(server, index) => (portEdit = { server, index })"
+            @mount-settings="mountEdit = $event"
           />
-          <template v-else>
-            <ConnectionRow :server="s" @log="log = { server: $event, channel: 'tunnel' }" @new-group="groupPrompt = { mode: 'new', server: $event }" />
-            <SftpRow
-              v-if="s.modules.mount && s.sftp"
-              :server="s"
-              :drop-target="dropServer === s.id"
-              @log="log = { server: s.id, channel: $event }"
-              @new-group="groupPrompt = { mode: 'new', server: $event }"
-            />
-          </template>
-          <!-- log and file sources AI assistants may read (ADR 0066) -->
-          <AiRows v-if="s.ai.length" :server="s" @new-group="groupPrompt = { mode: 'new', server: $event }" />
         </div>
       </section>
     </div>
 
     <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
+    <Modal v-if="portForward" :title="`Local port of ${portForward.forward.label}`" :width="420" escape @close="portEdit = null">
+      <p class="muted small modal-intro">
+        localhost:port → {{ portForward.forward.target }} – only on this computer. Empty = this module stays off.
+        {{ portForward.active ? "Disconnect it first to change the port." : "" }}
+      </p>
+      <ForwardPortField :server="portForward.server.id" :forward="portForward.forward" :disabled="portForward.active" show-reset hide-label />
+      <template #footer><button class="btn" @click="portEdit = null">Done</button></template>
+    </Modal>
+    <MountSettingsModal v-if="mountServer" :server="mountServer" @close="mountEdit = null" />
     <GroupNameModal
       v-if="groupPrompt"
       :title="groupPrompt.mode === 'rename' ? 'Rename favorites group' : 'New favorites group'"
@@ -336,6 +394,16 @@ onBeforeUnmount(() => unlisten?.());
 .list { flex: 1; padding: 0 16px 12px; background: var(--pane); }
 .head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
 .item { border-bottom: 0.5px solid var(--line); }
+.colhead { position: sticky; top: 0; z-index: 1; height: 24px; background: var(--pane); border-bottom: 0.5px solid var(--line); color: var(--faint);
+  font-size: 10.5px; }
+.colhead .l { text-transform: uppercase; font-weight: 600; letter-spacing: 0.02em; }
+.modal-intro { margin: 0 0 10px; }
+/* view options of the list (eye button) – the rows' buttons, host names and unavailable buttons */
+.connect-list.buttons-hover :deep(.crow .fx:not(.keep)) { opacity: 0; transition: opacity 0.1s; }
+.connect-list.buttons-hover :deep(.crow:hover .fx), .connect-list.buttons-hover :deep(.crow:focus-within .fx),
+.connect-list.buttons-hover :deep(.crow .fx:has([aria-expanded="true"])) { opacity: 1; }
+.connect-list.hosts-always :deep(.crow .host) { opacity: 1; }
+.connect-list.hide-na :deep(.na-btn) { visibility: hidden; }
 .fav-item { display: flex; align-items: center; }
 .fav-item .sort-handle { margin-left: -2px; }
 .fav-row { flex: 1; min-width: 0; }
