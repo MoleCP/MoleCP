@@ -16,8 +16,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use molecp_core::monitor::{
-    self as pure, CertInfo, Check, Condition, Dependency, Level, McpAccess, MessageLog, MonitorFile, Notify, Outcome,
-    Response, Rule,
+    self as pure, CertInfo, Check, Condition, Dependency, Folder, FolderNotify, Level, McpAccess, MessageLog,
+    MonitorFile, Notify, Outcome, PanelMode, Response, Rule, ShowFrom,
 };
 use molecp_core::search::SearchQuery;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,67 @@ pub struct CheckView {
     pub has_page: bool,
     /// The distinct results since MoleCP started, last seen first (ADR 0058 addendum 2026-12-18) – memory only.
     pub messages: Vec<MessageView>,
+    /// The folder's id (ADR 0058 addendum 2026-12-19).
+    pub folder: Option<String>,
+    /// Its own "always show" (`never`, `notice` … `blocker`, `always`) – `None` = the folder's.
+    pub show_from: Option<String>,
+}
+
+/// A folder as the Monitor tab, the panel and the folder dialog show it – also the dialog's form (`id` empty = new).
+#[allow(clippy::struct_excessive_bools)] // display switches of the folder line
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderView {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// `never`, `notice`, `warning`, `failure`, `blocker`.
+    pub show_from: String,
+    /// `expanded`, `dropdown`, `line`, `hidden`.
+    pub panel: String,
+    pub counts: bool,
+    pub history: bool,
+    pub color: bool,
+    /// `checks`, `off`, `bundled`.
+    pub notify: String,
+}
+
+impl FolderView {
+    fn of(f: &Folder) -> Self {
+        Self {
+            id: f.id.clone(),
+            name: f.name.clone(),
+            show_from: f.show_from.as_str().into(),
+            panel: f.panel.as_str().into(),
+            counts: f.counts,
+            history: f.history,
+            color: f.color,
+            notify: f.notify.as_str().into(),
+        }
+    }
+
+    /// The folder this form describes – checked like a loaded file (`Folder::problem`).
+    pub fn to_folder(&self) -> Result<Folder, String> {
+        let folder = Folder {
+            id: if self.id.is_empty() {
+                molecp_platform::ids::new_uuid()
+            } else {
+                self.id.clone()
+            },
+            name: self.name.trim().to_owned(),
+            show_from: ShowFrom::parse(&self.show_from)
+                .ok_or("Always show: never, notice, warning, failure or blocker")?,
+            panel: PanelMode::parse(&self.panel).ok_or("Menu bar panel: expanded, dropdown, line or hidden")?,
+            counts: self.counts,
+            history: self.history,
+            color: self.color,
+            notify: FolderNotify::parse(&self.notify).ok_or("Notifications: checks, off or bundled")?,
+        };
+        match folder.problem() {
+            Some(p) => Err(p),
+            None => Ok(folder),
+        }
+    }
 }
 
 /// One distinct result of a check ([`pure::Message`]) – its page text comes on request (`message_text`).
@@ -128,6 +189,8 @@ pub struct MonitorView {
     pub enabled: bool,
     /// `monitors.yaml` could not be read – nothing runs and nothing is saved until it is fixed.
     pub load_error: Option<String>,
+    /// In their order; checks without a folder come after them.
+    pub folders: Vec<FolderView>,
     pub checks: Vec<CheckView>,
 }
 
@@ -147,6 +210,12 @@ pub struct CheckDraft {
     pub rules: Vec<RuleDraft>,
     pub notify: NotifyDraft,
     pub mcp: String,
+    /// The folder's id – null = no folder.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Its own "always show" – null = the folder's.
+    #[serde(default)]
+    pub show_from: Option<String>,
     /// Out only: a token / password / client secret is saved for this check.
     #[serde(default)]
     pub secret_saved: bool,
@@ -307,6 +376,8 @@ impl CheckDraft {
                 recovery: c.notify.recovery,
             },
             mcp: c.mcp.as_str().into(),
+            folder: c.folder.clone(),
+            show_from: c.show_from.map(|s| s.as_str().into()),
             secret_saved,
         }
     }
@@ -349,6 +420,11 @@ impl CheckDraft {
                 recovery: self.notify.recovery,
             },
             mcp: McpAccess::parse(&self.mcp).ok_or("MCP access: off, status or content")?,
+            folder: self.folder.clone().filter(|f| !f.is_empty()),
+            show_from: match self.show_from.as_deref() {
+                None | Some("") => None,
+                Some(s) => Some(ShowFrom::parse(s).ok_or("Always show: never, notice … blocker or always")?),
+            },
         };
         match check.problem() {
             Some(p) => Err(p),
@@ -382,6 +458,8 @@ pub struct ImportItem {
     pub needs_login: bool,
     /// The dependency is not found here – the check will be broken.
     pub broken: bool,
+    /// The folder (name) a new check goes into.
+    pub folder: Option<String>,
 }
 
 /// What "Test Now" in the editor shows.
@@ -593,7 +671,12 @@ impl Monitor {
     // MARK: one run
 
     fn run(&self, id: &str) {
-        let check = locked(&self.inner).file.find(id).cloned();
+        let (check, folder) = {
+            let inner = locked(&self.inner);
+            let check = inner.file.find(id).cloned();
+            let folder = check.as_ref().and_then(|c| inner.file.folder_of(c).cloned());
+            (check, folder)
+        };
         self.changed();
         let mut notice = None;
         if let Some(check) = check {
@@ -630,7 +713,7 @@ impl Monitor {
                     state
                         .messages
                         .record(now, &done.outcome, done.response.status, Some(done.response.ms), page);
-                    notice = confirm(state, &check, &done.outcome, now);
+                    notice = confirm(state, &check, folder.as_ref(), &done.outcome, now);
                     state.last = Some(LastRun {
                         at: now,
                         blocked: None,
@@ -772,6 +855,7 @@ impl Monitor {
         MonitorView {
             enabled,
             load_error: inner.load_error.clone(),
+            folders: inner.file.folders.iter().map(FolderView::of).collect(),
             checks,
         }
     }
@@ -933,6 +1017,7 @@ impl Monitor {
             check.id.clone_from(&o.id);
             check.mcp = o.mcp;
             check.active = o.active && o.hosts() == check.hosts();
+            check.folder.clone_from(&o.folder);
         } else {
             check.active = start;
             check.mcp = pure::McpAccess::Off;
@@ -1039,6 +1124,119 @@ impl Monitor {
         self.update(|f| molecp_core::order::reorder(&mut f.checks, ids, |c| c.id.as_str()))
     }
 
+    // MARK: folders (ADR 0058 addendum 2026-12-19)
+
+    /// Saves a folder from its dialog (`id` empty = a new one, added last). Returns the id.
+    pub fn save_folder(&self, draft: &FolderView) -> Result<String, String> {
+        let folder = draft.to_folder()?;
+        let id = folder.id.clone();
+        self.update(|f| {
+            match f.folders.iter_mut().find(|o| o.id == folder.id) {
+                Some(o) => *o = folder,
+                None if !draft.id.is_empty() => return Err("The folder no longer exists".into()),
+                None => f.folders.push(folder),
+            }
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
+    /// Deletes a folder – its checks stay, without a folder.
+    pub fn delete_folder(&self, id: &str) -> Result<(), String> {
+        self.update(|f| {
+            f.folders.retain(|o| o.id != id);
+            for c in &mut f.checks {
+                if c.folder.as_deref() == Some(id) {
+                    c.folder = None;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Puts the folders into the order of `ids` (every folder id once).
+    pub fn reorder_folders(&self, ids: &[String]) -> Result<(), String> {
+        self.update(|f| molecp_core::order::reorder(&mut f.folders, ids, |o| o.id.as_str()))
+    }
+
+    /// Moves checks into a folder (`None` = no folder); they go after the folder's other checks.
+    pub fn move_checks(&self, ids: &[String], folder: Option<&str>) -> Result<(), String> {
+        self.update(|f| {
+            if let Some(folder) = folder
+                && f.folder(folder).is_none()
+            {
+                return Err("The folder no longer exists".into());
+            }
+            let (mut moving, mut rest): (Vec<Check>, Vec<Check>) = std::mem::take(&mut f.checks)
+                .into_iter()
+                .partition(|c| ids.contains(&c.id));
+            for c in &mut moving {
+                c.folder = folder.map(str::to_owned);
+            }
+            let at = rest
+                .iter()
+                .rposition(|c| c.folder.as_deref() == folder)
+                .map_or(rest.len(), |i| i + 1);
+            rest.splice(at..at, moving);
+            f.checks = rest;
+            Ok(())
+        })
+    }
+
+    /// The ids of a folder's checks.
+    fn folder_checks(&self, folder: &str) -> Vec<String> {
+        locked(&self.inner)
+            .file
+            .checks
+            .iter()
+            .filter(|c| c.folder.as_deref() == Some(folder))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    /// Pauses or resumes every check of a folder.
+    pub fn set_folder_active(&self, folder: &str, active: bool) -> Result<(), String> {
+        let ids = self.folder_checks(folder);
+        self.update(|f| {
+            for c in f.checks.iter_mut().filter(|c| ids.contains(&c.id)) {
+                c.active = active;
+            }
+            Ok(())
+        })?;
+        if active {
+            for id in &ids {
+                self.check_now(Some(id));
+            }
+        }
+        Ok(())
+    }
+
+    /// Mutes (or unmutes) every check of a folder – memory only, like one check.
+    pub fn mute_folder(&self, folder: &str, minutes: Option<u32>) {
+        for id in self.folder_checks(folder) {
+            self.mute(&id, minutes);
+        }
+    }
+
+    /// Runs the active checks of a folder at the next tick.
+    pub fn check_folder_now(&self, folder: &str) {
+        let ids = self.folder_checks(folder);
+        {
+            let mut inner = locked(&self.inner);
+            let active: Vec<String> = inner
+                .file
+                .checks
+                .iter()
+                .filter(|c| c.active && ids.contains(&c.id))
+                .map(|c| c.id.clone())
+                .collect();
+            for id in active {
+                inner.states.entry(id).or_default().requested = true;
+            }
+        }
+        self.wake();
+    }
+
     fn set(&self, id: &str, change: impl FnOnce(&mut Check)) -> Result<(), String> {
         self.update(|f| {
             let c = f.checks.iter_mut().find(|c| c.id == id).ok_or("Unknown check")?;
@@ -1136,6 +1334,7 @@ impl Monitor {
                     hosts: r.hosts,
                     needs_login: r.needs_login,
                     broken,
+                    folder: r.folder,
                 }
             })
             .collect();
@@ -1339,7 +1538,9 @@ struct Run {
 }
 
 /// Confirms a level after `after` checks in a row (OK at once) and builds the notification of a confirmed change.
-fn confirm(state: &mut State, check: &Check, outcome: &Outcome, now: i64) -> Option<Notice> {
+/// A folder may switch its checks' notifications off or bundle them: one tag per folder, so a newer notification
+/// of the folder replaces the previous one (ADR 0058 addendum 2026-12-19).
+fn confirm(state: &mut State, check: &Check, folder: Option<&Folder>, outcome: &Outcome, now: i64) -> Option<Notice> {
     let level = outcome.level;
     if level == state.confirmed {
         state.pending = None;
@@ -1358,19 +1559,26 @@ fn confirm(state: &mut State, check: &Check, outcome: &Outcome, now: i64) -> Opt
     state.pending = None;
     let before = std::mem::replace(&mut state.confirmed, level);
     let n = &check.notify;
-    if !n.enabled || state.muted_until.is_some_and(|m| m > now) {
+    let folder_notify = folder.map_or(FolderNotify::Checks, |f| f.notify);
+    if !n.enabled || folder_notify == FolderNotify::Off || state.muted_until.is_some_and(|m| m > now) {
         return None;
     }
+    let (id, name) = match folder {
+        Some(f) if folder_notify == FolderNotify::Bundled => {
+            (format!("folder-{}", f.id), format!("{}: {}", f.name, check.name))
+        }
+        _ => (check.id.clone(), check.name.clone()),
+    };
     if level >= n.from {
         Some(Notice {
-            id: check.id.clone(),
-            title: format!("{} – {}", check.name, level.title()),
+            id,
+            title: format!("{name} – {}", level.title()),
             body: outcome.matched.first().cloned().unwrap_or_default(),
         })
     } else if level == Level::Ok && before >= n.from && n.recovery {
         Some(Notice {
-            id: check.id.clone(),
-            title: format!("{} – OK again", check.name),
+            id,
+            title: format!("{name} – OK again"),
             body: format!("Was {}", before.title()),
         })
     } else {
@@ -1478,6 +1686,8 @@ fn view_of(check: &Check, saved: Option<&State>, dependency: Option<String>) -> 
         has_page: saved
             .and_then(|st| st.messages.current())
             .is_some_and(|m| m.page.is_some()),
+        folder: check.folder.clone(),
+        show_from: check.show_from.map(|s| s.as_str().to_owned()),
         messages: saved.map(|st| messages_of(&st.messages)).unwrap_or_default(),
     }
 }
@@ -1684,25 +1894,52 @@ mod tests {
         let c = check(2);
         let mut s = State::default();
         assert!(
-            confirm(&mut s, &c, &outcome(Level::Blocker), 0).is_none(),
+            confirm(&mut s, &c, None, &outcome(Level::Blocker), 0).is_none(),
             "first failure: not yet"
         );
-        let n = confirm(&mut s, &c, &outcome(Level::Blocker), 0).unwrap();
+        let n = confirm(&mut s, &c, None, &outcome(Level::Blocker), 0).unwrap();
         assert_eq!(n.title, "Shop – Blocker");
-        assert!(confirm(&mut s, &c, &outcome(Level::Blocker), 0).is_none(), "no repeat");
+        assert!(
+            confirm(&mut s, &c, None, &outcome(Level::Blocker), 0).is_none(),
+            "no repeat"
+        );
         assert_eq!(
-            confirm(&mut s, &c, &outcome(Level::Ok), 0).unwrap().title,
+            confirm(&mut s, &c, None, &outcome(Level::Ok), 0).unwrap().title,
             "Shop – OK again"
         );
         let mut quiet = check(1);
         quiet.notify.from = Level::Failure;
         let mut s = State::default();
         assert!(
-            confirm(&mut s, &quiet, &outcome(Level::Warning), 0).is_none(),
+            confirm(&mut s, &quiet, None, &outcome(Level::Warning), 0).is_none(),
             "below the threshold"
         );
         s.muted_until = Some(100);
-        assert!(confirm(&mut s, &quiet, &outcome(Level::Blocker), 50).is_none(), "muted");
+        assert!(
+            confirm(&mut s, &quiet, None, &outcome(Level::Blocker), 50).is_none(),
+            "muted"
+        );
+    }
+
+    #[test]
+    fn folder_notifications_off_or_bundled() {
+        let c = check(1);
+        let mut folder = pure::Folder::new("F1", "Production");
+        folder.notify = FolderNotify::Off;
+        let mut s = State::default();
+        assert!(
+            confirm(&mut s, &c, Some(&folder), &outcome(Level::Blocker), 0).is_none(),
+            "folder off"
+        );
+        assert_eq!(s.confirmed, Level::Blocker, "the level is confirmed all the same");
+        folder.notify = FolderNotify::Bundled;
+        let mut s = State::default();
+        let n = confirm(&mut s, &c, Some(&folder), &outcome(Level::Blocker), 0).unwrap();
+        assert_eq!(
+            n.id, "folder-F1",
+            "one tag per folder – a newer notification replaces it"
+        );
+        assert_eq!(n.title, "Production: Shop – Blocker");
     }
 
     /// A one-thread HTTP server: `/old` redirects to `/login`, everything else is a small HTML page.

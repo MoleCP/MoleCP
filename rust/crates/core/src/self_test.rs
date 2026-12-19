@@ -95,6 +95,66 @@ fn log_modules(c: &mut Checks) {
 
 /// Monitor (ADR 0058): a shared file never brings secrets, headers or other URL schemes; imported checks start paused;
 /// the highest matching rule wins and an unreachable page is never OK.
+/// Folders (ADR 0058 addendum 2026-12-19): references checked, version 3 only with folders, an import maps folders
+/// by id / name and leaves a changed check in its folder here.
+fn monitor_folders(c: &mut Checks) {
+    use crate::monitor::{self, Level, ShowFrom};
+    let mut ids = {
+        let mut n = 0;
+        move || {
+            n += 1;
+            format!("G{n}")
+        }
+    };
+    let text = "format: molecp-monitors\nversion: 3\nfolders:\n  - id: F1\n    name: Production\n    show-from: failure\n    panel: line\n    color: no\n    notify: bundled\nchecks:\n  - id: A\n    name: a\n    url: https://a.example.com/\n    folder: F1\n    show-from: always\n";
+    let file = monitor::parse(text, &mut ids);
+    c.expect(
+        file.as_ref().is_ok_and(|f| {
+            let folder = f.folder("F1");
+            folder.is_some_and(|x| x.show_from == ShowFrom::From(Level::Failure) && !x.color)
+                && f.checks
+                    .first()
+                    .is_some_and(|ch| ch.shown_from(folder) == ShowFrom::Always)
+                && monitor::parse(&monitor::render(f), &mut ids).as_ref() == Ok(f)
+        }),
+        "monitor folders: read, own “always show” over the folder's, round trip",
+    );
+    c.expect(
+        monitor::parse(&text.replace("folder: F1", "folder: F9"), &mut ids).is_err()
+            && monitor::parse(&text.replace("show-from: failure", "show-from: always"), &mut ids).is_err()
+            && monitor::parse(&text.replace("version: 3", "version: 2"), &mut ids).is_ok(),
+        "monitor folders: an unknown folder and a folder that always shows everything are refused",
+    );
+    let plain = monitor::MonitorFile {
+        folders: Vec::new(),
+        checks: vec![monitor::Check::new("A", "a", "https://a.example.com/")],
+    };
+    c.expect(
+        monitor::render(&plain).contains("version: 1\n")
+            && file.as_ref().is_ok_and(|f| monitor::render(f).contains("version: 3\n")),
+        "monitor folders: files without folders keep their old version (older builds read them)",
+    );
+    if let Ok(incoming) = &file {
+        let mut here = monitor::MonitorFile::default();
+        here.folders.push(monitor::Folder::new("L1", "production"));
+        let mut b = monitor::Check::new("B", "b", "https://b.example.com/");
+        b.folder = None;
+        here.checks.push(b);
+        let mut other = incoming.clone();
+        let mut moved = monitor::Check::new("B", "b", "https://b.example.com/");
+        moved.folder = Some("F1".into());
+        other.checks.push(moved);
+        let merged = monitor::merge(&here, &other, &["A".into(), "B".into()], &|_| None);
+        c.expect(
+            merged.folders.len() == 1
+                && merged.find("A").is_some_and(|a| a.folder.as_deref() == Some("L1"))
+                && merged.find("B").is_some_and(|b| b.folder.is_none())
+                && monitor::export(&merged, &["A".into()]).contains("name: production"),
+            "monitor folders: import maps a folder by name, a changed check keeps its folder, export takes its folder",
+        );
+    }
+}
+
 fn monitor_checks(c: &mut Checks) {
     use crate::monitor::{self, Condition, Level, Response, Rule};
     let file = |body: &str| format!("format: molecp-monitors\nversion: 1\nchecks:\n  - id: A\n    name: a\n{body}");
@@ -161,6 +221,7 @@ fn monitor_checks(c: &mut Checks) {
         "monitor: page text keeps the page's line breaks, rules still match across them",
     );
     let incoming = monitor::MonitorFile {
+        folders: Vec::new(),
         checks: vec![check.clone()],
     };
     let merged = monitor::merge(&monitor::MonitorFile::default(), &incoming, &["A".into()], &|_| None);
@@ -171,6 +232,7 @@ fn monitor_checks(c: &mut Checks) {
             .is_some_and(|m| !m.active && m.mcp == monitor::McpAccess::Off),
         "monitor: imported checks start paused and hidden from AI assistants",
     );
+    monitor_folders(c);
     let mut log = monitor::MessageLog::default();
     let slow = |ms: u32| Response {
         status: Some(200),

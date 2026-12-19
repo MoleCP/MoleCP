@@ -1,6 +1,6 @@
 // Browser mock of Monitor (ADR 0058): demo checks of the fictional shop in every state, the editor, test, export and
 // import – neutral names only (example.com, 127.0.0.1 tunnels).
-import type { CheckDraft, DependencyOption, MonitorCheckView, MonitorImportReview, MonitorLevel, MonitorMessageView, MonitorTestResult, MonitorView } from "./api";
+import type { CheckDraft, DependencyOption, MonitorCheckView, MonitorFolderView, MonitorImportReview, MonitorLevel, MonitorMessageView, MonitorTestResult, MonitorView } from "./api";
 import { mockEmit } from "./mock-data";
 
 type Args = Record<string, unknown>;
@@ -15,7 +15,7 @@ const spark = (pattern: string): MonitorCheckView["history"] =>
 const base = (v: Partial<MonitorCheckView> & Pick<MonitorCheckView, "id" | "name" | "url" | "state" | "summary">): MonitorCheckView => ({
   dependency: null, matched: [], checkedAt: now() - 40, status: 200, ms: 142, cert: null, history: spark("oooooooooooooooooooo"),
   active: true, notify: true, mcp: "status", interval: 60, mutedUntil: null, checking: false, scriptRendered: false, hasPage: true,
-  messages: [],
+  messages: [], folder: null, showFrom: null,
   ...v,
 });
 
@@ -60,6 +60,24 @@ const checks: MonitorCheckView[] = [
   base({ id: "m-reports", name: "Old reports", url: "http://127.0.0.1:{port}/reports", dependency: "reports1+web", state: "broken", summary: "Dependency reports1+web no longer exists", status: null, ms: null, history: spark("--------------------"), mcp: "off", hasPage: false }),
   base({ id: "m-wiki", name: "Wiki", url: "https://wiki.example.com/", state: "paused", summary: "Paused", active: false, mcp: "off" }),
 ];
+// Folders (ADR 0058 addendum 2026-12-19): production collapsed by default in the panel, public pages as one line,
+// internal tools hidden there; "Docs" shows itself from notice on (its own choice), "Uptime probe" has no folder
+const folders: MonitorFolderView[] = [
+  { id: "f-prod", name: "Production", showFrom: "warning", panel: "dropdown", counts: true, history: true, color: true, notify: "checks" },
+  { id: "f-public", name: "Public pages", showFrom: "failure", panel: "line", counts: true, history: true, color: true, notify: "bundled" },
+  { id: "f-internal", name: "Internal tools", showFrom: "blocker", panel: "hidden", counts: true, history: false, color: false, notify: "off" },
+];
+const inFolder: Record<string, [string, MonitorCheckView["showFrom"]]> = {
+  "m-checkout": ["f-prod", null], "m-billing": ["f-prod", null], "m-api": ["f-prod", null],
+  "m-partner": ["f-public", null], "m-docs": ["f-public", "notice"], "m-status": ["f-public", null],
+  "m-grafana": ["f-internal", null], "m-reports": ["f-internal", null], "m-wiki": ["f-internal", null],
+};
+checks.forEach((c) => {
+  const f = inFolder[c.id];
+  if (f) [c.folder, c.showFrom] = f;
+});
+checks.push(base({ id: "m-uptime", name: "Uptime probe", url: "https://example.com/", state: "ok", summary: "200 · 64 ms", ms: 64, mcp: "off" }));
+
 // Billing also went slow for a while before it failed – one more distinct message
 const billing = checks.find((c) => c.id === "m-billing");
 if (billing) billing.history = spark("ooowwwooooooooooooff");
@@ -75,7 +93,7 @@ const pages: Record<string, string> = {
 };
 
 // a copy, like the JSON the real event carries (a shared array mutated in place would not re-render)
-const view = (): MonitorView => ({ enabled: true, loadError: null, checks: checks.map((c) => ({ ...c })) });
+const view = (): MonitorView => ({ enabled: true, loadError: null, folders: folders.map((f) => ({ ...f })), checks: checks.map((c) => ({ ...c })) });
 const emit = () => mockEmit("monitor", view());
 
 const draftOf = (c: MonitorCheckView): CheckDraft => ({
@@ -91,6 +109,8 @@ const draftOf = (c: MonitorCheckView): CheckDraft => ({
   ],
   notify: { enabled: c.notify, from: "failure", after: 2, recovery: true },
   mcp: c.mcp,
+  folder: c.folder,
+  showFrom: c.showFrom,
   secretSaved: c.id === "m-billing",
 });
 
@@ -112,7 +132,7 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
   monitor_draft: (a) => {
     const id = a["id"] as string | null;
     if (!id) {
-      return { id: "", name: "", url: "https://", dependency: null, interval: 60, timeout: 10, active: true, auth: { kind: "none", user: "", tokenUrl: "", clientId: "", scope: "", keyIn: "", keyName: "", region: "", service: "", mtls: false }, rules: [{ level: "blocker", when: "unreachable", value: "" }], notify: { enabled: true, from: "failure", after: 2, recovery: true }, mcp: "off", secretSaved: false } satisfies CheckDraft;
+      return { id: "", name: "", url: "https://", dependency: null, interval: 60, timeout: 10, active: true, auth: { kind: "none", user: "", tokenUrl: "", clientId: "", scope: "", keyIn: "", keyName: "", region: "", service: "", mtls: false }, rules: [{ level: "blocker", when: "unreachable", value: "" }], notify: { enabled: true, from: "failure", after: 2, recovery: true }, mcp: "off", folder: null, showFrom: null, secretSaved: false } satisfies CheckDraft;
     }
     const c = checks.find((x) => x.id === id);
     if (!c) throw "The check no longer exists";
@@ -126,7 +146,7 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     if (d.url.includes("{port}") && !d.dependency) throw `${d.name}: {port} needs a module the check depends on`;
     const existing = checks.find((c) => c.id === d.id);
     const id = existing?.id ?? `m-${Date.now()}`;
-    const next = base({ id, name: d.name, url: d.url, dependency: d.dependency?.label ?? null, state: d.active ? "pending" : "paused", summary: d.active ? "Not checked yet" : "Paused", checkedAt: null, status: null, ms: null, history: [], active: d.active, notify: d.notify.enabled, mcp: d.mcp, interval: d.interval, hasPage: false });
+    const next = base({ id, name: d.name, url: d.url, dependency: d.dependency?.label ?? null, state: d.active ? "pending" : "paused", summary: d.active ? "Not checked yet" : "Paused", checkedAt: null, status: null, ms: null, history: [], active: d.active, notify: d.notify.enabled, mcp: d.mcp, interval: d.interval, hasPage: false, folder: d.folder, showFrom: d.showFrom });
     if (existing) checks.splice(checks.indexOf(existing), 1, next);
     else checks.push(next);
     emit();
@@ -213,10 +233,10 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     pendingImport = {
       fileName: "monitors_team.yaml",
       items: [
-        { id: "m-billing", name: "Billing status", change: "changed", hosts: ["127.0.0.1"], needsLogin: true, broken: false },
-        { id: "i-cdn", name: "CDN assets", change: "new", hosts: ["cdn.example.com"], needsLogin: false, broken: false },
-        { id: "i-crm", name: "CRM login page", change: "new", hosts: ["127.0.0.1"], needsLogin: true, broken: true },
-        { id: "m-api", name: "API health", change: "same", hosts: ["api.shop.example.com"], needsLogin: false, broken: false },
+        { id: "m-billing", name: "Billing status", change: "changed", hosts: ["127.0.0.1"], needsLogin: true, broken: false, folder: "Production" },
+        { id: "i-cdn", name: "CDN assets", change: "new", hosts: ["cdn.example.com"], needsLogin: false, broken: false, folder: "Production" },
+        { id: "i-crm", name: "CRM login page", change: "new", hosts: ["127.0.0.1"], needsLogin: true, broken: true, folder: "Sales" },
+        { id: "m-api", name: "API health", change: "same", hosts: ["api.shop.example.com"], needsLogin: false, broken: false, folder: null },
       ],
     };
     return pendingImport;
@@ -225,10 +245,68 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
     const ids = a["ids"] as string[];
     for (const item of pendingImport?.items ?? []) {
       if (!ids.includes(item.id) || item.change !== "new") continue;
-      checks.push(base({ id: item.id, name: item.name, url: `https://${item.hosts[0]}/`, state: item.broken ? "broken" : "paused", summary: item.broken ? "Dependency sales-crm1+crm no longer exists" : "Paused", active: false, mcp: "off", hasPage: false, history: [] }));
+      let folder = folders.find((f) => f.name.toLowerCase() === (item.folder ?? "").toLowerCase()) ?? null;
+      if (item.folder && !folder) {
+        folder = { id: `f-${Date.now()}`, name: item.folder, showFrom: "warning", panel: "dropdown", counts: true, history: true, color: true, notify: "checks" };
+        folders.push(folder);
+      }
+      checks.push(base({ id: item.id, name: item.name, url: `https://${item.hosts[0]}/`, state: item.broken ? "broken" : "paused", summary: item.broken ? "Dependency sales-crm1+crm no longer exists" : "Paused", active: false, mcp: "off", hasPage: false, history: [], folder: folder?.id ?? null }));
     }
     pendingImport = null;
     emit();
     return ids.length;
+  },
+  monitor_folder_save: (a) => {
+    const f = a["folder"] as MonitorFolderView;
+    const name = f.name.trim();
+    if (!name) throw "A folder needs a name";
+    if (folders.some((o) => o.id !== f.id && o.name.toLowerCase() === name.toLowerCase())) throw `The folder name “${name}” is used twice`;
+    const existing = folders.find((o) => o.id === f.id);
+    const id = existing?.id ?? `f-${Date.now()}`;
+    const next = { ...f, id, name };
+    if (existing) folders.splice(folders.indexOf(existing), 1, next);
+    else folders.push(next);
+    emit();
+    return id;
+  },
+  monitor_folder_delete: (a) => {
+    const id = str(a, "id");
+    const i = folders.findIndex((f) => f.id === id);
+    if (i >= 0) folders.splice(i, 1);
+    checks.forEach((c) => {
+      if (c.folder === id) c.folder = null;
+    });
+    emit();
+  },
+  monitor_folder_order: (a) => {
+    const sorted = (a["ids"] as string[]).map((id) => folders.find((f) => f.id === id)).filter((f): f is MonitorFolderView => !!f);
+    if (sorted.length === folders.length) folders.splice(0, folders.length, ...sorted);
+    emit();
+  },
+  monitor_move: (a) => {
+    const ids = a["ids"] as string[];
+    const folder = a["folder"] as string | null;
+    const moving = checks.filter((c) => ids.includes(c.id));
+    const rest = checks.filter((c) => !ids.includes(c.id));
+    moving.forEach((c) => (c.folder = folder));
+    let at = rest.length;
+    for (let i = rest.length - 1; i >= 0; i--) {
+      if (rest[i]?.folder === folder) {
+        at = i + 1;
+        break;
+      }
+    }
+    rest.splice(at, 0, ...moving);
+    checks.splice(0, checks.length, ...rest);
+    emit();
+  },
+  monitor_folder_set_active: (a) => {
+    for (const c of checks.filter((x) => x.folder === str(a, "id"))) monitorHandlers["monitor_set_active"]?.({ id: c.id, active: a["active"] });
+  },
+  monitor_folder_mute: (a) => {
+    for (const c of checks.filter((x) => x.folder === str(a, "id"))) monitorHandlers["monitor_mute"]?.({ id: c.id, minutes: a["minutes"] });
+  },
+  monitor_folder_check_now: (a) => {
+    for (const c of checks.filter((x) => x.folder === str(a, "id") && x.active)) monitorHandlers["monitor_check_now"]?.({ id: c.id });
   },
 };

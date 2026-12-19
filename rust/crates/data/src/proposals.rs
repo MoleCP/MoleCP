@@ -450,9 +450,15 @@ pub fn as_item(text: &str) -> String {
 
 // MARK: items in the file format
 
+/// One check in the file format – without its folder: folders are the user's order, an assistant neither sees nor
+/// sets them (a proposed change keeps the check's folder, a new check starts without one).
 fn check_block(c: &Check) -> String {
     let text = pure_monitor::render(&MonitorFile {
-        checks: vec![c.clone()],
+        folders: Vec::new(),
+        checks: vec![Check {
+            folder: None,
+            ..c.clone()
+        }],
     });
     let body = text.split_once("checks:\n").map_or("", |(_, b)| b);
     dedent(body, 2)
@@ -734,11 +740,11 @@ enum Apply {
         renames: BTreeMap<String, String>,
     },
     Check {
-        check: Check,
+        check: Box<Check>,
         replace: Option<String>,
     },
     Term {
-        entry: GlossaryEntry,
+        entry: Box<GlossaryEntry>,
         path: PathBuf,
         replace: Option<String>,
     },
@@ -902,6 +908,7 @@ fn prepare_check(ctx: &Context<'_>, add: bool, item: &str, revision: Option<&str
         new.id.clone_from(&found.id);
         new.mcp = found.mcp;
         new.active = found.active && found.hosts() == new.hosts();
+        new.folder.clone_from(&found.folder);
         Some(found.clone())
     };
     let old_block = existing.as_ref().map(check_block);
@@ -938,7 +945,7 @@ fn prepare_check(ctx: &Context<'_>, add: bool, item: &str, revision: Option<&str
         notes,
         apply: Apply::Check {
             replace: existing.map(|e| e.id),
-            check: new,
+            check: Box::new(new),
         },
     })
 }
@@ -1032,7 +1039,7 @@ fn prepare_term(settings: &Settings, add: bool, item: &str, revision: Option<&st
         diff,
         notes,
         apply: Apply::Term {
-            entry: new,
+            entry: Box::new(new),
             path,
             replace: existing.map(|_| name),
         },
@@ -1189,7 +1196,7 @@ fn apply(ctx: &Context<'_>, prepared: &Prepared, option: bool) -> Result<String,
                 _ => return Err(changed()),
             }
             let id = monitor
-                .apply_proposal(check.clone(), replace.as_deref(), option)
+                .apply_proposal((**check).clone(), replace.as_deref(), option)
                 .map_err(Failure::Error)?;
             let stored = monitor.file().ok().and_then(|f| f.find(&id).cloned());
             let state = match &stored {
@@ -1209,7 +1216,7 @@ fn apply(ctx: &Context<'_>, prepared: &Prepared, option: bool) -> Result<String,
             let now = replace
                 .as_ref()
                 .and_then(|t| file.entries.iter().position(|e| same_name(&e.term, t)));
-            let mut entry = entry.clone();
+            let mut entry = (**entry).clone();
             match (now, &prepared.old_block) {
                 (Some(i), Some(old)) if term_block(&file.entries[i]) == *old => {
                     entry.id = file.entries[i].id;

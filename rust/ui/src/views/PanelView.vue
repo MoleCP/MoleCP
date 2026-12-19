@@ -8,6 +8,8 @@ import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
+import { groupChecks, showsCollapsed, summarize } from "../lib/monitorFolders";
+import type { MonitorFolderView } from "../lib/api";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
@@ -132,6 +134,28 @@ const attention = computed(() => {
   return list;
 });
 
+// Monitor folders (ADR 0058 addendum 2026-12-19): each folder as its settings say – every check, a drop-down that shows
+// only its "always show" checks until clicked (open until the app quits), one line, or nothing. Hidden while no folder
+// is shown; the checks without a folder stay out (Attention lists the failing ones).
+const panelOpen = ref(new Set<string>());
+const monitorFolders = computed(() => {
+  if (!st.settings?.monitorEnabled) return [];
+  return groupChecks(mon.view)
+    .filter((g): g is typeof g & { folder: MonitorFolderView } => !!g.folder && g.folder.panel !== "hidden")
+    .map((g) => {
+      const f = g.folder;
+      const open = f.panel === "expanded" || panelOpen.value.has(f.id);
+      const checks = f.panel === "line" ? [] : open ? g.checks : g.checks.filter((c) => showsCollapsed(c, f));
+      return { folder: f, open, checks, summary: summarize(g.checks), dropdown: f.panel === "dropdown" };
+    });
+});
+function togglePanelFolder(f: MonitorFolderView) {
+  const next = new Set(panelOpen.value);
+  if (next.has(f.id)) next.delete(f.id);
+  else next.add(f.id);
+  panelOpen.value = next;
+}
+
 // Running calls show as a pulsing dot on the Activity button. The "new calls" count stays in the main window's tab:
 // which calls were seen is tracked per window, the panel would count calls the user already looked at there.
 const act = useMcpActivity();
@@ -192,7 +216,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, () => attention.value.length, () => st.ui("panelAiOpen")], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join()], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -265,6 +289,34 @@ const update = useAppUpdate();
             <span class="spacer" />
             <Icon name="chevronRight" :size="10" class="muted" />
           </button>
+        </template>
+        <template v-if="monitorFolders.length">
+          <div class="title section-title">Monitor</div>
+          <template v-for="g in monitorFolders" :key="g.folder.id">
+            <button
+              class="attention row mfolder"
+              :aria-expanded="g.dropdown ? g.open : undefined"
+              v-tip="g.dropdown ? (g.open ? 'Collapse – only the “always show” checks stay' : 'Show every check of the folder') : 'Opens Monitor'"
+              @click="g.dropdown ? togglePanelFolder(g.folder) : api.openMainWindow('monitor')"
+            >
+              <Icon v-if="g.dropdown" name="chevronRight" :size="10" class="muted mchev" :class="{ turned: g.open }" />
+              <span v-else class="mchev-gap" />
+              <Icon name="folder" :size="13" :style="{ color: g.folder.color && g.summary.worst && g.summary.worst !== 'ok' ? STATE_LOOK[g.summary.worst].color : 'var(--muted)' }" />
+              <span class="ellipsis fname">{{ g.folder.name }}</span>
+              <span class="spacer" />
+              <span class="mcounts row">
+                <span v-for="k in g.summary.counts.filter((x) => x.state !== 'paused' && x.state !== 'pending')" :key="k.state" class="row" :style="{ color: k.state === 'ok' ? 'var(--muted)' : STATE_LOOK[k.state].color }" v-tip="STATE_LOOK[k.state].title">
+                  <Icon :name="STATE_LOOK[k.state].icon" :size="10" />{{ k.count }}
+                </span>
+              </span>
+            </button>
+            <button v-for="c in g.checks" :key="c.id" class="attention row mcheck" v-tip="`${c.summary} – opens Monitor`" @click="api.openMainWindow('monitor')">
+              <Icon :name="STATE_LOOK[c.state].icon" :size="11" :style="{ color: STATE_LOOK[c.state].color }" />
+              <span class="ellipsis">{{ c.name }}</span>
+              <span class="spacer" />
+              <span class="small ellipsis msum" :style="{ color: ['ok', 'paused', 'pending', 'waiting', 'broken', 'locked'].includes(c.state) ? 'var(--muted)' : STATE_LOOK[c.state].color }">{{ c.summary }}</span>
+            </button>
+          </template>
         </template>
         <template v-if="d?.favorites.length">
           <div class="title section-title">Favorites</div>
@@ -363,6 +415,15 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .pad { padding: 14px; }
 .attention { width: 100%; height: 24px; padding: 0 14px; border: none; background: none; color: var(--fg); font-size: 12.5px; text-align: left; }
 .attention:hover { background: var(--row-hover); }
+.mfolder { gap: 5px; }
+.mfolder .fname { font-weight: 500; }
+.mchev { flex: none; transition: transform 0.12s; }
+.mchev.turned { transform: rotate(90deg); }
+.mchev-gap { flex: none; width: 10px; }
+.mcounts { gap: 6px; font-size: 11px; flex: none; }
+.mcounts .row { gap: 2px; }
+.mcheck { gap: 6px; padding-left: 34px; font-size: 12px; height: 22px; }
+.msum { max-width: 45%; font-size: 11px; }
 footer { gap: 6px; padding: 8px 10px; flex: none; }
 .links { gap: 4px 12px; flex-wrap: wrap; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }

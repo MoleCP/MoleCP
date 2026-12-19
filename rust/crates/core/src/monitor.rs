@@ -12,8 +12,9 @@ use crate::text::{has_control_characters, trim_blank};
 use crate::yaml::{self, Value};
 
 pub const FORMAT: &str = "molecp-monitors";
-/// The newest version this build reads – 2 adds the module logins (ADR 0070).
-pub const VERSION: i64 = 2;
+/// The newest version this build reads – 2 adds the module logins (ADR 0070), 3 the folders (ADR 0058 addendum
+/// 2026-12-19).
+pub const VERSION: i64 = 3;
 /// Interval limits in seconds: at least 30 s (servers, firewalls), at most a day.
 pub const MIN_INTERVAL: u32 = 30;
 pub const MAX_INTERVAL: u32 = 86_400;
@@ -94,6 +95,175 @@ impl McpAccess {
     }
 }
 
+/// "Always show" (ADR 0058 addendum 2026-12-19): which checks stay visible under the line of a collapsed folder – in
+/// the Monitor tab and the menu bar panel. A folder sets it for its checks, a check may set its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowFrom {
+    /// Collapsed means collapsed.
+    Never,
+    /// From this level up (`notice` … `blocker`).
+    From(Level),
+    /// Also when OK – only a check's own choice, a folder that shows everything is not collapsed.
+    Always,
+}
+
+impl ShowFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShowFrom::Never => "never",
+            ShowFrom::From(l) => l.as_str(),
+            ShowFrom::Always => "always",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match trim_blank(text).to_lowercase().as_str() {
+            "never" => Some(ShowFrom::Never),
+            "always" => Some(ShowFrom::Always),
+            other => Level::parse(other).filter(|l| *l != Level::Ok).map(ShowFrom::From),
+        }
+    }
+
+    /// The lowest level shown (`None` = never).
+    pub fn level(self) -> Option<Level> {
+        match self {
+            ShowFrom::Never => None,
+            ShowFrom::From(l) => Some(l),
+            ShowFrom::Always => Some(Level::Ok),
+        }
+    }
+
+    /// The check's level is shown under a collapsed folder.
+    pub fn shows(self, level: Level) -> bool {
+        self.level().is_some_and(|from| level >= from)
+    }
+}
+
+impl Default for ShowFrom {
+    fn default() -> Self {
+        ShowFrom::From(Level::Warning)
+    }
+}
+
+/// How a folder shows in the menu bar panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PanelMode {
+    /// Every check listed.
+    Expanded,
+    /// A collapsed drop-down: the folder line plus its "always show" checks; a click opens it.
+    #[default]
+    Dropdown,
+    /// Only the folder line with its counts.
+    Line,
+    Hidden,
+}
+
+impl PanelMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PanelMode::Expanded => "expanded",
+            PanelMode::Dropdown => "dropdown",
+            PanelMode::Line => "line",
+            PanelMode::Hidden => "hidden",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match trim_blank(text).to_lowercase().as_str() {
+            "expanded" => Some(PanelMode::Expanded),
+            "dropdown" => Some(PanelMode::Dropdown),
+            "line" => Some(PanelMode::Line),
+            "hidden" => Some(PanelMode::Hidden),
+            _ => None,
+        }
+    }
+}
+
+/// Notifications of the checks in a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FolderNotify {
+    /// As each check sets it.
+    #[default]
+    Checks,
+    /// None for any check of the folder.
+    Off,
+    /// One notification per folder: a newer one replaces the previous (same tag), naming the check.
+    Bundled,
+}
+
+impl FolderNotify {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FolderNotify::Checks => "checks",
+            FolderNotify::Off => "off",
+            FolderNotify::Bundled => "bundled",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match trim_blank(text).to_lowercase().as_str() {
+            "checks" => Some(FolderNotify::Checks),
+            "off" | "no" => Some(FolderNotify::Off),
+            "bundled" => Some(FolderNotify::Bundled),
+            _ => None,
+        }
+    }
+}
+
+/// A folder of checks (ADR 0058 addendum 2026-12-19): one level, no subfolders. A check names its folder by id.
+#[allow(clippy::struct_excessive_bools)] // independent display switches of the folder line
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    /// Never `Always` (see [`ShowFrom::Always`]).
+    pub show_from: ShowFrom,
+    pub panel: PanelMode,
+    /// The folder line shows the counts per level.
+    pub counts: bool,
+    /// The folder line shows the combined history (worst result per run).
+    pub history: bool,
+    /// The folder icon takes the worst level's color.
+    pub color: bool,
+    pub notify: FolderNotify,
+}
+
+impl Folder {
+    pub fn new(id: &str, name: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            show_from: ShowFrom::default(),
+            panel: PanelMode::Dropdown,
+            counts: true,
+            history: true,
+            color: true,
+            notify: FolderNotify::Checks,
+        }
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        let name = trim_blank(&self.name);
+        if name.is_empty() {
+            return Some("A folder needs a name".into());
+        }
+        if name.chars().count() > 60 || has_control_characters(name) {
+            return Some(format!(
+                "Folder {name}: the name is too long or contains control characters"
+            ));
+        }
+        if self.id.is_empty() || has_control_characters(&self.id) || self.id.len() > 64 || self.id.contains(' ') {
+            return Some(format!("Folder {name}: invalid id"));
+        }
+        if self.show_from == ShowFrom::Always {
+            return Some(format!(
+                "Folder {name}: “always show” of a folder is never, notice, warning, failure or blocker"
+            ));
+        }
+        None
+    }
+}
+
 /// Login of a check (ADR 0070): the login of API / MCP modules – one reader, check and writer – without the kinds
 /// that need someone in a browser (`oauth-code`, `oauth-device`, `oidc`, MCP `oauth`): a check runs in the background.
 /// Secret values (key, token, password, client secret, certificate passphrase) never live here – only in the secret
@@ -133,12 +303,15 @@ fn old_spelling(a: &HttpLogin) -> bool {
         }
 }
 
-/// The version a file is written with: 1 while every check uses the old login spelling, else 2.
+/// The version a file is written with: 3 with folders or an own "always show", else 1 while every check uses the
+/// old login spelling, else 2 – an export without the newer parts still opens in older builds.
 pub fn file_version(file: &MonitorFile) -> i64 {
-    if file.checks.iter().all(|c| old_spelling(&c.auth)) {
+    if !file.folders.is_empty() || file.checks.iter().any(|c| c.folder.is_some() || c.show_from.is_some()) {
+        VERSION
+    } else if file.checks.iter().all(|c| old_spelling(&c.auth)) {
         1
     } else {
-        VERSION
+        2
     }
 }
 
@@ -349,6 +522,10 @@ pub struct Check {
     pub rules: Vec<Rule>,
     pub notify: Notify,
     pub mcp: McpAccess,
+    /// The folder's id – `None` = no folder.
+    pub folder: Option<String>,
+    /// Its own "always show" – `None` = the folder's.
+    pub show_from: Option<ShowFrom>,
 }
 
 impl Check {
@@ -369,6 +546,8 @@ impl Check {
             }],
             notify: Notify::default(),
             mcp: McpAccess::Off,
+            folder: None,
+            show_from: None,
         }
     }
 
@@ -452,6 +631,13 @@ impl Check {
         if !(1..=10).contains(&self.notify.after) {
             return Some(format!("{title}: “after” must be 1–10 checks"));
         }
+        if self
+            .folder
+            .as_deref()
+            .is_some_and(|f| f.is_empty() || bad(f) || f.contains(' '))
+        {
+            return Some(format!("{title}: invalid folder"));
+        }
         None
     }
 
@@ -467,13 +653,21 @@ impl Check {
         out
     }
 
-    /// The definition without the device choices (paused, MCP) – what an import compares.
+    /// The definition without the device choices (paused, MCP, folder) – what an import compares.
     fn definition(&self) -> Self {
         Self {
             active: true,
             mcp: McpAccess::Off,
+            folder: None,
             ..self.clone()
         }
+    }
+
+    /// The "always show" that applies: its own, else its folder's, else never (no folder is never collapsed).
+    pub fn shown_from(&self, folder: Option<&Folder>) -> ShowFrom {
+        self.show_from
+            .or(folder.map(|f| f.show_from))
+            .unwrap_or(ShowFrom::Never)
     }
 }
 
@@ -530,12 +724,33 @@ pub fn resolved_url(url: &str, port: Option<u16>) -> String {
 /// The checks of `monitors.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MonitorFile {
+    /// In their display order.
+    pub folders: Vec<Folder>,
     pub checks: Vec<Check>,
 }
 
 impl MonitorFile {
     pub fn problem(&self) -> Option<String> {
+        for (i, f) in self.folders.iter().enumerate() {
+            if let Some(p) = f.problem() {
+                return Some(p);
+            }
+            if self.folders[..i].iter().any(|o| o.id == f.id) {
+                return Some(format!("Folder {}: the id is used twice", f.name));
+            }
+            if self.folders[..i]
+                .iter()
+                .any(|o| o.name.to_lowercase() == f.name.to_lowercase())
+            {
+                return Some(format!("The folder name “{}” is used twice", f.name));
+            }
+        }
         for (i, c) in self.checks.iter().enumerate() {
+            if let Some(folder) = &c.folder
+                && self.folder(folder).is_none()
+            {
+                return Some(format!("{}: the folder “{folder}” does not exist", c.name));
+            }
             if let Some(p) = c.problem() {
                 return Some(p);
             }
@@ -554,6 +769,15 @@ impl MonitorFile {
 
     pub fn find(&self, id: &str) -> Option<&Check> {
         self.checks.iter().find(|c| c.id == id)
+    }
+
+    pub fn folder(&self, id: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    /// The folder of a check (`None` = no folder).
+    pub fn folder_of(&self, check: &Check) -> Option<&Folder> {
+        check.folder.as_deref().and_then(|id| self.folder(id))
     }
 }
 
@@ -588,6 +812,16 @@ pub fn parse(source: &str, new_id: &mut dyn FnMut() -> String) -> Result<Monitor
             "Monitor file version {version} is newer than this app understands ({VERSION}) – update MoleCP"
         ));
     }
+    let mut folders = Vec::new();
+    match root.get("folders") {
+        None | Some(Value::Null) => {}
+        Some(Value::List(items)) => {
+            for item in items {
+                folders.push(parse_folder(item, new_id)?);
+            }
+        }
+        Some(_) => return Err("Monitor file: “folders” must be a list".into()),
+    }
     let mut checks = Vec::new();
     match root.get("checks") {
         None | Some(Value::Null) => {}
@@ -598,7 +832,7 @@ pub fn parse(source: &str, new_id: &mut dyn FnMut() -> String) -> Result<Monitor
         }
         Some(_) => return Err("Monitor file: “checks” must be a list".into()),
     }
-    let file = MonitorFile { checks };
+    let file = MonitorFile { folders, checks };
     match file.problem() {
         Some(p) => Err(p),
         None => Ok(file),
@@ -637,9 +871,61 @@ fn login_kind(kind: &str) -> Result<HttpAuth, String> {
     }
 }
 
+fn parse_folder(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Folder, String> {
+    const KEYS: [&str; 8] = [
+        "id",
+        "name",
+        "show-from",
+        "panel",
+        "counts",
+        "history",
+        "color",
+        "notify",
+    ];
+    if !item.is_map() {
+        return Err("Monitor file: every folder must be a map".into());
+    }
+    let name = text(item, "name").unwrap_or_default();
+    let at = |e: String| format!("Folder {name}: {e}");
+    if let Value::Map(m) = item
+        && let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str()))
+    {
+        return Err(at(format!("unknown key “{k}”")));
+    }
+    let mut folder = Folder::new(
+        &text(item, "id").filter(|i| !i.is_empty()).unwrap_or_else(&mut *new_id),
+        &name,
+    );
+    if let Some(v) = text(item, "show-from") {
+        folder.show_from = ShowFrom::parse(&v).ok_or_else(|| at(format!("unknown “show-from” “{v}”")))?;
+    }
+    if let Some(v) = text(item, "panel") {
+        folder.panel = PanelMode::parse(&v).ok_or_else(|| at(format!("unknown panel “{v}”")))?;
+    }
+    if let Some(v) = text(item, "notify") {
+        folder.notify = FolderNotify::parse(&v).ok_or_else(|| at(format!("unknown notify “{v}”")))?;
+    }
+    folder.counts = flag(item, "counts", true).map_err(at)?;
+    folder.history = flag(item, "history", true).map_err(at)?;
+    folder.color = flag(item, "color", true).map_err(at)?;
+    Ok(folder)
+}
+
 fn parse_check(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Check, String> {
-    const KEYS: [&str; 11] = [
-        "id", "name", "url", "requires", "interval", "timeout", "active", "auth", "rules", "notify", "mcp",
+    const KEYS: [&str; 13] = [
+        "id",
+        "name",
+        "url",
+        "requires",
+        "interval",
+        "timeout",
+        "active",
+        "auth",
+        "rules",
+        "notify",
+        "mcp",
+        "folder",
+        "show-from",
     ];
     const AUTH_KEYS: [&str; 11] = [
         "kind",
@@ -743,6 +1029,10 @@ fn parse_check(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Check
         None => McpAccess::Off,
         Some(m) => McpAccess::parse(&m).ok_or_else(|| at(format!("unknown MCP access “{m}”")))?,
     };
+    let show_from = match text(item, "show-from") {
+        None => None,
+        Some(v) => Some(ShowFrom::parse(&v).ok_or_else(|| at(format!("unknown “show-from” “{v}”")))?),
+    };
     Ok(Check {
         id,
         url: text(item, "url").unwrap_or_default(),
@@ -754,6 +1044,8 @@ fn parse_check(item: &Value, new_id: &mut dyn FnMut() -> String) -> Result<Check
         rules,
         notify,
         mcp,
+        folder: text(item, "folder").filter(|f| !f.is_empty()),
+        show_from,
         name,
     })
 }
@@ -772,6 +1064,12 @@ fn q(value: &str) -> String {
 /// `monitors.yaml` as the app writes it (also an export).
 pub fn render(file: &MonitorFile) -> String {
     let mut out = format!("format: {FORMAT}\nversion: {}\n", file_version(file));
+    if !file.folders.is_empty() {
+        out.push_str("folders:\n");
+        for f in &file.folders {
+            render_folder(&mut out, f);
+        }
+    }
     if file.checks.is_empty() {
         out.push_str("checks:\n");
         return out;
@@ -781,6 +1079,21 @@ pub fn render(file: &MonitorFile) -> String {
         render_check(&mut out, c);
     }
     out
+}
+
+fn render_folder(out: &mut String, f: &Folder) {
+    let _ = writeln!(out, "  - id: {}", q(&f.id));
+    let _ = writeln!(out, "    name: {}", q(&f.name));
+    let _ = writeln!(out, "    show-from: {}", f.show_from.as_str());
+    let _ = writeln!(out, "    panel: {}", f.panel.as_str());
+    for (key, on) in [("counts", f.counts), ("history", f.history), ("color", f.color)] {
+        if !on {
+            let _ = writeln!(out, "    {key}: no");
+        }
+    }
+    if f.notify != FolderNotify::Checks {
+        let _ = writeln!(out, "    notify: {}", f.notify.as_str());
+    }
 }
 
 /// A check's login: the version 1 spelling where it fits (see [`old_spelling`]), else the module keys under `kind`.
@@ -819,6 +1132,12 @@ fn render_check(out: &mut String, c: &Check) {
     let _ = writeln!(out, "  - id: {}", q(&c.id));
     let _ = writeln!(out, "    name: {}", q(&c.name));
     let _ = writeln!(out, "    url: {}", q(&c.url));
+    if let Some(f) = &c.folder {
+        let _ = writeln!(out, "    folder: {}", q(f));
+    }
+    if let Some(s) = c.show_from {
+        let _ = writeln!(out, "    show-from: {}", s.as_str());
+    }
     if let Some(d) = &c.dependency {
         let _ = writeln!(
             out,
@@ -1522,8 +1841,15 @@ pub fn export(file: &MonitorFile, ids: &[String]) -> String {
             active: true,
             ..c.clone()
         })
+        .collect::<Vec<_>>();
+    // the folders of the chosen checks travel with them, in their order
+    let folders = file
+        .folders
+        .iter()
+        .filter(|f| checks.iter().any(|c| c.folder.as_deref() == Some(f.id.as_str())))
+        .cloned()
         .collect();
-    render(&MonitorFile { checks })
+    render(&MonitorFile { folders, checks })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1553,6 +1879,8 @@ pub struct ReviewItem {
     pub hosts: Vec<String>,
     /// The login needs a value after the import ("Login missing" until entered).
     pub needs_login: bool,
+    /// The folder a new check goes into (the file's folder name); a changed check stays where it is here.
+    pub folder: Option<String>,
 }
 
 /// Compares an imported file with the current checks (by id, then by name).
@@ -1586,13 +1914,15 @@ pub fn review(current: &MonitorFile, incoming: &MonitorFile) -> Vec<ReviewItem> 
                 change,
                 hosts: c.hosts(),
                 needs_login: needs_secret(&c.auth) || c.auth.client_cert,
+                folder: incoming.folder_of(c).map(|f| f.name.clone()),
             }
         })
         .collect()
 }
 
 /// Takes the chosen checks of an import. New checks start **paused** with MCP off; a changed check keeps its MCP
-/// choice and is paused when it would call another host. `rebind` resolves a dependency whose connection id is unknown
+/// choice and its folder here and is paused when it would call another host. A new check goes into the local folder
+/// with the file folder's id or name – the folder is added when there is none. `rebind` resolves a dependency whose connection id is unknown
 /// here (by its label) – `None` leaves it broken.
 pub fn merge(
     current: &MonitorFile,
@@ -1618,10 +1948,24 @@ pub fn merge(
             take.id.clone_from(&old.id);
             take.mcp = old.mcp;
             take.active = old.active && old.hosts() == take.hosts();
+            take.folder.clone_from(&old.folder);
             out.checks[i] = take;
         } else {
             take.active = false;
             take.mcp = McpAccess::Off;
+            take.folder = incoming.folder_of(c).map(|f| {
+                let here = out.folder(&f.id).or_else(|| {
+                    out.folders
+                        .iter()
+                        .find(|o| o.name.to_lowercase() == f.name.to_lowercase())
+                });
+                if let Some(h) = here {
+                    h.id.clone()
+                } else {
+                    out.folders.push(f.clone());
+                    f.id.clone()
+                }
+            });
             out.checks.push(take);
         }
     }
@@ -1718,7 +2062,7 @@ checks:
         );
         assert!(parse(&SAMPLE.replace("http://127.0.0.1", "file://127.0.0.1"), &mut ids()).is_err());
         assert!(parse(&SAMPLE.replace("interval: 60", "interval: 5"), &mut ids()).is_err());
-        assert!(parse(&SAMPLE.replace("version: 1", "version: 3"), &mut ids()).is_err());
+        assert!(parse(&SAMPLE.replace("version: 1", "version: 4"), &mut ids()).is_err());
         // a background check has nobody to log in in a browser (ADR 0070)
         assert!(parse(&SAMPLE.replace("kind: basic", "kind: oauth-code"), &mut ids()).is_err());
         assert!(parse(&SAMPLE.replace("kind: basic", "kind: oauth-device"), &mut ids()).is_err());
