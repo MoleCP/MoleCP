@@ -1,4 +1,4 @@
-# Client certificates without converting: .p12 files and the system certificate store
+# Client certificates without converting: .p12 files and the system certificate store – and Monitor checks with the same logins
 Status: planned – decisions agreed by the user 2026-12-19, mockup `mockups/client-certificates.html`
 
 ## Goal
@@ -11,6 +11,9 @@ in Connections → the module → Your settings → Login. Colleagues usually ha
 file or already in the Keychain (macOS) / the certificate store (Windows) – the browser uses it from there. Goal:
 choose exactly what the browser offers, or the file as it was handed out, and it works.
 
+Translated, 2026-12-19: "Add the Monitor switch-over to the certificate plan." – Monitor checks (ADR 0058) get the
+logins of API / MCP modules, client certificates included (decision 8).
+
 The connections file does **not** change: it keeps saying only `mtls: yes`; which certificate a user takes stays a
 device setting (`apiModules` / `mcpRemote`), its passphrase stays in `secrets.bin`.
 
@@ -21,6 +24,11 @@ device setting (`apiModules` / `mcpRemote`), its passphrase stays in `secrets.bi
 - No `cert-type`: curl reads PEM. A `.p12` fails with a curl error that names nothing the user understands.
 - Windows' `curl.exe` uses Schannel – a PEM certificate + key is probably not readable there at all (unverified).
 - Not tested end to end: no https test server with client certificates (`backlog.md` → API modules).
+- Monitor checks (ADR 0058) have their own login model (`core/src/monitor.rs` `Auth`: none, bearer, basic, OAuth
+  client credentials), build the login parts themselves (`data/src/monitor.rs`) and run their own curl (it reads the
+  page text and `%{certs}` for the rules). No API key, no own headers (`headers:` is refused), no Digest / NTLM /
+  Kerberos / SigV4, no client certificate, no own CA. Shared today only: `monitor::oauth_token`, which the module
+  logins call for their client credentials token.
 
 ## Decisions (agreed by the user 2026-12-19: the new dependency, non-exportable keys to the backlog, the optional sealed copy)
 
@@ -109,9 +117,36 @@ The file kind is detected **by content** (PKCS#12 DER, PEM blocks, DER certifica
 read when the user picks it (to show the details and check the passphrase) and again for every call (the user may
 replace it – details refreshed, "the file changed" when the fingerprint differs).
 
+### 8. Monitor checks use the module logins (`HttpLogin`)
+- A check's `auth` becomes an `HttpLogin` – the same kinds, keys, checks and import risks as an API module, one
+  implementation (rule 15): `api-key` (header / query / cookie), `bearer`, `basic`, `digest`, `ntlm`, `negotiate`,
+  `oauth-client`, `aws-sigv4`, plus `mtls: yes` and the own CA. `molecp_data::http_login` builds the parts (headers,
+  query, cookies, curl options, certificate `MemFile`s) for the Monitor too; the Monitor keeps its own curl run (page
+  text, `%{certs}`, write-out) and adds those parts to its stdin config. `oauth_token` moves from `monitor.rs` into
+  `http_login.rs` (both use it; the Monitor keeps its token per check in memory as today).
+- Not for a background check: `oauth-code`, `oauth-device`, `oidc` (and MCP's own `oauth`) need someone in a browser –
+  the editor does not offer them, a file with them is refused with that reason. (A later option: log in once on
+  click and let the check live on refresh tokens, "Log in again" when they end – only if asked for.)
+- `monitors.yaml`: the `auth:` block takes the module keys (`kind`, `key-in`, `key-name`, `user`, `token-url`,
+  `client-id`, `scopes`, `region`, `service`, `mtls`). Old files stay readable: `auth: bearer`, `kind: basic`,
+  `kind: oauth` (+ `scope`) → `oauth-client` (+ `scopes`). The writer keeps `version: 1` and the old spelling as long
+  as every check uses only the old kinds, so an export still opens in older builds; a check with a new kind makes it
+  `version: 2` (older builds then say "update MoleCP" instead of misreading it).
+- Saved values: the entry `monitor <id>` holds the same JSON as a module login (key, password, client secret, AWS
+  keys, certificate passphrase, a user name for basic / digest / NTLM); a former bare value is read as the secret.
+  Never in `monitors.yaml` or an export (as today).
+- Certificate and CA choice of a check are device settings like a module's (`monitorChecks` in `settings.json`, keyed
+  by the check id – a fingerprint or path means nothing on another computer); an export / a template copy never takes
+  them over, an imported check with `mtls: yes` stays paused until a certificate is chosen (import review names it).
+- Hosts: values are sent only to the check's URL host and, for `oauth-client`, its token URL (as today); the import
+  review and AI proposals (ADR 0065) flag a token URL on another host like a module's.
+- The Monitor's MCP tools (`monitor_status`, `monitor_page`) and the AI proposal path read / validate the new keys
+  with the same checks as an import.
+
 ## UX (Connections → the module → Your settings → Login; same in AI Assistants → Sources → APIs / Remote Servers)
-Mockup: `mockups/client-certificates.html` (7 screens: choice menu, Keychain picker, chosen certificate with Own CA
-and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store picker + Linux, messages).
+Mockup: `mockups/client-certificates.html` (8 screens: choice menu, Keychain picker, chosen certificate with Own CA
+and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store picker + Linux, messages, the
+Monitor's check editor with the module logins).
 - **Certificate** row: `Choose…` opens a small choice (icon + text, rule 00): **File…** (`.p12`, `.pfx`, `.pem`,
   `.crt`) and, on macOS / Windows, **From Keychain…** / **From Certificate Store…**.
 - The store picker is a compact list like the browser's: name (CN), issuer, "valid until", greyed entries with the
@@ -124,6 +159,9 @@ and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store 
   server refused the certificate (TLS alert `certificate_required` / `bad_certificate` / `unknown_ca`), key and
   certificate don't belong together (curl 58), server's own certificate not trusted → "Choose its CA under Own CA".
 - No change for the team: the connection editor keeps the single "client certificate" checkbox.
+- Monitor → New / Edit Check → **Login**: the same kinds as an API module (grouped: none · key / token · user +
+  password · OAuth client credentials · AWS) with their fields, the secret field(s), **client certificate** checkbox
+  with the same Certificate / Own CA rows and pickers, and **Test** as today (one request with the login).
 
 ## Steps
 - [x] Mockup `mockups/client-certificates.html` (2026-12-19).
@@ -142,7 +180,7 @@ and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store 
 - [ ] `data/src/http_login.rs`: build the curl options per call (`cert-type = P12`, `cert`, `pass` / Schannel store
       path, `cacert` from a `MemFile`); the `MemFile`s live in the request parts until curl ended; Keychain export
       cached per app run (one per certificate), dropped on lock / quit; "Keep a copy" seals it in `secrets.bin`
-      (`molecp_ssh::secrets::label` + Settings → Logins & Keychain list); the Monitor's curl does not change.
+      (`molecp_ssh::secrets::label` + Settings → Logins & Keychain list); the Monitor takes the same parts (decision 8).
 - [ ] Error mapping for Test Login and AI calls (curl exit 35 / 56 / 58 + stderr, TLS alerts) with the next step.
 - [ ] App commands (`commands/servers/module_login.rs`): pick file (filter extended), list store identities / CAs,
       choose one, details of the current choice; nothing secret to the web view (the passphrase only goes to Rust).
@@ -155,13 +193,25 @@ and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store 
       (`openssl pkcs12 -legacy`), a check in `check_all`, README row (closes the backlog item).
 - [ ] End-to-end test in `crates/data/tests` against a local https server (Python `ssl` with `CERT_REQUIRED`, like
       `remote_e2e.rs`): every file kind succeeds, a wrong certificate is refused with the right message.
-- [ ] Docs: user guide (MCP + API login sections, a screenshot of the picker from the mocks), `CHANGELOG.md`,
+- [ ] Monitor (decision 8): `core/src/monitor.rs` – `Auth` → `HttpLogin`, reader for old and new `auth:` spellings,
+      writer with version 1 / 2, import review + proposal risks; self-test cases (old files read unchanged, browser
+      kinds refused, round trip, an export of old kinds stays version 1); `tests/golden/monitors.render.yaml` stays unchanged for
+      the existing fixture, a second fixture covers the new kinds.
+- [ ] `data/src/monitor.rs`: login parts from `http_login`, `oauth_token` moved there, secrets as module JSON (old
+      bare value read), certificate / CA choice from `monitorChecks`, a check with `mtls` and no certificate =
+      blocked "choose a certificate" (like a missing login), the TLS error messages of this plan in the check's state.
+- [ ] Monitor UI: `components/monitor/CheckEditor.vue` (login kinds + fields like `HttpLoginFields.vue`, reuse it where
+      it fits; certificate rows shared with `ModuleLogin.vue`), `lib/api.ts`, mocks; ADR 0058 addendum in ADR 0070.
+- [ ] Docs: user guide (MCP + API login sections, Monitor login, a screenshot of the picker from the mocks), `CHANGELOG.md`,
       `40-connections.md` (comment on `mtls: yes`), `00-project.md` layout rows for new modules, `backlog.md`
       (non-exportable keys, Linux NSS / PKCS#11).
 
 ## Verification
 - `tests/regression.sh`, `cargo fmt --check`, clippy `-D warnings` (also `--target x86_64-pc-windows-gnu`),
   `cargo test --locked`, `npm run build`.
+- Monitor: an existing `monitors.yaml` (all four old kinds) loads, runs and saves unchanged (`cmp`); a check per new
+  kind against `testenv/api` (API key header / query, digest, client certificate, own CA); a background run never
+  prompts (locked secrets = "locked" state, as today).
 - curl matrix with the test server, one request per file kind: macOS `/usr/bin/curl` (LibreSSL), Homebrew curl
   (OpenSSL 3), Linux distribution curl (OpenSSL 3; GnuTLS where a distribution uses it), Windows `curl.exe`
   (Schannel – PKCS#12 file and store path).
@@ -173,6 +223,5 @@ and "Keep a copy", file variants, the macOS prompt + saved entry, Windows store 
 
 ## Open points
 - The mockup's review by the user (wording, where "Keep a copy" sits, the greyed entries).
-- Monitor checks (ADR 0058) have no client certificate today – same picker later?
 - Browsers preselect certificates by the CA names the server sends; MoleCP could probe the server and put matching
   certificates first – only if lists get long.

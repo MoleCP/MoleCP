@@ -300,6 +300,22 @@ label.check.disabled { opacity: 0.5; }
   .entries { border: .5px solid var(--line-strong); border-radius: 6px; background: var(--pane); }
   .entries .e { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: .5px solid var(--line); }
   .entries .e:last-child { border-bottom: none; }
+  /* monitor check editor (components/monitor/CheckEditor.vue) */
+  .ce { width: 640px; overflow: visible; }
+  .ce .grid { display: grid; grid-template-columns: 82px 1fr; gap: 8px 12px; align-items: baseline; }
+  .ce .lbl { text-align: right; }
+  .ce .colx { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .ce .wide { display: flex; gap: 6px; align-items: center; }
+  .ce .wide input { flex: 1; min-width: 0; }
+  .ce .sect { font-weight: 600; margin-top: 4px; padding-top: 8px; border-top: 0.5px solid var(--line); }
+  .ce .rule { display: grid; grid-template-columns: 18px 100px 170px 1fr 22px; gap: 6px; align-items: center; }
+  .optlist { position: absolute; z-index: 6; width: 300px; background: var(--pane); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; font-size: 12.5px; }
+  .optlist .g { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; padding: 5px 8px 2px; }
+  .optlist .o { padding: 3px 8px 3px 20px; border-radius: 4px; display: flex; justify-content: space-between; gap: 8px; }
+  .optlist .o.on { background: var(--accent); color: #fff; }
+  .optlist .o.nw::after { content: "new"; font-size: 10px; color: var(--accent); }
+  .optlist .o.on.nw::after { color: #fff; }
+  .optlist .o.off { color: var(--faint); }
 </style>
 </head>
 <body>
@@ -434,6 +450,45 @@ function picker({ title, intro, items = ITEMS, foot, w = false, smart = false })
   </div>`;
 }
 
+/* ---------- Monitor: New / Edit Check with the module logins ---------- */
+function checkEditor({ open = false } = {}) {
+  const kinds = [
+    ["", [["None", false]]],
+    ["Key or token", [["API key (header, query, cookie)", true], ["Bearer token", false]]],
+    ["User + password", [["Basic", false], ["Digest", true], ["NTLM", true], ["Kerberos (your system's ticket)", true]]],
+    ["OAuth", [["Client credentials", false, true]]],
+    ["Other", [["AWS Signature V4", true]]],
+  ];
+  const list = kinds.map(([g, os]) => `${g ? `<div class="g">${g}</div>` : ""}${os.map(([o, nw, on]) => `<div class="o ${nw ? "nw" : ""} ${on ? "on" : ""}">${o}</div>`).join("")}`).join("")
+    + `<div class="g">Need a browser – not for checks</div><div class="o off">Browser login, device code, OpenID Connect</div>`;
+  return `<div class="modal ce" style="position:relative">
+    <div class="mh">Edit Check</div>
+    <div class="mb">
+      <div class="grid">
+        <span class="lbl">Name</span><input value="Shop assistant health">
+        <span class="lbl">Depends on</span><div class="colx"><select style="align-self:flex-start;width:260px"><option>Nothing – direct request</option></select></div>
+        <span class="lbl">URL</span><input class="mono" value="https://mcp.shop.example.com/health">
+        <span class="lbl">Every</span><div class="row"><select><option>5 minutes</option></select><span class="muted">timeout</span><select><option>20 s</option></select><label class="check"><input type="checkbox" checked>Active</label></div>
+        <span class="lbl">Login</span>
+        <div class="colx new" style="padding:6px">
+          <div class="row"><select style="width:240px"><option>OAuth client credentials</option></select><label class="check"><input type="checkbox" checked>client certificate</label></div>
+          <div class="wide"><span class="muted">Token URL</span><input class="mono" value="https://login.shop.example.com/oauth/token"></div>
+          <div class="wide"><span class="muted">Client id</span><input value="shop-monitor"><span class="muted">Scopes</span><input value="health.read"></div>
+          <div class="wide"><span class="muted">Client secret</span><input type="password" placeholder="saved – type to replace"></div>
+          <div class="wide"><span class="muted" style="width:72px">Certificate</span><span class="ident">${I("cert", 13)}<b>${ME.cn}</b><span class="muted small">valid until ${ME.until}</span>${src("keychain")}</span><button class="link small">Change…</button></div>
+          <div class="wide"><span class="muted" style="width:72px">Own CA</span><span class="ident">${I("shield", 13)}<b>Shop Root CA</b>${src("keychain")}</span><button class="link small">Change…</button></div>
+          <span class="muted small">Saved in your secret store – never exported. Sent only to this URL's host and the token URL. Certificate and CA are chosen on this computer; an export or a copy of the check leaves them out.</span>
+        </div>
+      </div>
+      <div class="sect">Rules <span class="muted small" style="font-weight:400">– the highest matching level wins</span></div>
+      <div class="rule"><span class="red">${I("xCircle", 13)}</span><select><option>Failure</option></select><select><option>Unreachable</option></select><span class="muted small">no value</span><button class="icon-btn grey">${I("x")}</button></div>
+      <div class="rule"><span class="orange">${I("warning", 13)}</span><select><option>Warning</option></select><select><option>Certificate expires in</option></select><input value="14"><button class="icon-btn grey">${I("x")}</button></div>
+    </div>
+    <div class="mf"><button class="btn">${I("plug", 12)}Test</button><span class="spacer"></span><button class="btn">Cancel</button><button class="btn primary">${I("check", 12)}Save</button></div>
+    ${open ? `<div class="optlist" style="left:112px;top:180px">${list}</div>` : ""}
+  </div>`;
+}
+
 /* ---------- shots ---------- */
 const shots = [
   ["s1", "1 · Connections → MCP module → Your settings: “Choose…” offers the file or the Keychain",
@@ -523,6 +578,14 @@ const shots = [
      <div class="msg"><span class="muted">${I("refresh")}</span><div class="t"><b>The file changed since you chose it</b><span class="muted">max-mustermann.p12 now holds a certificate valid until 2028-01-31 – used from now on.</span></div></div>
      <div class="msg"><span class="orange">${I("clock")}</span><div class="t"><b>Expires in 12 days</b><span class="muted">Shown in the row (right), on the module in AI Assistants → Sources and in “Copy Diagnostics”. Expired = red, calls are not sent.</span></div></div>
    </div>${login({ cert: "expiring", ca: "keychain", remember: true })}</div>`],
+
+  ["s8", "8 · Monitor → Edit Check: the same logins as an API module",
+   "Left: the login list – the API module's kinds that need nobody at the screen (“new” = not in the Monitor today); browser logins are listed greyed with the reason. Right: OAuth client credentials plus a client certificate and the server's CA from the Keychain. Existing checks and monitors.yaml files keep working unchanged.",
+   `<div class="stage" style="align-items:flex-start">${checkEditor({ open: true })}${checkEditor()}${side([
+     ["1", "One implementation: the Monitor takes its login parts from the same code as API and MCP modules – a new login kind or the certificate picker reaches all three."],
+     ["2", "monitors.yaml stays version 1 while only none / bearer / basic / OAuth client credentials are used, so an export still opens in older builds."],
+     ["3", "An imported check with “client certificate” stays paused until you choose yours here."],
+   ])}</div>`],
 ];
 document.getElementById("board").innerHTML = shots.map(([id, t, s, html]) =>
   `<div class="shot" id="${id}"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div>${html}</div>`).join("");
