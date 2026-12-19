@@ -94,11 +94,11 @@ certificates work when the server stops at TLS 1.2, with Homebrew's OpenSSL curl
 **Consequences:** New dependencies `p12-keystore`, `x509-parser`, `base64` in `molecp-api` (pure Rust), macOS
 `security-framework-sys` / `core-foundation` in `molecp-platform`. The secrets file may hold a copy of a Keychain key
 (opt-in, sealed like every other value). Not verified here (needs the user's machines): the macOS export prompt
-(how often, "Always Allow"), greyed MDM / Secure Enclave identities, Windows smart cards, macOS' LibreSSL curl with
-the normalized PKCS#12. Verified: `crates/data/tests/client_cert_e2e.rs` – the system curl against a Python server
+(how often, "Always Allow"), greyed MDM / Secure Enclave identities, Windows smart cards. Verified: `crates/data/tests/client_cert_e2e.rs` – the system curl against a Python server
 with `CERT_REQUIRED`: on Linux (OpenSSL 3) modern and legacy `.p12`, RSA / EC keys with and without the CA in the
 file, PEM pair, PEM with key inside, encrypted PEM key, own CA, wrong passphrase, missing choice, no certificate,
-untrusted server; on Windows the certificate store with RSA and EC keys and the refusal of files.
+untrusted server; on macOS (Apple's LibreSSL curl, OpenSSL 4 server) the same file cases through the TLS 1.2 retry
+(addendum 2026-12-19); on Windows the certificate store with RSA and EC keys and the refusal of files.
 
 **Rejected:** curl reading the user's `.p12` directly (legacy algorithms fail on OpenSSL 3, no early check);
 decrypting a key into a plain temp file (readable on disk on macOS / Windows); curl's Keychain support (only the
