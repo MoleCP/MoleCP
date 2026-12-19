@@ -7,6 +7,14 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-19
 
+- **Menu bar panel quick actions**: the header shows chips per kind (tunnels, mounts, terminals, AI) – click one to
+  filter **Active**. **Recent** lists your last connections and mounts with a switch. Hover a connected forward to
+  copy `127.0.0.1:port`. Failed rows get **Retry**, two or more failures **Retry all** under Attention, and Attention
+  also shows Sources reviews waiting. A line under the header shows the lock countdown and whether your security key
+  is plugged in; running AI assistant calls appear with their time and **Stop**; after a network change a banner
+  shows the reconnect progress with **Stop**. In the search field ↑/↓ select a hit, Return connects it, ⌘ Return
+  (Ctrl+Return) opens its terminal and ⌥ Return (Alt+Return) its data. **Settings → General → Menu bar panel**
+  switches each part on or off and sets a **global shortcut** that opens the panel from anywhere (Linux: X11 only).
 - **Monitor folders**: group your checks in folders (**New Folder**), expand and collapse them, and see each folder's
   summary at a glance – counts per level, the worst level and the combined history of the last checks. Selecting a
   folder shows its overview with the checks that need attention, **Check Folder Now** and **Mute Folder**. Drag a

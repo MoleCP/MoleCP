@@ -380,6 +380,79 @@ pub enum Appearance {
     Dark,
 }
 
+/// Menu bar panel (ADR 0071): which optional parts it shows and the global shortcut that opens it. The panel's fixed
+/// parts (search, favorites, active connections, attention) need no setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // one switch per panel part – the keys are the file format
+pub struct PanelSettings {
+    /// "Recent" rows above the favorites: the last connected modules not up right now (0 = no section, at most
+    /// [`PanelSettings::MAX_RECENT`]).
+    #[serde(default = "default_panel_recent")]
+    pub recent: u32,
+    /// A copy button for `127.0.0.1:<port>` on connected rows (shown on hover).
+    #[serde(default = "yes")]
+    pub copy_button: bool,
+    /// Lock state of the saved values and the security key in the panel's header.
+    #[serde(default = "yes")]
+    pub lock_key: bool,
+    /// Running AI assistant calls with a Stop button.
+    #[serde(default = "yes")]
+    pub ai_running: bool,
+    /// The progress banner while connections come back after a network change.
+    #[serde(default = "yes")]
+    pub network_banner: bool,
+    /// Global shortcut that opens / closes the panel (Tauri accelerator, e.g. `Alt+CommandOrControl+M`); empty = none.
+    #[serde(default)]
+    pub hotkey: String,
+}
+
+impl PanelSettings {
+    pub const MAX_RECENT: u32 = 5;
+}
+
+impl Default for PanelSettings {
+    fn default() -> Self {
+        Self {
+            recent: default_panel_recent(),
+            copy_button: true,
+            lock_key: true,
+            ai_running: true,
+            network_banner: true,
+            hotkey: String::new(),
+        }
+    }
+}
+
+fn default_panel_recent() -> u32 {
+    3
+}
+
+/// A module tunnel (`<server>+<module>`) or mount (`<server>:mount`) that came up, with the time (Unix seconds) –
+/// the panel's "Recent" rows (ADR 0071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentUse {
+    pub entry: String,
+    pub at: i64,
+}
+
+/// Entries `recent_connections` keeps – more than the panel shows, active ones are skipped there.
+pub const RECENT_KEEP: usize = 12;
+
+/// Moves `entry` to the front of the recent list (newest first, each entry once, at most [`RECENT_KEEP`]).
+pub fn note_recent(list: &mut Vec<RecentUse>, entry: &str, at: i64) {
+    list.retain(|r| r.entry != entry);
+    list.insert(
+        0,
+        RecentUse {
+            entry: entry.to_owned(),
+            at,
+        },
+    );
+    list.truncate(RECENT_KEEP);
+}
+
 /// Areas AI assistants may propose changes to (ADR 0065) – off = the area is not offered at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -649,6 +722,12 @@ pub struct Settings {
     pub log_max_answer_kb: u32,
     #[serde(default = "default_log_grid_rows")]
     pub log_max_grid_rows: u32,
+    /// Menu bar panel parts and its global shortcut (ADR 0071).
+    #[serde(default)]
+    pub panel: PanelSettings,
+    /// Module tunnels / mounts that came up, newest first (ADR 0071) – written by the app, never by the web view.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_connections: Vec<RecentUse>,
     /// UI-only state (tabs, Data tab queries, hidden columns, export options, filter history, …), owned by the
     /// frontend; the engine stores it verbatim.
     #[serde(default)]
@@ -732,6 +811,8 @@ fn unreachable_defaults() -> Settings {
         log_max_rows: default_log_rows(),
         log_max_answer_kb: default_log_answer_kb(),
         log_max_grid_rows: default_log_grid_rows(),
+        panel: PanelSettings::default(),
+        recent_connections: Vec::new(),
         ui: BTreeMap::new(),
     }
 }
@@ -978,6 +1059,40 @@ impl Settings {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR 0071: the recent list keeps each entry once, newest first, and a fixed number of entries.
+    #[test]
+    fn recent_moves_to_the_front() {
+        let mut list = Vec::new();
+        note_recent(&mut list, "a+db", 1);
+        note_recent(&mut list, "b:mount", 2);
+        note_recent(&mut list, "a+db", 3);
+        assert_eq!(
+            list,
+            vec![
+                RecentUse {
+                    entry: "a+db".into(),
+                    at: 3
+                },
+                RecentUse {
+                    entry: "b:mount".into(),
+                    at: 2
+                }
+            ]
+        );
+        for i in 0..20 {
+            note_recent(&mut list, &format!("s{i}+x"), i);
+        }
+        assert_eq!(list.len(), RECENT_KEEP);
+        assert_eq!(list[0].entry, "s19+x");
+        let defaults = Settings::default();
+        assert_eq!(defaults.panel, PanelSettings::default());
+        assert_eq!((defaults.panel.recent, defaults.panel.hotkey.as_str()), (3, ""));
+        assert!(defaults.panel.copy_button && defaults.panel.lock_key && defaults.panel.ai_running);
+        let read: Settings = serde_json::from_str(r#"{"panel":{"recent":0,"hotkey":"Alt+Ctrl+M"}}"#).unwrap();
+        assert_eq!(read.panel.recent, 0);
+        assert!(read.panel.network_banner, "missing keys keep their default");
+    }
 
     /// ADR 0070: settings of builds before it (PEM paths only) read as a file choice; one choice at a time.
     #[test]

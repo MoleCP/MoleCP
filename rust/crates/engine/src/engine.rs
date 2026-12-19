@@ -43,6 +43,30 @@ pub(crate) struct State {
     pub uploads: Uploads,
     pub tests: LoginTests,
     pub drops: Drops,
+    /// The reconnect run after a network change (ADR 0071: the panel's progress banner); `None` = none runs.
+    pub network_run: Option<NetworkRun>,
+}
+
+/// What a network change reconnects – module tunnel keys and mounted server ids, in the order they come back.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NetworkRun {
+    pub generation: u64,
+    pub tunnels: Vec<String>,
+    pub mounts: Vec<String>,
+    /// The run's thread still works (tear-down, the mounts one after another).
+    pub running: bool,
+}
+
+/// Progress of the reconnect run after a network change (ADR 0071) – the panel's banner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkRunView {
+    /// Tunnels and mounts that are up again.
+    pub done: usize,
+    pub failed: usize,
+    pub total: usize,
+    /// The tunnel key / server id that is coming up right now, if any.
+    pub current: Option<String>,
 }
 
 impl State {
@@ -74,6 +98,8 @@ pub(crate) type Later = Box<dyn FnOnce(&Arc<Engine>) + Send>;
 pub(crate) struct Fx {
     pub events: Vec<Event>,
     pub later: Vec<Later>,
+    /// Module tunnels (`<server>+<module>`) and mounts (`<server>:mount`) that just came up – the recent list.
+    pub used: Vec<String>,
 }
 
 impl Fx {
@@ -107,6 +133,7 @@ pub struct Engine {
     pub(crate) prompt: Mutex<Arc<dyn OverwritePrompt>>,
     notifier: Mutex<Option<Arc<dyn DropNotify>>>,
     connected_listeners: Mutex<Vec<ConnectedListener>>,
+    used_listeners: Mutex<Vec<ConnectedListener>>,
     background: Mutex<Vec<Box<dyn std::any::Any + Send>>>,
 }
 
@@ -152,6 +179,7 @@ impl Engine {
                 uploads: Uploads::default(),
                 tests: LoginTests::default(),
                 drops: Drops::default(),
+                network_run: None,
             }),
             key_present: AtomicBool::new(true),
             terminating: AtomicBool::new(false),
@@ -159,6 +187,7 @@ impl Engine {
             prompt: Mutex::new(Arc::new(SkipExisting)),
             notifier: Mutex::new(None),
             connected_listeners: Mutex::new(Vec::new()),
+            used_listeners: Mutex::new(Vec::new()),
             background: Mutex::new(Vec::new()),
             cfg,
         });
@@ -216,6 +245,14 @@ impl Engine {
     pub(crate) fn apply(&self, fx: Fx) {
         for event in fx.events {
             self.hub.emit(event);
+        }
+        if !fx.used.is_empty() {
+            let listeners: Vec<_> = lock(&self.used_listeners).clone();
+            for entry in &fx.used {
+                for l in &listeners {
+                    l(entry);
+                }
+            }
         }
         if fx.later.is_empty() {
             return;
@@ -285,6 +322,12 @@ impl Engine {
     /// Called (on an engine thread) whenever a tunnel is up – e.g. the data catalog update of `molecp-data`.
     pub fn on_tunnel_connected(&self, listener: ConnectedListener) {
         lock(&self.connected_listeners).push(listener);
+    }
+
+    /// Called (after the engine's lock is released) with `<server>+<module>` when a module tunnel is up and with
+    /// `<server>:mount` when a mount is – the app keeps the panel's recent list (ADR 0071).
+    pub fn on_used(&self, listener: ConnectedListener) {
+        lock(&self.used_listeners).push(listener);
     }
 
     pub(crate) fn tunnel_connected(&self, id: &str) {
@@ -532,33 +575,125 @@ impl Engine {
         if !active.is_empty() {
             self.tunnels_disconnect_all(&|_| true);
         }
+        {
+            let mut st = self.lock();
+            st.network_run = (!active.is_empty() || !mounted.is_empty()).then(|| NetworkRun {
+                generation,
+                tunnels: active.clone(),
+                mounts: mounted.clone(),
+                running: true,
+            });
+        }
         let Some(me) = self.arc() else { return };
         spawn_thread("molecp-network-change", move || {
-            let remount: Vec<String> = mounted
-                .into_iter()
-                .filter(|id| me.mounts_tear_down(id, "Network changed"))
-                .collect();
-            me.sessions_close_all(&|a: &str| mount_masters.iter().any(|m| m == a), false);
-            for _ in 0..50 {
-                if !active.iter().any(|id| me.is_active(id)) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+            me.network_run_thread(generation, &active, mounted, &mount_masters);
+        });
+    }
+
+    /// The network change's reconnect run: mounts torn down, tunnels started again, mounts one after another.
+    fn network_run_thread(&self, generation: u64, active: &[String], mounted: Vec<String>, mount_masters: &[String]) {
+        let remount: Vec<String> = mounted
+            .into_iter()
+            .filter(|id| self.mounts_tear_down(id, "Network changed"))
+            .collect();
+        self.sessions_close_all(&|a: &str| mount_masters.iter().any(|m| m == a), false);
+        for _ in 0..50 {
+            if !active.iter().any(|id| self.is_active(id)) {
+                break;
             }
-            if me.generation.load(Ordering::SeqCst) != generation {
-                return; // another change – that run takes over
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return; // another change – that run takes over
+        }
+        for id in active {
+            self.connect(id);
+        }
+        for id in &remount {
+            if self.generation.load(Ordering::SeqCst) != generation {
+                return;
             }
-            for id in &active {
-                me.connect(id);
-            }
-            for id in &remount {
-                if me.generation.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                me.mount(id);
-                me.mounts_wait_until_settled(id, Duration::from_secs(120));
+            self.mount(id);
+            self.mounts_wait_until_settled(id, Duration::from_secs(120));
+        }
+        self.update(|st, fx| {
+            if let Some(run) = st.network_run.as_mut().filter(|r| r.generation == generation) {
+                run.running = false;
+                fx.events.push(Event::StateChanged);
             }
         });
+    }
+
+    /// Progress of the reconnect run after a network change (ADR 0071); `None` once everything settled.
+    pub fn network_run(&self) -> Option<NetworkRunView> {
+        let st = self.lock();
+        let run = st.network_run.as_ref()?;
+        let mut view = NetworkRunView {
+            done: 0,
+            failed: 0,
+            total: run.tunnels.len() + run.mounts.len(),
+            current: None,
+        };
+        let mut pending = false;
+        for key in &run.tunnels {
+            match st.tunnels.status(key) {
+                TunnelStatus::Connected => view.done += 1,
+                TunnelStatus::Failed { .. } => view.failed += 1,
+                TunnelStatus::Idle => pending |= run.running,
+                _ => {
+                    pending = true;
+                    if view.current.is_none() {
+                        view.current = Some(key.clone());
+                    }
+                }
+            }
+        }
+        for id in &run.mounts {
+            match st.mounts.status(id) {
+                MountStatus::Mounted => view.done += 1,
+                MountStatus::Failed { .. } => view.failed += 1,
+                MountStatus::Unmounted => pending |= run.running,
+                _ => {
+                    pending = true;
+                    if view.current.is_none() {
+                        view.current = Some(id.clone());
+                    }
+                }
+            }
+        }
+        pending.then_some(view)
+    }
+
+    /// "Stop" in the panel's banner (ADR 0071): the run ends – tunnels and mounts still coming up are stopped, the
+    /// ones already back stay.
+    pub fn network_run_stop(&self) {
+        let Some(run) = self.update(|st, fx| {
+            fx.events.push(Event::StateChanged);
+            st.network_run.take()
+        }) else {
+            return;
+        };
+        // a newer generation makes the run's thread stop before the next mount
+        let _ =
+            self.generation
+                .compare_exchange(run.generation, run.generation + 1, Ordering::SeqCst, Ordering::SeqCst);
+        for key in &run.tunnels {
+            if !matches!(
+                self.tunnel_state(key),
+                TunnelStatus::Connected | TunnelStatus::Failed { .. }
+            ) {
+                self.disconnect(key);
+            }
+        }
+        for id in &run.mounts {
+            let status = self.lock().mounts.status(id);
+            if !matches!(
+                status,
+                MountStatus::Mounted | MountStatus::Unmounted | MountStatus::Failed { .. }
+            ) {
+                self.unmount(id);
+            }
+        }
     }
 
     // MARK: Dropped tunnels (automatic reconnect, ADR 0020)
@@ -743,6 +878,11 @@ impl Engine {
             mount_blocker: self.mount_blocker(&st),
             drop_notices: st.drops.notices.clone(),
             security_key_present: self.key_present.load(Ordering::Relaxed),
+            security_key_used: st
+                .catalog
+                .selectable()
+                .filter(|s| st.settings.connect_servers.contains(&s.id))
+                .any(|s| self.uses_security_key(&st, &s.id)),
             active_tunnels: st.tunnels.active_count(),
             mounted: st.mounts.mounted_count(),
         }
@@ -811,6 +951,9 @@ pub struct Snapshot {
     pub mount_blocker: Option<String>,
     pub drop_notices: Vec<DropNotice>,
     pub security_key_present: bool,
+    /// A connection ticked for Connect logs in with a security key (its own key or its jump host's) – the panel shows
+    /// whether one is plugged in only then (ADR 0071).
+    pub security_key_used: bool,
     pub active_tunnels: usize,
     pub mounted: usize,
 }

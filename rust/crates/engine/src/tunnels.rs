@@ -227,6 +227,9 @@ impl Tunnels {
 
     pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: TunnelStatus) {
         if self.statuses.get(id) != Some(&status) {
+            if status == TunnelStatus::Connected && models::split_tunnel_key(id).is_some() {
+                fx.used.push(id.to_owned());
+            }
             self.marks.changed(id, matches!(status, TunnelStatus::Failed { .. }));
             self.statuses.insert(id.to_owned(), status);
             fx.status(id);

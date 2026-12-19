@@ -29,6 +29,7 @@ tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"             # native open/save panels (opened by Rust, never by the web view)
 tauri-plugin-clipboard-manager = "2"  # copy commands, JDBC URLs, rows (written by Rust)
 tauri-plugin-opener = "2"             # reveal files in Finder / file manager, open URLs (Cursor install link)
+tauri-plugin-global-shortcut = "2"    # the menu bar panel's global shortcut (ADR 0071, user's OK 2026-12-19)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

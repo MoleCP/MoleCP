@@ -7,6 +7,7 @@ mod commands;
 mod core;
 mod dialogs;
 mod focus;
+mod hotkey;
 mod tray;
 
 use tauri::Manager as _;
@@ -90,6 +91,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(move |invoke| {
             let command = invoke.message.command().to_owned();
             if !window_may_call(invoke.message.webview_ref().label(), &command) {
@@ -119,6 +121,14 @@ fn main() {
             commands::servers::init(app.handle());
             commands::data::init(app.handle());
             tray::install(app.handle())?;
+            // the panel's global shortcut (ADR 0071) – registering waits for the main thread, so not from here
+            let shortcut = core_hotkey(app.handle());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(e) = hotkey::apply(&handle, &shortcut) {
+                    eprintln!("{e}");
+                }
+            });
             // Linux AppImage: desktop entry + logo so Wayland shows the logo in the title bar (platform::desktop).
             std::thread::spawn(|| {
                 let icon = include_bytes!("../icons/128x128@2x.png");
@@ -204,6 +214,14 @@ fn main() {
             }
         }
     });
+}
+
+/// The panel's shortcut from the settings (empty = none).
+fn core_hotkey(app: &tauri::AppHandle) -> String {
+    use tauri::Manager as _;
+    app.try_state::<core::AppCore>()
+        .map(|core| core.settings().panel.hotkey)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

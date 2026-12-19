@@ -24,7 +24,9 @@ import type {
   ForwardView,
   LoginTestResult,
   MountStatus,
+  NetworkRun,
   Overview,
+  RecentUse,
   RemoteFile,
   Requirement,
   SecretsStatus,
@@ -158,6 +160,7 @@ const settings: Settings = {
   showWindowAtLaunch: false,
   updateCheck: true,
   updatePopup: true,
+  panel: { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "Alt+CommandOrControl+M" },
   ignoredRequirements: ["opencode"],
   monitorEnabled: true,
   monitorMcp: true,
@@ -204,6 +207,25 @@ const sessions = new Map<string, SessionStatus>([
   ["ml-tracking1", { state: "ready", terminalReady: true, terminalRequested: true }],
 ]);
 const uploads = new Map<string, UploadStatus>();
+/** The panel's "Recent" rows (ADR 0071) – newest first, moved to the front when a module tunnel or mount comes up. */
+const DAY = 86_400;
+const recent: RecentUse[] = [
+  { entry: "shop-db1+mysql", at: Math.floor(Date.now() / 1000) - 600 },
+  { entry: "webstats-db1+mysql", at: Math.floor(Date.now() / 1000) - DAY - 3_000 },
+  { entry: "stats1:mount", at: Math.floor(Date.now() / 1000) - 2 * DAY },
+  { entry: "bi-dwh1+postgres", at: Math.floor(Date.now() / 1000) - 4 * DAY },
+];
+function noteRecent(entry: string) {
+  const at = recent.findIndex((r) => r.entry === entry);
+  if (at >= 0) recent.splice(at, 1);
+  recent.unshift({ entry, at: Math.floor(Date.now() / 1000) });
+  recent.splice(12);
+}
+/** `npm run dev` with `?network` in the URL: a reconnect run after a network change (the panel's banner). */
+let networkRun: NetworkRun | null =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("network")
+    ? { done: 2, failed: 0, total: 4, current: "reports-sftp1" }
+    : null;
 let touch: string | null = null;
 let unlockedUntil: number | null = Date.now() + 3.5 * 60_000;
 const logs = new Set<string>(["shop-db1/tunnel", "webstats-db2/tunnel", "reports-sftp1/mount"]);
@@ -491,6 +513,9 @@ function overview(): Overview {
     mcpEnabled: settings.mcpEnabled,
     activityEnabled: settings.mcpEnabled,
     terminalAppName: settings.terminalApp.split("/").pop()?.replace(".app", "") ?? "Terminal",
+    securityKey: { present: true },
+    networkRun,
+    recent: structuredClone(recent),
   };
 }
 
@@ -527,6 +552,7 @@ function connect(id: string) {
       tunnels.set(id, { state: "failed", message: "Permission denied (publickey) – your account may not exist on this server yet." });
     } else {
       tunnels.set(id, { state: "connected" });
+      for (const f of s.forwards) if (id === s.id || id === `${s.id}+${f.name}`) noteRecent(`${s.id}+${f.name}`);
       if (unlockedUntil === null) unlockedUntil = Date.now() + settings.secretLockMinutes * 60_000;
     }
     changed();
@@ -543,6 +569,7 @@ function mount(id: string) {
   later(1800, () => {
     if (mounts.get(id)?.state !== "busy") return;
     mounts.set(id, { state: "mounted", waitingForKey: false, reconnecting: false });
+    noteRecent(`${id}:mount`);
     changed();
   });
 }
@@ -1347,6 +1374,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
   tunnel_connect: (a) => connect(str(a, "server")),
   tunnel_disconnect: (a) => disconnect(str(a, "server")),
   tunnels_connect: (a) => (a["servers"] as string[]).forEach(connect),
+  network_run_stop: () => {
+    networkRun = null;
+    changed();
+  },
   tunnels_disconnect_all: () => {
     tunnels.clear();
     changed();

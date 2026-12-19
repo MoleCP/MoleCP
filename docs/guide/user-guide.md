@@ -140,7 +140,13 @@ Then tick **Connect** next to the connections you use – they appear in the Con
 
 ![Menu bar panel](img/panel.png)
 
-*Menu bar panel: **Attention** (failing Monitor checks, a missing tool – click to open it), the **Monitor** folders as their settings say (expanded, drop-down or one line), favorites, active connections, groups. Return in the search field connects the first hit. With connections of several teams a drop-down shows one team or all. Logs and file sources have a switch for AI access; the folded “Logs” / “Files” line has one switch for all (half way while some are open), and **End AI access** in the footer closes all of them.*
+*Menu bar panel: **Attention** (failing Monitor checks, a missing tool – click to open it), the **Monitor** folders as their settings say (expanded, drop-down or one line), favorites, active connections, groups. In the search field ↑/↓ select a hit, Return connects it, ⌘ Return (Ctrl+Return) opens its terminal, ⌥ Return (Alt+Return) its data. With connections of several teams a drop-down shows one team or all. Logs and file sources have a switch for AI access; the folded “Logs” / “Files” line has one switch for all (half way while some are open), and **End AI access** in the footer closes all of them.*
+
+- **Header chips** count tunnels, mounts, terminals and AI accesses – a click filters **Active** to that kind, a second click shows all again.
+- **Recent** lists your last connections and mounts that are not active, each with a switch.
+- Hover a connected forward: the copy icon copies `127.0.0.1:port`. A failed row shows **Retry**; with two or more failures **Attention** offers **Retry all**. Attention also shows Sources reviews waiting (click opens AI Assistants → Sources).
+- The line under the header shows the lock countdown (click locks now) and whether your security key is plugged in. Running AI assistant calls appear with their time and **Stop**. After a network change a banner shows how many connections are back, with **Stop** to end the reconnect run.
+- **Settings → General → Menu bar panel**: how many recent entries (off, 1–5), the copy icon, the lock / key line, running AI calls, the network banner, and a **global shortcut** that opens the panel from any app (click **Record…** and press it – it needs ⌘/Ctrl or ⌥/Alt; on Linux only under X11).
 
 ### Security key
 

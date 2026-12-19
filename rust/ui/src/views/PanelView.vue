@@ -1,21 +1,27 @@
 <script setup lang="ts">
 // Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
-// Search: Return switches the first result, Escape clears. Sizes to its content (panel_set_height).
+// Search: Return switches the first (or the ↑/↓ chosen) result, ⌘/Ctrl+Return opens its terminal, ⌥/Alt+Return its
+// data, Escape clears. Sizes to its content (panel_set_height). Optional parts (ADR 0071): Settings → General → Menu
+// bar panel.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, type MainPage } from "../lib/api";
+import { api, type MainPage, type PanelSettings, type ServerView } from "../lib/api";
+import { dataApi } from "../lib/api-data";
 import { groupServers, matchesSearch } from "../lib/format";
 import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
 import { groupChecks, showsCollapsed, summarize } from "../lib/monitorFolders";
-import type { MonitorFolderView } from "../lib/api";
+import type { MonitorFolderView, SourcesSection } from "../lib/api";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import PanelGroup from "../components/panel/PanelGroup.vue";
 import PanelFavoriteRow from "../components/panel/PanelFavoriteRow.vue";
 import PanelServerRow from "../components/panel/PanelServerRow.vue";
+import PanelRecentRow from "../components/panel/PanelRecentRow.vue";
+import PanelNetworkBanner from "../components/panel/PanelNetworkBanner.vue";
+import LockIndicator from "../components/LockIndicator.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 
@@ -35,16 +41,57 @@ const diagnostics = ref<string | null>(null);
 const content = ref<HTMLElement | null>(null);
 
 const d = computed(() => o.data);
+const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "" };
+const ps = computed<PanelSettings>(() => ({ ...PANEL_DEFAULTS, ...st.settings?.panel }));
 const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
-const summary = computed(() => {
+
+// Header chips (ADR 0071): one per kind that is up – a click shows only those under "Active", a second click all.
+type ActiveKind = "tunnel" | "mount" | "terminal" | "ai";
+const activeFilter = ref<ActiveKind | null>(null);
+const KIND_TEST: Record<ActiveKind, (s: ServerView) => boolean> = {
+  tunnel: (s) => o.tunnelActive(s),
+  mount: (s) => s.mount.state === "mounted",
+  terminal: (s) => s.session.state === "ready",
+  ai: (s) => o.aiOpen(s),
+};
+const KIND_TITLE: Record<ActiveKind, string> = { tunnel: "Tunnels", mount: "Mounted", terminal: "Terminals", ai: "AI access" };
+const chips = computed(() => {
   const c = counts.value;
-  const parts = [`${c.activeTunnels} tunnel${c.activeTunnels === 1 ? "" : "s"}`];
-  if (c.mounted) parts.push(`${c.mounted} mounted`);
-  if (c.readyMasters) parts.push(`${c.readyMasters} terminal`);
-  if (c.aiOpen) parts.push(`${c.aiOpen} open for AI`);
-  return parts.join(" · ");
+  const list: { kind: ActiveKind; count: number; icon: IconName; tip: string }[] = [
+    { kind: "tunnel", count: c.activeTunnels, icon: "transfer", tip: `${c.activeTunnels} tunnel${c.activeTunnels === 1 ? "" : "s"}` },
+    { kind: "mount", count: c.mounted, icon: "drive", tip: `${c.mounted} mounted` },
+    { kind: "terminal", count: c.readyMasters, icon: "terminal", tip: `${c.readyMasters} terminal connection${c.readyMasters === 1 ? "" : "s"}` },
+    { kind: "ai", count: c.aiOpen, icon: "sparkles", tip: `${c.aiOpen} source${c.aiOpen === 1 ? "" : "s"} open for AI assistants` },
+  ];
+  return list.filter((x) => x.count > 0);
 });
-const active = computed(() => o.servers.filter(o.isActive));
+watch(chips, (list) => {
+  if (activeFilter.value && !list.some((c) => c.kind === activeFilter.value)) activeFilter.value = null;
+});
+function chooseKind(kind: ActiveKind) {
+  activeFilter.value = activeFilter.value === kind ? null : kind;
+}
+const active = computed(() => {
+  const kind = activeFilter.value;
+  return o.servers.filter(kind ? KIND_TEST[kind] : o.isActive);
+});
+
+// Recent (ADR 0071): module tunnels / mounts that were up before and are not now – newest first.
+const now = ref(Date.now());
+const recentRows = computed(() => {
+  if (ps.value.recent <= 0) return [];
+  const rows: { key: string; use: (typeof list)[number]; server: ServerView }[] = [];
+  const list = d.value?.recent ?? [];
+  for (const use of list) {
+    const server = o.memberView(use.entry)[0];
+    if (!server) continue;
+    const mount = use.entry.endsWith(":mount");
+    if (mount ? !server.sftp || server.mount.state === "mounted" || server.mount.state === "busy" : o.tunnelActive(server)) continue;
+    rows.push({ key: use.entry, use, server });
+    if (rows.length >= ps.value.recent) break;
+  }
+  return rows;
+});
 // Team filter: only offered when the loaded connections carry more than one team tag; "" = all teams. It narrows the
 // Connections section – favorites, active connections and the search (Return connects the first hit) stay complete.
 const teams = computed(() => [...new Set(o.servers.flatMap((s) => s.teams))].sort((a, b) => a.localeCompare(b)));
@@ -64,6 +111,16 @@ const serverGroups = computed(() =>
   ),
 );
 const results = computed(() => (search.value.trim() ? o.servers.filter((s) => matchesSearch(s, search.value)) : []));
+/** The search hit Return acts on (↑/↓ – ADR 0071); the first one after every change of the text. */
+const selected = ref(0);
+watch(search, () => (selected.value = 0));
+const SHOWN_RESULTS = 15;
+function move(step: number) {
+  const n = Math.min(results.value.length, SHOWN_RESULTS);
+  if (!n) return;
+  selected.value = (selected.value + step + n) % n;
+  void nextTick(() => document.querySelector(".hit.sel")?.scrollIntoView({ block: "nearest" }));
+}
 
 function hover(name: string, inside: boolean) {
   if (inside) hovered.value = name;
@@ -81,8 +138,31 @@ const allPinned = computed(() => serverGroups.value.length > 0 && serverGroups.v
 function togglePinAll() {
   setPinned(allPinned.value ? new Set() : new Set(serverGroups.value.map((g) => g.name)));
 }
-function submit() {
-  if (results.value.length) void o.run(() => api.activateFirstSearchResult(search.value));
+/** Return: switch the hit; ⌘/Ctrl+Return: its terminal; ⌥/Alt+Return: its data (the first database's own Data window). */
+function submit(e: KeyboardEvent) {
+  const hit = results.value[selected.value];
+  if (!hit) return;
+  if (e.metaKey || e.ctrlKey) {
+    if (hit.modules.terminal && !o.blocker) void o.run(() => api.openTerminal(hit.id));
+    else o.pushToast(hit.id, o.blocker ?? "This connection has no terminal module.");
+    return;
+  }
+  if (e.altKey) {
+    const source = hit.forwards.find((f) => f.source)?.source ?? null;
+    void o.run(() => (source ? dataApi.openWindow({ serverId: source }) : api.openMainWindow("data")));
+    return;
+  }
+  if (selected.value === 0) void o.run(() => api.activateFirstSearchResult(search.value));
+  else void o.run(() => toggleServer(hit));
+}
+/** The same as the backend's toggle of the first hit (`toggle_server`): tunnels, else the mount. */
+function toggleServer(s: ServerView): Promise<void> {
+  if (s.hasTunnel) return o.tunnelActive(s) ? api.disconnect(s.id) : api.connect(s.id);
+  if (s.sftp) {
+    if (s.mount.state === "mounted") return api.unmount(s.id);
+    if (s.mount.state !== "busy") return api.mount(s.id);
+  }
+  return Promise.resolve();
 }
 function openTab(tab: MainPage) {
   if (tab === "activity") void api.openActivityWindow();
@@ -122,17 +202,47 @@ const openButtons = computed(() => {
 });
 // Attention (ADR 0061): only what needs a click – failing Monitor checks and missing requirements; hidden when nothing.
 const attention = computed(() => {
-  const list: { key: string; text: string; tip: string; color: string; page: MainPage }[] = [];
+  const list: { key: string; text: string; tip: string; color: string; page: MainPage; section?: SourcesSection; retry?: boolean }[] = [];
   if (st.settings?.monitorEnabled) {
     for (const c of mon.checks.filter((c) => c.active && (c.state === "failure" || c.state === "blocker")).slice(0, 3)) {
       list.push({ key: `monitor:${c.id}`, text: `Monitor: ${c.name}`, tip: c.summary || STATE_LOOK[c.state].title, color: STATE_LOOK[c.state].color, page: "monitor" });
     }
+  }
+  // ADR 0071: several failed rows – one click tries them all again (a single one has Retry in its row)
+  if (failedRows.value.length > 1) {
+    list.push({ key: "failed", text: `${failedRows.value.length} connections failed`, tip: failedRows.value.map((s) => s.id).join("\n"), color: "var(--red)", page: "connect", retry: true });
+  }
+  const reviews = st.status?.reviews;
+  if (reviews && reviews.remote + reviews.apis > 0) {
+    const parts = [];
+    if (reviews.remote) parts.push(`${reviews.remote} tool${reviews.remote === 1 ? "" : "s"}`);
+    if (reviews.apis) parts.push(`${reviews.apis} API operation${reviews.apis === 1 ? "" : "s"}`);
+    list.push({ key: "reviews", text: `${parts.join(" and ")} to review`, tip: `${reviews.sources.join("\n")}\nOpens AI Assistants → Sources`, color: "var(--accent)", page: "sources", section: reviews.remote ? "remote" : "apis" });
   }
   if (st.status?.requirementsMissing) {
     list.push({ key: "requirements", text: "A needed tool is missing", tip: "Opens Requirements – install commands for every tool", color: "var(--orange)", page: "requirements" });
   }
   return list;
 });
+
+/** Rows with a failed tunnel or mount (`Retry all` – ADR 0071). */
+const failedRows = computed(() =>
+  o.servers.filter((s) => s.tunnel.state === "failed" || s.forwards.some((f) => f.tunnel.state === "failed") || s.mount.state === "failed"),
+);
+function retryAll() {
+  void o.run(async () => {
+    for (const s of failedRows.value) {
+      const forwards = s.forwards.filter((f) => f.tunnel.state === "failed");
+      if (forwards.length) for (const f of forwards) await api.connect(f.key);
+      else if (s.tunnel.state === "failed") await api.connect(s.id);
+      if (s.mount.state === "failed") await api.mount(s.id);
+    }
+  });
+}
+function openAttention(a: { page: MainPage; section?: SourcesSection; retry?: boolean }) {
+  if (a.retry) retryAll();
+  else void api.openMainWindow(a.page, a.section);
+}
 
 // Monitor folders (ADR 0058 addendum 2026-12-19): each folder as its settings say – every check, a drop-down that shows
 // only its "always show" checks until clicked (open until the app quits), one line, or nothing. Hidden while no folder
@@ -172,6 +282,25 @@ watch(
 onBeforeUnmount(() => {
   if (following) act.detach();
 });
+// Running calls with Stop (ADR 0071): the elapsed time ticks once a second while one runs; "Recent" ages per minute.
+const aiRunning = computed(() => (ps.value.aiRunning && d.value?.activityEnabled ? act.running.slice(0, 4) : []));
+let lastMinute = 0;
+const ticker = window.setInterval(() => {
+  if (document.visibilityState === "hidden") return;
+  const t = Date.now();
+  if (aiRunning.value.length || t - lastMinute >= 60_000) {
+    now.value = t;
+    lastMinute = t;
+  }
+}, 1000);
+onBeforeUnmount(() => window.clearInterval(ticker));
+function elapsed(start: number): string {
+  const sec = Math.max(0, Math.floor((now.value - start) / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+async function stopCall(id: string) {
+  if (!(await api.mcpLogCancel(id).catch(() => false))) o.pushToast("Not stopped", "The call has ended or waits for a dialog.");
+}
 
 // the panel shows failures (red dots): once it is open they start their time to fade (molecp_engine::failures)
 watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
@@ -216,7 +345,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join()], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recentRows.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join()], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -232,7 +361,18 @@ const update = useAppUpdate();
           <strong>MoleCP</strong>
           <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
         </span>
-        <span class="muted small clip" v-tip="summary">{{ summary }}</span>
+        <span class="chips row">
+          <button
+            v-for="c in chips"
+            :key="c.kind"
+            class="chip"
+            :class="{ on: activeFilter === c.kind }"
+            :aria-pressed="activeFilter === c.kind"
+            v-tip="`${c.tip} – ${activeFilter === c.kind ? 'show all active' : 'show only these under Active'}`"
+            @click="chooseKind(c.kind)"
+          ><Icon :name="c.icon" :size="11" />{{ c.count }}</button>
+          <span v-if="!chips.length" class="muted small">Nothing connected</span>
+        </span>
         <button
           v-if="update?.available"
           class="link small update clip"
@@ -257,6 +397,8 @@ const update = useAppUpdate();
         type="text"
         placeholder="Search connections – Return connects the first"
         @keydown.enter.prevent="submit"
+        @keydown.down.prevent="move(1)"
+        @keydown.up.prevent="move(-1)"
         @keydown.esc.prevent="search = ''"
       />
       <button v-if="search" class="icon-btn grey" @click="search = ''"><Icon name="xCircle" /></button>
@@ -268,7 +410,18 @@ const update = useAppUpdate();
         <option v-for="t in teams" :key="t" :value="t">{{ t }}</option>
       </select>
     </label>
+    <div v-if="ps.lockKey && (d?.lock.enabled || d?.securityKey)" class="status row">
+      <LockIndicator />
+      <span class="spacer" />
+      <span
+        v-if="d?.securityKey"
+        class="key row small"
+        :class="d.securityKey.present ? 'green' : 'muted'"
+        v-tip="d.securityKey.present ? 'A security key is plugged in' : 'No security key plugged in – logins with it wait until you plug it in'"
+      ><Icon name="key" :size="11" />{{ d.securityKey.present ? "Key plugged in" : "No key" }}</span>
+    </div>
     <TouchBanner />
+    <PanelNetworkBanner v-if="ps.networkBanner" />
     <div class="divider" />
 
     <div ref="content" class="list scroll">
@@ -276,18 +429,28 @@ const update = useAppUpdate();
         <div v-if="!results.length" class="muted pad">No server matches “{{ search }}”.</div>
         <template v-else>
           <div class="title section-title">{{ results.length === 1 ? "1 connection" : `${results.length} connections` }}</div>
-          <div class="indent"><PanelServerRow v-for="s in results.slice(0, 15)" :key="s.id" :server="s" /></div>
-          <div v-if="results.length > 15" class="muted small indent">… and {{ results.length - 15 }} more – type more of the name</div>
+          <div class="indent">
+            <div v-for="(s, i) in results.slice(0, SHOWN_RESULTS)" :key="s.id" class="hit" :class="{ sel: i === selected }" @mouseenter="selected = i">
+              <PanelServerRow :server="s" />
+            </div>
+          </div>
+          <div v-if="results.length > SHOWN_RESULTS" class="muted small indent">… and {{ results.length - SHOWN_RESULTS }} more – type more of the name</div>
+          <div class="keys muted indent">
+            <span><kbd>↑↓</kbd>choose</span><span><kbd>↵</kbd>connect</span>
+            <span><kbd>{{ isMac() ? "⌘" : "Ctrl+" }}↵</kbd>terminal</span><span><kbd>{{ isMac() ? "⌥" : "Alt+" }}↵</kbd>data</span>
+            <span><kbd>esc</kbd>clear</span>
+          </div>
         </template>
       </template>
       <template v-else>
         <template v-if="attention.length">
           <div class="title section-title">Attention</div>
-          <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="api.openMainWindow(a.page)">
-            <Icon name="warning" :style="{ color: a.color }" />
+          <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="openAttention(a)">
+            <Icon :name="a.key === 'reviews' ? 'checklist' : 'warning'" :style="{ color: a.color }" />
             <span class="ellipsis">{{ a.text }}</span>
             <span class="spacer" />
-            <Icon name="chevronRight" :size="10" class="muted" />
+            <span v-if="a.retry" class="link small">Retry all</span>
+            <Icon v-else name="chevronRight" :size="10" class="muted" />
           </button>
         </template>
         <template v-if="monitorFolders.length">
@@ -318,12 +481,27 @@ const update = useAppUpdate();
             </button>
           </template>
         </template>
+        <template v-if="aiRunning.length">
+          <div class="title section-title">AI Assistants · running</div>
+          <div v-for="e in aiRunning" :key="e.id" class="airun row" v-tip="`${e.client || 'AI assistant'}: ${e.tool}${e.request ? `\n${e.request}` : ''}`">
+            <span class="dot small-dot violet" />
+            <span class="ellipsis tool">{{ e.tool }}</span>
+            <span class="muted small ellipsis">{{ e.target ?? "" }}</span>
+            <span class="spacer" />
+            <span class="muted small digits">{{ elapsed(e.time) }}</span>
+            <button class="btn small stop" :aria-label="`Stop ${e.tool}`" v-tip="'Stop this call – the assistant gets “Cancelled by the user”'" @click="stopCall(e.id)">Stop</button>
+          </div>
+        </template>
+        <template v-if="recentRows.length">
+          <div class="title section-title">Recent</div>
+          <PanelRecentRow v-for="r in recentRows" :key="r.key" :use="r.use" :server="r.server" :now="now" />
+        </template>
         <template v-if="d?.favorites.length">
           <div class="title section-title">Favorites</div>
           <PanelFavoriteRow v-for="g in d.favorites" :key="g.id" :group="g" />
         </template>
         <template v-if="active.length">
-          <div class="title section-title">Active</div>
+          <div class="title section-title">Active{{ activeFilter ? ` · ${KIND_TITLE[activeFilter]}` : "" }}</div>
           <div class="indent"><PanelServerRow v-for="s in active" :key="s.id" :server="s" /></div>
         </template>
         <div v-if="d && !d.hasServers" class="muted pad">No connections yet – import them in the app.</div>
@@ -433,4 +611,23 @@ footer { gap: 6px; padding: 8px 10px; flex: none; }
 .head { min-width: 0; align-items: flex-start; }
 .clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update { display: inline-flex; align-items: center; gap: 3px; padding: 0; }
+/* ADR 0071: header chips (one per kind that is up – a filter for Active), lock + key line, search keys */
+.chips { gap: 4px; margin-top: 2px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border: none; border-radius: 5px; background: var(--row-hover); color: var(--fg); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chip:hover { background: var(--line-strong); }
+.chip.on { background: var(--accent); color: #fff; }
+.status { padding: 0 14px 8px; font-size: 11.5px; gap: 8px; }
+.key { gap: 4px; flex: none; }
+.key.green { color: var(--green); }
+.hit { border-radius: 5px; margin: 0 -6px; padding: 0 6px; }
+.hit.sel { background: var(--row-hover); }
+.keys { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; padding-top: 6px; }
+.keys span { display: inline-flex; align-items: center; gap: 3px; }
+kbd { font-family: inherit; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--row-hover); color: var(--fg); }
+.airun { height: 24px; padding: 0 14px; gap: 6px; font-size: 12.5px; }
+.airun .tool { flex: 0 1 auto; }
+.small-dot { width: 8px; height: 8px; }
+.dot.violet { background: var(--accent); }
+.digits { font-variant-numeric: tabular-nums; flex: none; }
+.stop { flex: none; height: 18px; padding: 0 6px; font-size: 11px; }
 </style>

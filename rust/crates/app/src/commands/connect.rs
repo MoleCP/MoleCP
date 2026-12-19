@@ -66,6 +66,7 @@ pub const COMMANDS: &[&str] = &[
     "tunnel_disconnect",
     "tunnels_connect",
     "tunnels_disconnect_all",
+    "network_run_stop",
     "group_connect",
     "group_disconnect",
     "ai_access",
@@ -152,6 +153,7 @@ pub fn handler() -> Handler {
         tunnel_disconnect,
         tunnels_connect,
         tunnels_disconnect_all,
+        network_run_stop,
         group_connect,
         group_disconnect,
         ai_access,
@@ -789,6 +791,16 @@ async fn tunnels_connect(app: AppHandle, servers: Vec<String>) -> CmdResult<()> 
         self::servers(core, &servers)?;
         check_blocker(core)?;
         core.engine.connect_all(&servers);
+        Ok(())
+    })
+    .await
+}
+
+/// "Stop" in the panel's network banner (ADR 0071): what is still coming back after a network change stops.
+#[tauri::command]
+async fn network_run_stop(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        core.engine.network_run_stop();
         Ok(())
     })
     .await
@@ -1705,6 +1717,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 80);
+        assert_eq!(COMMANDS.len(), 81);
     }
 }
