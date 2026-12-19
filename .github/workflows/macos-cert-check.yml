@@ -1,0 +1,20 @@
+# TEMP-TEST check of the macOS client certificate fix before its PR – removed afterwards
+name: macOS client certificate check
+on:
+  push:
+    branches: [ci/macos-cert-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: tests
+        working-directory: rust
+        run: |
+          cargo test --locked -p molecp-data --test client_cert_e2e -- --nocapture
+          cargo test --locked -p molecp-api -p molecp-data --lib
