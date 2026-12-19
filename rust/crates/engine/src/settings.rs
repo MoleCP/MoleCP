@@ -204,19 +204,125 @@ pub struct ApiModuleSettings {
     pub tls: TlsFiles,
 }
 
-/// TLS files of an API module's or MCP server's login on this device (paths only; the key's passphrase lives in the
-/// secret store) – kept flat in the module's settings (`clientCert`, `clientKey`, `caFile`).
+/// Device settings of one Monitor check (ADR 0070).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorCheckSettings {
+    #[serde(flatten)]
+    pub tls: TlsFiles,
+}
+
+/// TLS choices of an API module's, MCP server's or Monitor check's login on this device (ADR 0070) – kept flat in the
+/// module's settings (`clientCert`, `clientKey`, `clientKeychain`, `clientStore`, `caFile`, `caKeychain`). Settings of
+/// builds before ADR 0070 hold only the file keys and read unchanged. At most one client choice and one CA choice is
+/// set: [`Self::identity`] / [`Self::ca`] give the typed view, [`Self::set_identity`] / [`Self::set_ca`] keep it so.
+/// Paths and fingerprints only – the key's passphrase and a kept Keychain copy live in the secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TlsFiles {
-    /// `mtls: yes`: client certificate and key files (PEM).
+    /// `mtls: yes` from a file: a PKCS#12 (`.p12` / `.pfx`) or a PEM certificate (+ `client_key` unless inside).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub client_cert: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub client_key: String,
+    /// macOS: SHA-256 fingerprint (hex) of a Keychain identity's certificate – exported per app run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_keychain: String,
+    /// Windows: SHA-1 thumbprint (hex) of a certificate in `CurrentUser\MY` – Schannel's curl uses it in place.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub client_store: String,
     /// Own CA file for an internal TLS certificate – never "insecure".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ca_file: String,
+    /// macOS: SHA-256 fingerprint (hex) of a CA certificate the Keychain trusts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_keychain: String,
+}
+
+/// Where the client certificate of a login comes from (ADR 0070).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientIdentity {
+    None,
+    /// A PKCS#12 or PEM file (`key`: a separate PEM key file).
+    File {
+        path: String,
+        key: Option<String>,
+    },
+    /// macOS Keychain identity by its certificate's SHA-256.
+    Keychain {
+        sha256: String,
+    },
+    /// Windows certificate store (`CurrentUser\MY`) by SHA-1 thumbprint.
+    CertStore {
+        sha1: String,
+    },
+}
+
+/// Where the CA that checks the server's certificate comes from (ADR 0070). `System` = curl's own trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaChoice {
+    System,
+    File(String),
+    Keychain { sha256: String },
+}
+
+impl TlsFiles {
+    pub fn identity(&self) -> ClientIdentity {
+        if !self.client_keychain.is_empty() {
+            ClientIdentity::Keychain {
+                sha256: self.client_keychain.clone(),
+            }
+        } else if !self.client_store.is_empty() {
+            ClientIdentity::CertStore {
+                sha1: self.client_store.clone(),
+            }
+        } else if !self.client_cert.is_empty() {
+            ClientIdentity::File {
+                path: self.client_cert.clone(),
+                key: Some(self.client_key.clone()).filter(|k| !k.is_empty()),
+            }
+        } else {
+            ClientIdentity::None
+        }
+    }
+
+    pub fn set_identity(&mut self, identity: ClientIdentity) {
+        self.client_cert.clear();
+        self.client_key.clear();
+        self.client_keychain.clear();
+        self.client_store.clear();
+        match identity {
+            ClientIdentity::None => {}
+            ClientIdentity::File { path, key } => {
+                self.client_cert = path;
+                self.client_key = key.unwrap_or_default();
+            }
+            ClientIdentity::Keychain { sha256 } => self.client_keychain = sha256,
+            ClientIdentity::CertStore { sha1 } => self.client_store = sha1,
+        }
+    }
+
+    pub fn ca(&self) -> CaChoice {
+        if !self.ca_keychain.is_empty() {
+            CaChoice::Keychain {
+                sha256: self.ca_keychain.clone(),
+            }
+        } else if !self.ca_file.is_empty() {
+            CaChoice::File(self.ca_file.clone())
+        } else {
+            CaChoice::System
+        }
+    }
+
+    pub fn set_ca(&mut self, ca: CaChoice) {
+        self.ca_file.clear();
+        self.ca_keychain.clear();
+        match ca {
+            CaChoice::System => {}
+            CaChoice::File(path) => self.ca_file = path,
+            CaChoice::Keychain { sha256 } => self.ca_keychain = sha256,
+        }
+    }
 }
 
 /// May AI assistants store file summaries (ADR 0037)? `None` in the settings = not chosen yet (asked once).
@@ -482,6 +588,10 @@ pub struct Settings {
     /// decides what it shares – default nothing). Effective only while MCP and Monitor are on.
     #[serde(default = "yes")]
     pub monitor_mcp: bool,
+    /// Device settings of Monitor checks by check id (ADR 0070): the client certificate / own CA of a check's login –
+    /// a path or fingerprint means nothing on another computer, so never in `monitors.yaml` or an export.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub monitor_checks: BTreeMap<String, MonitorCheckSettings>,
     /// AI Assistants → Access → "Changes" (ADR 0065): areas whose items AI assistants may *propose* to add or change –
     /// every proposal is shown in a dialog and applied only by the user's click. All off by default.
     #[serde(default)]
@@ -600,6 +710,7 @@ fn unreachable_defaults() -> Settings {
         mcp_enabled: true,
         monitor_enabled: false,
         monitor_mcp: true,
+        monitor_checks: BTreeMap::new(),
         ai_changes: AiChanges::default(),
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
@@ -867,6 +978,32 @@ impl Settings {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// ADR 0070: settings of builds before it (PEM paths only) read as a file choice; one choice at a time.
+    #[test]
+    fn tls_choice_reads_old_keys_and_keeps_one_choice() {
+        let old: ApiModuleSettings = serde_json::from_str(
+            r#"{"writeAccess":false,"clientCert":"/c.pem","clientKey":"/k.pem","caFile":"/ca.pem"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.tls.identity(),
+            ClientIdentity::File {
+                path: "/c.pem".into(),
+                key: Some("/k.pem".into())
+            }
+        );
+        assert_eq!(old.tls.ca(), CaChoice::File("/ca.pem".into()));
+        let mut tls = old.tls;
+        tls.set_identity(ClientIdentity::Keychain { sha256: "ab".into() });
+        tls.set_ca(CaChoice::Keychain { sha256: "cd".into() });
+        assert!(tls.client_cert.is_empty() && tls.client_key.is_empty() && tls.ca_file.is_empty());
+        let text = serde_json::to_string(&tls).unwrap();
+        assert_eq!(text, r#"{"clientKeychain":"ab","caKeychain":"cd"}"#);
+        tls.set_identity(ClientIdentity::None);
+        tls.set_ca(CaChoice::System);
+        assert_eq!(tls, TlsFiles::default());
+    }
 
     /// ADR 0053: the connection checkbox sets every module; a single module ticks / unticks the connection.
     #[test]

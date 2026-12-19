@@ -82,7 +82,7 @@ const draftOf = (c: MonitorCheckView): CheckDraft => ({
   id: c.id, name: c.name, url: c.url,
   dependency: c.dependency ? { connection: "uuid-shop-prod", module: c.dependency.split("+")[1] ?? "", label: c.dependency } : null,
   interval: c.interval, timeout: 10, active: c.active,
-  auth: { kind: c.id === "m-status" ? "bearer" : c.id === "m-billing" ? "basic" : "none", user: c.id === "m-billing" ? "monitor" : "", tokenUrl: "", clientId: "", scope: "" },
+  auth: { kind: c.id === "m-status" ? "bearer" : c.id === "m-billing" ? "basic" : "none", user: c.id === "m-billing" ? "monitor" : "", tokenUrl: "", clientId: "", scope: "", keyIn: "", keyName: "", region: "", service: "", mtls: false },
   rules: [
     { level: "blocker", when: "unreachable", value: "" },
     ...(c.id === "m-billing" ? [{ level: "failure" as const, when: "text-contains", value: "degraded, service unavailable" }, { level: "failure" as const, when: "status", value: "5xx" }] : []),
@@ -112,7 +112,7 @@ export const monitorHandlers: Record<string, (a: Args) => unknown> = {
   monitor_draft: (a) => {
     const id = a["id"] as string | null;
     if (!id) {
-      return { id: "", name: "", url: "https://", dependency: null, interval: 60, timeout: 10, active: true, auth: { kind: "none", user: "", tokenUrl: "", clientId: "", scope: "" }, rules: [{ level: "blocker", when: "unreachable", value: "" }], notify: { enabled: true, from: "failure", after: 2, recovery: true }, mcp: "off", secretSaved: false } satisfies CheckDraft;
+      return { id: "", name: "", url: "https://", dependency: null, interval: 60, timeout: 10, active: true, auth: { kind: "none", user: "", tokenUrl: "", clientId: "", scope: "", keyIn: "", keyName: "", region: "", service: "", mtls: false }, rules: [{ level: "blocker", when: "unreachable", value: "" }], notify: { enabled: true, from: "failure", after: 2, recovery: true }, mcp: "off", secretSaved: false } satisfies CheckDraft;
     }
     const c = checks.find((x) => x.id === id);
     if (!c) throw "The check no longer exists";

@@ -16,6 +16,7 @@ pub mod app_update;
 pub mod browser;
 pub mod cancel;
 pub mod catalog_store;
+pub mod client_cert;
 pub mod control;
 pub mod db;
 pub mod files;

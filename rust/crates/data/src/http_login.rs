@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::access::{Secret, SecretAccess, StoredSecret};
+use crate::client_cert::CertProblem;
 use crate::remote::{self, Request};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,7 +69,18 @@ impl HttpSecret {
                 ..Self::default()
             };
         }
-        serde_json::from_str(text).unwrap_or_default()
+        if let Ok(value) = serde_json::from_str::<Self>(text) {
+            return value;
+        }
+        // a Monitor check of builds before ADR 0070 saved its token / password / client secret as the bare value
+        if text.trim_start().starts_with('{') {
+            Self::default()
+        } else {
+            Self {
+                secret: text.to_owned(),
+                ..Self::default()
+            }
+        }
     }
 }
 
@@ -230,6 +242,8 @@ pub struct Parts {
     pub query: Vec<(String, String)>,
     pub cookies: Vec<(String, String)>,
     pub options: Vec<(&'static str, Option<String>)>,
+    /// Certificate files written for this call (ADR 0070) – kept until curl ended.
+    pub files: Vec<std::sync::Arc<molecp_platform::memfile::MemFile>>,
 }
 
 impl Parts {
@@ -250,6 +264,7 @@ impl Parts {
             request.url = format!("{}{join}{}", request.url, pairs.join("&"));
         }
         request.options.append(&mut self.options);
+        request.files.append(&mut self.files);
     }
 }
 
@@ -291,6 +306,29 @@ impl Logins {
         tls: &TlsFiles,
         interactive: bool,
     ) -> Result<Parts, LoginError> {
+        let needs_saved =
+            !matches!(login.auth, HttpAuth::None | HttpAuth::Negotiate | HttpAuth::McpOauth) || login.client_cert;
+        let secret = if needs_saved {
+            read(secrets, account, interactive)?
+        } else {
+            HttpSecret::default()
+        };
+        self.parts_with(curl, secrets, account, login, tls, interactive, &secret)
+    }
+
+    /// The login parts with the given values – `parts` with the saved ones, a Monitor check's "Test" with values typed
+    /// in the editor and not saved yet.
+    #[allow(clippy::too_many_arguments)] // the parts of one request
+    pub fn parts_with(
+        &self,
+        curl: &Path,
+        secrets: &dyn SecretAccess,
+        account: &str,
+        login: &HttpLogin,
+        tls: &TlsFiles,
+        interactive: bool,
+        secret: &HttpSecret,
+    ) -> Result<Parts, LoginError> {
         let mut parts = Parts::default();
         let value = |s: &HttpSecret| -> Result<String, LoginError> {
             if s.secret.is_empty() {
@@ -299,18 +337,11 @@ impl Logins {
                 Ok(s.secret.clone())
             }
         };
-        let needs_saved =
-            !matches!(login.auth, HttpAuth::None | HttpAuth::Negotiate | HttpAuth::McpOauth) || login.client_cert;
-        let secret = if needs_saved {
-            read(secrets, account, interactive)?
-        } else {
-            HttpSecret::default()
-        };
         match login.auth {
             HttpAuth::None | HttpAuth::McpOauth => {}
             HttpAuth::ApiKey => {
                 let name = login.key_name.clone().unwrap_or_default();
-                let key = value(&secret)?;
+                let key = value(secret)?;
                 match login.key_in.unwrap_or_default() {
                     ApiKeyIn::Header => parts.headers.push((name, key)),
                     ApiKeyIn::Query => parts.query.push((name, key)),
@@ -319,7 +350,7 @@ impl Logins {
             }
             HttpAuth::Bearer => parts
                 .headers
-                .push(("Authorization".into(), format!("Bearer {}", value(&secret)?))),
+                .push(("Authorization".into(), format!("Bearer {}", value(secret)?))),
             HttpAuth::Basic | HttpAuth::Digest | HttpAuth::Ntlm => {
                 // the file's user, else the one this device saved (Your settings of the module)
                 let user = login
@@ -327,9 +358,7 @@ impl Logins {
                     .clone()
                     .filter(|u| !u.is_empty())
                     .unwrap_or_else(|| secret.id.clone());
-                parts
-                    .options
-                    .push(("user", Some(format!("{user}:{}", value(&secret)?))));
+                parts.options.push(("user", Some(format!("{user}:{}", value(secret)?))));
                 parts.options.push((
                     match login.auth {
                         HttpAuth::Digest => "digest",
@@ -357,10 +386,10 @@ impl Logins {
                 ));
                 parts
                     .options
-                    .push(("user", Some(format!("{}:{}", secret.id, value(&secret)?))));
+                    .push(("user", Some(format!("{}:{}", secret.id, value(secret)?))));
             }
             HttpAuth::OauthClient => {
-                let token = self.client_token(curl, account, login, &value(&secret)?)?;
+                let token = self.client_token(curl, account, login, &value(secret)?)?;
                 parts.headers.push(("Authorization".into(), format!("Bearer {token}")));
             }
             HttpAuth::OauthCode | HttpAuth::Oidc | HttpAuth::OauthDevice => {
@@ -385,24 +414,14 @@ impl Logins {
                 parts.headers.push(("Authorization".into(), format!("Bearer {token}")));
             }
         }
-        if login.client_cert {
-            if tls.client_cert.is_empty() {
-                return Err(LoginError::Failed(
-                    "the client certificate is not chosen on this device (Connections → the module → Your settings)"
-                        .into(),
-                ));
-            }
-            parts.options.push(("cert", Some(tls.client_cert.clone())));
-            if !tls.client_key.is_empty() {
-                parts.options.push(("key", Some(tls.client_key.clone())));
-            }
-            if !secret.cert_pass.is_empty() {
-                parts.options.push(("pass", Some(secret.cert_pass.clone())));
-            }
-        }
-        if !tls.ca_file.is_empty() {
-            parts.options.push(("cacert", Some(tls.ca_file.clone())));
-        }
+        let tls_parts = crate::client_cert::shared()
+            .parts(secrets, tls, login.client_cert, &secret.cert_pass, interactive)
+            .map_err(|e| match e {
+                CertProblem::Locked => LoginError::Locked,
+                CertProblem::Failed(text) => LoginError::Failed(text),
+            })?;
+        parts.options.extend(tls_parts.options);
+        parts.files.extend(tls_parts.files);
         Ok(parts)
     }
 
@@ -413,7 +432,7 @@ impl Logins {
         {
             return Ok(token.clone());
         }
-        let (token, seconds) = crate::monitor::oauth_token(
+        let (token, seconds) = oauth_token(
             curl,
             login.token_url.as_deref().unwrap_or_default(),
             login.client_id.as_deref().unwrap_or_default(),
@@ -570,6 +589,7 @@ fn endpoints_of(curl: &Path, login: &HttpLogin) -> Result<(String, String), Stri
             body: None,
             connect_to: None,
             options: Vec::new(),
+            files: Vec::new(),
         },
     )?;
     let metadata: Value = serde_json::from_str(&response.body)
@@ -600,6 +620,7 @@ fn post_form(curl: &Path, url: &str, pairs: &[(&str, &str)]) -> Result<(u16, Val
             body: Some(pure::form(pairs)),
             connect_to: None,
             options: Vec::new(),
+            files: Vec::new(),
         },
     )
     .map_err(|e| LoginError::Failed(format!("login: {e}")))?;
@@ -636,6 +657,53 @@ fn refresh(curl: &Path, tokens: &Tokens, client_secret: &str) -> Result<Tokens, 
     token_request(curl, &tokens.token_endpoint, &tokens.client_id, &pairs, Some(&refresh))
 }
 
+/// OAuth 2 client credentials: the access token and its lifetime in seconds (default 300) – API / MCP module logins
+/// and Monitor checks (ADR 0070).
+pub fn oauth_token(
+    curl: &std::path::Path,
+    token_url: &str,
+    client_id: &str,
+    secret: &str,
+    scope: &str,
+) -> Result<(String, i64), String> {
+    let mut pairs = vec![
+        ("grant_type", "client_credentials"),
+        ("client_id", client_id),
+        ("client_secret", secret),
+    ];
+    if !scope.is_empty() {
+        pairs.push(("scope", scope));
+    }
+    let request = Request {
+        method: "POST",
+        url: token_url.to_owned(),
+        headers: vec![
+            ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
+            ("Accept".into(), "application/json".into()),
+        ],
+        body: Some(molecp_catalog::remote::form(&pairs)),
+        connect_to: None,
+        options: Vec::new(),
+        files: Vec::new(),
+    };
+    let response = remote::send(curl, &request)?;
+    if !(200..300).contains(&response.status) {
+        return Err(format!("the token endpoint answered {}", response.status));
+    }
+    let json: Value = serde_json::from_str(&response.body).map_err(|_| "the token answer is no JSON".to_owned())?;
+    let token = json
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
+        .ok_or("the token answer has no access_token")?;
+    let seconds = json
+        .get("expires_in")
+        .and_then(Value::as_i64)
+        .unwrap_or(300)
+        .clamp(30, 86_400);
+    Ok((token.to_owned(), seconds))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -653,7 +721,9 @@ mod tests {
             (new.secret.as_str(), new.cert_pass.as_str(), new.tokens),
             ("s", "p", None)
         );
-        assert_eq!(HttpSecret::parse("not json"), HttpSecret::default());
+        // a Monitor check's bare value of builds before ADR 0070 is its secret; broken JSON stays empty
+        assert_eq!(HttpSecret::parse("not json").secret, "not json");
+        assert_eq!(HttpSecret::parse("{broken"), HttpSecret::default());
     }
 
     #[test]
@@ -720,6 +790,7 @@ mod tests {
             query: vec![("key".into(), "a b".into())],
             cookies: vec![("s".into(), "1".into()), ("t".into(), "2".into())],
             options: vec![("digest", None)],
+            files: Vec::new(),
         }
         .apply(&mut request);
         assert_eq!(request.url, "https://api.example/x?a=1&key=a%20b");

@@ -13,6 +13,8 @@ libc = "0.2"   # localtime_r, getmntinfo, peer credentials, proc_pidpath
 # Secrets / unlock (auth port, ADR 0007, ADR 0028)
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"   # Keychain generic password item ("MoleCP"/"secrets")
+security-framework-sys = "2"  # SecItemExport of a client certificate identity (ADR 0070) – already in the tree via security-framework
+core-foundation = "0.10"      # CFData / CFString around that call – already in the tree via security-framework
 objc2 = "0.6"              # LocalAuthentication (Touch ID / Mac password) for unlocking after the timeout lock
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAPublicDefines"] }

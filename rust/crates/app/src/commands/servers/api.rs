@@ -75,9 +75,6 @@ pub struct ApiModuleView {
     pub id_saved: Option<bool>,
     pub cert_pass_saved: Option<bool>,
     pub logged_in: Option<bool>,
-    pub client_cert: String,
-    pub client_key: String,
-    pub ca_file: String,
     /// http to another machine without a tunnel.
     pub warning: Option<String>,
 }
@@ -158,9 +155,6 @@ fn view(core: &AppCore, ep: &ApiEndpoint) -> ApiModuleView {
         id_saved: login.map(|l| l.id),
         cert_pass_saved: login.map(|l| l.cert_pass),
         logged_in: login.map(|l| l.tokens),
-        client_cert: device.tls.client_cert,
-        client_key: device.tls.client_key,
-        ca_file: device.tls.ca_file,
         warning: molecp_core::connections::is_unencrypted_mcp_url(&m.base_url, ep.tunnel.is_some()).then(|| {
             format!(
                 "{} is {}",
@@ -314,6 +308,14 @@ pub async fn api_save_login(
 ) -> CmdResult<ApiModuleView> {
     blocking(app, move |core, _| {
         let ep = find(core, &key)?;
+        if !clear {
+            super::certificates::check_passphrase(
+                core,
+                super::certificates::CertOwner::Api,
+                &key,
+                cert_pass.as_deref(),
+            )?;
+        }
         molecp_data::http_login::save_values(
             core.secrets.as_ref(),
             &ep.secret_account(),
@@ -355,50 +357,6 @@ pub async fn api_login(app: AppHandle, key: String) -> CmdResult<ApiModuleView> 
             HttpAuth::OauthCode | HttpAuth::Oidc => core.apis.login_browser(core.secrets.as_ref(), &ep, &open)?,
             _ => return Err("This API module has no browser login".into()),
         }
-        Ok(view(core, &ep))
-    })
-    .await
-}
-
-/// Which file of the device settings `api_pick_file` sets.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ApiFile {
-    ClientCert,
-    ClientKey,
-    CaFile,
-}
-
-/// Chooses (or with `clear` removes) a certificate / key / CA file of this device. Only the path is stored.
-#[tauri::command]
-pub async fn api_pick_file(app: AppHandle, key: String, file: ApiFile, clear: bool) -> CmdResult<ApiModuleView> {
-    blocking(app, move |core, _| {
-        let ep = find(core, &key)?;
-        let path = if clear {
-            String::new()
-        } else {
-            let title = match file {
-                ApiFile::ClientCert => "Client certificate (PEM)",
-                ApiFile::ClientKey => "Client key (PEM)",
-                ApiFile::CaFile => "CA certificate (PEM)",
-            };
-            let Some(path) = panels::pick_file(core, title, None, None) else {
-                return Ok(view(core, &ep));
-            };
-            let text = path.to_string_lossy().into_owned();
-            if text.chars().any(char::is_control) {
-                return Err("The file path contains control characters".into());
-            }
-            text
-        };
-        core.update_settings(|s| {
-            let d = s.api_modules.entry(ep.key.clone()).or_default();
-            match file {
-                ApiFile::ClientCert => d.tls.client_cert.clone_from(&path),
-                ApiFile::ClientKey => d.tls.client_key.clone_from(&path),
-                ApiFile::CaFile => d.tls.ca_file.clone_from(&path),
-            }
-        });
         Ok(view(core, &ep))
     })
     .await

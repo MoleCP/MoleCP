@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // Your settings → Login of an API module or MCP server (ADR 0034 addendum 2026-12-15): the login values of this device
 // (key, token, password, client secret, AWS key, certificate passphrase – sent to Rust once, shown as "saved" only,
-// kept in the secret store and never in connections.yaml or an export), the browser / device login, the certificate
-// files and "Test Login". Works on the saved module: the connection and module name as saved.
+// kept in the secret store and never in connections.yaml or an export), the browser / device login, the client
+// certificate and own CA (`CertificateRows`, ADR 0070) and "Test Login". Works on the saved module: the connection and module name as saved.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { api, type LoginModuleKind, type ModuleLoginTest, type ModuleLoginView } from "../../lib/api";
+import { api, type CertState, type LoginModuleKind, type ModuleLoginTest, type ModuleLoginView } from "../../lib/api";
 import { onDataEvent } from "../../lib/api-data";
 import { authLabel } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
+import CertificateRows from "./CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
 import Spinner from "../ui/Spinner.vue";
@@ -100,10 +101,12 @@ const savedText = (on: boolean | undefined) => (v()?.saved === null ? "locked" :
 function save() {
   const [s, i, c] = [secret.value, id.value, certPass.value];
   secret.value = id.value = certPass.value = "";
-  void run("save", () => api.moduleLoginSave(...args(), s || null, i || null, c || null, false));
+  void run("save", () => api.moduleLoginSave(...args(), s || null, i || null, c || null, false)).then(() => certRows.value?.load());
 }
-const pick = (file: "clientCert" | "clientKey" | "caFile", clear = false) =>
-  run(file, () => api.moduleLoginPickFile(...args(), file, clear));
+const certRows = ref<InstanceType<typeof CertificateRows> | null>(null);
+const certState = ref<CertState | null>(null);
+/** The chosen certificate file is encrypted (PKCS#12 / encrypted PEM key) – or a passphrase is saved already. */
+const needsPass = computed(() => !!v()?.mtls && (!!certState.value?.certificate?.needsPass || !!v()?.saved?.certPass));
 const TEST_ICON = { ok: "checkCircle", reached: "info", refused: "xCircle", failed: "warning" } as const;
 const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "orange" } as const;
 </script>
@@ -117,24 +120,13 @@ const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "ora
         <Icon :name="view.ready ? 'lockOpen' : 'lock'" :size="12" />{{ view.ready === null ? "locked" : view.browser ? (view.ready ? "logged in" : "not logged in") : view.ready ? "saved" : "not complete" }}
       </span>
     </FormRow>
-    <FormRow v-if="secretLabel || idLabel || view.mtls">
+    <FormRow v-if="secretLabel || idLabel || needsPass">
       <input v-if="idLabel" v-model="id" :placeholder="`${idLabel} (${savedText(view.saved?.id)})`" autocomplete="off" class="short" />
       <PasswordInput v-if="secretLabel" v-model="secret" :placeholder="`${secretLabel} (${savedText(view.saved?.secret)})`" autocomplete="off" />
-      <PasswordInput v-if="view.mtls" v-model="certPass" :placeholder="`Key passphrase (${savedText(view.saved?.certPass)})`" autocomplete="off" />
+      <PasswordInput v-if="needsPass" v-model="certPass" :placeholder="`Key passphrase (${savedText(view.saved?.certPass)})`" autocomplete="off" />
       <button class="btn" :disabled="busy !== null || !(secret || id || certPass)" @click="save()"><Icon name="key" />Save</button>
     </FormRow>
-    <FormRow v-if="view.mtls" label="Certificate">
-      <span class="selectable mono grow ellipsis small">{{ view.clientCert || "not chosen" }}</span>
-      <button class="link small" @click="pick('clientCert')">Choose…</button>
-      <span class="muted small">Key:</span>
-      <span class="selectable mono ellipsis small">{{ view.clientKey || "in the certificate file" }}</span>
-      <button class="link small" @click="pick('clientKey')">Choose…</button>
-    </FormRow>
-    <FormRow label="Own CA">
-      <span class="selectable mono grow ellipsis small">{{ view.caFile || "system certificates" }}</span>
-      <button class="link small" v-tip="'For an internal TLS certificate – the check is never switched off'" @click="pick('caFile')">Choose…</button>
-      <button v-if="view.caFile" class="link small" @click="pick('caFile', true)">Remove</button>
-    </FormRow>
+    <CertificateRows ref="certRows" :owner="kind" :owner-key="view.key" :mtls="view.mtls" @state="certState = $event" />
     <FormRow>
       <button v-if="view.browser" class="btn" :disabled="busy !== null || tunnelDown" v-tip="'Opens the login page in your browser'" @click="run('browser', () => api.moduleLoginBrowser(...args()))">
         <Spinner v-if="busy === 'browser'" :size="10" /><Icon v-else name="person" />{{ view.ready ? "Log in Again…" : "Log in…" }}

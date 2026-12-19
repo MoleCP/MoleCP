@@ -109,6 +109,24 @@ fn monitor_checks(c: &mut Checks) {
             && load("    url: https://a.example.com/\n    interval: 5\n").is_err(),
         "monitor: only http(s), no secrets or headers in the file, {port} needs a module, interval ≥ 30 s",
     );
+    let url = "    url: https://a.example.com/\n";
+    let rendered = |body: &str| {
+        let mut ids = || "GEN".to_owned();
+        monitor::parse(&file(body), &mut ids).map(|f| monitor::render(&f))
+    };
+    c.expect(
+        load(&format!("{url}    auth:\n      kind: oauth-code\n      client-id: a\n")).is_err()
+            && load(&format!("{url}    auth: oidc\n")).is_err()
+            && load(&format!("{url}    auth:\n      kind: api-key\n      key-in: header\n")).is_err()
+            && load(&format!("{url}    auth:\n      kind: basic\n      user: \"a:b\"\n")).is_err()
+            && rendered(&format!(
+                "{url}    auth:\n      kind: oauth\n      token-url: https://t.example.com/\n      client-id: a\n"
+            ))
+            .is_ok_and(|t| t.contains("version: 1\n") && t.contains("      kind: oauth\n"))
+            && rendered(&format!("{url}    auth:\n      kind: none\n      mtls: yes\n"))
+                .is_ok_and(|t| t.contains("version: 2\n") && t.contains("      mtls: yes\n")),
+        "monitor logins: module kinds without a browser login, the former spelling stays version 1, mtls makes 2",
+    );
     let mut check = monitor::Check::new("A", "a", "https://a.example.com/");
     check.rules.push(Rule {
         level: Level::Warning,

@@ -719,8 +719,12 @@ pub fn check_risks(old: Option<&Check>, new: &Check, start: bool) -> Vec<String>
             });
         }
     }
-    if new.auth.needs_secret() && old.is_none_or(|o| o.auth.kind() != new.auth.kind() || o.hosts() != new.hosts()) {
+    let changed = old.is_none_or(|o| o.auth.auth != new.auth.auth || o.hosts() != new.hosts());
+    if crate::monitor::needs_secret(&new.auth) && changed {
         list.push("Needs a login value – enter it in the check's editor in Monitor".to_owned());
+    }
+    if new.auth.client_cert && old.is_none_or(|o| !o.auth.client_cert) {
+        list.push("Needs a client certificate – choose it in the check's editor in Monitor".to_owned());
     }
     list
 }

@@ -99,3 +99,8 @@ the same message twice; not too many, so memory can't overflow; never on disk"):
   text box as a link with "Copied" feedback, the footer has only **Close** (user: a grey Copy next to a blue Close
   read as "close" and got the clicks). `monitor_page_text` was replaced by `monitor_message_text { id, seq }`.
 - AI assistants are unchanged: `monitor_status` / `monitor_page` see the last result only.
+
+**Addendum 2026-12-19 (logins, ADR 0070):** a check's login is the module login of API modules (`HttpLogin`): API key,
+bearer, basic, Digest, NTLM, Negotiate, OAuth client credentials, AWS SigV4, client certificate (`mtls: yes`) and an
+own CA – browser logins are refused for a background check. `monitors.yaml` stays `version: 1` in the old spelling
+while only the former kinds are used, otherwise `version: 2`. Details in ADR 0070.

@@ -14,6 +14,7 @@ use super::Handler;
 use crate::core::AppCore;
 
 pub mod api;
+pub mod certificates;
 pub mod drafts;
 pub mod editor;
 pub mod export;
@@ -50,13 +51,15 @@ pub const COMMANDS: &[&str] = &[
     "api_write_access",
     "api_save_login",
     "api_login",
-    "api_pick_file",
     "api_operation_text",
     "module_login",
     "module_login_save",
     "module_login_browser",
     "module_login_test",
-    "module_login_pick_file",
+    "cert_state",
+    "cert_choose",
+    "cert_keep_copy",
+    "cert_store_list",
     "remote_mcp_list",
     "remote_mcp_login",
     "remote_mcp_logout",
@@ -169,13 +172,15 @@ pub fn handler() -> Handler {
         api::api_write_access,
         api::api_save_login,
         api::api_login,
-        api::api_pick_file,
         api::api_operation_text,
         module_login::module_login,
         module_login::module_login_save,
         module_login::module_login_browser,
         module_login::module_login_test,
-        module_login::module_login_pick_file,
+        certificates::cert_state,
+        certificates::cert_choose,
+        certificates::cert_keep_copy,
+        certificates::cert_store_list,
         remote_mcp::remote_mcp_list,
         remote_mcp::remote_mcp_login,
         remote_mcp::remote_mcp_logout,

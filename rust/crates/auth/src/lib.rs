@@ -38,7 +38,7 @@ use molecp_ssh::secrets::{KEYCHAIN_ACCOUNT, KEYCHAIN_ITEM_LABEL, KEYCHAIN_SERVIC
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -131,6 +131,8 @@ pub struct Auth {
     password_dialog: Mutex<()>,
     /// "Continue without saved values": no unlock password dialog opens by itself again in this app run.
     password_declined: AtomicBool,
+    /// Counts `lock_now` – remembered values outside the vault (a Keychain certificate export, ADR 0070) end with it.
+    lock_generation: AtomicU64,
 }
 
 impl std::fmt::Debug for Auth {
@@ -164,6 +166,7 @@ impl Auth {
             sealed: RwLock::new(None),
             password_dialog: Mutex::new(()),
             password_declined: AtomicBool::new(false),
+            lock_generation: AtomicU64::new(0),
         })
     }
 
@@ -423,6 +426,16 @@ impl Auth {
 
     // MARK: timeout lock
 
+    /// How often the values were locked in this app run (see `lock_generation`).
+    pub fn lock_generation(&self) -> u64 {
+        self.lock_generation.load(Ordering::SeqCst)
+    }
+
+    /// Runs a call that shows a system prompt through the presenter (focus handling, rule 25).
+    pub fn system_prompt(&self, run: &mut dyn FnMut()) {
+        self.presenter.system_prompt(run);
+    }
+
     pub fn is_unlocked(&self) -> bool {
         self.lock.is_unlocked(self.settings(), Instant::now())
     }
@@ -432,6 +445,7 @@ impl Auth {
     /// the key and the loaded values go too – a real lock, only the password brings them back.
     pub fn lock_now(&self) {
         self.lock.clear();
+        self.lock_generation.fetch_add(1, Ordering::SeqCst);
         locked(&self.cache).forget_all();
         if let Some(sealed) = self.sealed()
             && sealed.mode() == UnlockMode::Password

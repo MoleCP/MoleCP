@@ -13,6 +13,9 @@ serde = { version = "1", features = ["derive"] }     # the stored description mo
 serde_json = "1"                                     # descriptions are JSON values; MCP tool answers
 sha2 = "0.11"                                        # fingerprints of operations (review binding) and of the description
 saphyr-parser = "0.4"                                # YAML descriptions → JSON (ADR 0060, approved 2026-12-10); pure Rust
+p12-keystore = "0.4"                                 # PKCS#12 client certificates incl. RC2 / 3DES files (ADR 0070, approved 2026-12-19); pure Rust
+x509-parser = "0.18"                                 # certificate details (name, issuer, validity, key usage) – already pulled in by p12-keystore
+base64 = "0.23"                                      # PEM bodies (same version as molecp-ssh)
 
 [lints]
 workspace = true

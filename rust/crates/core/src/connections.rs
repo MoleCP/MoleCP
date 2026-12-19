@@ -1767,10 +1767,15 @@ fn api_module(item: &Value, name: String) -> Result<ApiModule, String> {
 
 /// The login keys of an API module or MCP server (`mcp`: `auth: oauth` allowed).
 fn http_login(item: &Value, mcp: bool) -> Result<HttpLogin, String> {
+    http_login_keyed(item, "auth", mcp)
+}
+
+/// The login keys with the kind under `kind_key` – a Monitor check's `auth:` block names it `kind` (ADR 0070).
+pub(crate) fn http_login_keyed(item: &Value, kind_key: &str, mcp: bool) -> Result<HttpLogin, String> {
     let opt = |key: &str| str_of(item, key).filter(|v| !trim_blank(v).is_empty());
     let what = if mcp { "MCP" } else { "API" };
     Ok(HttpLogin {
-        auth: match str_of(item, "auth") {
+        auth: match str_of(item, kind_key) {
             None => HttpAuth::None,
             Some(a) => HttpAuth::parse(&a)
                 .filter(|a| HttpAuth::offered(mcp).any(|o| o == *a))
@@ -1833,8 +1838,8 @@ fn api_problem(a: &ApiModule) -> Option<String> {
     None
 }
 
-/// Why the login keys of an API module or MCP server must not be used.
-fn login_problem(a: &HttpLogin) -> Option<String> {
+/// Why the login keys of an API module, MCP server or Monitor check must not be used.
+pub(crate) fn login_problem(a: &HttpLogin) -> Option<String> {
     let token = |v: &str| !v.is_empty() && v.len() <= 200 && v.chars().all(|c| c.is_ascii_graphic());
     if let Some(k) = &a.key_name
         && !k.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -2369,8 +2374,13 @@ fn render_login(out: &mut String, a: &HttpLogin) {
     if a.auth != HttpAuth::None {
         let _ = writeln!(out, "        auth: {}", a.auth.as_str());
     }
+    render_login_keys(out, a, "        ");
+}
+
+/// The login keys after the kind, indented by `pad` (a Monitor check's `auth:` block uses its own indent).
+pub(crate) fn render_login_keys(out: &mut String, a: &HttpLogin, pad: &str) {
     if let Some(k) = a.key_in {
-        let _ = writeln!(out, "        key-in: {}", k.as_str());
+        let _ = writeln!(out, "{pad}key-in: {}", k.as_str());
     }
     for (key, v) in [
         ("key-name", &a.key_name),
@@ -2382,17 +2392,22 @@ fn render_login(out: &mut String, a: &HttpLogin) {
         ("client-id", &a.client_id),
     ] {
         if let Some(v) = v {
-            let _ = writeln!(out, "        {key}: {}", quote(v));
+            let _ = writeln!(out, "{pad}{key}: {}", quote(v));
         }
     }
-    write_list(out, "scopes", &a.scopes);
+    if !a.scopes.is_empty() {
+        let _ = writeln!(out, "{pad}scopes:");
+        for scope in &a.scopes {
+            let _ = writeln!(out, "{pad}  - {}", quote(scope));
+        }
+    }
     for (key, v) in [("region", &a.region), ("service", &a.service)] {
         if let Some(v) = v {
-            let _ = writeln!(out, "        {key}: {}", quote(v));
+            let _ = writeln!(out, "{pad}{key}: {}", quote(v));
         }
     }
     if a.client_cert {
-        out.push_str("        mtls: yes\n");
+        let _ = writeln!(out, "{pad}mtls: yes");
     }
 }
 

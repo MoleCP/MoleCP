@@ -811,3 +811,81 @@ pub mod user_registry {
         }
     }
 }
+
+/// One certificate of the user's personal store (`CurrentUser\MY`): its DER bytes, the SHA-1 thumbprint (how
+/// Schannel's curl names it – ADR 0070) and whether the store holds a private key for it.
+#[derive(Debug, Clone)]
+pub struct StoreCertificate {
+    pub der: Vec<u8>,
+    pub thumbprint: String,
+    pub has_key: bool,
+}
+
+/// The certificates of `CurrentUser\MY` (`CertOpenSystemStoreW("MY")`) – only reads, never opens a key (a smart card
+/// asks for its PIN only when curl uses it).
+pub fn personal_certificates() -> std::io::Result<Vec<StoreCertificate>> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_CONTEXT, CERT_KEY_PROV_INFO_PROP_ID, CERT_SHA1_HASH_PROP_ID, CertCloseStore, CertEnumCertificatesInStore,
+        CertGetCertificateContextProperty, CertOpenSystemStoreW,
+    };
+    let name = wide(std::ffi::OsStr::new("MY"));
+    // SAFETY: `name` is a NUL-terminated wide string that lives for the call; a zero provider is allowed.
+    let store = unsafe { CertOpenSystemStoreW(0, name.as_ptr()) };
+    if store.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut out = Vec::new();
+    let mut context: *mut CERT_CONTEXT = std::ptr::null_mut();
+    loop {
+        // SAFETY: `store` is open; `context` is null or the previous context of this enumeration, which the call frees.
+        context = unsafe { CertEnumCertificatesInStore(store, context) };
+        if context.is_null() {
+            break;
+        }
+        // SAFETY: a non-null context from the enumeration points to a valid CERT_CONTEXT until the next call.
+        let (encoded, length) = unsafe { ((*context).pbCertEncoded, (*context).cbCertEncoded) };
+        if encoded.is_null() {
+            continue;
+        }
+        // SAFETY: the store keeps `length` bytes at `encoded` alive while the context is current; copied at once.
+        let der = unsafe { std::slice::from_raw_parts(encoded, length as usize) }.to_vec();
+        let mut hash = [0u8; 20];
+        let mut hash_len = 20u32;
+        // SAFETY: `hash` is writable for `hash_len` bytes; the property call writes at most that and updates it.
+        let have_hash = unsafe {
+            CertGetCertificateContextProperty(
+                context,
+                CERT_SHA1_HASH_PROP_ID,
+                hash.as_mut_ptr().cast(),
+                &raw mut hash_len,
+            )
+        } != 0;
+        if !have_hash {
+            continue;
+        }
+        let mut key_len = 0u32;
+        // SAFETY: a null buffer asks only for the size; the result says whether the property exists.
+        let has_key = unsafe {
+            CertGetCertificateContextProperty(
+                context,
+                CERT_KEY_PROV_INFO_PROP_ID,
+                std::ptr::null_mut(),
+                &raw mut key_len,
+            )
+        } != 0;
+        let thumbprint = hash[..hash_len.min(20) as usize]
+            .iter()
+            .fold(String::new(), |mut text, b| {
+                let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{b:02x}"));
+                text
+            });
+        out.push(StoreCertificate {
+            der,
+            thumbprint,
+            has_key,
+        });
+    }
+    // SAFETY: `store` was opened above; the enumeration ended with a null context (nothing left to free).
+    unsafe { CertCloseStore(store, 0) };
+    Ok(out)
+}

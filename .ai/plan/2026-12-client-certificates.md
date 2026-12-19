@@ -1,5 +1,6 @@
 # Client certificates without converting: .p12 files and the system certificate store – and Monitor checks with the same logins
-Status: planned – decisions agreed by the user 2026-12-19, mockup `mockups/client-certificates.html`
+Status: implemented 2026-12-19 (ADR 0070) – decisions agreed by the user 2026-12-19, mockup
+`mockups/client-certificates.html`. Open: the checks only the user can do (Verification) and the testenv https server.
 
 ## Goal
 Translated from the user's request (2026-12-19): "I'd like it to be user-friendly – nobody should have to convert
@@ -33,6 +34,9 @@ device setting (`apiModules` / `mcpRemote`), its passphrase stays in `secrets.bi
 ## Decisions (agreed by the user 2026-12-19: the new dependency, non-exportable keys to the backlog, the optional sealed copy)
 
 ### 1. Every choice becomes one PKCS#12 for curl
+**As built (ADR 0070):** only PKCS#12 files and Keychain exports are rewritten; PEM / DER files go to curl unchanged
+(`cert`, `key`, `pass`; DER with `cert-type = DER`) – curl on OpenSSL / LibreSSL reads them, and rewriting would mean
+decrypting the user's key in our process only to encrypt it again. Windows' Schannel and a PEM pair stays unverified.
 Whatever the user picks – a `.p12` / `.pfx`, a PEM pair, a Keychain identity – MoleCP hands curl one PKCS#12 that it
 wrote itself for this call: encrypted with AES-256-CBC / PBKDF2-HMAC-SHA256 (PBES2), MAC SHA-256, under a **random
 passphrase that exists only in memory** (curl gets it as `pass` in the stdin config, with `cert-type = P12`).
@@ -165,44 +169,44 @@ Monitor's check editor with the module logins).
 
 ## Steps
 - [x] Mockup `mockups/client-certificates.html` (2026-12-19).
-- [ ] ADR 0070 "Client certificates from files and system stores" (decisions 1–7, the rejected options, the
+- [x] ADR 0070 "Client certificates from files and system stores" (decisions 1–7, the rejected options, the
       dependency, the optional sealed copy).
-- [ ] Pure module for PKCS#12 / PEM (format detection, limits, details, passphrase check, normalized PKCS#12 with a
+- [x] Pure module for PKCS#12 / PEM (format detection, limits, details, passphrase check, normalized PKCS#12 with a
       random passphrase) – home: `molecp-api` (`api/src/client_cert.rs`; it already holds HTTP request building) or a
       small new pure crate; self-test cases in that crate's `self_test.rs`: modern / legacy (RC2, 3DES) PKCS#12, PEM
       pair, PEM with key inside, encrypted PEM key, wrong passphrase (error, no panic), cut / oversized / deeply
       nested files refused, certificate without key refused, round trip normalized → parsed again.
-- [ ] `molecp-platform`: `certstore.rs` (trait `ClientIdentities`: list identities, list trusted CAs, export one
+- [x] `molecp-platform`: `certstore.rs` (trait `ClientIdentities`: list identities, list trusted CAs, export one
       identity as PKCS#12, export a CA as PEM) – macOS via `security-framework`, Windows via `ffi/windows.rs`
       (list only), Linux returns an empty list ("not offered"); `MemFile` reused, folder name added to Reset
       (`core/src/reset.rs`, `data/src/reset.rs`) if a new one is needed.
-- [ ] `engine/src/settings.rs`: `ClientIdentity` + CA choice, reading the old `clientCert` / `clientKey` keys; tests.
-- [ ] `data/src/http_login.rs`: build the curl options per call (`cert-type = P12`, `cert`, `pass` / Schannel store
+- [x] `engine/src/settings.rs`: `ClientIdentity` + CA choice, reading the old `clientCert` / `clientKey` keys; tests.
+- [x] `data/src/http_login.rs`: build the curl options per call (`cert-type = P12`, `cert`, `pass` / Schannel store
       path, `cacert` from a `MemFile`); the `MemFile`s live in the request parts until curl ended; Keychain export
       cached per app run (one per certificate), dropped on lock / quit; "Keep a copy" seals it in `secrets.bin`
       (`molecp_ssh::secrets::label` + Settings → Logins & Keychain list); the Monitor takes the same parts (decision 8).
-- [ ] Error mapping for Test Login and AI calls (curl exit 35 / 56 / 58 + stderr, TLS alerts) with the next step.
-- [ ] App commands (`commands/servers/module_login.rs`): pick file (filter extended), list store identities / CAs,
+- [x] Error mapping for Test Login and AI calls (curl exit 35 / 56 / 58 + stderr, TLS alerts) with the next step.
+- [x] App commands (`commands/servers/module_login.rs`): pick file (filter extended), list store identities / CAs,
       choose one, details of the current choice; nothing secret to the web view (the passphrase only goes to Rust).
-- [ ] UI: `ModuleLogin.vue`, `ApiModuleCard.vue`, a picker component; `lib/api.ts`, mocks (`lib/mock.ts`) with
+- [x] UI: `ModuleLogin.vue`, `ApiModuleCard.vue`, a picker component; `lib/api.ts`, mocks (`lib/mock.ts`) with
       Keychain / store entries incl. greyed ones; icons in `Icon.vue` (certificate, keychain).
-- [ ] Diagnostics ("Copy Diagnostics"): kind of choice and validity only – never the passphrase, a path's content or
+- [ ] (not done – nothing certificate-related is in the diagnostics yet) Diagnostics ("Copy Diagnostics"): kind of choice and validity only – never the passphrase, a path's content or
       a fingerprint list of the Keychain.
-- [ ] Test server: `testenv/api` over https with an own test CA that requires a client certificate; `setup.sh`
+- [ ] (open – the e2e test covers curl locally) Test server: `testenv/api` over https with an own test CA that requires a client certificate; `setup.sh`
       generates CA, server certificate, client certificate as PEM, modern `.p12` and legacy `.p12`
       (`openssl pkcs12 -legacy`), a check in `check_all`, README row (closes the backlog item).
-- [ ] End-to-end test in `crates/data/tests` against a local https server (Python `ssl` with `CERT_REQUIRED`, like
+- [x] End-to-end test in `crates/data/tests` against a local https server (Python `ssl` with `CERT_REQUIRED`, like
       `remote_e2e.rs`): every file kind succeeds, a wrong certificate is refused with the right message.
-- [ ] Monitor (decision 8): `core/src/monitor.rs` – `Auth` → `HttpLogin`, reader for old and new `auth:` spellings,
+- [x] Monitor (decision 8): `core/src/monitor.rs` – `Auth` → `HttpLogin`, reader for old and new `auth:` spellings,
       writer with version 1 / 2, import review + proposal risks; self-test cases (old files read unchanged, browser
       kinds refused, round trip, an export of old kinds stays version 1); `tests/golden/monitors.render.yaml` stays unchanged for
       the existing fixture, a second fixture covers the new kinds.
-- [ ] `data/src/monitor.rs`: login parts from `http_login`, `oauth_token` moved there, secrets as module JSON (old
+- [x] `data/src/monitor.rs`: login parts from `http_login`, `oauth_token` moved there, secrets as module JSON (old
       bare value read), certificate / CA choice from `monitorChecks`, a check with `mtls` and no certificate =
       blocked "choose a certificate" (like a missing login), the TLS error messages of this plan in the check's state.
-- [ ] Monitor UI: `components/monitor/CheckEditor.vue` (login kinds + fields like `HttpLoginFields.vue`, reuse it where
+- [x] Monitor UI: `components/monitor/CheckEditor.vue` (login kinds + fields like `HttpLoginFields.vue`, reuse it where
       it fits; certificate rows shared with `ModuleLogin.vue`), `lib/api.ts`, mocks; ADR 0058 addendum in ADR 0070.
-- [ ] Docs: user guide (MCP + API login sections, Monitor login, a screenshot of the picker from the mocks), `CHANGELOG.md`,
+- [x] Docs: user guide (MCP + API login sections, Monitor login; no new screenshot yet), `CHANGELOG.md`,
       `40-connections.md` (comment on `mtls: yes`), `00-project.md` layout rows for new modules, `backlog.md`
       (non-exportable keys, Linux NSS / PKCS#11).
 

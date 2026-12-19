@@ -338,6 +338,7 @@ impl Apis {
             body: None,
             connect_to: if own { connect_to } else { None },
             options: Vec::new(),
+            files: Vec::new(),
         };
         if own {
             let device = device(&app.settings(), ep);
@@ -626,6 +627,7 @@ impl Apis {
             body,
             connect_to,
             options,
+            files: login.files,
         };
         let response = remote::send(&curl, &request).map_err(ApiError::Failed)?;
         if response.status == 401 && ep.module.login.auth.needs_browser() {
@@ -680,6 +682,7 @@ impl Apis {
             body: None,
             connect_to,
             options: Vec::new(),
+            files: Vec::new(),
         };
         parts.apply(&mut request);
         match remote::send(&curl, &request) {

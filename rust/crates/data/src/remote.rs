@@ -156,6 +156,8 @@ pub struct Request {
     /// Further curl options of the login (API modules, ADR 0060): name from a fixed set chosen by the app, value
     /// quoted like every other value (`user`, `digest`, `aws-sigv4`, `cert`, `cacert`, …).
     pub options: Vec<(&'static str, Option<String>)>,
+    /// Files the options name (a client certificate written for this call, ADR 0070): alive until curl ended.
+    pub files: Vec<std::sync::Arc<molecp_platform::memfile::MemFile>>,
 }
 
 /// A value inside a curl config file: double quotes with backslash escapes.
@@ -236,6 +238,9 @@ pub fn send(curl: &std::path::Path, request: &Request) -> Result<HttpResponse, S
         let text = stderr.trim();
         return Err(if text.is_empty() {
             format!("curl failed ({status})")
+        } else if let Some(hint) = molecp_api::client_cert::explain_tls_error(text) {
+            // a client certificate / CA problem names the next step (ADR 0070); curl's words stay for the log
+            format!("{hint} ({})", text.trim_start_matches("curl: "))
         } else {
             text.trim_start_matches("curl: ").to_owned()
         });
@@ -540,6 +545,7 @@ impl Remote {
                 body: Some(body),
                 connect_to: None,
                 options: Vec::new(),
+                files: Vec::new(),
             },
         )
         .map_err(RemoteError::Failed)?;
@@ -576,6 +582,7 @@ impl Remote {
             body: Some(body.to_string()),
             connect_to: connect_to.cloned(),
             options: Vec::new(),
+            files: Vec::new(),
         };
         if let Some(parts) = login {
             parts.clone().apply(&mut request);
@@ -783,6 +790,7 @@ impl Remote {
                     body: None,
                     connect_to: same_host.cloned(),
                     options: Vec::new(),
+                    files: Vec::new(),
                 },
             )
             .ok()?;
@@ -869,6 +877,7 @@ impl Remote {
                 body: Some(reg_body.to_string()),
                 connect_to: same(registration),
                 options: Vec::new(),
+                files: Vec::new(),
             },
         )?;
         let client_id = serde_json::from_str::<Value>(&reg.body)
@@ -921,6 +930,7 @@ impl Remote {
                 body: Some(body),
                 connect_to: same(&server.token_endpoint),
                 options: Vec::new(),
+                files: Vec::new(),
             },
         )?;
         let answer: Value = serde_json::from_str(&response.body).unwrap_or(Value::Null);
@@ -1063,6 +1073,7 @@ mod tests {
             body: Some("{\"q\":\"line\nbreak\"}".into()),
             connect_to: Some("x:443:127.0.0.1:4000".into()),
             options: Vec::new(),
+            files: Vec::new(),
         });
         assert!(
             text.contains("header = \"Authorization: Bearer a\\\"b\\\\c\""),

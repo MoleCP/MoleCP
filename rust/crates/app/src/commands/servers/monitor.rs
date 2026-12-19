@@ -2,7 +2,7 @@
 //! `molecp_data::monitor`; every command checks its input there again (`CheckDraft::to_check`). Secrets go from the
 //! editor to Rust once and never back (`secretSaved` only).
 
-use molecp_data::monitor::{CheckDraft, DependencyOption, ImportItem, Monitor, MonitorView, TestResult};
+use molecp_data::monitor::{CheckDraft, DependencyOption, ImportItem, Monitor, MonitorView, TestResult, Typed};
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -53,17 +53,51 @@ pub async fn monitor_dependencies(app: AppHandle) -> CmdResult<Vec<DependencyOpt
     blocking(app, |core, _| Ok(monitor(core).dependencies())).await
 }
 
-/// Saves a check; `secret` = a new token / password / client secret (null keeps the saved one).
+/// Saves a check; `secret` (key / token / password / client secret), `id` (user name / AWS access key id) and
+/// `cert_pass` are new values typed in the editor (null keeps the saved one) – sent once, never back (ADR 0070).
 #[tauri::command]
-pub async fn monitor_save(app: AppHandle, draft: CheckDraft, secret: Option<String>) -> CmdResult<String> {
-    let secret = secret_value(secret)?;
-    blocking(app, move |core, _| monitor(core).save(&draft, secret.as_deref())).await
+pub async fn monitor_save(
+    app: AppHandle,
+    draft: CheckDraft,
+    secret: Option<String>,
+    id: Option<String>,
+    cert_pass: Option<String>,
+) -> CmdResult<String> {
+    let (secret, id, cert_pass) = (secret_value(secret)?, secret_value(id)?, secret_value(cert_pass)?);
+    blocking(app, move |core, _| {
+        monitor(core).save(
+            &draft,
+            Typed {
+                secret: secret.as_deref(),
+                id: id.as_deref(),
+                cert_pass: cert_pass.as_deref(),
+            },
+        )
+    })
+    .await
 }
 
+/// "Test": one request with the draft – typed values over the saved ones, not saved.
 #[tauri::command]
-pub async fn monitor_test(app: AppHandle, draft: CheckDraft, secret: Option<String>) -> CmdResult<TestResult> {
-    let secret = secret_value(secret)?;
-    blocking(app, move |core, _| Ok(monitor(core).test(&draft, secret.as_deref()))).await
+pub async fn monitor_test(
+    app: AppHandle,
+    draft: CheckDraft,
+    secret: Option<String>,
+    id: Option<String>,
+    cert_pass: Option<String>,
+) -> CmdResult<TestResult> {
+    let (secret, id, cert_pass) = (secret_value(secret)?, secret_value(id)?, secret_value(cert_pass)?);
+    blocking(app, move |core, _| {
+        Ok(monitor(core).test(
+            &draft,
+            Typed {
+                secret: secret.as_deref(),
+                id: id.as_deref(),
+                cert_pass: cert_pass.as_deref(),
+            },
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
