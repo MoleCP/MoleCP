@@ -226,6 +226,9 @@ general rules in `15-coding.md` apply as well.
   `molecp-askpass` `tests/end_to_end.rs`, other tests each run). Copy with `cp` in a child process
   (`copy_executable` there); the engine tests write their fake scripts the same way (`common::script`).
   `cargo test` stops at the first failing test binary: use `--no-fail-fast` to see the crates after it.
+- A file descriptor number is free again the moment it is closed, and test threads run in parallel: a path like
+  `/proc/<pid>/fd/<n>` may already name another thread's file right after the drop. Check "no longer this file"
+  (device + inode), never "the path is gone" (`memfile` test, flaky on the Linux CI 2026-12-19/20).
 - Windows treats an executable without a manifest whose name contains `update`, `setup`, `install` or `patch` as an
   installer and asks for elevation – the test binary `tests/updater.rs` never ran on the test PC (os error 740; the
   CI runner is an administrator). Keep those words out of test and binary names (ADR 0064 addendum 2).
