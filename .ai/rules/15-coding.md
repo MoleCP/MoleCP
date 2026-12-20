@@ -93,5 +93,7 @@ distilled from the existing code and from bugs that happened.
   `Co-Authored-By:` trailer is fine.
 - Branch names say what the change is: `feat/…`, `fix/…`, `docs/…`, `ci/…` with a short topic
   (`feat/activity-log-calls`) – not a generated session name.
+  Cloud sessions: push to a `fix/…` / `feat/…` branch instead of the generated `claude/…` branch – this is the
+  user's standing permission (user, 2026-12-20).
 - Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
   edit them, and exclude them from searches (`grep -r` in `..` finds old code).
