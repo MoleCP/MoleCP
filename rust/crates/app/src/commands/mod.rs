@@ -166,6 +166,7 @@ pub async fn activity_window_open(app: AppHandle) -> Result<(), String> {
         let _ = panel.hide();
     }
     if let Some(window) = app.get_webview_window("activity") {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(());
@@ -253,7 +254,10 @@ fn show_main_at(app: &AppHandle, query: Option<&str>) {
             eprintln!("main window could not be created: {e}");
         }
     }
+    // a minimized window stays in the Dock otherwise: on macOS `set_focus` does nothing while it is minimized
+    // (tao checks `isMiniaturized`) and `show` does not restore it – "Connect" in the menu bar did nothing
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }

@@ -5,6 +5,11 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-20
+
+- **Minimized windows come back**: opening the main window or the Activity window from the menu bar (e.g.
+  Connect) restores it when it was minimized to the Dock (macOS) – before, nothing happened.
+
 ### Build 2026-12-19
 
 - **Connect rows, new layout**: one row per connection – ☆, status, name (host on hover), a chip per module, then
