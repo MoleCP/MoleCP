@@ -77,8 +77,27 @@ mod tests {
         let file = MemFile::create("t", b"hello", &dir).unwrap();
         assert_eq!(std::fs::read(file.path()).unwrap(), b"hello");
         let path = file.path().to_owned();
+        let id = file_id(&path);
         drop(file);
-        assert!(!path.exists());
+        // Linux: the path is `/proc/<pid>/fd/<n>` – a test thread running in parallel may get the freed number `n`
+        // right away (CI failed on `!path.exists()`, 2026-12-19), so the check is "no longer this file"
+        assert!(id.is_some());
+        assert_ne!(file_id(&path), id, "{path:?} still opens the copy");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Device + inode (Unix; elsewhere only "exists"), `None` = no file at the path.
+    fn file_id(path: &Path) -> Option<(u64, u64)> {
+        let meta = path.metadata().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            Some((meta.dev(), meta.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            Some((0, 0))
+        }
     }
 }
