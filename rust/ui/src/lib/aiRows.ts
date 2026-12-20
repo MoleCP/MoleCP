@@ -49,7 +49,7 @@ export function aiStateText(a: AiSourceView): string {
 }
 
 /** Unfolded fold rows, remembered in the settings (`ui`) across app runs. Fold rows start folded. */
-export function useAiFold(key: "connectAiOpen" | "panelAiOpen") {
+export function useAiFold(key: "panelAiOpen") {
   const st = useSettings();
   const open = computed(() => new Set<string>((st.ui(key) as UiState[typeof key]) ?? []));
   return {

@@ -6,6 +6,7 @@
 // refused.
 import { computed, ref } from "vue";
 import { api, type ApiAccess, type ApiModuleView, type CertState } from "../../lib/api";
+import { operationDecisions } from "../../lib/review";
 import { wordsQuery } from "../../lib/search";
 import { thisDevice } from "../../lib/platform";
 import { API_AUTH } from "../../stores/connections";
@@ -77,10 +78,10 @@ const shown = computed(() => {
   const q = wordsQuery(search.value);
   return m().operations.filter((o) => q.matches(o.id, `${o.method} ${o.path}`, o.summary, o.tags.join(" ")));
 });
-const changed = () => m().operations.filter((o) => !o.locked && (o.pending || choices.value[o.id] !== undefined));
+/** What "Confirm" sends – lib/review.ts, shared with Sources → To Review. */
+const changed = () => operationDecisions(m().operations, choices.value);
 function confirm() {
-  const decisions = changed().map((o) => ({ operation: o.id, access: choice(o.id, o.choice) }));
-  void run("review", () => api.apiReview(m().key, decisions));
+  void run("review", () => api.apiReview(m().key, changed()));
 }
 /** Bulk choice for the shown operations (after a search: per tag, per method). */
 function chooseShown(access: ApiAccess) {

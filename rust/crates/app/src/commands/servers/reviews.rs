@@ -57,6 +57,16 @@ fn in_use(settings: &Settings, connection: &str, module: &str, tunnel: Option<&(
         && tunnel.is_none_or(|(server, _, _)| settings.connect_servers.contains(server))
 }
 
+/// A remote MCP server whose waiting tools count – also what Sources → To Review lists (`RemoteServerView::counted`).
+pub fn remote_counted(settings: &Settings, ep: &molecp_data::remote::Endpoint) -> bool {
+    in_use(settings, &ep.connection, &ep.module, ep.tunnel.as_ref())
+}
+
+/// An API module whose waiting operations count (AI access not off, in use) – `ApiModuleView::counted`.
+pub fn api_counted(settings: &Settings, ep: &molecp_data::api::ApiEndpoint) -> bool {
+    ep.module.ai != AiAccess::Off && in_use(settings, &ep.connection, &ep.module.name, ep.tunnel.as_ref())
+}
+
 fn plural(n: usize, one: &str) -> String {
     if n == 1 {
         format!("1 {one}")
@@ -69,7 +79,7 @@ pub fn waiting(core: &AppCore, settings: &Settings) -> ReviewsWaiting {
     let catalog = core.catalog();
     let mut out = ReviewsWaiting::default();
     for ep in molecp_data::remote::endpoints(&catalog) {
-        if !in_use(settings, &ep.connection, &ep.module, ep.tunnel.as_ref()) {
+        if !remote_counted(settings, &ep) {
             continue;
         }
         let device = settings.mcp_remote.get(&ep.key);
@@ -92,7 +102,7 @@ pub fn waiting(core: &AppCore, settings: &Settings) -> ReviewsWaiting {
         }
     }
     for ep in molecp_data::api::endpoints(&catalog) {
-        if ep.module.ai == AiAccess::Off || !in_use(settings, &ep.connection, &ep.module.name, ep.tunnel.as_ref()) {
+        if !api_counted(settings, &ep) {
             continue;
         }
         let device = molecp_data::api::device(settings, &ep);

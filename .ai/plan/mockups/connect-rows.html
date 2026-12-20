@@ -1,0 +1,934 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect rows – clickable mockup</title>
+<!-- Mockup only (not app code) for the backlog item "Connect rows with status · name · module chips · one main action"
+     (.ai/plan/backlog.md → Navigation, proposals of 2026-12-19).
+     Round 2 (user feedback, translated): "symbols of the same kind in the same column (terminal never moves), the
+     favorites star in one column, host names only on hover – maybe an option to show them; what happens to the folded
+     logs / files rows?".
+     Round 3 (translated): "keep 'chips in the row' and 'host names on hover'; the icons on hover by default, a button
+     (state saved) shows them always; drop 'Copy address'; show buttons a connection never has, but styled differently
+     from the blue action buttons and from buttons that only become active later (after a mount); don't lose that every
+     mount, port forward, SFTP … could be a favorite, nor two different targets of the file browser – which other
+     features would be lost?".
+     Pseudo functionality: tunnels connect after a moment, mounts mount, menus and toasts react – nothing leaves the page.
+     Styling follows the tokens of rust/ui/src/style.css. The bar on top switches the variants. -->
+<style>
+:root {
+  --bg: #ececec; --pane: #ffffff; --side: #f4f4f5; --fg: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
+  --accent: #0a66d9; --accent-soft: rgba(10,102,217,.12); --line: #dcdcde; --line-strong: #c7c7cc;
+  --row-hover: rgba(0,0,0,.04); --field: #fff; --field-line: #c9c9cd; --button: #fff; --button-line: #c9c9cd;
+  --green: #28a745; --orange: #e8890c; --red: #d70015; --grey-dot: #b8b8bd; --star: #f5b400;
+  --shadow: 0 8px 28px rgba(0,0,0,.18), 0 0 0 .5px rgba(0,0,0,.15); --page: #d9dbe0;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Ubuntu, sans-serif;
+  font-size: 13px; line-height: 1.35; color: var(--fg); color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e; --pane: #262626; --side: #202020; --fg: #ececec; --muted: #9a9a9f; --faint: #5d5d62;
+  --accent: #3d8bff; --accent-soft: rgba(61,139,255,.18); --line: #383838; --line-strong: #4a4a4c;
+  --row-hover: rgba(255,255,255,.05); --field: #1c1c1e; --field-line: #4a4a4c; --button: #3a3a3c; --button-line: #4a4a4c;
+  --green: #32d74b; --orange: #ff9f0a; --red: #ff453a; --grey-dot: #636366; --star: #ffd60a;
+  --shadow: 0 8px 28px rgba(0,0,0,.5), 0 0 0 .5px rgba(255,255,255,.12); --page: #121214;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--fg); }
+button { font: inherit; color: inherit; }
+.top { display: flex; align-items: center; gap: 14px; padding: 12px 20px; flex-wrap: wrap; row-gap: 8px; }
+.top h1 { font-size: 15px; margin: 0; }
+.opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.spacer { flex: 1; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; padding: 0 20px 30px; align-items: start; }
+.win { background: var(--pane); border-radius: 9px; box-shadow: var(--shadow); display: flex; min-height: 660px; overflow: hidden; }
+.side { width: 160px; flex: none; background: var(--side); border-right: .5px solid var(--line); padding: 8px 6px; font-size: 12.5px; }
+.side .grp { font-size: 10.5px; font-weight: 600; color: var(--muted); margin: 9px 7px 3px; }
+.side .it { display: flex; align-items: center; gap: 7px; height: 25px; padding: 0 7px; border-radius: 5px; }
+.side .it.sel { background: var(--accent); color: #fff; }
+.side .it .n { margin-left: auto; font-size: 11px; opacity: .85; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: .5px solid var(--line); }
+.search { display: flex; align-items: center; gap: 6px; height: 26px; width: 210px; padding: 0 8px; border-radius: 7px; background: var(--field); border: .5px solid var(--line); }
+.search input { border: none; background: none; outline: none; flex: 1; font: inherit; color: var(--fg); min-width: 0; }
+.seg { display: inline-flex; background: rgba(128,128,128,.2); border-radius: 6px; padding: 1px; }
+.seg button { border: none; background: none; height: 22px; padding: 0 9px; border-radius: 5px; cursor: pointer; font-size: 12px; }
+.seg button.on { background: var(--button); box-shadow: 0 .5px 2px rgba(0,0,0,.2); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 22px; padding: 0 10px; border-radius: 5px; border: .5px solid var(--button-line);
+  background: var(--button); white-space: nowrap; cursor: pointer; box-shadow: 0 .5px 1px rgba(0,0,0,.08); font-size: 12.5px; }
+.btn:disabled { opacity: .45; cursor: default; }
+.ibtn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; border: none; background: none; border-radius: 5px;
+  color: var(--accent); cursor: pointer; padding: 0; }
+.ibtn:hover:not(:disabled) { background: var(--row-hover); }
+.ibtn.grey { color: var(--muted); }
+.ibtn:disabled { color: var(--faint); cursor: default; }
+svg.i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.i.fill { fill: currentColor; }
+.kchips { display: flex; gap: 4px; }
+.kchip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border: none; border-radius: 5px; background: var(--row-hover);
+  font-size: 11.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.kchip.on { background: var(--accent); color: #fff; }
+.list { flex: 1; overflow: auto; padding: 0 12px 16px; }
+.link { border: none; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; white-space: nowrap; }
+
+/* The grid: every row – favorite groups, connections, AI sub-rows, the column head – shares one template, so a kind of
+   icon always sits in the same column. */
+.grid { display: grid; grid-template-columns: 22px 12px minmax(190px, 1.3fr) minmax(0, 1.6fr) repeat(4, 26px) 92px 26px; column-gap: 4px; align-items: center; }
+.colhead { position: sticky; top: 0; background: var(--pane); z-index: 1; height: 26px; border-bottom: .5px solid var(--line); color: var(--faint); font-size: 10.5px; }
+.colhead > span { display: flex; justify-content: center; }
+.colhead .l { justify-content: flex-start; text-transform: uppercase; font-weight: 600; letter-spacing: .02em; }
+.ghead { display: flex; align-items: center; gap: 6px; padding: 14px 0 4px 2px; border-bottom: .5px solid var(--line); }
+.stitle { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); }
+.crow { min-height: 34px; padding: 4px 0; border-bottom: .5px solid var(--line); outline: none; }
+.crow:hover, .crow:focus-visible, .crow.menu-open { background: var(--row-hover); }
+.crow:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 4px; }
+.crow.sub { min-height: 28px; border-bottom: none; }
+.crow.sub.last { border-bottom: .5px solid var(--line); }
+.crow.sub .nm { padding-left: 16px; font-size: 12.5px; }
+.cell-c { display: flex; justify-content: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey-dot); }
+.dot.on { background: var(--green); } .dot.busy { background: var(--orange); animation: pulse 1s infinite; } .dot.err { background: var(--red); }
+.dot.ring { background: none; border: 1.5px solid var(--grey-dot); } .dot.ring.on { border-color: var(--green); }
+@keyframes pulse { 50% { opacity: .35; } }
+.nm { display: flex; flex-direction: column; min-width: 0; }
+.nm .l1 { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.nm .n { font-weight: 500; }
+.nm .host { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .12s; }
+.crow:hover .host, .crow:focus-within .host, body.hosts-always .host { opacity: 1; }
+body.hosts-lines .nm .host { display: none; }
+.nm .hline { display: none; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.hosts-lines .nm .hline { display: block; }
+.nm .st { font-size: 11px; display: flex; gap: 5px; min-width: 0; white-space: nowrap; }
+.nm .st .t { overflow: hidden; text-overflow: ellipsis; }
+.nm .st.err { color: var(--red); } .nm .st.warn { color: var(--orange); } .nm .st.muted { color: var(--muted); }
+.star { cursor: pointer; color: var(--faint); opacity: 0; }
+.star.on, .star.part { color: var(--star); opacity: 1; }
+.crow:hover .star, .crow:focus-within .star { opacity: 1; }
+.mchips { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.mchip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; border: .5px solid var(--line-strong);
+  background: none; font-size: 11.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.mchip:hover { border-color: var(--accent); color: var(--fg); }
+.mchip .p { font-family: var(--mono); font-size: 10.5px; opacity: .8; }
+.mchip.on { color: var(--green); border-color: var(--green); }
+.mchip.part { color: var(--green); border-color: var(--green); border-style: dashed; }
+.mchip.busy { color: var(--orange); border-color: var(--orange); }
+.mchip.err { color: var(--red); border-color: var(--red); }
+.target { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.icons-hover .crow .fx { opacity: 0; transition: opacity .1s; }
+body.icons-hover .crow:hover .fx, body.icons-hover .crow:focus-within .fx, body.icons-hover .crow.menu-open .fx { opacity: 1; }
+.chev { transition: transform .12s; color: var(--muted); }
+.chev.open { transform: rotate(90deg); }
+.fold { display: inline-flex; align-items: center; gap: 5px; border: none; background: none; padding: 0; cursor: pointer; }
+
+/* Before: today's row (condensed copy) */
+.orow { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: .5px solid var(--line); min-height: 44px; }
+.orow .col { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.orow .sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.port { font-family: var(--mono); font-size: 11.5px; border: .5px solid var(--field-line); background: var(--field); border-radius: 5px; padding: 1px 6px; }
+.field { font-size: 11px; color: var(--faint); border: .5px solid var(--field-line); border-radius: 5px; padding: 1px 6px; max-width: 90px; overflow: hidden; white-space: nowrap; }
+
+/* menus, toast, notes */
+.menu { position: fixed; background: var(--pane); border-radius: 7px; box-shadow: var(--shadow); padding: 4px; min-width: 240px; font-size: 12.5px; z-index: 10; }
+.menu .m { display: flex; align-items: center; gap: 8px; padding: 0 8px; height: 25px; border-radius: 4px; cursor: pointer; width: 100%; border: none; background: none; text-align: left; }
+.menu .m:hover, .menu .m:focus { background: var(--accent); color: #fff; outline: none; }
+.menu .m:disabled { opacity: .4; background: none; color: inherit; cursor: default; }
+.menu .m .k { margin-left: auto; font-size: 11px; opacity: .7; }
+.menu .m.danger { color: var(--red); } .menu .m.danger:hover { color: #fff; background: var(--red); }
+.menu hr { border: none; border-top: .5px solid var(--line); margin: 3px 4px; }
+.menu .sec { font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px 8px 1px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--pane); padding: 7px 14px; border-radius: 8px;
+  font-size: 12.5px; box-shadow: var(--shadow); opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+.toast.show { opacity: 1; }
+.notes { background: var(--bg); border: .5px solid var(--line-strong); border-radius: 9px; padding: 12px 14px; font-size: 12.5px; color: var(--muted); position: sticky; top: 12px; }
+.notes h2 { font-size: 13px; color: var(--fg); margin: 0 0 6px; }
+.notes ul { margin: 0 0 10px; padding-left: 16px; } .notes li { margin: 3px 0; }
+.notes b { color: var(--fg); font-weight: 600; }
+.notes kbd { font-family: var(--mono); font-size: 11px; border: .5px solid var(--line-strong); border-radius: 4px; padding: 0 4px; color: var(--fg); }
+/* round 3 */
+.ibtn.green { color: var(--green); }
+.ibtn.wait:disabled { color: var(--muted); }
+.ibtn.na { color: var(--faint); opacity: .45; cursor: help; outline: 1px dashed var(--line-strong); outline-offset: -3px; }
+.ibtn.na:hover { background: none; }
+body.na-empty .ibtn.na { visibility: hidden; }
+.ibtn.tog.on { background: var(--accent-soft); color: var(--accent); }
+.badge { position: absolute; right: -1px; top: -2px; min-width: 12px; height: 12px; border-radius: 6px; background: var(--accent); color: #fff;
+  font-size: 9px; line-height: 12px; text-align: center; padding: 0 2px; font-weight: 600; }
+.cell-c .ibtn { position: relative; }
+.mchipw { display: inline-flex; align-items: center; }
+.mchipw .mchip { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.mcar { height: 20px; width: 15px; display: inline-flex; align-items: center; justify-content: center; border: .5px solid var(--line-strong); border-left: none;
+  border-radius: 0 10px 10px 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+.mcar svg.i { width: 10px; height: 10px; transform: rotate(90deg); }
+.mcar:hover { color: var(--accent); border-color: var(--accent); }
+.mchip.local { border-style: dotted; }
+.favmark { width: 9px !important; height: 9px !important; color: var(--star); margin-left: 1px; }
+.mopen { height: 20px; border: none; background: none; color: var(--accent); cursor: pointer; font-size: 11.5px; padding: 0 3px; display: inline-flex; align-items: center; gap: 3px; }
+.nm .l1 svg.i.tiny { width: 11px; height: 11px; color: var(--muted); align-self: center; }
+.crow.drop { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.menu .m .i.blank { visibility: hidden; }
+.menu .m .meta { margin-left: auto; font-size: 11px; opacity: .6; font-family: var(--mono); }
+.form { position: fixed; background: var(--pane); border-radius: 7px; box-shadow: var(--shadow); padding: 10px 12px; z-index: 10; width: 290px; font-size: 12px; }
+.form label { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 6px; margin: 5px 0; color: var(--muted); }
+.form input { font: inherit; color: var(--fg); background: var(--field); border: .5px solid var(--field-line); border-radius: 5px; padding: 2px 6px; }
+.form .row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+.legend { display: grid; grid-template-columns: 26px 1fr; gap: 3px 6px; align-items: center; margin: 2px 0 10px; }
+.notes table { border-collapse: collapse; font-size: 11.5px; margin-bottom: 10px; }
+.notes td { border-top: .5px solid var(--line); padding: 3px 4px; vertical-align: top; }
+.notes td:first-child { color: var(--fg); width: 46%; }
+</style>
+</head>
+<body class="icons-always">
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-transfer" viewBox="0 0 16 16"><path d="M2 5.5h10l-2.5-2.5M14 10.5H4l2.5 2.5"/></symbol>
+  <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
+  <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8 10.5h3.5"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M5 6.5h6l-2-2M11 9.5H5l2 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 16 16"><rect x="1.5" y="8" width="13" height="5" rx="1.2"/><path d="M3 8l1.5-4.5h7L13 8M11.5 10.5h.01"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 11V3M5 6l3-3 3 3M2.5 13.5h11"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5" y="5" width="9" height="9" rx="1.2"/><path d="M11 5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></symbol>
+  <symbol id="i-log" viewBox="0 0 16 16"><path d="M9 2H4v12h8V5zM9 2v3h3M6 8h4M6 10.5h4"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 16 16"><path d="M7 2v3M7 9v3M2 7h3M9 7h3M12 11v3M10.5 12.5h3"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 16 16"><path d="M8 2 1.5 5 8 8l6.5-3zM1.5 8 8 11l6.5-3M1.5 11 8 14l6.5-3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2 15 14H1zM8 6.5v3.5M8 12v.1"/></symbol>
+  <symbol id="i-eject" viewBox="0 0 16 16"><path d="M8 3 13 9H3zM3 12h10"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2V11.5M8 4.8v.1"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 16 16"><path d="M1 8h5l2-4 2 8 2-4h3"/></symbol>
+  <symbol id="i-rack" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 16 16"><path d="M5 2v3M11 2v3M3.5 5h9v3a4.5 4.5 0 0 1-9 0zM8 12.5V15"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-person" viewBox="0 0 16 16"><circle cx="8" cy="5" r="2.6"/><path d="M3 14c.6-3 2.6-4.5 5-4.5s4.4 1.5 5 4.5"/></symbol>
+  <symbol id="i-jump" viewBox="0 0 16 16"><path d="M2 12c2-6 8-8 12-6M11 3l3 3-3 3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7"/></symbol>
+</svg>
+
+<div class="top">
+  <h1>Connect rows – mockup, round 3</h1>
+  <span class="seg" role="group" aria-label="Variant">
+    <button id="v-after" class="on" onclick="setOpt('variant', 'after')">After</button>
+    <button id="v-before" onclick="setOpt('variant', 'before')">Before (today)</button>
+  </span>
+  <span class="opt">Logs / files
+    <span class="seg"><button id="a-chip" class="on" onclick="setOpt('ai', 'chip')">chip in the row</button><button id="a-rows" onclick="setOpt('ai', 'rows')">sub-rows</button></span>
+  </span>
+  <span class="spacer"></span>
+  <button class="btn" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Light / Dark</button>
+  <button class="btn" onclick="reset()"><svg class="i"><use href="#i-refresh"/></svg>Reset</button>
+</div>
+
+<div class="layout">
+  <div class="win">
+    <div class="side">
+      <div class="grp">Work</div>
+      <div class="it sel"><svg class="i"><use href="#i-bolt"/></svg>Connect<span class="n" id="side-n"></span></div>
+      <div class="it"><svg class="i"><use href="#i-stack"/></svg>Data</div>
+      <div class="grp">AI Assistants</div>
+      <div class="it"><svg class="i"><use href="#i-plug"/></svg>Sources</div>
+      <div class="grp">Setup</div>
+      <div class="it"><svg class="i"><use href="#i-rack"/></svg>Connections</div>
+    </div>
+    <div class="main">
+      <div class="toolbar">
+        <label class="search"><svg class="i" style="color:var(--muted)"><use href="#i-search"/></svg><input id="filter" placeholder="Filter connections" oninput="render()"></label>
+        <span class="seg"><button class="on">List</button><button onclick="toast('Map view – unchanged by this proposal')">Map</button></span>
+        <button class="ibtn grey" title="Shows the connections ticked under “Connect” in Connections …"><svg class="i"><use href="#i-info"/></svg></button>
+        <button class="ibtn grey tog" id="viewbtn" title="View: buttons, host names (saved)" aria-label="View options" onclick="openViewMenu(event)"><svg class="i"><use href="#i-eye"/></svg></button>
+        <span class="spacer"></span>
+        <span class="kchips" id="kchips"></span>
+        <button class="btn" id="endbtn" onclick="openEndMenu(event)"><svg class="i fill" style="width:11px;height:11px"><use href="#i-stop"/></svg>End…</button>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
+  </div>
+  <aside class="notes">
+    <h2>Round 3 – what changed</h2>
+    <ul>
+      <li><b>Defaults</b>: logs / files as a chip in the row, host names on hover, the icon columns on hover.
+        The <b>eye button</b> in the toolbar switches “Always show buttons” / “Always show host names” / “Show unavailable buttons” – saved
+        (here in the browser's storage, in the app under <code>ui</code> in settings.json).</li>
+      <li><b>Copy address</b> column removed – copying moved into the module menu (▾ on a chip): address, client command, JDBC URL.</li>
+      <li><b>Three button looks</b>:</li>
+    </ul>
+    <div class="legend">
+      <span class="ibtn"><svg class="i"><use href="#i-term"/></svg></span><span>blue = can be used now</span>
+      <span class="ibtn green"><svg class="i"><use href="#i-term"/></svg></span><span>green = running (terminal connection, browser open)</span>
+      <span class="ibtn" style="color:var(--muted)"><svg class="i"><use href="#i-folder"/></svg></span><span>grey = not yet (e.g. Finder / upload before the mount)</span>
+      <span class="ibtn na"><svg class="i"><use href="#i-folder"/></svg></span><span>faint, dashed = the connection has no such module (tooltip says why)</span>
+    </div>
+    <ul>
+      <li><b>Favorites per module</b>: ☆ opens a list of every entry of the connection – whole connection, each tunnel module, the mount,
+        logs / files (all or one source). Filled ☆ = whole connection, outlined yellow ☆ = some modules; a small ★ on a chip marks the module.
+        The ▾ menu of a chip has “Add to Favorites” too.</li>
+      <li><b>Several file browser targets</b> (named files modules, the mount's SFTP endpoint): the browser button shows a count and opens a menu.</li>
+    </ul>
+    <h2>Today's features – where they go</h2>
+    <table>
+      <tr><td>☆ per tunnel module, mount, AI source</td><td>☆ list + chip menu</td></tr>
+      <tr><td>Several file browser targets</td><td>browser button with menu</td></tr>
+      <tr><td>Local port field per module</td><td>chip menu → “Local Port…” (off while connected)</td></tr>
+      <tr><td>Copy menu (command, JDBC, DBeaver …)</td><td>chip menu</td></tr>
+      <tr><td>“Open” of a web forward (one click)</td><td>“Open” next to the chip while connected</td></tr>
+      <tr><td>Log button per module / mount</td><td>chip menu → “Show Log”; row menu → connection log</td></tr>
+      <tr><td>Status / error line per module, ✕</td><td>one status line, names the module</td></tr>
+      <tr><td>SFTP user + mount point fields, reset</td><td>mount chip menu → “User and Mount Point…”</td></tr>
+      <tr><td>Drop files on the SFTP row = upload</td><td>drop on the connection row (needs a mount)</td></tr>
+      <tr><td>Terminal: right click = close</td><td>same on the terminal column</td></tr>
+      <tr><td>Host → target line (socket, endpoint)</td><td>tooltip of the chip / row on hover</td></tr>
+      <tr><td>Jump host / personal icon</td><td>small icons after the name</td></tr>
+      <tr><td>SQLite on this computer (“No tunnel”)</td><td>dotted chip “local”</td></tr>
+      <tr><td>SCP-only files (grey browser + note)</td><td>“unavailable” look with the note</td></tr>
+      <tr><td>Mount separate from Connect</td><td>mount chip; main button = Connect</td></tr>
+    </table>
+    <h2>Try</h2>
+    <ul>
+      <li>☆ on shop-db1 and reports-sftp1, ▾ on a chip, the browser button of reports-sftp1 (2 targets), legacy-scp1, the eye button.</li>
+      <li>Drag a file from your desktop onto reports-sftp1.</li>
+      <li>Keyboard: <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Return</kbd> = main action, <kbd>Space</kbd> = menu.</li>
+    </ul>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ---- pseudo data -------------------------------------------------------------------------------------------------
+// Favorite members as in the app: `<id>` (whole connection), `<id>+<module>` (a tunnel module), `<id>:mount`,
+// `<id>:ai:<kind>` (every source of a kind), `<id>:ai:<kind>/<source>`.
+const INITIAL = () => ({
+  favorites: [
+    { id: "fav-fin", name: "Finance", members: ["shop-db1", "shop-replica1+mysql", "reports-sftp1:mount", "billing-aws+billing"] },
+    { id: "fav-sales", name: "Sales", members: ["stats1+mysql", "stats1:ai:logs/access", "webstats-db1"] },
+  ],
+  conns: [
+    { id: "shop-jump", group: "Jump hosts", host: "jump.example.com:2222", jump: true, terminal: true, browse: [], tunnels: [] },
+    { id: "shop-db1", group: "finance", host: "shop-db1.example.com (via shop-jump)", terminal: true,
+      browse: [{ name: "files", path: "/home/demo" }],
+      tunnels: [
+        { name: "mysql", icon: "db", port: 33238, state: "on", target: "/var/run/mysqld/mysqld.sock" },
+        { name: "orders", icon: "db", local: true, target: "~/data/orders.sqlite" },
+      ],
+      ai: [{ kind: "logs", name: "mysql-error", target: "/var/log/mysql/error.log", state: "off" }] },
+    { id: "shop-replica1", group: "finance", host: "shop-replica1.example.com (via shop-jump)", terminal: true, browse: [],
+      tunnels: [{ name: "mysql", icon: "db", port: 33210, state: "off", target: "127.0.0.1:3306" }] },
+    { id: "reports-sftp1", group: "finance", host: "reports-sftp1.example.com", terminal: true,
+      browse: [{ name: "files", path: "/srv/reports" }, { name: "archive", path: "/srv/archive" }, { name: "mount endpoint", path: "sftp-reports.example.com:2221:/srv/reports" }],
+      tunnels: [], mount: { state: "on", path: "~/mnt/reports", endpoint: "sftp-reports.example.com:2221:/srv/reports", user: "", point: "" },
+      status: { kind: "warn", text: "known_hosts has a different host key for sftp-reports.example.com", fix: "Show Pinned Key…" },
+      ai: [{ kind: "files", name: "reports", target: "/srv/reports", state: "off" }, { kind: "files", name: "archive", target: "/srv/archive", state: "off" }] },
+    { id: "partner-sftp1", group: "finance", host: "partner-sftp1.example.com", terminal: false, browse: [{ name: "files", path: "/upload" }],
+      tunnels: [], mount: { state: "busy", path: "~/mnt/partner", endpoint: "partner-sftp1.example.com:22:/upload", user: "", point: "" },
+      status: { kind: "muted", mod: "mount", text: "Server not reachable – attempt 3 of 10 in 38 s", fix: "Cancel" } },
+    { id: "legacy-scp1", group: "finance", host: "legacy-scp1.example.com", terminal: true, browse: [{ name: "files", path: "/data", scp: true }], tunnels: [],
+      ai: [{ kind: "files", name: "data", target: "/data (SCP)", state: "off" }] },
+    { id: "billing-aws", group: "finance", host: "i-0123456789abcdef0 · AWS Session Manager", personal: true, terminal: true, browse: [],
+      tunnels: [
+        { name: "billing", icon: "db", port: 33240, state: "off", target: "billing-db.internal.test:3306" },
+        { name: "grafana", icon: "globe", port: 48300, state: "off", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/" },
+      ] },
+    { id: "stats1", group: "sales", host: "stats1.example.com", terminal: true, browse: [{ name: "files", path: "/srv/stats" }],
+      tunnels: [{ name: "mysql", icon: "db", port: 33059, state: "err", target: "/var/run/mysqld/mysqld.sock" }],
+      mount: { state: "off", path: "~/mnt/sales", endpoint: "stats1.example.com:2222:/srv/stats", user: "", point: "" },
+      status: { kind: "err", mod: "mysql", text: "Connection closed by remote host – the jump host connection ended", fix: "Retry" },
+      ai: [
+        { kind: "logs", name: "access", target: "/var/log/nginx/access.log", state: "on" },
+        { kind: "logs", name: "error", target: "/var/log/nginx/error.log", state: "off" },
+        { kind: "logs", name: "app", target: "/var/log/stats/app.jsonl", state: "off" },
+      ] },
+    { id: "webstats-db1", group: "sales", host: "webstats-db1.example.com", terminal: false, browse: [],
+      tunnels: [{ name: "postgres", icon: "db", port: 48432, state: "off", target: "127.0.0.1:5432" }] },
+  ],
+});
+let data = INITIAL();
+const STORE = "molecp-mockup-connect-view";
+const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE) ?? "{}"); } catch { return {}; } })();
+// view options: what the eye button saves (in the app: settings.json → ui)
+const view = { icons: "hover", hosts: "hover", unavailable: "shown", ...saved };
+const opts = { variant: "after", ai: "chip" };
+let favTarget = "fav-fin";
+let kind = null;
+let focusKey = null;
+const openFolds = new Set();
+
+const $ = (id) => document.getElementById(id);
+const icon = (n, cls = "") => `<svg class="i ${cls}"><use href="#i-${n}"/></svg>`;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => t.classList.remove("show"), 2000);
+}
+const find = (id) => data.conns.find((c) => c.id === id);
+const tunnels = (c) => c.tunnels.filter((t) => !t.local);
+const tunnelUp = (c) => tunnels(c).some((t) => t.state === "on" || t.state === "busy");
+const mounted = (c) => c.mount && c.mount.state === "on";
+const aiOpen = (c) => (c.ai ?? []).some((a) => a.state === "on");
+const termUp = (c) => !!c.termReady;
+const connUp = (c) => tunnelUp(c) || mounted(c);
+
+// ---- favorites: one entry per ☆ (like FavoriteMenu.vue) -----------------------------------------------------
+const idOf = (key) => key.split(/[+:]/)[0];
+/** Does favorite member `m` cover entry `key`? The whole connection covers its tunnels and mount, a kind its sources. */
+const covers = (m, key) => m === key || (m === idOf(key) && /^[^+:]+(\+|:mount$)/.test(key)) || key.startsWith(`${m}/`);
+const favGroups = (key) => data.favorites.filter((g) => g.members.some((m) => covers(m, key)));
+const isFav = (key) => favGroups(key).length > 0;
+function entriesOf(c) {
+  const out = [{ key: c.id, label: "Whole connection", icon: "bolt" }];
+  tunnels(c).forEach((t) => out.push({ key: `${c.id}+${t.name}`, label: t.name, icon: t.icon, meta: `:${t.port}` }));
+  if (c.mount) out.push({ key: `${c.id}:mount`, label: "Mount", icon: "drive", meta: c.mount.path });
+  for (const k of ["logs", "files"]) {
+    const l = (c.ai ?? []).filter((a) => a.kind === k);
+    if (!l.length) continue;
+    if (l.length > 1) out.push({ key: `${c.id}:ai:${k}`, label: `AI · all ${k}`, icon: "sparkles", meta: `${l.length}` });
+    l.forEach((a) => out.push({ key: `${c.id}:ai:${k}/${a.name}`, label: `AI · ${a.name}`, icon: k === "logs" ? "log" : "folder" }));
+  }
+  return out;
+}
+function toggleEntry(key) {
+  const g = data.favorites.find((x) => x.id === favTarget);
+  if (g.members.includes(key)) g.members = g.members.filter((m) => m !== key);
+  else {
+    const wider = g.members.find((m) => m !== key && covers(m, key));
+    if (wider) {
+      // un-ticking one ☆ of an older, wider entry keeps the others as entries of their own
+      const c = find(idOf(key));
+      g.members = g.members.filter((m) => m !== wider);
+      entriesOf(c).filter((e) => e.key !== key && e.key !== wider && covers(wider, e.key)).forEach((e) => g.members.push(e.key));
+    } else g.members.push(key);
+  }
+  render();
+}
+function entryLabel(key) {
+  const id = idOf(key), rest = key.slice(id.length);
+  if (!rest) return id;
+  if (rest.startsWith("+")) return `${id} · ${rest.slice(1)}`;
+  if (rest === ":mount") return `${id} · mount`;
+  const [, k, src] = rest.match(/^:ai:(\w+)\/?(.*)$/) ?? [];
+  return src ? `${id} · ${src} (AI)` : `${id} · all ${k} (AI)`;
+}
+function entryUp(key) {
+  const c = find(idOf(key)), rest = key.slice(c.id.length);
+  if (!rest) return connUp(c);
+  if (rest.startsWith("+")) return c.tunnels.find((t) => t.name === rest.slice(1))?.state === "on";
+  if (rest === ":mount") return mounted(c);
+  return (c.ai ?? []).filter((a) => key.endsWith(`/${a.name}`) || rest === `:ai:${a.kind}`).some((a) => a.state === "on");
+}
+function entrySet(key, on) {
+  const c = find(idOf(key)), rest = key.slice(c.id.length);
+  if (!rest) { tunnels(c).forEach((t) => setTunnel(c, t, on)); return; }
+  if (rest.startsWith("+")) { const t = c.tunnels.find((x) => x.name === rest.slice(1)); if (t) setTunnel(c, t, on); return; }
+  if (rest === ":mount") { setMount(c, on); return; }
+  (c.ai ?? []).filter((a) => key.endsWith(`/${a.name}`) || rest === `:ai:${a.kind}`).forEach((a) => (a.state = on ? "on" : "off"));
+  render();
+}
+
+// ---- actions (pseudo) --------------------------------------------------------------------------------------------
+function setTunnel(c, t, on) {
+  if (t.local) return;
+  if (on) {
+    if (t.state === "on") return;
+    t.state = "busy";
+    if (c.status?.kind === "err") c.status = null;
+    render();
+    setTimeout(() => {
+      t.state = c.id === "webstats-db1" ? "err" : "on";
+      if (t.state === "err") c.status = { kind: "err", mod: t.name, text: "Port 48432 is in use by postgres (pid 4711)", fix: "Retry" };
+      render();
+    }, 900);
+  } else { t.state = "off"; render(); }
+}
+function setMount(c, on) {
+  if (!c.mount) return;
+  if (on) { if (mounted(c)) return; c.mount.state = "busy"; render(); setTimeout(() => { c.mount.state = "on"; if (c.status?.fix === "Cancel") c.status = null; render(); }, 1100); }
+  else { c.mount.state = "off"; if (c.status?.fix === "Cancel") c.status = null; render(); }
+}
+function mainAction(c) {
+  if (tunnels(c).length) return tunnelUp(c) ? { label: "Disconnect", run: () => tunnels(c).forEach((t) => setTunnel(c, t, false)) }
+    : { label: "Connect", run: () => tunnels(c).forEach((t) => setTunnel(c, t, true)) };
+  if (c.mount) return c.mount.state === "busy" ? { label: "Cancel", run: () => setMount(c, false) }
+    : mounted(c) ? { label: "Unmount", run: () => setMount(c, false) } : { label: "Mount", run: () => setMount(c, true) };
+  if (c.terminal) return { label: "Terminal", run: () => openTerminal(c) };
+  if (c.browse.some((b) => !b.scp)) return { label: "Browse", run: () => browse(c, c.browse.find((b) => !b.scp)) };
+  return null;
+}
+function openTerminal(c) { c.termReady = true; render(); toast(`Terminal opened for ${c.id}`); }
+function browse(c, b) { c.browsing = true; render(); toast(`File browser: ${c.id} – ${b.name} (${b.path})`); }
+function fixStatus(id) {
+  const c = find(id), s = c.status;
+  if (!s) return;
+  if (s.fix === "Retry") tunnels(c).forEach((t) => setTunnel(c, t, true));
+  else if (s.fix === "Cancel") setMount(c, false);
+  else toast("Would open the pinned host key dialog (Remove from known_hosts …)");
+}
+function toggleTunnel(id, i) { const c = find(id), t = c.tunnels[i]; if (t.local) { toast(`Would open the Data page on ${t.target}`); return; } setTunnel(c, t, !(t.state === "on" || t.state === "busy")); }
+function toggleMount(id) { const c = find(id); setMount(c, !(c.mount.state === "on" || c.mount.state === "busy")); }
+function setAi(id, i, on) { const a = find(id).ai[i]; a.state = on ? "on" : "off"; render(); }
+function setAiAll(id, kindName, on) { find(id).ai.filter((a) => a.kind === kindName).forEach((a) => (a.state = on ? "on" : "off")); render(); }
+function favGroupToggle(gid) {
+  const g = data.favorites.find((x) => x.id === gid);
+  const allUp = g.members.every(entryUp);
+  g.members.forEach((k) => entrySet(k, !allUp));
+}
+
+// ---- rendering: one grid template for every row --------------------------------------------------------------
+// columns: ☆ | dot | name | modules | terminal | files browser | Finder | upload | main | …
+const empty = `<span></span>`;
+/** look: "" blue (usable) · "green" (running) · "wait" grey disabled (not yet) · "na" (the connection has no such module) */
+function cell(name, title, run, look = "", extra = "") {
+  if (look === "na") return `<span class="cell-c fx"><span class="ibtn na" title="${esc(title)}" aria-label="${esc(title)}">${icon(name)}</span></span>`;
+  return `<span class="cell-c fx"><button class="ibtn ${look === "green" ? "green" : look}" title="${esc(title)}" aria-label="${esc(title)}" ${look === "wait" ? "disabled" : ""}
+    onclick="event.stopPropagation(); ${run}" ${extra}>${icon(name)}${look.startsWith("badge") ? `<span class="badge">${look.slice(5)}</span>` : ""}</button></span>`;
+}
+function colHead() {
+  const h = (n, t) => `<span title="${t}">${icon(n)}</span>`;
+  return `<div class="grid colhead"><span></span><span></span><span class="l">Connection</span><span class="l">Modules</span>
+    ${h("term", "Terminal")}${h("browser", "File browser")}${h("folder", "Open the mount in Finder")}${h("upload", "Upload")}<span></span><span></span></div>`;
+}
+function nameCell(c) {
+  const st = c.status
+    ? `<span class="st ${c.status.kind}"><span class="t">${c.status.kind === "warn" ? "⚠︎ " : ""}${c.status.mod ? `<b>${esc(c.status.mod)}:</b> ` : ""}${esc(c.status.text)}</span>
+        <button class="link" style="font-size:11px" onclick="event.stopPropagation(); fixStatus('${c.id}')">${esc(c.status.fix)}</button>
+        ${c.status.kind === "err" ? `<button class="link" style="font-size:11px;color:var(--muted)" title="Dismiss" onclick="event.stopPropagation(); find('${c.id}').status=null; render()">✕</button>` : ""}</span>`
+    : c.mount?.state === "busy" ? "" : c.termBusy ? `<span class="st muted">Terminal: logging in…</span>` : "";
+  const marks = (c.jump ? icon("jump", "tiny") : "") + (c.personal ? icon("person", "tiny") : "");
+  return `<span class="nm" title="${esc(c.host)}"><span class="l1"><span class="n">${esc(c.id)}</span>${marks}<span class="host">${esc(c.host)}</span></span>${st}</span>`;
+}
+const caret = (id, what, i) => `<button class="mcar" title="Module menu: port, copy, log, favorites (right click on the chip)" aria-label="Module menu" onclick="event.stopPropagation(); openChipMenu(event, '${id}', '${what}', ${i})">${icon("chev")}</button>`;
+function chips(c) {
+  const out = c.tunnels.map((t, i) => {
+    const key = `${c.id}+${t.name}`;
+    const star = !t.local && isFav(key) ? icon("star", "fill favmark") : "";
+    if (t.local) return `<span class="mchipw"><button class="mchip local" title="${esc(`SQLite on this computer – ${t.target}; no tunnel needed. Click: open in Data`)}" onclick="event.stopPropagation(); toggleTunnel('${c.id}', ${i})" oncontextmenu="openChipMenu(event, '${c.id}', 't', ${i})">${icon(t.icon)}${esc(t.name)}<span class="p">local</span></button>${caret(c.id, "t", i)}</span>`;
+    const cls = { on: "on", busy: "busy", err: "err", off: "" }[t.state];
+    const open = t.open && t.state === "on" ? `<button class="mopen" title="Open ${esc(t.open)}" onclick="event.stopPropagation(); toast('Browser: ${esc(t.open)}')">${icon("globe")}Open</button>` : "";
+    return `<span class="mchipw"><button class="mchip ${cls}" title="${esc(`${t.name}: 127.0.0.1:${t.port} → ${t.target} – click: only this module`)}" onclick="event.stopPropagation(); toggleTunnel('${c.id}', ${i})" oncontextmenu="openChipMenu(event, '${c.id}', 't', ${i})">${icon(t.icon)}${esc(t.name)}<span class="p">:${t.port}</span>${star}</button>${caret(c.id, "t", i)}</span>${open}`;
+  });
+  if (c.mount) {
+    const star = isFav(`${c.id}:mount`) ? icon("star", "fill favmark") : "";
+    out.push(`<span class="mchipw"><button class="mchip ${{ on: "on", busy: "busy", off: "" }[c.mount.state]}" title="${esc(`Mount ${c.mount.endpoint} → ${c.mount.point || c.mount.path} – click: mount / unmount`)}" onclick="event.stopPropagation(); toggleMount('${c.id}')" oncontextmenu="openChipMenu(event, '${c.id}', 'm', 0)">${icon("drive")}mount${star}</button>${caret(c.id, "m", 0)}</span>`);
+  }
+  if (opts.ai === "chip" && c.ai?.length) {
+    for (const k of ["logs", "files"]) {
+      const l = c.ai.filter((a) => a.kind === k);
+      if (!l.length) continue;
+      const on = l.filter((a) => a.state === "on").length;
+      const cls = on === l.length ? "on" : on ? "part" : "";
+      const label = l.length === 1 ? l[0].name : `${k === "logs" ? "Logs" : "Files"} ${on}/${l.length}`;
+      const star = l.some((a) => isFav(`${c.id}:ai:${k}/${a.name}`)) ? icon("star", "fill favmark") : "";
+      out.push(`<button class="mchip ${cls}" title="AI access to ${k} – click for the sources" onclick="event.stopPropagation(); openAiMenu(event, '${c.id}', '${k}')">${icon("sparkles")}${esc(label)}${star}</button>`);
+    }
+  }
+  return out.join("");
+}
+function starCell(c) {
+  const keys = entriesOf(c).map((e) => e.key);
+  const whole = isFav(c.id), some = keys.some(isFav);
+  const cls = whole ? "on" : some ? "part" : "";
+  const title = whole ? "Whole connection in favorites – click for the modules" : some ? "Some modules in favorites – click to choose" : "Add to favorites – the whole connection or single modules";
+  return `<span class="cell-c"><button class="ibtn star ${cls}" title="${title}" aria-label="Favorites" onclick="event.stopPropagation(); openFavMenu(event, '${c.id}')">${icon("star", whole ? "fill" : "")}</button></span>`;
+}
+function rowAfter(c) {
+  const states = [...tunnels(c).map((t) => t.state), c.mount?.state].filter(Boolean);
+  const dot = states.includes("err") ? "err" : states.includes("busy") ? "busy" : states.includes("on") || termUp(c) ? "on" : "";
+  const m = mainAction(c);
+  const key = `c:${c.id}`;
+  const usable = c.browse.filter((b) => !b.scp);
+  const browserCell = !c.browse.length ? cell("browser", "No files module – add one in Connections to browse files", "", "na")
+    : !usable.length ? cell("browser", "SCP only – the file browser needs SFTP (AI file access works)", "", "na")
+    : usable.length === 1 ? cell("browser", `File browser: ${usable[0].path}`, `browse(find('${c.id}'), find('${c.id}').browse[0])`, c.browsing ? "green" : "")
+    : cell("browser", `File browser – ${usable.length} targets`, `openBrowseMenu(event, '${c.id}')`, c.browsing ? "green" : `badge${usable.length}`);
+  return `<div class="grid crow" tabindex="0" data-key="${key}" data-id="${c.id}" onkeydown="rowKey(event, '${key}')" oncontextmenu="openRowMenu(event, '${c.id}')"
+      ondragover="dragOver(event, '${c.id}')" ondragleave="this.classList.remove('drop')" ondrop="dropFiles(event, '${c.id}')">
+    ${starCell(c)}
+    <span class="cell-c"><span class="dot ${dot}"></span></span>
+    ${nameCell(c)}
+    <span class="mchips">${chips(c)}</span>
+    ${c.terminal ? cell("term", termUp(c) ? "Terminal connected – click: new window, right click: close the connection" : "Open terminal", `openTerminal(find('${c.id}'))`, termUp(c) ? "green" : "", `oncontextmenu="termMenu(event, '${c.id}')"`)
+      : cell("term", "No terminal module – this connection is for files / tunnels only", "", "na")}
+    ${browserCell}
+    ${c.mount ? cell("folder", mounted(c) ? `Show ${c.mount.point || c.mount.path} in Finder` : "Open in Finder – after the mount", `toast('Finder: ${esc(c.mount.path)}')`, mounted(c) ? "" : "wait")
+      : cell("folder", "No mount module", "", "na")}
+    ${c.mount ? cell("upload", mounted(c) ? "Upload… (or drop files on this row)" : "Upload – after the mount", `toast('Upload to ${c.id}…')`, mounted(c) ? "" : "wait")
+      : cell("upload", "No mount module – uploads go through a mount", "", "na")}
+    ${m ? `<button class="btn" onclick="event.stopPropagation(); mainAction(find('${c.id}')).run()">${m.label}</button>` : empty}
+    <span class="cell-c"><button class="ibtn grey" title="More actions (right click)" aria-label="More actions" onclick="openRowMenu(event, '${c.id}')">${icon("more")}</button></span>
+  </div>` + (opts.ai === "rows" ? aiRows(c) : "");
+}
+function dragOver(e, id) { if (mounted(find(id))) { e.preventDefault(); e.currentTarget.classList.add("drop"); } }
+function dropFiles(e, id) {
+  e.preventDefault(); e.currentTarget.classList.remove("drop");
+  const n = e.dataTransfer?.files?.length || 1;
+  toast(`Upload of ${n} item${n > 1 ? "s" : ""} to ${find(id).mount.endpoint.split(":").pop()} on ${id}`);
+}
+/** AI sub-rows (switch on top): one source = one row; two or more of a kind fold into one row (like today). */
+function aiRows(c) {
+  if (!c.ai?.length) return "";
+  const out = [];
+  const subStar = (key) => `<span class="cell-c"><button class="ibtn star ${isFav(key) ? "on" : ""}" title="Favorites" onclick="event.stopPropagation(); toggleEntry('${key}')">${icon("star", isFav(key) ? "fill" : "")}</button></span>`;
+  for (const k of ["logs", "files"]) {
+    const list = c.ai.map((a, i) => ({ a, i })).filter((x) => x.a.kind === k);
+    if (!list.length) continue;
+    const ic = k === "logs" ? "log" : "folder";
+    if (list.length === 1) { out.push(aiRow(c, list[0].a, list[0].i, ic, false, subStar)); continue; }
+    const on = list.filter((x) => x.a.state === "on").length;
+    const fk = `${c.id}/${k}`;
+    const open = openFolds.has(fk);
+    const key = `f:${fk}`;
+    out.push(`<div class="grid crow sub" tabindex="0" data-key="${key}" onkeydown="rowKey(event, '${key}')">
+      ${subStar(`${c.id}:ai:${k}`)}
+      <span class="cell-c"><span class="dot ring ${on ? "on" : ""}"></span></span>
+      <span class="nm"><button class="fold" onclick="toggleFold('${fk}')" aria-expanded="${open}">${icon("chev", `chev ${open ? "open" : ""}`)}${icon(ic)}<span>${k === "logs" ? "Logs" : "Files"}</span><span style="color:var(--muted)">${list.length}</span></button></span>
+      <span class="mchips"><span class="mchip ${on === list.length ? "on" : on ? "part" : ""}" style="cursor:default">${icon("sparkles")}AI ${on}/${list.length}</span></span>
+      ${empty}${empty}${empty}${empty}
+      <button class="btn" onclick="setAiAll('${c.id}', '${k}', ${on !== list.length})">${on === list.length ? "End All" : "Access All"}</button>
+      <span></span></div>`);
+    if (open) list.forEach((x) => out.push(aiRow(c, x.a, x.i, ic, true, subStar)));
+  }
+  if (out.length) out[out.length - 1] = out[out.length - 1].replace('class="grid crow sub"', 'class="grid crow sub last"');
+  return out.join("");
+}
+function aiRow(c, a, i, ic, nested, subStar) {
+  const key = `a:${c.id}/${i}`;
+  return `<div class="grid crow sub" tabindex="0" data-key="${key}" onkeydown="rowKey(event, '${key}')">
+    ${subStar(`${c.id}:ai:${a.kind}/${a.name}`)}
+    <span class="cell-c"><span class="dot ring ${a.state === "on" ? "on" : ""}"></span></span>
+    <span class="nm" ${nested ? 'style="padding-left:32px"' : ""}><span class="l1">${icon(ic)}<span>${esc(a.name)}</span><span class="host">${esc(a.target)}</span></span></span>
+    <span class="mchips"><span class="mchip ${a.state === "on" ? "on" : ""}" style="cursor:default">${icon("sparkles")}AI</span></span>
+    ${empty}${empty}${empty}${empty}
+    <button class="btn" onclick="setAi('${c.id}', ${i}, ${a.state !== "on"})">${a.state === "on" ? "End Access" : "Access"}</button>
+    <span></span></div>`;
+}
+function favRow(g) {
+  const up = g.members.filter(entryUp).length;
+  const busy = g.members.some((k) => { const c = find(idOf(k)); return c.tunnels.some((t) => t.state === "busy") || c.mount?.state === "busy"; });
+  const all = up === g.members.length && g.members.length;
+  const key = `g:${g.id}`;
+  return `<div class="grid crow" tabindex="0" data-key="${key}" onkeydown="rowKey(event, '${key}')">
+    <span class="cell-c"><span class="ibtn star on" style="cursor:default">${icon("star", "fill")}</span></span>
+    <span class="cell-c"><span class="dot ${busy ? "busy" : all ? "on" : ""}"></span></span>
+    <span class="nm"><span class="l1"><span class="n">${esc(g.name)}</span><span style="color:var(--muted);font-size:11px">${up}/${g.members.length}</span></span></span>
+    <span class="mchips" style="color:var(--muted);font-size:11px">${g.members.map((k) => `<span style="white-space:nowrap;${entryUp(k) ? "color:var(--green)" : ""}">${esc(entryLabel(k))}</span>`).join(" · ")}</span>
+    ${empty}${empty}${empty}${empty}
+    <button class="btn" onclick="favGroupToggle('${g.id}')">${all ? "Disconnect" : "Connect"}</button>
+    <span class="cell-c"><button class="ibtn grey" title="Rename, remove …" onclick="toast('Favorites group menu – unchanged')">${icon("more")}</button></span></div>`;
+}
+function rowBefore(c) {
+  const t = c.tunnels[0];
+  const ic = (n, col = "") => `<span class="ibtn" style="${col}">${icon(n)}</span>`;
+  const sub = c.mount ? `SFTP ${c.mount.endpoint}` : t ? `${c.host} → ${t.target}` : c.host;
+  const main = mainAction(c);
+  const ai = (c.ai ?? []).length ? `<div class="orow" style="min-height:30px;padding-left:24px"><span class="dot"></span><span class="col"><span>${c.ai.length > 1 ? `${c.ai[0].kind === "logs" ? "Logs" : "Files"} ${c.ai.length} ›` : esc(c.ai[0].name)}</span></span><span class="sub">AI ${c.ai.filter((a) => a.state === "on").length}/${c.ai.length}</span>${ic("star", "color:var(--muted)")}<button class="btn">${c.ai.length > 1 ? "Access All" : "Access"}</button></div>` : "";
+  return `<div class="orow"><span class="dot ${connUp(c) ? "on" : c.status?.kind === "err" ? "err" : ""}"></span>
+    <span class="col"><span>${esc(c.id)}</span><span class="sub">${esc(sub)}</span>
+    ${c.status ? `<span class="sub" style="color:var(--${c.status.kind === "err" ? "red" : c.status.kind === "warn" ? "orange" : "muted"})">${esc(c.status.text)}</span>` : ""}</span>
+    ${t ? `<span class="sub">${t.name}</span><span class="port">${t.port ?? "—"}</span>` : ""}
+    ${c.mount ? `<span class="sub">user</span><span class="field">firstname.lastname</span><span class="sub">mount</span><span class="field">/Users/demo/mnt</span>` : ""}
+    <span style="display:flex">${t ? ic("copy") : ""}${ic("star", isFav(c.id) ? "color:var(--star)" : "color:var(--muted)")}${c.mount ? ic("upload") + ic("log") : ""}${c.browse.length ? ic("transfer") : ""}${c.terminal ? ic("term") : ""}${c.mount ? ic("folder") : ""}</span>
+    ${main ? `<button class="btn" onclick="mainAction(find('${c.id}')).run()">${main.label}</button>` : ""}</div>${ai}`;
+}
+const KINDS = [
+  { k: "tunnel", icon: "transfer", n: () => data.conns.reduce((a, c) => a + c.tunnels.filter((t) => t.state === "on").length, 0), test: tunnelUp, end: "Disconnect all tunnels", title: "tunnels" },
+  { k: "mount", icon: "drive", n: () => data.conns.filter(mounted).length, test: mounted, end: "Unmount all", title: "mounts" },
+  { k: "terminal", icon: "term", n: () => data.conns.filter(termUp).length, test: termUp, end: "Close terminal connections", title: "terminal connections" },
+  { k: "ai", icon: "sparkles", n: () => data.conns.reduce((a, c) => a + (c.ai ?? []).filter((x) => x.state === "on").length, 0), test: aiOpen, end: "End AI access", title: "AI access" },
+];
+function render() {
+  const q = $("filter").value.trim().toLowerCase();
+  const kk = KINDS.find((x) => x.k === kind);
+  const shown = data.conns.filter((c) => (!q || q.split("|").some((w) => w.trim() && (c.id + " " + c.host + " " + c.group).toLowerCase().includes(w.trim())))
+    && (!kk || kk.test(c)));
+  const groups = [...new Set(shown.map((c) => c.group))];
+  let html = "";
+  if (opts.variant === "after") {
+    html += colHead();
+    if (kk) html += `<div class="ghead"><span class="stitle">Only connections with ${kk.title}</span><span class="spacer"></span><button class="link" onclick="kind=null; render()">Show all</button></div>`;
+    if (!kk && !q) html += `<div class="ghead"><span class="stitle">Favorites</span></div>` + data.favorites.filter((g) => g.members.length).map(favRow).join("");
+  }
+  html += groups.map((g) => `<div class="ghead"><span class="stitle">${esc(g)}</span><span class="spacer"></span><button class="link" onclick="toast('Connect all of ${esc(g)}')">Connect all</button></div>`
+    + shown.filter((c) => c.group === g).map(opts.variant === "after" ? rowAfter : rowBefore).join("")).join("");
+  if (!shown.length) html += `<p style="color:var(--muted);padding:20px 4px">No connections match.</p>`;
+  $("list").innerHTML = html;
+  const ks = KINDS.filter((x) => x.n() > 0);
+  if (kind && !ks.some((x) => x.k === kind)) { kind = null; return render(); }
+  $("kchips").innerHTML = ks.map((x) => `<button class="kchip ${kind === x.k ? "on" : ""}" title="Show only these" onclick="kind = kind === '${x.k}' ? null : '${x.k}'; render()">${icon(x.icon)}${x.n()}</button>`).join("")
+    || `<span style="color:var(--muted);font-size:11px">Nothing active</span>`;
+  $("endbtn").disabled = !ks.length;
+  const active = data.conns.filter(connUp).length;
+  $("side-n").textContent = active ? `${active} active` : "";
+  if (focusKey) document.querySelector(`.crow[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+}
+function toggleFold(fk) { openFolds.has(fk) ? openFolds.delete(fk) : openFolds.add(fk); render(); }
+function applyView() {
+  document.body.classList.toggle("hosts-always", view.hosts === "always");
+  document.body.classList.toggle("icons-hover", view.icons === "hover");
+  document.body.classList.toggle("na-empty", view.unavailable === "hidden");
+  $("viewbtn").classList.toggle("on", view.icons === "always" || view.hosts === "always");
+  try { localStorage.setItem(STORE, JSON.stringify(view)); } catch { /* file:// without storage */ }
+}
+function setOpt(name, value) {
+  opts[name] = value;
+  const ids = { variant: ["after", "before"], ai: ["chip", "rows"] }[name];
+  const prefix = { variant: "v", ai: "a" }[name];
+  ids.forEach((v) => $(`${prefix}-${v}`).classList.toggle("on", v === value));
+  render();
+}
+function reset() { data = INITIAL(); kind = null; openFolds.clear(); $("filter").value = ""; render(); toast("Reset (view options stay saved)"); }
+
+// ---- menus ---------------------------------------------------------------------------------------------------
+let menuEl = null;
+function closeMenu() {
+  menuEl?.remove(); menuEl = null;
+  document.querySelectorAll(".crow.menu-open").forEach((r) => r.classList.remove("menu-open"));
+}
+const check = (on) => (on ? "check" : "check blank");
+function showMenu(x, y, items, keepOpen = false, row = null) {
+  closeMenu();
+  row?.classList.add("menu-open");
+  menuEl = document.createElement("div");
+  menuEl.className = "menu";
+  menuEl.setAttribute("role", "menu");
+  menuEl.innerHTML = items.map((it, i) => it === "-" ? "<hr>" : it.sec ? `<div class="sec">${esc(it.sec)}</div>`
+    : `<button class="m ${it.danger ? "danger" : ""}" role="menuitem" data-i="${i}" ${it.disabled ? "disabled" : ""} ${it.tip ? `title="${esc(it.tip)}"` : ""}>${icon(it.icon.split(" ")[0], it.icon.split(" ").slice(1).join(" "))}${esc(it.label)}${it.meta ? `<span class="meta">${esc(it.meta)}</span>` : ""}${it.k ? `<span class="k">${esc(it.k)}</span>` : ""}</button>`).join("");
+  document.body.appendChild(menuEl);
+  const r = menuEl.getBoundingClientRect();
+  menuEl.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menuEl.style.top = `${y + r.height > innerHeight - 8 ? Math.max(8, y - r.height) : y}px`;
+  menuEl.addEventListener("click", (e) => {
+    const b = e.target.closest("button.m"); if (!b) return;
+    const it = items[+b.dataset.i];
+    if (!keepOpen || it.close) closeMenu();
+    it.run?.();
+  });
+  menuEl.addEventListener("keydown", (e) => {
+    const all = [...menuEl.querySelectorAll("button.m:not(:disabled)")];
+    const i = all.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { all[(i + 1) % all.length].focus(); e.preventDefault(); }
+    if (e.key === "ArrowUp") { all[(i - 1 + all.length) % all.length].focus(); e.preventDefault(); }
+    if (e.key === "Escape") { closeMenu(); document.querySelector(`.crow[data-key="${CSS.escape(focusKey ?? "")}"]`)?.focus(); }
+  });
+  menuEl.querySelector("button.m:not(:disabled)")?.focus();
+}
+const anchor = (e) => { const r = e.currentTarget.getBoundingClientRect(); const row = e.currentTarget.closest?.(".crow") ?? null; return e.type === "contextmenu" && e.clientX ? [e.clientX, e.clientY, row] : [r.left, r.bottom + 3, row]; };
+function openViewMenu(e) {
+  e.stopPropagation();
+  const r = e.currentTarget.getBoundingClientRect();
+  const build = () => [
+    { sec: "View (saved)" },
+    { label: "Always show buttons", icon: check(view.icons === "always"), tip: "Off: terminal, files, Finder and upload show on hover / focus", run: () => { view.icons = view.icons === "always" ? "hover" : "always"; again(); } },
+    { label: "Always show host names", icon: check(view.hosts === "always"), tip: "Off: next to the name on hover; the filter finds them either way", run: () => { view.hosts = view.hosts === "always" ? "hover" : "always"; again(); } },
+    { label: "Show unavailable buttons", icon: check(view.unavailable === "shown"), tip: "Faint, dashed buttons for modules a connection does not have", run: () => { view.unavailable = view.unavailable === "shown" ? "hidden" : "shown"; again(); } },
+  ];
+  const again = () => { applyView(); showMenu(r.left, r.bottom + 3, build(), true); };
+  showMenu(r.left, r.bottom + 3, build(), true);
+}
+function openFavMenu(e, id) {
+  e.stopPropagation();
+  const [x, y, row] = anchor(e);
+  const build = () => {
+    const c = find(id);
+    const g = data.favorites.find((f) => f.id === favTarget);
+    return [
+      { sec: `Favorites “${g.name}”` },
+      ...entriesOf(c).map((en) => ({ label: en.label, meta: en.meta, icon: check(g.members.some((m) => covers(m, en.key))), run: () => { toggleEntry(en.key); again(); } })),
+      "-",
+      { sec: "Group" },
+      ...data.favorites.map((f) => ({ label: f.name, icon: f.id === favTarget ? "star fill" : "star blank", run: () => { favTarget = f.id; again(); } })),
+      { label: "New Favorites Group…", icon: "edit", close: true, run: () => toast("Would ask for the group name") },
+    ];
+  };
+  const again = () => showMenu(x, y, build(), true, row);
+  again();
+}
+function openChipMenu(e, id, what, i) {
+  e.preventDefault(); e.stopPropagation();
+  const [x, y, row] = anchor(e);
+  const c = find(id);
+  let items;
+  if (what === "t") {
+    const t = c.tunnels[i];
+    if (t.local) items = [
+      { sec: `${t.name} · SQLite on this computer` },
+      { label: "Open in Data", icon: "stack", run: () => toast(`Would open the Data page on ${t.target}`) },
+      { label: "Copy Path", icon: "copy", meta: t.target, run: () => toast(`Copied ${t.target}`) },
+    ];
+    else {
+      const key = `${id}+${t.name}`;
+      const on = t.state === "on";
+      items = [
+        { sec: `${t.name} → ${t.target}` },
+        { label: on || t.state === "busy" ? "Disconnect" : "Connect", icon: on ? "stop" : "transfer", run: () => toggleTunnel(id, i) },
+        ...(t.open ? [{ label: "Open in Browser", icon: "globe", meta: t.open, disabled: !on, run: () => toast(`Browser: ${t.open}`) }] : []),
+        ...(t.icon === "db" ? [{ label: "Open in Data", icon: "stack", run: () => toast(`Would open the Data page on ${id}/${t.name}`) }] : []),
+        "-",
+        { label: "Copy Address", icon: "copy", meta: `127.0.0.1:${t.port}`, run: () => toast(`Copied 127.0.0.1:${t.port}`) },
+        ...(t.icon === "db" ? [
+          { label: "Copy Client Command", icon: "copy", meta: "mysql -h 127.0.0.1 …", run: () => toast(`Copied mysql -h 127.0.0.1 -P ${t.port} -u <user> -p`) },
+          { label: "Copy JDBC URL", icon: "copy", run: () => toast(`Copied jdbc:mysql://127.0.0.1:${t.port}/`) },
+        ] : []),
+        { label: "Local Port…", icon: "edit", meta: `${t.port}`, disabled: on, tip: on ? "Disconnect first" : "Only on this computer", run: () => {
+          const v = prompt(`Local port of ${t.name} (empty = default)`, String(t.port));
+          if (v && /^\d+$/.test(v) && +v > 0 && +v < 65536) { t.port = +v; render(); }
+        } },
+        "-",
+        { label: isFav(key) ? "Remove from Favorites" : "Add to Favorites", icon: "star", run: () => toggleEntry(key) },
+        { label: "Show Log", icon: "log", meta: `tunnel-${key}.log`, run: () => toast(`Would show tunnel-${key}.log`) },
+      ];
+    }
+  } else {
+    const key = `${id}:mount`;
+    items = [
+      { sec: `mount ${c.mount.endpoint}` },
+      { label: mounted(c) ? "Unmount" : c.mount.state === "busy" ? "Cancel" : "Mount", icon: mounted(c) ? "eject" : "drive", run: () => toggleMount(id) },
+      { label: "Show in Finder", icon: "folder", disabled: !mounted(c), run: () => toast(`Finder: ${c.mount.path}`) },
+      { label: "Upload…", icon: "upload", disabled: !mounted(c), run: () => toast(`Upload to ${id}…`) },
+      { label: "Browse Files (SFTP endpoint)", icon: "browser", run: () => browse(c, { name: "mount endpoint", path: c.mount.endpoint }) },
+      "-",
+      { label: "User and Mount Point…", icon: "edit", meta: c.mount.point || c.mount.path, close: true, run: () => mountForm(x, y, id) },
+      { label: isFav(key) ? "Remove from Favorites" : "Add to Favorites", icon: "star", run: () => toggleEntry(key) },
+      { label: "Show SFTP Log", icon: "log", run: () => toast(`Would show mount-${id}.log`) },
+    ];
+  }
+  showMenu(x, y, items, false, row);
+}
+function mountForm(x, y, id) {
+  setTimeout(() => mountFormNow(x, y, id));
+}
+function mountFormNow(x, y, id) {
+  closeMenu();
+  const c = find(id);
+  menuEl = document.createElement("div");
+  menuEl.className = "form";
+  menuEl.innerHTML = `<div class="stitle">Your settings · ${esc(id)} mount</div>
+    <label>SFTP user<input id="fu" placeholder="firstname.lastname" value="${esc(c.mount.user)}"></label>
+    <label>Mount point<input id="fp" placeholder="${esc(c.mount.path)}" value="${esc(c.mount.point)}"></label>
+    <div class="row"><button class="link" onclick="$('fu').value=''; $('fp').value=''">Reset to defaults</button><span class="spacer"></span><button class="btn" onclick="find('${id}').mount.user=$('fu').value; find('${id}').mount.point=$('fp').value; closeMenu(); render(); toast('Saved – applies on the next mount')">Done</button></div>`;
+  document.body.appendChild(menuEl);
+  menuEl.style.left = `${Math.min(x, innerWidth - 300)}px`;
+  menuEl.style.top = `${y}px`;
+  menuEl.addEventListener("click", (e) => e.stopPropagation());
+  $("fu").focus();
+}
+function openBrowseMenu(e, id) {
+  const [x, y, row] = anchor(e);
+  const c = find(id);
+  showMenu(x, y, [{ sec: "File browser" }, ...c.browse.filter((b) => !b.scp).map((b) => ({ label: b.name, icon: b.name === "mount endpoint" ? "drive" : "browser", meta: b.path, run: () => browse(c, b) }))], false, row);
+}
+function termMenu(e, id) {
+  e.preventDefault(); e.stopPropagation();
+  const c = find(id);
+  showMenu(e.clientX, e.clientY, [
+    { label: "Open Terminal", icon: "term", run: () => openTerminal(c) },
+    { label: "Close Terminal Connection", icon: "x", disabled: !termUp(c), run: () => { c.termReady = false; render(); } },
+  ]);
+}
+function rowItems(c) {
+  const items = [];
+  const m = mainAction(c);
+  if (m) items.push({ label: m.label, icon: m.label === "Connect" ? "transfer" : m.label === "Disconnect" ? "stop" : m.label === "Mount" ? "drive" : "eject", run: m.run, k: "↩" });
+  if (tunnels(c).length > 1) {
+    items.push({ sec: "Modules" });
+    c.tunnels.forEach((t, i) => !t.local && items.push({ label: `${t.state === "on" ? "Disconnect" : "Connect"} ${t.name}`, meta: `:${t.port}`, icon: t.icon, run: () => toggleTunnel(c.id, i) }));
+  }
+  if (c.mount && tunnels(c).length) items.push({ label: mounted(c) ? "Unmount" : "Mount", icon: "drive", run: () => toggleMount(c.id) });
+  items.push("-");
+  if (c.terminal) items.push({ label: "Open Terminal", icon: "term", run: () => openTerminal(c) });
+  c.browse.filter((b) => !b.scp).forEach((b) => items.push({ label: c.browse.length > 1 ? `Browse ${b.name}` : "Browse Files", meta: b.path, icon: "browser", run: () => browse(c, b) }));
+  if (mounted(c)) {
+    items.push({ label: "Show in Finder", icon: "folder", run: () => toast(`Finder: ${c.mount.path}`) });
+    items.push({ label: "Upload…", icon: "upload", run: () => toast(`Upload to ${c.id}…`) });
+  }
+  items.push("-");
+  if (c.status?.fix === "Show Pinned Key…") items.push({ label: "Show Pinned Key…", icon: "warn", run: () => fixStatus(c.id) });
+  items.push({ label: "Copy Host", icon: "copy", meta: c.host.split(" ")[0], run: () => toast(`Copied ${c.host.split(" ")[0]}`) });
+  items.push({ label: "Favorites…", icon: "star", close: true, run: () => openFavMenu({ stopPropagation() {}, currentTarget: document.querySelector(`.crow[data-id="${c.id}"] .star`), type: "click" }, c.id) });
+  items.push({ label: "Edit in Connections", icon: "rack", run: () => toast(`Would open Connections with ${c.id} selected`) });
+  if (c.ai?.length) items.push({ label: "AI Sources", icon: "plug", run: () => toast("Would open AI Assistants → Sources") });
+  items.push({ label: "Show Log", icon: "log", meta: `session-${c.id}.log`, run: () => toast(`Would show the logs of ${c.id}`) });
+  return items;
+}
+function openRowMenu(e, id) {
+  e.preventDefault(); e.stopPropagation();
+  focusKey = `c:${id}`;
+  const row = document.querySelector(`.crow[data-id="${id}"]`);
+  const r = (e.currentTarget.classList?.contains("ibtn") ? e.currentTarget : row).getBoundingClientRect();
+  const x = e.type === "contextmenu" && e.clientX ? e.clientX : r.right - 240;
+  const y = e.type === "contextmenu" && e.clientY ? e.clientY : r.bottom + 3;
+  showMenu(x, y, rowItems(find(id)));
+  row?.classList.add("menu-open");
+}
+/** "chip in the row": the chip opens a menu with one switch per source (stays open). */
+function openAiMenu(e, id, k) {
+  const r = e.currentTarget.getBoundingClientRect();
+  const build = () => {
+    const c = find(id);
+    const list = c.ai.map((a, i) => ({ a, i })).filter((x) => x.a.kind === k);
+    const all = list.every((x) => x.a.state === "on");
+    return [
+      { sec: `AI access · ${k === "logs" ? "logs" : "file sources"}` },
+      ...list.map((x) => ({ label: x.a.name, meta: x.a.target, icon: check(x.a.state === "on"), run: () => { setAi(id, x.i, x.a.state !== "on"); reopen(); } })),
+      "-",
+      { label: all ? "End All" : "Access All", icon: "sparkles", run: () => { setAiAll(id, k, !all); reopen(); } },
+      { label: "Favorites…", icon: "star", close: true, run: () => openFavMenu({ stopPropagation() {}, currentTarget: document.querySelector(`.crow[data-id="${id}"] .star`), type: "click" }, id) },
+    ];
+  };
+  const reopen = () => showMenu(r.left, r.bottom + 3, build(), true);
+  e.stopPropagation();
+  reopen();
+}
+function openEndMenu(e) {
+  e.stopPropagation();
+  const r = e.currentTarget.getBoundingClientRect();
+  const items = KINDS.map((x) => ({ label: `${x.end}${x.n() ? ` (${x.n()})` : ""}`, icon: x.icon, disabled: !x.n(), run: () => endKind(x.k) }));
+  items.push("-", { label: "End everything", icon: "x", danger: true, run: () => KINDS.forEach((x) => endKind(x.k)) });
+  showMenu(r.right - 250, r.bottom + 3, items);
+}
+function endKind(k) {
+  for (const c of data.conns) {
+    if (k === "tunnel") c.tunnels.forEach((t) => { if (t.state && t.state !== "err") t.state = "off"; });
+    if (k === "mount" && c.mount) c.mount.state = "off";
+    if (k === "terminal") c.termReady = false;
+    if (k === "ai") (c.ai ?? []).forEach((a) => (a.state = "off"));
+  }
+  render();
+}
+function rowKey(e, key) {
+  const rows = [...document.querySelectorAll(".crow")];
+  const i = rows.findIndex((r) => r.dataset.key === key);
+  focusKey = key;
+  if (e.target !== e.currentTarget) return;
+  const go = (j) => { if (rows[j]) { focusKey = rows[j].dataset.key; rows[j].focus(); } e.preventDefault(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (key.startsWith("f:") && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+    const fk = key.slice(2);
+    if ((e.key === "ArrowRight") !== openFolds.has(fk)) toggleFold(fk);
+    e.preventDefault();
+  } else if (e.key === "Enter") { e.currentTarget.querySelector(".btn")?.click(); e.preventDefault(); }
+  else if (key.startsWith("c:") && (e.key === " " || (e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) {
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenu(r.right - 250, r.bottom + 2, rowItems(find(key.slice(2))));
+    e.currentTarget.classList.add("menu-open");
+  }
+}
+document.addEventListener("click", (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+document.addEventListener("focusin", (e) => { const r = e.target.closest?.(".crow"); if (r) focusKey = r.dataset.key; });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
+applyView();
+render();
+</script>
+</body>
+</html>

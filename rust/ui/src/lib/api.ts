@@ -238,7 +238,8 @@ export type MainPage =
   | "export"
   | "requirements";
 /** Sources page (AI Assistants): remote MCP servers, APIs, file sources. */
-export type SourcesSection = "remote" | "apis" | "files" | "logs";
+/** "review" = everything waiting for the user's review across remote servers and APIs (To Review). */
+export type SourcesSection = "review" | "remote" | "apis" | "files" | "logs";
 /** Settings window (ADR 0061): app behavior only. */
 export type SettingsTab = "general" | "logins" | "network" | "tools";
 
@@ -935,6 +936,8 @@ export interface RemoteServerView {
   fetched: string;
   tools: RemoteToolView[];
   pending: number;
+  /** Its waiting tools count for the sidebar badge and Sources → To Review (the source is in use). */
+  counted: boolean;
   /** Not encrypted: http:// to another machine without a tunnel (ADR 0046); null = fine. */
   warning: string | null;
 }
@@ -979,6 +982,8 @@ export interface ApiModuleView {
   specFormat: string;
   operations: ApiOperationView[];
   pending: number;
+  /** Its waiting operations count for the sidebar badge and Sources → To Review (AI access on, in use). */
+  counted: boolean;
   unusedRules: string[];
   /** null = the saved values are locked. */
   secretSaved: boolean | null;
@@ -1365,8 +1370,14 @@ export interface UiState {
   connectMapAll?: boolean;
   /** Connect: groups folded by the user (group names) – ADR 0066. */
   connectGroupsFolded?: string[];
-  /** Connect / menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. */
-  connectAiOpen?: string[];
+  /** Connect: the row buttons (terminal, file browser, Finder, upload) on hover (default) or always (plan 2026-12-19). */
+  connectButtons?: "hover" | "always";
+  /** Connect: host names next to the name on hover (default) or always. */
+  connectHosts?: "hover" | "always";
+  /** Connect: buttons of modules a connection does not have, faint and dashed (default) or hidden. */
+  connectUnavailable?: "shown" | "hidden";
+  /** Menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. Connect showed them as rows
+   *  too before its module chips (`connectAiOpen` of older settings files is ignored). */
   panelAiOpen?: string[];
   /** Menu bar panel: groups pinned open (group names). */
   panelPinned?: string[];

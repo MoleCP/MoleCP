@@ -5,6 +5,7 @@
 // reviewed, unchanged tools reach the AI assistant and the Data tab.
 import { computed, ref } from "vue";
 import { api, type RemoteServerView, type RemoteToolView, type ToolAccess } from "../../lib/api";
+import { toolChoice, toolDecisions, toolOpen } from "../../lib/review";
 import { wordsQuery } from "../../lib/search";
 import { thisDevice } from "../../lib/platform";
 import Icon from "../ui/Icon.vue";
@@ -36,23 +37,16 @@ async function run(what: string, f: () => Promise<RemoteServerView>) {
   }
 }
 const s = () => props.server;
-/** A new tool the server does not mark (no readOnlyHint) gets no suggestion: the MCP default would be "may write", and
- *  one "Confirm" took that for all 74 tools of a server, none reached the assistant (2026-12-15). The user chooses. */
-const open = (t: RemoteToolView) => t.state === "new" && t.readOnlyHint === null;
-const choice = (t: RemoteToolView): ToolAccess | null => choices.value[t.name] ?? (open(t) ? null : t.access);
+/** The rules (open tools, what "Confirm" sends) live in lib/review.ts – shared with Sources → To Review. */
+const open = toolOpen;
+const choice = (t: RemoteToolView): ToolAccess | null => toolChoice(t, choices.value);
 function choose(tool: string, access: ToolAccess) {
   choices.value = { ...choices.value, [tool]: access };
 }
-/** What "Confirm" sends: own choices, and the suggestions of the server-marked and changed tools – never an open one. */
-const changed = () =>
-  s().tools.filter((t) => choice(t) !== null && (t.state !== "confirmed" || choices.value[t.name] !== undefined));
+const changed = () => toolDecisions(s().tools, choices.value);
 const undecided = computed(() => s().tools.filter((t) => choice(t) === null).length);
 function confirm() {
-  const decisions = changed().flatMap((t) => {
-    const access = choice(t);
-    return access ? [{ tool: t.name, access }] : [];
-  });
-  void run("review", () => api.remoteMcpReview(s().key, decisions));
+  void run("review", () => api.remoteMcpReview(s().key, changed()));
 }
 const search = ref("");
 const shown = computed(() => {

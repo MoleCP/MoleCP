@@ -51,3 +51,39 @@ several pages via drag and drop", "ignore requirements, e.g. when I don't need M
 - **Ignorable Requirements:** a missing tool can be ignored (`ignoredRequirements` in `settings.json`); it then stays
   listed as "ignored" with its install command hidden and no longer raises the sidebar badge or the panel's Attention
   block. An installed tool is never shown as ignored; the entry stays so a later removal stays quiet.
+
+## Addendum 2026-12-19: Connect toolbar in one line, Sources → To Review
+Asked by the user from a list of navigation proposals (translated: "implement the active bar and the review inbox").
+- **Connect toolbar:** filter, List / Map, ⓘ (the former footer text, with the ticked count), then the panel's chips
+  per kind that is up (ADR 0071 – one implementation in `lib/activeKinds.ts`, used by both). A chip filters the list to
+  the connections with that kind (favorite groups hidden, folded groups open, switches to List); it drops when the
+  kind goes down. The four bulk buttons became one **End…** menu with counts plus **End everything** (AI access,
+  tunnels, mounts, terminals – one after another, like the single items). **Clear errors** is an icon button. Reason:
+  two toolbar rows with up to five buttons; the panel already had the compact form.
+- **To Review:** a Sources section, shown while reviews wait (or while it is open – no jump after Confirm), listing only
+  the waiting tools / operations of the sources the badge counts, with one Confirm that sends one review per source
+  through the existing commands. Which sources count exists once in Rust (`reviews::remote_counted` /
+  `api_counted`, shipped as `counted` on the views); what Confirm sends exists once in the UI (`lib/review.ts`, also
+  used by the cards). The panel's Attention line opens it. Rejected: a review queue across sources in the backend (new
+  commands, a second review path).
+
+## Addendum 2026-12-19 (2): Connect rows with module chips
+Designed with the user over three rounds of a clickable mockup (`.ai/plan/mockups/connect-rows.html`; translated
+feedback: "symbols of the same kind in the same column", "host names on hover", "chips in the row", "icons on hover
+by default, a saved button shows them always", "drop Copy address", "show buttons a connection never has, but
+differently", "don't lose per-module favorites or several file browser targets", "a full border around chip and ▾").
+- **One row per connection** in one grid (`.cgrid` in `style.css`): ☆ · status · name with status lines · module chips
+  · terminal · file browser · Finder · upload · main button · "…". The former module rows (several forwards), the SFTP
+  row under a server and the AI rows / fold rows are gone (`ConnectRow.vue`).
+- **Module chips** (`ForwardChip`, `MountChip`, `AiChip`): a click acts on that module only (ADR 0033 – one tunnel per
+  module); the ▾ / right click holds what had its own button before – Open, copy items, local port (a sheet with the
+  existing `ForwardPortField`), favorites, the module's log; the mount's user and mount point moved into a sheet.
+  AI access is one chip per kind with a switch per source (the fold state `connectAiOpen` is no longer used).
+- **☆ list** per connection (`lib/favorites.ts`, the former `FavoriteMenu` logic): every entry a group can hold,
+  toggled on its own, with a group choice when there are several; the backend still replaces overlapping entries.
+- **Button looks:** accent = usable, green = running, disabled = not yet (Finder before the mount), `.na-btn` (faint,
+  dashed, reason in the tooltip) = the connection has no such module. View options under the eye button, saved in
+  `ui` (`connectButtons`, `connectHosts`, `connectUnavailable`); default: buttons and hosts on hover, unavailable shown.
+- Menus gained section headers, a grey `meta` and items that keep the menu open (`MenuButton`, context menus).
+- Rejected: the "Copy address" column (copy lives in the chip menu); AI sources as sub-rows (kept only in the menu bar
+  panel); a detail view per connection.

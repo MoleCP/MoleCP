@@ -68,6 +68,8 @@ pub struct ApiModuleView {
     pub spec_format: String,
     pub operations: Vec<ApiOperationView>,
     pub pending: usize,
+    /// Its waiting operations count for the sidebar badge and Sources → To Review (`reviews::api_counted`).
+    pub counted: bool,
     /// Team rules that match no operation (typo hint).
     pub unused_rules: Vec<String>,
     /// Login values saved (names only): `None` = locked / unreadable.
@@ -149,6 +151,7 @@ fn view(core: &AppCore, ep: &ApiEndpoint) -> ApiModuleView {
             .map(|s| s.spec.format.title().to_owned())
             .unwrap_or_default(),
         pending: operations.iter().filter(|o| o.pending).count(),
+        counted: super::reviews::api_counted(&settings, ep),
         operations,
         unused_rules: unused,
         secret_saved: login.map(|l| l.secret),
