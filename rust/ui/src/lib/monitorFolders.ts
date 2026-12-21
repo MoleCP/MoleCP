@@ -38,6 +38,12 @@ export function showsCollapsed(check: MonitorCheckView, folder: MonitorFolderVie
   return level !== null && RANK[level] >= RANK[from];
 }
 
+/** A check that needs a look: a warning or worse, a missing login, a broken dependency – the menu bar panel's "Only
+ *  problems" (ADR 0071 addendum 2026-12-21). A notice, paused, waiting or locked check is not one. */
+export function isProblem(check: MonitorCheckView): boolean {
+  return ["blocker", "failure", "warning", "login", "broken"].includes(check.state);
+}
+
 export const SHOW_FROM_TITLE: Record<MonitorShowFrom, string> = {
   never: "Never",
   notice: "From Notice",

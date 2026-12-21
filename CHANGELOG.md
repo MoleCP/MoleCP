@@ -5,6 +5,14 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-21
+
+- **Menu bar panel, tidier**: click a section's title (Attention, Monitor, AI calls running, Recent, Favorites,
+  Active) to fold it – only the title with a count stays (Monitor: its counts per state). Drag a section by the handle
+  left of its title (or ↑ / ↓ on the handle) to change the order. Both are remembered.
+- **Monitor in the panel: Only problems**: the button on the Monitor title shows only the checks with a warning or
+  worse, a missing login or a broken dependency, grouped by folder – or one "All OK" line when nothing is wrong.
+
 ### Build 2026-12-20
 
 - **Minimized windows come back**: opening the main window or the Activity window from the menu bar (e.g.

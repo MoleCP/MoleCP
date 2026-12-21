@@ -1381,6 +1381,12 @@ export interface UiState {
   panelAiOpen?: string[];
   /** Menu bar panel: groups pinned open (group names). */
   panelPinned?: string[];
+  /** Menu bar panel: order of its sections (`lib/panelSections.ts`, ADR 0071 addendum 2026-12-21). */
+  panelSectionOrder?: string[];
+  /** Menu bar panel: folded sections – only their title line with a count stays. */
+  panelSectionsFolded?: string[];
+  /** Menu bar panel: the Monitor section shows only checks with a problem (warning and worse, login missing, broken). */
+  panelMonitorProblems?: boolean;
   /** Monitor: expanded folders (folder ids) – ADR 0058 addendum 2026-12-19. */
   monitorFoldersOpen?: string[];
 }
