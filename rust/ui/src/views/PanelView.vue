@@ -11,7 +11,9 @@ import { useAppUpdate } from "../lib/appUpdate";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
-import { groupChecks, showsCollapsed, summarize } from "../lib/monitorFolders";
+import { groupChecks, isProblem, showsCollapsed, summarize } from "../lib/monitorFolders";
+import { reorderShown, SECTION_TITLE, sectionOrder, type PanelSection } from "../lib/panelSections";
+import { useDragSort } from "../lib/dragSort";
 import type { MonitorFolderView, SourcesSection } from "../lib/api";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
@@ -232,18 +234,38 @@ function openAttention(a: { page: MainPage; section?: SourcesSection; retry?: bo
 // Monitor folders (ADR 0058 addendum 2026-12-19): each folder as its settings say – every check, a drop-down that shows
 // only its "always show" checks until clicked (open until the app quits), one line, or nothing. Hidden while no folder
 // is shown; the checks without a folder stay out (Attention lists the failing ones).
+// "Only problems" (ADR 0071 addendum 2026-12-21): only the folders with a problem, each with just those checks – also
+// under a folder shown as one line; nothing wrong = one "All OK" line.
 const panelOpen = ref(new Set<string>());
-const monitorFolders = computed(() => {
-  if (!st.settings?.monitorEnabled) return [];
-  return groupChecks(mon.view)
-    .filter((g): g is typeof g & { folder: MonitorFolderView } => !!g.folder && g.folder.panel !== "hidden")
+const shownMonitorGroups = computed(() =>
+  st.settings?.monitorEnabled
+    ? groupChecks(mon.view).filter((g): g is typeof g & { folder: MonitorFolderView } => !!g.folder && g.folder.panel !== "hidden")
+    : [],
+);
+const monitorProblems = computed(() => st.ui("panelMonitorProblems") === true);
+const monitorFolders = computed(() =>
+  shownMonitorGroups.value
     .map((g) => {
       const f = g.folder;
+      const summary = summarize(g.checks);
+      if (monitorProblems.value) return { folder: f, open: true, checks: g.checks.filter(isProblem), summary, dropdown: false };
       const open = f.panel === "expanded" || panelOpen.value.has(f.id);
       const checks = f.panel === "line" ? [] : open ? g.checks : g.checks.filter((c) => showsCollapsed(c, f));
-      return { folder: f, open, checks, summary: summarize(g.checks), dropdown: f.panel === "dropdown" };
-    });
+      return { folder: f, open, checks, summary, dropdown: f.panel === "dropdown" };
+    })
+    .filter((g) => !monitorProblems.value || g.checks.length),
+);
+/** All checks of the shown folders – the folded Monitor title and the "All OK" line count them. */
+const monitorSummary = computed(() => summarize(shownMonitorGroups.value.flatMap((g) => g.checks)));
+/** The one line of "Only problems" while nothing is wrong. */
+const monitorOkLine = computed(() => {
+  const sum = monitorSummary.value;
+  if (!sum.worst) return "Not checked yet";
+  return sum.text.startsWith("All OK") ? sum.text : `No problems · ${sum.text}`;
 });
+function toggleMonitorProblems() {
+  st.setUi("panelMonitorProblems", !monitorProblems.value);
+}
 function togglePanelFolder(f: MonitorFolderView) {
   const next = new Set(panelOpen.value);
   if (next.has(f.id)) next.delete(f.id);
@@ -267,6 +289,62 @@ watch(
 onBeforeUnmount(() => {
   if (following) act.detach();
 });
+// Sections (ADR 0071 addendum 2026-12-21): folded by a click on the title, sorted by dragging its handle – both kept
+// in the settings. Only sections with something to show take part; a hidden one keeps its place (`reorderShown`).
+// Connections keeps its title click (pin / fold all groups – user 2026-12-03) and is never folded.
+const order = computed(() => sectionOrder(st.ui("panelSectionOrder")));
+const foldedSections = computed(() => new Set(st.ui("panelSectionsFolded") ?? []));
+const isFolded = (id: PanelSection) => id !== "connections" && foldedSections.value.has(id);
+function toggleFold(id: PanelSection) {
+  const next = new Set(foldedSections.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  st.setUi("panelSectionsFolded", [...next]);
+}
+function hasSection(id: PanelSection): boolean {
+  switch (id) {
+    case "attention":
+      return attention.value.length > 0;
+    case "monitor":
+      return shownMonitorGroups.value.length > 0;
+    case "ai":
+      return aiRunning.value.length > 0;
+    case "recent":
+      return recentRows.value.length > 0;
+    case "favorites":
+      return !!d.value?.favorites.length;
+    case "active":
+      return active.value.length > 0;
+    case "connections":
+      return true; // also its notes "No connections yet" / "No connection of team …"
+  }
+}
+const shownSections = computed(() => order.value.filter(hasSection));
+function sectionTitle(id: PanelSection): string {
+  if (id === "active" && activeFilter.value) return `${SECTION_TITLE.active} · ${KIND_TITLE[activeFilter.value]}`;
+  return SECTION_TITLE[id];
+}
+/** The number a folded title shows (Monitor shows its counts per state instead). */
+function sectionCount(id: PanelSection): number | null {
+  switch (id) {
+    case "attention":
+      return attention.value.length;
+    case "ai":
+      return aiRunning.value.length;
+    case "recent":
+      return recentRows.value.length;
+    case "favorites":
+      return d.value?.favorites.length ?? 0;
+    case "active":
+      return active.value.length;
+    default:
+      return null;
+  }
+}
+const sorter = useDragSort((from, to) => st.setUi("panelSectionOrder", reorderShown(order.value, shownSections.value, from, to)));
+const sortClass = (i: number) =>
+  sorter.state.value ? { "sort-moving": sorter.state.value.from === i, "sort-before": sorter.lineBefore(i), "sort-after": sorter.lineAfter(i) } : {};
+
 // Running calls with Stop (ADR 0071): the elapsed time ticks once a second while one runs; "Recent" ages per minute.
 const aiRunning = computed(() => (ps.value.aiRunning && d.value?.activityEnabled ? act.running.slice(0, 4) : []));
 let lastMinute = 0;
@@ -330,7 +408,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recentRows.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join()], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recentRows.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -409,7 +487,7 @@ const update = useAppUpdate();
     <PanelNetworkBanner v-if="ps.networkBanner" />
     <div class="divider" />
 
-    <div ref="content" class="list scroll">
+    <div ref="content" class="list scroll" data-sort-list>
       <template v-if="search.trim()">
         <div v-if="!results.length" class="muted pad">No server matches “{{ search }}”.</div>
         <template v-else>
@@ -428,90 +506,131 @@ const update = useAppUpdate();
         </template>
       </template>
       <template v-else>
-        <template v-if="attention.length">
-          <div class="title section-title">Attention</div>
-          <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="openAttention(a)">
-            <Icon :name="a.key === 'reviews' ? 'checklist' : 'warning'" :style="{ color: a.color }" />
-            <span class="ellipsis">{{ a.text }}</span>
-            <span class="spacer" />
-            <span v-if="a.retry" class="link small">Retry all</span>
-            <Icon v-else name="chevronRight" :size="10" class="muted" />
-          </button>
-        </template>
-        <template v-if="monitorFolders.length">
-          <div class="title section-title">Monitor</div>
-          <template v-for="g in monitorFolders" :key="g.folder.id">
+        <section v-for="(id, i) in shownSections" :key="id" class="sec" data-sort-row :class="sortClass(i)">
+          <div v-if="id !== 'connections' || serverGroups.length" class="sec-head row">
             <button
-              class="attention row mfolder"
-              :aria-expanded="g.dropdown ? g.open : undefined"
-              v-tip="g.dropdown ? (g.open ? 'Collapse – only the “always show” checks stay' : 'Show every check of the folder') : 'Opens Monitor'"
-              @click="g.dropdown ? togglePanelFolder(g.folder) : api.openMainWindow('monitor')"
+              v-if="shownSections.length > 1"
+              class="sort-handle"
+              aria-label="Move section"
+              v-tip="'Drag to move this section (↑ / ↓) – the order is kept'"
+              @pointerdown="sorter.start($event, i)"
+              @keydown="sorter.key($event, i, shownSections.length)"
+            ><Icon name="grip" :size="10" /></button>
+            <button
+              v-if="id === 'connections'"
+              class="title section-title pin-all"
+              :aria-pressed="allPinned"
+              v-tip="allPinned ? 'Fold all groups' : 'Open all groups and keep them open'"
+              @click="togglePinAll"
             >
-              <Icon v-if="g.dropdown" name="chevronRight" :size="10" class="muted mchev" :class="{ turned: g.open }" />
-              <span v-else class="mchev-gap" />
-              <Icon name="folder" :size="13" :style="{ color: g.folder.color && g.summary.worst && g.summary.worst !== 'ok' ? STATE_LOOK[g.summary.worst].color : 'var(--muted)' }" />
-              <span class="ellipsis fname">{{ g.folder.name }}</span>
-              <span class="spacer" />
-              <span class="mcounts row">
-                <span v-for="k in g.summary.counts.filter((x) => x.state !== 'paused' && x.state !== 'pending')" :key="k.state" class="row" :style="{ color: k.state === 'ok' ? 'var(--muted)' : STATE_LOOK[k.state].color }" v-tip="STATE_LOOK[k.state].title">
+              <span>Connections{{ team ? ` · ${team}` : "" }}</span>
+              <Icon :name="allPinned ? 'pin' : 'chevronRight'" :size="10" :class="{ rot: !allPinned }" />
+            </button>
+            <button
+              v-else
+              class="title section-title fold-title"
+              :aria-expanded="!isFolded(id)"
+              v-tip="isFolded(id) ? 'Show this section' : 'Fold this section – only its title stays'"
+              @click="toggleFold(id)"
+            >
+              <Icon name="chevronRight" :size="9" class="fchev" :class="{ turned: !isFolded(id) }" />
+              <span class="ellipsis">{{ sectionTitle(id) }}</span>
+            </button>
+            <template v-if="isFolded(id)">
+              <span v-if="id === 'monitor'" class="mcounts row head-counts">
+                <span v-for="k in monitorSummary.counts.filter((x) => x.state !== 'paused' && x.state !== 'pending')" :key="k.state" class="row" :style="{ color: k.state === 'ok' ? 'var(--muted)' : STATE_LOOK[k.state].color }" v-tip="STATE_LOOK[k.state].title">
                   <Icon :name="STATE_LOOK[k.state].icon" :size="10" />{{ k.count }}
                 </span>
               </span>
-            </button>
-            <button v-for="c in g.checks" :key="c.id" class="attention row mcheck" v-tip="`${c.summary} – opens Monitor`" @click="api.openMainWindow('monitor')">
-              <Icon :name="STATE_LOOK[c.state].icon" :size="11" :style="{ color: STATE_LOOK[c.state].color }" />
-              <span class="ellipsis">{{ c.name }}</span>
-              <span class="spacer" />
-              <span class="small ellipsis msum" :style="{ color: ['ok', 'paused', 'pending', 'waiting', 'broken', 'locked'].includes(c.state) ? 'var(--muted)' : STATE_LOOK[c.state].color }">{{ c.summary }}</span>
-            </button>
-          </template>
-        </template>
-        <template v-if="aiRunning.length">
-          <div class="title section-title">AI Assistants · running</div>
-          <div v-for="e in aiRunning" :key="e.id" class="airun row" v-tip="`${e.client || 'AI assistant'}: ${e.tool}${e.request ? `\n${e.request}` : ''}`">
-            <span class="dot small-dot violet" />
-            <span class="ellipsis tool">{{ e.tool }}</span>
-            <span class="muted small ellipsis">{{ e.target ?? "" }}</span>
-            <span class="spacer" />
-            <span class="muted small digits">{{ elapsed(e.time) }}</span>
-            <button class="btn small stop" :aria-label="`Stop ${e.tool}`" v-tip="'Stop this call – the assistant gets “Cancelled by the user”'" @click="stopCall(e.id)">Stop</button>
+              <span v-else class="muted small head-counts digits">{{ sectionCount(id) }}</span>
+            </template>
+            <button
+              v-else-if="id === 'monitor'"
+              class="mfilter row"
+              :class="{ on: monitorProblems }"
+              :aria-pressed="monitorProblems"
+              aria-label="Only problems"
+              v-tip="monitorProblems ? 'Showing only checks with a problem – click to show the folders as set in Monitor' : 'Show only checks with a problem (warning and worse, login missing, broken)'"
+              @click="toggleMonitorProblems"
+            ><Icon name="warning" :size="10" />Only problems</button>
           </div>
-        </template>
-        <template v-if="recentRows.length">
-          <div class="title section-title">Recent</div>
-          <PanelRecentRow v-for="r in recentRows" :key="r.key" :use="r.use" :server="r.server" :now="now" />
-        </template>
-        <template v-if="d?.favorites.length">
-          <div class="title section-title">Favorites</div>
-          <PanelFavoriteRow v-for="g in d.favorites" :key="g.id" :group="g" />
-        </template>
-        <template v-if="active.length">
-          <div class="title section-title">Active{{ activeFilter ? ` · ${KIND_TITLE[activeFilter]}` : "" }}</div>
-          <div class="indent"><PanelServerRow v-for="s in active" :key="s.id" :server="s" /></div>
-        </template>
-        <div v-if="d && !d.hasServers" class="muted pad">No connections yet – import them in the app.</div>
-        <div v-else-if="team && !serverGroups.length" class="muted pad">No connection of team “{{ team }}” is ticked for Connect.</div>
-        <template v-else-if="serverGroups.length">
-          <button
-            class="title section-title pin-all"
-            :aria-pressed="allPinned"
-            v-tip="allPinned ? 'Fold all groups' : 'Open all groups and keep them open'"
-            @click="togglePinAll"
-          >
-            <span>Connections{{ team ? ` · ${team}` : "" }}</span>
-            <Icon :name="allPinned ? 'pin' : 'chevronRight'" :size="10" :class="{ rot: !allPinned }" />
-          </button>
-          <PanelGroup
-            v-for="dep in serverGroups"
-            :key="dep.name"
-            :name="dep.name"
-            :servers="dep.items"
-            :pinned="pinned.has(dep.name)"
-            :hovered="hovered === dep.name"
-            @toggle-pin="togglePin(dep.name)"
-            @hover="hover(dep.name, $event)"
-          />
-        </template>
+          <template v-if="!isFolded(id)">
+            <template v-if="id === 'attention'">
+              <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="openAttention(a)">
+                <Icon :name="a.key === 'reviews' ? 'checklist' : 'warning'" :style="{ color: a.color }" />
+                <span class="ellipsis">{{ a.text }}</span>
+                <span class="spacer" />
+                <span v-if="a.retry" class="link small">Retry all</span>
+                <Icon v-else name="chevronRight" :size="10" class="muted" />
+              </button>
+            </template>
+            <template v-else-if="id === 'monitor'">
+              <button v-if="monitorProblems && !monitorFolders.length" class="attention row mfolder" v-tip="'Opens Monitor'" @click="api.openMainWindow('monitor')">
+                <span class="mchev-gap" />
+                <Icon name="checkCircle" :size="13" class="green" />
+                <span class="ellipsis muted">{{ monitorOkLine }}</span>
+              </button>
+              <template v-for="g in monitorFolders" :key="g.folder.id">
+                <button
+                  class="attention row mfolder"
+                  :aria-expanded="g.dropdown ? g.open : undefined"
+                  v-tip="g.dropdown ? (g.open ? 'Collapse – only the “always show” checks stay' : 'Show every check of the folder') : 'Opens Monitor'"
+                  @click="g.dropdown ? togglePanelFolder(g.folder) : api.openMainWindow('monitor')"
+                >
+                  <Icon v-if="g.dropdown" name="chevronRight" :size="10" class="muted mchev" :class="{ turned: g.open }" />
+                  <span v-else class="mchev-gap" />
+                  <Icon name="folder" :size="13" :style="{ color: g.folder.color && g.summary.worst && g.summary.worst !== 'ok' ? STATE_LOOK[g.summary.worst].color : 'var(--muted)' }" />
+                  <span class="ellipsis fname">{{ g.folder.name }}</span>
+                  <span class="spacer" />
+                  <span class="mcounts row">
+                    <span v-for="k in g.summary.counts.filter((x) => x.state !== 'paused' && x.state !== 'pending')" :key="k.state" class="row" :style="{ color: k.state === 'ok' ? 'var(--muted)' : STATE_LOOK[k.state].color }" v-tip="STATE_LOOK[k.state].title">
+                      <Icon :name="STATE_LOOK[k.state].icon" :size="10" />{{ k.count }}
+                    </span>
+                  </span>
+                </button>
+                <button v-for="c in g.checks" :key="c.id" class="attention row mcheck" v-tip="`${c.summary} – opens Monitor`" @click="api.openMainWindow('monitor')">
+                  <Icon :name="STATE_LOOK[c.state].icon" :size="11" :style="{ color: STATE_LOOK[c.state].color }" />
+                  <span class="ellipsis">{{ c.name }}</span>
+                  <span class="spacer" />
+                  <span class="small ellipsis msum" :style="{ color: ['ok', 'paused', 'pending', 'waiting', 'broken', 'locked'].includes(c.state) ? 'var(--muted)' : STATE_LOOK[c.state].color }">{{ c.summary }}</span>
+                </button>
+              </template>
+            </template>
+            <template v-else-if="id === 'ai'">
+              <div v-for="e in aiRunning" :key="e.id" class="airun row" v-tip="`${e.client || 'AI assistant'}: ${e.tool}${e.request ? `\n${e.request}` : ''}`">
+                <span class="dot small-dot violet" />
+                <span class="ellipsis tool">{{ e.tool }}</span>
+                <span class="muted small ellipsis">{{ e.target ?? "" }}</span>
+                <span class="spacer" />
+                <span class="muted small digits">{{ elapsed(e.time) }}</span>
+                <button class="btn small stop" :aria-label="`Stop ${e.tool}`" v-tip="'Stop this call – the assistant gets “Cancelled by the user”'" @click="stopCall(e.id)">Stop</button>
+              </div>
+            </template>
+            <template v-else-if="id === 'recent'">
+              <PanelRecentRow v-for="r in recentRows" :key="r.key" :use="r.use" :server="r.server" :now="now" />
+            </template>
+            <template v-else-if="id === 'favorites'">
+              <PanelFavoriteRow v-for="g in d?.favorites ?? []" :key="g.id" :group="g" />
+            </template>
+            <div v-else-if="id === 'active'" class="indent"><PanelServerRow v-for="s in active" :key="s.id" :server="s" /></div>
+            <template v-else-if="id === 'connections'">
+              <div v-if="d && !d.hasServers" class="muted pad">No connections yet – import them in the app.</div>
+              <div v-else-if="team && !serverGroups.length" class="muted pad">No connection of team “{{ team }}” is ticked for Connect.</div>
+              <template v-else>
+                <PanelGroup
+                  v-for="dep in serverGroups"
+                  :key="dep.name"
+                  :name="dep.name"
+                  :servers="dep.items"
+                  :pinned="pinned.has(dep.name)"
+                  :hovered="hovered === dep.name"
+                  @toggle-pin="togglePin(dep.name)"
+                  @hover="hover(dep.name, $event)"
+                />
+              </template>
+            </template>
+          </template>
+        </section>
       </template>
     </div>
 
@@ -569,9 +688,23 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .fill { flex: 1 1 0; min-height: 0; }
 .team { margin: 0 12px 8px; gap: 6px; }
 .team select { flex: 1; }
-.title { padding: 8px 14px 2px; font-size: 10px; }
+.title { padding: 8px 0 2px 14px; font-size: 10px; }
 /* the Connections title is a button: pins / folds all groups */
-.pin-all { display: flex; align-items: center; gap: 4px; width: 100%; border: none; background: none; text-align: left; cursor: default; }
+.pin-all { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; border: none; background: none; text-align: left; cursor: default; }
+/* Sections (ADR 0071 addendum 2026-12-21): the drag handle sits in the left margin and shows on the title's hover only
+   (the shared rule shows it on the whole row – a section is a big row) */
+.sec-head { position: relative; padding-right: 14px; gap: 6px; }
+.sec-head .sort-handle { position: absolute; left: 0; top: 6px; }
+.sec:hover .sort-handle:not(:focus-visible) { opacity: 0; }
+.sec .sec-head:hover .sort-handle { opacity: 1; }
+.fold-title { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; border: none; background: none; text-align: left; cursor: default; }
+.fold-title:hover { color: var(--fg); }
+.fchev { flex: none; transition: transform 0.12s; }
+.fchev.turned { transform: rotate(90deg); }
+.head-counts { padding-top: 6px; flex: none; }
+.mfilter { flex: none; gap: 3px; margin-top: 6px; height: 16px; padding: 0 5px; border: none; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; }
+.mfilter:hover { background: var(--row-hover); color: var(--fg); }
+.mfilter.on { background: var(--accent); color: #fff; }
 .pin-all:hover { color: var(--fg); }
 .pin-all .rot { transform: rotate(90deg); }
 .indent { padding: 0 14px; }

@@ -38,3 +38,25 @@ desktop): the shortcut on a real macOS / Linux / Windows desktop and the panel p
 
 **Rejected:** recent entries written by the web view (any window could forge them); a network-run timeout (no time
 heuristics, rule 15); a shortcut without a command modifier.
+
+## Addendum 2026-12-21: sections folded, sorted, Monitor "Only problems"
+
+**Context (translated):** "The menu bar looks too full – I'd like to fold Monitor and Recent, and change the order by
+drag and drop; the order must be remembered." Also wished: something like "show only errors".
+
+**Decision:**
+- The panel's list is sections (`lib/panelSections.ts`): attention, monitor, ai, recent, favorites, active,
+  connections. A click on the title folds one (`ui.panelSectionsFolded`) – the title stays with a count (Monitor: its
+  counts per state, like a folder line). Connections is never folded: its title keeps pinning / folding all groups
+  (user 2026-12-03).
+- Drag sorting with the shared pointer helper (`lib/dragSort.ts`, ↑ / ↓ on the handle); the order is
+  `ui.panelSectionOrder`. Only sections with content take part in a drag – a hidden one keeps its place next to its
+  neighbours (`reorderShown`); unknown ids are dropped and a section the saved order lacks goes behind its default
+  predecessor (`sectionOrder`), so later builds can add sections.
+- **Only problems** (`ui.panelMonitorProblems`, a toggle on the Monitor title – a quick action, no Settings switch):
+  folders with a problem (warning and worse, login missing, broken – `isProblem`) with just those checks, also under a
+  folder shown as one line; hidden folders stay hidden. Nothing wrong = one "All OK" line.
+- Everything is UI state in `settings.json` → `ui` – the engine keeps unknown `ui` keys, no Rust change.
+
+**Rejected:** a Settings page for the order (a drag where the sections are is one step); folding Connections (its
+title click is taken); hiding Attention in "Only problems" mode (it lists failures of checks without a folder too).
