@@ -2,6 +2,7 @@
 //! used (from the store or typed in) the app forgets them; afterwards saved values need the OS owner authentication
 //! (Touch ID / Mac password) – exactly one prompt per unlock. Active connections are not affected.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,8 @@ impl AuthSettings {
 #[derive(Debug, Default)]
 pub(crate) struct SecretLock {
     unlocked_until: Mutex<Option<Instant>>,
+    /// Locked by the user ("Lock"): holds with the timeout lock off too, until the next unlock.
+    by_user: AtomicBool,
 }
 
 impl SecretLock {
@@ -47,11 +50,22 @@ impl SecretLock {
     }
 
     pub(crate) fn is_unlocked(&self, settings: AuthSettings, now: Instant) -> bool {
-        !settings.lock_enabled || self.until().is_some_and(|until| until > now)
+        if settings.lock_enabled {
+            self.until().is_some_and(|until| until > now)
+        } else {
+            !self.by_user.load(Ordering::SeqCst)
+        }
+    }
+
+    /// The user locked: like [`Self::clear`], and it also holds while the timeout lock is off.
+    pub(crate) fn lock_by_user(&self) {
+        self.by_user.store(true, Ordering::SeqCst);
+        self.clear();
     }
 
     /// Starts the countdown (only if not already running).
     pub(crate) fn unlock(&self, settings: AuthSettings, now: Instant) {
+        self.by_user.store(false, Ordering::SeqCst);
         if !settings.lock_enabled {
             return;
         }
@@ -107,6 +121,14 @@ mod tests {
             lock_enabled: false,
             ..settings
         };
+        assert!(lock.is_unlocked(off, now) && lock.remaining(off, now).is_none());
+        lock.lock_by_user();
+        assert!(
+            !lock.is_unlocked(off, now),
+            "the user's lock holds without the timeout lock"
+        );
+        assert!(!lock.is_unlocked(settings, now) && !lock.is_expired(off, now));
+        lock.unlock(off, now);
         assert!(lock.is_unlocked(off, now) && lock.remaining(off, now).is_none());
         let zero = AuthSettings {
             lock_minutes: 0,

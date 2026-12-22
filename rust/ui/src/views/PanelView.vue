@@ -19,6 +19,7 @@ import { useDragSort } from "../lib/dragSort";
 import { recentRows } from "../lib/recent";
 import { memberRows } from "../lib/favoriteProgress";
 import type { MonitorFolderView, SourcesSection } from "../lib/api";
+import { LOCK_DISCONNECT_TIP } from "../lib/commands";
 import { panelHits, type OwnAction, type PanelHit } from "../lib/panelSearch";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
@@ -105,8 +106,9 @@ const ownActions = computed<OwnAction[]>(() => {
     i.divider || i.disabled || !i.action || !i.label || !i.icon ? [] : [{ id: `own:${i.label}`, title: i.label, detail: i.meta, icon: i.icon, words: ["end", "stop", "disconnect"], verb: "run", run: i.action }],
   );
   const lock = d.value?.lock;
-  if (lock?.enabled) {
-    if (o.lockRemaining !== null) list.push({ id: "own:lock", title: "Lock Now", icon: "lock", words: ["pin", "passphrase", "saved"], verb: "run", run: () => perform(api.lockNow) });
+  if (lock) {
+    list.push({ id: "own:lock-disconnect", title: "Lock and disconnect", icon: "lock", words: ["end", "stop", "everything", "pin", "passphrase"], verb: "run", run: () => perform(api.lockAndDisconnect) });
+    if (!o.locked) list.push({ id: "own:lock", title: "Lock Now", icon: "lock", words: ["pin", "passphrase", "saved"], verb: "run", run: () => perform(api.lockNow) });
     else list.push({ id: "own:unlock", title: "Unlock saved values", icon: "lockOpen", words: ["pin", "passphrase"], verb: "run", run: () => void api.secretsUnlock().catch(() => undefined) });
   }
   return list;
@@ -770,7 +772,7 @@ const update = useAppUpdate();
               v-tip="monitorProblems ? 'Showing only checks with a problem – click to show the folders as set in Monitor' : 'Show only checks with a problem (warning and worse, login missing, broken)'"
               @click="toggleMonitorProblems"
             ><Icon name="warning" :size="10" />Only problems</button>
-            <MenuButton v-if="id === 'active'" :items="endItems" button-class="mfilter row" tip="Disconnect, unmount, close terminals, end AI access">End all<Icon name="chevronRight" :size="8" class="down" /></MenuButton>
+            <MenuButton v-if="id === 'active'" :items="endItems" button-class="btn small end-all" tip="Disconnect, unmount, close terminals, end AI access"><Icon name="stop" :size="10" filled />End all<Icon name="chevronRight" :size="8" class="down" /></MenuButton>
             <label v-if="id === 'connections' && teams.length > 1" class="team row" v-tip="'Show the connections of one team – favorites, running connections and the search stay complete'">
               <Icon name="people" :size="11" class="muted" />
               <select :value="team" aria-label="Team" @change="chooseTeam(($event.target as HTMLSelectElement).value)">
@@ -867,6 +869,10 @@ const update = useAppUpdate();
     <div class="fill" />
     <div class="divider" />
     <footer>
+      <div class="row locks">
+        <button v-if="!ps.lockKey && !o.locked" class="btn" v-tip="'Forget the unlocked passwords, passphrases and PINs now – connections stay up'" @click="perform(api.lockNow)"><Icon name="lock" :size="12" />Lock</button>
+        <button class="btn" v-tip="LOCK_DISCONNECT_TIP" @click="perform(api.lockAndDisconnect)"><Icon name="lock" :size="12" />Lock and disconnect</button>
+      </div>
       <div class="row links">
         <button class="link icon-link" @click="api.openSettings()"><Icon name="gear" />Settings</button>
         <button
@@ -923,8 +929,9 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .fchev { flex: none; transition: transform 0.12s; }
 .fchev.turned { transform: rotate(90deg); }
 .head-counts { padding-top: 6px; flex: none; }
-.mfilter, :deep(.mfilter) { flex: none; gap: 3px; margin-top: 6px; height: 16px; padding: 0 5px; border: none; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; }
-.mfilter:hover, :deep(.mfilter:hover) { background: var(--row-hover); color: var(--fg); }
+:deep(.end-all) { margin-top: 5px; gap: 4px; }
+.mfilter { flex: none; gap: 3px; margin-top: 6px; height: 16px; padding: 0 5px; border: none; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; }
+.mfilter:hover { background: var(--row-hover); color: var(--fg); }
 .mfilter.on { background: var(--accent); color: #fff; }
 .pin-all:hover { color: var(--fg); }
 .pin-all .rot { transform: rotate(90deg); }
@@ -947,6 +954,7 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .mcheck { gap: 6px; padding-left: 34px; font-size: 12px; height: 22px; }
 .msum { max-width: 45%; font-size: 11px; }
 footer { gap: 6px; padding: 8px 10px; flex: none; }
+.locks { gap: 6px; margin-bottom: 6px; }
 .links { gap: 4px 12px; flex-wrap: wrap; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .nowrap { white-space: nowrap; }

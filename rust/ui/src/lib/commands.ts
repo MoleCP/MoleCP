@@ -6,6 +6,8 @@ import type { FavoriteGroup, MainPage, ServerView, SettingsTab } from "./api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { wordsQuery } from "./search";
 
+export const LOCK_DISCONNECT_TIP = "Forgets the unlocked passwords, passphrases and PINs and ends every connection – like pulling the security key";
+
 export type EntryGroup = "Actions" | "Favorites" | "Go to" | "Settings";
 
 export interface PaletteEntry {

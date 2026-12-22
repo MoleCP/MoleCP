@@ -54,6 +54,7 @@ pub struct SessionEntry {
 pub struct LockState {
     pub enabled: bool,
     pub minutes: i64,
+    pub locked: bool,
     pub remaining_seconds: Option<u64>,
     /// "Keychain or password": the unlock password instead of Touch ID after the lock (ADR 0059).
     pub with_password: bool,
@@ -229,6 +230,7 @@ pub fn lock_state(core: &AppCore, settings: &Settings) -> LockState {
         enabled: settings.secret_lock_enabled,
         minutes: settings.secret_lock_minutes,
         remaining_seconds: core.auth.tick().map(|d| d.as_secs()),
+        locked: !core.auth.is_unlocked(),
         with_password: settings.secret_lock_password,
     }
 }

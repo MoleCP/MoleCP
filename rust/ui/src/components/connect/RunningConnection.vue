@@ -9,6 +9,7 @@ import { useConnectActions } from "../../lib/connectActions";
 import { connectionItems, connectionKey, mainAction } from "../../lib/connectMenus";
 import { dotOf, runItems, tunnelUp } from "../../lib/connectState";
 import { showContextMenu } from "../../lib/contextMenu";
+import { isFreeAreaClick } from "../../lib/rowClick";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton from "../ui/MenuButton.vue";
@@ -50,12 +51,13 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
     :data-drop-server="server.sftp ? server.id : undefined"
     :aria-label="`${server.displayName}, running`"
     @keydown="connectionKey($event, o, server, act, () => menu?.show())"
+    @click="isFreeAreaClick($event) && act.toggleDetails(server.id)"
     @contextmenu="showContextMenu($event, menuItems)"
   >
     <div class="top">
       <span class="starcell"><FavoriteStar ref="star" :server="server" /></span>
       <span class="dot" :class="dotOf(server)" />
-      <button class="nm ellipsis" v-tip="'Show the details'" @click="act.details(server.id)">{{ server.displayName }}</button>
+      <button class="nm ellipsis" :aria-expanded="!!selected" v-tip="selected ? 'Hide the details' : 'Show the details'" @click="act.toggleDetails(server.id)">{{ server.displayName }}</button>
       <span class="host muted small ellipsis selectable">{{ host }}</span>
       <span class="spacer" />
       <TerminalButton v-if="server.modules.terminal" :server="server" />
@@ -77,7 +79,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
 </template>
 
 <style scoped>
-.run { padding: 6px 6px 7px; border-radius: 7px; border: 0.5px solid var(--line); background: color-mix(in srgb, var(--fg) 2%, var(--pane)); outline: none; }
+.run { padding: 6px 6px 7px; cursor: pointer; border-radius: 7px; border: 0.5px solid var(--line); background: color-mix(in srgb, var(--fg) 2%, var(--pane)); outline: none; }
 .run.selected { border-color: var(--accent); }
 .run:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .run.target { background: var(--accent-soft); }

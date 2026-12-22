@@ -7,6 +7,16 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
+- **Lock and disconnect** – one click forgets the unlocked passwords, passphrases and PINs and ends everything: tunnels,
+  mounts, terminals, file browsers and AI access, like pulling the security key but for every connection. At the bottom
+  of the menu bar panel, in the Connect page's **End…** menu, the icon's right-click menu and the search (⌘K).
+- **Lock by hand is always possible** – also with *Lock after … min* switched off in Settings → Logins & Keychain; the
+  next login then asks for the unlock.
+- **Connect: a click on a row shows its details** – anywhere next to its buttons; a second click on the same row closes
+  them. **Details** in the right-click menu stays.
+- **Favorites tell what is in them** – hover a favorite (Connect page and menu bar panel) for the modules of every
+  connection with local address or mount folder and state.
+- **Menu bar panel: End all** is a real button now, easier to see.
 - **Menu bar panel: type right away** – a click on the menu bar icon puts the cursor into the search field. Type part
   of a name, choose with ↑/↓, then Return connects, ⌘ Return opens the terminal and ⌥ Return the data (Ctrl+Return /
   Alt+Return on Linux and Windows). The keys also keep working after a click elsewhere in the panel, a mouse pointer

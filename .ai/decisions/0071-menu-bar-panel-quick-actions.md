@@ -112,3 +112,17 @@ the favorite's progress); red "failed" for a tunnel that only waits for the unlo
 
 Not verified in this session (cloud, no desktop): the real icons, the right-click menu and the unlock click on macOS and
 Windows (type-checked with clippy for both targets).
+
+## Addendum 2026-12-22 (3): Lock and disconnect
+**Context (translated):** "End all is hard to see. I'd always like a way to lock manually. Maybe also a quick 'lock and
+disconnect', like when the YubiKey is pulled. The favorites' hover lacks information, e.g. which module."
+
+**Decision:**
+- `connect::lock_disconnect` = `Auth::lock_now`, AI access off, `Engine::disconnect_everything`. The engine shares
+  `end_connections` with the key removal, but ends **every** connection, not only those that log in with the key, and
+  forgets dropped tunnels that waited for the unlock – the next unlock brings nothing back. No confirmation: nothing is
+  lost that a login does not restore, and the point is speed.
+- Always offered (panel footer independent of the lock / key line, Connect → End…, tray menus, palette, panel search):
+  logins in progress and file browsers are in no counter. With the lock line off, the footer also has **Lock**.
+- "End all" is a bordered button. Favorites' tooltip: `favoriteProgress::memberTip`, lines with dot, module, address,
+  state (`TipLine` in `lib/tip.ts`), placed below the tile (`data-tip-anchor`) so it covers no button.

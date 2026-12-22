@@ -3,6 +3,7 @@
 import { computed } from "vue";
 import { api, type FavoriteGroup } from "../../lib/api";
 import { showContextMenu } from "../../lib/contextMenu";
+import { memberTip } from "../../lib/favoriteProgress";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
@@ -15,11 +16,7 @@ const members = computed(() => o.membersOf(props.group));
 const p = computed(() => o.progress(members.value));
 const complete = computed(() => o.groupActive(props.group));
 const partly = computed(() => o.groupPartlyActive(props.group));
-const tip = computed(() => {
-  let text = members.value.map((s) => s.id).join("\n");
-  if (members.value.some((s) => s.sftp) && o.mountBlocker) text += `\n\nSFTP mounts are not counted: ${o.mountBlocker}`;
-  return text;
-});
+const tip = computed(() => memberTip(members.value, o.mountBlocker));
 const menu = computed<MenuItem[]>(() => [
   { label: "Rename…", icon: "pencil", action: () => emit("rename", props.group) },
   { label: "Delete Group", icon: "trash", danger: true, action: () => void o.run(() => api.favoriteDelete(props.group.id)) },
@@ -27,13 +24,13 @@ const menu = computed<MenuItem[]>(() => [
 </script>
 
 <template>
-  <div class="tile" @contextmenu="showContextMenu($event, menu)">
+  <div class="tile" data-tip-anchor @contextmenu="showContextMenu($event, menu)">
     <div class="top">
       <slot name="handle" />
       <Icon name="star" filled class="star" :size="13" />
-      <span class="name ellipsis" v-tip="tip || undefined">{{ group.name }}</span>
+      <span class="name ellipsis" v-tip="tip">{{ group.name }}</span>
       <Spinner v-if="o.groupBusy(group)" />
-      <span v-if="p.total" class="small digits" :class="p.connected === p.total ? 'green' : 'muted'">{{ p.connected }}/{{ p.total }}</span>
+      <span v-if="p.total" class="small digits" :class="p.connected === p.total ? 'green' : 'muted'" v-tip="tip">{{ p.connected }}/{{ p.total }}</span>
       <MenuButton :items="menu" button-class="icon-btn grey" aria-label="Favorites group"><Icon name="ellipsis" /></MenuButton>
     </div>
     <span v-if="!p.total" class="muted small">Empty – add connections with the ☆ in their row</span>

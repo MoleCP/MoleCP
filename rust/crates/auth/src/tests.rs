@@ -405,6 +405,25 @@ fn timeout_lock_and_stored_secret() {
     stop(second);
 }
 
+/// "Lock" by the user also holds while the timeout lock is switched off (ADR 0007 addendum 2026-12-22).
+#[test]
+fn lock_by_the_user_without_the_timeout_lock() {
+    let (auth, script, _) = setup(Some(r#"{"database A":"dbpw"}"#));
+    auth.set_settings(AuthSettings {
+        lock_enabled: false,
+        ..auth.settings()
+    });
+    let found = StoredSecret::Found(Secret::new("dbpw".to_owned()));
+    assert_eq!(auth.stored_secret("database A", true), found);
+    let before = script.unlocks();
+    auth.lock_now();
+    assert!(!auth.is_unlocked() && auth.tick().is_none());
+    assert_eq!(auth.stored_secret("database A", false), StoredSecret::Locked);
+    assert_eq!(auth.stored_secret("database A", true), found);
+    assert_eq!(script.unlocks(), before + 1, "one prompt after the lock");
+    assert!(auth.is_unlocked());
+}
+
 #[test]
 fn unlock_refused_means_dialog() {
     let store = Arc::new(MemoryStore::with_data(r#"{"password u@h":"pw"}"#));

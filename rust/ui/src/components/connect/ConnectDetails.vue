@@ -62,7 +62,7 @@ const browsers = computed(() => (props.server ? browserTargets(props.server) : [
       <strong v-else class="grow">Details</strong>
       <button class="icon-btn grey" aria-label="Close the details" v-tip="'Close the details'" @click="emit('close')"><Icon name="x" /></button>
     </header>
-    <p v-if="!server" class="muted small pad">Click a connection to see its details here.</p>
+    <p v-if="!server" class="muted small pad">Click a connection to see its details here – click it again to close them.</p>
     <div v-else class="content">
       <div class="row state"><span class="dot" :class="dotOf(server)" />{{ state }}<span class="muted small ellipsis">{{ server.group }}</span></div>
       <div class="msgs"><ConnectMessages :server="server" /></div>

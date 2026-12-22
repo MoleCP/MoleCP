@@ -27,3 +27,11 @@ only add the sidebar without compressing the Connect view. I'd like the sidebar 
 
 **Rejected:** a compact list next to the pane (the user's explicit wish), a running connection in both places by
 default (everything twice), remembering the open pane across starts (the main window is rebuilt at its default size).
+
+## Addendum 2026-12-22: a click on the row toggles the details
+**User (translated):** "I'd like the details on a left click on a free area; another left click closes them. The right
+click option stays."
+- `lib/rowClick.ts` decides what a free area is: no control, no click that only closes an open menu, no text selection,
+  no second click of a double click. The name does the same as the free area.
+- The open pane follows the **keyboard** focus only (`:focus-visible`): a mouse press focuses the row before its click,
+  so the click always found its row "already shown" and would have closed the pane.

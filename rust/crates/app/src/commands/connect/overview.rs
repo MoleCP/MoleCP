@@ -292,7 +292,9 @@ pub struct Counts {
 pub struct LockState {
     pub enabled: bool,
     pub minutes: i64,
-    /// Seconds until unlocked secrets are forgotten; `None` = locked (or the lock is off).
+    /// Saved values need the unlock – also with the timeout lock off, after "Lock".
+    pub locked: bool,
+    /// Seconds until unlocked secrets are forgotten; `None` = locked (or the timeout lock is off).
     pub remaining_seconds: Option<f64>,
 }
 
@@ -680,6 +682,7 @@ pub struct Inputs {
     pub snapshot: Snapshot,
     pub has_saved_secrets: bool,
     pub lock_remaining: Option<Duration>,
+    pub locked: bool,
     pub touch: Option<String>,
     pub terminal_app_name: String,
     pub conflicts: Vec<Conflict>,
@@ -797,8 +800,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         ai_open: servers.iter().map(ServerView::ai_open).sum(),
     };
     let default_id = settings.default_identity().map(|d| d.id);
-    let locked = settings.secret_lock_enabled && inputs.lock_remaining.is_none();
-    let waiting_for_unlock = if locked {
+    let waiting_for_unlock = if inputs.locked {
         snapshot.waiting_for_unlock.clone()
     } else {
         Vec::new()
@@ -833,6 +835,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         lock: LockState {
             enabled: settings.secret_lock_enabled,
             minutes: settings.secret_lock_minutes,
+            locked: inputs.locked,
             remaining_seconds: inputs.lock_remaining.map(|d| d.as_secs_f64()),
         },
         touch: inputs.touch.clone().map(|text| TouchView { text }),
@@ -871,6 +874,7 @@ pub fn collect(core: &AppCore) -> Overview {
         has_saved_secrets: core.auth.has_saved_secrets(),
         // `tick` also locks when the time is up (the 1 s ticker does the same) – never a prompt.
         lock_remaining: core.auth.tick(),
+        locked: !core.auth.is_unlocked(),
         touch: core.auth.current_touch().map(|n| n.headline),
         terminal_app_name: terminal_app_name(&settings),
         conflicts: super::known_hosts::conflicts(&catalog.servers, &super::known_hosts::user_files()),
@@ -1040,6 +1044,7 @@ mod tests {
             snapshot,
             has_saved_secrets: false,
             lock_remaining: None,
+            locked: true,
             touch: Some("1/2 Jump host J".into()),
             terminal_app_name: "Terminal".into(),
             conflicts: vec![conflict],

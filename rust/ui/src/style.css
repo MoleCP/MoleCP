@@ -159,6 +159,12 @@ label.check.disabled { opacity: 0.5; }
   background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
   pointer-events: none; line-height: 1.4;
 }
+.tip-title { display: block; min-height: 5px; font-weight: 600; }
+.tip-title:not(:first-child) { margin-top: 4px; }
+.tip-line { display: flex; align-items: baseline; gap: 6px; padding-left: 2px; }
+.tip-line .dot { width: 7px; height: 7px; }
+.tip-text { flex: none; max-width: 100%; }
+.tip-detail { flex: 1; min-width: 0; padding-left: 10px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
 
 /* scrollbars on Linux (WebKitGTK) */
 ::-webkit-scrollbar { width: 10px; height: 10px; }

@@ -299,6 +299,43 @@ fn dropped_tunnel_is_notified_when_secrets_are_locked() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// "Lock and Disconnect": ends tunnels whatever they log in with, and nothing comes back – neither a pending drop
+/// nor a tunnel that waited for the unlock.
+#[test]
+fn disconnect_everything_leaves_nothing_to_come_back() {
+    let dir = temp_dir("tr-all");
+    let ssh = script(&dir, "ssh", "trap 'kill $!; exit 143' TERM\nsleep 30 & wait");
+    let e = engine(
+        EngineConfig::for_tests(&dir, ssh),
+        settings("me"),
+        &yaml(&[free_port(), free_port()]),
+        Arc::new(NoAuth::default()),
+    );
+    e.connect("s1");
+    e.connect("s2");
+    assert!(wait_for(T, || connecting(&e.tunnel_state("s1"))));
+    e.disconnect_everything();
+    assert!(wait_for(T, || ["s1", "s2"]
+        .iter()
+        .all(|s| e.tunnel_state(s) == TunnelStatus::Idle)));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = temp_dir("tr-all-drop");
+    let port = free_port();
+    let e = engine(
+        EngineConfig::for_tests(&dir, droppable(&dir)),
+        settings("me"),
+        &yaml(&[port]),
+        Arc::new(NoAuth { locked: true }),
+    );
+    connect_then_drop(&dir, &e, port);
+    assert!(wait_for(T, || !e.snapshot().waiting_for_unlock.is_empty()));
+    e.disconnect_everything();
+    assert!(e.snapshot().waiting_for_unlock.is_empty());
+    assert_eq!(runs(&dir, "s1+mysql"), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn network_change_wins_over_a_pending_drop() {
     let dir = temp_dir("tr-gen");

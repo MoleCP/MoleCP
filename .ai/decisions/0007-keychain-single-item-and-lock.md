@@ -7,3 +7,9 @@ prompt. Users got 3–4 prompts per session. The user wants secrets to expire af
 Timeout lock (default 5 min) forgets in-memory secrets; unlocking costs exactly one prompt (keychain prompt detected
 via read duration, otherwise LocalAuthentication). Auto-fill and "Remember" default on.
 **Consequences:** After an app update macOS asks once again (new code signature) until Developer ID signing exists.
+
+## Addendum 2026-12-22: locking by hand without the timeout lock
+The user wants to be able to lock at any time. `Auth::lock_now` (Lock, Lock and disconnect, key removal) therefore also
+holds while the timeout lock is off (`SecretLock::by_user`) – before, the values were forgotten but the next login used
+the saved ones again without asking. The next unlock (one prompt, as after the timeout) ends it; without the timeout
+lock there is no countdown then. Switching the timeout lock off does not lift a lock made by hand.

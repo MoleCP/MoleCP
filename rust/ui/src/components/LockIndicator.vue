@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Countdown until passphrase/PIN are locked again (only while the timeout lock is enabled).
+// Lock state of the saved values: the countdown of the timeout lock (or no countdown while that is off) with Lock,
+// or Locked with Unlock… – locking by hand is always possible (user, 2026-12-22).
 import { computed, ref } from "vue";
 import { api } from "../lib/api";
 import { clock } from "../lib/format";
@@ -24,15 +25,15 @@ const fraction = computed(() => {
 </script>
 
 <template>
-  <template v-if="lock?.enabled">
-    <span v-if="o.lockRemaining !== null" class="row lock" v-tip="'Passphrase/PIN are unlocked – they are forgotten when the time runs out'">
-      <svg width="14" height="14" viewBox="0 0 16 16" class="ring">
+  <template v-if="lock">
+    <span v-if="!o.locked" class="row lock" v-tip="lock.enabled ? 'Passphrase/PIN are unlocked – they are forgotten when the time runs out' : 'The timeout lock is off – saved values stay usable until you lock them'">
+      <svg v-if="lock.enabled" width="14" height="14" viewBox="0 0 16 16" class="ring">
         <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line-strong)" stroke-width="2" />
         <circle cx="8" cy="8" r="6" fill="none" stroke="var(--accent)" stroke-width="2"
           :stroke-dasharray="`${fraction * 37.7} 37.7`" transform="rotate(-90 8 8)" />
       </svg>
       <Icon name="lockOpen" />
-      <span class="mono-digits">{{ clock(o.lockRemaining) }}</span>
+      <span v-if="o.lockRemaining !== null" class="mono-digits">{{ clock(o.lockRemaining) }}</span>
       <button class="link" @click="api.lockNow()">Lock</button>
     </span>
     <span v-else class="row lock muted" v-tip="`Passphrase/PIN are locked – the next login asks for ${unlockWith()} or the passphrase`">
