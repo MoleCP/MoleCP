@@ -71,6 +71,12 @@ setup, states and recent logs without secrets.
   2026-12-22). IPv6 literals (`2001:db8::1`), cloud instance ids (`i-…`) and normal names pass.
 - **Fix:** correct the host to the real hostname / IP. A real host never needs those characters.
 
+### Import refused: `mount point "…" must not contain ","`
+- **Cause:** the mount folder name joins sshfs' comma separated `-o` list (`volname=` on macOS / Windows) – a `,` would
+  add an sshfs option of its own, e.g. `ssh_command`, which runs a program at the first mount (ADR 0073 addendum,
+  2026-12-22). Linux never had the label, but the check is the same everywhere (the file is shared).
+- **Fix:** rename the mount folder without a comma (spaces and umlauts are fine).
+
 ### `Local port NNNNN is already in use`
 - Another tunnel/terminal (or a local DB) uses the port → find the process with
   `lsof -nP -iTCP:NNNNN -sTCP:LISTEN` and stop it.

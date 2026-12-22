@@ -284,6 +284,10 @@ fn remote_commands(c: &mut Checks) {
         "remote commands: paths are single-quoted, line breaks refused",
     );
     c.expect(
+        quote(r"\';id;#").as_deref() == Ok(r"''\\''\'';id;#'") && quote(r"C:\logs").as_deref() == Ok(r"'C:'\\'logs'"),
+        "remote commands: a backslash stands outside the quotes (fish reads \\' inside them as an escape)",
+    );
+    c.expect(
         parse_listing("f\t1\t1\t../evil\nf\t2\t1\tok.txt\n").0.len() == 1,
         "remote commands: unsafe names in a listing are skipped",
     );

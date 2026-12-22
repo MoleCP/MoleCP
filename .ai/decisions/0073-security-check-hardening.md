@@ -81,3 +81,45 @@ read-only transaction.
 `npm audit`: 0. `cargo audit` (614 crates): 0 vulnerabilities, 6 warnings – unmaintained `chrono`, `proc-macro-error`,
 `zbus_names`, `zvariant*` and unsound `glib 0.18` (fixed in ≥ 0.20), all pulled in through Tauri / zbus; no fixed
 upgrade for the unmaintained ones. Tracked in `.ai/plan/backlog.md`.
+
+## Addendum 2026-12-22 (re-check)
+A second, independent pass over the merged fixes and the remaining attack surface found three more problems, each
+reproduced before the fix and re-run after it.
+
+### 8. sshfs option injection through the mount name (critical, macOS / Windows)
+`platform::mounts::sshfs_options` adds `volname=<file name of the mount point>` to sshfs' comma-separated `-o` list,
+and a mount point from a shared connections file was only checked for control characters and a leading `-`. A
+`mount: "x,ssh_command=sh -c …"` therefore added an option of its own; sshfs runs the **last** `ssh_command`
+(checked with sshfs 3.7.3: a second `ssh_command=touch marker` was run instead of the first), so the first mount of
+such an imported connection ran a command on the user's computer. Linux was not affected (FUSE refuses `volname`,
+the app does not add it there). Fixed at both ends: the connections check (`Connection::problem`,
+`ServerEntry::unsafe_value_problem`) refuses a `,` in a mount point, and `sshfs_options` turns `,` and `\` (the
+list's escape character) in the label into `_` whatever the path's origin – the name is only what Finder / Explorer
+shows.
+
+### 9. Remote shell quoting portable to fish (high)
+`molecp_ssh::remote_cmd::quote` – the only quoting of values in remote commands (log scripts, SCP sources, the
+server-side SQLite run) – used POSIX single quotes (`'` → `'\''`). ssh hands the command to the user's **login
+shell**, and fish reads `\'` and `\\` inside single quotes as escapes: a value `\';id;#` ended the quote and ran `id`
+(reproduced with fish 3.7; sh / bash / dash printed it literally). Such values come from AI assistants
+(`search_logs` words, file paths) – prompt injection could run a command on a server whose login user has fish as
+shell. `quote` now writes every backslash outside the quotes as `'\\'`, so no backslash ever stands inside a quoted
+part; that means the same in sh, bash, zsh, dash, `BusyBox` ash, fish and csh/tcsh (36 round trips of hostile values
+through sh, bash, dash and fish arrived unchanged). Not covered: Windows servers whose OpenSSH default shell is
+`cmd.exe` or PowerShell – their quoting is different and was not examined (backlog).
+
+### 10. ClickHouse table functions: quoted names and families (medium, item 2 was bypassable)
+Item 2 matched only bare names: `` `url`(…) `` and `"url"(…)` (quoted identifiers, which `ClickHouse` accepts as
+function names) and functions missing from the list (`gcs`, `executable`, `fileCluster`, `icebergS3`, …) passed.
+The scanner now keeps a third view of the statement (`names`: like `code`, but quoted identifiers in plain text),
+splits it into calls (`word(`) and refuses exact names plus whole families by prefix (`s3*`, `iceberg*`,
+`deltalake*`, `azureblobstorage*`, `remote*`, …; `url` stays exact because of `URLHierarchy`). A list stays
+incomplete by nature: `SECURITY.md` now names the real protection – a `ClickHouse` user without the `SOURCES`
+privileges (`URL`, `REMOTE`, `FILE`, `S3`, …).
+
+### Checked again, no change needed
+psql / mysql / sqlite3 client commands (`\!`, `system`, `.shell` are refused by the check, mysql runs with
+`--binary-mode`), the terminal scripts (every value through `shell_quote`, fixed interpreter), cloud `ProxyCommand`
+and `ProxyJump` (names and instance ids only), curl configs on stdin (quoted; no body that starts with `@` – API
+bodies are JSON or form-encoded, Monitor sends none), Monitor URLs (http / https only), API path parameters (`.` /
+`..` refused), the web view (one `v-html`, escaped, fixed colors; no `:href` from data).

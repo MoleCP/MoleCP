@@ -108,11 +108,20 @@ pub fn ssh_command_program(program: &Path) -> String {
 /// sshfs `-o` options of this OS (before the user's own from Settings): macFUSE / FUSE-T show `volname` in Finder;
 /// Linux FUSE rejects it. Windows (`WinFsp`'s FUSE layer): files belong to the user who mounted (`uid=-1`, `gid=-1`,
 /// `idmap=user`), nobody else gets access (`umask=0077`), Explorer shows `volname`.
+///
+/// The name joins the comma separated `-o` list, in which `\` escapes: a `,` in it would start an option of its own –
+/// `volname=x,ssh_command=sh -c …` replaced the app's `ssh_command` (sshfs runs the last one; a mount name from a
+/// shared connections file ran a command at the first mount – security re-check 2026-12-22, ADR 0073 addendum). The
+/// name is only the label Finder / Explorer shows, so `,` and `\` become `_` here, whatever the path's origin (the
+/// connections check refuses a `,` in a mount point already).
 pub fn sshfs_options(mount_path: &Path) -> Vec<String> {
-    let name = mount_path
+    let name: String = mount_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if matches!(c, ',' | '\\') { '_' } else { c })
+        .collect();
     if cfg!(target_os = "macos") {
         vec![format!("volname={name}")]
     } else if cfg!(windows) {
@@ -479,6 +488,19 @@ mod imp {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volname_cannot_add_an_option() {
+        // a `,` would start an option of its own in sshfs' `-o` list (`ssh_command=` runs a program)
+        let options = sshfs_options(Path::new("/m/a,ssh_command=sh -c x\\,y"));
+        assert!(
+            options.iter().all(|o| !o.contains(',') && !o.contains('\\')),
+            "{options:?}"
+        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(options, ["volname=a_ssh_command=sh -c x__y"]);
+        }
+    }
 
     #[test]
     fn mountinfo_unescaping() {
