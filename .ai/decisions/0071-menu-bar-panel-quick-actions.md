@@ -60,3 +60,20 @@ drag and drop; the order must be remembered." Also wished: something like "show 
 
 **Rejected:** a Settings page for the order (a drag where the sections are is one step); folding Connections (its
 title click is taken); hiding Attention in "Only problems" mode (it lists failures of checks without a folder too).
+
+## Addendum 2026-12-22: cursor in the search field, keys everywhere in the panel
+
+**Context (translated):** "When I click the icon in the menu bar I'd like the focus to land in the input field", with
+suggestions while typing and the search keys working on them. The field was focused only by the page's `focus` event;
+a click elsewhere in the panel ended the keys, and hits appearing under the resting pointer changed the choice.
+
+**Decision:**
+- Opening the panel focuses the window **and** its web view (`tray::focus_panel`); when the window reports the focus,
+  Rust sends `panel-focused` to the panel only (macOS: the web view is made first responder once more, the app becomes
+  active later than the call). The page's `focus` event stays as the second trigger.
+- Text left from the last time is selected once per opening – typing replaces it, Return still uses it.
+- Keys pressed outside the field go to the search (typing, ↑/↓, Escape; Return only when no control has the focus –
+  a focused switch or button keeps its own Return).
+- Only a real pointer movement chooses a hit.
+
+Not verified in this session (cloud, no desktop): the cursor after a click on the real macOS / Windows / Linux icon.

@@ -44,6 +44,13 @@ export async function listenAppearance(handler: (appearance: string) => void): P
   return () => undefined;
 }
 
+/** The menu bar panel was opened and has the keyboard (only sent to it, `tray::note_panel_focused`). */
+export async function listenPanelFocused(handler: () => void): Promise<() => void> {
+  if (!inTauri) return () => undefined;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("panel-focused", () => handler());
+}
+
 /** Files dropped from the OS file manager (Tauri gives real paths; the browser mock only names). */
 export type DropHandler = (event: { type: "enter" | "over" | "drop" | "leave"; paths: string[]; x: number; y: number }) => void;
 

@@ -40,6 +40,28 @@ fn panel_hid_just_now() -> bool {
         .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
 }
 
+/// Keyboard focus for the panel that was just shown: the window, then the web view inside it. A focused window alone
+/// may not be enough – the keys go to the window's first responder / focused widget, which must be the web view (user
+/// report 2026-12-22: the cursor was not in the search field after a click on the icon).
+fn focus_panel(panel: &tauri::WebviewWindow) {
+    let _ = panel.set_focus();
+    let webview: &tauri::Webview = panel.as_ref();
+    let _ = webview.set_focus();
+}
+
+/// The panel has the keyboard (main.rs): its page puts the cursor into the search field. An own event – the page's
+/// `focus` event was the only trigger before. On macOS the app becomes active only after `focus_panel` ran, so the web
+/// view is made first responder once more here (Windows: this event already comes from the focused web view).
+pub fn note_panel_focused(app: &AppHandle) {
+    use tauri::Emitter as _;
+    #[cfg(target_os = "macos")]
+    if let Some(panel) = tauri::Manager::get_webview_window(app, "panel") {
+        let webview: &tauri::Webview = panel.as_ref();
+        let _ = webview.set_focus();
+    }
+    let _ = app.emit_to("panel", "panel-focused", ());
+}
+
 /// Bottom edge the panel keeps while it resizes (`windows::panel_set_height`), None = the top edge stays.
 pub fn panel_bottom_anchor() -> Option<f64> {
     panel_state().bottom
@@ -94,7 +116,7 @@ fn toggle_panel_under(app: &AppHandle, rect: Option<tauri::Rect>) {
         let _ = panel.center();
     }
     let _ = panel.show();
-    let _ = panel.set_focus();
+    focus_panel(&panel);
 }
 
 /// The global shortcut (ADR 0071): the panel opens where a click on the menu bar / tray icon opens it, or closes.
@@ -799,7 +821,7 @@ mod linux {
             });
         }
         let _ = panel.show();
-        let _ = panel.set_focus();
+        super::focus_panel(&panel);
     }
 
     impl ksni::Tray for Tray {
@@ -1372,7 +1394,7 @@ mod windows {
             let _ = panel.set_position(tauri::PhysicalPosition::new(p.x, p.y));
         }
         let _ = panel.show();
-        let _ = panel.set_focus();
+        super::focus_panel(&panel);
     }
 
     /// Icon, tooltip and menu from a fresh overview – each only when it changed (a rebuilt menu while it is open
