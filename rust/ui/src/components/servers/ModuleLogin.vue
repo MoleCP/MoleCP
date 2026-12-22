@@ -6,14 +6,16 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, type CertState, type LoginModuleKind, type ModuleLoginTest, type ModuleLoginView } from "../../lib/api";
 import { onDataEvent } from "../../lib/api-data";
-import { authLabel } from "../../stores/connections";
+import { authLabel, useConnections } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import CertificateRows from "./CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
 import Spinner from "../ui/Spinner.vue";
 
-const props = defineProps<{ kind: LoginModuleKind; connection: string; module: string }>();
+/** `draft`: the login as the editor shows it now – it may differ from the saved module this view works on. */
+const props = defineProps<{ kind: LoginModuleKind; connection: string; module: string; draft?: { auth: string; mtls: boolean } }>();
+const cs = useConnections();
 
 const view = ref<ModuleLoginView | null>(null);
 const notSaved = ref<string | null>(null);
@@ -39,6 +41,8 @@ watch(() => [props.kind, props.connection, props.module], () => {
   test.value = null;
   void load();
 }, { immediate: true });
+// Save / Revert replace the drafts: the saved module may have another login now (the props above stay the same)
+watch(() => cs.drafts, () => void load());
 
 const stop = onDataEvent("api-device-code", (p) => {
   if (p.key === view.value?.key) deviceCode.value = { userCode: p.userCode, url: p.url };
@@ -107,12 +111,22 @@ const certRows = ref<InstanceType<typeof CertificateRows> | null>(null);
 const certState = ref<CertState | null>(null);
 /** The chosen certificate file is encrypted (PKCS#12 / encrypted PEM key) – or a passphrase is saved already. */
 const needsPass = computed(() => !!v()?.mtls && (!!certState.value?.certificate?.needsPass || !!v()?.saved?.certPass));
+/** The editor's login differs from the saved one: values, certificate and test would apply to the old login – the
+ *  rows stayed for an unticked "client certificate" or another login kind until the connection was saved. */
+const unsaved = computed(() => {
+  const d = props.draft;
+  const w = v();
+  return !!d && !!w && ((d.auth || "none") !== w.auth || d.mtls !== w.mtls);
+});
 const TEST_ICON = { ok: "checkCircle", reached: "info", refused: "xCircle", failed: "warning" } as const;
 const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "orange" } as const;
 </script>
 
 <template>
   <FormRow v-if="notSaved" label="Login"><span class="muted small">{{ notSaved }} – then you enter your login values here.</span></FormRow>
+  <FormRow v-else-if="view && unsaved && draft" label="Login">
+    <span class="muted small">{{ authLabel(draft.auth) }}<template v-if="draft.mtls"> + client certificate</template> – save the connection first, then you enter your login values here.</span>
+  </FormRow>
   <template v-else-if="view">
     <FormRow label="Login" hint="your values – only in this computer's secret store">
       <span class="small">{{ authLabel(view.auth) }}<span v-if="view.mtls"> + client certificate</span><span v-if="view.user" class="muted"> as {{ view.user }}</span></span>

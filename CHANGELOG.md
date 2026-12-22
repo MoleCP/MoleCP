@@ -22,6 +22,9 @@ entries are sorted by build date, newest first.
   filter field also finds module names and local ports (`33238`). Groups show “2 of 4 active” and their problems.
 - **Connect: favorites as tiles** with a progress bar, **Connect all** / **Connect rest** and **End**; **New group…**
   in the title. **Recent** brings your last tunnels and mounts back with one click.
+- **Fixed:** in Connections, an API / MCP module's **Your settings → Login** kept showing the certificate rows after
+  **client certificate** was unticked or another login was chosen. Until the connection is saved it now says which
+  login comes and asks to save first.
 
 ### Build 2026-12-21
 
