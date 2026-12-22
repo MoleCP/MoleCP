@@ -436,6 +436,42 @@ impl Remote {
         list
     }
 
+    /// Remote MCP servers whose tools an assistant cannot use (all) yet, one line each for `find_tools` – "not found"
+    /// is otherwise all an assistant can say about a server that only lacks the review. Excluded tools are not
+    /// mentioned (ADR 0060).
+    pub fn waiting(&self, catalog: &Catalog, settings: &Settings) -> Vec<String> {
+        endpoints(catalog)
+            .into_iter()
+            .filter(|e| !settings.module_off(&e.connection, &e.module))
+            .filter_map(|ep| {
+                let device = settings.mcp_remote.get(&ep.key);
+                let states = review_states(&self.cached_tools(&ep), device);
+                let pending = states
+                    .iter()
+                    .filter(|(_, s)| matches!(s, ToolState::New(_) | ToolState::Changed(_)))
+                    .count();
+                let writing = states
+                    .iter()
+                    .filter(|(_, s)| *s == ToolState::Confirmed(Access::Write))
+                    .count();
+                let title = ep.title();
+                if states.is_empty() {
+                    Some(format!(
+                        "{title}: its tools were not fetched yet (log in if needed, then fetch and confirm them)"
+                    ))
+                } else if pending > 0 {
+                    Some(format!("{title}: {pending} tool(s) wait for the user's review"))
+                } else if writing > 0 && !device.is_some_and(|d| d.write_access) {
+                    Some(format!(
+                        "{title}: {writing} writing tool(s), write access is switched off"
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// URL to call and curl's `connect-to` – through the tunnel: http URLs go to 127.0.0.1:<port> directly (the
     /// server builds its OAuth URLs from the Host header, so the browser can reach them too), https keeps the host
     /// name for TLS and only connects to the local port.

@@ -274,8 +274,8 @@ fn mcp_stdio_round_trip() {
     );
     assert_eq!(
         replies[1]["result"]["tools"].as_array().unwrap().len(),
-        9,
-        "the app's tools and run_parallel / run_parallel_result"
+        11,
+        "the app's tools, run_parallel / run_parallel_result and find_tools / call_tool"
     );
     let find = &replies[2];
     assert_eq!(find["id"], "f");
@@ -637,6 +637,137 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     app.settings.lock().unwrap().mcp_parallel.enabled = false;
     let off = run(std::slice::from_ref(&batch));
     assert_eq!(text(&off[0]), molecp_catalog::parallel::SWITCHED_OFF);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The assistant starts before the app (both at login, 2026-12-22): the relay answered `tools/list` with the built-in
+/// tools, so the first connection to the app must tell the client too – else it never sees the remote MCP tools.
+#[test]
+fn relay_announces_the_tools_when_the_app_starts_after_the_client() {
+    use molecp_data::mcp_relay::{self, RelayEnv};
+    use std::io::Write as _;
+    let dir = common::temp_dir("late");
+    let app = FakeApp::new(SERVERS);
+    let path = common::socket_path("late");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let env = RelayEnv {
+        socket: path.clone(),
+        retry: Duration::from_millis(200),
+        version: "7.0.0".into(),
+    };
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let output = SharedOutput::default();
+    std::thread::scope(|scope| {
+        let out = output.clone();
+        let env = &env;
+        scope.spawn(move || mcp_relay::run(std::io::BufReader::new(reader), out, env).unwrap());
+        // dropped on a failed assertion too: the relay ends with its input, the test never hangs
+        let mut send = move |m: Value| writer.write_all(format!("{m}\n").as_bytes()).unwrap();
+        send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        output.wait_for(|m| m["id"] == 1);
+        let _server = ControlServer::start(&path, handler(&app, &FakeApprover::new(true), store.clone())).unwrap();
+        output.wait_for(|m| m["method"] == "notifications/tools/list_changed");
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        output.wait_for(|m| m["id"] == 2);
+    });
+    let notices = output
+        .messages()
+        .iter()
+        .filter(|m| m["method"] == "notifications/tools/list_changed")
+        .count();
+    assert_eq!(notices, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An MCP server set up while the assistant runs (2026-12-22): `find_tools` names it – first as waiting for the
+/// review, then its tools – and `call_tool` reaches them like a direct call: a writing tool still asks, the
+/// activity log shows the tool itself.
+#[test]
+fn a_new_mcp_server_is_found_without_listing_again() {
+    use molecp_catalog::remote::{Access, RemoteTool};
+    use molecp_data::TunnelInfo as _;
+    use molecp_data::remote::{self, Remote, ToolCache};
+    let dir = common::temp_dir("find");
+    let app = FakeApp::with_connections(
+        "format: molecp-connections\nversion: 1\nconnections:\n  - id: C1\n    name: infra\n    group: t\n    modules:\n\
+         \x20     - type: mcp\n        name: docs\n        url: http://127.0.0.1:9/mcp\n        auth: none\n",
+    );
+    let gateway = Arc::new(Remote::new(dir.join("remote"), "test"));
+    let approver = FakeApprover::new(false);
+    let store = CatalogStore::new(dir.join("catalog"));
+    let control = Arc::new(ControlHandler::new(
+        app.clone(),
+        Arc::new(FakeSecrets::default()),
+        approver.clone(),
+        CatalogUpdater::new(store.clone()),
+        gateway.clone(),
+    ));
+    let log = Arc::new(molecp_data::mcp_log::McpLog::new(dir.join("log")));
+    control.set_log(log.clone());
+    let env = McpEnv {
+        tool_watch: None,
+        ..McpEnv::in_app(control, None, 1, Vec::new())
+    };
+    let run = |name: &str, arguments: Value| -> (String, bool) {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}});
+        let mut output = Vec::new();
+        mcp_stdio::run(std::io::Cursor::new(format!("{line}\n")), &mut output, &env).unwrap();
+        let reply: Value = serde_json::from_slice(&output).unwrap();
+        (
+            reply["result"]["content"][0]["text"].as_str().unwrap().to_owned(),
+            reply["result"]["isError"].as_bool().unwrap(),
+        )
+    };
+    let (text, _) = run("find_tools", json!({"keywords": "infra docs"}));
+    assert!(text.contains("infra · docs: its tools were not fetched yet"), "{text}");
+
+    let tool = |name: &str| RemoteTool {
+        name: name.into(),
+        description: "Pages of the handbook".into(),
+        schema: json!({"type": "object", "properties": {"q": {"type": "string"}}}).to_string(),
+        read_only_hint: Some(true),
+    };
+    let ep = remote::endpoint(&app.servers(), "C1/docs").unwrap();
+    let cache = ToolCache {
+        fetched: String::new(),
+        tools: vec![tool("search"), tool("save")],
+    };
+    std::fs::create_dir_all(dir.join("remote")).unwrap();
+    std::fs::write(gateway.cache_file(&ep), serde_json::to_string(&cache).unwrap()).unwrap();
+    let (text, _) = run("find_tools", json!({"keywords": "infra docs"}));
+    assert!(
+        text.contains("infra · docs: 2 tool(s) wait for the user's review"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("infra__docs__search"),
+        "not offered before the review: {text}"
+    );
+    let (text, failed) = run("call_tool", json!({"tool": "infra__docs__search"}));
+    assert!(failed && text.starts_with("Unknown or not allowed tool"), "{text}");
+
+    app.update_settings(&mut |s| {
+        remote::set_review(s, &ep.key, &tool("search"), Access::Read);
+        remote::set_review(s, &ep.key, &tool("save"), Access::Write);
+        s.mcp_remote.get_mut(&ep.key).unwrap().write_access = true;
+    });
+    let (text, failed) = run("find_tools", json!({"keywords": "infra docs"}));
+    assert!(
+        !failed && text.contains("- infra__docs__search: ") && text.contains("\"q\""),
+        "{text}"
+    );
+    assert!(!text.contains("cannot use yet"), "{text}");
+    let (text, failed) = run(
+        "call_tool",
+        json!({"tool": "infra__docs__save", "arguments": {"q": "x"}}),
+    );
+    assert!(failed && text.starts_with("The user did not allow save"), "{text}");
+    let logged: Vec<String> = log.recent().iter().map(|e| e.tool.clone()).collect();
+    assert!(
+        logged.contains(&"infra__docs__save".to_owned()) && !logged.contains(&"call_tool".to_owned()),
+        "{logged:?}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

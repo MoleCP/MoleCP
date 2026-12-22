@@ -27,6 +27,7 @@ fn parallel(c: &mut Checks) {
             "propose_config_change",
             "save_file_summary",
             "run_parallel",
+            "call_tool",
         ]
         .iter()
         .all(|t| parse_calls(&batch(t), 16, &[]).is_err())

@@ -15,7 +15,8 @@
 //! Tools change while a session runs – login, review, write access, switches in AI Assistants → Access. A watcher
 //! thread compares the offered tools with the last listed ones and sends `notifications/tools/list_changed`
 //! (capability `listChanged`); seen 2026-11-26: tools confirmed after the assistant's start never reached it. Claude
-//! Code re-lists on it, Claude Desktop does not (2026-12-15).
+//! Code re-lists on it, Claude Desktop does not (2026-12-15) – `find_tools` / `call_tool` are listed always and reach
+//! the new tools there too (ADR 0069 addendum 2026-12-22).
 //!
 //! MCP activity log (ADR 0040): every `tools/call` is announced (`logStart`) and finished (`logEnd`); the handler
 //! answers with a call id only while the log is on, and the requests of that call carry it. The answer itself never
@@ -32,6 +33,7 @@ use std::time::{Duration, Instant};
 use molecp_catalog::mcp::{self, CallContext, ToolCall};
 use molecp_catalog::parallel;
 use molecp_catalog::search::Answer;
+use molecp_catalog::tool_finder;
 use serde_json::{Value, json};
 
 use crate::catalog_store::CatalogStore;
@@ -276,7 +278,7 @@ fn serve<'scope, 'env, W: Write + Send>(
             }
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             "tools/list" => {
-                // the app's own tools, the parallel tools (ADR 0068), the file tools (ADR 0037), then the reviewed
+                // the app's own tools, the parallel tools (ADR 0068), find_tools / call_tool (ADR 0069), the file tools (ADR 0037), then the reviewed
                 // tools of remote MCP servers (gateway, ADR 0034)
                 let mut tools = mcp::tools();
                 let remote = remote_tools(env);
@@ -286,6 +288,7 @@ fn serve<'scope, 'env, W: Write + Send>(
                     .listed(signature(&remote));
                 if let Some(list) = tools.as_array_mut() {
                     list.extend(parallel::tools());
+                    list.extend(tool_finder::tools());
                     list.extend(remote.into_iter().map(|mut t| {
                         if let Some(o) = t.as_object_mut() {
                             o.remove("write");
@@ -331,6 +334,13 @@ fn tool_call<'scope, 'env, W: Write + Send>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> Value {
     let env = ctx.env;
+    if name == tool_finder::CALL {
+        // only another spelling: log, limits, review and approval see the tool itself
+        return match tool_finder::parse_call(arguments) {
+            Ok((tool, arguments)) => tool_call(&tool, &arguments, ctx, scope),
+            Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+        };
+    }
     let started = Instant::now();
     let batch = (name == parallel::RUN).then(|| ctx.batches.new_id());
     let log_call = log_start(name, arguments, env, batch.as_deref().map(|b| (b, None)));
@@ -358,7 +368,9 @@ fn tool_call<'scope, 'env, W: Write + Send>(
 
 /// The tool call itself – one route per tool family.
 fn dispatch(name: &str, arguments: &Value, env: &McpEnv, tag: Option<&str>) -> Value {
-    if name.contains("__") {
+    if name == tool_finder::FIND {
+        find_tools(arguments, env)
+    } else if name.contains("__") {
         remote_call(name, arguments, env, tag)
     } else if molecp_catalog::files::is_file_tool(name) {
         file_call(name, arguments, env, tag)
@@ -724,6 +736,24 @@ fn remote_tools(env: &McpEnv) -> Vec<Value> {
     tools
 }
 
+/// `find_tools`: what `tools/list` offers now beyond the built-in tools, and the MCP servers waiting for the user.
+fn find_tools(arguments: &Value, env: &McpEnv) -> Value {
+    let answer = |text: &str, is_error: bool| json!({"content": [{"type": "text", "text": text}], "isError": is_error});
+    let Some(reply) = env.request(&json!({"op": "remoteTools"})) else {
+        return answer(mcp::NOT_RUNNING, true);
+    };
+    if let Some(error) = reply.get("error").and_then(Value::as_str) {
+        return answer(error, true);
+    }
+    let waiting: Vec<String> = reply
+        .get("waiting")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let keywords = arguments.get("keywords").and_then(Value::as_str).unwrap_or_default();
+    answer(&tool_finder::find_text(keywords, &remote_tools(env), &waiting), false)
+}
+
 // MARK: Activity log (ADR 0040)
 
 /// Announces a tool call to the app: the call id while the activity log is on, `None` otherwise (or no app).
@@ -894,7 +924,9 @@ fn remote_hint(arguments: &Value, env: &McpEnv) -> String {
     if hits.is_empty() {
         return String::new();
     }
-    let mut text = String::from("\n\nRemote MCP tools that may help (call them directly):");
+    let mut text = String::from(
+        "\n\nRemote MCP tools that may help (call them directly, or with call_tool when they are missing in your tool list):",
+    );
     for (name, description) in hits.into_iter().take(8) {
         let short: String = description.chars().take(160).collect();
         let _ = write!(text, "\n- {name}: {short}");

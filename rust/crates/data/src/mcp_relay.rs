@@ -7,7 +7,8 @@
 //!
 //! Keep this file small and stable – an assistant may run a relay of an old build against a newer app for weeks:
 //! - **App restarts / updates:** the relay connects again (every [`RelayEnv::retry`]), answers the requests that were
-//!   in flight with "call it again", and tells the client `notifications/tools/list_changed`.
+//!   in flight with "call it again", and tells the client `notifications/tools/list_changed` – also when the app
+//!   starts only after the client listed the tools.
 //! - **App not running (or MCP access off):** the relay answers itself – `initialize` and `tools/list` from what it
 //!   saw last (or the built-in tool list), `ping`, and every tool call with [`mcp::NOT_RUNNING`] (or the app's
 //!   refusal of this relay version).
@@ -21,7 +22,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 use std::time::Duration;
 
-use molecp_catalog::{mcp, parallel};
+use molecp_catalog::{mcp, parallel, tool_finder};
 use molecp_platform::peer::{self, LocalStream};
 use serde_json::{Value, json};
 
@@ -69,6 +70,9 @@ struct State {
     /// The app refused this relay (another relay version): its text instead of "not running".
     refused: Option<String>,
     connected_before: bool,
+    /// The client's tool list may differ from the app's: the relay answered `tools/list` itself, or this is another
+    /// app run. Told once connected ([`Relay::announce`]).
+    stale_list: bool,
 }
 
 struct Relay<'a, W: Write> {
@@ -124,21 +128,32 @@ impl<W: Write + Send> Relay<'_, W> {
             locked(&self.state).refused = answer.get("error").and_then(Value::as_str).map(str::to_owned);
             return false;
         }
-        let (generation, again) = {
+        let generation = {
             let mut state = locked(&self.state);
             state.generation += 1;
             state.refused = None;
             state.link = Some((state.generation, stream));
-            let again = state.connected_before;
+            // another app run: its tools may differ from the ones the client listed
+            state.stale_list |= state.connected_before;
             state.connected_before = true;
-            (state.generation, again)
+            state.generation
         };
         scope.spawn(move || self.read_app(generation, reader));
-        if again {
-            // another app run: its tools may differ from the ones the client listed
+        self.announce();
+        true
+    }
+
+    /// Tells the client once to list the tools again. Also after the **first** connection when the relay answered
+    /// `tools/list` before: an assistant that started before the app (both at login) kept the built-in list and
+    /// never saw a remote MCP server (2026-12-22) – the app cannot know, this session never listed anything there.
+    fn announce(&self) {
+        let stale = {
+            let mut state = locked(&self.state);
+            state.link.is_some() && std::mem::take(&mut state.stale_list)
+        };
+        if stale {
             self.send_value(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
         }
-        true
     }
 
     /// Copies the app's lines to the client until the connection ends, then answers what was in flight.
@@ -227,6 +242,10 @@ impl<W: Write + Send> Relay<'_, W> {
         if let (Some(id), false) = (id, method.is_empty()) {
             let answer = self.local_answer(&id, &method, message.get("params"));
             self.send_value(&answer);
+            if method == "tools/list" {
+                locked(&self.state).stale_list = true;
+                self.announce(); // the retry thread may have connected meanwhile
+            }
         }
     }
 
@@ -252,6 +271,7 @@ impl<W: Write + Send> Relay<'_, W> {
                 let mut tools = mcp::tools();
                 if let Some(list) = tools.as_array_mut() {
                     list.extend(parallel::tools());
+                    list.extend(tool_finder::tools());
                 }
                 json!({"tools": tools})
             }),

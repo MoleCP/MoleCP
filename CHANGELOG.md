@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
+- **AI assistants find a new MCP server without a restart** – an assistant that was started before MoleCP never
+  heard of your MCP servers' tools; now it is told as soon as MoleCP runs. For assistants that ignore that notice
+  (Claude Desktop) there are two new tools: *find_tools* names everything MoleCP offers right now – and MCP servers
+  that still wait for your login or review –, *call_tool* uses it. Your review and the dialogs for writing tools apply
+  as before. Restart your assistant **once** after this update.
 - **Connect: Running now** – what is connected or on its way sits on top, one line per module with its next step:
   copy the local address, **Open in Data**, show or upload to the mount, open the terminal, end AI access, or cancel a
   login that waits. A running connection shows only there; the eye button (**Running Connections Also in Their
