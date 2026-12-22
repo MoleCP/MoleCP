@@ -186,6 +186,8 @@ pub async fn module_login_browser(
     blocking(app, move |core, _| {
         use tauri_plugin_opener::OpenerExt as _;
         let t = Target::find(core, kind, &connection, &module)?;
+        // "Cancel" (`module_login_cancel`) ends the wait for the browser / the device code
+        let _waiting = molecp_data::login_wait::start(t.key());
         let open = |url: &str| -> Result<(), String> {
             core.app
                 .opener()
@@ -221,6 +223,13 @@ pub async fn module_login_browser(
         Ok(view(core, &t))
     })
     .await
+}
+
+/// "Cancel" of a browser / device login that waits (`key` = the view's key): the login server may show an error and
+/// never call back (“Invalid parameter: `redirect_uri`”). The running `module_login_browser` ends with "Login cancelled".
+#[tauri::command]
+pub fn module_login_cancel(key: String) -> bool {
+    molecp_data::login_wait::cancel(&key)
 }
 
 /// "Test Login": one request with the saved login (API: `GET` of the description or the base URL; MCP: a fresh

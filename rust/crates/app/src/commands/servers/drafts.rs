@@ -179,6 +179,8 @@ pub struct ApiDraft {
     pub device_url: String,
     pub discovery_url: String,
     pub client_id: String,
+    /// The fixed loopback port of a browser login ("" = any free port).
+    pub callback_port: String,
     /// Scopes separated by spaces or commas.
     pub scopes: String,
     pub region: String,
@@ -202,6 +204,7 @@ impl ApiDraft {
         self.device_url = text(&l.device_url);
         self.discovery_url = text(&l.discovery_url);
         self.client_id = text(&l.client_id);
+        self.callback_port = l.callback_port.map(|p| p.to_string()).unwrap_or_default();
         self.scopes = l.scopes.join(" ");
         self.region = text(&l.region);
         self.service = text(&l.service);
@@ -234,6 +237,13 @@ impl ApiDraft {
             device_url: text(&self.device_url),
             discovery_url: text(&self.discovery_url),
             client_id: text(&self.client_id),
+            callback_port: match trim_blank(&self.callback_port) {
+                "" => None,
+                v => v.parse::<u16>().ok().filter(|p| *p >= 1024).or_else(|| {
+                    problems.push(format!("{label}: callback port “{v}” is no port from 1024 to 65535"));
+                    None
+                }),
+            },
             scopes: self
                 .scopes
                 .split([' ', ',', '\n'])

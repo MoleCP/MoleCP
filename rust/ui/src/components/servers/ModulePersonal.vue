@@ -206,7 +206,7 @@ watch(
       </span>
     </FormRow>
     <template v-if="loginKind">
-      <ModuleLogin v-if="savedConnection" :kind="loginKind" :connection="savedConnection" :module="module.name.trim()" />
+      <ModuleLogin v-if="savedConnection" :kind="loginKind" :connection="savedConnection" :module="module.name.trim()" :draft="module.api" />
       <FormRow v-else label="Login"><span class="muted small">Save the connection first – then you enter your login values here.</span></FormRow>
     </template>
   </div>

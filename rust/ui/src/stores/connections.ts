@@ -57,7 +57,7 @@ export const authLabel = (auth: string) => API_AUTH.find((a) => a.value === (aut
 export function emptyApi(): ApiDraft {
   return {
     spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "",
-    discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
+    discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
   };
 }
 
@@ -391,7 +391,9 @@ export const useConnections = defineStore("connections", () => {
         const name = aliases(d)[0];
         return identity && name ? [{ name, identity }] : [];
       });
+      const before = drafts.value;
       applyPayload(await api.connectionsSave(drafts.value));
+      keepDraftIds(before);
       pendingIdentities.value = {};
       for (const a of assign) {
         await api.setIdentity(a.name, a.identity).catch((e) => {
@@ -405,6 +407,30 @@ export const useConnections = defineStore("connections", () => {
     } finally {
       busy.value = false;
     }
+  }
+
+  /** The saved drafts come with new ids: give each connection (and its modules, when they line up) the id it had, so
+   *  the open form and module editors stay open after a save from inside them (Done, a login change – user
+   *  2026-12-22). */
+  function keepDraftIds(before: ConnectionDraft[]) {
+    for (const n of drafts.value) {
+      const old = before.find((o) => aliases(o)[0] === n.originalName);
+      if (!old) continue;
+      n.id = old.id;
+      if (old.modules.length === n.modules.length && old.modules.every((m, i) => m.type === n.modules[i]?.type))
+        n.modules.forEach((m, i) => (m.id = old.modules[i]?.id ?? m.id));
+    }
+  }
+
+  /** Saves right away when every draft is valid – a module's Done and a login change apply without the Save button
+   *  (user, 2026-12-22: having to click Save there was unintuitive). With problems nothing is saved; they stay marked
+   *  and Save stays the way. `false` = not saved. */
+  async function saveIfValid(): Promise<boolean> {
+    if (!dirty.value || busy.value) return !dirty.value;
+    await validate();
+    if (problemList.value.length) return false;
+    await save();
+    return !dirty.value;
   }
 
   // sharing
@@ -476,7 +502,7 @@ export const useConnections = defineStore("connections", () => {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
     hostKeyMark, markHostKey,
     jumpAliases, allGroups, allTeams, teamFilter,
-    reset, show, validate, touch, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
+    reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, pin,
   };
 });

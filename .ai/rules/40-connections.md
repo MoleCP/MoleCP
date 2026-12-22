@@ -81,6 +81,9 @@ connections:
         local-port: 48980         # set = through a tunnel of this connection; without host = direct only
         auth: oauth               # oauth (the server's own discovery) or any API login kind below (ADR 0034
                                   # addendum 2026-12-15) – values only in Your settings / the secret store
+        client-id: shop-assistant # optional: a client registered for MoleCP instead of the dynamic registration
+        callback-port: 8765       # optional (oauth, oauth-code, oidc): redirect http://localhost:8765/callback
+                                  # (like Claude Code's --callback-port); absent = any free port on 127.0.0.1
       - type: logs                # a server log (ADR 0062), evaluated on the server – never copied whole
         name: access
         format: pattern           # json | logfmt | csv | pattern | text | table

@@ -682,11 +682,13 @@ function certChoose(key: string, part: string, source: string, id: string | null
   }
   return st;
 }
+/** The drafts as last saved in the mock (null = the built-in ones). */
+let savedDrafts: ConnectionDraft[] | null = null;
 function moduleLoginView(a: Args): ModuleLoginView {
   const connection = str(a, "connection");
   const name = str(a, "module");
   const kind = str(a, "kind");
-  const draft = drafts().find((d) => d.originalName === connection);
+  const draft = (savedDrafts ?? drafts()).find((d) => d.originalName === connection);
   const m = draft?.modules.find((x) => x.type === kind && x.name === name);
   if (!draft || !m) throw new Error(`Save the connection first – ${connection} has no saved module “${name}”`);
   const key = `${draft.uid}/${name}`;
@@ -710,7 +712,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
-    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
     logs: { format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
     ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
@@ -761,7 +763,7 @@ function drafts(): ConnectionDraft[] {
     ...emptyDraft(), uid: "API1", originalName: "billing-api", group: "finance", aliasList: ["billing-api"], host: "", port: "", teams: ["finance"],
     modules: [mod("api", {
       name: "billing", url: "https://api.example.com/v2",
-      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
+      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
     })],
   });
   // Log modules (ADR 0062): an nginx access log (Combined Log Format) and its error log
@@ -1596,7 +1598,13 @@ const handlers: Record<string, (a: Args) => unknown> = {
 
   connections_drafts: () => draftsPayload(),
   connections_validate: (a) => validate(a["drafts"] as ConnectionDraft[]),
-  connections_save: (a) => ({ ...draftsPayload(), drafts: a["drafts"] as ConnectionDraft[] }),
+  connections_save: (a) => {
+    // like the backend: the saved drafts come back with new ids and their saved names
+    savedDrafts = (JSON.parse(JSON.stringify(a["drafts"])) as ConnectionDraft[]).map((d) => ({
+      ...d, id: `${d.id}-s`, originalName: d.aliasList[0] ?? null, modules: d.modules.map((m) => ({ ...m, id: `${m.id}-s` })),
+    }));
+    return { ...draftsPayload(), drafts: JSON.parse(JSON.stringify(savedDrafts)) as ConnectionDraft[], savedNames: savedDrafts.map((d) => d.aliasList[0] ?? "") };
+  },
   connections_import_pick: () => ({ state: "picked", fileName: "connections_personal_sales.yaml", scope: "personal", team: "sales", blocks: importBlocks }),
   connections_import_review: (a) => {
     const blocks = a["blocks"] as string[];
@@ -1642,6 +1650,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     mockLogins.set(v.key, saved);
     return moduleLoginView(a);
   },
+  module_login_cancel: () => false,
   module_login_browser: (a) => {
     const v = moduleLoginView(a);
     mockLogins.set(v.key, { ...v.saved!, tokens: true });

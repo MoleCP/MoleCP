@@ -1108,6 +1108,23 @@ fn connections_file(c: &mut Checks) {
         rejected("- name: a\n  modules:\n    - type: api\n      name: b\n      base-url: https://a.example.com\n      auth: oauth\n"),
         "connections: the MCP server's own oauth is no API login",
     );
+    // a client registered for MoleCP and its fixed redirect port (like Claude Code's --client-id / --callback-port)
+    c.expect(
+        !rejected(&mcp(
+            "      auth: oauth\n      client-id: molecp\n      callback-port: 8765\n",
+        )) && !rejected(&mcp(
+            "      auth: oidc\n      discovery-url: https://login.example.com/.well-known/openid-configuration\n\
+                 \x20     client-id: c\n      callback-port: 8765\n",
+        )),
+        "connections: a browser login takes a client id and a callback port",
+    );
+    c.expect(
+        rejected(&mcp("      auth: oauth\n      callback-port: 80\n"))
+            && rejected(&mcp("      auth: oauth\n      callback-port: 70000\n"))
+            && rejected(&mcp("      auth: oauth\n      callback-port: \"8765; x\"\n"))
+            && rejected(&mcp("      auth: bearer\n      callback-port: 8765\n")),
+        "connections: callback-port is a port from 1024 and only for a browser login",
+    );
     c.expect(
         rejected("- name: a\n  scope: personal\n  host: h\n  modules:\n    - type: terminal\n      scope: team\n"),
         "connections: no team module in a personal connection",

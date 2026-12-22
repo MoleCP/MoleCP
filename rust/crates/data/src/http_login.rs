@@ -8,7 +8,6 @@
 //! `crate::remote`; it keeps its tokens in the same entry format.
 
 use std::collections::HashMap;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -463,9 +462,7 @@ impl Logins {
         let (authorize, token_url) = endpoints_of(&curl, login)?;
         let client_id = login.client_id.clone().unwrap_or_default();
         let mut saved = read(secrets, account, true).map_err(|_| locked_text())?;
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("No local port for the login: {e}"))?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let redirect = format!("http://127.0.0.1:{port}/callback");
+        let (listener, redirect) = remote::callback_listener(login.callback_port)?;
         let random = |n| molecp_platform::ids::random_bytes(n).map_err(|e| format!("No random numbers: {e}"));
         let verifier = pure::base64url(&random(32)?);
         let state = pure::base64url(&random(16)?);
@@ -537,7 +534,7 @@ impl Logins {
         let lifetime = answer.get("expires_in").and_then(Value::as_u64).unwrap_or(600).min(900);
         let deadline = Instant::now() + Duration::from_secs(lifetime);
         while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_secs(interval));
+            crate::login_wait::sleep(Duration::from_secs(interval))?;
             let pairs = [
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ("device_code", device_code.as_str()),

@@ -6,14 +6,16 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, type CertState, type LoginModuleKind, type ModuleLoginTest, type ModuleLoginView } from "../../lib/api";
 import { onDataEvent } from "../../lib/api-data";
-import { authLabel } from "../../stores/connections";
+import { authLabel, useConnections } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import CertificateRows from "./CertificateRows.vue";
 import Icon from "../ui/Icon.vue";
 import PasswordInput from "../ui/PasswordInput.vue";
 import Spinner from "../ui/Spinner.vue";
 
-const props = defineProps<{ kind: LoginModuleKind; connection: string; module: string }>();
+/** `draft`: the login as the editor shows it now – it may differ from the saved module this view works on. */
+const props = defineProps<{ kind: LoginModuleKind; connection: string; module: string; draft?: { auth: string; mtls: boolean } }>();
+const cs = useConnections();
 
 const view = ref<ModuleLoginView | null>(null);
 const notSaved = ref<string | null>(null);
@@ -39,15 +41,27 @@ watch(() => [props.kind, props.connection, props.module], () => {
   test.value = null;
   void load();
 }, { immediate: true });
+// Save / Revert replace the drafts: the saved module may have another login now (the props above stay the same)
+watch(() => cs.drafts, () => void load());
 
 const stop = onDataEvent("api-device-code", (p) => {
   if (p.key === view.value?.key) deviceCode.value = { userCode: p.userCode, url: p.url };
 });
 onBeforeUnmount(stop);
 
+/** "Log in…" / "Test Login" use the saved module: edits of the connection (a client id just typed) apply first. */
+async function applyEdits(): Promise<boolean> {
+  if (!cs.dirty || (await cs.saveIfValid())) return true;
+  error.value = "Fix the problems marked above first – the login uses the saved connection.";
+  return false;
+}
 async function run(what: string, f: () => Promise<ModuleLoginView>) {
   busy.value = what;
   error.value = null;
+  if ((what === "browser" || what === "test") && !(await applyEdits())) {
+    busy.value = null;
+    return;
+  }
   try {
     view.value = await f();
     if (what !== "test") test.value = null;
@@ -62,6 +76,10 @@ async function runTest() {
   busy.value = "test";
   error.value = null;
   test.value = null;
+  if (!(await applyEdits())) {
+    busy.value = null;
+    return;
+  }
   try {
     test.value = await api.moduleLoginTest(...args());
   } catch (e) {
@@ -107,12 +125,23 @@ const certRows = ref<InstanceType<typeof CertificateRows> | null>(null);
 const certState = ref<CertState | null>(null);
 /** The chosen certificate file is encrypted (PKCS#12 / encrypted PEM key) – or a passphrase is saved already. */
 const needsPass = computed(() => !!v()?.mtls && (!!certState.value?.certificate?.needsPass || !!v()?.saved?.certPass));
+/** The editor's login differs from the saved one: values, certificate and test would apply to the old login – the
+ *  rows stayed for an unticked "client certificate" or another login kind until the connection was saved. */
+const unsaved = computed(() => {
+  const d = props.draft;
+  const w = v();
+  return !!d && !!w && ((d.auth || "none") !== w.auth || d.mtls !== w.mtls);
+});
 const TEST_ICON = { ok: "checkCircle", reached: "info", refused: "xCircle", failed: "warning" } as const;
 const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "orange" } as const;
 </script>
 
 <template>
   <FormRow v-if="notSaved" label="Login"><span class="muted small">{{ notSaved }} – then you enter your login values here.</span></FormRow>
+  <FormRow v-else-if="view && unsaved && draft" label="Login">
+    <span class="muted small">{{ authLabel(draft.auth) }}<template v-if="draft.mtls"> + client certificate</template> – not saved yet<template v-if="cs.problemList.length">: fix the problems marked above</template>, then you enter your login values here.</span>
+    <button class="btn" :disabled="cs.busy || cs.problemList.length > 0" @click="void cs.saveIfValid()"><Icon name="check" />Apply</button>
+  </FormRow>
   <template v-else-if="view">
     <FormRow label="Login" hint="your values – only in this computer's secret store">
       <span class="small">{{ authLabel(view.auth) }}<span v-if="view.mtls"> + client certificate</span><span v-if="view.user" class="muted"> as {{ view.user }}</span></span>
@@ -131,17 +160,28 @@ const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "ora
       <button v-if="view.browser" class="btn" :disabled="busy !== null || tunnelDown" v-tip="'Opens the login page in your browser'" @click="run('browser', () => api.moduleLoginBrowser(...args()))">
         <Spinner v-if="busy === 'browser'" :size="10" /><Icon v-else name="person" />{{ view.ready ? "Log in Again…" : "Log in…" }}
       </button>
+      <button v-if="busy === 'browser'" class="btn" @click="void api.moduleLoginCancel(view.key)"><Icon name="x" />Cancel</button>
       <button class="btn" :disabled="busy !== null || tunnelDown" v-tip="kind === 'mcp' ? 'Starts a session with your login and lists the tools' : 'Sends one GET with your login (the description, else the base URL)'" @click="runTest()">
         <Spinner v-if="busy === 'test'" :size="10" /><Icon v-else name="plug" />Test Login
       </button>
       <button v-if="anySaved" class="btn" :disabled="busy !== null" @click="run('clear', () => api.moduleLoginSave(...args(), null, null, null, true))"><Icon name="trash" />Forget Login</button>
       <span v-if="tunnelDown" class="muted small">connect {{ view.tunnelServer }} in Connect first</span>
     </FormRow>
+    <FormRow v-if="busy === 'browser' && !deviceCode">
+      <span class="muted small">Waiting for the login in your browser. If the login page shows an error, click Cancel.</span>
+    </FormRow>
     <FormRow v-if="deviceCode"><span class="small selectable">Confirm the code <b class="mono">{{ deviceCode.userCode }}</b> on {{ deviceCode.url }}</span></FormRow>
     <FormRow v-if="test">
       <span class="small row selectable" :class="TEST_CLASS[test.outcome]"><Icon :name="TEST_ICON[test.outcome]" :size="12" />{{ test.text }}</span>
     </FormRow>
     <FormRow v-if="error"><span class="small red selectable">{{ error }}</span></FormRow>
+    <FormRow v-if="view.browser && error && error.includes('cancelled')">
+      <span class="muted small selectable">
+        Did the login page say “Invalid parameter: redirect_uri”? The login server must accept
+        <span class="mono">http://127.0.0.1:&lt;any port&gt;/callback</span> as redirect address for this client (Keycloak:
+        <span class="mono">http://127.0.0.1/*</span> under Valid redirect URIs).
+      </span>
+    </FormRow>
   </template>
 </template>
 

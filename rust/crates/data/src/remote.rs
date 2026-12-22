@@ -854,47 +854,50 @@ impl Remote {
                 ));
             }
         }
-        // 2. loopback listener, then the client registration with its redirect URI
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("No local port for the login: {e}"))?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let redirect = format!("http://127.0.0.1:{port}/callback");
-        let registration = server
-            .registration_endpoint
-            .as_ref()
-            .ok_or("The login server does not allow registering MoleCP (no dynamic client registration)")?;
-        let reg_body = json!({
-            "client_name": "MoleCP",
-            "redirect_uris": [redirect],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        });
+        // 2. loopback listener, then the client: the one registered for MoleCP (`client-id`, like Claude Code's
+        //    `--client-id`) or a dynamic registration with the redirect URI
+        let (listener, redirect) = callback_listener(ep.login.callback_port)?;
         let same = |u: &str| {
             connect_to
                 .as_ref()
                 .filter(|_| pure::origin(u) == pure::origin(&url))
                 .cloned()
         };
-        let reg = send(
-            &curl,
-            &Request {
-                method: "POST",
-                url: registration.clone(),
-                headers: vec![
-                    ("Content-Type".into(), "application/json".into()),
-                    ("Accept".into(), "application/json".into()),
-                ],
-                body: Some(reg_body.to_string()),
-                connect_to: same(registration),
-                options: Vec::new(),
-                files: Vec::new(),
-            },
-        )?;
-        let client_id = serde_json::from_str::<Value>(&reg.body)
-            .ok()
-            .and_then(|v| v.get("client_id").and_then(Value::as_str).map(str::to_owned))
-            .filter(|_| reg.is_success())
-            .ok_or_else(|| format!("Registering MoleCP with the login server failed (HTTP {})", reg.status))?;
+        let client_id = if let Some(id) = &ep.login.client_id {
+            id.clone()
+        } else {
+            let registration = server
+                .registration_endpoint
+                .as_ref()
+                .ok_or("The login server does not allow registering MoleCP (no dynamic client registration) – enter the client id registered for MoleCP in the module's login")?;
+            let reg_body = json!({
+                "client_name": "MoleCP",
+                "redirect_uris": [redirect],
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            });
+            let reg = send(
+                &curl,
+                &Request {
+                    method: "POST",
+                    url: registration.clone(),
+                    headers: vec![
+                        ("Content-Type".into(), "application/json".into()),
+                        ("Accept".into(), "application/json".into()),
+                    ],
+                    body: Some(reg_body.to_string()),
+                    connect_to: same(registration),
+                    options: Vec::new(),
+                    files: Vec::new(),
+                },
+            )?;
+            serde_json::from_str::<Value>(&reg.body)
+                .ok()
+                .and_then(|v| v.get("client_id").and_then(Value::as_str).map(str::to_owned))
+                .filter(|_| reg.is_success())
+                .ok_or_else(|| format!("Registering MoleCP with the login server failed (HTTP {})", reg.status))?
+        };
         // 3. browser with PKCE
         let random = |n| molecp_platform::ids::random_bytes(n).map_err(|e| format!("No random numbers: {e}"));
         let verifier = pure::base64url(&random(32)?);
@@ -909,11 +912,16 @@ impl Remote {
             ("state", state.as_str()),
             ("resource", url.as_str()),
         ];
-        let scope = resource
-            .get("scopes_supported")
-            .and_then(Value::as_array)
-            .map(|s| s.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
-            .unwrap_or_default();
+        // the module's scopes win over the ones the server lists (a registered client may allow fewer)
+        let scope = if ep.login.scopes.is_empty() {
+            resource
+                .get("scopes_supported")
+                .and_then(Value::as_array)
+                .map(|s| s.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default()
+        } else {
+            ep.login.scopes.join(" ")
+        };
         if !scope.is_empty() {
             params.push(("scope", scope.as_str()));
         }
@@ -1019,10 +1027,29 @@ pub fn set_review(settings: &mut Settings, key: &str, tool: &RemoteTool, access:
 
 /// Accepts connections on the loopback listener until the browser comes back with the right `state` (others get a
 /// short "not for me" answer) or the time is up.
+/// The loopback listener of a browser login and its redirect URI. Without `callback-port` any free port on
+/// `127.0.0.1` (RFC 8252 – the login server must allow every port); with one, that port and `localhost`, the redirect
+/// URI Claude Code registers with `--callback-port` (`http://localhost:<port>/callback`) – a client registered for it
+/// accepts nothing else (user, 2026-12-22: "Invalid parameter: `redirect_uri`").
+pub(crate) fn callback_listener(port: Option<u16>) -> Result<(TcpListener, String), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0))).map_err(|e| match port {
+        Some(p) if e.kind() == std::io::ErrorKind::AddrInUse => format!(
+            "Port {p} for the login answer is in use – another login (Claude Code?) may wait there; finish or cancel it and try again"
+        ),
+        _ => format!("No local port for the login: {e}"),
+    })?;
+    let bound = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let host = if port.is_some() { "localhost" } else { "127.0.0.1" };
+    Ok((listener, format!("http://{host}:{bound}/callback")))
+}
+
 pub(crate) fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(LOGIN_SECONDS);
     while Instant::now() < deadline {
+        if crate::login_wait::cancelled() {
+            return Err(crate::login_wait::CANCELLED.into());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
@@ -1073,6 +1100,21 @@ pub(crate) fn wait_for_code(listener: &TcpListener, state: &str) -> Result<Strin
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// `callback-port` (like Claude Code's `--callback-port`): that port and `localhost` in the redirect URI; a port in
+    /// use is named. Without it any free port on 127.0.0.1.
+    #[test]
+    fn callback_listener_ports() {
+        let (any, redirect) = callback_listener(None).unwrap();
+        let port = any.local_addr().unwrap().port();
+        assert_eq!(redirect, format!("http://127.0.0.1:{port}/callback"));
+        let busy = callback_listener(Some(port)).unwrap_err();
+        assert!(busy.contains(&format!("Port {port}")), "{busy}");
+        drop(any);
+        let (fixed, redirect) = callback_listener(Some(port)).unwrap();
+        assert_eq!(fixed.local_addr().unwrap().port(), port);
+        assert_eq!(redirect, format!("http://localhost:{port}/callback"));
+    }
 
     #[test]
     fn curl_config_quotes_and_keeps_secrets_off_argv() {

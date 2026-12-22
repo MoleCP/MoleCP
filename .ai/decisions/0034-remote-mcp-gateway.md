@@ -56,3 +56,13 @@ no suggestion ("Choose…" in the card) and Confirm sends no decision for it –
 writing – unlike an API operation, whose method shows it – so the switch would then let the writing tools run without
 asking. Instead the card warns how many Write tools are not offered and links to "Allow writing tools…" (each call
 asks). No suggestion from tool names – they come from the server like the hint.
+
+**Addendum 2026-12-22 (registered client, fixed callback port):** an MCP gateway with a client registered for MCP
+clients (no dynamic registration; Claude Code adds it with `claude mcp add --client-id … --callback-port 8765`) refused
+MoleCP's own registration and, for the API browser logins, its random loopback port ("Invalid parameter:
+redirect_uri"). `auth: oauth` takes an optional `client-id` (used instead of the dynamic registration; discovery stays)
+and `scopes` (instead of the server's `scopes_supported`); `oauth`, `oauth-code` and `oidc` take an optional
+`callback-port` (1024–65535). With a port the listener binds `127.0.0.1:<port>` and the redirect URI is
+`http://localhost:<port>/callback` – the address Claude Code registers, so one client serves both; without one it stays
+a free port and `127.0.0.1` (RFC 8252). A port in use (Claude Code logging in at the same time) is named in the error,
+never another port taken. A waiting browser login can be cancelled (`molecp_data::login_wait`).

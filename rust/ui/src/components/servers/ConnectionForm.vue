@@ -347,7 +347,7 @@ function scope(v: "team" | "personal") {
     </FormSection>
 
     <LoginSection v-if="ssh" :draft="d" />
-    <FormRow><button class="btn" :disabled="!d.aliasList.some(Boolean)" @click="editing = false"><Icon name="check" />Done</button></FormRow>
+    <FormRow><button class="btn" :disabled="!d.aliasList.some(Boolean)" @click="editing = false; void cs.saveIfValid()"><Icon name="check" />Done</button></FormRow>
     </template>
 
     <FormSection title="Modules" footer="What you do with this connection. Every module shows up as a button in Connect and the menu bar. The checkbox switches a module on or off for you on this computer – like the connection's Connect checkbox, not saved in the connection.">
@@ -360,7 +360,7 @@ function scope(v: "team" | "personal") {
             :module="m"
             closable
             @remove="removeModule(m.id)"
-            @close="editModule(m.id, false)"
+            @close="editModule(m.id, false); void cs.saveIfValid()"
           />
           <div v-else class="tile" :class="{ personal: moduleScope(d, m) === 'personal' }">
             <div class="row thead">
