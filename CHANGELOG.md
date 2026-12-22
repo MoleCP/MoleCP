@@ -26,6 +26,9 @@ entries are sorted by build date, newest first.
   certificate** saves the connection at once (when it has no problems), and **Done** saves the module. **Your settings
   → Login** follows right away; before, it kept showing the certificate rows of the saved login until you clicked Save.
   **Log in…** and **Test Login** save pending edits first.
+- **MCP login with a registered client** – **OAuth of the MCP server** takes an optional **Client id** and **Scopes**,
+  and the browser logins take a **Callback port**: the same as `claude mcp add --client-id … --callback-port …`, for
+  login servers that allow no self-registration or only one return address (`http://localhost:<port>/callback`).
 - **Cancel a browser login** – while MoleCP waits for the browser, **Cancel** next to **Log in…** ends the wait. A
   login page that shows an error (“Invalid parameter: redirect_uri”) never comes back, and the login waited five
   minutes. After a cancel, the module explains which return address the login server must allow.

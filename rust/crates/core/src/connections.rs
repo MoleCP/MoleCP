@@ -194,6 +194,9 @@ pub struct HttpLogin {
     pub device_url: Option<String>,
     pub discovery_url: Option<String>,
     pub client_id: Option<String>,
+    /// `callback-port`: the fixed loopback port a browser login waits on (`http://localhost:<port>/callback`) – for a
+    /// client registered with exactly that redirect URI, like Claude Code's `--callback-port`. Absent = any free port.
+    pub callback_port: Option<u16>,
     pub scopes: Vec<String>,
     pub region: Option<String>,
     pub service: Option<String>,
@@ -1797,6 +1800,15 @@ pub(crate) fn http_login_keyed(item: &Value, kind_key: &str, mcp: bool) -> Resul
         device_url: opt("device-url"),
         discovery_url: opt("discovery-url"),
         client_id: opt("client-id"),
+        callback_port: match port_of(item, "callback-port")? {
+            None => None,
+            Some(p) => Some(
+                u16::try_from(p)
+                    .ok()
+                    .filter(|p| *p >= 1024)
+                    .ok_or("“callback-port” must be a port from 1024 to 65535")?,
+            ),
+        },
         scopes: string_list(item.get("scopes")),
         region: opt("region"),
         service: opt("service"),
@@ -1869,6 +1881,12 @@ pub(crate) fn login_problem(a: &HttpLogin) -> Option<String> {
         {
             return Some(format!("{field} must be an https:// URL (or loopback)"));
         }
+    }
+    if a.callback_port.is_some() && !matches!(a.auth, HttpAuth::OauthCode | HttpAuth::Oidc | HttpAuth::McpOauth) {
+        return Some(format!(
+            "callback-port is only for a browser login, not auth {}",
+            a.auth.as_str()
+        ));
     }
     let missing = |what: &str| Some(format!("auth {} needs {what}", a.auth.as_str()));
     match a.auth {
@@ -2395,6 +2413,9 @@ pub(crate) fn render_login_keys(out: &mut String, a: &HttpLogin, pad: &str) {
             let _ = writeln!(out, "{pad}{key}: {}", quote(v));
         }
     }
+    if let Some(p) = a.callback_port {
+        let _ = writeln!(out, "{pad}callback-port: {p}");
+    }
     if !a.scopes.is_empty() {
         let _ = writeln!(out, "{pad}scopes:");
         for scope in &a.scopes {
@@ -2694,6 +2715,7 @@ mod tests {
             "      auth: basic\n      user: reader\n      mtls: yes\n",
             "      auth: oauth-client\n      token-url: https://login.example/token\n      client-id: c\n\
              \x20     scopes:\n        - mcp.read\n",
+            "      auth: oauth\n      client-id: molecp-mcp\n      callback-port: 8765\n      scopes:\n        - openid\n",
         ] {
             let file = load(&format!("{head}{login}")).unwrap();
             let rendered = render(&file);

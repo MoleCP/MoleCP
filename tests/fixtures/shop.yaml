@@ -218,6 +218,10 @@ connections:
         name: common
         url: https://mcp.example.com/mcp
         auth: oauth
+        client-id: shop-assistant
+        callback-port: 8765
+        scopes:
+          - openid
   - id: 0A1B2C3D-0000-4000-8000-000000000012
     name: shared-docs
     group: services

@@ -662,7 +662,9 @@ Format of a new connection (propose_config_change, action add – one list item,
       auth: bearer                # same kinds as above except oauth
       ai: auto                    # auto | named | off
   Further login keys: user (basic, digest, ntlm), token-url, client-id, scopes (oauth-client, oauth-code,
-  oauth-device), authorization-url, device-url, discovery-url (oidc), region + service (aws-sigv4), mtls: yes.
+  oauth-device), authorization-url, device-url, discovery-url (oidc), region + service (aws-sigv4), mtls: yes;
+  a browser login (oauth, oauth-code, oidc) also takes client-id (oauth: a registered client instead of a dynamic
+  registration) and callback-port (the fixed port of its redirect URI http://localhost:<port>/callback).
   Other module types: terminal, files, mount, database, forward, logs, folder – read a connection that has one.
   The key, token or password itself is never part of a proposal: after the user applied it, they enter it in
   MoleCP (Connections → the module → Your settings) and can check it with Test Login there.

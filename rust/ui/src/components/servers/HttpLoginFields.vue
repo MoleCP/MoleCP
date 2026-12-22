@@ -43,6 +43,13 @@ function apply() {
         <FormRow v-if="login.auth !== 'oidc'" label="Token URL"><input v-model="login.tokenUrl" placeholder="https://login.example.com/token" /></FormRow>
         <FormRow label="Scopes"><input v-model="login.scopes" placeholder="optional, e.g. read invoices" /></FormRow>
       </template>
+      <template v-if="login.auth === 'oauth'">
+        <FormRow label="Client id" hint="optional"><input v-model="login.clientId" placeholder="registered for MoleCP – else MoleCP registers itself" v-tip="'Like --client-id of claude mcp add: a client the login server knows. Empty = MoleCP registers itself (dynamic client registration)'" /></FormRow>
+        <FormRow label="Scopes" hint="optional"><input v-model="login.scopes" placeholder="else the ones the server lists, e.g. openid" /></FormRow>
+      </template>
+      <FormRow v-if="login.auth === 'oauth' || login.auth === 'oauth-code' || login.auth === 'oidc'" label="Callback port" hint="optional">
+        <input v-model="login.callbackPort" placeholder="any free port" class="short" v-tip="'Like --callback-port of claude mcp add: the login answers to http://localhost:<port>/callback – for a client registered with exactly that address. Empty = any free port on 127.0.0.1 (the login server must allow every port)'" />
+      </FormRow>
       <template v-if="login.auth === 'aws-sigv4'">
         <FormRow label="Region"><input v-model="login.region" placeholder="eu-central-1" class="short" /></FormRow>
         <FormRow label="Service"><input v-model="login.service" placeholder="execute-api" class="short" /></FormRow>

@@ -583,6 +583,8 @@ export interface ApiDraft {
   deviceUrl: string;
   discoveryUrl: string;
   clientId: string;
+  /** Browser logins: the fixed port of the redirect URI http://localhost:<port>/callback ("" = any free port). */
+  callbackPort: string;
   /** Separated by spaces or commas. */
   scopes: string;
   region: string;

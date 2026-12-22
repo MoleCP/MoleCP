@@ -712,7 +712,7 @@ function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): Modul
     dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
-    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
     logs: { format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
     ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
@@ -763,7 +763,7 @@ function drafts(): ConnectionDraft[] {
     ...emptyDraft(), uid: "API1", originalName: "billing-api", group: "finance", aliasList: ["billing-api"], host: "", port: "", teams: ["finance"],
     modules: [mod("api", {
       name: "billing", url: "https://api.example.com/v2",
-      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
+      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
     })],
   });
   // Log modules (ADR 0062): an nginx access log (Combined Log Format) and its error log

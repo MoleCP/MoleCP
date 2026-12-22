@@ -57,7 +57,7 @@ export const authLabel = (auth: string) => API_AUTH.find((a) => a.value === (aut
 export function emptyApi(): ApiDraft {
   return {
     spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "",
-    discoveryUrl: "", clientId: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
+    discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
   };
 }
 
