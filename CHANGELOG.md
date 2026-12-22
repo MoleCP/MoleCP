@@ -12,6 +12,22 @@ entries are sorted by build date, newest first.
   Alt+Return on Linux and Windows). The keys also keep working after a click elsewhere in the panel, a mouse pointer
   that only rests on the list no longer changes the choice, and text left from last time is selected, so typing
   replaces it.
+- **Menu bar panel: the search finds everything** – besides connections also modules and ports (`33238`), a database's
+  tables, favorites and actions (*Open Terminal*, *Lock Now*, *End everything*, pages and settings). For a port it
+  offers to copy the address. The line below the results says what Return does.
+- **Menu bar panel: End all** – the four buttons at the bottom are one menu in the title of **Running now** (formerly
+  *Active*): **End everything**, or only tunnels, mounts, terminals or AI access.
+- **Menu bar panel: a favorite shows its progress** – while it connects, every tunnel and mount has its line (connected,
+  waiting for touch, next) with a progress bar. **Cancel** stops the logins still to come and keeps what is connected.
+- **Menu bar panel: each problem once, with its cause** – a failing Monitor check stands in Attention with the reason and
+  **Check now**; its folder below only says “2 in Attention”.
+- **Menu bar panel: less header** – counts, lock and security key share one line, the update link sits next to the name,
+  the team filter in the title of Connections.
+- **The menu bar icon tells more** – ⚠︎ also when your only connection failed (before, only while others were up), the
+  number of Monitor outages, and a lock when a tunnel dropped while your saved values are locked: a click unlocks and
+  brings it back. Linux and Windows show a red badge for failures. Switch: Settings → General → Menu bar panel.
+- **Mac: right click on the menu bar icon** opens a menu like on Linux and Windows – favorites, running connections,
+  groups, and new on all three **Lock Now** and **End Everything**.
 - **AI assistants find a new MCP server without a restart** – an assistant that was started before MoleCP never
   heard of your MCP servers' tools; now it is told as soon as MoleCP runs. For assistants that ignore that notice
   (Claude Desktop) there are two new tools: *find_tools* names everything MoleCP offers right now – and MCP servers

@@ -1482,6 +1482,23 @@ impl Monitor {
         }
     }
 
+    /// Active checks in the state Failure or Blocker – the menu bar icon's number and the panel's Attention rows
+    /// (ADR 0071 addendum 2026-12-22). 0 while Monitor is off.
+    pub fn outages(&self) -> usize {
+        if !self.enabled() {
+            return 0;
+        }
+        let inner = locked(&self.inner);
+        inner
+            .file
+            .checks
+            .iter()
+            .filter(|c| c.active)
+            .filter_map(|c| inner.states.get(&c.id)?.last.as_ref())
+            .filter(|run| run.blocked.is_none() && run.outcome.level >= Level::Failure)
+            .count()
+    }
+
     /// Checks whose state is not OK (panel line) and all checks.
     pub fn counts(&self) -> (usize, usize, Option<Level>) {
         let inner = locked(&self.inner);

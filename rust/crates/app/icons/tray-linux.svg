@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%">
   <!-- Linux tray icon badges (SNI, colored – ADR 0032). The tray icon is the app icon itself (app-icon.svg with its tile,
        user's choice 2026-11-28 – the own mole head read as a ghost at 22 px); render.sh lays this file over it for the
-       states active / touch (plus the MCP badge for the "-mcp" variants); a badge is switched on by removing its
+       states active / touch / failed (plus the MCP badge for the "-mcp" variants); a badge is switched on by removing its
        display="none". -->
   <g class="badge-active" display="none">
     <circle cx="52" cy="52" r="10.5" fill="#22c55e" stroke="#0b0d12" stroke-width="2.5" />
@@ -16,5 +16,10 @@
     <circle cx="51" cy="51" r="12" fill="#f59e0b" stroke="#0b0d12" stroke-width="2.5" />
     <rect x="49.4" y="43" width="3.2" height="10" rx="1.6" fill="#ffffff" />
     <circle cx="51" cy="57" r="1.9" fill="#ffffff" />
+  </g>
+  <!-- a connection failed or Monitor reports an outage (ADR 0071 addendum 2026-12-22): red, a cross -->
+  <g class="badge-failed" display="none">
+    <circle cx="51" cy="51" r="12" fill="#ef4444" stroke="#0b0d12" stroke-width="2.5" />
+    <path d="M46.6 46.6 l8.8 8.8 M55.4 46.6 l-8.8 8.8" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" />
   </g>
 </svg>

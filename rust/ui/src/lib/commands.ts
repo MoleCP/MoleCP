@@ -88,9 +88,10 @@ function serverEntries(s: ServerView, a: PaletteActions): PaletteEntry[] {
   }
   for (const f of forwards) {
     const label = f.label || f.target;
-    if (active(f.tunnel.state)) add(`disconnect:${f.key}`, `Disconnect ${label}`, "linkOff", () => a.act(() => a.disconnect(f.key)), [label]);
-    else add(`connect:${f.key}`, `Connect ${label}`, "boltHorizontal", () => a.act(() => a.connect(f.key)), [label]);
-    if (f.open) add(`open:${f.key}`, `Open ${label} in the browser`, "openExternal", () => a.act(() => a.forwardOpen(s.id, f.index)), [label]);
+    const extra = [label, `:${f.portText}`]; // the port too, like Connect's filter
+    if (active(f.tunnel.state)) add(`disconnect:${f.key}`, `Disconnect ${label}`, "linkOff", () => a.act(() => a.disconnect(f.key)), extra);
+    else add(`connect:${f.key}`, `Connect ${label}`, "boltHorizontal", () => a.act(() => a.connect(f.key)), extra);
+    if (f.open) add(`open:${f.key}`, `Open ${label} in the browser`, "openExternal", () => a.act(() => a.forwardOpen(s.id, f.index)), extra);
   }
   if (s.modules.terminal) add("terminal", "Open Terminal", "terminal", () => a.act(() => a.openTerminal(s.id)), ["shell", "ssh"]);
   if (s.modules.files && !s.modules.filesNote) add("files", "Browse files", "folder", () => a.act(() => a.openBrowser(s.id)), ["sftp"]);

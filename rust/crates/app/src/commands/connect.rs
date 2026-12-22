@@ -72,6 +72,8 @@ pub const COMMANDS: &[&str] = &[
     "ai_access",
     "ai_end_access",
     "ai_end_all",
+    "end_everything",
+    "unlock_and_reconnect",
     "terminal_open",
     "terminal_close",
     "terminals_close_all",
@@ -159,6 +161,8 @@ pub fn handler() -> Handler {
         ai_access,
         ai_end_access,
         ai_end_all,
+        end_everything,
+        unlock_and_reconnect,
         terminal_open,
         terminal_close,
         terminals_close_all,
@@ -500,6 +504,54 @@ pub fn toggle_server(core: &AppCore, id: &str) -> CmdResult<()> {
         }
     }
     Ok(())
+}
+
+fn unmount_everything(core: &AppCore) {
+    for s in core.engine.snapshot().servers {
+        if s.mount.is_some_and(|m| m != MountStatus::Unmounted) {
+            core.engine.unmount(&s.id);
+        }
+    }
+}
+
+fn close_terminals(core: &AppCore) {
+    for s in core.engine.snapshot().servers.iter().filter(|s| s.terminal_ready) {
+        core.engine.close_terminal(&s.id);
+    }
+}
+
+/// "End everything" of the panel's Running now and the tray menus (ADR 0071 addendum 2026-12-22): tunnels, mounts,
+/// terminals and AI access – file browser windows stay, like with the four single actions.
+pub fn end_all(core: &AppCore) {
+    core.engine.disconnect_all();
+    unmount_everything(core);
+    close_terminals(core);
+    ai::end_all(core);
+}
+
+/// Unlocks the saved values and reconnects the dropped tunnels that waited for it (ADR 0071 addendum 2026-12-22).
+/// Blocks for the prompt – never on the main thread. An error = not unlocked, nothing was reconnected.
+pub fn unlock_waiting(core: &AppCore) -> CmdResult<()> {
+    let waiting = core.engine.snapshot().waiting_for_unlock;
+    let names = waiting
+        .iter()
+        .map(|id| id.replacen(molecp_core::models::TUNNEL_SEPARATOR, " · ", 1))
+        .collect::<Vec<_>>()
+        .join(", ");
+    core.auth.unlock_saved_values(&if names.is_empty() {
+        "Unlock your saved passwords, passphrases and PINs".to_owned()
+    } else {
+        format!("Reconnect {names}")
+    })?;
+    core.engine.reconnect(&waiting);
+    state_changed(core);
+    Ok(())
+}
+
+/// Lock in the tray menus and the panel.
+pub fn lock(core: &AppCore) {
+    core.auth.lock_now();
+    state_changed(core);
 }
 
 /// Quit from the panel / tray: tunnels end with the app, masters and mounts stay (ADR 0009/0020).
@@ -884,12 +936,25 @@ async fn terminal_close(app: AppHandle, server: String) -> CmdResult<()> {
 #[tauri::command]
 async fn terminals_close_all(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core| {
-        for s in core.engine.snapshot().servers.iter().filter(|s| s.terminal_ready) {
-            core.engine.close_terminal(&s.id);
-        }
+        close_terminals(core);
         Ok(())
     })
     .await
+}
+
+#[tauri::command]
+async fn end_everything(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        end_all(core);
+        Ok(())
+    })
+    .await
+}
+
+/// "Unlock" in the panel's Attention: tunnels that dropped while the saved values were locked come back.
+#[tauri::command]
+async fn unlock_and_reconnect(app: AppHandle) -> CmdResult<()> {
+    blocking(app, unlock_waiting).await
 }
 
 #[tauri::command]
@@ -945,11 +1010,7 @@ async fn failures_dismiss(app: AppHandle, server: Option<String>) -> CmdResult<(
 #[tauri::command]
 async fn unmount_all(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core| {
-        for s in core.engine.snapshot().servers {
-            if s.mount.is_some_and(|m| m != MountStatus::Unmounted) {
-                core.engine.unmount(&s.id);
-            }
-        }
+        unmount_everything(core);
         Ok(())
     })
     .await
@@ -1281,8 +1342,7 @@ async fn log_read(app: AppHandle, server: String, channel: LogChannel) -> CmdRes
 
 #[tauri::command]
 fn lock_now(core: tauri::State<'_, AppCore>) {
-    core.auth.lock_now();
-    state_changed(&core);
+    lock(&core);
 }
 
 /// "Remove from `known_hosts`" (ADR 0023): only the `known_hosts` name of a pinned endpoint of that server.
@@ -1717,6 +1777,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 81);
+        assert_eq!(COMMANDS.len(), 83);
     }
 }

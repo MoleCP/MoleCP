@@ -47,6 +47,6 @@ export const SECTION_TITLE: Record<PanelSection, string> = {
   ai: "AI Assistants · running",
   recent: "Recent",
   favorites: "Favorites",
-  active: "Active",
+  active: "Running now",
   connections: "Connections",
 };

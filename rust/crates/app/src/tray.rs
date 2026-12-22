@@ -1,5 +1,6 @@
 //! Tray / menu bar. macOS: status item, a click opens the panel window right below it. Windows (`windows`, ADR
-//! 0064): notification-area icon, a left click opens the panel at it, a right click the native menu of the Linux tray.
+//! 0064): notification-area icon, a left click opens the panel at it. On both a right click opens the native menu with
+//! the entries of the Linux tray (`native`, ADR 0071 addendum 2026-12-22).
 //! Linux: StatusNotifierItem (`linux`) – a left click opens the same panel window (placed at the click where the
 //! session allows it – X11; Wayland lets the compositor place it), a right click the native DBusMenu with the
 //! quick actions (ADR 0028).
@@ -33,7 +34,6 @@ pub fn note_panel_hidden() {
 
 /// A click on the tray icon first takes the focus from the panel (it hides), then arrives as "activate" – that click
 /// must not open it again. Only UI behavior, no security decision.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn panel_hid_just_now() -> bool {
     panel_state()
         .hidden_at
@@ -67,29 +67,91 @@ pub fn panel_bottom_anchor() -> Option<f64> {
     panel_state().bottom
 }
 
+/// The unlock a click on the icon offers (ADR 0071 addendum 2026-12-22).
+#[derive(Debug)]
+struct UnlockOffer {
+    /// The last overview said so (`Overview::offer_unlock`).
+    offered: bool,
+    /// The prompt is open – another click opens the panel.
+    running: bool,
+    /// Tunnels whose unlock the user declined: the icon stops asking for them, the panel's Attention keeps the row.
+    declined: Vec<String>,
+}
+
+static UNLOCK: Mutex<UnlockOffer> = Mutex::new(UnlockOffer {
+    offered: false,
+    running: false,
+    declined: Vec::new(),
+});
+
+fn unlock_offer() -> std::sync::MutexGuard<'static, UnlockOffer> {
+    UNLOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// After every overview the tray shows: what the next click does. Nothing waiting any more = a later drop is offered
+/// again, also after an earlier "no".
+fn note_offer(o: &crate::commands::connect::overview::Overview) {
+    let mut offer = unlock_offer();
+    offer.offered = o.offer_unlock;
+    if o.waiting_for_unlock.is_empty() {
+        offer.declined.clear();
+    }
+}
+
+pub fn declined_unlock() -> Vec<String> {
+    unlock_offer().declined.clone()
+}
+
+/// A left click while the icon shows the lock: opens the unlock right away and reconnects what waited for it. False =
+/// nothing to unlock, the click is for the panel – also after a declined prompt, so the panel stays reachable.
+fn click_unlocks(app: &AppHandle) -> bool {
+    use tauri::Manager as _;
+    let panel_open = app
+        .get_webview_window("panel")
+        .is_some_and(|p| p.is_visible().unwrap_or(false));
+    if panel_open || panel_hid_just_now() {
+        return false;
+    }
+    {
+        let mut offer = unlock_offer();
+        if !offer.offered || offer.running {
+            return false;
+        }
+        offer.running = true;
+    }
+    unlock_in_background(app);
+    true
+}
+
+/// The prompt blocks – never on the event thread.
+fn unlock_in_background(app: &AppHandle) {
+    use tauri::{Emitter as _, Manager as _};
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut declined = Vec::new();
+        if let Some(core) = app.try_state::<crate::core::AppCore>() {
+            let waiting = core.engine.snapshot().waiting_for_unlock;
+            if crate::commands::connect::unlock_waiting(&core).is_err() {
+                declined = waiting;
+            }
+        }
+        {
+            let mut offer = unlock_offer();
+            offer.running = false;
+            offer.offered = false;
+            offer.declined = declined;
+        }
+        let _ = app.emit("engine", molecp_engine::events::Event::StateChanged);
+    });
+}
+
 #[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-
-    let icon = tauri::image::Image::from_bytes(status::icon_bytes(status::Icon::Idle, false))?;
-    let tray = TrayIconBuilder::with_id("main")
-        .icon(icon)
-        .icon_as_template(true)
-        .tooltip("MoleCP")
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                rect,
-                ..
-            } = event
-            {
-                toggle_panel_under(tray.app_handle(), Some(rect));
-            }
-        })
-        .build(app)?;
-    status::watch(app, &tray);
-    Ok(())
+    native::install(app, |app, rect| {
+        if !click_unlocks(app) {
+            toggle_panel_under(app, Some(rect));
+        }
+    })
 }
 
 /// Shows the panel centered under the status item (`rect`; none known = the middle of the screen) or hides it.
@@ -146,12 +208,12 @@ pub fn toggle_panel_by_shortcut(app: &AppHandle) {
     tauri::async_runtime::spawn_blocking(move || windows::toggle_panel(&app, rect));
 }
 
-/// Menu bar icon state: outline / filled network symbol (something active),
-/// a hand while a login waits for a touch of the security key, "done/target" while tunnels or mounts are still
-/// coming up and "⚠︎" when one failed. Linux shows the state in the SNI menu/tooltip instead (only tests use it there).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// Menu bar icon state: outline / filled network symbol (something active), a hand while a login waits for a touch of
+/// the security key, a lock while a dropped tunnel waits for the unlock, a pulse line while Monitor reports outages.
+/// Next to it (macOS) "done/target" while tunnels or mounts are still coming up, the number of outages and "⚠︎" when a
+/// connection failed. The colored Linux / Windows icons have no text: `Label::badge` puts the same into their badge.
 mod status {
-    use crate::commands::connect::overview::Overview;
+    use crate::commands::connect::overview::{Overview, ServerView};
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub enum Icon {
@@ -159,21 +221,51 @@ mod status {
         Idle,
         Active,
         Touch,
+        Locked,
+        Outage,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    /// The badge of the colored icons (Linux, Windows). `Touch` = the user has to do something (touch the key,
+    /// unlock), `Failed` = a connection failed or Monitor reports an outage; the tooltip says which.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum Badge {
+        #[default]
+        Idle,
+        Active,
+        Touch,
+        Failed,
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct Label {
         pub icon: Icon,
         /// An MCP call runs or just ended (MCP access on): the sparkle bottom left (macOS) / the MCP
         /// badge bottom left (Linux) – the connection state keeps the rest of the icon.
         pub mcp: bool,
-        /// Text next to the icon ("1/3", "1/3 ⚠︎"); empty = none.
+        /// Text next to the icon ("1/3", "1/3 ⚠︎", "2"); empty = none.
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
         pub title: String,
+        /// Connections with a failed tunnel or mount (without the ones that only wait for the unlock).
+        pub failed: usize,
     }
 
-    /// Template images rendered from SF Symbols (point.3.(filled.)connected.trianglepath.dotted, hand.tap.fill);
-    /// the `-mcp` variants add the app's MCP sparkle bottom left (`icons/render.sh`, same width – the menu bar items
-    /// next to it never move). The hand wins: a waiting touch is the urgent one.
+    impl Label {
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
+        pub fn badge(&self) -> Badge {
+            match self.icon {
+                Icon::Touch | Icon::Locked => Badge::Touch,
+                Icon::Outage => Badge::Failed,
+                _ if self.failed > 0 => Badge::Failed,
+                Icon::Active => Badge::Active,
+                Icon::Idle => Badge::Idle,
+            }
+        }
+    }
+
+    /// Template images: network symbol and hand rendered from SF Symbols (point.3.(filled.)connected.trianglepath.dotted,
+    /// hand.tap.fill), lock and pulse line are own drawings (`icons/tray-mac-states.svg`); the `-mcp` variants add the
+    /// app's MCP sparkle bottom left (`icons/render.sh`, same width – the menu bar items next to it never move). The
+    /// hand and the lock win: they wait for the user.
     /// SF Symbols may only be used on Apple platforms – the Linux and Windows trays never use them (not even built in).
     #[cfg(target_os = "macos")]
     pub fn icon_bytes(icon: Icon, mcp: bool) -> &'static [u8] {
@@ -182,15 +274,30 @@ mod status {
             (Icon::Idle, true) => include_bytes!("../icons/tray/idle-mcp.png"),
             (Icon::Active, false) => include_bytes!("../icons/tray/active.png"),
             (Icon::Active, true) => include_bytes!("../icons/tray/active-mcp.png"),
+            (Icon::Outage, false) => include_bytes!("../icons/tray/outage.png"),
+            (Icon::Outage, true) => include_bytes!("../icons/tray/outage-mcp.png"),
             (Icon::Touch, _) => include_bytes!("../icons/tray/touch.png"),
+            (Icon::Locked, _) => include_bytes!("../icons/tray/locked.png"),
         }
+    }
+
+    /// The connection failed – not when all that failed only waits for the unlock the icon already offers.
+    fn failed(o: &Overview, s: &ServerView) -> bool {
+        let waits = |key: &String| o.offer_unlock && o.waiting_for_unlock.contains(key);
+        let tunnels: Vec<_> = s.forwards.iter().filter(|f| f.tunnel.state == "failed").collect();
+        let tunnel = if tunnels.is_empty() {
+            s.tunnel.state == "failed"
+        } else {
+            tunnels.iter().any(|f| !waits(&f.key))
+        };
+        tunnel || (s.sftp.is_some() && s.mount.state == "failed")
     }
 
     /// done = tunnels connected + endpoints mounted; target = tunnels started (incl. waiting/connecting) + mounts
     /// being mounted or mounted. A plain "Unmounting…" is no target; a tear-down before a
     /// remount ("Network changed – unmounting…") is.
     pub fn build(o: &Overview) -> Label {
-        let (mut done, mut target, mut failed) = (0usize, 0usize, false);
+        let (mut done, mut target) = (0usize, 0usize);
         for s in &o.servers {
             match s.tunnel.state {
                 "connected" => {
@@ -198,7 +305,6 @@ mod status {
                     target += 1;
                 }
                 "connecting" => target += 1,
-                "failed" => failed = true,
                 _ => {}
             }
             if s.sftp.is_some() {
@@ -208,14 +314,18 @@ mod status {
                         target += 1;
                     }
                     "busy" if s.mount.message.as_deref() != Some("Unmounting…") => target += 1,
-                    "failed" => failed = true,
                     _ => {}
                 }
             }
         }
+        let failed = o.servers.iter().filter(|s| failed(o, s)).count();
         let c = o.counts;
         let icon = if o.touch.is_some() {
             Icon::Touch
+        } else if o.offer_unlock {
+            Icon::Locked
+        } else if o.outages > 0 && done == target {
+            Icon::Outage // not while something comes up: "2/4" next to the pulse line would read as outages
         } else if c.active_tunnels > 0 || c.mounted > 0 || c.ready_masters > 0 {
             Icon::Active
         } else {
@@ -225,78 +335,18 @@ mod status {
         if done < target {
             parts.push(format!("{done}/{target}"));
         }
-        if failed && target > 0 {
+        if icon == Icon::Outage {
+            parts.push(o.outages.to_string());
+        }
+        if failed > 0 {
             parts.push("⚠︎".to_owned());
         }
         Label {
             icon,
             mcp: o.mcp_busy,
             title: parts.join(" "),
+            failed,
         }
-    }
-
-    /// Updates the status item on engine state changes and when the MCP badge turns on/off (`mcp-busy`; debounced,
-    /// log/progress events skipped) – only when the label changed, so a busy log does not redraw the menu bar.
-    #[cfg(target_os = "macos")]
-    pub fn watch(app: &tauri::AppHandle, tray: &tauri::tray::TrayIcon) {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Mutex, PoisonError};
-        use std::time::Duration;
-
-        use tauri::{Listener as _, Manager as _};
-
-        use crate::commands::connect;
-        use crate::core::AppCore;
-
-        let last: Arc<Mutex<Option<Label>>> = Arc::new(Mutex::new(None));
-        let pending = Arc::new(AtomicBool::new(false));
-        let update = {
-            let (app, tray, last, pending) = (app.clone(), tray.clone(), last.clone(), pending.clone());
-            move || {
-                pending.store(false, Ordering::SeqCst);
-                let Some(core) = app.try_state::<AppCore>() else { return };
-                let label = build(&connect::overview::collect(&core));
-                let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-                if last.as_ref() == Some(&label) {
-                    return;
-                }
-                if last.as_ref().is_none_or(|l| (l.icon, l.mcp) != (label.icon, label.mcp))
-                    && let Ok(image) = tauri::image::Image::from_bytes(icon_bytes(label.icon, label.mcp))
-                {
-                    let _ = tray.set_icon(Some(image));
-                    let _ = tray.set_icon_as_template(true);
-                }
-                let _ = tray.set_title((!label.title.is_empty()).then_some(label.title.as_str()));
-                *last = Some(label);
-            }
-        };
-        let update = Arc::new(update);
-        {
-            let update = update.clone();
-            tauri::async_runtime::spawn_blocking(move || update());
-        }
-        let trigger = Arc::new(move || {
-            if pending.swap(true, Ordering::SeqCst) {
-                return;
-            }
-            let update = update.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                std::thread::sleep(Duration::from_millis(250));
-                update();
-            });
-        });
-        {
-            let trigger = trigger.clone();
-            app.listen("engine", move |event| {
-                let kind = serde_json::from_str::<serde_json::Value>(event.payload())
-                    .ok()
-                    .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
-                if !matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) {
-                    trigger();
-                }
-            });
-        }
-        app.listen("mcp-busy", move |_| trigger());
     }
 }
 
@@ -359,8 +409,7 @@ mod placement {
     }
 }
 
-/// What the Linux / Windows tray menu shows – built from the overview (pure, so it is tested on every OS).
-#[cfg(any(target_os = "linux", windows, test))]
+/// What the tray menu (right click) shows – built from the overview (pure, so it is tested on every OS).
 mod model {
     use molecp_catalog::favorites::{self as fav, MemberStatus};
 
@@ -399,21 +448,42 @@ mod model {
     }
 
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    #[allow(clippy::struct_excessive_bools)] // independent menu entries, no state machine
     pub struct Model {
         pub favorites: Vec<Favorite>,
         pub active: Vec<ActiveServer>,
         pub groups: Vec<(String, Vec<Entry>)>,
         pub touch: Option<String>,
-        /// Tooltip: "2 tunnels · 1 mounted", touch text or the blocker.
+        /// "2 tunnels · 1 mounted · 1 failed · 2 Monitor outages"
         pub status: String,
         pub blocker: Option<String>,
         pub version: String,
         /// "Activity" item: MCP access on (ADR 0040; no longer tied to the log files – addendum 2026-11-30).
         pub activity: bool,
+        /// Dropped tunnels that wait for the unlock ("shop-db1 · mysql") – the first item unlocks and reconnects.
+        pub waiting: Option<String>,
+        /// "Lock Now": the timeout lock is on and the saved values are unlocked.
+        pub can_lock: bool,
+        /// "End Everything": a tunnel, mount, terminal or AI access is there to end.
+        pub running: bool,
         /// Same rule as the macOS menu bar icon (`status::build`).
-        pub icon: super::status::Icon,
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
+        pub icon: super::status::Badge,
         /// MCP badge bottom left (`status::Label::mcp`).
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
         pub mcp: bool,
+    }
+
+    impl Model {
+        /// Tooltip of the icon: what waits for the user, else the blocker, else the state.
+        pub fn tooltip(&self) -> String {
+            match (&self.touch, &self.waiting, &self.blocker) {
+                (Some(t), _, _) => format!("Touch your security key – {t}"),
+                (None, Some(w), _) => format!("Locked – {w} waits for the unlock"),
+                (None, None, Some(b)) => b.clone(),
+                (None, None, None) => self.status.clone(),
+            }
+        }
     }
 
     fn member(s: &ServerView) -> MemberStatus {
@@ -566,6 +636,22 @@ mod model {
         if c.ai_open > 0 {
             parts.push(format!("{} open for AI", c.ai_open));
         }
+        let label = super::status::build(o);
+        if label.failed > 0 {
+            parts.push(format!("{} failed", label.failed));
+        }
+        if o.outages > 0 {
+            parts.push(format!(
+                "{} Monitor outage{}",
+                o.outages,
+                if o.outages == 1 { "" } else { "s" }
+            ));
+        }
+        let waiting: Vec<String> = o
+            .waiting_for_unlock
+            .iter()
+            .map(|id| id.replacen(molecp_core::models::TUNNEL_SEPARATOR, " · ", 1))
+            .collect();
         Model {
             favorites,
             active,
@@ -575,8 +661,11 @@ mod model {
             blocker: o.connection_blocker.clone(),
             version: version.to_owned(),
             activity: o.activity_enabled,
-            icon: super::status::build(o).icon,
-            mcp: o.mcp_busy,
+            waiting: (!waiting.is_empty()).then(|| waiting.join(", ")),
+            can_lock: o.lock.enabled && o.lock.remaining_seconds.is_some(),
+            running: c.active_tunnels > 0 || c.mounted > 0 || c.terminals_ready > 0 || c.ai_open > 0,
+            icon: label.badge(),
+            mcp: label.mcp,
         }
     }
 }
@@ -608,8 +697,8 @@ mod linux {
     /// theme icon `network-server` said nothing about the app (Linux test 2026-11-24), an own drawn mole head read as a
     /// ghost at 22 px (2026-11-28). Several sizes – the host picks the closest. `mcp`: the MCP badge bottom left
     /// (user 2026-11-29) – the connection badge keeps the bottom right, so both show at once (also with a touch).
-    fn pixmaps(icon: super::status::Icon, mcp: bool) -> Vec<ksni::Icon> {
-        use super::status::Icon;
+    fn pixmaps(icon: super::status::Badge, mcp: bool) -> Vec<ksni::Icon> {
+        use super::status::Badge as Icon;
         let files: [&[u8]; 3] = match (icon, mcp) {
             (Icon::Idle, false) => [
                 include_bytes!("../icons/tray-linux/idle-22.png"),
@@ -640,6 +729,16 @@ mod linux {
                 include_bytes!("../icons/tray-linux/touch-mcp-22.png"),
                 include_bytes!("../icons/tray-linux/touch-mcp-32.png"),
                 include_bytes!("../icons/tray-linux/touch-mcp-64.png"),
+            ],
+            (Icon::Failed, false) => [
+                include_bytes!("../icons/tray-linux/failed-22.png"),
+                include_bytes!("../icons/tray-linux/failed-32.png"),
+                include_bytes!("../icons/tray-linux/failed-64.png"),
+            ],
+            (Icon::Failed, true) => [
+                include_bytes!("../icons/tray-linux/failed-mcp-22.png"),
+                include_bytes!("../icons/tray-linux/failed-mcp-32.png"),
+                include_bytes!("../icons/tray-linux/failed-mcp-64.png"),
             ],
         };
         files
@@ -836,7 +935,7 @@ mod linux {
             pixmaps(self.model.icon, self.model.mcp)
         }
         fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
-            pixmaps(super::status::Icon::Touch, self.model.mcp)
+            pixmaps(super::status::Badge::Touch, self.model.mcp)
         }
         fn status(&self) -> ksni::Status {
             if self.model.touch.is_some() {
@@ -846,14 +945,9 @@ mod linux {
             }
         }
         fn tool_tip(&self) -> ksni::ToolTip {
-            let description = match (&self.model.touch, &self.model.blocker) {
-                (Some(t), _) => format!("Touch your security key – {t}"),
-                (None, Some(b)) => b.clone(),
-                (None, None) => self.model.status.clone(),
-            };
             ksni::ToolTip {
                 title: "MoleCP".into(),
-                description,
+                description: self.model.tooltip(),
                 ..Default::default()
             }
         }
@@ -862,7 +956,11 @@ mod linux {
             // it loses it). The token is only readable inside this call.
             let token = ksni::current_xdg_activation_token();
             let app = self.app.clone();
-            tauri::async_runtime::spawn_blocking(move || toggle_panel(&app, x, y, token));
+            tauri::async_runtime::spawn_blocking(move || {
+                if !super::click_unlocks(&app) {
+                    toggle_panel(&app, x, y, token);
+                }
+            });
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             let m = &self.model;
@@ -873,6 +971,12 @@ mod linux {
             }
             if let Some(blocker) = &m.blocker {
                 items.push(disabled(blocker.clone()));
+                items.push(ksni::MenuItem::Separator);
+            }
+            if let Some(waiting) = &m.waiting {
+                items.push(item(format!("Unlock and Reconnect {waiting}"), |t| {
+                    act(&t.app, connect::unlock_waiting);
+                }));
                 items.push(ksni::MenuItem::Separator);
             }
             for f in &m.favorites {
@@ -933,6 +1037,25 @@ mod linux {
             if !m.groups.is_empty() {
                 items.push(ksni::MenuItem::Separator);
             }
+            if m.can_lock {
+                items.push(item("Lock Now", |t| {
+                    act(&t.app, |c| {
+                        connect::lock(c);
+                        Ok(())
+                    });
+                }));
+            }
+            if m.running {
+                items.push(item("End Everything", |t| {
+                    act(&t.app, |c| {
+                        connect::end_all(c);
+                        Ok(())
+                    });
+                }));
+            }
+            if m.can_lock || m.running {
+                items.push(ksni::MenuItem::Separator);
+            }
             items.push(disabled(m.status.clone()));
             items.push(item("Open Window", |t| crate::commands::show_main(&t.app)));
             if m.activity {
@@ -969,8 +1092,11 @@ mod linux {
     ) {
         let app2 = app.clone();
         let built = tauri::async_runtime::spawn_blocking(move || {
-            app2.try_state::<AppCore>()
-                .map(|core| model::build(&connect::overview::collect(&core), &crate::commands::display_version()))
+            app2.try_state::<AppCore>().map(|core| {
+                let o = connect::overview::collect(&core);
+                super::note_offer(&o);
+                model::build(&o, &crate::commands::display_version())
+            })
         })
         .await;
         let Ok(Some(model)) = built else { return };
@@ -1055,6 +1181,10 @@ mod linux {
                     }
                 });
             }
+            {
+                let trigger = trigger.clone();
+                app.listen("monitor", move |_| trigger());
+            }
             app.listen("mcp-busy", move |_| trigger());
         });
     }
@@ -1065,16 +1195,11 @@ mod linux {
     }
 }
 
-#[cfg(windows)]
-pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    windows::install(app)
-}
-
-#[cfg(windows)]
-mod windows {
-    //! Notification-area icon on Windows (ADR 0064): colored icons like the Linux tray (SF Symbols are for Apple
-    //! platforms only), a left click opens the panel above or below the icon (task bar at the bottom or top), a right
-    //! click the native menu built from the same model as the Linux menu. Tooltip = status or the touch request.
+/// The native tray menu of macOS and Windows (right click, the entries of the Linux tray menu) and what keeps icon,
+/// text, tooltip and menu up to date (ADR 0064, ADR 0071 addendum 2026-12-22). Compiled for tests on every OS.
+#[cfg(any(target_os = "macos", windows, test))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+mod native {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
@@ -1084,25 +1209,13 @@ mod windows {
     use tauri::{AppHandle, Listener as _, Manager as _, Wry};
 
     use super::model::{self, Model};
+    use super::status::{self, Badge, Label};
     use crate::commands::connect;
     use crate::core::AppCore;
 
-    /// 32 px: Windows scales it to the notification area (16 px at 100 %, 24 at 150 %, 32 at 200 %).
-    fn icon_bytes(icon: super::status::Icon, mcp: bool) -> &'static [u8] {
-        use super::status::Icon;
-        match (icon, mcp) {
-            (Icon::Idle, false) => include_bytes!("../icons/tray-linux/idle-32.png"),
-            (Icon::Idle, true) => include_bytes!("../icons/tray-linux/idle-mcp-32.png"),
-            (Icon::Active, false) => include_bytes!("../icons/tray-linux/active-32.png"),
-            (Icon::Active, true) => include_bytes!("../icons/tray-linux/active-mcp-32.png"),
-            (Icon::Touch, false) => include_bytes!("../icons/tray-linux/touch-32.png"),
-            (Icon::Touch, true) => include_bytes!("../icons/tray-linux/touch-mcp-32.png"),
-        }
-    }
-
     /// What a menu item does – its menu id is `<action>:<argument>` (server ids and favorite ids are plain names).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Action {
+    pub(super) enum Action {
         GroupOn,
         GroupOff,
         Toggle,
@@ -1114,13 +1227,16 @@ mod windows {
         Browse,
         BrowseSftp,
         BrowseModule,
+        Unlock,
+        Lock,
+        EndAll,
         Window,
         Activity,
         Settings,
         Quit,
     }
 
-    const ACTIONS: [(Action, &str); 15] = [
+    pub(super) const ACTIONS: [(Action, &str); 18] = [
         (Action::GroupOn, "group-on"),
         (Action::GroupOff, "group-off"),
         (Action::Toggle, "toggle"),
@@ -1132,24 +1248,27 @@ mod windows {
         (Action::Browse, "browse"),
         (Action::BrowseSftp, "browse-sftp"),
         (Action::BrowseModule, "browse-module"),
+        (Action::Unlock, "unlock"),
+        (Action::Lock, "lock"),
+        (Action::EndAll, "end-all"),
         (Action::Window, "window"),
         (Action::Activity, "activity"),
         (Action::Settings, "settings"),
         (Action::Quit, "quit"),
     ];
 
-    fn menu_id(action: Action, argument: &str) -> String {
+    pub(super) fn menu_id(action: Action, argument: &str) -> String {
         let name = ACTIONS.iter().find(|(a, _)| *a == action).map_or("", |(_, n)| n);
         format!("{name}:{argument}")
     }
 
-    fn parse(id: &str) -> Option<(Action, &str)> {
+    pub(super) fn parse(id: &str) -> Option<(Action, &str)> {
         let (name, argument) = id.split_once(':')?;
         ACTIONS.iter().find(|(_, n)| *n == name).map(|(a, _)| (*a, argument))
     }
 
-    /// A Windows menu reads `&` as the mnemonic mark – group and server names are shown as they are.
-    fn text(label: &str) -> String {
+    /// The menu library reads `&` as the mnemonic mark (Windows; macOS drops it) – group and server names are shown as they are.
+    pub(super) fn text(label: &str) -> String {
         label.replace('&', "&&")
     }
 
@@ -1204,6 +1323,15 @@ mod windows {
                 let sftp = action == Action::BrowseSftp;
                 act(app, move |c| connect::windows::open_browser(&handle, c, &arg, sftp));
             }
+            Action::Unlock => act(app, connect::unlock_waiting),
+            Action::Lock => act(app, |c| {
+                connect::lock(c);
+                Ok(())
+            }),
+            Action::EndAll => act(app, |c| {
+                connect::end_all(c);
+                Ok(())
+            }),
             Action::Window => crate::commands::show_main(app),
             Action::Activity => {
                 let app = app.clone();
@@ -1290,6 +1418,15 @@ mod windows {
             items.push(disabled(app, blocker)?);
             items.push(separator(app)?);
         }
+        if let Some(waiting) = &m.waiting {
+            items.push(item(
+                app,
+                &format!("Unlock and Reconnect {waiting}"),
+                Action::Unlock,
+                "",
+            )?);
+            items.push(separator(app)?);
+        }
         for f in &m.favorites {
             let action = if f.checked { Action::GroupOff } else { Action::GroupOn };
             items.push(Box::new(CheckMenuItem::with_id(
@@ -1327,6 +1464,15 @@ mod windows {
         if !m.groups.is_empty() {
             items.push(separator(app)?);
         }
+        if m.can_lock {
+            items.push(item(app, "Lock Now", Action::Lock, "")?);
+        }
+        if m.running {
+            items.push(item(app, "End Everything", Action::EndAll, "")?);
+        }
+        if m.can_lock || m.running {
+            items.push(separator(app)?);
+        }
         items.push(disabled(app, &m.status)?);
         items.push(item(app, "Open Window", Action::Window, "")?);
         if m.activity {
@@ -1342,13 +1488,171 @@ mod windows {
 
     /// Windows cuts a tooltip at 127 characters.
     fn tooltip(m: &Model) -> String {
-        let line = match (&m.touch, &m.blocker) {
-            (Some(t), _) => format!("Touch your security key – {t}"),
-            (None, Some(b)) => b.clone(),
-            (None, None) => m.status.clone(),
+        format!("MoleCP – {}", m.tooltip()).chars().take(127).collect()
+    }
+
+    fn image(label: &Label) -> tauri::Result<tauri::image::Image<'static>> {
+        #[cfg(target_os = "macos")]
+        let bytes = status::icon_bytes(label.icon, label.mcp);
+        #[cfg(windows)]
+        let bytes = super::windows::icon_bytes(label.badge(), label.mcp);
+        #[cfg(not(any(target_os = "macos", windows)))] // tests only
+        let bytes: &[u8] = {
+            let _ = label;
+            &[]
         };
-        let text = format!("MoleCP – {line}");
-        text.chars().take(127).collect()
+        tauri::image::Image::from_bytes(bytes)
+    }
+
+    fn show_icon(tray: &TrayIcon, label: &Label) {
+        if let Ok(image) = image(label) {
+            let _ = tray.set_icon(Some(image));
+            #[cfg(target_os = "macos")]
+            let _ = tray.set_icon_as_template(true);
+        }
+    }
+
+    /// What the menu bar showed last: icon and text, tooltip, menu.
+    #[derive(Debug, Default)]
+    struct Shown {
+        label: Option<Label>,
+        tooltip: Option<String>,
+        menu: Option<Model>,
+    }
+
+    /// Icon, tooltip and menu from a fresh overview – each only when it changed (a rebuilt menu while it is open
+    /// would close it; a busy log does not redraw the menu bar).
+    fn refresh(app: &AppHandle, tray: &TrayIcon, last: &Mutex<Shown>) {
+        let Some(core) = app.try_state::<AppCore>() else { return };
+        let o = connect::overview::collect(&core);
+        super::note_offer(&o);
+        let label = status::build(&o);
+        let mut model = model::build(&o, &crate::commands::display_version());
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.label.as_ref() != Some(&label) {
+            show_icon(tray, &label);
+            #[cfg(target_os = "macos")]
+            let _ = tray.set_title((!label.title.is_empty()).then_some(label.title.as_str()));
+            last.label = Some(label);
+        }
+        let tip = tooltip(&model);
+        if last.tooltip.as_ref() != Some(&tip) {
+            let _ = tray.set_tooltip(Some(&tip));
+            last.tooltip = Some(tip);
+        }
+        // no part of the menu – an AI assistant's call must not rebuild it twice
+        (model.icon, model.mcp) = (Badge::default(), false);
+        if last.menu.as_ref() == Some(&model) {
+            return;
+        }
+        match menu(app, &model) {
+            Ok(menu) => {
+                let _ = tray.set_menu(Some(menu));
+                last.menu = Some(model);
+            }
+            Err(e) => eprintln!("tray menu: {e}"),
+        }
+    }
+
+    /// `on_click`: a left click with the icon's rectangle (runs on the event thread).
+    pub(super) fn install(
+        app: &AppHandle,
+        on_click: impl Fn(&AppHandle, tauri::Rect) + Send + Sync + 'static,
+    ) -> tauri::Result<()> {
+        let tray = TrayIconBuilder::with_id("main")
+            .icon(image(&Label::default())?)
+            .icon_as_template(cfg!(target_os = "macos"))
+            .tooltip("MoleCP")
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| run(app, event.id().as_ref()))
+            .on_tray_icon_event(move |tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    ..
+                } = event
+                {
+                    on_click(tray.app_handle(), rect);
+                }
+            })
+            .build(app)?;
+        let last: Arc<Mutex<Shown>> = Arc::default();
+        let pending = Arc::new(AtomicBool::new(false));
+        let update = {
+            let (app, tray, last, pending) = (app.clone(), tray.clone(), last.clone(), pending.clone());
+            Arc::new(move || {
+                pending.store(false, Ordering::SeqCst);
+                refresh(&app, &tray, &last);
+            })
+        };
+        {
+            let update = update.clone();
+            tauri::async_runtime::spawn_blocking(move || update());
+        }
+        // rebuilt on state changes and when the MCP badge turns on/off, at most every 300 ms
+        let trigger = Arc::new(move || {
+            if pending.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let update = update.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                update();
+            });
+        });
+        {
+            let trigger = trigger.clone();
+            app.listen("engine", move |event| {
+                let kind = serde_json::from_str::<serde_json::Value>(event.payload())
+                    .ok()
+                    .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
+                if !matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) {
+                    trigger();
+                }
+            });
+        }
+        {
+            let trigger = trigger.clone();
+            app.listen("monitor", move |_| trigger()); // outages
+        }
+        app.listen("mcp-busy", move |_| trigger());
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    native::install(app, |app, rect| {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if !click_unlocks(&app) {
+                windows::toggle_panel(&app, rect);
+            }
+        });
+    })
+}
+
+#[cfg(windows)]
+mod windows {
+    //! Notification-area icon on Windows (ADR 0064): colored icons like the Linux tray (SF Symbols are for Apple
+    //! platforms only), a left click opens the panel above or below the icon (task bar at the bottom or top). The menu
+    //! of the right click is `native`.
+    use tauri::{AppHandle, Manager as _};
+
+    /// 32 px: Windows scales it to the notification area (16 px at 100 %, 24 at 150 %, 32 at 200 %).
+    pub(super) fn icon_bytes(icon: super::status::Badge, mcp: bool) -> &'static [u8] {
+        use super::status::Badge as Icon;
+        match (icon, mcp) {
+            (Icon::Idle, false) => include_bytes!("../icons/tray-linux/idle-32.png"),
+            (Icon::Idle, true) => include_bytes!("../icons/tray-linux/idle-mcp-32.png"),
+            (Icon::Active, false) => include_bytes!("../icons/tray-linux/active-32.png"),
+            (Icon::Active, true) => include_bytes!("../icons/tray-linux/active-mcp-32.png"),
+            (Icon::Touch, false) => include_bytes!("../icons/tray-linux/touch-32.png"),
+            (Icon::Touch, true) => include_bytes!("../icons/tray-linux/touch-mcp-32.png"),
+            (Icon::Failed, false) => include_bytes!("../icons/tray-linux/failed-32.png"),
+            (Icon::Failed, true) => include_bytes!("../icons/tray-linux/failed-mcp-32.png"),
+        }
     }
 
     /// Left click: the panel at the icon – above it with the task bar at the bottom (it then grows upwards), below it
@@ -1396,104 +1700,6 @@ mod windows {
         let _ = panel.show();
         super::focus_panel(&panel);
     }
-
-    /// Icon, tooltip and menu from a fresh overview – each only when it changed (a rebuilt menu while it is open
-    /// would close it).
-    fn refresh(app: &AppHandle, tray: &TrayIcon, last: &Mutex<Option<Model>>) {
-        let Some(core) = app.try_state::<AppCore>() else { return };
-        let model = model::build(&connect::overview::collect(&core), &crate::commands::display_version());
-        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-        if last.as_ref() == Some(&model) {
-            return;
-        }
-        if last.as_ref().is_none_or(|l| (l.icon, l.mcp) != (model.icon, model.mcp))
-            && let Ok(image) = tauri::image::Image::from_bytes(icon_bytes(model.icon, model.mcp))
-        {
-            let _ = tray.set_icon(Some(image));
-        }
-        let _ = tray.set_tooltip(Some(tooltip(&model)));
-        match menu(app, &model) {
-            Ok(menu) => {
-                let _ = tray.set_menu(Some(menu));
-            }
-            Err(e) => eprintln!("tray menu: {e}"),
-        }
-        *last = Some(model);
-    }
-
-    pub fn install(app: &AppHandle) -> tauri::Result<()> {
-        let icon = tauri::image::Image::from_bytes(icon_bytes(super::status::Icon::Idle, false))?;
-        let tray = TrayIconBuilder::with_id("main")
-            .icon(icon)
-            .tooltip("MoleCP")
-            .show_menu_on_left_click(false)
-            .on_menu_event(|app, event| run(app, event.id().as_ref()))
-            .on_tray_icon_event(|tray, event| {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    rect,
-                    ..
-                } = event
-                {
-                    let app = tray.app_handle().clone();
-                    tauri::async_runtime::spawn_blocking(move || toggle_panel(&app, rect));
-                }
-            })
-            .build(app)?;
-        let last: Arc<Mutex<Option<Model>>> = Arc::new(Mutex::new(None));
-        let pending = Arc::new(AtomicBool::new(false));
-        let update = {
-            let (app, tray, last, pending) = (app.clone(), tray.clone(), last.clone(), pending.clone());
-            Arc::new(move || {
-                pending.store(false, Ordering::SeqCst);
-                refresh(&app, &tray, &last);
-            })
-        };
-        {
-            let update = update.clone();
-            tauri::async_runtime::spawn_blocking(move || update());
-        }
-        // rebuilt on state changes and when the MCP badge turns on/off, at most every 300 ms
-        let trigger = Arc::new(move || {
-            if pending.swap(true, Ordering::SeqCst) {
-                return;
-            }
-            let update = update.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                std::thread::sleep(Duration::from_millis(300));
-                update();
-            });
-        });
-        {
-            let trigger = trigger.clone();
-            app.listen("engine", move |event| {
-                let kind = serde_json::from_str::<serde_json::Value>(event.payload())
-                    .ok()
-                    .and_then(|v| v.get("kind").and_then(serde_json::Value::as_str).map(str::to_owned));
-                if !matches!(kind.as_deref(), Some("log" | "progress" | "dialog")) {
-                    trigger();
-                }
-            });
-        }
-        app.listen("mcp-busy", move |_| trigger());
-        Ok(())
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn menu_ids_round_trip() {
-            for (action, _) in ACTIONS {
-                let id = menu_id(action, "shop+files");
-                assert_eq!(parse(&id), Some((action, "shop+files")), "{id}");
-            }
-            assert_eq!(parse("nonsense"), None);
-            assert_eq!(text("R&D"), "R&&D");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1502,6 +1708,39 @@ mod tests {
     use crate::commands::connect::overview::{self, Inputs};
     use molecp_engine::servers::Catalog;
     use molecp_engine::settings::{FavoriteGroup, Settings};
+
+    fn snapshot() -> molecp_engine::Snapshot {
+        molecp_engine::Snapshot {
+            servers: Vec::new(),
+            sessions: Vec::new(),
+            browsers: Vec::new(),
+            touch_notices: Vec::new(),
+            connection_blocker: None,
+            mount_blocker: None,
+            drop_notices: Vec::new(),
+            waiting_for_unlock: Vec::new(),
+            security_key_present: true,
+            security_key_used: false,
+            active_tunnels: 0,
+            mounted: 0,
+        }
+    }
+
+    fn inputs() -> Inputs {
+        Inputs {
+            snapshot: snapshot(),
+            has_saved_secrets: false,
+            lock_remaining: None,
+            touch: None,
+            terminal_app_name: "Terminal".into(),
+            conflicts: Vec::new(),
+            mcp_busy: false,
+            ai_sources: Vec::new(),
+            network_run: None,
+            outages: 0,
+            declined_unlock: Vec::new(),
+        }
+    }
 
     #[test]
     fn tray_model_from_overview() {
@@ -1522,33 +1761,13 @@ mod tests {
             name: "Daily".into(),
             server_ids: vec!["s1".into()],
         });
-        let snapshot = molecp_engine::Snapshot {
-            servers: Vec::new(),
-            sessions: Vec::new(),
-            browsers: Vec::new(),
-            touch_notices: Vec::new(),
-            connection_blocker: None,
-            mount_blocker: None,
-            drop_notices: Vec::new(),
-            security_key_present: true,
-            security_key_used: false,
-            active_tunnels: 0,
-            mounted: 0,
-        };
-        let inputs = Inputs {
-            snapshot,
-            has_saved_secrets: false,
-            lock_remaining: None,
-            touch: None,
-            terminal_app_name: "Terminal".into(),
-            conflicts: Vec::new(),
-            mcp_busy: false,
-            ai_sources: Vec::new(),
-            network_run: None,
-        };
+        let inputs = inputs();
         let o = overview::build(&catalog, &settings, &inputs);
         let label = super::status::build(&o);
-        assert_eq!(label.icon, super::status::Icon::Idle);
+        assert_eq!(
+            (label.icon, label.badge()),
+            (super::status::Icon::Idle, super::status::Badge::Idle)
+        );
         assert_eq!(label.title, "");
         let m = super::model::build(&o, "Beta");
         assert_eq!(m.favorites[0].label, "Daily (0/1)");
@@ -1613,9 +1832,126 @@ mod tests {
     }
 
     #[test]
+    fn menu_ids_round_trip() {
+        use super::native::{ACTIONS, menu_id, parse, text};
+        for (action, _) in ACTIONS {
+            let id = menu_id(action, "shop+files");
+            assert_eq!(parse(&id), Some((action, "shop+files")), "{id}");
+        }
+        assert_eq!(parse("nonsense"), None);
+        assert_eq!(text("R&D"), "R&&D");
+    }
+
+    /// ADR 0071 addendum 2026-12-22: the icon says that something failed, is down or waits – also with nothing else up.
+    #[test]
+    fn icon_shows_failures_outages_and_a_waiting_unlock() {
+        use super::status::{Badge, Icon, build};
+        use molecp_engine::tunnels::TunnelStatus;
+        let catalog = Catalog {
+            servers: molecp_core::connections::servers_of(
+                "- name: s1\n  group: dep\n  host: h\n  modules:\n    - type: terminal\n\
+                 \x20   - type: database\n      name: mysql\n      engine: mysql\n      local-port: 33001\n      target: /x.sock\n",
+            )
+            .unwrap(),
+            ..Catalog::default()
+        };
+        let settings = Settings::with_default_login("u", "");
+        let down = TunnelStatus::Failed {
+            message: "Connection closed".into(),
+            hint: None,
+        };
+        let status = molecp_engine::ServerStatus {
+            tunnel: down.clone(),
+            forwards: vec![molecp_engine::ForwardInfo {
+                label: "mysql".into(),
+                target: "/x.sock".into(),
+                local_port: Some(33001),
+                engine: Some("mysql".into()),
+                key: "s1+mysql".into(),
+                tunnel: down,
+                note: None,
+                has_log: false,
+            }],
+            id: "s1".into(),
+            terminal: molecp_engine::sessions::SessionStatus::Idle,
+            terminal_ready: false,
+            terminal_failed: false,
+            mount: None,
+            mount_reconnecting: false,
+            mount_retry_at: None,
+            mount_path: None,
+            upload: None,
+            browser: None,
+            sftp_browser: None,
+            module_browsers: std::collections::BTreeMap::new(),
+            logs: molecp_engine::LogAvailability {
+                tunnel: false,
+                session: false,
+                mount: false,
+                upload: false,
+            },
+            notes: molecp_engine::FailureNotes::default(),
+        };
+        let mut inputs = Inputs {
+            snapshot: molecp_engine::Snapshot {
+                servers: vec![status],
+                ..snapshot()
+            },
+            ..inputs()
+        };
+        let show = |settings: &Settings, inputs: &Inputs| {
+            let o = overview::build(&catalog, settings, inputs);
+            let label = build(&o);
+            (
+                label.icon,
+                label.badge(),
+                label.title.clone(),
+                super::model::build(&o, "Beta"),
+            )
+        };
+
+        // the only connection failed: "⚠︎" although nothing is up or on its way
+        let (icon, badge, title, m) = show(&settings, &inputs);
+        assert_eq!((icon, badge, title.as_str()), (Icon::Idle, Badge::Failed, "⚠︎"));
+        assert_eq!(m.status, "0 tunnels · 1 failed");
+        assert!(!m.running && !m.can_lock && m.waiting.is_none());
+
+        // it dropped while the saved values are locked: the lock instead of the warning
+        inputs.snapshot.waiting_for_unlock = vec!["s1+mysql".into()];
+        let (icon, badge, title, m) = show(&settings, &inputs);
+        assert_eq!((icon, badge, title.as_str()), (Icon::Locked, Badge::Touch, ""));
+        assert_eq!(m.waiting.as_deref(), Some("s1 · mysql"));
+        assert_eq!(m.tooltip(), "Locked – s1 · mysql waits for the unlock");
+
+        // declined at the icon: back to the warning, the panel and the menu keep offering it
+        inputs.declined_unlock = vec!["s1+mysql".into()];
+        let (icon, _, title, m) = show(&settings, &inputs);
+        assert_eq!((icon, title.as_str()), (Icon::Idle, "⚠︎"));
+        assert!(m.waiting.is_some());
+
+        // unlocked: nothing waits any more
+        inputs.lock_remaining = Some(std::time::Duration::from_secs(60));
+        let (_, _, _, m) = show(&settings, &inputs);
+        assert!(m.waiting.is_none() && m.can_lock);
+
+        // Monitor outages, switchable
+        inputs.outages = 2;
+        let (icon, badge, title, m) = show(&settings, &inputs);
+        assert_eq!((icon, badge, title.as_str()), (Icon::Outage, Badge::Failed, "2 ⚠︎"));
+        assert_eq!(m.status, "0 tunnels · 1 failed · 2 Monitor outages");
+        let mut off = settings.clone();
+        off.panel.status_icon = false;
+        inputs.declined_unlock.clear();
+        inputs.lock_remaining = None;
+        let (icon, _, title, m) = show(&off, &inputs);
+        assert_eq!((icon, title.as_str()), (Icon::Idle, "⚠︎"));
+        assert_eq!(m.status, "0 tunnels · 1 failed");
+    }
+
+    #[test]
     fn mac_tray_templates() {
         // same size per pair: the MCP variant must not move the menu bar items next to it
-        for state in ["idle", "active"] {
+        for state in ["idle", "active", "outage"] {
             let dir = format!("{}/icons/tray", env!("CARGO_MANIFEST_DIR"));
             let plain = tauri::image::Image::from_bytes(&std::fs::read(format!("{dir}/{state}.png")).unwrap()).unwrap();
             let mcp =
@@ -1623,13 +1959,24 @@ mod tests {
             assert_eq!((plain.width(), plain.height()), (mcp.width(), mcp.height()), "{state}");
             assert_ne!(plain.rgba(), mcp.rgba(), "{state}");
         }
+        let bytes = std::fs::read(format!("{}/icons/tray/locked.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert_eq!(tauri::image::Image::from_bytes(&bytes).unwrap().height(), 36);
     }
 
     #[test]
     fn linux_tray_pixmaps() {
         assert_eq!(super::argb32(&[1, 2, 3, 4, 5, 6, 7, 8]), vec![4, 1, 2, 3, 8, 5, 6, 7]);
         // every rendered file decodes, has its size and visible pixels
-        for state in ["idle", "active", "touch", "idle-mcp", "active-mcp", "touch-mcp"] {
+        for state in [
+            "idle",
+            "active",
+            "touch",
+            "failed",
+            "idle-mcp",
+            "active-mcp",
+            "touch-mcp",
+            "failed-mcp",
+        ] {
             for size in [22u32, 32, 64] {
                 let path = format!("{}/icons/tray-linux/{state}-{size}.png", env!("CARGO_MANIFEST_DIR"));
                 let bytes = std::fs::read(&path).unwrap();

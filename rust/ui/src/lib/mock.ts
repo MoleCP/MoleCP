@@ -160,7 +160,7 @@ const settings: Settings = {
   showWindowAtLaunch: false,
   updateCheck: true,
   updatePopup: true,
-  panel: { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "Alt+CommandOrControl+M" },
+  panel: { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, statusIcon: true, hotkey: "Alt+CommandOrControl+M" },
   ignoredRequirements: ["opencode"],
   monitorEnabled: true,
   monitorMcp: true,
@@ -221,13 +221,17 @@ function noteRecent(entry: string) {
   recent.unshift({ entry, at: Math.floor(Date.now() / 1000) });
   recent.splice(12);
 }
+/** `npm run dev` with `?locked` in the URL: a tunnel dropped while the saved values were locked (Attention). */
+let waitingForUnlock: string[] =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("locked") ? ["shop-replica1+mysql"] : [];
+for (const id of waitingForUnlock) tunnels.set(id, { state: "failed", message: "Connection closed by remote host" });
 /** `npm run dev` with `?network` in the URL: a reconnect run after a network change (the panel's banner). */
 let networkRun: NetworkRun | null =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).has("network")
     ? { done: 2, failed: 0, total: 4, current: "reports-sftp1" }
     : null;
 let touch: string | null = null;
-let unlockedUntil: number | null = Date.now() + 3.5 * 60_000;
+let unlockedUntil: number | null = waitingForUnlock.length ? null : Date.now() + 3.5 * 60_000;
 const logs = new Set<string>(["shop-db1/tunnel", "webstats-db2/tunnel", "reports-sftp1/mount"]);
 
 // ---------------------------------------------------------------- events
@@ -515,6 +519,7 @@ function overview(): Overview {
     terminalAppName: settings.terminalApp.split("/").pop()?.replace(".app", "") ?? "Terminal",
     securityKey: { present: true },
     networkRun,
+    waitingForUnlock: unlockedUntil === null ? [...waitingForUnlock] : [],
     recent: structuredClone(recent),
   };
 }
@@ -531,6 +536,20 @@ function connect(id: string) {
   if (tunnels.get(id)?.state === "connecting" || tunnels.get(id)?.state === "connected") return;
   const jump = s.proxy;
   logs.add(`${id}/tunnel`);
+  // one login at a time, like the app
+  const another = "Waiting for another login…";
+  if ([...tunnels.values()].some((t) => t.state === "connecting" && t.message !== another)) {
+    const queued: TunnelStatus = { state: "connecting", message: another };
+    tunnels.set(id, queued);
+    changed();
+    const next = () => {
+      if (tunnels.get(id) !== queued) return; // cancelled
+      tunnels.delete(id);
+      connect(id);
+    };
+    later(700, next);
+    return;
+  }
   tunnels.set(id, { state: "connecting", message: "Waiting for the security key…" });
   changed();
   later(500, () => {
@@ -1415,6 +1434,22 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   ai_end_all: () => {
     aiStates.clear();
+    changed();
+  },
+  end_everything: () => {
+    tunnels.clear();
+    [...mounts.keys()].forEach(unmount);
+    sessions.clear();
+    aiStates.clear();
+    changed();
+  },
+  unlock_and_reconnect: () => {
+    unlockedUntil = Date.now() + settings.secretLockMinutes * 60_000;
+    waitingForUnlock.forEach((id) => {
+      tunnels.delete(id);
+      connect(id);
+    });
+    waitingForUnlock = [];
     changed();
   },
   terminal_open: (a) => terminal(str(a, "server")),
