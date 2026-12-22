@@ -46,9 +46,12 @@ export function agoText(unix: number, now = Date.now()): string {
   return then.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-/** Connect tab filter: name, host or group contains the text or one of its `|` alternatives (Catalog.grouped). */
+/** Connect tab filter: name, host, group, a module's name or its local port (`33238`, `:33238`) contains the text or
+ *  one of its `|` alternatives. */
 export function matchesFilter(s: ServerView, filter: string): boolean {
-  return phraseQuery(filter).matches(s.displayName, s.host, s.group);
+  const modules = s.forwards.flatMap((f) => [f.label, f.portText ? `:${f.portText}` : ""]);
+  const more = [s.sftp ? "mount" : "", ...s.fileModules.filter((f) => f.named).map((f) => f.key), ...s.ai.map((a) => a.module)];
+  return phraseQuery(filter).matches(s.displayName, s.host, s.group, ...modules, ...more);
 }
 
 /** Panel search: every word of one `|` alternative in name, host or group (Catalog.search). */

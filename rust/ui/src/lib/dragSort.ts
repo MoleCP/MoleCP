@@ -31,10 +31,13 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   return next;
 }
 
-export function useDragSort(drop: (from: number, to: number) => void, targets?: DropTargets) {
+/** `tiles`: the items flow in lines that wrap (the favorites on Connect) – the pointer sorts in reading order and ← / →
+ *  move a tile too. */
+export function useDragSort(drop: (from: number, to: number) => void, targets?: DropTargets, tiles = false) {
   /** The row being moved and where it would land – for the insertion line (`lineBefore` / `lineAfter`). */
   const state = ref<DragState | null>(null);
-  let mids: number[] = [];
+  let boxes: DOMRect[] = [];
+  let startX = 0;
   let startY = 0;
   let moving = false;
 
@@ -47,29 +50,27 @@ export function useDragSort(drop: (from: number, to: number) => void, targets?: 
   function start(e: PointerEvent, index: number, reorder = true) {
     if (e.button !== 0) return;
     const handle = e.currentTarget as HTMLElement;
-    mids = reorder
-      ? rowsOf(handle).map((r) => {
-          const b = r.getBoundingClientRect();
-          return b.top + b.height / 2;
-        })
-      : [];
-    if (mids.length < 2 && !targets) return;
+    boxes = reorder ? rowsOf(handle).map((r) => r.getBoundingClientRect()) : [];
+    if (boxes.length < 2 && !targets) return;
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
+    startX = e.clientX;
     startY = e.clientY;
     moving = false;
     state.value = { from: index, to: index };
     const move = (ev: PointerEvent) => {
       if (!state.value) return;
-      if (!moving && Math.abs(ev.clientY - startY) < 4) return;
+      if (!moving && Math.abs(ev.clientY - startY) < 4 && (!tiles || Math.abs(ev.clientX - startX) < 4)) return;
       moving = true;
       const target = targets?.at(ev.clientX, ev.clientY) ?? null;
       if (target !== null) {
         state.value = { from: index, to: index, target };
         return;
       }
-      // final index = how many other rows lie above the pointer
-      const to = mids.length < 2 ? index : mids.filter((m, i) => i !== index && m < ev.clientY).length;
+      // final index = how many other rows lie above the pointer (tiles: above, or left of it in the same line)
+      const before = (b: DOMRect) =>
+        tiles ? b.bottom < ev.clientY || (b.top <= ev.clientY && b.left + b.width / 2 < ev.clientX) : b.top + b.height / 2 < ev.clientY;
+      const to = boxes.length < 2 ? index : boxes.filter((b, i) => i !== index && before(b)).length;
       state.value = { from: index, to };
     };
     const end = (ev: PointerEvent) => {
@@ -95,11 +96,12 @@ export function useDragSort(drop: (from: number, to: number) => void, targets?: 
     window.addEventListener("keydown", cancel);
   }
 
-  /** ↑ / ↓ on the handle: one step. */
+  /** ↑ / ↓ (tiles: also ← / →) on the handle: one step. */
   function key(e: KeyboardEvent, index: number, count: number) {
-    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    const back = e.key === "ArrowUp" || (tiles && e.key === "ArrowLeft");
+    if (!back && e.key !== "ArrowDown" && !(tiles && e.key === "ArrowRight")) return;
     e.preventDefault();
-    const to = index + (e.key === "ArrowUp" ? -1 : 1);
+    const to = index + (back ? -1 : 1);
     if (to >= 0 && to < count) drop(index, to);
   }
 

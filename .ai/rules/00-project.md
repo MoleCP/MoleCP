@@ -250,6 +250,8 @@ Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, 
 Requirements, and the command palette `components/nav/CommandPalette.vue` + `lib/commands.ts` (⌘K / Ctrl+K) – ADR 0061;
 pages in a window of their own (`views/PageWindow.vue` around `components/nav/PageBody.vue`, route `#/page/<page>`, right click
 on a sidebar item), drag sorting `lib/dragSort.ts` (pointer events, ↑/↓ on the handle);
+Connect (ADR 0072): one state / menu implementation for rows, "Running now" and the details pane in
+`lib/connectState.ts`, `connectMenus.ts`, `connectActions.ts` – every action must stay reachable without the pane;
 PanelView, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).

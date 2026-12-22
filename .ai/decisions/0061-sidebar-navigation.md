@@ -87,3 +87,5 @@ differently", "don't lose per-module favorites or several file browser targets",
 - Menus gained section headers, a grey `meta` and items that keep the menu open (`MenuButton`, context menus).
 - Rejected: the "Copy address" column (copy lives in the chip menu); AI sources as sub-rows (kept only in the menu bar
   panel); a detail view per connection.
+
+Superseded in part by ADR 0072 (2026-12-22): buttons always visible, details pane, filter bar, favorites as tiles.

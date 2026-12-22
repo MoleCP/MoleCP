@@ -27,7 +27,9 @@ const click = (text, selector = "button, a, [role=button], .row, .d-tree-row, li
 })()`;
 
 const SHOTS = {
-  connect: { url: "#/?tab=connect", w: 1100, h: 760, steps: [] },
+  connect: { url: "#/?tab=connect", w: 1100, h: 1220, steps: [] },
+  // the details pane (ADR 0072) – the window gets wider for it, here already wide enough
+  "connect-details": { url: "#/?tab=connect", w: 1430, h: 760, steps: [click("shop-db1", "button.nm")] },
   // the command palette (ADR 0061): opened from the sidebar's search button, a search typed
   "command-palette": {
     url: "#/?tab=connect",
