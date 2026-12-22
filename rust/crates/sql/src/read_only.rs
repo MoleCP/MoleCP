@@ -81,8 +81,12 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     let mut code = String::new(); // without comments and string contents – for the keyword checks
     let mut i = 0;
     let at = |index: usize| chars.get(index).copied();
+    // PostgreSQL's lexer treats every non-ASCII character as an identifier character (ident chars are
+    // [A-Za-z0-9_$] and any byte >= 0x80), so `is_alphabetic`/`is_numeric` is too narrow: a dollar-quote tag with a
+    // non-ASCII, non-letter character ($€$…$€$) was read as code here while the server read a string, hiding a second
+    // statement from the `;` check (security check 2026-12-22: `SELECT $€$ ' $€$ AS x; COMMIT; BEGIN; INSERT …`).
     let is_identifier =
-        |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() || c.is_numeric() || c == '_' || c == '$');
+        |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii());
 
     while i < n {
         let c = chars[i];
@@ -137,7 +141,9 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
         {
             let mut tag_end = i + 1;
             while let Some(t) = at(tag_end) {
-                if !(t.is_alphabetic() || t == '_' || (tag_end > i + 1 && t.is_numeric())) {
+                // tag characters like a PostgreSQL identifier: ASCII letters / `_` / any non-ASCII anywhere, ASCII
+                // digits only after the first character (must match `is_identifier` above, same lexer rule)
+                if !(t.is_ascii_alphabetic() || t == '_' || !t.is_ascii() || (tag_end > i + 1 && t.is_ascii_digit())) {
                     break;
                 }
                 tag_end += 1;
@@ -258,7 +264,68 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     } else if contains_phrase(&lower, &["into"]) {
         return Err(Rejection::new("SELECT INTO (creates a table) is not allowed"));
     }
+    if engine == DatabaseEngine::Clickhouse {
+        // Table functions that read from outside the configured database (another host, a file on the DB server,
+        // object storage) – SSRF / local file disclosure from the server. `readonly=2` still allows them, so this
+        // second line refuses them (defense in depth, security check 2026-12-22).
+        if let Some(name) = CLICKHOUSE_EXTERNAL_FUNCTIONS
+            .iter()
+            .find(|name| function_call(&lower, name))
+        {
+            return Err(Rejection::new(format!(
+                "the {name}(…) table function is not allowed (it reads from outside this database)"
+            )));
+        }
+    }
     Ok(statement)
+}
+
+/// `ClickHouse` table functions that reach outside the configured database (ADR 0052). Lowercased – matched on a word
+/// boundary followed by `(` by [`function_call`].
+const CLICKHOUSE_EXTERNAL_FUNCTIONS: &[&str] = &[
+    "url",
+    "urlcluster",
+    "remote",
+    "remotesecure",
+    "file",
+    "s3",
+    "s3cluster",
+    "hdfs",
+    "hdfscluster",
+    "jdbc",
+    "odbc",
+    "mysql",
+    "postgresql",
+    "mongodb",
+    "redis",
+    "sqlite",
+    "azureblobstorage",
+    "deltalake",
+    "iceberg",
+    "input",
+    "infile",
+];
+
+/// `name` appears as a function call: on a word boundary, then optional whitespace, then `(`. `code` is the
+/// comment-free, string-free lowercased statement, so names inside strings never match.
+fn function_call(code: &str, name: &str) -> bool {
+    let bytes = code.as_bytes();
+    let word_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let mut from = 0;
+    while let Some(rel) = code[from..].find(name) {
+        let start = from + rel;
+        let end = start + name.len();
+        let before_ok = start == 0 || !word_byte(bytes[start - 1]);
+        let mut j = end;
+        while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
+            j += 1;
+        }
+        if before_ok && bytes.get(j) == Some(&b'(') {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
 }
 
 /// Words that never belong in a SELECT (outside strings/comments, not as function name like MySQL `INSERT(…)`).
@@ -415,6 +482,38 @@ mod tests {
         assert!(refused("SELECT $1$ ; DROP TABLE t; $1$", Postgresql));
         // MySQL has no dollar quotes
         assert!(refused("SELECT $$ ; DROP TABLE t; $$", Mysql));
+    }
+
+    #[test]
+    fn non_ascii_dollar_tag_bypass() {
+        // PostgreSQL accepts every non-ASCII byte in an identifier / dollar-quote tag; the scanner must read $€$…$€$
+        // as a string here too, or a second statement slips past the `;` check (security check 2026-12-22).
+        assert!(refused(
+            "SELECT $\u{20ac}$ ' $\u{20ac}$ AS x; COMMIT; BEGIN; INSERT INTO t VALUES (1); COMMIT; --'",
+            Postgresql
+        ));
+        // a $ directly after a non-ASCII identifier character is part of the identifier, not a tag start
+        assert!(refused(
+            "SELECT 1 AS \u{20ac}$$ ; COMMIT; BEGIN; INSERT INTO t VALUES (1); $$",
+            Postgresql
+        ));
+        // a non-ASCII-tagged dollar string stays one statement and is accepted unchanged
+        assert_eq!(
+            check("SELECT $\u{20ac}$a;b$\u{20ac}$ AS v", Postgresql).as_deref(),
+            Ok("SELECT $\u{20ac}$a;b$\u{20ac}$ AS v")
+        );
+    }
+
+    #[test]
+    fn clickhouse_external_table_functions() {
+        let ch = DatabaseEngine::Clickhouse;
+        assert!(refused("SELECT * FROM url('http://x/', 'TSV', 'a String')", ch));
+        assert!(refused("SELECT * FROM  remote ('h', d.t)", ch));
+        assert!(refused("SELECT * FROM file('/etc/passwd', 'LineAsString')", ch));
+        assert!(refused("SELECT * FROM s3('https://b/x', 'CSV')", ch));
+        // a column or alias named like a function (no opening paren) stays allowed
+        assert!(!refused("SELECT url FROM analytics.hits", ch));
+        assert!(!refused("SELECT count() FROM analytics.hits", ch));
     }
 
     #[test]

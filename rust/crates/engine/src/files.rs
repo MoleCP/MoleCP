@@ -316,7 +316,10 @@ impl Engine {
         // SCP: download into a private temp folder, then stream that file
         let dir = self.files_temp_dir();
         molecp_platform::fs::create_owned_private_dir(&dir).map_err(|e| format!("No temp folder: {e}"))?;
-        let local = dir.join(format!("read-{}", molecp_platform::time::unix_now()));
+        // a unique name per call – a timestamp in seconds collided when two reads ran in the same second (parallel
+        // MCP calls, ADR 0068): they shared one file, so content could be mixed up or deleted (security check
+        // 2026-12-22)
+        let local = dir.join(format!("read-{}", molecp_platform::ids::new_uuid()));
         // `-T`: scp's name check compares the server's file name with the request as a glob – a single-quoted path
         // never matches ("filename does not match request", 2026-11-27). Safe here: the target is one fixed file in
         // a private temp folder (no directory the server could pick names in), and `-r` is never passed.

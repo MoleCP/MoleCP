@@ -105,6 +105,17 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `text` cut to `max` characters for a write-approval dialog, with a visible note when it was cut – an approval must
+/// never hide what the assistant actually sends (security check 2026-12-22).
+fn shortened(text: &str, max: usize) -> String {
+    let total = text.chars().count();
+    if total <= max {
+        return text.to_owned();
+    }
+    let shown: String = text.chars().take(max).collect();
+    format!("{shown}\n… ({max} of {total} characters shown)")
+}
+
 /// Reads one `\n`-terminated line of at most `max` bytes (`None`: EOF before the newline, too long, not UTF-8).
 pub fn read_line_limited(reader: &mut impl std::io::BufRead, max: usize) -> Option<String> {
     let mut data = Vec::new();
@@ -745,12 +756,22 @@ impl ControlHandler {
             e.set_request(&label);
         });
         if prepared.access == molecp_api::rules::Access::Write {
-            let summary = format!("{} {}", prepared.built.method.as_str(), prepared.built.path);
-            let body = prepared
-                .built
-                .body
-                .as_ref()
-                .map(|(_, b)| b.chars().take(2000).collect::<String>());
+            // Show the full relative target incl. query parameters (operation arguments, not the login – that is
+            // added later in `send`): the user must see what they approve, not only method + path (security check
+            // 2026-12-22). A cut body is marked so an approval never hides what follows.
+            let mut target = prepared.built.path.clone();
+            if !prepared.built.query.is_empty() {
+                let pairs: Vec<String> = prepared
+                    .built
+                    .query
+                    .iter()
+                    .map(|(k, val)| format!("{k}={val}"))
+                    .collect();
+                target.push('?');
+                target.push_str(&pairs.join("&"));
+            }
+            let summary = format!("{} {target}", prepared.built.method.as_str());
+            let body = prepared.built.body.as_ref().map(|(_, b)| shortened(b, 2000));
             let text = match body {
                 Some(b) => format!("{summary}\n\n{b}"),
                 None => summary,
@@ -888,7 +909,7 @@ impl ControlHandler {
         });
         if offered.access == molecp_catalog::remote::Access::Write {
             let text = serde_json::to_string_pretty(&arguments).unwrap_or_default();
-            let short: String = text.chars().take(2000).collect();
+            let short = shortened(&text, 2000);
             let allowed = {
                 let _dialog = locked(&self.dialog);
                 self.approver

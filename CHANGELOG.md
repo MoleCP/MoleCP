@@ -7,6 +7,14 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
+- **Security hardening** (full security check) – read-only database access now follows PostgreSQL's own rules for
+  special characters, so no crafted query can hide a second, writing statement behind a dollar-quoted string; a
+  ClickHouse query may no longer use table functions that read from another host or a file on the database server. A
+  connection whose host contains unusual characters is refused on import (it could otherwise run a command when you
+  connect). Before you confirm a write an AI assistant wants to make, the dialog now shows the full address including
+  its query parameters, and a long body is marked where it is cut. The Monitor no longer follows a redirect to another
+  host for a check that sends a login (so a key cannot leak there). Internal: MySQL access can no longer be asked by a
+  server to upload a local file.
 - **Lock and disconnect** – one click forgets the unlocked passwords, passphrases and PINs and ends everything: tunnels,
   mounts, terminals, file browsers and AI access, like pulling the security key but for every connection. At the bottom
   of the menu bar panel, in the Connect page's **End…** menu, the icon's right-click menu and the search (⌘K).
