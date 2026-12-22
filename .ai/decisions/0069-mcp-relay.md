@@ -40,3 +40,16 @@ relay does not change that (ADR 0068 lists the parallel tools always for this re
 one gate for all assistants: the limits of parallel calls now apply across assistants, not per assistant process.
 Rejected: re-exec'ing the new binary inside the old process (0040 addendum) and a relay that also caches tool
 definitions on disk (more logic in the part that must not change).
+
+**Addendum 2026-12-22 (tools added while an assistant runs):** a newly set up MCP server was not found by a running
+Claude. Two gaps: (1) an assistant started before the app gets the relay's built-in tool list, and the relay announced
+`tools/list_changed` only from the *second* connection on; the app's watcher stays silent too, because its session
+never saw a `tools/list`. Now the relay announces on every connection after it answered `tools/list` itself.
+(2) Clients that ignore the notice (Claude Desktop). `find_tools { keywords? }` and `call_tool { tool, arguments }`
+(`molecp_catalog::tool_finder`) are therefore listed always, like the parallel tools: one names every tool offered now
+with its input schema plus the MCP servers that still wait for tools or the review, the other calls one.
+`call_tool` is unwrapped before anything else, so review, write approval, tunnel dialog, limits and activity log see
+the tool itself; a batch names tools directly and refuses `call_tool`. A client's own "always allow" for `call_tool`
+covers all tools behind it – MoleCP's dialogs do not depend on it. The relay protocol is unchanged
+(`RELAY_VERSION` 1), but both parts need one restart of the assistant: a relay already running keeps gap 1, a client
+that never lists again does not know the two tools yet.

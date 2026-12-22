@@ -166,6 +166,7 @@ flowchart LR
 | `search_logs`, `aggregate_logs`, `tail_log` | Matching lines, counts / sums / time buckets per field, the newest lines – evaluated on the server |
 | `api_list`, `api_describe`, `api_call` | Operations of your APIs, their parameters, a call (writing operations only after your switch and a dialog per call) |
 | `run_parallel`, `run_parallel_result` | Up to 16 read calls as one batch (e.g. one search across all access logs) |
+| `find_tools`, `call_tool` | Tools you added while the assistant runs (e.g. a new MCP server): name them, call them – no restart needed |
 | `monitor_status`, `monitor_page` | State of your Monitor checks and the page text their last run saw (when you share them) |
 | `read_config`, `propose_config_change` | Read connections, Monitor checks or glossary terms and propose one change – you decide in a dialog (off by default) |
 | *tools of remote MCP servers* | Passed on from your team's MCP servers – only the ones you reviewed |

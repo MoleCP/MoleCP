@@ -120,6 +120,11 @@ pub fn refused(tool: &str, write_tools: &[String]) -> Option<String> {
     if tool == RUN || tool == RESULT {
         return Some(format!("{tool} cannot be part of a batch"));
     }
+    if tool == crate::tool_finder::CALL {
+        return Some(format!(
+            "{tool} is not needed in a batch – name the tool itself in `tool`"
+        ));
+    }
     if waits_for_user(tool) {
         return Some(format!(
             "{tool} asks the user – call it on its own first, then run the reading calls in a batch"
@@ -374,6 +379,7 @@ mod tests {
             "connect_server",
             "access_logs",
             "run_parallel",
+            "call_tool",
             "propose_config_change",
             "save_file_summary",
         ] {

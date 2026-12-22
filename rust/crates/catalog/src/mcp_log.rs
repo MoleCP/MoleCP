@@ -271,6 +271,7 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
     match tool {
         "list_servers" => (Kind::Catalog, None, None),
         "find_data" => (Kind::Catalog, server(), text(arguments, "keywords")),
+        "find_tools" => (Kind::Catalog, None, text(arguments, "keywords")),
         "describe_table" => (Kind::Catalog, server(), text(arguments, "table")),
         "connect_server" | "refresh_catalog" => (Kind::Database, server(), None),
         "query" => (Kind::Database, server(), text(arguments, "sql")),

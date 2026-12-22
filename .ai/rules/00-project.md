@@ -125,6 +125,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
 | `catalog/src/parallel.rs` | Parallel MCP calls, pure (ADR 0068): limits (`mcpParallel`), which tools wait for the user or may not be in a batch, `run_parallel` arguments, the gate's slot (target, server), the batch answer with a shared budget, tool definitions |
+| `catalog/src/tool_finder.rs` | `find_tools` / `call_tool`, pure (ADR 0069 addendum 2026-12-22): tools added after the assistant listed them – search over the offered tools, unwrapping of `call_tool` |
 | `catalog/src/remote.rs` | Remote MCP gateway, pure (ADR 0034): HTTP/SSE parsing, JSON-RPC, OAuth helpers (PKCE, metadata URLs), tool review, gateway names |
 | `catalog/src/files.rs` | Files for AI assistants, pure (ADR 0037): file catalog (metadata, SHA-256, summaries), paths inside a source, search, personal-data check of summaries, file tool definitions |
 | `catalog/src/remote_data.rs` | MCP servers in the Data tab, pure (ADR 0036): tool roles (list tables / describe / query), answers → rows (JSON, TSV, Markdown, CSV), tool browser form + argument check |

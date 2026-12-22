@@ -19,8 +19,8 @@
 //!  "database":"…"}                 → like query – the statement is built by `TableQuery` (Data tab, ADR 0027)
 //! {"op":"structure","server":"id","table":"schema.table"} → {"ok":true,"text":"Keys:…"} – keys and foreign keys,
 //!                                   read live (MCP describe_table); never prompts for a locked password
-//! {"op":"remoteTools"}            → {"ok":true,"tools":[{name,description,inputSchema,write}]} – reviewed remote MCP
-//!                                   tools (ADR 0034)
+//! {"op":"remoteTools"}            → {"ok":true,"tools":[{name,description,inputSchema,write}],"waiting":["…"]} –
+//!                                   reviewed remote MCP tools (ADR 0034); servers without (all) tools and why
 //! {"op":"remoteCall","name":"…","arguments":{…}} → {"ok":true,"result":{…}} or {"ok":true,"text":"…","isError":true}
 //!                                   – asks before a write tool and before opening the connection's tunnel
 //! {"op":"fileTools"}              → {"ok":true,"tools":[…]} – the file tools (ADR 0037; without
@@ -843,7 +843,8 @@ impl ControlHandler {
                 })
             })
             .collect();
-        json!({"ok": true, "tools": tools})
+        let waiting = self.remote.waiting(&catalog, &self.app.settings());
+        json!({"ok": true, "tools": tools, "waiting": waiting})
     }
 
     /// One remote tool call: write tools only after the user allowed this call; the connection's tunnel only after

@@ -403,10 +403,19 @@ setup, states and recent logs without secrets.
 - Seen 2026-12-15: switching on AI changes (Access → Changes) or adding a remote MCP server showed the new tools in
   Claude Desktop only after a restart. The MCP server notices the change within 5 s and sends
   `notifications/tools/list_changed` (`control_mcp` test `tool_list_change_reaches_a_running_session`); Claude Code
-  re-lists, Claude Desktop does not. Restart Claude Desktop (quit it fully). Tools that should work without that
-  are listed always and refuse while switched off (`run_parallel`, ADR 0068).
+  re-lists, Claude Desktop does not. Since 2026-12-22 `find_tools` / `call_tool` (listed always) reach such tools
+  without a restart – ask for the MCP server by name; older builds: quit Claude Desktop fully and start it. Tools
+  that should work without that are listed always and refuse while switched off (`run_parallel`, ADR 0068).
 - Claude Desktop does not start an MCP server again that ended – that is why "End Old Sessions" (builds before
   2026-12-15) always needed a restart of Claude Desktop; it is gone with ADR 0069.
+
+### A running Claude (also Claude Code) does not find a newly set up MCP server
+- **Not reviewed:** only confirmed tools are offered – `find_tools` names servers that wait for the login or review.
+- **The assistant started before MoleCP** (builds before 2026-12-22): the relay answered `tools/list` with the
+  built-in tools and did not announce the app's first start, so the client kept that list until it reconnected
+  (`control_mcp` test `relay_announces_the_tools_when_the_app_starts_after_the_client`). Workaround: `/mcp` → MoleCP →
+  Reconnect. After updating, restart the assistant once – a running relay is still the old binary.
+- **The client ignores `tools/list_changed`** (Claude Desktop): see the entry above; `find_tools` / `call_tool`.
 
 ### MCP client does not list the MoleCP tools / "command not found"
 - The registration points to `molecp-cli` inside the app bundle; after moving the app AI Assistants → Access shows
@@ -518,7 +527,7 @@ setup, states and recent logs without secrets.
 - Only **reviewed** tools are offered: MCP tab → Remote Servers → *Fetch tools* → choose Read/Write/Blocked →
   *Confirm*. A tool the server changed since (description or schema) is "changed – blocked" until confirmed again.
 - Write tools need "Allow writing tools on this Mac"; every call asks in a dialog.
-- The AI client reads the tool list when it starts – restart its MCP connection after the review.
+- The client is told after the review; one that does not list again (Claude Desktop) uses `find_tools` / `call_tool`.
 
 ### "not logged in – click “Log in” in MoleCP"
 - OAuth servers need *Log in…* in the MCP tab (opens the browser; nothing happens on its own). Tokens are in the
