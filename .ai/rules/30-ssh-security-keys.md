@@ -191,8 +191,13 @@
   statement keeps string contents verbatim, so the scanner must end every string where the server does. Backslash
   escaping depends on the server (PostgreSQL `E'…'`/`standard_conforming_strings`, MySQL `NO_BACKSLASH_ESCAPES`/
   `ANSI_QUOTES`) → a backslash directly before the string's quote is rejected (`E'\'' ; COMMIT; …` bypassed the
-  check before). Comments are dropped from the sent statement, so a comment mismatch is harmless. Recommend a
-  read-only database user anyway (`SELECT dblink_exec(…)` or side-effect functions are not caught).
+  check before). The scanner's identifier / dollar-quote-tag rule must match the server's: PostgreSQL reads every
+  non-ASCII byte as an identifier character, so `$€$…$€$` is a string there – `is_identifier` and the tag loop accept
+  any non-ASCII character, or a `;` behind such a tag would slip through (ADR 0073; a multi-statement query defeats the
+  read-only transaction via `COMMIT; BEGIN READ WRITE`). ClickHouse refuses external table functions (`url`, `file`,
+  `remote`, …: SSRF / server-side file read, allowed by `readonly=2`). Comments are dropped from the sent statement, so
+  a comment mismatch is harmless. Recommend a read-only database user anyway (`SELECT dblink_exec(…)` or side-effect
+  functions are not caught).
 
 ## Secret store & lock
 - ADR 0043: the values (JSON) are sealed in `secrets.bin` (`molecp_ssh::sealed`, `molecp_auth` `SealedStore` as the

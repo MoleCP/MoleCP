@@ -1756,18 +1756,22 @@ fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Resp
     let v = remote::config_value;
     // the login's query pairs go to the URL, its cookies into one header; the certificate files live in `request`
     // until curl ended (ADR 0070)
+    let original_url = url.to_owned();
     let mut request = Request {
         url: url.to_owned(),
         ..Request::default()
     };
     parts.apply(&mut request);
+    // A login (api-key / cookie header, a query secret, a basic/digest password, a client certificate) must not
+    // reach a host a redirect points to: curl drops Authorization and Cookie across hosts, but keeps a custom header
+    // like `X-Api-Key`, and `proto-redir` would even allow a downgrade to http that exposes it (security check
+    // 2026-12-22). So redirects are followed only for an anonymous check; a check that sends a login reports the
+    // redirect (its status + final URL) instead of following it.
+    let credentialed = !request.headers.is_empty() || !request.options.is_empty() || request.url != original_url;
     let url = request.url.as_str();
     let mut config = vec![
         format!("url = {}", v(url)),
         "proto = \"=http,https\"".to_owned(),
-        "proto-redir = \"=http,https\"".to_owned(),
-        "location".to_owned(),
-        "max-redirs = 5".to_owned(),
         // no proxy from the environment sees a token or the tunnel's 127.0.0.1
         "noproxy = \"*\"".to_owned(),
         format!("max-time = {timeout}"),
@@ -1776,7 +1780,11 @@ fn fetch(curl: &std::path::Path, url: &str, timeout: u32, parts: Parts) -> (Resp
         format!("header = {}", v("Accept: text/html,application/json;q=0.9,*/*;q=0.8")),
         format!("write-out = {}", v(pure::WRITE_OUT)),
     ];
-    // curl drops Authorization on a redirect to another host (only `location-trusted` would keep it)
+    if !credentialed {
+        config.push("proto-redir = \"=http,https\"".to_owned());
+        config.push("location".to_owned());
+        config.push("max-redirs = 5".to_owned());
+    }
     for (name, value) in &request.headers {
         config.push(format!("header = {}", v(&format!("{name}: {value}"))));
     }
