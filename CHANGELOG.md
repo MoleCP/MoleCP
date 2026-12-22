@@ -15,6 +15,10 @@ entries are sorted by build date, newest first.
   its query parameters, and a long body is marked where it is cut. The Monitor no longer follows a redirect to another
   host for a check that sends a login (so a key cannot leak there). Internal: MySQL access can no longer be asked by a
   server to upload a local file.
+- **Security hardening, second pass** – a mount folder name with a comma is refused on import: on macOS and Windows
+  it could otherwise start a program when the folder is mounted. Commands MoleCP runs on a server (log search, SCP
+  file reads) are now quoted so that also a server whose login shell is fish reads every value as plain text. More
+  ClickHouse table functions that read from outside the database are refused, also when written in quotes.
 - **Lock and disconnect** – one click forgets the unlocked passwords, passphrases and PINs and ends everything: tunnels,
   mounts, terminals, file browsers and AI access, like pulling the security key but for every connection. At the bottom
   of the menu bar panel, in the Connect page's **End…** menu, the icon's right-click menu and the search (⌘K).

@@ -115,8 +115,12 @@ fn clickhouse_sqlite_dialects(c: &mut Checks) {
             // external table functions (SSRF / files on the DB server) – readonly=2 still allows them (2026-12-22)
             && read_only::check("SELECT * FROM url('http://x/', 'TSV', 'a String')", ch).is_err()
             && read_only::check("SELECT * FROM file('/etc/passwd', 'LineAsString')", ch).is_err()
+            // a quoted name is a call too, families by prefix (security re-check 2026-12-22)
+            && read_only::check("SELECT * FROM `url`('http://x/', 'TSV', 'a String')", ch).is_err()
+            && read_only::check("SELECT * FROM icebergS3('https://x')", ch).is_err()
+            && read_only::check_select("SELECT URLHierarchy(url), count() FROM analytics.hits GROUP BY 1", ch).is_ok()
             && read_only::check_select("SELECT url, count() FROM analytics.hits GROUP BY url", ch).is_ok(),
-        "clickhouse: heredocs, INTO OUTFILE, writes and external table functions refused",
+        "clickhouse: heredocs, INTO OUTFILE, writes and external table functions (quoted names too) refused",
     );
     c.expect(
         read_only::check_select("SELECT \"name\", `type` FROM main.items", lite).is_ok()

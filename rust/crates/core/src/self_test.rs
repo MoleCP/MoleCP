@@ -690,6 +690,18 @@ fn cloud_access(c: &mut Checks) {
             && !rejected("- name: a\n  host: host_1.example-2.com\n  modules:\n    - type: terminal\n"),
         "connections: a host with shell metacharacters is refused (ProxyCommand injection); IPv6 and normal names pass",
     );
+    // the mount point's name joins sshfs' comma separated `-o` list as `volname` – a `,` would add an option such as
+    // `ssh_command` (security re-check 2026-12-22)
+    let mount = |point: &str| {
+        format!("- name: a\n  host: a.example\n  modules:\n    - type: mount\n      path: /p\n      mount: {point}\n")
+    };
+    c.expect(
+        rejected(&mount("\"x,ssh_command=sh -c id\""))
+            && rejected(&mount("\"~/Mounts/a,b\""))
+            && !rejected(&mount("\"~/Mounts/Kunden Daten\""))
+            && !rejected(&mount("reports")),
+        "connections: a “,” in a mount point is refused (sshfs option injection); spaces and plain names pass",
+    );
     let servers = connections::servers_of(
         "- name: ssm\n  group: g\n  host: i-0123abcd\n  cloud:\n    type: aws-ssm\n    region: eu-central-1\n    \
          profile: shop\n  modules:\n    - type: terminal\n    - type: mount\n      path: /srv\n      mount: srv\n",

@@ -942,6 +942,10 @@ impl ServerEntry {
             if value.starts_with('-') {
                 return Some(format!("{label}: {field} must not start with “-”"));
             }
+            // joins sshfs' comma separated `-o` list as `volname` (mirrors `Connection::problem`)
+            if field == "SFTP mount" && value.contains(',') {
+                return Some(format!("{label}: {field} must not contain “,”"));
+            }
         }
         // the host becomes part of a command line the user's shell runs (`ProxyCommand` / `-W [%h]:%p` of a jump)
         for (field, host) in [("host", self.host.as_str())]

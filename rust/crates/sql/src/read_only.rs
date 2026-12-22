@@ -79,6 +79,8 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     let n = chars.len();
     let mut normalized = String::new();
     let mut code = String::new(); // without comments and string contents – for the keyword checks
+    // `code`, but quoted identifiers ("url", `url`) in plain text: ClickHouse calls a function by a quoted name too
+    let mut names = String::new();
     let mut i = 0;
     let at = |index: usize| chars.get(index).copied();
     // PostgreSQL's lexer treats every non-ASCII character as an identifier character (ident chars are
@@ -104,6 +106,7 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
             }
             normalized.push(' ');
             code.push(' ');
+            names.push(' ');
             continue;
         }
         if c == '/' && at(i + 1) == Some('*') {
@@ -120,6 +123,7 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
             i = end + 2;
             normalized.push(' ');
             code.push(' ');
+            names.push(' ');
             continue;
         }
         // ClickHouse heredocs ($$…$$, $tag$…$tag$) and SQLite's [identifier] quote text this scanner would read as
@@ -165,6 +169,7 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
                 let last = end + tag.len() - 1;
                 normalized.extend(&chars[i..=last]);
                 code.push_str(" '' ");
+                names.push_str(" '' ");
                 i = last + 1;
                 continue;
             }
@@ -195,6 +200,13 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
             }
             normalized.extend(&chars[i..=end]);
             code.push_str(if c == '\'' { " '' " } else { " x " });
+            if c == '\'' {
+                names.push_str(" '' ");
+            } else {
+                names.push(' ');
+                names.extend(&chars[i + 1..end]);
+                names.push(' ');
+            }
             i = end + 1;
             continue;
         }
@@ -205,6 +217,7 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
         }
         normalized.push(plain);
         code.push(plain);
+        names.push(plain);
         i += 1;
     }
 
@@ -267,11 +280,9 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     if engine == DatabaseEngine::Clickhouse {
         // Table functions that read from outside the configured database (another host, a file on the DB server,
         // object storage) – SSRF / local file disclosure from the server. `readonly=2` still allows them, so this
-        // second line refuses them (defense in depth, security check 2026-12-22).
-        if let Some(name) = CLICKHOUSE_EXTERNAL_FUNCTIONS
-            .iter()
-            .find(|name| function_call(&lower, name))
-        {
+        // second line refuses them (defense in depth, security check 2026-12-22). Matched on `names`: a quoted name
+        // (`url`(…), "url"(…)) is a call too (security re-check 2026-12-22).
+        if let Some(name) = function_calls(&names.to_lowercase()).find(|name| is_clickhouse_external(name)) {
             return Err(Rejection::new(format!(
                 "the {name}(…) table function is not allowed (it reads from outside this database)"
             )));
@@ -280,52 +291,70 @@ pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     Ok(statement)
 }
 
-/// `ClickHouse` table functions that reach outside the configured database (ADR 0052). Lowercased – matched on a word
-/// boundary followed by `(` by [`function_call`].
+/// `ClickHouse` table functions that reach outside the configured database (ADR 0052, ADR 0073). Lowercased, exact
+/// names; [`CLICKHOUSE_EXTERNAL_PREFIXES`] covers whole families (`icebergS3Cluster`, `deltaLakeAzure`, …). A list is
+/// never complete – the real protection is a database user without the `SOURCES` privileges (`URL`, `REMOTE`,
+/// `FILE`, `S3`, …), see `SECURITY.md`.
 const CLICKHOUSE_EXTERNAL_FUNCTIONS: &[&str] = &[
     "url",
     "urlcluster",
-    "remote",
-    "remotesecure",
     "file",
+    "filecluster",
+    "input",
+    "infile",
+    "oss",
+    "cosn",
+    "hive",
+];
+
+/// Name prefixes of `ClickHouse` table-function families that read from outside (no read-only scalar function starts
+/// with one of them – `URLHierarchy` is why `url` is an exact name above).
+const CLICKHOUSE_EXTERNAL_PREFIXES: &[&str] = &[
+    "remote",
     "s3",
-    "s3cluster",
+    "gcs",
     "hdfs",
-    "hdfscluster",
-    "jdbc",
-    "odbc",
-    "mysql",
-    "postgresql",
-    "mongodb",
-    "redis",
-    "sqlite",
     "azureblobstorage",
     "deltalake",
     "iceberg",
-    "input",
-    "infile",
+    "hudi",
+    "paimon",
+    "jdbc",
+    "odbc",
+    "mysql",
+    "postgres",
+    "mongo",
+    "redis",
+    "sqlite",
+    "executable",
+    "arrowflight",
+    "prometheus",
+    "ytsaurus",
 ];
 
-/// `name` appears as a function call: on a word boundary, then optional whitespace, then `(`. `code` is the
-/// comment-free, string-free lowercased statement, so names inside strings never match.
-fn function_call(code: &str, name: &str) -> bool {
-    let bytes = code.as_bytes();
-    let word_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
-    let mut from = 0;
-    while let Some(rel) = code[from..].find(name) {
-        let start = from + rel;
-        let end = start + name.len();
-        let before_ok = start == 0 || !word_byte(bytes[start - 1]);
-        let mut j = end;
-        while bytes.get(j).is_some_and(u8::is_ascii_whitespace) {
-            j += 1;
+fn is_clickhouse_external(name: &str) -> bool {
+    CLICKHOUSE_EXTERNAL_FUNCTIONS.contains(&name) || CLICKHOUSE_EXTERNAL_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// The names called in `code` (a word, optional whitespace, then `(`). `code` is comment- and string-free, so a name
+/// inside a string literal never counts.
+fn function_calls(code: &str) -> impl Iterator<Item = &str> {
+    let word_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii();
+    let mut rest = code;
+    std::iter::from_fn(move || {
+        loop {
+            let start = rest.find(word_char)?;
+            let word_len = rest[start..]
+                .find(|c: char| !word_char(c))
+                .unwrap_or(rest.len() - start);
+            let word = &rest[start..start + word_len];
+            let after = rest[start + word_len..].trim_start();
+            rest = &rest[start + word_len..];
+            if after.starts_with('(') {
+                return Some(word);
+            }
         }
-        if before_ok && bytes.get(j) == Some(&b'(') {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    })
 }
 
 /// Words that never belong in a SELECT (outside strings/comments, not as function name like MySQL `INSERT(…)`).
@@ -511,9 +540,25 @@ mod tests {
         assert!(refused("SELECT * FROM  remote ('h', d.t)", ch));
         assert!(refused("SELECT * FROM file('/etc/passwd', 'LineAsString')", ch));
         assert!(refused("SELECT * FROM s3('https://b/x', 'CSV')", ch));
+        // a quoted name is a call too, and whole families are refused (security re-check 2026-12-22)
+        assert!(refused("SELECT * FROM `url`('http://x/', CSV, 'a String')", ch));
+        assert!(refused("SELECT * FROM \"URL\" ('http://x/', CSV, 'a String')", ch));
+        assert!(refused("SELECT * FROM url/* c */('http://x/', CSV, 'a String')", ch));
+        assert!(refused("SELECT * FROM gcs('https://x', CSV)", ch));
+        assert!(refused("SELECT * FROM executable('s.sh', TSV, 'a String')", ch));
+        assert!(refused(
+            "SELECT * FROM fileCluster('c', '/etc/passwd', LineAsString)",
+            ch
+        ));
+        assert!(refused("SELECT * FROM icebergS3Cluster('c', 'https://x')", ch));
+        assert!(refused("SELECT * FROM deltaLakeAzure('x')", ch));
+        assert!(refused("SELECT file('a.txt')", ch));
         // a column or alias named like a function (no opening paren) stays allowed
         assert!(!refused("SELECT url FROM analytics.hits", ch));
         assert!(!refused("SELECT count() FROM analytics.hits", ch));
+        assert!(!refused("SELECT URLHierarchy(url), `url` FROM analytics.hits", ch));
+        assert!(!refused("SELECT * FROM analytics.hits WHERE url = 'url(x)'", ch));
+        assert!(!refused("SELECT \"remote\" FROM analytics.hits", ch));
     }
 
     #[test]
