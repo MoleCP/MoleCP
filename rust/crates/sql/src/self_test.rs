@@ -111,8 +111,16 @@ fn clickhouse_sqlite_dialects(c: &mut Checks) {
         read_only::check_select("SELECT `plan`, count() FROM analytics.page_views GROUP BY plan", ch).is_ok()
             && read_only::check("SELECT $$'$$; INSERT INTO t VALUES (1); SELECT '", ch).is_err()
             && read_only::check("SELECT 1 INTO OUTFILE 'x.csv'", ch).is_err()
-            && read_only::check("INSERT INTO t VALUES (1)", ch).is_err(),
-        "clickhouse: heredocs, INTO OUTFILE and writes refused",
+            && read_only::check("INSERT INTO t VALUES (1)", ch).is_err()
+            // external table functions (SSRF / files on the DB server) – readonly=2 still allows them (2026-12-22)
+            && read_only::check("SELECT * FROM url('http://x/', 'TSV', 'a String')", ch).is_err()
+            && read_only::check("SELECT * FROM file('/etc/passwd', 'LineAsString')", ch).is_err()
+            // a quoted name is a call too, families by prefix (security re-check 2026-12-22)
+            && read_only::check("SELECT * FROM `url`('http://x/', 'TSV', 'a String')", ch).is_err()
+            && read_only::check("SELECT * FROM icebergS3('https://x')", ch).is_err()
+            && read_only::check_select("SELECT URLHierarchy(url), count() FROM analytics.hits GROUP BY 1", ch).is_ok()
+            && read_only::check_select("SELECT url, count() FROM analytics.hits GROUP BY url", ch).is_ok(),
+        "clickhouse: heredocs, INTO OUTFILE, writes and external table functions (quoted names too) refused",
     );
     c.expect(
         read_only::check_select("SELECT \"name\", `type` FROM main.items", lite).is_ok()
@@ -656,6 +664,18 @@ fn variables_cases(c: &mut Checks) {
         read_only::check("SELECT '\u{301}' ; DELETE FROM t; '", MYSQL).is_err()
             && read_only::check("SELECT 1 ;\u{301} DELETE FROM t", MYSQL).is_err(),
         "read-only: combining mark after a quote or semicolon does not hide a second statement",
+    );
+    // found in the 2026-12-22 security check: PostgreSQL reads every non-ASCII byte as an identifier / dollar-quote
+    // tag character, so $€$…$€$ is a string there; the scanner must not read it as code and let a `;` through
+    c.expect(
+        read_only::check(
+            "SELECT $\u{20ac}$ ' $\u{20ac}$ AS x; COMMIT; BEGIN; INSERT INTO t VALUES (1); COMMIT; --'",
+            PG,
+        )
+        .is_err()
+            && read_only::check("SELECT 1 AS \u{20ac}$$ ; COMMIT; INSERT INTO t VALUES (1); $$", PG).is_err()
+            && read_only::check("SELECT $\u{20ac}$a;b$\u{20ac}$ AS v", PG).is_ok(),
+        "read-only: a dollar-quote tag with a non-ASCII character does not hide a second statement (PostgreSQL)",
     );
     // the Query tab outlines what ran: the SET statements used and the query (UTF-16, trimmed), nothing else
     let ran = "SELECT 0;\nSET @a = 1;\n  SELECT @a ;\nSELECT 2";

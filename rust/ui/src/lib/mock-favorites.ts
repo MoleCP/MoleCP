@@ -1,4 +1,4 @@
-// Mock of the favorites (ADR 0073): the twin of `molecp_catalog::{favorites, favorite_run}` and
+// Mock of the favorites (ADR 0074): the twin of `molecp_catalog::{favorites, favorite_run}` and
 // `commands/connect/favorites.rs`, simple enough to try the Connect page and take its screenshots.
 import type { FavoriteGroup, FavoriteRun, OpenWindows, ServerView } from "./api";
 import { covers, favModules, memberEntry, opensWindow, type FavModule } from "./favorites";

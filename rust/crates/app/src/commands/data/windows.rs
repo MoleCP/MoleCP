@@ -93,7 +93,7 @@ pub fn open_window(data: &Arc<DataState>, initial: DataWindowState) -> CmdResult
     Ok(window_id)
 }
 
-/// The Data window of a source (a favorite, ADR 0073): the one that shows it already comes to the front, else a new one.
+/// The Data window of a source (a favorite, ADR 0074): the one that shows it already comes to the front, else a new one.
 /// Same threads as [`open_window`].
 pub fn show_source(data: &Arc<DataState>, source: &str) -> CmdResult<()> {
     let initial = DataWindowState {

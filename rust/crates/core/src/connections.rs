@@ -801,6 +801,18 @@ impl Connection {
             if value.starts_with('-') {
                 return Some(format!("{label}: {field} must not start with “-”"));
             }
+            // a host reaches the user's shell through ssh's `ProxyCommand` / `-W [%h]:%p` of a jump – no shell
+            // metacharacters (security check 2026-12-22, mirrors `ServerEntry::unsafe_value_problem`)
+            if matches!(field, "host" | "mount host") && !crate::models::is_safe_host(value) {
+                return Some(format!(
+                    "{label}: {field} “{value}” is not a valid hostname (letters, digits, “.”, “-”, “_”, “:” and “%” only)"
+                ));
+            }
+            // the mount point's name joins sshfs' comma separated `-o` list (`volname`) – a `,` there would add an
+            // option of its own, e.g. `ssh_command` (security re-check 2026-12-22)
+            if field == "mount point" && value.contains(',') {
+                return Some(format!("{label}: {field} “{value}” must not contain “,”"));
+            }
         }
         for team in &self.teams {
             if !is_valid_alias(team) {

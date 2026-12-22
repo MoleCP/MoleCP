@@ -1,4 +1,4 @@
-// A favorite as single modules (ADR 0071 addendum 2026-12-22, 0073): what is up, what logs in, what waits its turn –
+// A favorite as single modules (ADR 0071 addendum 2026-12-22, 0074): what is up, what logs in, what waits its turn –
 // the tile's segments and list, the panel, the tooltips. Only what the backend reports, no guess about touches to come.
 import type { IconName } from "../components/ui/Icon.vue";
 import type { FavoriteGroup, FavoriteRun, ServerView } from "./api";

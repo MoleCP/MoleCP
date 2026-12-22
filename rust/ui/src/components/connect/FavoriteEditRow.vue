@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A connection while a favorite is edited (ADR 0073): every module, terminal and file browser written out as a chip –
+// A connection while a favorite is edited (ADR 0074): every module, terminal and file browser written out as a chip –
 // blue + adds it at the end (or drag it to a place), green ✓ is in and a click takes it out. Nothing here connects.
 import { computed } from "vue";
 import type { FavoriteGroup, ServerView } from "../../lib/api";

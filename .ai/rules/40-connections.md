@@ -159,10 +159,13 @@ connections:
   mcp modules in module order (forward keys `<id>#<n>` count in that order – keep module order stable).
 - **Untrusted input:** shared files come from chat. `Connection::problem` rejects names/`via`/teams outside
   `[letters digits . _ -]` or starting with `-`, control characters / line breaks in any value (a literal block
-  `host: |` would add `ProxyCommand` lines), values starting with `-`, non-http(s) `open`/`url`, duplicate module names,
+  `host: |` would add `ProxyCommand` lines), values starting with `-`, a `host` / mount endpoint host outside
+  `molecp_core::models::is_safe_host` (`[letters digits . _ - : %]`, no leading `-` – ssh puts `%h` into the jump's
+  `ProxyCommand` / `-W [%h]:%p`, which the shell runs; ADR 0073), a `,` in a mount point (sshfs' `-o` list – `volname`
+  becomes an option of its own, e.g. `ssh_command`; ADR 0073 addendum), non-http(s) `open`/`url`, duplicate module names,
   team modules in personal connections, MCP-only connections with other modules; `ConnectionsFile::problem` checks
-  unique names/ids and that `via` names a jump host. `config::single_line` stays as defense in depth. Keep all of it
-  when adding fields, plus self-test cases.
+  unique names/ids and that `via` names a jump host. `ServerEntry::unsafe_value_problem` repeats the host check and
+  `config::single_line` stays as defense in depth. Keep all of it when adding fields, plus self-test cases.
 - Only connections files are read (import, CLI). The former servers.yaml format is gone completely (2026-11-28): no
   import, no reader. Inline test fixtures and self-test cases use `connections::servers_of` (connection items without
   the file header, checked like an import).

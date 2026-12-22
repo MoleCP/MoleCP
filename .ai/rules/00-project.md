@@ -124,7 +124,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `catalog/src/mcp.rs` | MCP scope (ADR 0025), server instructions, team rules from the glossary |
 | `catalog/src/mcp_log.rs` | MCP activity log, pure (ADR 0040): what a tool call records (requests + outcome, never answers), JSON Lines format, retention by the day file's date |
 | `catalog/src/favorites.rs` | Favorite groups (members `<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`, `<id>:terminal`, `<id>:files[/<name>\|/mount]`, `<id>:ai:…`; windows `open` / `openWindows`), adding, removing and splitting entries – the model the settings file stores (`molecp-engine` re-exports `FavoriteGroup`) |
-| `catalog/src/favorite_run.rs` | One start of a favorite, pure (ADR 0073): which entry starts next, which window opens when |
+| `catalog/src/favorite_run.rs` | One start of a favorite, pure (ADR 0074): which entry starts next, which window opens when |
 | `catalog/src/parallel.rs` | Parallel MCP calls, pure (ADR 0068): limits (`mcpParallel`), which tools wait for the user or may not be in a batch, `run_parallel` arguments, the gate's slot (target, server), the batch answer with a shared budget, tool definitions |
 | `catalog/src/tool_finder.rs` | `find_tools` / `call_tool`, pure (ADR 0069 addendum 2026-12-22): tools added after the assistant listed them – search over the offered tools, unwrapping of `call_tool` |
 | `catalog/src/remote.rs` | Remote MCP gateway, pure (ADR 0034): HTTP/SSE parsing, JSON-RPC, OAuth helpers (PKCE, metadata URLs), tool review, gateway names |
@@ -244,7 +244,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/tray.rs` | Tray / menu bar status item: icon state (`status`: failures, Monitor outages, a waiting unlock), panel window on left click (Linux / Windows ADR 0032 / 0064), right-click menu from one `model` – `native` (macOS + Windows), Linux `ksni`; unlock by a click on the icon (ADR 0071) |
 | `app/src/hotkey.rs` | Global shortcut for the menu bar panel (ADR 0071, `tauri-plugin-global-shortcut`): parse `panel.hotkey` (Command/Ctrl/Alt required), register off the main thread |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
-| `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0073), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
+| `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0074), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
 
@@ -255,7 +255,7 @@ pages in a window of their own (`views/PageWindow.vue` around `components/nav/Pa
 on a sidebar item), drag sorting `lib/dragSort.ts` (pointer events, ↑/↓ on the handle);
 Connect (ADR 0072): one state / menu implementation for rows, "Running now" and the details pane in
 `lib/connectState.ts`, `connectMenus.ts`, `connectActions.ts` – every action must stay reachable without the pane;
-favorites (ADR 0073): `lib/favorites.ts` (`favModules` = twin of Rust `modules_of`), `favoriteProgress.ts` (rows per module), `favoriteEdit.ts`,
+favorites (ADR 0074): `lib/favorites.ts` (`favModules` = twin of Rust `modules_of`), `favoriteProgress.ts` (rows per module), `favoriteEdit.ts`,
 `favoriteDrag.ts` (pointer drag onto tiles / the editor), `components/connect/Favorite*.vue`;
 PanelView with `lib/panelSearch.ts` and `lib/favoriteProgress.ts`, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command

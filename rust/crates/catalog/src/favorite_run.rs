@@ -1,4 +1,4 @@
-//! One start of a favorite (ADR 0073), pure: which step starts next and which window opens when. The app asks the
+//! One start of a favorite (ADR 0074), pure: which step starts next and which window opens when. The app asks the
 //! engine for the state of every step and does what a [`Tick`] says – no timing rules here.
 //!
 //! Steps start from top to bottom: neighboring tunnels together (the engine queues them in this order and shows them as

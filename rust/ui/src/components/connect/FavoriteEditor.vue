@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The favorite being edited, beside the list (ADR 0073): its name, the entries in the order they start, what opens after
+// The favorite being edited, beside the list (ADR 0074): its name, the entries in the order they start, what opens after
 // each and when. Every change is saved right away; "Cancel" of a new one deletes it again.
 import { computed, nextTick, ref, watch } from "vue";
 import { api, type FavoriteGroup, type OpenWindows } from "../../lib/api";

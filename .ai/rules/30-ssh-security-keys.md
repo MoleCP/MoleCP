@@ -135,7 +135,8 @@
   (`ssh -s … sftp`) – **never through a mount**, even for paths under the mount point (mapped to the remote path).
   Sessions count as master users (`FileSessions::uses_master`); network change, key removal and quit end them.
 - SCP sources: a path reaches the remote shell only through `molecp_ssh::remote_cmd::quote` (single quotes, control
-  characters refused). `scp -O -T` (name check off) only into one fixed file of the private temp folder, never `-r`.
+  characters refused, every backslash outside the quotes as `'\\'` – the server's login shell parses the line, and fish
+  reads `\'` inside single quotes as an escape; ADR 0073 addendum). Never a second quoting function for remote commands. `scp -O -T` (name check off) only into one fixed file of the private temp folder, never `-r`.
 - Only modules with `ai: auto|named` (files/mount default off) and `folder` modules are sources; hidden names stay out
   unless `hidden-files: yes` – also `read_file` refuses them (`.env`, `.ssh`).
 - `read_file` hands images over as MCP `image` content and other binary files as an embedded `resource` blob, up to
@@ -191,8 +192,14 @@
   statement keeps string contents verbatim, so the scanner must end every string where the server does. Backslash
   escaping depends on the server (PostgreSQL `E'…'`/`standard_conforming_strings`, MySQL `NO_BACKSLASH_ESCAPES`/
   `ANSI_QUOTES`) → a backslash directly before the string's quote is rejected (`E'\'' ; COMMIT; …` bypassed the
-  check before). Comments are dropped from the sent statement, so a comment mismatch is harmless. Recommend a
-  read-only database user anyway (`SELECT dblink_exec(…)` or side-effect functions are not caught).
+  check before). The scanner's identifier / dollar-quote-tag rule must match the server's: PostgreSQL reads every
+  non-ASCII byte as an identifier character, so `$€$…$€$` is a string there – `is_identifier` and the tag loop accept
+  any non-ASCII character, or a `;` behind such a tag would slip through (ADR 0073; a multi-statement query defeats the
+  read-only transaction via `COMMIT; BEGIN READ WRITE`). ClickHouse refuses external table functions (`url`, `file`,
+  `remote`, …: SSRF / server-side file read, allowed by `readonly=2`) – also quoted (`` `url`( ``) and by family prefix
+  (`iceberg*`, `s3*`, …); the list can never be complete, recommend a user without `SOURCES` privileges. Comments are dropped from the sent statement, so
+  a comment mismatch is harmless. Recommend a read-only database user anyway (`SELECT dblink_exec(…)` or side-effect
+  functions are not caught).
 
 ## Secret store & lock
 - ADR 0043: the values (JSON) are sealed in `secrets.bin` (`molecp_ssh::sealed`, `molecp_auth` `SealedStore` as the

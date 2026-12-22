@@ -1,4 +1,4 @@
-// Changes to favorites from the Connect page (ADR 0073) – one place for the tiles, the ☆, dragging and the edit pane.
+// Changes to favorites from the Connect page (ADR 0074) – one place for the tiles, the ☆, dragging and the edit pane.
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import { api, type FavoriteGroup } from "./api";

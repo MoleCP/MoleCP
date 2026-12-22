@@ -1380,7 +1380,7 @@ async fn favorite_delete(app: AppHandle, group: String) -> CmdResult<()> {
     .await
 }
 
-/// Adds a member entry (`<id>`, `<id>+<module>`, `<id>:mount`, `<id>:terminal`, … – ADR 0033, 0066, 0073) or changes
+/// Adds a member entry (`<id>`, `<id>+<module>`, `<id>:mount`, `<id>:terminal`, … – ADR 0033, 0066, 0074) or changes
 /// its place (`index` = the gap in the current list) and window.
 #[tauri::command]
 async fn favorite_put(

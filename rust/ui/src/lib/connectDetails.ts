@@ -1,5 +1,5 @@
 // State of the pane beside the list of the Connect page: the details of a connection (ADR 0072) or the favorite being
-// edited (ADR 0073). It is an extra next to the list: the window gets wider by the pane when it opens and narrower again
+// edited (ADR 0074). It is an extra next to the list: the window gets wider by the pane when it opens and narrower again
 // when it closes, so the rows keep their width. Module state – it survives a switch to another page of the window.
 import { ref } from "vue";
 import { restoreCurrentWindow, widenCurrentWindow, type Widened } from "./backend";

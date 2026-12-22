@@ -347,7 +347,7 @@ pub struct Overview {
     pub network_run: Option<molecp_engine::NetworkRunView>,
     /// Module tunnels / mounts that came up, newest first (ADR 0071 – the panel's "Recent" rows).
     pub recent: Vec<molecp_engine::settings::RecentUse>,
-    /// Favorites that are starting, with the entries that wait for their turn (ADR 0073).
+    /// Favorites that are starting, with the entries that wait for their turn (ADR 0074).
     pub favorite_runs: Vec<super::favorites::RunView>,
     /// Dropped module tunnels that wait for the saved values to be unlocked – empty while they are unlocked (ADR 0071
     /// addendum 2026-12-22: the panel's Attention row, the lock in the menu bar icon).

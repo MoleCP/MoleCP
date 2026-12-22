@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The ☆ of a connection (ADR 0073): choose a favorite on top, then tick what of this connection it connects and – with
+// The ☆ of a connection (ADR 0074): choose a favorite on top, then tick what of this connection it connects and – with
 // the button behind – whether the window opens too. `show()` opens it from another menu's "Favorites…".
 import { computed, ref } from "vue";
 import type { FavoriteGroup, ServerView } from "../../lib/api";

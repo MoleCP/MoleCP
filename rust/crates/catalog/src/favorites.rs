@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// User-defined group of servers (not in connections.yaml). Stored JSON:
 /// `{"id":"<UUID>","name":"…","serverIDs":["…"],"open":["…"],"openWindows":"together"}` – the last two are missing in
-/// groups saved before ADR 0073.
+/// groups saved before ADR 0074.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FavoriteGroup {
     /// UUID string (stored ids may be upper case).
@@ -16,7 +16,7 @@ pub struct FavoriteGroup {
     #[serde(rename = "serverIDs")]
     pub server_ids: Vec<String>,
     /// Entries (module tunnels, mounts) whose window opens after connecting: Data tab, web page or file manager. A
-    /// terminal / file browser entry always opens its window and is not listed here (ADR 0073).
+    /// terminal / file browser entry always opens its window and is not listed here (ADR 0074).
     #[serde(default)]
     pub open: Vec<String>,
     /// When those windows open.
@@ -31,7 +31,7 @@ impl FavoriteGroup {
     }
 }
 
-/// When a favorite opens its windows (ADR 0073).
+/// When a favorite opens its windows (ADR 0074).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenWindows {
@@ -59,7 +59,7 @@ pub fn is_uuid(text: &str) -> bool {
 /// AI access to log / file sources (ADR 0066) is a part of its own: `<server>:ai:logs`, `<server>:ai:files` (all of
 /// that kind) or `<server>:ai:logs/<module>`, `<server>:ai:files/<key>` (one) – never in the whole connection, which
 /// stays tunnels + mount (an AI login may need a security key touch nobody asked for). The same holds for a terminal
-/// (`<server>:terminal`) and the file browser (ADR 0073): `<server>:files` (the unnamed files module), `<server>:files/<name>`
+/// (`<server>:terminal`) and the file browser (ADR 0074): `<server>:files` (the unnamed files module), `<server>:files/<name>`
 /// (a named one), `<server>:files/mount` (the mount's SFTP endpoint – `mount` is reserved as a module name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -454,7 +454,7 @@ pub struct MemberStatus {
     pub has_ai: bool,
     pub ai_open: bool,
     pub ai_busy: bool,
-    /// A terminal or file browser entry (ADR 0073): the module is there, logged in, logging in.
+    /// A terminal or file browser entry (ADR 0074): the module is there, logged in, logging in.
     pub has_login: bool,
     pub login_up: bool,
     pub login_busy: bool,

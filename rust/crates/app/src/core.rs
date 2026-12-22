@@ -343,7 +343,7 @@ pub struct AppCore {
     /// AI access the user started in Connect / the menu bar / a favorite and that is still logging in: source id →
     /// what it is doing (ADR 0066). Shared by all windows through the overview.
     ai_busy: Mutex<std::collections::HashMap<String, String>>,
-    /// Favorites that are starting right now (ADR 0073).
+    /// Favorites that are starting right now (ADR 0074).
     pub favorite_runs: crate::commands::connect::favorites::Runs,
     /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,

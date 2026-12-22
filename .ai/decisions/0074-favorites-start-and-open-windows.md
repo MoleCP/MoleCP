@@ -1,4 +1,4 @@
-# 0073 Favorites connect and open their windows, edited beside the list
+# 0074 Favorites connect and open their windows, edited beside the list
 **Status:** accepted (2026-12-22, with the user – ten proposals, five overall concepts, then detailed mockups). Builds on
 0033 (members), 0066 (AI members), 0071 (progress), 0072 (Connect page). Replaces the favorites tiles of 0072 and the
 ☆ list with its **Group** choice.

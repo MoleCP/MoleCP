@@ -486,7 +486,7 @@ mod model {
         }
     }
 
-    /// The modules a favorite entry stands for, one status each – what the tile and the panel count too (ADR 0073).
+    /// The modules a favorite entry stands for, one status each – what the tile and the panel count too (ADR 0074).
     fn members(s: &ServerView, entry: &str) -> Vec<MemberStatus> {
         let part = fav::member(entry).1;
         let mut list = Vec::new();

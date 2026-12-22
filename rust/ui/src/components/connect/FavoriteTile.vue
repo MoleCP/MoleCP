@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A favorite as a tile (ADR 0073): a click anywhere connects everything and opens its windows (again: brings them back),
+// A favorite as a tile (ADR 0074): a click anywhere connects everything and opens its windows (again: brings them back),
 // only the ▾ opens the list. While a favorite is edited, a click chooses the tile to edit instead. A module dragged over
 // it gets the drop zones.
 import { computed, ref } from "vue";

@@ -64,6 +64,19 @@ setup, states and recent logs without secrets.
 - **Fix:** take the canonical hostname from the team's infrastructure repos (ask the user which one). Close a stale jump
   master: `ssh -O exit <JumpAlias>`.
 
+### Import refused: `host "…" is not a valid hostname (letters, digits, ".", "-", "_", ":" and "%" only)`
+- **Cause:** a connection's `host` (or a mount endpoint host) contains characters that are not part of a hostname.
+  A host reaches the user's shell through ssh's `ProxyCommand` / `-W [%h]:%p` of a jump, so shell metacharacters
+  (`'`, `` ` ``, `$`, `;`, spaces, …) are refused – otherwise an imported connection could run a command (ADR 0073,
+  2026-12-22). IPv6 literals (`2001:db8::1`), cloud instance ids (`i-…`) and normal names pass.
+- **Fix:** correct the host to the real hostname / IP. A real host never needs those characters.
+
+### Import refused: `mount point "…" must not contain ","`
+- **Cause:** the mount folder name joins sshfs' comma separated `-o` list (`volname=` on macOS / Windows) – a `,` would
+  add an sshfs option of its own, e.g. `ssh_command`, which runs a program at the first mount (ADR 0073 addendum,
+  2026-12-22). Linux never had the label, but the check is the same everywhere (the file is shared).
+- **Fix:** rename the mount folder without a comma (spaces and umlauts are fine).
+
 ### `Local port NNNNN is already in use`
 - Another tunnel/terminal (or a local DB) uses the port → find the process with
   `lsof -nP -iTCP:NNNNN -sTCP:LISTEN` and stop it.
@@ -377,6 +390,17 @@ setup, states and recent logs without secrets.
 - Not an app error: the joined/compared text columns have different collations. Structure (orange collation) and the
   schema overview (click the schema; "Mixed collations") show which. Fix in the query:
   `ON a.email = b.email COLLATE utf8mb4_0900_ai_ci` – an index on the converted side is then not used.
+
+### `the url(…) table function is not allowed (it reads from outside this database)` (ClickHouse)
+- Not a bug: the read-only check refuses ClickHouse table functions that reach outside the module's database –
+  `url`, `remote`, `file`, `s3`, `jdbc`, `mysql`, … (SSRF / a file on the DB server; `readonly=2` would still allow
+  them). ADR 0073. A column or alias named like one is fine – only `name(` is refused. Query the module's own tables.
+
+### `only one statement per query` / `unterminated dollar quote` on a query that looks like one statement (PostgreSQL)
+- The read-only scanner follows PostgreSQL's rule that every non-ASCII character is an identifier / dollar-quote tag
+  character (ADR 0073, 2026-12-22). A `$tag$…$tag$` with a non-ASCII tag is read as a string, so text after it that
+  the writer thought was inside the string is seen as a second statement. Intended: close the dollar string with the
+  exact same `$tag$`, or use a plain `'…'` string. The Data tab / MCP allow one read-only statement only.
 
 ## Claude / MCP mode
 

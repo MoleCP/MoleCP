@@ -1,4 +1,4 @@
-// What a favorite can hold and which of it is up (ADR 0033, 0066, 0073) – the web view's twin of
+// What a favorite can hold and which of it is up (ADR 0033, 0066, 0074) – the web view's twin of
 // `molecp_catalog::favorites` and the module list of `commands/connect/favorites.rs`. An entry names a whole connection
 // `<id>`, all its tunnels `<id>:tunnel`, one module tunnel `<id>+<module>`, the mount `<id>:mount`, a terminal
 // `<id>:terminal`, a file browser `<id>:files[/<name>|/mount]` or AI access `<id>:ai:<logs|files>[/<module>]`.

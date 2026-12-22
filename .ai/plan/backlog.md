@@ -142,6 +142,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 
 ## Known limitations
+- Remote commands (log scripts, SCP sources, server-side SQLite) are quoted for POSIX shells, fish and csh
+  (`remote_cmd::quote`, ADR 0073 addendum). A Windows server whose OpenSSH default shell is `cmd.exe` or PowerShell
+  parses them differently – not examined; refuse such servers (probe for a POSIX shell first) or quote per shell.
+- ClickHouse external table functions are refused by name (ADR 0073 items 2 / 10) – a list is never complete. The real
+  protection is a database user without the `SOURCES` privileges; `readonly=1` would refuse them on the server but
+  also the row limit the app sets.
 - macOS: Rust sets `CLOEXEC` on sockets in a second call – a child process spawned at that moment by another thread
   inherits the listening socket and keeps it "served" for a short time (seen in `peer::socket_peer_and_ownership`
   under parallel tests; the test waits). Harmless for the app (it binds before spawning), noted in case a socket

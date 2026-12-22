@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The ▾ of a favorite (ADR 0073): one line per module – state, connect / end it alone, its window – and below what to do
+// The ▾ of a favorite (ADR 0074): one line per module – state, connect / end it alone, its window – and below what to do
 // with all of them. Ending ends the connections only, windows stay open.
 import { computed } from "vue";
 import { api, type FavoriteGroup } from "../../lib/api";

@@ -1,4 +1,4 @@
-// Dragging a module onto a favorite (ADR 0073): from its chip or button on the Connect page to a tile (two drop zones:
+// Dragging a module onto a favorite (ADR 0074): from its chip or button on the Connect page to a tile (two drop zones:
 // connect only / connect + its window), to "New favorite", or into the list of the favorite being edited. Pointer
 // events like `dragSort.ts` – no HTML5 drag, which Tauri and WebView2 take over. A press without movement stays a click.
 //

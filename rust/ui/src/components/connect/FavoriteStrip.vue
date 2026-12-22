@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The favorites on top of the Connect page (ADR 0073): the tiles in one line (wrapping), Edit / New; while a module is
+// The favorites on top of the Connect page (ADR 0074): the tiles in one line (wrapping), Edit / New; while a module is
 // dragged also the place for a new favorite. Tiles sort by dragging them or with the arrow keys.
 import { computed } from "vue";
 import { api, type FavoriteGroup } from "../../lib/api";

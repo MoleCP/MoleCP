@@ -87,6 +87,10 @@ pub fn mysql_arguments(port: u16, user: &str, database: Option<&str>) -> Vec<Str
         format!("--user={user}"),
         "--batch".into(),
         "--binary-mode".into(), // binary mode: no client commands like \! or system
+        // the server (or a MITM) may ask the client to upload a local file for LOAD DATA LOCAL INFILE even without a
+        // LOAD statement – turn that off so a rogue server cannot read files off this computer (security check
+        // 2026-12-22, defense in depth next to the read-only transaction)
+        "--local-infile=0".into(),
         "--connect-timeout=10".into(),
         "--default-character-set=utf8mb4".into(),
     ];

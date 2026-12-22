@@ -189,7 +189,7 @@ export const useOverview = defineStore("overview", () => {
     return { connected, total: members.length };
   }
   const runOf = (g: FavoriteGroup) => data.value?.favoriteRuns.find((r) => r.group === g.id);
-  /** A favorite as single modules with their state (ADR 0073). */
+  /** A favorite as single modules with their state (ADR 0074). */
   const rowsOf = (g: FavoriteGroup) => memberRows(g, connectById.value, data.value?.touch?.text ?? null, mountBlocker.value === null, runOf(g));
   const groupPartlyActive = (g: FavoriteGroup) => rowsOf(g).some((r) => r.state === "done" || r.state === "busy");
   const groupBusy = (g: FavoriteGroup) => !!runOf(g) || rowsOf(g).some(onItsWay);

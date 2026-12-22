@@ -942,8 +942,22 @@ impl ServerEntry {
             if value.starts_with('-') {
                 return Some(format!("{label}: {field} must not start with “-”"));
             }
+            // joins sshfs' comma separated `-o` list as `volname` (mirrors `Connection::problem`)
+            if field == "SFTP mount" && value.contains(',') {
+                return Some(format!("{label}: {field} must not contain “,”"));
+            }
         }
-        // the values become part of a command line the user's shell runs (`ProxyCommand`)
+        // the host becomes part of a command line the user's shell runs (`ProxyCommand` / `-W [%h]:%p` of a jump)
+        for (field, host) in [("host", self.host.as_str())]
+            .into_iter()
+            .chain(sftp.map(|s| ("SFTP host", s.host.as_deref().unwrap_or_default())))
+        {
+            if !is_safe_host(host) {
+                return Some(format!(
+                    "{label}: {field} “{host}” is not a valid hostname (letters, digits, “.”, “-”, “_”, “:” and “%” only)"
+                ));
+            }
+        }
         if let Some(problem) = self.cloud.as_ref().and_then(|c| c.problem(&self.host)) {
             return Some(format!("{label}: {problem}"));
         }
@@ -962,6 +976,21 @@ pub fn split_tunnel_key(key: &str) -> Option<(&str, &str)> {
 /// The server a tunnel key or server id belongs to.
 pub fn server_of(key_or_id: &str) -> &str {
     split_tunnel_key(key_or_id).map_or(key_or_id, |(server, _)| server)
+}
+
+/// A hostname the app hands to ssh. ssh substitutes `%h` into the `ProxyCommand` / `-W [%h]:%p` it runs for a jump
+/// host, and that command line is run by the user's shell – a host with shell metacharacters (`'`, `` ` ``, `$`, `;`,
+/// `&`, spaces, …) could run a command the moment the connection is used (security check 2026-12-22; a plain `'` in
+/// `host` already broke out of the `-W '[…]'` quoting). A real host is a DNS name, an IPv4 / IPv6 literal or a cloud
+/// instance id: letters, digits, `.`, `-`, `_`, `:` (IPv6) and `%` (IPv6 zone id) only, never a leading `-` (ssh
+/// would read it as an option). The empty host (a connection without ssh) passes here and is rejected where a host is
+/// actually required.
+pub fn is_safe_host(host: &str) -> bool {
+    host.is_empty()
+        || (!host.starts_with('-')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%')))
 }
 
 /// ssh host alias: letters, digits, ".", "_", "-" – not "-" first (would be read as an ssh option).

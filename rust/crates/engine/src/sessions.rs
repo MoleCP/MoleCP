@@ -695,7 +695,7 @@ impl Engine {
         );
     }
 
-    /// Only the login of a terminal – a favorite opens its windows later (ADR 0073); [`Self::open_terminal`] is then
+    /// Only the login of a terminal – a favorite opens its windows later (ADR 0074); [`Self::open_terminal`] is then
     /// logged in at once.
     pub fn login_terminal(&self, id: &str) {
         if self.claim_terminal(id) {

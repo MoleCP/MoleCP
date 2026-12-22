@@ -1,12 +1,19 @@
 //! Remote commands for SCP file sources (ADR 0037): servers without the SFTP subsystem are listed with a fixed shell
 //! command and read with `scp -O` (legacy protocol). Both hand a path to the **remote shell** – the one place where
 //! quoting decides whether a file name can run commands. `quote` is the only way a path reaches such a command:
-//! single quotes, `'` as `'\''`, control characters and NUL refused (no newline can end the command).
+//! single quotes, `'` as `'\''` and `\` as `'\\'` (the same in POSIX shells, fish and csh), control characters and NUL
+//! refused (no newline can end the command).
 //! Listing output comes from the server and is parsed as untrusted (names checked with `SFTPPath::is_safe_name`).
 
 use crate::sftp::path;
 
-/// A path as one single-quoted shell word.
+/// A path (or any value) as one shell word for the server's **login shell** – ssh hands the command line to the
+/// user's `$SHELL -c`, which need not be a POSIX shell. Single quotes, `'` as `'\''` and every backslash *outside* the
+/// quotes as `'\\'`: no backslash ever stands inside a quoted part. POSIX shells read a backslash in single quotes
+/// literally, but fish treats `\'` and `\\` there as escapes – with plain POSIX quoting a value like `\';id;#` ended
+/// the quote early and ran `id` on a server whose login shell is fish (security re-check 2026-12-22, reproduced with
+/// fish 3.7; ADR 0073 addendum). Outside quotes `\\` and `\'` mean the same in sh, bash, zsh, `BusyBox` ash, fish and
+/// csh/tcsh. Control characters and NUL are refused (no newline can end the command).
 pub fn quote(path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Err("Empty path".into());
@@ -14,7 +21,17 @@ pub fn quote(path: &str) -> Result<String, String> {
     if path.contains('\0') || molecp_core::text::has_control_characters(path) {
         return Err("The path contains control characters".into());
     }
-    Ok(format!("'{}'", path.replace('\'', r"'\''")))
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('\'');
+    for c in path.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    Ok(out)
 }
 
 /// The remote command that lists one folder: GNU `find` with a tab separated format (exact sizes and times), else
@@ -163,8 +180,31 @@ mod tests {
         assert_eq!(quote("/a b/c").unwrap(), "'/a b/c'");
         assert_eq!(quote("x'; rm -rf ~; '").unwrap(), r"'x'\''; rm -rf ~; '\'''");
         assert!(quote("a\nb").is_err() && quote("").is_err());
+        // backslashes stand outside the quotes: fish reads `\'` / `\\` inside single quotes as escapes
+        assert_eq!(quote(r"C:\logs\a").unwrap(), r"'C:'\\'logs'\\'a'");
+        assert_eq!(quote(r"\';id;#").unwrap(), r"''\\''\'';id;#'");
+        for value in [r"a\", r"\'", r"a\\'b", r"x\';touch m;#", "plain"] {
+            assert!(!backslash_inside_quotes(&quote(value).unwrap()), "{value}");
+        }
         assert!(list_command("/srv/$(id)").unwrap().contains("'/srv/$(id)'"));
         assert_eq!(scp_source("h-sftp", "/r/a.csv").unwrap(), "h-sftp:'/r/a.csv'");
+    }
+
+    /// A backslash between an opening and a closing `'` (outside quotes `\` escapes the next character).
+    fn backslash_inside_quotes(word: &str) -> bool {
+        let mut quoted = false;
+        let mut chars = word.chars();
+        while let Some(c) = chars.next() {
+            match (quoted, c) {
+                (true, '\\') => return true,
+                (_, '\'') => quoted = !quoted,
+                (false, '\\') => {
+                    chars.next();
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     #[test]

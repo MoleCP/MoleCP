@@ -30,7 +30,7 @@
 //   tunnels_disconnect_all                           → void
 //   network_run_stop                                 → void   (ADR 0071: what still comes back after a network change stops)
 //   group_connect         { group, rest? }           → void   (starts a favorite top to bottom and opens its windows –
-//                                                              ADR 0073; rest = only the windows of what was not up)
+//                                                              ADR 0074; rest = only the windows of what was not up)
 //   group_cancel          { group }                  → void   (stops the logins still to come)
 //   group_show            { group, entry? }          → void   (opens / focuses the windows of what is up)
 //   group_switch          { group, entry, on }       → void   (connects / ends one member)
@@ -499,7 +499,7 @@ export interface FavoriteGroup {
   name: string;
   /** Member entries in the order they start (`lib/favorites.ts`). */
   serverIDs: string[];
-  /** Entries whose window opens after connecting (ADR 0073) – terminal / file browser entries always open theirs. */
+  /** Entries whose window opens after connecting (ADR 0074) – terminal / file browser entries always open theirs. */
   open: string[];
   openWindows: OpenWindows;
 }

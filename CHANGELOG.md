@@ -17,6 +17,18 @@ entries are sorted by build date, newest first.
   *Connect only* or *Connect + Data*, or drop it on **New favorite**. The **☆** of a row does the same with ticks.
 - **Favorites: Edit…** – beside the list: name, order, what opens after each step and when – all windows together at
   the end, each as soon as it connects, or only when you click. The rows show everything you can add as a chip.
+- **Security hardening** (full security check) – read-only database access now follows PostgreSQL's own rules for
+  special characters, so no crafted query can hide a second, writing statement behind a dollar-quoted string; a
+  ClickHouse query may no longer use table functions that read from another host or a file on the database server. A
+  connection whose host contains unusual characters is refused on import (it could otherwise run a command when you
+  connect). Before you confirm a write an AI assistant wants to make, the dialog now shows the full address including
+  its query parameters, and a long body is marked where it is cut. The Monitor no longer follows a redirect to another
+  host for a check that sends a login (so a key cannot leak there). Internal: MySQL access can no longer be asked by a
+  server to upload a local file.
+- **Security hardening, second pass** – a mount folder name with a comma is refused on import: on macOS and Windows
+  it could otherwise start a program when the folder is mounted. Commands MoleCP runs on a server (log search, SCP
+  file reads) are now quoted so that also a server whose login shell is fish reads every value as plain text. More
+  ClickHouse table functions that read from outside the database are refused, also when written in quotes.
 - **Lock and disconnect** – one click forgets the unlocked passwords, passphrases and PINs and ends everything: tunnels,
   mounts, terminals, file browsers and AI access, like pulling the security key but for every connection. At the bottom
   of the menu bar panel, in the Connect page's **End…** menu, the icon's right-click menu and the search (⌘K).

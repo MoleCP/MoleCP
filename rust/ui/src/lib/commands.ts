@@ -143,7 +143,7 @@ export function paletteEntries(src: PaletteSource, a: PaletteActions): PaletteEn
     const entry = (what: string, title: string, icon: IconName, run: () => void): PaletteEntry => ({ id: `fav:${g.id}:${what}`, group: "Favorites", title, icon, words, run });
     const missing = rows.some((r) => r.state !== "done");
     const list: PaletteEntry[] = [];
-    // like a click on its tile (ADR 0073): connects what is missing, else shows the windows
+    // like a click on its tile (ADR 0074): connects what is missing, else shows the windows
     if (missing || !rows.length) list.push(entry("on", `Connect ${g.name}`, "star", () => a.act(() => a.connectGroup(g.id))));
     else if (rows.some((r) => r.opens)) list.push(entry("show", `Show windows of ${g.name}`, "window", () => a.act(() => a.connectGroup(g.id))));
     if (anyActive) list.push(entry("off", `Disconnect ${g.name}`, "linkOff", () => a.act(() => a.disconnectGroup(g.id))));

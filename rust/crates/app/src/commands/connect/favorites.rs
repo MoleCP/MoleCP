@@ -1,4 +1,4 @@
-//! Favorites as work spaces (ADR 0073): one click starts every member from top to bottom and opens the windows the
+//! Favorites as work spaces (ADR 0074): one click starts every member from top to bottom and opens the windows the
 //! user chose. The run lives here, not in the web view – it also works from the tray and while every window is hidden.
 //! The order of steps and windows is decided in `molecp_catalog::favorite_run` (pure).
 
@@ -539,7 +539,7 @@ fn stop_step(core: &AppCore, m: &Module, state: StepState) -> CmdResult<()> {
             let key = target.key(&server);
             let window = super::browser::window_label(&key);
             if core.app.get_webview_window(&window).is_some() {
-                // the window stays (ADR 0073) and offers Reconnect
+                // the window stays (ADR 0074) and offers Reconnect
                 core.engine.browser_disconnect(&key, "Disconnected");
             } else {
                 core.engine.close_browser(&key);

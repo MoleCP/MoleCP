@@ -65,7 +65,7 @@ pub fn access(core: &AppCore, ids: &[String]) -> Result<(), String> {
     }
 }
 
-/// One source the caller has claimed (`AppCore::claim_ai_busy`) – a favorite's step (ADR 0073).
+/// One source the caller has claimed (`AppCore::claim_ai_busy`) – a favorite's step (ADR 0074).
 pub fn access_claimed(core: &AppCore, id: &str) -> Result<(), String> {
     changed(core);
     let result = resolve(core, std::slice::from_ref(&id.to_owned())).and_then(|list| {

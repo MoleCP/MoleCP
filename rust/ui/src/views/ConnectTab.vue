@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Connect tab (ADR 0072, 0073): favorites as tiles, "Running now" with the next step of every module that is up, recent
+// Connect tab (ADR 0072, 0074): favorites as tiles, "Running now" with the next step of every module that is up, recent
 // modules, then the connections by group. Toolbar: filter, List / Map, view options, details, "End…"; below it the
 // filter chips with counts (lib/connectState.ts, kinds from lib/activeKinds.ts). The details pane is an extra beside
 // the list – the rows keep their width (lib/connectDetails.ts).
@@ -124,7 +124,7 @@ const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tun
 /** Ticked for Connect, or something of it is up. */
 const base = computed(() => o.servers.filter((s) => s.inConnect || tunnelActive(s) || isRunning(s)));
 const shown = computed(() => base.value.filter((s) => matchesFilter(s, filter.value) && matchesConnectFilter(chipFilter.value, s, o)));
-/** The favorite being edited (ADR 0073): the list shows what can be added, nothing connects. */
+/** The favorite being edited (ADR 0074): the list shows what can be added, nothing connects. */
 const edited = computed(() => o.data?.favorites.find((g) => g.id === editedFavorite.value) ?? null);
 // deleted elsewhere (another window), or the map was opened: nothing to edit any more
 watch([edited, view], ([g, v]) => {
