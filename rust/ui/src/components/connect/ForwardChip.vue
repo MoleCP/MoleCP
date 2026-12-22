@@ -7,7 +7,8 @@ import { api, type ForwardView, type ServerView } from "../../lib/api";
 import { useConnectActions } from "../../lib/connectActions";
 import { canOpenData, forwardItems, openData } from "../../lib/connectMenus";
 import { showContextMenu } from "../../lib/contextMenu";
-import { forwardIcon, hasTunnel, inAnyGroup } from "../../lib/favorites";
+import { dragFavorite } from "../../lib/favoriteDrag";
+import { favModules, forwardIcon, hasTunnel, inAnyGroup } from "../../lib/favorites";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton from "../ui/MenuButton.vue";
@@ -24,7 +25,7 @@ const portOff = computed(() => !f.value.portText);
 const look = computed(() =>
   portOff.value && !active.value ? "off" : ({ disconnected: "", connecting: "busy", connected: "on", failed: "err" } as const)[t.value.state],
 );
-const fav = computed(() => inAnyGroup(props.server, o.data?.favorites ?? [], f.value.key));
+const fav = computed(() => inAnyGroup(o.data?.favorites ?? [], f.value.key));
 const tip = computed(() => {
   if (portOff.value && !active.value) return `${f.value.label} is turned off on this computer – set a local port (▾ → Local Port…)`;
   const where = `${f.value.label}: localhost:${f.value.portText} → ${f.value.target}`;
@@ -46,7 +47,7 @@ const items = computed(() => forwardItems(o, props.server, f.value, act, () => e
     v-tip="`${forward.label}: a SQLite file (${forward.target}) – no tunnel needed, open it in the Data tab`"
   ><span class="lbl"><Icon name="database" :size="12" />{{ forward.label }}<span class="port">local</span></span></span>
   <template v-else>
-    <span class="mchip" :class="look" @contextmenu="showContextMenu($event, items)">
+    <span class="mchip" :class="look" @pointerdown="dragFavorite($event, favModules(server).find((m) => m.entry === forward.key))" @contextmenu="showContextMenu($event, items)">
       <button type="button" :disabled="!!o.blocker && !active" v-tip="tip" @click.stop="toggle">
         <Icon :name="forwardIcon(forward)" :size="12" />{{ forward.label }}<span class="port">{{ portOff ? "off" : `:${forward.portText}` }}</span>
         <Icon v-if="fav" name="star" :size="9" filled class="favmark" />

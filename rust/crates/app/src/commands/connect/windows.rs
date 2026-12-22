@@ -50,7 +50,7 @@ fn window_closed(app: &AppHandle, label: &str) {
     }
 }
 
-fn hide_panel(app: &AppHandle) {
+pub(super) fn hide_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
     }

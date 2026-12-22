@@ -5,6 +5,8 @@
 import { computed } from "vue";
 import type { ServerView } from "../../lib/api";
 import { browserTargets, type BrowserTarget } from "../../lib/connectState";
+import { dragFavorite } from "../../lib/favoriteDrag";
+import { favModules } from "../../lib/favorites";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
@@ -22,6 +24,8 @@ const items = computed<MenuItem[]>(() => [
   { header: "File browser" },
   ...targets.value.map((t) => ({ label: t.label, icon: "transfer" as const, meta: t.where, checked: t.state === "ready", action: () => void o.run(t.open) })),
 ]);
+/** Dragged onto a favorite: the first target – the others are in its editor. */
+const dragItem = computed(() => favModules(props.server).find((m) => m.window === "files"));
 const tip = (t: BrowserTarget) => o.blocker ?? (t.state === "ready" ? `File browser connected (${t.label}) – click to show it` : `Browse files: ${t.label} (${t.where})`);
 </script>
 
@@ -35,12 +39,14 @@ const tip = (t: BrowserTarget) => o.blocker ?? (t.state === "ready" ? `File brow
     :aria-label="tip(single)"
     v-tip="tip(single)"
     @click="o.run(single.open)"
+    @pointerdown="dragFavorite($event, dragItem)"
   >
     <Spinner v-if="single.state === 'connecting'" />
     <Icon v-else name="transfer" />
   </button>
   <MenuButton
     v-else
+    @pointerdown="dragFavorite($event, dragItem)"
     :items="items"
     :disabled="!!o.blocker"
     :button-class="ready ? 'icon-btn on many' : 'icon-btn many'"

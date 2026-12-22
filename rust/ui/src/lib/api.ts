@@ -29,7 +29,11 @@
 //   tunnels_connect       { servers: string[] }      → void   ("Connect all" of a group)
 //   tunnels_disconnect_all                           → void
 //   network_run_stop                                 → void   (ADR 0071: what still comes back after a network change stops)
-//   group_connect         { group }                  → void   (tunnels + mounts of a favorites group)
+//   group_connect         { group, rest? }           → void   (starts a favorite top to bottom and opens its windows –
+//                                                              ADR 0073; rest = only the windows of what was not up)
+//   group_cancel          { group }                  → void   (stops the logins still to come)
+//   group_show            { group, entry? }          → void   (opens / focuses the windows of what is up)
+//   group_switch          { group, entry, on }       → void   (connects / ends one member)
 //   group_disconnect      { group }                  → void
 //   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
 //   ai_end_access         { ids: string[] }          → void
@@ -62,7 +66,11 @@
 //   favorite_rename       { group, name }            → void
 //   favorite_delete       { group }                  → void
 //   favorite_order        { groups }                 → void   (every group id once, drag and drop on the Connect page)
-//   favorite_toggle       { group, server }          → void
+//   favorite_put          { group, entry, open?, index? } → FavoriteGroup (adds an entry, or changes window / place)
+//   favorite_remove       { group, entry }           → FavoriteGroup
+//   favorite_entries_order { group, entries }        → FavoriteGroup (every entry once)
+//   favorite_windows      { group, windows }         → FavoriteGroup
+//   favorite_duplicate    { group }                  → FavoriteGroup
 //
 // Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
 //   connections_drafts                                       → DraftsPayload
@@ -489,7 +497,18 @@ export interface AiSourceView {
 export interface FavoriteGroup {
   id: string;
   name: string;
+  /** Member entries in the order they start (`lib/favorites.ts`). */
   serverIDs: string[];
+  /** Entries whose window opens after connecting (ADR 0073) – terminal / file browser entries always open theirs. */
+  open: string[];
+  openWindows: OpenWindows;
+}
+/** When a favorite opens its windows: all at the end, each as soon as it connects, only by click. */
+export type OpenWindows = "together" | "each" | "manual";
+/** A favorite that is starting: these entries wait for their turn. */
+export interface FavoriteRun {
+  group: string;
+  waiting: string[];
 }
 export interface TouchNotice {
   /** "Touch your security key" or the hop text ("1/2 Jump host SalesJump – then stats1"). */
@@ -519,6 +538,7 @@ export interface Overview {
   /** Group order (yaml order of first appearance). */
   groups: string[];
   favorites: FavoriteGroup[];
+  favoriteRuns: FavoriteRun[];
   connectionBlocker: string | null;
   mountBlocker: string | null;
   counts: { activeTunnels: number; mounted: number; terminalsReady: number; readyMasters: number; aiOpen: number };
@@ -1896,7 +1916,10 @@ export const api = {
   connectMany: (servers: string[]) => call<void>("tunnels_connect", { servers }),
   disconnectAll: () => call<void>("tunnels_disconnect_all"),
   networkRunStop: () => call<void>("network_run_stop"),
-  connectGroup: (group: string) => call<void>("group_connect", { group }),
+  connectGroup: (group: string, rest = false) => call<void>("group_connect", { group, rest }),
+  cancelGroup: (group: string) => call<void>("group_cancel", { group }),
+  showGroup: (group: string, entry?: string) => call<void>("group_show", { group, entry }),
+  switchMember: (group: string, entry: string, on: boolean) => call<void>("group_switch", { group, entry, on }),
   disconnectGroup: (group: string) => call<void>("group_disconnect", { group }),
   aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),
   aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
@@ -1942,7 +1965,11 @@ export const api = {
   favoriteRename: (group: string, name: string) => call<void>("favorite_rename", { group, name }),
   favoriteDelete: (group: string) => call<void>("favorite_delete", { group }),
   favoriteOrder: (groups: string[]) => call<void>("favorite_order", { groups }),
-  favoriteToggle: (group: string, server: string) => call<void>("favorite_toggle", { group, server }),
+  favoritePut: (group: string, entry: string, change: { open?: boolean; index?: number } = {}) => call<FavoriteGroup>("favorite_put", { group, entry, ...change }),
+  favoriteRemove: (group: string, entry: string) => call<FavoriteGroup>("favorite_remove", { group, entry }),
+  favoriteEntriesOrder: (group: string, entries: string[]) => call<FavoriteGroup>("favorite_entries_order", { group, entries }),
+  favoriteWindows: (group: string, windows: OpenWindows) => call<FavoriteGroup>("favorite_windows", { group, windows }),
+  favoriteDuplicate: (group: string) => call<FavoriteGroup>("favorite_duplicate", { group }),
 
   // servers editor
   connectionsDrafts: () => call<DraftsPayload>("connections_drafts"),

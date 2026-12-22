@@ -4,6 +4,8 @@
 import { computed } from "vue";
 import { api, type ServerView } from "../../lib/api";
 import { showContextMenu } from "../../lib/contextMenu";
+import { dragFavorite } from "../../lib/favoriteDrag";
+import { favModules } from "../../lib/favorites";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import Spinner from "../ui/Spinner.vue";
@@ -36,6 +38,7 @@ function context(e: MouseEvent) {
     v-tip="tip"
     @click="o.run(() => api.openTerminal(server.id))"
     @contextmenu="context"
+    @pointerdown="dragFavorite($event, favModules(server).find((m) => m.window === 'terminal'))"
   >
     <Spinner v-if="connecting" />
     <Icon v-else name="terminal" />

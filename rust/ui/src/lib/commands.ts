@@ -2,6 +2,8 @@
 // actions of every connection's Connect row. Built from the overview the window has anyway; every action calls a
 // command the window already uses (no new backend surface). Filtering follows the shared search rule (`lib/search.ts`,
 // `|` separates alternatives – rule 00).
+import { memberRows } from "./favoriteProgress";
+import { memberEntry } from "./favorites";
 import type { FavoriteGroup, MainPage, ServerView, SettingsTab } from "./api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { wordsQuery } from "./search";
@@ -134,14 +136,18 @@ export function paletteEntries(src: PaletteSource, a: PaletteActions): PaletteEn
   }));
   const byId = new Map(src.servers.map((s) => [s.id, s]));
   const favorites: PaletteEntry[] = src.favorites.flatMap((g) => {
-    const members = g.serverIDs.map((id) => byId.get(id.split(/[+:]/)[0] ?? id)).filter((s): s is ServerView => !!s);
-    const anyActive = members.some((s) => active(s.tunnel.state) || s.mount.state === "mounted");
+    const rows = memberRows(g, byId, null, true);
+    const anyActive = rows.some((r) => r.state === "done" || r.state === "busy");
+    const members = g.serverIDs.map((e) => byId.get(memberEntry(e).id)).filter((s): s is ServerView => !!s);
     const words = ["favorite", ...members.map((s) => s.displayName)];
-    return [
-      anyActive
-        ? { id: `fav:${g.id}:off`, group: "Favorites" as const, title: `Disconnect ${g.name}`, icon: "linkOff" as const, words, run: () => a.act(() => a.disconnectGroup(g.id)) }
-        : { id: `fav:${g.id}:on`, group: "Favorites" as const, title: `Connect ${g.name}`, icon: "star" as const, words, run: () => a.act(() => a.connectGroup(g.id)) },
-    ];
+    const entry = (what: string, title: string, icon: IconName, run: () => void): PaletteEntry => ({ id: `fav:${g.id}:${what}`, group: "Favorites", title, icon, words, run });
+    const missing = rows.some((r) => r.state !== "done");
+    const list: PaletteEntry[] = [];
+    // like a click on its tile (ADR 0073): connects what is missing, else shows the windows
+    if (missing || !rows.length) list.push(entry("on", `Connect ${g.name}`, "star", () => a.act(() => a.connectGroup(g.id))));
+    else if (rows.some((r) => r.opens)) list.push(entry("show", `Show windows of ${g.name}`, "window", () => a.act(() => a.connectGroup(g.id))));
+    if (anyActive) list.push(entry("off", `Disconnect ${g.name}`, "linkOff", () => a.act(() => a.disconnectGroup(g.id))));
+    return list;
   });
   const servers = src.servers.filter((s) => s.inConnect || active(s.tunnel.state) || s.mount.state === "mounted");
   return [...favorites, ...servers.flatMap((s) => serverEntries(s, a)), ...pages, ...settings];

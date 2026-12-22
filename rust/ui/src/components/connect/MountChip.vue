@@ -6,7 +6,8 @@ import type { ServerView } from "../../lib/api";
 import { useConnectActions } from "../../lib/connectActions";
 import { mountAction, mountEndpoint, mountItems } from "../../lib/connectMenus";
 import { showContextMenu } from "../../lib/contextMenu";
-import { inAnyGroup } from "../../lib/favorites";
+import { dragFavorite } from "../../lib/favoriteDrag";
+import { favModules, inAnyGroup } from "../../lib/favorites";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton from "../ui/MenuButton.vue";
@@ -17,7 +18,7 @@ const emit = defineEmits<{ favorites: [] }>();
 const o = useOverview();
 const act = useConnectActions();
 const look = computed(() => ({ unmounted: "", busy: "busy", mounted: "on", failed: "err" } as const)[props.server.mount.state]);
-const fav = computed(() => inAnyGroup(props.server, o.data?.favorites ?? [], `${props.server.id}:mount`));
+const fav = computed(() => inAnyGroup(o.data?.favorites ?? [], `${props.server.id}:mount`));
 const action = computed(() => mountAction(o, props.server));
 const tip = computed(() => {
   const where = `SFTP ${mountEndpoint(props.server)} → ${props.server.sftp?.mountPath ?? "invalid mount point"}`;
@@ -28,7 +29,7 @@ const items = computed(() => mountItems(o, props.server, act, () => emit("favori
 </script>
 
 <template>
-  <span class="mchip" :class="look" @contextmenu="showContextMenu($event, items)">
+  <span class="mchip" :class="look" @pointerdown="dragFavorite($event, favModules(server).find((m) => m.entry === `${server.id}:mount`))" @contextmenu="showContextMenu($event, items)">
     <button type="button" :disabled="action.disabled" v-tip="tip" @click.stop="o.run(action.run)">
       <Icon name="drive" :size="12" />mount<Icon v-if="fav" name="star" :size="9" filled class="favmark" />
       <ChipState :look="look" />

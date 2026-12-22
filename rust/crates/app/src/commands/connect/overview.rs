@@ -347,6 +347,8 @@ pub struct Overview {
     pub network_run: Option<molecp_engine::NetworkRunView>,
     /// Module tunnels / mounts that came up, newest first (ADR 0071 – the panel's "Recent" rows).
     pub recent: Vec<molecp_engine::settings::RecentUse>,
+    /// Favorites that are starting, with the entries that wait for their turn (ADR 0073).
+    pub favorite_runs: Vec<super::favorites::RunView>,
     /// Dropped module tunnels that wait for the saved values to be unlocked – empty while they are unlocked (ADR 0071
     /// addendum 2026-12-22: the panel's Attention row, the lock in the menu bar icon).
     pub waiting_for_unlock: Vec<String>,
@@ -695,6 +697,7 @@ pub struct Inputs {
     pub outages: usize,
     /// Tunnels whose unlock the user declined at the icon (`tray::declined_unlock`).
     pub declined_unlock: Vec<String>,
+    pub favorite_runs: Vec<super::favorites::RunView>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -849,6 +852,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         }),
         network_run: inputs.network_run.clone(),
         recent: settings.recent_connections.clone(),
+        favorite_runs: inputs.favorite_runs.clone(),
         outages: if settings.panel.status_icon { inputs.outages } else { 0 },
         offer_unlock: settings.panel.status_icon
             && waiting_for_unlock.iter().any(|id| !inputs.declined_unlock.contains(id)),
@@ -883,6 +887,7 @@ pub fn collect(core: &AppCore) -> Overview {
         network_run: core.engine.network_run(),
         outages: core.monitor.outages(),
         declined_unlock: crate::tray::declined_unlock(),
+        favorite_runs: core.favorite_runs.views(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -1065,6 +1070,7 @@ mod tests {
             network_run: None,
             outages: 0,
             declined_unlock: Vec::new(),
+            favorite_runs: Vec::new(),
         };
         let o = build(&catalog, &settings, &inputs);
         assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");

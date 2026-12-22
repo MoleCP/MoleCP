@@ -593,8 +593,16 @@ impl Engine {
         let _ = std::fs::remove_dir_all(former);
     }
 
-    /// "Close terminal" of a server: its own master and its SFTP endpoint's (mounts/browsers on them stay).
+    /// "Close terminal" of a server: its own master and its SFTP endpoint's (mounts/browsers on them stay). A login
+    /// still running for a terminal is cancelled.
     pub fn close_terminal(&self, id: &str) {
+        let logging_in = {
+            let st = self.lock();
+            st.sessions.terminals.contains(id) && st.sessions.status(id).in_progress()
+        };
+        if logging_in {
+            self.sessions_cancel_logins(&|alias| alias == id);
+        }
         let sftp = self
             .lock()
             .server(id)
@@ -662,18 +670,10 @@ impl Engine {
     /// (`ssh_output::shell_check`) finds logins without a shell (nologin, `ForceCommand internal-sftp`): then no window,
     /// the row says why.
     pub fn open_terminal(&self, id: &str) {
-        let alias = {
-            let mut st = self.lock();
-            // a terminal switched off on this device (ADR 0053) does not open
-            let off = st
-                .server(id)
-                .is_none_or(|s| st.view().module_off(&s, molecp_core::models::TERMINAL_MODULE_KEY));
-            if self.blocker(&st).is_some() || off {
-                return;
-            }
-            st.sessions.terminals.insert(id.to_owned());
-            id.to_owned()
-        };
+        if !self.claim_terminal(id) {
+            return;
+        }
+        let alias = id.to_owned();
         self.with_session(
             &alias.clone(),
             Box::new(move |e, result| {
@@ -693,6 +693,27 @@ impl Engine {
                 });
             }),
         );
+    }
+
+    /// Only the login of a terminal – a favorite opens its windows later (ADR 0073); [`Self::open_terminal`] is then
+    /// logged in at once.
+    pub fn login_terminal(&self, id: &str) {
+        if self.claim_terminal(id) {
+            self.with_session(id, Box::new(|_, _| {}));
+        }
+    }
+
+    /// Marks the master as a terminal's; false = blocked, or the terminal is switched off on this device (ADR 0053).
+    fn claim_terminal(&self, id: &str) -> bool {
+        let mut st = self.lock();
+        let off = st
+            .server(id)
+            .is_none_or(|s| st.view().module_off(&s, molecp_core::models::TERMINAL_MODULE_KEY));
+        if self.blocker(&st).is_some() || off {
+            return false;
+        }
+        st.sessions.terminals.insert(id.to_owned());
+        true
     }
 
     /// `ssh -T <alias> -- exit 0` over the master (blocking, ≤ 20 s). `BatchMode=yes`: if the master went away in

@@ -9,8 +9,6 @@ export interface ConnectActions {
   port: (server: string, index: number) => void;
   /** Sheet "User and Mount Point". */
   mountSettings: (server: string) => void;
-  /** "New favorites group" with this entry as its first member. */
-  newGroup: (entry: string) => void;
   /** Shows the connection in the details pane (opens it). */
   details: (server: string) => void;
   /** Click on a row: shows the connection's details, a second click on the same one hides them. */

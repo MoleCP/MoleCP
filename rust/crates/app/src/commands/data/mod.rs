@@ -34,7 +34,7 @@ mod mcp_tools;
 mod queries;
 mod tables;
 mod validate;
-mod windows;
+pub(super) mod windows;
 
 pub use cache::ResultCache;
 
@@ -180,7 +180,7 @@ pub fn handler() -> Handler {
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandError {
     kind: &'static str,
-    message: String,
+    pub(super) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     problems: Option<Vec<dto::TermProblems>>,
 }

@@ -93,6 +93,31 @@ pub fn open_window(data: &Arc<DataState>, initial: DataWindowState) -> CmdResult
     Ok(window_id)
 }
 
+/// The Data window of a source (a favorite, ADR 0073): the one that shows it already comes to the front, else a new one.
+/// Same threads as [`open_window`].
+pub fn show_source(data: &Arc<DataState>, source: &str) -> CmdResult<()> {
+    let initial = DataWindowState {
+        server_id: Some(source.to_owned()),
+        table: None,
+        pane: Pane::default(),
+        query: None,
+        open_table: None,
+    };
+    check_state(data, &initial)?;
+    let shown: Vec<String> = locked(&data.windows)
+        .iter()
+        .filter(|(_, w)| w.server_id.as_deref() == Some(source))
+        .map(|(id, _)| format!("data-{id}"))
+        .collect();
+    if let Some(window) = shown.iter().find_map(|label| data.app.get_webview_window(label)) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    open_window(data, initial).map(|_| ())
+}
+
 /// The Dock icon stays only while a titled window is open.
 fn hide_dock_icon_if_no_window(state: &DataState) {
     #[cfg(target_os = "macos")]

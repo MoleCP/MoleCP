@@ -188,7 +188,7 @@ mod tests {
             );
         });
         assert_eq!(settings.favorite_groups[0].server_ids, ["s"]);
-        edit_groups(&mut settings, |g| fav::toggle(g, &id, "s"));
+        edit_groups(&mut settings, |g| fav::remove(&mut g[0], "s", &[]));
         assert!(settings.favorite_groups[0].server_ids.is_empty());
     }
 }

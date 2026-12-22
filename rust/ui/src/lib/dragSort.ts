@@ -7,7 +7,7 @@
 // with its row index. The caller gets the new order as (from, to) – `to` is the final index of the moved row.
 // Optional drop targets outside the list (a Monitor check onto a folder line, user 2026-12-19): while the pointer is
 // over one, the row is not sorted – releasing it there hands (target, from) to the caller instead.
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 export interface DragState {
   from: number;
@@ -32,14 +32,17 @@ export function moved<T>(list: readonly T[], from: number, to: number): T[] {
 }
 
 /** `tiles`: the items flow in lines that wrap (the favorites on Connect) – the pointer sorts in reading order and ← / →
- *  move a tile too. */
-export function useDragSort(drop: (from: number, to: number) => void, targets?: DropTargets, tiles = false) {
+ *  move a tile too. `dragged`: called when a real move ended – the whole tile is a button, its click must not follow. */
+export function useDragSort(drop: (from: number, to: number) => void, targets?: DropTargets, tiles = false, dragged?: () => void) {
   /** The row being moved and where it would land – for the insertion line (`lineBefore` / `lineAfter`). */
   const state = ref<DragState | null>(null);
   let boxes: DOMRect[] = [];
   let startX = 0;
   let startY = 0;
   let moving = false;
+  /** The row that really moves (a press alone does not dim it). */
+  const movingRow = ref(false);
+  const movingIndex = computed(() => (movingRow.value ? (state.value?.from ?? null) : null));
 
   function rowsOf(handle: Element): HTMLElement[] {
     const list = handle.closest("[data-sort-list]");
@@ -57,11 +60,13 @@ export function useDragSort(drop: (from: number, to: number) => void, targets?: 
     startX = e.clientX;
     startY = e.clientY;
     moving = false;
+    movingRow.value = false;
     state.value = { from: index, to: index };
     const move = (ev: PointerEvent) => {
       if (!state.value) return;
       if (!moving && Math.abs(ev.clientY - startY) < 4 && (!tiles || Math.abs(ev.clientX - startX) < 4)) return;
       moving = true;
+      movingRow.value = true;
       const target = targets?.at(ev.clientX, ev.clientY) ?? null;
       if (target !== null) {
         state.value = { from: index, to: index, target };
@@ -80,6 +85,8 @@ export function useDragSort(drop: (from: number, to: number) => void, targets?: 
       window.removeEventListener("keydown", cancel);
       const s = state.value;
       state.value = null;
+      if (movingRow.value) dragged?.();
+      movingRow.value = false;
       if (ev.type !== "pointerup" || !s || !moving) return;
       if (s.target !== undefined) targets?.drop(s.target, s.from);
       else if (s.to !== s.from) drop(s.from, s.to);
@@ -115,5 +122,5 @@ export function useDragSort(drop: (from: number, to: number) => void, targets?: 
     return !!s && s.to !== s.from && s.to > s.from && s.to === index;
   }
 
-  return { state, start, key, lineBefore, lineAfter };
+  return { state, moving: movingIndex, start, key, lineBefore, lineAfter };
 }

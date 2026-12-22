@@ -236,3 +236,6 @@ label.check.disabled { opacity: 0.5; }
 .cmsg.busy, .cmsg.warn { background: color-mix(in srgb, var(--orange) 12%, transparent); }
 .cmsg.warn .sign { color: var(--orange); }
 .cmsg.ok .sign { color: var(--green); }
+
+/* A module on its way onto a favorite (lib/favoriteDrag.ts) */
+body.fav-dragging, body.fav-dragging * { cursor: grabbing !important; }
