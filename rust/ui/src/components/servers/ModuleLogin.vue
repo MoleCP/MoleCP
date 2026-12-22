@@ -49,9 +49,19 @@ const stop = onDataEvent("api-device-code", (p) => {
 });
 onBeforeUnmount(stop);
 
+/** "Log in…" / "Test Login" use the saved module: edits of the connection (a client id just typed) apply first. */
+async function applyEdits(): Promise<boolean> {
+  if (!cs.dirty || (await cs.saveIfValid())) return true;
+  error.value = "Fix the problems marked above first – the login uses the saved connection.";
+  return false;
+}
 async function run(what: string, f: () => Promise<ModuleLoginView>) {
   busy.value = what;
   error.value = null;
+  if ((what === "browser" || what === "test") && !(await applyEdits())) {
+    busy.value = null;
+    return;
+  }
   try {
     view.value = await f();
     if (what !== "test") test.value = null;
@@ -66,6 +76,10 @@ async function runTest() {
   busy.value = "test";
   error.value = null;
   test.value = null;
+  if (!(await applyEdits())) {
+    busy.value = null;
+    return;
+  }
   try {
     test.value = await api.moduleLoginTest(...args());
   } catch (e) {
@@ -125,7 +139,8 @@ const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "ora
 <template>
   <FormRow v-if="notSaved" label="Login"><span class="muted small">{{ notSaved }} – then you enter your login values here.</span></FormRow>
   <FormRow v-else-if="view && unsaved && draft" label="Login">
-    <span class="muted small">{{ authLabel(draft.auth) }}<template v-if="draft.mtls"> + client certificate</template> – save the connection first, then you enter your login values here.</span>
+    <span class="muted small">{{ authLabel(draft.auth) }}<template v-if="draft.mtls"> + client certificate</template> – not saved yet<template v-if="cs.problemList.length">: fix the problems marked above</template>, then you enter your login values here.</span>
+    <button class="btn" :disabled="cs.busy || cs.problemList.length > 0" @click="void cs.saveIfValid()"><Icon name="check" />Apply</button>
   </FormRow>
   <template v-else-if="view">
     <FormRow label="Login" hint="your values – only in this computer's secret store">
@@ -145,17 +160,28 @@ const TEST_CLASS = { ok: "green", reached: "muted", refused: "red", failed: "ora
       <button v-if="view.browser" class="btn" :disabled="busy !== null || tunnelDown" v-tip="'Opens the login page in your browser'" @click="run('browser', () => api.moduleLoginBrowser(...args()))">
         <Spinner v-if="busy === 'browser'" :size="10" /><Icon v-else name="person" />{{ view.ready ? "Log in Again…" : "Log in…" }}
       </button>
+      <button v-if="busy === 'browser'" class="btn" @click="void api.moduleLoginCancel(view.key)"><Icon name="x" />Cancel</button>
       <button class="btn" :disabled="busy !== null || tunnelDown" v-tip="kind === 'mcp' ? 'Starts a session with your login and lists the tools' : 'Sends one GET with your login (the description, else the base URL)'" @click="runTest()">
         <Spinner v-if="busy === 'test'" :size="10" /><Icon v-else name="plug" />Test Login
       </button>
       <button v-if="anySaved" class="btn" :disabled="busy !== null" @click="run('clear', () => api.moduleLoginSave(...args(), null, null, null, true))"><Icon name="trash" />Forget Login</button>
       <span v-if="tunnelDown" class="muted small">connect {{ view.tunnelServer }} in Connect first</span>
     </FormRow>
+    <FormRow v-if="busy === 'browser' && !deviceCode">
+      <span class="muted small">Waiting for the login in your browser. If the login page shows an error, click Cancel.</span>
+    </FormRow>
     <FormRow v-if="deviceCode"><span class="small selectable">Confirm the code <b class="mono">{{ deviceCode.userCode }}</b> on {{ deviceCode.url }}</span></FormRow>
     <FormRow v-if="test">
       <span class="small row selectable" :class="TEST_CLASS[test.outcome]"><Icon :name="TEST_ICON[test.outcome]" :size="12" />{{ test.text }}</span>
     </FormRow>
     <FormRow v-if="error"><span class="small red selectable">{{ error }}</span></FormRow>
+    <FormRow v-if="view.browser && error && error.includes('cancelled')">
+      <span class="muted small selectable">
+        Did the login page say “Invalid parameter: redirect_uri”? The login server must accept
+        <span class="mono">http://127.0.0.1:&lt;any port&gt;/callback</span> as redirect address for this client (Keycloak:
+        <span class="mono">http://127.0.0.1/*</span> under Valid redirect URIs).
+      </span>
+    </FormRow>
   </template>
 </template>
 

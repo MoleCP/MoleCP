@@ -537,7 +537,7 @@ impl Logins {
         let lifetime = answer.get("expires_in").and_then(Value::as_u64).unwrap_or(600).min(900);
         let deadline = Instant::now() + Duration::from_secs(lifetime);
         while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_secs(interval));
+            crate::login_wait::sleep(Duration::from_secs(interval))?;
             let pairs = [
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ("device_code", device_code.as_str()),

@@ -1023,6 +1023,9 @@ pub(crate) fn wait_for_code(listener: &TcpListener, state: &str) -> Result<Strin
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(LOGIN_SECONDS);
     while Instant::now() < deadline {
+        if crate::login_wait::cancelled() {
+            return Err(crate::login_wait::CANCELLED.into());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);

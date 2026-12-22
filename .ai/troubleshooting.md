@@ -531,6 +531,13 @@ setup, states and recent logs without secrets.
 - The gateway uses the system `curl` (MoleCP → Requirements). macOS ships `/usr/bin/curl`; Linux: distribution
   package `curl`.
 
+### Browser login: the login page says "Invalid parameter: redirect_uri", MoleCP keeps waiting
+- **Cause:** the login server (Keycloak and others) does not accept MoleCP's return address for this client. MoleCP
+  listens on `http://127.0.0.1:<random port>/callback` (`http_login::login_browser`, `remote.rs` MCP OAuth) and the
+  page never redirects there – the login waited the full five minutes (seen 2026-12-22 with an OIDC client).
+- **Fix:** allow the loopback address with any port for the client (Keycloak: `http://127.0.0.1/*` under Valid
+  redirect URIs; RFC 8252). **Cancel** next to **Log in…** ends the wait (`login_wait`).
+
 ## AI file access (ADR 0037)
 
 ### `protocol error: filename does not match request` when reading an SCP source

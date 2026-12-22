@@ -1963,6 +1963,8 @@ export const api = {
     call<ModuleLoginView>("module_login_save", { kind, connection, module, secret, id, certPass, clear }),
   moduleLoginBrowser: (kind: LoginModuleKind, connection: string, module: string) =>
     call<ModuleLoginView>("module_login_browser", { kind, connection, module }),
+  /** Ends a browser / device login that waits (`key` = `ModuleLoginView.key`); false = none was waiting. */
+  moduleLoginCancel: (key: string) => call<boolean>("module_login_cancel", { key }),
   moduleLoginTest: (kind: LoginModuleKind, connection: string, module: string) =>
     call<ModuleLoginTest>("module_login_test", { kind, connection, module }),
   /** The Certificate / Own CA rows of a login (ADR 0070): public certificate details only. `key` = the module key

@@ -8,14 +8,19 @@ import FormRow from "../ui/FormRow.vue";
 
 defineProps<{ login: ApiDraft; mcp?: boolean }>();
 const cs = useConnections();
+/** Login kind and certificate apply at once (Your settings → Login works on the saved module) – when valid. */
+function apply() {
+  cs.touch();
+  void cs.saveIfValid();
+}
 </script>
 
 <template>
       <FormRow label="Login">
-        <select v-model="login.auth" @change="cs.touch()">
+        <select v-model="login.auth" @change="apply()">
           <option v-for="a in authOptions(!!mcp)" :key="a.value" :value="a.value">{{ a.label }}</option>
         </select>
-        <label class="row small" v-tip="'A client certificate, with any login – each user chooses the file in Your settings of this module'"><input v-model="login.mtls" type="checkbox" @change="cs.touch()" />client certificate</label>
+        <label class="row small" v-tip="'A client certificate, with any login – each user chooses the file in Your settings of this module'"><input v-model="login.mtls" type="checkbox" @change="apply()" />client certificate</label>
       </FormRow>
       <template v-if="login.auth === 'api-key'">
         <FormRow label="Key">

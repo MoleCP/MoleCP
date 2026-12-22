@@ -22,9 +22,13 @@ entries are sorted by build date, newest first.
   filter field also finds module names and local ports (`33238`). Groups show “2 of 4 active” and their problems.
 - **Connect: favorites as tiles** with a progress bar, **Connect all** / **Connect rest** and **End**; **New group…**
   in the title. **Recent** brings your last tunnels and mounts back with one click.
-- **Fixed:** in Connections, an API / MCP module's **Your settings → Login** kept showing the certificate rows after
-  **client certificate** was unticked or another login was chosen. Until the connection is saved it now says which
-  login comes and asks to save first.
+- **Connections: module logins apply without Save** – changing an API / MCP module's login kind or **Client
+  certificate** saves the connection at once (when it has no problems), and **Done** saves the module. **Your settings
+  → Login** follows right away; before, it kept showing the certificate rows of the saved login until you clicked Save.
+  **Log in…** and **Test Login** save pending edits first.
+- **Cancel a browser login** – while MoleCP waits for the browser, **Cancel** next to **Log in…** ends the wait. A
+  login page that shows an error (“Invalid parameter: redirect_uri”) never comes back, and the login waited five
+  minutes. After a cancel, the module explains which return address the login server must allow.
 
 ### Build 2026-12-21
 
