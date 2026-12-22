@@ -4,6 +4,8 @@ import { computed } from "vue";
 import { useOverview } from "../stores/overview";
 import Icon from "./ui/Icon.vue";
 
+/** A favorite that connects right now ("Morning setup: 1 of 4") – the panel. */
+defineProps<{ progress?: string | null }>();
 const o = useOverview();
 const touch = computed(() => o.data?.touch ?? null);
 </script>
@@ -15,10 +17,12 @@ const touch = computed(() => o.data?.touch ?? null);
       <strong>Touch your security key</strong>
       <span v-if="touch.text !== 'Touch your security key'" class="muted small">{{ touch.text }}</span>
     </div>
+    <span v-if="progress" class="muted small progress">{{ progress }}</span>
   </div>
 </template>
 
 <style scoped>
 .touch { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--accent-soft); flex: none; }
+.progress { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
 .accent { color: var(--accent); }
 </style>

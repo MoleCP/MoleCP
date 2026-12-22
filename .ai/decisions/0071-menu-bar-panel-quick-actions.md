@@ -77,3 +77,38 @@ a click elsewhere in the panel ended the keys, and hits appearing under the rest
 - Only a real pointer movement chooses a hit.
 
 Not verified in this session (cloud, no desktop): the cursor after a click on the real macOS / Windows / Linux icon.
+
+## Addendum 2026-12-22 (2): seven improvements of panel and icon
+
+**Context (translated):** "Suggest a few improvements for the menu bar, with mockups" – then "implement all seven".
+
+**Decision:**
+- **Header:** counts, lock and key share one line under the search; the update link is icon + version next to the name;
+  the team filter sits in the title of Connections, the only section it narrows.
+- **"End all"** in the title of *Running now* (section id still `active`) replaces the four footer buttons. Trade-off:
+  "Unmount all" takes two clicks. `end_everything` / `connect::end_all` is the one implementation for panel and menus.
+- **Each problem once:** failing checks stand in Attention with cause and "Check now"; the Monitor section leaves exactly
+  the listed ones out and says "n in Attention" (not "above" – the user sorts the sections). At most three are listed, the
+  others stay under their folder; while Attention is folded nothing is left out.
+- **Search:** `lib/panelSearch.ts` reuses the entries of the command palette (`lib/commands.ts`). A connection that
+  matches is a full row, so its modules and actions are not repeated. The backend still repeats only the first
+  connection hit (`activate_first_search_result`).
+- **Favorite progress:** `lib/favoriteProgress.ts`, only states the engine reports – no promise how many touches follow.
+  Only one favorite is unfolded (the one started in the panel, else the first busy one). Cancel ends the waiting logins
+  before the running one, else ending that one would start the next.
+- **Icon** (`tray::status`): "⚠︎" whenever a connection failed. Order: touch, lock, outage (not while something comes up:
+  "2/4" next to the pulse line would read as outages), active, idle. Switch `panel.statusIcon` for lock and outages.
+- **"Waits for the unlock" is a fact, no guess:** the engine notes a dropped tunnel when everything but the lock allowed
+  the automatic reconnect (`Tunnels::wait_for_unlock`); any status change of the tunnel ends the note. A left click on
+  the icon then opens the usual unlock (`Auth::unlock_saved_values`) and reconnects. Declined = the icon stops offering
+  it for these tunnels, so the panel stays reachable; Attention and the right-click menu keep the offer.
+- **Right-click menu on macOS:** the Windows menu became `tray::native` for both, on the shared `tray::model`; new entries
+  Lock Now and End Everything, also in the Linux menu.
+- Lock and pulse line are own drawings (`icons/tray-mac-states.svg`), no SF Symbols; Linux / Windows get a red `failed`
+  badge, the lock uses the orange "needs you" badge and the tooltip names the reason.
+
+**Rejected:** showing the touch notice inside the favorite (it scrolls out of sight – the banner stays on top and names
+the favorite's progress); red "failed" for a tunnel that only waits for the unlock.
+
+Not verified in this session (cloud, no desktop): the real icons, the right-click menu and the unlock click on macOS and
+Windows (type-checked with clippy for both targets).

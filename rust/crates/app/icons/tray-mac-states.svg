@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 36" width="42" height="36">
+  <!-- macOS menu bar templates drawn for the app (no SF Symbols; 42x36 px = 21x18 pt @2x, the size of tray/idle.png):
+       "outage" = Monitor's pulse line (ui Icon.vue "heartbeat"), "locked" = a closed lock. render.sh shows one group
+       each and writes tray/{outage,locked}.png (ADR 0071 addendum 2026-12-22). -->
+  <g class="outage" display="none">
+    <path d="M3 19.5 h8 l4.5 -11 l8.5 20 l5 -9 h10" fill="none" stroke="#000000" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+  <g class="locked" display="none">
+    <path d="M14.5 16 v-4.5 a6.5 6.5 0 0 1 13 0 v4.5" fill="none" stroke="#000000" stroke-width="3.2" stroke-linecap="round" />
+    <path fill-rule="evenodd" d="M12.5 15.5 h17 a3 3 0 0 1 3 3 v10 a3 3 0 0 1 -3 3 h-17 a3 3 0 0 1 -3 -3 v-10 a3 3 0 0 1 3 -3 z M21 20 a2.2 2.2 0 0 0 -1.2 4 v2.6 h2.4 v-2.6 a2.2 2.2 0 0 0 -1.2 -4 z" fill="#000000" />
+  </g>
+</svg>

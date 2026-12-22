@@ -1,7 +1,7 @@
 //! One `ssh -N` process per server keeps its `LocalForward`s open. Tunnels are
 //! never put on a ControlMaster: forwards of a mux client stay in the master after the client ended (ADR 0020).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,6 +138,9 @@ pub(crate) struct Tunnels {
     logs: HashMap<String, Arc<LogBuffer>>,
     /// When failures happened / were seen, faded notes (`failures`).
     pub(crate) marks: crate::failures::Marks,
+    /// Dropped tunnels that would have come back on their own if the saved values were not locked (ADR 0071 addendum
+    /// 2026-12-22). Any later status change of the tunnel ends it (`set`).
+    waiting_unlock: BTreeSet<String>,
 }
 
 /// Does tunnel `key` belong to `id` – the key itself, or a module tunnel of server `id` (ADR 0033)?
@@ -225,12 +228,22 @@ impl Tunnels {
             .collect()
     }
 
+    /// The dropped tunnel only waits for the saved values to be unlocked.
+    pub(crate) fn wait_for_unlock(&mut self, id: &str) {
+        self.waiting_unlock.insert(id.to_owned());
+    }
+
+    pub(crate) fn waiting_for_unlock(&self) -> Vec<String> {
+        self.waiting_unlock.iter().cloned().collect()
+    }
+
     pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: TunnelStatus) {
         if self.statuses.get(id) != Some(&status) {
             if status == TunnelStatus::Connected && models::split_tunnel_key(id).is_some() {
                 fx.used.push(id.to_owned());
             }
             self.marks.changed(id, matches!(status, TunnelStatus::Failed { .. }));
+            self.waiting_unlock.remove(id);
             self.statuses.insert(id.to_owned(), status);
             fx.status(id);
         }

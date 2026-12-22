@@ -240,7 +240,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/core.rs` | Central app state: engine, auth, data |
 | `app/src/auth_setup.rs` / `app/src/dialogs.rs` | Askpass layer with dialog windows as presenter; MCP approval dialog |
 | `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
-| `app/src/tray.rs` | Tray / menu bar status item: panel window (macOS; Linux / Windows left click, ADR 0032 / 0064), Linux `ksni` menu and Windows native menu from one model (right click) |
+| `app/src/tray.rs` | Tray / menu bar status item: icon state (`status`: failures, Monitor outages, a waiting unlock), panel window on left click (Linux / Windows ADR 0032 / 0064), right-click menu from one `model` – `native` (macOS + Windows), Linux `ksni`; unlock by a click on the icon (ADR 0071) |
 | `app/src/hotkey.rs` | Global shortcut for the menu bar panel (ADR 0071, `tauri-plugin-global-shortcut`): parse `panel.hotkey` (Command/Ctrl/Alt required), register off the main thread |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
@@ -254,7 +254,7 @@ pages in a window of their own (`views/PageWindow.vue` around `components/nav/Pa
 on a sidebar item), drag sorting `lib/dragSort.ts` (pointer events, ↑/↓ on the handle);
 Connect (ADR 0072): one state / menu implementation for rows, "Running now" and the details pane in
 `lib/connectState.ts`, `connectMenus.ts`, `connectActions.ts` – every action must stay reachable without the pane;
-PanelView, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
+PanelView with `lib/panelSearch.ts` and `lib/favoriteProgress.ts`, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
 
@@ -289,7 +289,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   entries in `secrets.bin`; certificate / CA choice per check in `settings.json` → `monitorChecks`, ADR 0070); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
-  version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), changes proposed by AI assistants (`aiChanges { connections, monitor, glossary }`, all default off – ADR 0065), menu bar panel (`panel { recent 3, copyButton, lockKey, aiRunning, networkBanner, hotkey }` – ADR 0071), recent connections (`recentConnections`, written by the app only), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
+  version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), changes proposed by AI assistants (`aiChanges { connections, monitor, glossary }`, all default off – ADR 0065), menu bar panel (`panel { recent 3, copyButton, lockKey, aiRunning, networkBanner, statusIcon, hotkey }` – ADR 0071), recent connections (`recentConnections`, written by the app only), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
   `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP

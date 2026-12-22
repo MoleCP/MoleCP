@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
-// Search: Return switches the first (or the ↑/↓ chosen) result, ⌘/Ctrl+Return opens its terminal, ⌥/Alt+Return its
-// data, Escape clears. The cursor is in the field whenever the panel opens; typing and ↑/↓ also work after a click
+// Search: connections, then modules / ports, data and actions (`lib/panelSearch.ts`); Return runs the first (or the ↑/↓
+// chosen) result, ⌘/Ctrl+Return opens its terminal, ⌥/Alt+Return its data, Escape clears. The cursor is in the field whenever the panel opens; typing and ↑/↓ also work after a click
 // elsewhere in the panel. Sizes to its content (panel_set_height). Optional parts (ADR 0071): Settings → General → Menu
 // bar panel.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -10,14 +10,16 @@ import { dataApi } from "../lib/api-data";
 import { groupServers, matchesSearch } from "../lib/format";
 import { useAppUpdate } from "../lib/appUpdate";
 import { listenPanelFocused } from "../lib/backend";
-import { appInfo, isMac } from "../lib/platform";
+import { appInfo, isMac, storeTab } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
 import { groupChecks, isProblem, showsCollapsed, summarize } from "../lib/monitorFolders";
 import { reorderShown, SECTION_TITLE, sectionOrder, type PanelSection } from "../lib/panelSections";
 import { useDragSort } from "../lib/dragSort";
 import { recentRows } from "../lib/recent";
+import { memberRows } from "../lib/favoriteProgress";
 import type { MonitorFolderView, SourcesSection } from "../lib/api";
+import { panelHits, type OwnAction, type PanelHit } from "../lib/panelSearch";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
@@ -29,6 +31,7 @@ import PanelNetworkBanner from "../components/panel/PanelNetworkBanner.vue";
 import LockIndicator from "../components/LockIndicator.vue";
 import TouchBanner from "../components/TouchBanner.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
+import MenuButton, { type MenuItem } from "../components/ui/MenuButton.vue";
 import { activeChips, hasKind, KIND_TITLE, type ActiveKind } from "../lib/activeKinds";
 
 const o = useOverview();
@@ -47,12 +50,12 @@ const diagnostics = ref<string | null>(null);
 const content = ref<HTMLElement | null>(null);
 
 const d = computed(() => o.data);
-const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "" };
+const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, statusIcon: true, hotkey: "" };
 const ps = computed<PanelSettings>(() => ({ ...PANEL_DEFAULTS, ...st.settings?.panel }));
 const counts = computed(() => d.value?.counts ?? { activeTunnels: 0, mounted: 0, terminalsReady: 0, readyMasters: 0, aiOpen: 0 });
 
 // Header chips (ADR 0071, lib/activeKinds.ts – the same in Connect's toolbar): one per kind that is up – a click shows
-// only those under "Active", a second click all.
+// only those under "Running now", a second click all.
 const activeFilter = ref<ActiveKind | null>(null);
 const chips = computed(() => activeChips(counts.value));
 watch(chips, (list) => {
@@ -92,8 +95,75 @@ const results = computed(() => (search.value.trim() ? o.servers.filter((s) => ma
 const selected = ref(0);
 watch(search, () => (selected.value = 0));
 const SHOWN_RESULTS = 15;
+const shownResults = computed(() => results.value.slice(0, SHOWN_RESULTS));
+/** The hit whose text was just copied ("copied" instead of "copy"). */
+const copied = ref<string | null>(null);
+const perform = (action: () => Promise<unknown>) => void o.run(action);
+/** The panel's own actions – the ones "End all" and the header offer. */
+const ownActions = computed<OwnAction[]>(() => {
+  const list: OwnAction[] = endItems.value.flatMap((i) =>
+    i.divider || i.disabled || !i.action || !i.label || !i.icon ? [] : [{ id: `own:${i.label}`, title: i.label, detail: i.meta, icon: i.icon, words: ["end", "stop", "disconnect"], verb: "run", run: i.action }],
+  );
+  const lock = d.value?.lock;
+  if (lock?.enabled) {
+    if (o.lockRemaining !== null) list.push({ id: "own:lock", title: "Lock Now", icon: "lock", words: ["pin", "passphrase", "saved"], verb: "run", run: () => perform(api.lockNow) });
+    else list.push({ id: "own:unlock", title: "Unlock saved values", icon: "lockOpen", words: ["pin", "passphrase"], verb: "run", run: () => void api.secretsUnlock().catch(() => undefined) });
+  }
+  return list;
+});
+/** Everything else that matches: modules by name or port, data, favorites, actions (ADR 0071 addendum 2026-12-22). */
+const hits = computed(() =>
+  panelHits(
+    search.value,
+    o.servers,
+    results.value,
+    {
+      servers: o.servers,
+      favorites: d.value?.favorites ?? [],
+      mcpOn: st.settings?.mcpEnabled ?? false,
+      monitorOn: st.settings?.monitorEnabled ?? false,
+      storeTab: storeTab(),
+    },
+    ownActions.value,
+    {
+      goTo: openTab,
+      settings: (tab) => void api.openSettings(tab),
+      act: perform,
+      editConnection: () => openTab("connections"),
+      connect: api.connect,
+      disconnect: api.disconnect,
+      connectGroup: api.connectGroup,
+      disconnectGroup: api.disconnectGroup,
+      forwardOpen: api.forwardOpen,
+      openTerminal: api.openTerminal,
+      openBrowser: (server) => api.openBrowser(server, false),
+      mount: api.mount,
+      unmount: api.unmount,
+      openData: (serverId) => perform(() => dataApi.openWindow({ serverId })),
+      copy: (text, hit) =>
+        perform(async () => {
+          await api.copyText(text);
+          copied.value = hit;
+          window.setTimeout(() => (copied.value = copied.value === hit ? null : copied.value), 1500);
+        }),
+    },
+  ),
+);
+/** The rows of the search in the order of ↑/↓: connections first. */
+const rowCount = computed(() => shownResults.value.length + hits.value.length);
+const selectedHit = computed<PanelHit | null>(() => hits.value[selected.value - shownResults.value.length] ?? null);
+/** What Return does now (the key line below the results). */
+const returnVerb = computed(() => {
+  if (selectedHit.value) return selectedHit.value.verb;
+  const s = shownResults.value[selected.value];
+  if (!s) return "run";
+  if (s.hasTunnel) return o.tunnelActive(s) ? "disconnect" : "connect";
+  return s.mount.state === "mounted" ? "unmount" : s.sftp ? "mount" : "connect";
+});
+/** The connection behind the chosen row – ⌘/Ctrl and ⌥/Alt+Return. */
+const selectedServer = computed(() => selectedHit.value?.server ?? shownResults.value[selected.value] ?? null);
 function move(step: number) {
-  const n = Math.min(results.value.length, SHOWN_RESULTS);
+  const n = rowCount.value;
   if (!n) return;
   selected.value = (selected.value + step + n) % n;
   void nextTick(() => document.querySelector(".hit.sel")?.scrollIntoView({ block: "nearest" }));
@@ -115,9 +185,12 @@ const allPinned = computed(() => serverGroups.value.length > 0 && serverGroups.v
 function togglePinAll() {
   setPinned(allPinned.value ? new Set() : new Set(serverGroups.value.map((g) => g.name)));
 }
-/** Return: switch the hit; ⌘/Ctrl+Return: its terminal; ⌥/Alt+Return: its data (the first database's own Data window). */
+/** Return: switch / run the hit; ⌘/Ctrl+Return: its terminal; ⌥/Alt+Return: its data (the first database's own Data
+ *  window). */
 function submit(e: KeyboardEvent) {
-  const hit = results.value[selected.value];
+  const more = selectedHit.value;
+  const hit = selectedServer.value;
+  if (more && !e.metaKey && !e.ctrlKey && !e.altKey) return more.run();
   if (!hit) return;
   if (e.metaKey || e.ctrlKey) {
     if (hit.modules.terminal && !o.blocker) void o.run(() => api.openTerminal(hit.id));
@@ -125,7 +198,7 @@ function submit(e: KeyboardEvent) {
     return;
   }
   if (e.altKey) {
-    const source = hit.forwards.find((f) => f.source)?.source ?? null;
+    const source = more?.source ?? hit.forwards.find((f) => f.source)?.source ?? null;
     void o.run(() => (source ? dataApi.openWindow({ serverId: source }) : api.openMainWindow("data")));
     return;
   }
@@ -178,23 +251,59 @@ const openButtons = computed(() => {
   return list;
 });
 // Attention (ADR 0061): only what needs a click – failing Monitor checks and missing requirements; hidden when nothing.
+// Each problem shows once (ADR 0071 addendum 2026-12-22): the cause stands here, the Monitor section leaves the check
+// out, a tunnel that waits for the unlock is no "connection failed".
+interface AttentionRow {
+  key: string;
+  text: string;
+  /** Second line: the cause. */
+  detail?: string;
+  tip: string;
+  color: string;
+  icon?: IconName;
+  page: MainPage;
+  section?: SourcesSection;
+  /** The link on the right; without one the row only opens its page. */
+  action?: { label: string; tip: string; disabled?: boolean; run: () => void };
+}
+const unlocking = ref(false);
+/** A declined prompt simply leaves the row. */
+async function unlockWaiting() {
+  unlocking.value = true;
+  await api.unlockAndReconnect().catch(() => undefined);
+  unlocking.value = false;
+}
 const attention = computed(() => {
-  const list: { key: string; text: string; tip: string; color: string; page: MainPage; section?: SourcesSection; retry?: boolean }[] = [];
+  const list: AttentionRow[] = [];
+  const waiting = d.value?.waitingForUnlock ?? [];
+  if (waiting.length) {
+    list.push({
+      key: "unlock", icon: "lock", color: "var(--orange)", page: "connect",
+      text: waiting.length === 1 ? `${waiting[0]?.replace("+", " · ")} waits for the unlock` : `${waiting.length} tunnels wait for the unlock`,
+      detail: "Dropped while the saved values are locked",
+      tip: `${waiting.join("\n")}\nOpens Connect`,
+      action: { label: "Unlock", tip: "Unlock the saved values and reconnect", disabled: unlocking.value, run: () => void unlockWaiting() },
+    });
+  }
   if (st.settings?.monitorEnabled) {
     for (const c of mon.checks.filter((c) => c.active && (c.state === "failure" || c.state === "blocker")).slice(0, 3)) {
-      list.push({ key: `monitor:${c.id}`, text: `Monitor: ${c.name}`, tip: c.summary || STATE_LOOK[c.state].title, color: STATE_LOOK[c.state].color, page: "monitor" });
+      list.push({
+        key: `monitor:${c.id}`, icon: STATE_LOOK[c.state].icon, color: STATE_LOOK[c.state].color, page: "monitor",
+        text: c.name, detail: c.summary || STATE_LOOK[c.state].title, tip: `${c.summary || STATE_LOOK[c.state].title}\nOpens Monitor`,
+        action: { label: c.checking ? "Checking…" : "Check now", tip: "Run this check again right away", disabled: c.checking, run: () => void o.run(() => api.monitorCheckNow(c.id)) },
+      });
     }
   }
   // ADR 0071: several failed rows – one click tries them all again (a single one has Retry in its row)
   if (failedRows.value.length > 1) {
-    list.push({ key: "failed", text: `${failedRows.value.length} connections failed`, tip: failedRows.value.map((s) => s.id).join("\n"), color: "var(--red)", page: "connect", retry: true });
+    list.push({ key: "failed", text: `${failedRows.value.length} connections failed`, detail: failedRows.value.map((s) => s.id).join(", "), tip: `${failedRows.value.map((s) => s.id).join("\n")}\nOpens Connect`, color: "var(--red)", page: "connect", action: { label: "Retry all", tip: "Try every failed tunnel and mount again", run: retryAll } });
   }
   const reviews = st.status?.reviews;
   if (reviews && reviews.remote + reviews.apis > 0) {
     const parts = [];
     if (reviews.remote) parts.push(`${reviews.remote} tool${reviews.remote === 1 ? "" : "s"}`);
     if (reviews.apis) parts.push(`${reviews.apis} API operation${reviews.apis === 1 ? "" : "s"}`);
-    list.push({ key: "reviews", text: `${parts.join(" and ")} to review`, tip: `${reviews.sources.join("\n")}\nOpens AI Assistants → Sources`, color: "var(--accent)", page: "sources", section: "review" });
+    list.push({ key: "reviews", icon: "checklist", text: `${parts.join(" and ")} to review`, tip: `${reviews.sources.join("\n")}\nOpens AI Assistants → Sources`, color: "var(--accent)", page: "sources", section: "review" });
   }
   if (st.status?.requirementsMissing) {
     list.push({ key: "requirements", text: "A needed tool is missing", tip: "Opens Requirements – install commands for every tool", color: "var(--orange)", page: "requirements" });
@@ -202,24 +311,53 @@ const attention = computed(() => {
   return list;
 });
 
+/** Failed module tunnels that no other row stands for. */
+const failedForwards = (s: ServerView) => s.forwards.filter((f) => f.tunnel.state === "failed" && !d.value?.waitingForUnlock.includes(f.key));
 /** Rows with a failed tunnel or mount (`Retry all` – ADR 0071). */
 const failedRows = computed(() =>
-  o.servers.filter((s) => s.tunnel.state === "failed" || s.forwards.some((f) => f.tunnel.state === "failed") || s.mount.state === "failed"),
+  o.servers.filter((s) => (s.forwards.length ? failedForwards(s).length > 0 : s.tunnel.state === "failed") || s.mount.state === "failed"),
 );
 function retryAll() {
   void o.run(async () => {
     for (const s of failedRows.value) {
-      const forwards = s.forwards.filter((f) => f.tunnel.state === "failed");
-      if (forwards.length) for (const f of forwards) await api.connect(f.key);
-      else if (s.tunnel.state === "failed") await api.connect(s.id);
+      for (const f of failedForwards(s)) await api.connect(f.key);
+      if (!s.forwards.length && s.tunnel.state === "failed") await api.connect(s.id);
       if (s.mount.state === "failed") await api.mount(s.id);
     }
   });
 }
-function openAttention(a: { page: MainPage; section?: SourcesSection; retry?: boolean }) {
-  if (a.retry) retryAll();
-  else void api.openMainWindow(a.page, a.section);
-}
+
+// "End all" of Running now (ADR 0071 addendum 2026-12-22 – before, four buttons in the footer)
+const endItems = computed<MenuItem[]>(() => {
+  const c = counts.value;
+  const one = (label: string, icon: IconName, n: number, run: () => Promise<unknown>, tip?: string): MenuItem => ({ label, icon, meta: n ? String(n) : "", disabled: n === 0, tip, action: () => perform(run) });
+  return [
+    { label: "End everything", icon: "stop", disabled: !(c.activeTunnels || c.mounted || c.terminalsReady || c.aiOpen), tip: "Tunnels, mounts, terminals and AI access", action: () => perform(api.endEverything) },
+    { divider: true },
+    one("Disconnect all", "linkOff", c.activeTunnels, api.disconnectAll),
+    one("Unmount all", "eject", c.mounted, api.unmountAll),
+    one("Close terminals", "terminal", c.terminalsReady, api.closeAllTerminals),
+    one("End AI access", "sparkles", c.aiOpen, api.aiEndAll, "AI assistants can no longer read any log or file source"),
+  ];
+});
+
+// The favorite that connects shows its members (ADR 0071 addendum 2026-12-22): the one started here, else the first busy
+// one – a connection can be in several favorites, its login shows once.
+const startedFavorite = ref<string | null>(null);
+const expandedFavorite = computed(() => {
+  // coming up – not an unmount, and not a lost mount that tries again on its own for minutes
+  const comingUp = (s: ServerView) =>
+    s.tunnel.state === "connecting" || (s.mount.state === "busy" && !s.mount.reconnecting && s.mount.message !== "Unmounting…") || s.ai.some((a) => a.state === "busy");
+  const busy = (d.value?.favorites ?? []).filter((g) => o.membersOf(g).some(comingUp));
+  return busy.find((g) => g.id === startedFavorite.value) ?? busy[0] ?? null;
+});
+const touchProgress = computed(() => {
+  const g = expandedFavorite.value;
+  const text = d.value?.touch?.text;
+  if (!g || !text) return null;
+  const rows = memberRows(o.membersOf(g), text, o.mountBlocker === null);
+  return rows.some((r) => r.touch) ? `${g.name}: ${rows.filter((r) => r.state === "done").length} of ${rows.length}` : null;
+});
 
 // Monitor folders (ADR 0058 addendum 2026-12-19): each folder as its settings say – every check, a drop-down that shows
 // only its "always show" checks until clicked (open until the app quits), one line, or nothing. Hidden while no folder
@@ -233,15 +371,19 @@ const shownMonitorGroups = computed(() =>
     : [],
 );
 const monitorProblems = computed(() => st.ui("panelMonitorProblems") === true);
+/** Checks that stand in Attention with their cause – not repeated here (while Attention is unfolded). */
+const inAttention = computed(() => new Set(isFolded("attention") ? [] : attention.value.filter((a) => a.key.startsWith("monitor:")).map((a) => a.key.slice(8))));
 const monitorFolders = computed(() =>
   shownMonitorGroups.value
-    .map((g) => {
-      const f = g.folder;
+    .map((group) => {
+      const f = group.folder;
+      const g = { checks: group.checks.filter((c) => !inAttention.value.has(c.id)) };
+      const above = group.checks.length - g.checks.length;
       const summary = summarize(g.checks);
-      if (monitorProblems.value) return { folder: f, open: true, checks: g.checks.filter(isProblem), summary, dropdown: false };
+      if (monitorProblems.value) return { folder: f, open: true, checks: g.checks.filter(isProblem), summary, above, dropdown: false };
       const open = f.panel === "expanded" || panelOpen.value.has(f.id);
       const checks = f.panel === "line" ? [] : open ? g.checks : g.checks.filter((c) => showsCollapsed(c, f));
-      return { folder: f, open, checks, summary, dropdown: f.panel === "dropdown" };
+      return { folder: f, open, checks, summary, above, dropdown: f.panel === "dropdown" };
     })
     .filter((g) => !monitorProblems.value || g.checks.length),
 );
@@ -249,6 +391,9 @@ const monitorFolders = computed(() =>
 const monitorSummary = computed(() => summarize(shownMonitorGroups.value.flatMap((g) => g.checks)));
 /** The one line of "Only problems" while nothing is wrong. */
 const monitorOkLine = computed(() => {
+  const rest = shownMonitorGroups.value.flatMap((g) => g.checks).filter((c) => !inAttention.value.has(c.id));
+  const above = shownMonitorGroups.value.reduce((n, g) => n + g.checks.length, 0) - rest.length;
+  if (above) return `${above} in Attention – nothing else`;
   const sum = monitorSummary.value;
   if (!sum.worst) return "Not checked yet";
   return sum.text.startsWith("All OK") ? sum.text : `No problems · ${sum.text}`;
@@ -377,6 +522,9 @@ function listHeight(list: HTMLElement): number {
   }
   return Math.min(list.scrollHeight - open + reserve, LIST_MAX);
 }
+watch(rowCount, (n) => {
+  if (selected.value >= n) selected.value = Math.max(0, n - 1); // a finished action can take its row away
+});
 let lastHeight = 0;
 function contentHeight(): number {
   const panel = document.querySelector(".panel");
@@ -398,7 +546,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recent.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recent.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems, () => expandedFavorite.value?.id, hits], () => void reportHeight(), { deep: false });
 
 // Keyboard: the search field has the cursor when the panel opens (the page's `focus` event or the app's own
 // `panel-focused`, whichever comes first). A text left from the last time is selected – typing replaces it; only once
@@ -423,7 +571,7 @@ function onPanelKey(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || !field || target === field || target?.closest("select, input, textarea")) return;
   const free = !target?.closest("button, a, [role='switch'], [tabindex]");
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    if (!results.value.length) return;
+    if (!rowCount.value) return;
     e.preventDefault();
     field.focus();
     move(e.key === "ArrowDown" ? 1 : -1);
@@ -474,29 +622,18 @@ const update = useAppUpdate();
 <template>
   <div class="panel" :class="{ framed: !isMac() }">
     <header class="row">
-      <div class="col grow head">
+      <div class="row grow head">
         <span class="nowrap clip">
           <strong>MoleCP</strong>
           <span v-if="appInfo.version" class="muted small version" v-tip="`Version ${appInfo.version}${appInfo.buildTime ? ` (${appInfo.buildTime})` : ''}`">{{ appInfo.version }}</span>
         </span>
-        <span class="chips row">
-          <button
-            v-for="c in chips"
-            :key="c.kind"
-            class="chip"
-            :class="{ on: activeFilter === c.kind }"
-            :aria-pressed="activeFilter === c.kind"
-            v-tip="`${c.tip} – ${activeFilter === c.kind ? 'show all active' : 'show only these under Active'}`"
-            @click="chooseKind(c.kind)"
-          ><Icon :name="c.icon" :size="11" />{{ c.count }}</button>
-          <span v-if="!chips.length" class="muted small">Nothing connected</span>
-        </span>
         <button
           v-if="update?.available"
-          class="link small update clip"
+          class="link small update"
+          :aria-label="`Update to ${update.available.version}`"
           v-tip="update.available.fileName ? `Download MoleCP ${update.available.version} for ${update.available.platform}` : `MoleCP ${update.available.version} – opens the release page`"
           @click="api.openUpdate(update.available.fileName ? 'download' : 'release').catch(() => undefined)"
-        ><Icon name="download" :size="11" />Update {{ update.available.version }}</button>
+        ><Icon name="download" :size="11" />{{ update.available.version }}</button>
       </div>
       <span v-if="o.blocker" class="orange" v-tip="o.blocker"><Icon name="warning" /></span>
       <button v-for="b in openButtons" :key="b.tab" class="open" v-tip="b.tip" @click="openTab(b.tab)">
@@ -513,7 +650,7 @@ const update = useAppUpdate();
         ref="searchField"
         v-model="search"
         type="text"
-        placeholder="Search connections – Return connects the first"
+        placeholder="Search connections, modules, actions"
         @keydown.enter.prevent="submit"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
@@ -521,48 +658,73 @@ const update = useAppUpdate();
       />
       <button v-if="search" class="icon-btn grey" @click="search = ''"><Icon name="xCircle" /></button>
     </label>
-    <label v-if="teams.length > 1" class="team row" v-tip="'Show the connections of one team – favorites, active connections and the search stay complete'">
-      <Icon name="people" class="muted" />
-      <select :value="team" aria-label="Team" @change="chooseTeam(($event.target as HTMLSelectElement).value)">
-        <option value="">All teams</option>
-        <option v-for="t in teams" :key="t" :value="t">{{ t }}</option>
-      </select>
-    </label>
-    <div v-if="ps.lockKey && (d?.lock.enabled || d?.securityKey)" class="status row">
-      <LockIndicator />
-      <span class="spacer" />
-      <span
-        v-if="d?.securityKey"
-        class="key row small"
-        :class="d.securityKey.present ? 'green' : 'muted'"
-        v-tip="d.securityKey.present ? 'A security key is plugged in' : 'No security key plugged in – logins with it wait until you plug it in'"
-      ><Icon name="key" :size="11" />{{ d.securityKey.present ? "Key plugged in" : "No key" }}</span>
+    <div class="status row">
+      <span class="chips row">
+        <button
+          v-for="c in chips"
+          :key="c.kind"
+          class="chip"
+          :class="{ on: activeFilter === c.kind }"
+          :aria-pressed="activeFilter === c.kind"
+          v-tip="`${c.tip} – ${activeFilter === c.kind ? 'show all active' : 'show only these under Running now'}`"
+          @click="chooseKind(c.kind)"
+        ><Icon :name="c.icon" :size="11" />{{ c.count }}</button>
+        <span v-if="!chips.length" class="muted small">Nothing connected</span>
+      </span>
+      <template v-if="ps.lockKey">
+        <span class="spacer" />
+        <LockIndicator />
+        <span
+          v-if="d?.securityKey"
+          class="key"
+          role="img"
+          :class="d.securityKey.present ? 'green' : 'muted'"
+          :aria-label="d.securityKey.present ? 'Security key plugged in' : 'No security key plugged in'"
+          v-tip="d.securityKey.present ? 'A security key is plugged in' : 'No security key plugged in – logins with it wait until you plug it in'"
+        ><Icon name="key" :size="12" /></span>
+      </template>
     </div>
-    <TouchBanner />
+    <TouchBanner :progress="touchProgress" />
     <PanelNetworkBanner v-if="ps.networkBanner" />
     <div class="divider" />
 
     <div ref="content" class="list scroll" data-sort-list>
       <template v-if="search.trim()">
-        <div v-if="!results.length" class="muted pad">No server matches “{{ search }}”.</div>
+        <div v-if="!rowCount" class="muted pad">Nothing matches “{{ search }}”.</div>
         <template v-else>
-          <div class="title section-title">{{ results.length === 1 ? "1 connection" : `${results.length} connections` }}</div>
-          <div class="indent">
-            <div v-for="(s, i) in results.slice(0, SHOWN_RESULTS)" :key="s.id" class="hit" :class="{ sel: i === selected }" :data-hit="i">
-              <PanelServerRow :server="s" />
+          <template v-if="results.length">
+            <div class="title section-title">{{ results.length === 1 ? "1 connection" : `${results.length} connections` }}</div>
+            <div class="indent">
+              <div v-for="(s, i) in shownResults" :key="s.id" class="hit" :class="{ sel: i === selected }" :data-hit="i">
+                <PanelServerRow :server="s" />
+              </div>
             </div>
-          </div>
-          <div v-if="results.length > SHOWN_RESULTS" class="muted small indent">… and {{ results.length - SHOWN_RESULTS }} more – type more of the name</div>
+            <div v-if="results.length > SHOWN_RESULTS" class="muted small indent">… and {{ results.length - SHOWN_RESULTS }} more – type more of the name</div>
+          </template>
+          <template v-for="(h, i) in hits" :key="h.id">
+            <div v-if="h.group !== hits[i - 1]?.group" class="title section-title">{{ h.group }}</div>
+            <div class="indent">
+              <button class="hit more row" :class="{ sel: shownResults.length + i === selected }" :data-hit="shownResults.length + i" @click="h.run()">
+                <Icon :name="h.icon" :size="12" class="muted" />
+                <span class="ellipsis">{{ h.title }}</span>
+                <span class="muted small ellipsis hdetail">{{ h.detail }}</span>
+                <span class="spacer" />
+                <span class="small verb" :class="{ green: copied === h.id }"><kbd v-if="shownResults.length + i === selected">↵</kbd>{{ copied === h.id ? "copied" : h.verb }}</span>
+              </button>
+            </div>
+          </template>
           <div class="keys muted indent">
-            <span><kbd>↑↓</kbd>choose</span><span><kbd>↵</kbd>connect</span>
-            <span><kbd>{{ isMac() ? "⌘" : "Ctrl+" }}↵</kbd>terminal</span><span><kbd>{{ isMac() ? "⌥" : "Alt+" }}↵</kbd>data</span>
+            <span><kbd>↑↓</kbd>choose</span><span><kbd>↵</kbd>{{ returnVerb }}</span>
+            <template v-if="selectedServer">
+              <span><kbd>{{ isMac() ? "⌘" : "Ctrl+" }}↵</kbd>terminal</span><span><kbd>{{ isMac() ? "⌥" : "Alt+" }}↵</kbd>data</span>
+            </template>
             <span><kbd>esc</kbd>clear</span>
           </div>
         </template>
       </template>
       <template v-else>
         <section v-for="(id, i) in shownSections" :key="id" class="sec" data-sort-row :class="sortClass(i)">
-          <div v-if="id !== 'connections' || serverGroups.length" class="sec-head row">
+          <div v-if="id !== 'connections' || serverGroups.length || team" class="sec-head row">
             <button
               v-if="shownSections.length > 1"
               class="sort-handle"
@@ -578,7 +740,7 @@ const update = useAppUpdate();
               v-tip="allPinned ? 'Fold all groups' : 'Open all groups and keep them open'"
               @click="togglePinAll"
             >
-              <span>Connections{{ team ? ` · ${team}` : "" }}</span>
+              <span>Connections</span>
               <Icon :name="allPinned ? 'pin' : 'chevronRight'" :size="10" :class="{ rot: !allPinned }" />
             </button>
             <button
@@ -608,21 +770,33 @@ const update = useAppUpdate();
               v-tip="monitorProblems ? 'Showing only checks with a problem – click to show the folders as set in Monitor' : 'Show only checks with a problem (warning and worse, login missing, broken)'"
               @click="toggleMonitorProblems"
             ><Icon name="warning" :size="10" />Only problems</button>
+            <MenuButton v-if="id === 'active'" :items="endItems" button-class="mfilter row" tip="Disconnect, unmount, close terminals, end AI access">End all<Icon name="chevronRight" :size="8" class="down" /></MenuButton>
+            <label v-if="id === 'connections' && teams.length > 1" class="team row" v-tip="'Show the connections of one team – favorites, running connections and the search stay complete'">
+              <Icon name="people" :size="11" class="muted" />
+              <select :value="team" aria-label="Team" @change="chooseTeam(($event.target as HTMLSelectElement).value)">
+                <option value="">All teams</option>
+                <option v-for="t in teams" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </label>
           </div>
           <template v-if="!isFolded(id)">
             <template v-if="id === 'attention'">
-              <button v-for="a in attention" :key="a.key" class="attention row" v-tip="a.tip" @click="openAttention(a)">
-                <Icon :name="a.key === 'reviews' ? 'checklist' : 'warning'" :style="{ color: a.color }" />
-                <span class="ellipsis">{{ a.text }}</span>
-                <span class="spacer" />
-                <span v-if="a.retry" class="link small">Retry all</span>
-                <Icon v-else name="chevronRight" :size="10" class="muted" />
-              </button>
+              <div v-for="a in attention" :key="a.key" class="arow row" :class="{ two: a.detail }">
+                <button class="attention row" v-tip="a.tip" @click="api.openMainWindow(a.page, a.section)">
+                  <Icon :name="a.icon ?? 'warning'" :style="{ color: a.color }" />
+                  <span class="col atext">
+                    <span class="ellipsis">{{ a.text }}</span>
+                    <span v-if="a.detail" class="small ellipsis" :style="{ color: a.color }">{{ a.detail }}</span>
+                  </span>
+                  <Icon v-if="!a.action" name="chevronRight" :size="10" class="muted" />
+                </button>
+                <button v-if="a.action" class="link small" :disabled="a.action.disabled" v-tip="a.action.tip" @click="a.action.run()">{{ a.action.label }}</button>
+              </div>
             </template>
             <template v-else-if="id === 'monitor'">
               <button v-if="monitorProblems && !monitorFolders.length" class="attention row mfolder" v-tip="'Opens Monitor'" @click="api.openMainWindow('monitor')">
                 <span class="mchev-gap" />
-                <Icon name="checkCircle" :size="13" class="green" />
+                <Icon :name="inAttention.size ? 'info' : 'checkCircle'" :size="13" :class="inAttention.size ? 'muted' : 'green'" />
                 <span class="ellipsis muted">{{ monitorOkLine }}</span>
               </button>
               <template v-for="g in monitorFolders" :key="g.folder.id">
@@ -638,6 +812,7 @@ const update = useAppUpdate();
                   <span class="ellipsis fname">{{ g.folder.name }}</span>
                   <span class="spacer" />
                   <span class="mcounts row">
+                    <span v-if="g.above" class="muted" v-tip="'Listed in Attention with the cause'">{{ g.above }} in Attention</span>
                     <span v-for="k in g.summary.counts.filter((x) => x.state !== 'paused' && x.state !== 'pending')" :key="k.state" class="row" :style="{ color: k.state === 'ok' ? 'var(--muted)' : STATE_LOOK[k.state].color }" v-tip="STATE_LOOK[k.state].title">
                       <Icon :name="STATE_LOOK[k.state].icon" :size="10" />{{ k.count }}
                     </span>
@@ -665,7 +840,7 @@ const update = useAppUpdate();
               <PanelRecentRow v-for="r in recent" :key="r.key" :use="r.use" :server="r.server" :now="now" />
             </template>
             <template v-else-if="id === 'favorites'">
-              <PanelFavoriteRow v-for="g in d?.favorites ?? []" :key="g.id" :group="g" />
+              <PanelFavoriteRow v-for="g in d?.favorites ?? []" :key="g.id" :group="g" :expanded="expandedFavorite?.id === g.id" @started="startedFavorite = g.id" />
             </template>
             <div v-else-if="id === 'active'" class="indent"><PanelServerRow v-for="s in active" :key="s.id" :server="s" /></div>
             <template v-else-if="id === 'connections'">
@@ -691,18 +866,7 @@ const update = useAppUpdate();
 
     <div class="fill" />
     <div class="divider" />
-    <footer class="col">
-      <div class="row">
-        <button class="btn small" :disabled="counts.activeTunnels === 0" @click="o.run(api.disconnectAll)">Disconnect all</button>
-        <button class="btn small" :disabled="counts.mounted === 0" @click="o.run(api.unmountAll)">Unmount all</button>
-        <button class="btn small" :disabled="counts.terminalsReady === 0" @click="o.run(api.closeAllTerminals)">Close terminals</button>
-        <button
-          v-if="counts.aiOpen > 0"
-          class="btn small"
-          v-tip="'AI assistants can no longer read any log or file source'"
-          @click="o.run(api.aiEndAll)"
-        >End AI access</button>
-      </div>
+    <footer>
       <div class="row links">
         <button class="link icon-link" @click="api.openSettings()"><Icon name="gear" />Settings</button>
         <button
@@ -741,8 +905,10 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .list { flex: 0 1 auto; max-height: 460px; padding: 6px 0; }
 /* takes the space the window has beyond the content – the footer stays at the bottom */
 .fill { flex: 1 1 0; min-height: 0; }
-.team { margin: 0 12px 8px; gap: 6px; }
-.team select { flex: 1; }
+/* the team filter in the Connections title – it narrows only that section */
+.team { flex: none; gap: 4px; margin-top: 4px; }
+.team select { max-width: 130px; height: 18px; padding-top: 0; padding-bottom: 0; font-size: 11px; }
+:deep(.down) { transform: rotate(90deg); margin-left: 3px; }
 .title { padding: 8px 0 2px 14px; font-size: 10px; }
 /* the Connections title is a button: pins / folds all groups */
 .pin-all { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; border: none; background: none; text-align: left; cursor: default; }
@@ -757,8 +923,8 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .fchev { flex: none; transition: transform 0.12s; }
 .fchev.turned { transform: rotate(90deg); }
 .head-counts { padding-top: 6px; flex: none; }
-.mfilter { flex: none; gap: 3px; margin-top: 6px; height: 16px; padding: 0 5px; border: none; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; }
-.mfilter:hover { background: var(--row-hover); color: var(--fg); }
+.mfilter, :deep(.mfilter) { flex: none; gap: 3px; margin-top: 6px; height: 16px; padding: 0 5px; border: none; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; }
+.mfilter:hover, :deep(.mfilter:hover) { background: var(--row-hover); color: var(--fg); }
 .mfilter.on { background: var(--accent); color: #fff; }
 .pin-all:hover { color: var(--fg); }
 .pin-all .rot { transform: rotate(90deg); }
@@ -766,6 +932,11 @@ header { padding: 10px 12px 6px 14px; gap: 2px; }
 .pad { padding: 14px; }
 .attention { width: 100%; height: 24px; padding: 0 14px; border: none; background: none; color: var(--fg); font-size: 12.5px; text-align: left; }
 .attention:hover { background: var(--row-hover); }
+.arow .attention { flex: 1; min-width: 0; }
+.arow:has(> .link) { padding-right: 14px; }
+.arow > .link { flex: none; }
+.arow.two .attention { height: 36px; }
+.atext { flex: 1; min-width: 0; line-height: 1.25; }
 .mfolder { gap: 5px; }
 .mfolder .fname { font-weight: 500; }
 .mchev { flex: none; transition: transform 0.12s; }
@@ -780,20 +951,26 @@ footer { gap: 6px; padding: 8px 10px; flex: none; }
 .icon-link { display: inline-flex; align-items: center; gap: 4px; }
 .nowrap { white-space: nowrap; }
 .version { margin-left: 5px; }
-/* the header text shrinks next to the page buttons instead of running under them; the update link has its own line */
-.head { min-width: 0; align-items: flex-start; }
+/* the header text shrinks next to the page buttons instead of running under them */
+.head { min-width: 0; gap: 8px; }
 .clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.update { display: inline-flex; align-items: center; gap: 3px; padding: 0; }
-/* ADR 0071: header chips (one per kind that is up – a filter for Active), lock + key line, search keys */
-.chips { gap: 4px; margin-top: 2px; flex-wrap: wrap; }
+.update { display: inline-flex; align-items: center; gap: 3px; padding: 0; flex: none; }
+/* ADR 0071: header chips (one per kind that is up – a filter for Running now), lock + key line, search keys */
+.chips { gap: 4px; }
 .chip { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border: none; border-radius: 5px; background: var(--row-hover); color: var(--fg); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chip:hover { background: var(--line-strong); }
 .chip.on { background: var(--accent); color: #fff; }
 .status { padding: 0 14px 8px; font-size: 11.5px; gap: 8px; }
-.key { gap: 4px; flex: none; }
+.key { display: inline-flex; flex: none; }
 .key.green { color: var(--green); }
 .hit { border-radius: 5px; margin: 0 -6px; padding: 0 6px; }
 .hit.sel { background: var(--row-hover); box-shadow: inset 2px 0 0 var(--accent); }
+.more { width: calc(100% + 12px); height: 24px; gap: 6px; border: none; background: none; color: var(--fg); font-size: 12.5px; text-align: left; }
+.more .ellipsis { flex: 0 1 auto; }
+.more .hdetail { flex-shrink: 4; }
+.verb { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.more.sel .verb { color: var(--fg); }
+.verb.green { color: var(--green); }
 .keys { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; padding-top: 6px; }
 .keys span { display: inline-flex; align-items: center; gap: 3px; }
 kbd { font-family: inherit; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--row-hover); color: var(--fg); }

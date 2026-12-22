@@ -345,6 +345,16 @@ pub struct Overview {
     pub network_run: Option<molecp_engine::NetworkRunView>,
     /// Module tunnels / mounts that came up, newest first (ADR 0071 – the panel's "Recent" rows).
     pub recent: Vec<molecp_engine::settings::RecentUse>,
+    /// Dropped module tunnels that wait for the saved values to be unlocked – empty while they are unlocked (ADR 0071
+    /// addendum 2026-12-22: the panel's Attention row, the lock in the menu bar icon).
+    pub waiting_for_unlock: Vec<String>,
+    /// Monitor checks with a failure – only for the icon and only while `panel.statusIcon` is on.
+    #[serde(skip)]
+    pub outages: usize,
+    /// A click on the icon opens the unlock instead of the panel: something waits for it, `panel.statusIcon` is on and
+    /// the user has not declined it for these tunnels.
+    #[serde(skip)]
+    pub offer_unlock: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -678,6 +688,10 @@ pub struct Inputs {
     /// AI sources of the connections in Connect: (server id, row) in module order (ADR 0066).
     pub ai_sources: Vec<(String, AiSourceView)>,
     pub network_run: Option<molecp_engine::NetworkRunView>,
+    /// `Monitor::outages`
+    pub outages: usize,
+    /// Tunnels whose unlock the user declined at the icon (`tray::declined_unlock`).
+    pub declined_unlock: Vec<String>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -783,6 +797,12 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         ai_open: servers.iter().map(ServerView::ai_open).sum(),
     };
     let default_id = settings.default_identity().map(|d| d.id);
+    let locked = settings.secret_lock_enabled && inputs.lock_remaining.is_none();
+    let waiting_for_unlock = if locked {
+        snapshot.waiting_for_unlock.clone()
+    } else {
+        Vec::new()
+    };
     Overview {
         user: view.user(),
         identities: settings
@@ -826,6 +846,10 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         }),
         network_run: inputs.network_run.clone(),
         recent: settings.recent_connections.clone(),
+        outages: if settings.panel.status_icon { inputs.outages } else { 0 },
+        offer_unlock: settings.panel.status_icon
+            && waiting_for_unlock.iter().any(|id| !inputs.declined_unlock.contains(id)),
+        waiting_for_unlock,
     }
 }
 
@@ -853,6 +877,8 @@ pub fn collect(core: &AppCore) -> Overview {
         mcp_busy: core.mcp_log.busy(),
         ai_sources: ai_sources(core),
         network_run: core.engine.network_run(),
+        outages: core.monitor.outages(),
+        declined_unlock: crate::tray::declined_unlock(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -998,6 +1024,7 @@ mod tests {
             connection_blocker: None,
             mount_blocker: Some("sshfs missing".into()),
             drop_notices: Vec::new(),
+            waiting_for_unlock: Vec::new(),
             security_key_present: true,
             security_key_used: false,
             active_tunnels: 0,
@@ -1031,6 +1058,8 @@ mod tests {
                 },
             )],
             network_run: None,
+            outages: 0,
+            declined_unlock: Vec::new(),
         };
         let o = build(&catalog, &settings, &inputs);
         assert_eq!(o.servers.len(), 2, "jump hosts have their own row (ADR 0033)");

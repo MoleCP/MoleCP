@@ -402,6 +402,9 @@ pub struct PanelSettings {
     /// The progress banner while connections come back after a network change.
     #[serde(default = "yes")]
     pub network_banner: bool,
+    /// The menu bar / tray icon also shows Monitor outages and a dropped tunnel that waits for the unlock.
+    #[serde(default = "yes")]
+    pub status_icon: bool,
     /// Global shortcut that opens / closes the panel (Tauri accelerator, e.g. `Alt+CommandOrControl+M`); empty = none.
     #[serde(default)]
     pub hotkey: String,
@@ -419,6 +422,7 @@ impl Default for PanelSettings {
             lock_key: true,
             ai_running: true,
             network_banner: true,
+            status_icon: true,
             hotkey: String::new(),
         }
     }
@@ -1091,7 +1095,10 @@ mod tests {
         assert!(defaults.panel.copy_button && defaults.panel.lock_key && defaults.panel.ai_running);
         let read: Settings = serde_json::from_str(r#"{"panel":{"recent":0,"hotkey":"Alt+Ctrl+M"}}"#).unwrap();
         assert_eq!(read.panel.recent, 0);
-        assert!(read.panel.network_banner, "missing keys keep their default");
+        assert!(
+            read.panel.network_banner && read.panel.status_icon,
+            "missing keys keep their default"
+        );
     }
 
     /// ADR 0070: settings of builds before it (PEM paths only) read as a file choice; one choice at a time.

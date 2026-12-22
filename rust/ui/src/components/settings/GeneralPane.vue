@@ -37,7 +37,7 @@ function setAppearance(value: Appearance) {
   applyAppearance(value); // this window at once – the others follow the app's "appearance" event
   void st.patch({ appearance: value });
 }
-const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, hotkey: "" };
+const PANEL_DEFAULTS: PanelSettings = { recent: 3, copyButton: true, lockKey: true, aiRunning: true, networkBanner: true, statusIcon: true, hotkey: "" };
 const panel = computed<PanelSettings>(() => ({ ...PANEL_DEFAULTS, ...s.value?.panel }));
 /** The whole object goes to Rust – a patch replaces `panel` as a unit. */
 function setPanel(change: Partial<PanelSettings>) {
@@ -154,6 +154,10 @@ async function copyDiagnostics() {
       <label class="check">
         <input type="checkbox" :checked="panel.networkBanner" @change="setPanel({ networkBanner: !panel.networkBanner })" />
         Progress while connections come back after a network change
+      </label>
+      <label class="check" v-tip="'The icon shows the number of failing Monitor checks, and a lock while a dropped tunnel waits for the unlock – a click on it then unlocks and reconnects'">
+        <input type="checkbox" :checked="panel.statusIcon" @change="setPanel({ statusIcon: !panel.statusIcon })" />
+        Monitor outages and a waiting unlock in the {{ isMac() ? "menu bar" : "tray" }} icon
       </label>
       <div class="row">
         <span>Shortcut</span>

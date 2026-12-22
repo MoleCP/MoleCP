@@ -7,10 +7,11 @@
 #   PNGs/ICO (Linux, Windows, Tauri window icon): full bleed. The mole is bigger than in logo.svg and has no name –
 #   the full artwork was hard to recognize at Dock/taskbar sizes.
 # logo.svg → copied to ui/src/assets (shown in Settings → General).
-# tray-linux/{idle,active,touch}[-mcp]-{22,32,64}.png: the app icon (with its tile) plus the state badges of
+# tray-linux/{idle,active,touch,failed}[-mcp]-{22,32,64}.png: the app icon (with its tile) plus the state badges of
 #   tray-linux.svg (colored SNI icons); "-mcp" adds the MCP badge bottom left (an assistant's call runs).
-# tray/{idle,active}-mcp.png: the macOS templates tray/{idle,active}.png (from SF Symbols, Apple platforms only – not
-#   rendered here) with the MCP sparkle of tray-mac-mcp.svg cut into the bottom left corner.
+# tray/{outage,locked}.png: own drawings from tray-mac-states.svg (Monitor outages, a tunnel waits for the unlock).
+# tray/{idle,active,outage}-mcp.png: the macOS templates tray/{idle,active}.png (from SF Symbols, Apple platforms only – not
+#   rendered here) and outage.png with the MCP sparkle of tray-mac-mcp.svg cut into the bottom left corner.
 set -euo pipefail
 cd "${0:A:h}"
 TRAY_ONLY=0
@@ -27,7 +28,7 @@ render_tray() {
     mkdir -p tray-linux
     magick icon.png -resize 256x256 "$TMP/tray-base.png"
     local state mcp s
-    for state in idle active touch; do
+    for state in idle active touch failed; do
         for mcp in "" "-mcp"; do
             # a badge is shown by dropping its display="none" (idle without MCP: no badge, the plain app icon)
             local edits=(-e "s/class=\"badge-$state\" display=\"none\"/class=\"badge-$state\"/"
@@ -41,16 +42,20 @@ render_tray() {
             done
         done
     done
+    for state in outage locked; do
+        sed "s/class=\"$state\" display=\"none\"/class=\"$state\"/" tray-mac-states.svg > "$TMP/mac-$state.svg"
+        magick -background none "$TMP/mac-$state.svg" -strip "PNG32:tray/$state.png"
+    done
     sed 's/class="cut" display="none"/class="cut"/' tray-mac-mcp.svg > "$TMP/mac-cut.svg"
     sed 's/class="mark" display="none"/class="mark"/' tray-mac-mcp.svg > "$TMP/mac-mark.svg"
-    for state in idle active; do
+    for state in idle active outage; do
         magick "tray/$state.png" \( -background none "$TMP/mac-cut.svg" \) -compose DstOut -composite \
             \( -background none "$TMP/mac-mark.svg" \) -compose Over -composite -strip "PNG32:tray/$state-mcp.png"
     done
 }
 if (( TRAY_ONLY )); then
     render_tray
-    echo "Rendered the tray icons from tray-linux.svg, tray-mac-mcp.svg"
+    echo "Rendered the tray icons from tray-linux.svg, tray-mac-mcp.svg, tray-mac-states.svg"
     exit 0
 fi
 cp app-icon.svg "$TMP/"

@@ -720,7 +720,7 @@ impl Engine {
             return; // the network-change reconnect takes over
         }
         let unlocked = self.hooks.secrets_unlocked();
-        let (reconnect, notify) = self.update(|st, _| {
+        let (reconnect, notify) = self.update(|st, fx| {
             let mut reconnect = Vec::new();
             let mut notify = Vec::new();
             let blocked = self.blocker(st).is_some();
@@ -731,12 +731,12 @@ impl Engine {
                 let TunnelStatus::Failed { message, hint } = st.tunnels.status(&id) else {
                     continue;
                 };
-                let auto = st.settings.auto_reconnect_tunnels
-                    && !self.uses_security_key(st, &id)
-                    && unlocked
-                    && !blocked
-                    && st.drops.limiter.allow(&id, Instant::now());
-                if auto {
+                let alone = st.settings.auto_reconnect_tunnels && !self.uses_security_key(st, &id) && !blocked;
+                if alone && !unlocked {
+                    st.tunnels.wait_for_unlock(&id);
+                    fx.events.push(Event::StateChanged);
+                }
+                if alone && unlocked && st.drops.limiter.allow(&id, Instant::now()) {
                     reconnect.push(id);
                 } else if st.settings.notify_tunnel_drop {
                     let reason = hint.map_or(message.clone(), |h| format!("{message} – {h}"));
@@ -877,6 +877,7 @@ impl Engine {
             connection_blocker: self.blocker(&st),
             mount_blocker: self.mount_blocker(&st),
             drop_notices: st.drops.notices.clone(),
+            waiting_for_unlock: st.tunnels.waiting_for_unlock(),
             security_key_present: self.key_present.load(Ordering::Relaxed),
             security_key_used: st
                 .catalog
@@ -950,6 +951,9 @@ pub struct Snapshot {
     pub connection_blocker: Option<String>,
     pub mount_blocker: Option<String>,
     pub drop_notices: Vec<DropNotice>,
+    /// Dropped module tunnels that only wait for the saved values to be unlocked (they would have reconnected on
+    /// their own otherwise) – ADR 0071 addendum 2026-12-22.
+    pub waiting_for_unlock: Vec<String>,
     pub security_key_present: bool,
     /// A connection ticked for Connect logs in with a security key (its own key or its jump host's) – the panel shows
     /// whether one is plugged in only then (ADR 0071).

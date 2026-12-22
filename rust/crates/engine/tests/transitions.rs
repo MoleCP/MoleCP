@@ -290,6 +290,12 @@ fn dropped_tunnel_is_notified_when_secrets_are_locked() {
         notice.body
     );
     assert_eq!(runs(&dir, "s1+mysql"), 1, "no automatic reconnect while locked");
+    assert_eq!(e.snapshot().waiting_for_unlock, vec!["s1+mysql".to_owned()]);
+    e.reconnect(&["s1+mysql".to_owned()]);
+    assert!(
+        e.snapshot().waiting_for_unlock.is_empty(),
+        "a new attempt waits for nothing"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

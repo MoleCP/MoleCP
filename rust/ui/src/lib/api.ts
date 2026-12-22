@@ -532,6 +532,8 @@ export interface Overview {
   networkRun: NetworkRun | null;
   /** Module tunnels (`<server>+<module>`) / mounts (`<server>:mount`) that came up, newest first (ADR 0071). */
   recent: RecentUse[];
+  /** Module tunnels that dropped while the saved values are locked and come back after the unlock (`unlockAndReconnect`). */
+  waitingForUnlock: string[];
 }
 export interface NetworkRun {
   done: number;
@@ -553,6 +555,8 @@ export interface PanelSettings {
   lockKey: boolean;
   aiRunning: boolean;
   networkBanner: boolean;
+  /** The menu bar / tray icon also shows Monitor outages and a dropped tunnel that waits for the unlock. */
+  statusIcon: boolean;
   /** Global shortcut (Tauri accelerator, e.g. "Alt+CommandOrControl+M"); "" = none. */
   hotkey: string;
 }
@@ -1895,6 +1899,10 @@ export const api = {
   aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),
   aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
   aiEndAll: () => call<void>("ai_end_all"),
+  /** Tunnels, mounts, terminals and AI access at once (ADR 0071 addendum 2026-12-22) */
+  endEverything: () => call<void>("end_everything"),
+  /** Unlocks the saved values, then reconnects the tunnels in `waitingForUnlock` */
+  unlockAndReconnect: () => call<void>("unlock_and_reconnect"),
   openTerminal: (server: string) => call<void>("terminal_open", { server }),
   closeTerminal: (server: string) => call<void>("terminal_close", { server }),
   closeAllTerminals: () => call<void>("terminals_close_all"),
