@@ -14,6 +14,7 @@ import { STATE_LOOK } from "../lib/monitorLevels";
 import { groupChecks, isProblem, showsCollapsed, summarize } from "../lib/monitorFolders";
 import { reorderShown, SECTION_TITLE, sectionOrder, type PanelSection } from "../lib/panelSections";
 import { useDragSort } from "../lib/dragSort";
+import { recentRows } from "../lib/recent";
 import type { MonitorFolderView, SourcesSection } from "../lib/api";
 import { useMonitor } from "../stores/monitor";
 import { teamView, useOverview } from "../stores/overview";
@@ -65,20 +66,7 @@ const active = computed(() => {
 
 // Recent (ADR 0071): module tunnels / mounts that were up before and are not now – newest first.
 const now = ref(Date.now());
-const recentRows = computed(() => {
-  if (ps.value.recent <= 0) return [];
-  const rows: { key: string; use: (typeof list)[number]; server: ServerView }[] = [];
-  const list = d.value?.recent ?? [];
-  for (const use of list) {
-    const server = o.memberView(use.entry)[0];
-    if (!server) continue;
-    const mount = use.entry.endsWith(":mount");
-    if (mount ? !server.sftp || server.mount.state === "mounted" || server.mount.state === "busy" : o.tunnelActive(server)) continue;
-    rows.push({ key: use.entry, use, server });
-    if (rows.length >= ps.value.recent) break;
-  }
-  return rows;
-});
+const recent = computed(() => recentRows(o, ps.value.recent));
 // Team filter: only offered when the loaded connections carry more than one team tag; "" = all teams. It narrows the
 // Connections section – favorites, active connections and the search (Return connects the first hit) stay complete.
 const teams = computed(() => [...new Set(o.servers.flatMap((s) => s.teams))].sort((a, b) => a.localeCompare(b)));
@@ -310,7 +298,7 @@ function hasSection(id: PanelSection): boolean {
     case "ai":
       return aiRunning.value.length > 0;
     case "recent":
-      return recentRows.value.length > 0;
+      return recent.value.length > 0;
     case "favorites":
       return !!d.value?.favorites.length;
     case "active":
@@ -332,7 +320,7 @@ function sectionCount(id: PanelSection): number | null {
     case "ai":
       return aiRunning.value.length;
     case "recent":
-      return recentRows.value.length;
+      return recent.value.length;
     case "favorites":
       return d.value?.favorites.length ?? 0;
     case "active":
@@ -408,7 +396,7 @@ async function reportHeight() {
     void api.panelSetHeight(h).catch(() => undefined);
   }
 }
-watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recentRows.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems], () => void reportHeight(), { deep: false });
+watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recent.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems], () => void reportHeight(), { deep: false });
 onMounted(() => {
   searchField.value?.focus();
   window.addEventListener("focus", () => searchField.value?.focus());
@@ -607,7 +595,7 @@ const update = useAppUpdate();
               </div>
             </template>
             <template v-else-if="id === 'recent'">
-              <PanelRecentRow v-for="r in recentRows" :key="r.key" :use="r.use" :server="r.server" :now="now" />
+              <PanelRecentRow v-for="r in recent" :key="r.key" :use="r.use" :server="r.server" :now="now" />
             </template>
             <template v-else-if="id === 'favorites'">
               <PanelFavoriteRow v-for="g in d?.favorites ?? []" :key="g.id" :group="g" />

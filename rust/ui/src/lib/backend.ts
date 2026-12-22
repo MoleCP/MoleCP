@@ -91,6 +91,60 @@ export async function setCurrentWindowSize(width: number, height: number): Promi
   await getCurrentWindow().setSize(new LogicalSize(width, height));
 }
 
+/** What `widenCurrentWindow` changed (logical pixels), to take it back with `restoreCurrentWindow`. */
+export interface Widened {
+  by: number;
+  /** Width it left – a window the user resized since then keeps its size. */
+  width: number;
+  /** How far the window moved left to stay on the screen, and where it was put. */
+  moved: number;
+  x: number;
+}
+
+/** Makes this window wider by `by`; without room on the right it moves left first. `null` = nothing changed: full
+ *  screen, maximized, the screen is too small, or the window manager refused – the caller then works with the width it
+ *  has. */
+export async function widenCurrentWindow(by: number): Promise<Widened | null> {
+  if (!inTauri) return null;
+  try {
+    const { currentMonitor, getCurrentWindow, LogicalPosition, LogicalSize } = await import("@tauri-apps/api/window");
+    const w = getCurrentWindow();
+    if ((await w.isMaximized()) || (await w.isFullscreen())) return null;
+    const [monitor, pos, inner, outer] = await Promise.all([currentMonitor(), w.outerPosition(), w.innerSize(), w.outerSize()]);
+    if (!monitor) return null;
+    const f = await w.scaleFactor();
+    const area = monitor.workArea;
+    if ((area.size.width - outer.width) / f < by) return null;
+    const room = (area.position.x + area.size.width - pos.x - outer.width) / f;
+    const moved = Math.max(0, Math.ceil(by - room));
+    const x = pos.x / f - moved;
+    if (moved) await w.setPosition(new LogicalPosition(x, pos.y / f));
+    const width = Math.round(inner.width / f) + by;
+    await w.setSize(new LogicalSize(width, Math.round(inner.height / f)));
+    return { by, width, moved, x };
+  } catch (e) {
+    console.warn("window not widened", e);
+    return null;
+  }
+}
+
+/** Takes `widenCurrentWindow` back – not when the user changed the width meanwhile. */
+export async function restoreCurrentWindow(was: Widened): Promise<void> {
+  if (!inTauri) return;
+  try {
+    const { getCurrentWindow, LogicalPosition, LogicalSize } = await import("@tauri-apps/api/window");
+    const w = getCurrentWindow();
+    if ((await w.isMaximized()) || (await w.isFullscreen())) return;
+    const [f, inner, pos] = await Promise.all([w.scaleFactor(), w.innerSize(), w.outerPosition()]);
+    const width = Math.round(inner.width / f);
+    if (Math.abs(width - was.width) > 2) return;
+    await w.setSize(new LogicalSize(width - was.by, Math.round(inner.height / f)));
+    if (was.moved && Math.abs(pos.x / f - was.x) <= 2) await w.setPosition(new LogicalPosition(was.x + was.moved, pos.y / f));
+  } catch (e) {
+    console.warn("window width not restored", e);
+  }
+}
+
 /** Closes the window this view runs in (dialogs, settings, browser). */
 export async function closeCurrentWindow(): Promise<void> {
   if (inTauri) {

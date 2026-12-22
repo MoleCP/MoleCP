@@ -1370,12 +1370,19 @@ export interface UiState {
   connectMapAll?: boolean;
   /** Connect: groups folded by the user (group names) – ADR 0066. */
   connectGroupsFolded?: string[];
-  /** Connect: the row buttons (terminal, file browser, Finder, upload) on hover (default) or always (plan 2026-12-19). */
+  /** Connect: the row buttons (terminal, file browser, Finder, upload) always (default since 2026-12-22, ADR 0072) or
+   *  on hover. */
   connectButtons?: "hover" | "always";
   /** Connect: host names next to the name on hover (default) or always. */
   connectHosts?: "hover" | "always";
-  /** Connect: buttons of modules a connection does not have, faint and dashed (default) or hidden. */
+  /** Connect: buttons of modules a connection does not have – hidden (default since 2026-12-22) or faint and dashed. */
   connectUnavailable?: "shown" | "hidden";
+  /** Connect: the "Running now" section on top (default) or not – ADR 0072. */
+  connectRunning?: "shown" | "hidden";
+  /** Connect: what "Running now" shows also stays in its group (default: only on top). */
+  connectRunningInGroups?: boolean;
+  /** Connect: the "Recent" line under the favorites (default) or not. */
+  connectRecent?: "shown" | "hidden";
   /** Menu bar panel: unfolded "Logs" / "Files" rows (`<connection>:<kind>`) – ADR 0066. Connect showed them as rows
    *  too before its module chips (`connectAiOpen` of older settings files is ignored). */
   panelAiOpen?: string[];

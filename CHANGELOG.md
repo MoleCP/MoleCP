@@ -5,6 +5,24 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-22
+
+- **Connect: Running now** – what is connected or on its way sits on top, one line per module with its next step:
+  copy the local address, **Open in Data**, show or upload to the mount, open the terminal, end AI access, or cancel a
+  login that waits. A running connection shows only there; the eye button (**Running Connections Also in Their
+  Group**) or the link in the group's title keeps it in its group too, **Running Now** switches the section off.
+- **Connect: details beside the list** – click a connection's name (or **Details** in the toolbar, → on a row) for the
+  way its login takes, host and user, every module with its address, and AI access per source. The window gets wider for
+  it, so the list keeps its width; on a small screen the details lie over the list.
+- **Connect: clearer rows** – the terminal, file browser, Finder and upload buttons are always visible now (eye button →
+  **Buttons Always** for the former look on hover), missing ones leave an empty place. Main buttons have an icon,
+  chips show their state as a sign too, and a connected database chip has **Data**. Messages have their own line with
+  **Try Again**, **Show Log** and **✕**.
+- **Connect: filter bar** – All, Active, Problems and Favorites with counts, then the kinds that are up, by name. The
+  filter field also finds module names and local ports (`33238`). Groups show “2 of 4 active” and their problems.
+- **Connect: favorites as tiles** with a progress bar, **Connect all** / **Connect rest** and **End**; **New group…**
+  in the title. **Recent** brings your last tunnels and mounts back with one click.
+
 ### Build 2026-12-21
 
 - **Menu bar panel, tidier**: click a section's title (Attention, Monitor, AI calls running, Recent, Favorites,

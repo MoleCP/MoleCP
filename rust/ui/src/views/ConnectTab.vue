@@ -1,20 +1,28 @@
 <script setup lang="ts">
-// Connect tab: favorites, groups, tunnels, terminals, SFTP rows. The toolbar has one line: filter, List / Map, a chip per
-// kind that is up (a filter like the panel's header chips – lib/activeKinds.ts), the "End…" menu for the bulk actions
-// and the page's explanation behind "?" (formerly a footer line).
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+// Connect tab (ADR 0072): "Running now" with the next step of every module that is up, favorites as tiles, recent
+// modules, then the connections by group. Toolbar: filter, List / Map, view options, details, "End…"; below it the
+// filter chips with counts (lib/connectState.ts, kinds from lib/activeKinds.ts). The details pane is an extra beside
+// the list – the rows keep their width (lib/connectDetails.ts).
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../lib/api";
 import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
-import { activeChips, hasKind, KIND_TITLE, NO_COUNTS, type ActiveKind } from "../lib/activeKinds";
+import { activeChips, NO_COUNTS } from "../lib/activeKinds";
+import { connectActionsKey } from "../lib/connectActions";
+import { closeDetails, detailsOpen, detailsServer, LIST_MIN, openDetails, PANE_WIDTH } from "../lib/connectDetails";
+import { hasProblem, isRunning, matchesConnectFilter, type ConnectFilter, type FilterChip } from "../lib/connectState";
+import { recentRows } from "../lib/recent";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
+import ConnectDetails from "../components/connect/ConnectDetails.vue";
 import ConnectionMap from "../components/connect/ConnectionMap.vue";
 import ConnectRow from "../components/connect/ConnectRow.vue";
-import FavoriteGroupRow from "../components/connect/FavoriteGroupRow.vue";
+import FavoriteTile from "../components/connect/FavoriteTile.vue";
 import ForwardPortField from "../components/connect/ForwardPortField.vue";
 import GroupNameModal from "../components/connect/GroupNameModal.vue";
 import MountSettingsModal from "../components/connect/MountSettingsModal.vue";
+import RecentChip from "../components/connect/RecentChip.vue";
+import RunningConnection from "../components/connect/RunningConnection.vue";
 import LockIndicator from "../components/LockIndicator.vue";
 import LogViewer from "../components/LogViewer.vue";
 import TouchBanner from "../components/TouchBanner.vue";
@@ -27,7 +35,6 @@ import { phraseQuery } from "../lib/search";
 import { moved, useDragSort } from "../lib/dragSort";
 
 const emit = defineEmits<{ openServers: [] }>();
-/** Only files/mount – no tunnel, no terminal: shown as one SFTP row. */
 const o = useOverview();
 const st = useSettings();
 /** List or connection map (plan 2026-12-connection-map.md) – remembered in `ui.connectView`. */
@@ -36,8 +43,8 @@ const view = computed({
   set: (v: "list" | "map") => st.setUi("connectView", v),
 });
 const filter = ref("");
-/** A chip's kind: only the connections with that kind up (a second click on the chip shows all again). */
-const kindFilter = ref<ActiveKind | null>(null);
+/** The chosen filter chip (a second click shows all again). */
+const chipFilter = ref<ConnectFilter | null>(null);
 const log = ref<{ server: string; channel: LogChannel } | null>(null);
 const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
 const dropServer = ref<string | null>(null);
@@ -53,12 +60,42 @@ const portForward = computed(() => {
 });
 const mountServer = computed(() => (mountEdit.value ? serverById(mountEdit.value) : undefined));
 
-// View options of the list (eye button, saved in `ui`): buttons and host names on hover by default (user, 2026-12-19)
-const showButtons = computed(() => st.ui("connectButtons") === "always");
+provide(connectActionsKey, {
+  log: (server, channel) => (log.value = { server, channel }),
+  port: (server, index) => (portEdit.value = { server, index }),
+  mountSettings: (server) => (mountEdit.value = server),
+  newGroup: (entry) => (groupPrompt.value = { mode: "new", server: entry }),
+  details: (server) => openDetails(server),
+});
+
+// View options of the list (eye button, saved in `ui`): buttons always (user, 2026-12-22), host names on hover
+const showButtons = computed(() => st.ui("connectButtons") !== "hover");
 const showHosts = computed(() => st.ui("connectHosts") === "always");
-const hideUnavailable = computed(() => st.ui("connectUnavailable") === "hidden");
+const hideUnavailable = computed(() => st.ui("connectUnavailable") !== "shown");
+const showRunning = computed(() => st.ui("connectRunning") !== "hidden");
+const runningInGroups = computed(() => st.ui("connectRunningInGroups") === true);
+const showRecent = computed(() => st.ui("connectRecent") !== "hidden");
+const toggleRunningInGroups = () => st.setUi("connectRunningInGroups", !runningInGroups.value);
 const viewItems = computed<MenuItem[]>(() => [
-  { header: "Show" },
+  { header: "Sections" },
+  {
+    label: "Running Now",
+    checked: showRunning.value,
+    keepOpen: true,
+    tip: "What is connected or on its way, on top, with address and next step",
+    action: () => st.setUi("connectRunning", showRunning.value ? "hidden" : "shown"),
+  },
+  {
+    label: "Running Connections Also in Their Group",
+    checked: showRunning.value && runningInGroups.value,
+    disabled: !showRunning.value,
+    keepOpen: true,
+    tip: "Off: a running connection shows only under Running now",
+    action: toggleRunningInGroups,
+  },
+  { label: "Recent", checked: showRecent.value, keepOpen: true, action: () => st.setUi("connectRecent", showRecent.value ? "hidden" : "shown") },
+  { divider: true },
+  { header: "Rows" },
   {
     label: "Buttons Always",
     checked: showButtons.value,
@@ -83,28 +120,51 @@ const viewItems = computed<MenuItem[]>(() => [
 ]);
 
 const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tunnel.state === "connected";
-const serverGroups = computed(() => {
-  const d = o.data;
-  if (!d) return [];
-  const kind = kindFilter.value;
-  const list = o.servers.filter(
-    (s) => (s.inConnect || tunnelActive(s)) && matchesFilter(s, filter.value) && (!kind || hasKind(kind, s, o)),
-  );
-  return groupServers(d.groups, list);
-});
+/** Ticked for Connect, or something of it is up. */
+const base = computed(() => o.servers.filter((s) => s.inConnect || tunnelActive(s) || isRunning(s)));
+const shown = computed(() => base.value.filter((s) => matchesFilter(s, filter.value) && matchesConnectFilter(chipFilter.value, s, o)));
+const running = computed(() => (showRunning.value ? shown.value.filter(isRunning) : []));
+const inRunningOnly = (s: ServerView) => showRunning.value && !runningInGroups.value && isRunning(s);
+/** `items`: every connection of the group (counts, "Connect all"), `rows`: those listed here. */
+const serverGroups = computed(() =>
+  groupServers(o.data?.groups ?? [], shown.value).map((g) => {
+    const rows = g.items.filter((s) => !inRunningOnly(s));
+    return { ...g, rows, above: g.items.length - rows.length, active: g.items.filter(isRunning).length, problems: g.items.filter(hasProblem).length };
+  }),
+);
 const groups = computed(() => {
-  // favorite groups are no connections of one kind – a chip filter shows only the connections
-  if (kindFilter.value) return [];
+  // favorite groups are no connections – a chip filter shows only the connections
+  if (chipFilter.value && chipFilter.value !== "favorites") return [];
   const all = o.data?.favorites ?? [];
   const query = phraseQuery(filter.value);
   if (query.empty) return all;
   return all.filter((g) => query.matches(g.name) || o.membersOf(g).some((s) => matchesFilter(s, filter.value)));
 });
+const recent = computed(() => (showRecent.value && !filter.value.trim() && !chipFilter.value ? recentRows(o, 5) : []));
+
+// Details pane: beside the list while both fit, else over it – the rows are never squeezed for it
+const body = ref<HTMLElement | null>(null);
+const bodyWidth = ref(0);
+const docked = computed(() => bodyWidth.value >= LIST_MIN + PANE_WIDTH);
+const watchSize = new ResizeObserver(([e]) => (bodyWidth.value = e?.contentRect.width ?? 0));
+watch(body, (el, old) => {
+  if (old) watchSize.unobserve(old);
+  if (el) watchSize.observe(el);
+});
+onBeforeUnmount(() => watchSize.disconnect());
+const details = computed(() => (detailsServer.value ? (serverById(detailsServer.value) ?? null) : null));
+const selected = computed(() => (detailsOpen.value ? detailsServer.value : null));
+/** While the pane is open it follows the row that has the focus. */
+function followFocus(e: FocusEvent) {
+  if (!detailsOpen.value || !(e.target instanceof Element)) return;
+  const id = e.target.closest("[data-connect-row]")?.getAttribute("data-connect-row");
+  if (id) detailsServer.value = id;
+}
 // Favorites groups sort by drag and drop (handle left of the row) – only the full, unfiltered list
 const favSort = useDragSort((from, to) => {
   const ids = moved(o.data?.favorites ?? [], from, to).map((g) => g.id);
   void o.run(() => api.favoriteOrder(ids), "Could not sort the favorites");
-});
+}, undefined, true);
 const canSortFavorites = computed(() => groups.value.length > 1 && groups.value.length === (o.data?.favorites.length ?? 0));
 // failures on screen start their time to fade (molecp_engine::failures) – also when the window comes back
 watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
@@ -112,14 +172,24 @@ const onVisible = () => o.seeFailures();
 document.addEventListener("visibilitychange", onVisible);
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible));
 const counts = computed(() => o.data?.counts ?? NO_COUNTS);
-const chips = computed(() => activeChips(counts.value));
-// the kind went down (e.g. the last tunnel disconnected): show everything again
-watch(chips, (list) => {
-  if (kindFilter.value && !list.some((c) => c.kind === kindFilter.value)) kindFilter.value = null;
+const chips = computed<FilterChip[]>(() => {
+  const count = (f: ConnectFilter) => base.value.filter((s) => matchesConnectFilter(f, s, o)).length;
+  const list: FilterChip[] = [
+    { filter: "active", label: "Active", icon: "pulse", count: count("active"), tip: "Something is up or on its way" },
+    { filter: "problems", label: "Problems", icon: "warning", count: count("problems"), tip: "A failure or a host key that is not checked" },
+    { filter: "favorites", label: "Favorites", icon: "star", count: count("favorites"), tip: "In a favorites group" },
+  ];
+  return [{ filter: null, label: "All", icon: "list", count: base.value.length, tip: "All connections" }, ...list.filter((c) => c.count || c.filter === chipFilter.value)];
 });
-function chooseKind(kind: ActiveKind) {
-  kindFilter.value = kindFilter.value === kind ? null : kind;
-  if (kindFilter.value) view.value = "list";
+const KIND_LABEL = { tunnel: "Tunnels", mount: "Mounts", terminal: "Terminals", ai: "AI access" } as const;
+const kindChips = computed<FilterChip[]>(() => activeChips(counts.value).map((c) => ({ filter: c.kind, label: KIND_LABEL[c.kind], icon: c.icon, count: c.count, tip: c.tip })));
+// what the chip counted is gone (e.g. the last tunnel disconnected): show everything again
+watch([chips, kindChips], ([a, b]) => {
+  if (chipFilter.value && ![...a, ...b].some((c) => c.filter === chipFilter.value && c.count)) chipFilter.value = null;
+});
+function chooseChip(f: ConnectFilter | null) {
+  chipFilter.value = chipFilter.value === f ? null : f;
+  if (chipFilter.value) view.value = "list";
 }
 const n = (count: number) => (count ? ` (${count})` : "");
 /** "End…": the bulk actions, each with its count – a kind with nothing up stays disabled. */
@@ -170,7 +240,7 @@ const help = computed(() => {
 });
 /** Groups the user folded – remembered across app runs (ADR 0066); a filter shows every hit unfolded. */
 const foldedGroups = computed(() => new Set(st.ui("connectGroupsFolded") ?? []));
-const isFolded = (name: string) => foldedGroups.value.has(name) && !filter.value.trim() && !kindFilter.value;
+const isFolded = (name: string) => foldedGroups.value.has(name) && !filter.value.trim() && !chipFilter.value;
 function toggleFold(name: string) {
   const next = new Set(foldedGroups.value);
   if (next.has(name)) next.delete(name);
@@ -235,46 +305,51 @@ onBeforeUnmount(() => unlisten?.());
           @click="view = 'map'"
         ><Icon name="map" :size="12" />Map</button>
       </div>
-      <button class="icon-btn grey" :aria-label="help" v-tip="help"><Icon name="info" /></button>
+      <button class="icon-btn grey" :aria-label="help" v-tip="help"><Icon name="lifebuoy" /></button>
       <MenuButton
         v-if="view === 'list'"
         :items="viewItems"
         align="left"
-        :button-class="showButtons || showHosts ? 'icon-btn' : 'icon-btn grey'"
-        tip="Show buttons and host names always or on hover (saved)"
+        button-class="icon-btn grey"
+        tip="Sections, buttons and host names of the list (saved)"
         aria-label="View options"
       ><Icon name="eye" /></MenuButton>
       <span class="spacer" />
-      <span class="chips row" role="group" aria-label="Active">
-        <button
-          v-for="c in chips"
-          :key="c.kind"
-          class="chip"
-          :class="{ on: kindFilter === c.kind }"
-          :aria-pressed="kindFilter === c.kind"
-          v-tip="`${c.tip} – ${kindFilter === c.kind ? 'show all connections' : 'show only these'}`"
-          @click="chooseKind(c.kind)"
-        ><Icon :name="c.icon" :size="11" />{{ c.count }}</button>
-        <span v-if="!chips.length" class="muted small">Nothing active</span>
-      </span>
+      <button
+        v-if="view === 'list' && o.data?.hasServers"
+        class="btn"
+        :aria-pressed="detailsOpen"
+        :class="{ pressed: detailsOpen }"
+        v-tip="'Details of a connection beside the list'"
+        @click="detailsOpen ? closeDetails() : openDetails()"
+      ><Icon name="info" :size="12" />Details</button>
       <MenuButton
         :items="endItems"
         :disabled="!anyUp"
         button-class="btn"
         tip="End tunnels, mounts, terminal connections or AI access"
       ><Icon name="stop" :size="11" filled />End…</MenuButton>
-      <button
-        v-if="o.failures.red + o.failures.notes > 0"
-        class="icon-btn grey"
-        aria-label="Clear errors"
-        v-tip="'Clear errors – removes the error messages of all connections, their logs stay'"
-        @click="o.run(() => api.failuresDismiss())"
-      ><Icon name="x" /></button>
       <LockIndicator />
     </div>
-    <div v-if="kindFilter" class="kind-bar row small">
-      <span class="muted">Only connections with {{ KIND_TITLE[kindFilter].toLowerCase() }}</span>
-      <button class="link small" @click="kindFilter = null">Show all</button>
+    <div v-if="o.data?.hasServers" class="filters" role="group" aria-label="Show">
+      <template v-for="(list, part) in [chips, kindChips]" :key="part">
+        <span v-if="part && list.length" class="sep" />
+        <button
+          v-for="c in list"
+          :key="c.label"
+          class="chip"
+          :class="{ on: chipFilter === c.filter, problem: c.filter === 'problems' }"
+          :aria-pressed="chipFilter === c.filter"
+          v-tip="c.tip"
+          @click="chooseChip(c.filter)"
+        ><Icon :name="c.icon" :size="11" />{{ c.label }}<span class="count">{{ c.count }}</span></button>
+      </template>
+      <button
+        v-if="o.failures.red + o.failures.notes > 0"
+        class="link small clear"
+        v-tip="'Removes the error messages of all connections, their logs stay'"
+        @click="o.run(() => api.failuresDismiss())"
+      ><Icon name="x" :size="11" />Clear errors</button>
     </div>
     <TouchBanner />
     <div v-if="o.blocker" class="blocker row">
@@ -289,8 +364,8 @@ onBeforeUnmount(() => unlisten?.());
       <button class="btn" @click="emit('openServers')"><Icon name="rack" />Open Connections…</button>
     </Empty>
     <template v-else-if="view === 'list' && !serverGroups.length && !groups.length">
-      <Empty v-if="kindFilter && !filter.trim()" icon="search" title="Nothing of this kind is up any more">
-        <button class="btn" @click="kindFilter = null">Show All</button>
+      <Empty v-if="chipFilter && !filter.trim()" icon="search" title="Nothing to show any more">
+        <button class="btn" @click="chipFilter = null">Show All</button>
       </Empty>
       <Empty v-else-if="!filter.trim()" icon="server" title="No connections selected" description="In Connections, tick “Connect” next to the connections you use.">
         <button class="btn" @click="emit('openServers')">Choose Connections…</button>
@@ -298,41 +373,61 @@ onBeforeUnmount(() => unlisten?.());
       <Empty v-else icon="search" :title="`No results for “${filter}”`" description="Check the spelling or try a new search." />
     </template>
     <ConnectionMap v-else-if="view === 'map'" :filter="filter" @log="(server, channel) => (log = { server, channel })" />
+    <div v-else ref="body" class="body">
     <div
-      v-else
       class="list scroll connect-list"
       :class="{ 'buttons-hover': !showButtons, 'hosts-always': showHosts, 'hide-na': hideUnavailable }"
       data-connect-list
+      @focusin="followFocus"
     >
-      <div class="cgrid colhead" aria-hidden="true">
-        <span /><span /><span class="l">Connection</span><span class="l">Modules</span>
-        <span class="cell" v-tip="'Terminal'"><Icon name="terminal" :size="12" /></span>
-        <span class="cell" v-tip="'File browser'"><Icon name="transfer" :size="12" /></span>
-        <span class="cell" v-tip="`Open the mount in ${fileManager()}`"><Icon name="folder" :size="12" /></span>
-        <span class="cell" v-tip="'Upload'"><Icon name="upload" :size="12" /></span>
-        <span /><span />
-      </div>
-      <section v-if="groups.length" data-sort-list>
-        <div class="head"><span class="section-title">Favorites</span></div>
-        <div
-          v-for="(g, i) in groups"
-          :key="g.id"
-          class="item fav-item"
-          data-sort-row
-          :class="{ 'sort-moving': favSort.state.value?.from === i, 'sort-before': favSort.lineBefore(i), 'sort-after': favSort.lineAfter(i) }"
-        >
-          <button
-            v-if="canSortFavorites"
-            class="sort-handle"
-            :class="{ active: favSort.state.value?.from === i }"
-            v-tip="'Drag to sort (↑ / ↓)'"
-            aria-label="Move favorites group"
-            @pointerdown="favSort.start($event, i)"
-            @keydown="favSort.key($event, i, groups.length)"
-          ><Icon name="grip" :size="12" /></button>
-          <FavoriteGroupRow class="fav-row" :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }" />
+      <section v-if="running.length">
+        <div class="head row plain">
+          <span class="section-title">Running now</span><span class="muted small grow">{{ plural(running.length, "connection") }}</span>
+          <button v-if="anyUp" class="link small" v-tip="'Tunnels, mounts, terminal connections and AI access of all connections'" @click="endEverything">End everything</button>
+        </div>
+        <div class="running">
+          <RunningConnection v-for="s in running" :key="s.id" :server="s" :drop-target="dropServer === s.id" :selected="selected === s.id" />
         </div>
       </section>
+      <section v-if="groups.length">
+        <div class="head row plain">
+          <span class="section-title grow">Favorites</span>
+          <button class="link small" @click="groupPrompt = { mode: 'new' }">New group…</button>
+        </div>
+        <div class="tiles" data-sort-list>
+          <div
+            v-for="(g, i) in groups"
+            :key="g.id"
+            data-sort-row
+            :class="{ 'sort-moving': favSort.state.value?.from === i, 'tile-before': favSort.lineBefore(i), 'tile-after': favSort.lineAfter(i) }"
+          >
+            <FavoriteTile :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }">
+              <template v-if="canSortFavorites" #handle>
+                <button
+                  class="sort-handle"
+                  :class="{ active: favSort.state.value?.from === i }"
+                  v-tip="'Drag to sort (arrow keys)'"
+                  aria-label="Move favorites group"
+                  @pointerdown="favSort.start($event, i)"
+                  @keydown="favSort.key($event, i, groups.length)"
+                ><Icon name="grip" :size="12" /></button>
+              </template>
+            </FavoriteTile>
+          </div>
+        </div>
+      </section>
+      <section v-if="recent.length" class="recent">
+        <span class="muted small">Recent</span>
+        <RecentChip v-for="r in recent" :key="r.key" :row="r" />
+      </section>
+      <div class="cgrid colhead" aria-hidden="true">
+        <span /><span /><span class="l">Connection</span><span class="l">Modules</span>
+        <span class="cell" v-tip="'Terminal'">Shell</span>
+        <span class="cell" v-tip="'File browser'">Files</span>
+        <span class="cell" v-tip="`Open the mount in ${fileManager()}`">Open</span>
+        <span class="cell" v-tip="'Upload'">Up</span>
+        <span /><span />
+      </div>
       <section v-for="dep in serverGroups" :key="dep.name">
         <div class="head row">
           <button
@@ -343,7 +438,11 @@ onBeforeUnmount(() => unlisten?.());
           >
             <Icon name="chevronRight" :size="10" class="muted chev" :class="{ open: !isFolded(dep.name) }" />
             <span class="section-title">{{ dep.name }}</span>
-            <span v-if="isFolded(dep.name)" class="muted small">{{ dep.items.length }}</span>
+            <span class="muted small">{{ dep.active ? `${dep.active} of ${dep.items.length} active` : dep.items.length }}</span>
+            <span v-if="dep.problems" class="red small">{{ plural(dep.problems, "problem") }}</span>
+          </button>
+          <button v-if="dep.above" class="link small" v-tip="'Show running connections in their group too (also in the eye menu)'" @click="toggleRunningInGroups">
+            {{ dep.above }} running above – show here too
           </button>
           <button
             v-if="serverGroupState(dep.items).connectable.length"
@@ -352,17 +451,12 @@ onBeforeUnmount(() => unlisten?.());
             @click="toggleServerGroup(dep.items)"
           >{{ serverGroupState(dep.items).allActive ? "Disconnect all" : "Connect all" }}</button>
         </div>
-        <div v-for="s in isFolded(dep.name) ? [] : dep.items" :key="s.id" class="item">
-          <ConnectRow
-            :server="s"
-            :drop-target="dropServer === s.id"
-            @log="(server, channel) => (log = { server, channel })"
-            @new-group="groupPrompt = { mode: 'new', server: $event }"
-            @port="(server, index) => (portEdit = { server, index })"
-            @mount-settings="mountEdit = $event"
-          />
+        <div v-for="s in isFolded(dep.name) ? [] : dep.rows" :key="s.id" class="item">
+          <ConnectRow :server="s" :drop-target="dropServer === s.id" :selected="selected === s.id" />
         </div>
       </section>
+    </div>
+    <ConnectDetails v-if="detailsOpen" class="pane" :class="{ over: !docked }" :style="{ width: `${PANE_WIDTH}px` }" :server="details" @close="closeDetails" />
     </div>
 
     <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
@@ -391,10 +485,23 @@ onBeforeUnmount(() => unlisten?.());
 .search { gap: 6px; padding: 0 8px; height: 26px; width: 220px; border-radius: 7px; background: var(--field); border: 0.5px solid var(--line); }
 .search input { border: none; background: none; box-shadow: none; padding: 0; height: 24px; flex: 1; }
 .blocker { padding: 0 14px 10px; }
-.list { flex: 1; padding: 0 16px 12px; background: var(--pane); }
+.body { position: relative; flex: 1; min-height: 0; display: flex; }
+.list { flex: 1; min-width: 0; padding: 0 16px 12px; background: var(--pane); }
+.pane { flex: none; }
+.pane.over { position: absolute; inset: 0 0 0 auto; z-index: 3; box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18); }
+.pressed { color: var(--accent); }
+.head { gap: 14px; }
+.head.plain { gap: 8px; border-bottom: none; }
+.running { display: flex; flex-direction: column; gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.tiles > * { position: relative; min-width: 0; }
+.tile-before::before, .tile-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.tile-before::before { left: -5px; }
+.tile-after::after { right: -5px; }
+.recent { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 12px; }
 .head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
 .item { border-bottom: 0.5px solid var(--line); }
-.colhead { position: sticky; top: 0; z-index: 1; height: 24px; background: var(--pane); border-bottom: 0.5px solid var(--line); color: var(--faint);
+.colhead { position: sticky; top: 0; z-index: 1; height: 24px; margin-top: 10px; background: var(--pane); border-bottom: 0.5px solid var(--line); color: var(--faint);
   font-size: 10.5px; }
 .colhead .l { text-transform: uppercase; font-weight: 600; letter-spacing: 0.02em; }
 .modal-intro { margin: 0 0 10px; }
@@ -404,15 +511,15 @@ onBeforeUnmount(() => unlisten?.());
 .connect-list.buttons-hover :deep(.crow .fx:has([aria-expanded="true"])) { opacity: 1; }
 .connect-list.hosts-always :deep(.crow .host) { opacity: 1; }
 .connect-list.hide-na :deep(.na-btn) { visibility: hidden; }
-.fav-item { display: flex; align-items: center; }
-.fav-item .sort-handle { margin-left: -2px; }
-.fav-row { flex: 1; min-width: 0; }
-.chips { gap: 4px; flex: none; }
+.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 0 12px 9px; }
+.filters .sep { width: 1px; height: 14px; margin: 0 3px; background: var(--line-strong); }
+.filters .clear { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.count { opacity: 0.7; }
+.chip.problem:not(.on) { color: var(--red); }
 .chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border: none; border-radius: 5px;
   background: var(--row-hover); color: var(--fg); font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .chip:hover { background: var(--line-strong); }
 .chip.on { background: var(--accent); color: #fff; }
-.kind-bar { gap: 8px; padding: 0 14px 8px; }
 .fold-head { gap: 5px; border: none; background: none; padding: 0; color: var(--fg); text-align: left; cursor: pointer; }
 .chev { transition: transform 0.12s; }
 .chev.open { transform: rotate(90deg); }

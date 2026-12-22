@@ -559,6 +559,14 @@ function connect(id: string) {
   });
 }
 function disconnect(id: string) {
+  // one module of a connection that was connected as a whole: the engine has a tunnel per module (ADR 0033)
+  const plus = id.lastIndexOf("+");
+  const whole = plus > 0 ? tunnels.get(id.slice(0, plus)) : undefined;
+  if (whole) {
+    const server = id.slice(0, plus);
+    tunnels.delete(server);
+    for (const f of servers.find((s) => s.id === server)?.forwards ?? []) tunnels.set(`${server}+${f.name}`, whole);
+  }
   tunnels.delete(id);
   changed();
 }
