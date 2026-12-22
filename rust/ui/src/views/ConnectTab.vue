@@ -1,15 +1,15 @@
 <script setup lang="ts">
-// Connect tab (ADR 0072): "Running now" with the next step of every module that is up, favorites as tiles, recent
+// Connect tab (ADR 0072, 0074): favorites as tiles, "Running now" with the next step of every module that is up, recent
 // modules, then the connections by group. Toolbar: filter, List / Map, view options, details, "End…"; below it the
 // filter chips with counts (lib/connectState.ts, kinds from lib/activeKinds.ts). The details pane is an extra beside
 // the list – the rows keep their width (lib/connectDetails.ts).
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { api, type FavoriteGroup, type LogChannel, type ServerView } from "../lib/api";
+import { api, type LogChannel, type ServerView } from "../lib/api";
 import { listenFileDrop } from "../lib/backend";
 import { groupServers, matchesFilter, plural } from "../lib/format";
 import { activeChips, NO_COUNTS } from "../lib/activeKinds";
 import { connectActionsKey } from "../lib/connectActions";
-import { closeDetails, detailsOpen, detailsServer, LIST_MIN, openDetails, PANE_WIDTH } from "../lib/connectDetails";
+import { closeDetails, closeEditor, detailsOpen, detailsServer, editedFavorite, LIST_MIN, openDetails, PANE_WIDTH } from "../lib/connectDetails";
 import { hasProblem, isRunning, matchesConnectFilter, type ConnectFilter, type FilterChip } from "../lib/connectState";
 import { recentRows } from "../lib/recent";
 import { LOCK_DISCONNECT_TIP } from "../lib/commands";
@@ -18,9 +18,11 @@ import { useSettings } from "../stores/settings";
 import ConnectDetails from "../components/connect/ConnectDetails.vue";
 import ConnectionMap from "../components/connect/ConnectionMap.vue";
 import ConnectRow from "../components/connect/ConnectRow.vue";
-import FavoriteTile from "../components/connect/FavoriteTile.vue";
+import FavoriteEditor from "../components/connect/FavoriteEditor.vue";
+import FavoriteEditRow from "../components/connect/FavoriteEditRow.vue";
+import FavoriteGhost from "../components/connect/FavoriteGhost.vue";
+import FavoriteStrip from "../components/connect/FavoriteStrip.vue";
 import ForwardPortField from "../components/connect/ForwardPortField.vue";
-import GroupNameModal from "../components/connect/GroupNameModal.vue";
 import MountSettingsModal from "../components/connect/MountSettingsModal.vue";
 import RecentChip from "../components/connect/RecentChip.vue";
 import RunningConnection from "../components/connect/RunningConnection.vue";
@@ -33,7 +35,6 @@ import Modal from "../components/ui/Modal.vue";
 import MenuButton, { type MenuItem } from "../components/ui/MenuButton.vue";
 import { fileManager } from "../lib/platform";
 import { phraseQuery } from "../lib/search";
-import { moved, useDragSort } from "../lib/dragSort";
 
 const emit = defineEmits<{ openServers: [] }>();
 const o = useOverview();
@@ -47,7 +48,6 @@ const filter = ref("");
 /** The chosen filter chip (a second click shows all again). */
 const chipFilter = ref<ConnectFilter | null>(null);
 const log = ref<{ server: string; channel: LogChannel } | null>(null);
-const groupPrompt = ref<{ mode: "new"; server?: string } | { mode: "rename"; group: FavoriteGroup } | null>(null);
 const dropServer = ref<string | null>(null);
 /** Local port of one module (chip menu → Local Port…) and your mount settings (mount chip → User and Mount Point…). */
 const portEdit = ref<{ server: string; index: number } | null>(null);
@@ -65,7 +65,6 @@ provide(connectActionsKey, {
   log: (server, channel) => (log.value = { server, channel }),
   port: (server, index) => (portEdit.value = { server, index }),
   mountSettings: (server) => (mountEdit.value = server),
-  newGroup: (entry) => (groupPrompt.value = { mode: "new", server: entry }),
   details: (server) => openDetails(server),
   toggleDetails: (server) => (selected.value === server ? closeDetails() : openDetails(server)),
 });
@@ -125,8 +124,14 @@ const tunnelActive = (s: ServerView) => s.tunnel.state === "connecting" || s.tun
 /** Ticked for Connect, or something of it is up. */
 const base = computed(() => o.servers.filter((s) => s.inConnect || tunnelActive(s) || isRunning(s)));
 const shown = computed(() => base.value.filter((s) => matchesFilter(s, filter.value) && matchesConnectFilter(chipFilter.value, s, o)));
-const running = computed(() => (showRunning.value ? shown.value.filter(isRunning) : []));
-const inRunningOnly = (s: ServerView) => showRunning.value && !runningInGroups.value && isRunning(s);
+/** The favorite being edited (ADR 0074): the list shows what can be added, nothing connects. */
+const edited = computed(() => o.data?.favorites.find((g) => g.id === editedFavorite.value) ?? null);
+// deleted elsewhere (another window), or the map was opened: nothing to edit any more
+watch([edited, view], ([g, v]) => {
+  if (editedFavorite.value && o.data && (!g || v === "map")) closeEditor();
+});
+const running = computed(() => (showRunning.value && !edited.value ? shown.value.filter(isRunning) : []));
+const inRunningOnly = (s: ServerView) => !edited.value && showRunning.value && !runningInGroups.value && isRunning(s);
 /** `items`: every connection of the group (counts, "Connect all"), `rows`: those listed here. */
 const serverGroups = computed(() =>
   groupServers(o.data?.groups ?? [], shown.value).map((g) => {
@@ -137,19 +142,20 @@ const serverGroups = computed(() =>
 /** Groups with a row to show: one whose connections all stand under "Running now" would be an empty title. */
 const listedGroups = computed(() => serverGroups.value.filter((g) => g.rows.length));
 const groups = computed(() => {
-  // favorite groups are no connections – a chip filter shows only the connections
-  if (chipFilter.value && chipFilter.value !== "favorites") return [];
+  // favorites are no connections – a chip filter shows only the connections; while one is edited all stay to choose
+  if (chipFilter.value && chipFilter.value !== "favorites" && !edited.value) return [];
   const all = o.data?.favorites ?? [];
   const query = phraseQuery(filter.value);
-  if (query.empty) return all;
+  if (query.empty || edited.value) return all;
   return all.filter((g) => query.matches(g.name) || o.membersOf(g).some((s) => matchesFilter(s, filter.value)));
 });
-const recent = computed(() => (showRecent.value && !filter.value.trim() && !chipFilter.value ? recentRows(o, 5) : []));
+const recent = computed(() => (showRecent.value && !edited.value && !filter.value.trim() && !chipFilter.value ? recentRows(o, 5) : []));
 
 // Details pane: beside the list while both fit, else over it – the rows are never squeezed for it
 const body = ref<HTMLElement | null>(null);
 const bodyWidth = ref(0);
-const docked = computed(() => bodyWidth.value >= LIST_MIN + PANE_WIDTH);
+// the editor needs the chips beside it reachable: the list gives way (its rows wrap)
+const docked = computed(() => !!edited.value || bodyWidth.value >= LIST_MIN + PANE_WIDTH);
 const watchSize = new ResizeObserver(([e]) => (bodyWidth.value = e?.contentRect.width ?? 0));
 watch(body, (el, old) => {
   if (old) watchSize.unobserve(old);
@@ -157,7 +163,7 @@ watch(body, (el, old) => {
 });
 onBeforeUnmount(() => watchSize.disconnect());
 const details = computed(() => (detailsServer.value ? (serverById(detailsServer.value) ?? null) : null));
-const selected = computed(() => (detailsOpen.value ? detailsServer.value : null));
+const selected = computed(() => (detailsOpen.value && !edited.value ? detailsServer.value : null));
 /** While the pane is open it follows the row that has the keyboard focus – a mouse press focuses the row too, its click
  *  decides on its own (`toggleDetails`). */
 function followFocus(e: FocusEvent) {
@@ -165,12 +171,6 @@ function followFocus(e: FocusEvent) {
   const id = e.target.closest("[data-connect-row]")?.getAttribute("data-connect-row");
   if (id) detailsServer.value = id;
 }
-// Favorites groups sort by drag and drop (handle left of the row) – only the full, unfiltered list
-const favSort = useDragSort((from, to) => {
-  const ids = moved(o.data?.favorites ?? [], from, to).map((g) => g.id);
-  void o.run(() => api.favoriteOrder(ids), "Could not sort the favorites");
-}, undefined, true);
-const canSortFavorites = computed(() => groups.value.length > 1 && groups.value.length === (o.data?.favorites.length ?? 0));
 // failures on screen start their time to fade (molecp_engine::failures) – also when the window comes back
 watch(() => o.failures.red, () => o.seeFailures(), { immediate: true });
 const onVisible = () => o.seeFailures();
@@ -265,14 +265,6 @@ function toggleServerGroup(servers: ServerView[]) {
   else void o.run(() => api.connectMany(connectable.map((s) => s.id)));
 }
 
-async function groupOk(name: string) {
-  const p = groupPrompt.value;
-  groupPrompt.value = null;
-  if (!p) return;
-  if (p.mode === "rename") await o.run(() => api.favoriteRename(p.group.id, name));
-  else await o.run(() => api.favoriteCreate(name, p.server));
-}
-
 // Files dropped from the OS file manager on an SFTP row → upload to its remote path.
 let unlisten: (() => void) | null = null;
 function serverAt(x: number, y: number): string | null {
@@ -325,10 +317,10 @@ onBeforeUnmount(() => unlisten?.());
       <button
         v-if="view === 'list' && o.data?.hasServers"
         class="btn"
-        :aria-pressed="detailsOpen"
-        :class="{ pressed: detailsOpen }"
+        :aria-pressed="detailsOpen && !edited"
+        :class="{ pressed: detailsOpen && !edited }"
         v-tip="'Details of a connection beside the list'"
-        @click="detailsOpen ? closeDetails() : openDetails()"
+        @click="detailsOpen && !edited ? closeDetails() : openDetails()"
       ><Icon name="info" :size="12" />Details</button>
       <MenuButton
         :items="endItems"
@@ -386,6 +378,7 @@ onBeforeUnmount(() => unlisten?.());
       data-connect-list
       @focusin="followFocus"
     >
+      <FavoriteStrip v-if="groups.length || (!filter.trim() && !chipFilter)" :groups="groups" />
       <section v-if="running.length">
         <div class="head row plain">
           <span class="section-title">Running now</span><span class="muted small grow">{{ plural(running.length, "connection") }}</span>
@@ -395,38 +388,11 @@ onBeforeUnmount(() => unlisten?.());
           <RunningConnection v-for="s in running" :key="s.id" :server="s" :drop-target="dropServer === s.id" :selected="selected === s.id" />
         </div>
       </section>
-      <section v-if="groups.length">
-        <div class="head row plain">
-          <span class="section-title grow">Favorites</span>
-          <button class="link small" @click="groupPrompt = { mode: 'new' }">New group…</button>
-        </div>
-        <div class="tiles" data-sort-list>
-          <div
-            v-for="(g, i) in groups"
-            :key="g.id"
-            data-sort-row
-            :class="{ 'sort-moving': favSort.state.value?.from === i, 'tile-before': favSort.lineBefore(i), 'tile-after': favSort.lineAfter(i) }"
-          >
-            <FavoriteTile :group="g" @rename="groupPrompt = { mode: 'rename', group: $event }">
-              <template v-if="canSortFavorites" #handle>
-                <button
-                  class="sort-handle"
-                  :class="{ active: favSort.state.value?.from === i }"
-                  v-tip="'Drag to sort (arrow keys)'"
-                  aria-label="Move favorites group"
-                  @pointerdown="favSort.start($event, i)"
-                  @keydown="favSort.key($event, i, groups.length)"
-                ><Icon name="grip" :size="12" /></button>
-              </template>
-            </FavoriteTile>
-          </div>
-        </div>
-      </section>
       <section v-if="recent.length" class="recent">
         <span class="muted small">Recent</span>
         <RecentChip v-for="r in recent" :key="r.key" :row="r" />
       </section>
-      <div v-if="listedGroups.length" class="cgrid colhead" aria-hidden="true">
+      <div v-if="listedGroups.length && !edited" class="cgrid colhead" aria-hidden="true">
         <span /><span /><span class="l">Connection</span><span class="l">Modules</span>
         <span class="cell" v-tip="'Terminal'">Shell</span>
         <span class="cell" v-tip="'File browser'">Files</span>
@@ -451,18 +417,20 @@ onBeforeUnmount(() => unlisten?.());
             {{ dep.above }} running above – show here too
           </button>
           <button
-            v-if="serverGroupState(dep.items).connectable.length"
+            v-if="!edited && serverGroupState(dep.items).connectable.length"
             class="link small"
             :disabled="!serverGroupState(dep.items).allActive && !!o.blocker"
             @click="toggleServerGroup(dep.items)"
           >{{ serverGroupState(dep.items).allActive ? "Disconnect all" : "Connect all" }}</button>
         </div>
         <div v-for="s in isFolded(dep.name) ? [] : dep.rows" :key="s.id" class="item">
-          <ConnectRow :server="s" :drop-target="dropServer === s.id" :selected="selected === s.id" />
+          <FavoriteEditRow v-if="edited" :server="s" :group="edited" />
+          <ConnectRow v-else :server="s" :drop-target="dropServer === s.id" :selected="selected === s.id" />
         </div>
       </section>
     </div>
-    <ConnectDetails v-if="detailsOpen" class="pane" :class="{ over: !docked }" :style="{ width: `${PANE_WIDTH}px` }" :server="details" @close="closeDetails" />
+    <FavoriteEditor v-if="edited" class="pane" :class="{ over: !docked }" :style="{ width: `${PANE_WIDTH}px` }" :group="edited" />
+    <ConnectDetails v-else-if="detailsOpen" class="pane" :class="{ over: !docked }" :style="{ width: `${PANE_WIDTH}px` }" :server="details" @close="closeDetails" />
     </div>
 
     <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
@@ -475,13 +443,7 @@ onBeforeUnmount(() => unlisten?.());
       <template #footer><button class="btn" @click="portEdit = null">Done</button></template>
     </Modal>
     <MountSettingsModal v-if="mountServer" :server="mountServer" @close="mountEdit = null" />
-    <GroupNameModal
-      v-if="groupPrompt"
-      :title="groupPrompt.mode === 'rename' ? 'Rename favorites group' : 'New favorites group'"
-      :initial="groupPrompt.mode === 'rename' ? groupPrompt.group.name : ''"
-      @ok="groupOk"
-      @cancel="groupPrompt = null"
-    />
+    <FavoriteGhost />
   </div>
 </template>
 
@@ -499,11 +461,6 @@ onBeforeUnmount(() => unlisten?.());
 .head { gap: 14px; }
 .head.plain { gap: 8px; border-bottom: none; }
 .running { display: flex; flex-direction: column; gap: 6px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-.tiles > * { position: relative; min-width: 0; }
-.tile-before::before, .tile-after::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); }
-.tile-before::before { left: -5px; }
-.tile-after::after { right: -5px; }
 .recent { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding-top: 12px; }
 .head { padding: 14px 0 4px; border-bottom: 0.5px solid var(--line); }
 .item { border-bottom: 0.5px solid var(--line); }

@@ -87,7 +87,7 @@ export function forwardItems(o: Store, s: ServerView, f: ForwardView, act: Conne
     action: () => act.port(s.id, f.index),
   });
   list.push({ divider: true });
-  list.push({ label: "Favorites…", icon: "star", checked: inAnyGroup(s, o.data?.favorites ?? [], f.key), action: favorites });
+  list.push({ label: "Favorites…", icon: "star", checked: inAnyGroup(o.data?.favorites ?? [], f.key), action: favorites });
   list.push({ label: "Show Log", icon: "log", disabled: !f.hasLog, action: () => act.log(f.key, "tunnel") });
   return list;
 }
@@ -117,7 +117,7 @@ export function mountItems(o: Store, s: ServerView, act: ConnectActions, favorit
     { label: "Browse Files", icon: "transfer", meta: s.sftp?.hostName, disabled: !!o.blocker, action: () => void o.run(() => api.openBrowser(s.id, true)) },
     { divider: true },
     { label: "User and Mount Point…", icon: "pencil", meta: s.sftp?.mountText || s.sftp?.defaultMount, action: () => act.mountSettings(s.id) },
-    { label: "Favorites…", icon: "star", checked: inAnyGroup(s, o.data?.favorites ?? [], `${s.id}:mount`), action: favorites },
+    { label: "Favorites…", icon: "star", checked: inAnyGroup(o.data?.favorites ?? [], `${s.id}:mount`), action: favorites },
     { label: "Show SFTP Log", icon: "log", disabled: !s.logs.mount, action: () => act.log(s.id, "mount") },
   ];
 }
@@ -147,7 +147,7 @@ export function aiItems(o: Store, s: ServerView, kind: AiSourceView["kind"], sou
     const closed = sources.filter((a) => a.state === "off").map((a) => a.id);
     list.push({ label: sources.length > 1 ? "Access All" : "Access", icon: "sparkles", disabled: !closed.length || !!o.blocker, action: () => aiAccess(o, closed) });
   }
-  const fav = sources.some((a) => inAnyGroup(s, o.data?.favorites ?? [], a.entry));
+  const fav = sources.some((a) => inAnyGroup(o.data?.favorites ?? [], a.entry));
   list.push({ label: "Favorites…", icon: "star", checked: fav, action: favorites });
   return list;
 }

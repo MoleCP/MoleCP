@@ -17,7 +17,7 @@ import { groupChecks, isProblem, showsCollapsed, summarize } from "../lib/monito
 import { reorderShown, SECTION_TITLE, sectionOrder, type PanelSection } from "../lib/panelSections";
 import { useDragSort } from "../lib/dragSort";
 import { recentRows } from "../lib/recent";
-import { memberRows } from "../lib/favoriteProgress";
+import type { MemberRow } from "../lib/favoriteProgress";
 import type { MonitorFolderView, SourcesSection } from "../lib/api";
 import { LOCK_DISCONNECT_TIP } from "../lib/commands";
 import { panelHits, type OwnAction, type PanelHit } from "../lib/panelSearch";
@@ -348,16 +348,19 @@ const endItems = computed<MenuItem[]>(() => {
 const startedFavorite = ref<string | null>(null);
 const expandedFavorite = computed(() => {
   // coming up – not an unmount, and not a lost mount that tries again on its own for minutes
-  const comingUp = (s: ServerView) =>
-    s.tunnel.state === "connecting" || (s.mount.state === "busy" && !s.mount.reconnecting && s.mount.message !== "Unmounting…") || s.ai.some((a) => a.state === "busy");
-  const busy = (d.value?.favorites ?? []).filter((g) => o.membersOf(g).some(comingUp));
+  const comingUp = (r: MemberRow) => {
+    if (r.state !== "busy" && r.state !== "queued") return false;
+    const mount = r.key.endsWith(":mount") ? o.byId.get(r.server)?.mount : undefined;
+    return !mount || r.state === "queued" || (!mount.reconnecting && mount.message !== "Unmounting…");
+  };
+  const busy = (d.value?.favorites ?? []).filter((g) => o.runOf(g) || o.rowsOf(g).some(comingUp));
   return busy.find((g) => g.id === startedFavorite.value) ?? busy[0] ?? null;
 });
 const touchProgress = computed(() => {
   const g = expandedFavorite.value;
   const text = d.value?.touch?.text;
   if (!g || !text) return null;
-  const rows = memberRows(o.membersOf(g), text, o.mountBlocker === null);
+  const rows = o.rowsOf(g);
   return rows.some((r) => r.touch) ? `${g.name}: ${rows.filter((r) => r.state === "done").length} of ${rows.length}` : null;
 });
 

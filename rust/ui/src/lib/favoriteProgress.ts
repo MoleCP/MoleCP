@@ -1,102 +1,102 @@
-// A favorite while it connects (ADR 0071 addendum 2026-12-22): one row per tunnel, mount and AI source of its members –
-// what is up, what logs in, what waits its turn. Only what the backend reports, no guess about touches to come.
-import type { AiSourceView, ServerView } from "./api";
+// A favorite as single modules (ADR 0071 addendum 2026-12-22, 0074): what is up, what logs in, what waits its turn –
+// the tile's segments and list, the panel, the tooltips. Only what the backend reports, no guess about touches to come.
+import type { IconName } from "../components/ui/Icon.vue";
+import type { FavoriteGroup, FavoriteRun, ServerView } from "./api";
+import { covers, favModules, memberEntry, opensWindow, windowName, type WindowKind } from "./favorites";
+import { plural } from "./format";
 import type { TipLine } from "./tip";
 
 /** The backend's text while a tunnel waits for another login (`overview.rs` WAITING_FOR_LOGIN). */
 const QUEUED = "Waiting for another login…";
 
 export interface MemberRow {
+  /** The module's own entry (`<server>+<module>`, …) – also when the favorite holds the whole connection. */
   key: string;
   server: string;
-  /** Module name and where it is reached ("mysql", "localhost:33238"). */
+  /** Module name and where it is reached ("mysql", ":33238"). */
   module: string;
   address: string;
   label: string;
+  icon: IconName;
   state: "done" | "busy" | "queued" | "idle" | "failed";
   text: string;
   /** This login asks for the touch right now. */
   touch: boolean;
-  /** Ends this login (Cancel) – null = nothing to end. */
-  cancel: { kind: "tunnel" | "mount"; id: string } | null;
+  window: WindowKind | null;
+  /** The favorite opens that window. */
+  opens: boolean;
 }
 
-/** @param members `overview.membersOf(group)` – partial members name only their part
- *  @param touch the touch notice's text (names the server it is for)
- *  @param mounts mounting is possible on this computer */
-export function memberRows(members: ServerView[], touch: string | null, mounts: boolean): MemberRow[] {
+/** @param touch the touch notice's text (names the server it is for)
+ *  @param mounts mounting is possible on this computer – else mounts are left out (they cannot start) */
+export function memberRows(g: FavoriteGroup, byId: Map<string, ServerView>, touch: string | null, mounts: boolean, run?: FavoriteRun): MemberRow[] {
   const rows: MemberRow[] = [];
-  for (const s of members) {
-    const touching = touch !== null && touch.split(/[^\w.+-]+/).includes(s.id);
-    const forwards = s.hasTunnel ? s.forwards.filter((f) => !f.off && f.portText !== "") : [];
-    for (const f of forwards) {
-      const t = f.tunnel;
-      const queued = t.state === "connecting" && t.message === QUEUED;
-      const busy = t.state === "connecting" && !queued;
+  const asked = touch?.split(/[^\w.+-]+/) ?? [];
+  const touched = new Set<string>();
+  for (const entry of g.serverIDs) {
+    const s = byId.get(memberEntry(entry).id);
+    if (!s) continue;
+    for (const m of favModules(s)) {
+      if (!m.ready || (m.entry !== entry && !covers(entry, m.entry)) || rows.some((r) => r.key === m.entry)) continue;
+      const part = memberEntry(m.entry).part;
+      if (part === "mount" && !mounts) continue;
+      const waits = m.state === "busy" && m.message === QUEUED;
+      const waiting = (m.state === "off" || m.state === "failed") && run?.waiting.includes(m.entry);
+      const state = m.state === "on" ? "done" : waits || waiting ? "queued" : m.state === "failed" ? "failed" : m.state === "busy" ? "busy" : "idle";
+      // one login asks at a time: the connection's first busy module
+      const touching = state === "busy" && asked.includes(s.id) && !touched.has(s.id);
+      if (touching) touched.add(s.id);
+      const up = part === "mount" ? "mounted" : part === "terminal" || part === "files" ? "logged in" : part === "ai" ? "open" : "connected";
       rows.push({
-        key: f.key,
+        key: m.entry,
         server: s.id,
-        module: f.label || f.target,
-        address: `localhost:${f.portText}`,
-        label: s.forwards.length > 1 || f.label ? `${s.id} · ${f.label || f.target}` : s.id,
-        state: t.state === "connected" ? "done" : t.state === "failed" ? "failed" : queued ? "queued" : busy ? "busy" : "idle",
-        text: t.state === "connected" ? "connected" : t.state === "failed" ? (t.message ?? "failed") : queued ? "next" : busy ? (t.message ?? "logging in") : "not started",
-        touch: busy && touching,
-        cancel: t.state === "connecting" ? { kind: "tunnel", id: f.key } : null,
+        module: m.label,
+        address: m.meta,
+        label: `${s.id} · ${m.label}`,
+        icon: m.icon,
+        state,
+        text: { done: up, queued: "waiting", failed: m.message || "failed", busy: m.message || "logging in", idle: "not connected" }[state],
+        touch: touching,
+        window: m.window,
+        opens: m.window !== null && opensWindow(g, m.entry),
       });
     }
-    if (s.sftp && mounts) {
-      const m = s.mount;
-      const busy = m.state === "busy";
-      rows.push({
-        key: `${s.id}:mount`,
-        server: s.id,
-        module: "mount",
-        address: s.sftp.mountPath ?? "",
-        label: `${s.id} · mount`,
-        state: m.state === "mounted" ? "done" : m.state === "failed" ? "failed" : busy ? "busy" : "idle",
-        text: m.state === "mounted" ? "mounted" : m.state === "failed" ? (m.message ?? "failed") : busy ? (m.message ?? "mounting") : "not started",
-        touch: busy && touching && !forwards.some((f) => f.tunnel.state === "connecting"),
-        cancel: busy && m.message !== "Unmounting…" ? { kind: "mount", id: s.id } : null,
-      });
-    }
-    for (const a of s.ai) rows.push(aiRow(s, a));
   }
   return rows;
 }
 
-function aiRow(s: ServerView, a: AiSourceView): MemberRow {
-  const state: MemberRow["state"] = a.state === "on" ? "done" : a.state === "busy" ? "busy" : "idle";
-  return {
-    key: a.id,
-    server: s.id,
-    module: `${a.module} (AI access)`,
-    address: "",
-    label: `${s.id} · ${a.module} (AI)`,
-    state,
-    text: state === "done" ? "open" : state === "busy" ? (a.message ?? "logging in") : (a.message ?? "not started"),
-    touch: false,
-    cancel: null,
-  };
+export const doneCount = (rows: MemberRow[]) => rows.filter((r) => r.state === "done").length;
+export const onItsWay = (r: MemberRow) => r.state === "busy" || r.state === "queued";
+
+/** What a click on the tile does – said before it happens (user, 2026-12-22: no surprise windows). */
+export function clickTip(g: FavoriteGroup, rows: MemberRow[], running: boolean): string {
+  if (!rows.length) return "Nothing to connect yet – click to choose what it starts";
+  if (running) return "Connecting… ▾ shows every login and Cancel";
+  const names = rows.filter((r) => r.opens && r.window).map((r) => windowName(r.window as WindowKind));
+  const windows = plural(names.length, "window");
+  const list = names.length ? `\n${names.join(", ")}` : "";
+  const open = rows.length - doneCount(rows);
+  if (!open) return names.length ? `All connected – click: show its ${windows}${list}` : "All connected";
+  const connect = `Click: connect ${open < rows.length ? `the other ${open}` : rows.length > 1 ? `all ${rows.length}` : "it"}`;
+  if (!names.length) return connect;
+  return g.openWindows === "manual" ? `${connect}\n${windows} open with ▾: ${names.join(", ")}` : `${connect} and open ${windows}${list}`;
 }
 
 const TIP_LINES = 24;
 const DOT = { done: "green", busy: "orange", queued: "orange", failed: "red", idle: "" } as const;
 
 /** Tooltip of a favorite: per connection its modules with address and state (user, 2026-12-22 – before, only the
- *  connection names). `mountBlocker`: why this computer cannot mount – those mounts are listed, but not counted. */
-export function memberTip(members: ServerView[], mountBlocker: string | null): TipLine[] {
+ *  connection names). `mountBlocker`: why this computer cannot mount – mounts are left out then. */
+export function memberTip(rows: MemberRow[], mountBlocker: string | null): TipLine[] {
   const lines: TipLine[] = [];
-  const rows = memberRows(members, null, true);
-  for (const id of new Set(members.map((s) => s.id))) {
+  for (const id of new Set(rows.map((r) => r.server))) {
     lines.push({ title: id });
-    const own = rows.filter((r) => r.server === id);
-    if (!own.length) lines.push({ text: "no tunnel, mount or AI access switched on" });
-    for (const r of own) {
+    for (const r of rows.filter((x) => x.server === id)) {
       lines.push({ dot: DOT[r.state], text: r.module, detail: [r.address, r.text].filter(Boolean).join(" · ") });
     }
   }
   if (lines.length > TIP_LINES) lines.splice(TIP_LINES, lines.length, { text: `… and ${lines.length - TIP_LINES} more lines` });
-  if (mountBlocker && members.some((s) => s.sftp)) lines.push({ title: "" }, { text: `SFTP mounts are not counted: ${mountBlocker}` });
+  if (!lines.length) lines.push({ text: "no tunnel, mount or AI access switched on" });
+  if (mountBlocker) lines.push({ title: "" }, { text: `SFTP mounts are not counted: ${mountBlocker}` });
   return lines;
 }

@@ -78,15 +78,7 @@ pub fn apply_renames(settings: &mut Settings, renames: &BTreeMap<String, String>
         })
         .collect();
     for group in &mut settings.favorite_groups {
-        for entry in &mut group.server_ids {
-            let (server, _) = molecp_catalog::favorites::member(entry);
-            if let Some(new) = renames
-                .get(server)
-                .and_then(|new| molecp_catalog::favorites::renamed_entry(entry, server, new))
-            {
-                *entry = new;
-            }
-        }
+        molecp_catalog::favorites::rename_server(group, renames);
     }
     settings.database_login_assignments = molecp_data::logins::renamed(&settings.database_login_assignments, renames);
     let plain = settings
@@ -694,6 +686,7 @@ mod tests {
             id: "g".into(),
             name: "G".into(),
             server_ids: vec!["old".into()],
+            ..FavoriteGroup::default()
         });
         s.database_login_assignments.insert("old".into(), "L".into());
         let renames = BTreeMap::from([("old".to_owned(), "new".to_owned())]);

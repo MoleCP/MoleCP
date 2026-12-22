@@ -1,38 +1,15 @@
 // Live state of the Connect tab and the panel: the engine's overview, refetched (throttled) on events.
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { api, type AiSourceView, type FavoriteGroup, type Overview, type ServerView } from "../lib/api";
+import { api, type FavoriteGroup, type Overview, type ServerView } from "../lib/api";
+import { doneCount, memberRows, onItsWay } from "../lib/favoriteProgress";
+import { aiCovers, memberEntry } from "../lib/favorites";
 import { onEvent, throttle } from "./events";
 
 export interface Toast {
   id: number;
   title: string;
   message: string;
-}
-
-/** A favorite member entry: `<id>` (whole connection), `<id>:tunnel`, `<id>:mount`, one module tunnel
- *  `<id>+<module>` (ADR 0033) or AI access `<id>:ai:<logs|files>[/<module>]` (ADR 0066 – never part of the whole
- *  connection). Connection names never contain ":" or "+". */
-export function memberEntry(entry: string): { id: string; part: "whole" | "tunnel" | "mount" | "module" | "ai" } {
-  const ai = entry.indexOf(":ai:");
-  if (ai > 0) return { id: entry.slice(0, ai), part: "ai" };
-  const plus = entry.lastIndexOf("+");
-  if (plus > 0) return { id: entry.slice(0, plus), part: "module" };
-  const m = /^(.*):(tunnel|mount)$/.exec(entry);
-  return m ? { id: m[1] ?? entry, part: m[2] as "tunnel" | "mount" } : { id: entry, part: "whole" };
-}
-
-/** The favorite entry of every AI source of a kind (the fold row's ☆, ADR 0066). */
-export const aiKindEntry = (server: string, kind: AiSourceView["kind"]) => `${server}:ai:${kind}`;
-
-/** An AI entry covers the source: the same kind, and all of it or the same module. */
-export function aiCovers(entry: string, a: AiSourceView): boolean {
-  const at = entry.indexOf(":ai:");
-  if (at <= 0) return false;
-  const rest = entry.slice(at + 4);
-  const slash = rest.indexOf("/");
-  const kind = slash < 0 ? rest : rest.slice(0, slash);
-  return kind === a.kind && (slash < 0 || rest.slice(slash + 1) === a.module);
 }
 
 /** What Connect and the menu bar show of a connection: modules switched off on this device are left out
@@ -162,9 +139,8 @@ export const useOverview = defineStore("overview", () => {
   const blocker = computed(() => data.value?.connectionBlocker ?? null);
   const mountBlocker = computed(() => data.value?.mountBlocker ?? null);
 
-  /** Members of a favorite – an entry is a whole connection or only its tunnel / mount (`<id>:tunnel`, `<id>:mount`,
-   *  ADR 0033) or AI access (ADR 0066); a partial member is returned without the other parts, so progress and "active"
-   *  count only that. AI access counts only in AI entries. */
+  /** The connections of a favorite, once per entry and only with the part it names – for filters and searches. What is
+   *  up is counted per module (`rowsOf`). */
   const membersOf = (g: FavoriteGroup): ServerView[] => g.serverIDs.flatMap(memberView);
   /** One member entry (favorites, the panel's recent rows – ADR 0071) as the part of its connection it names; [] when
    *  the connection or module is gone or switched off. */
@@ -182,6 +158,13 @@ export const useOverview = defineStore("overview", () => {
       }];
     }
     const s: ServerView = { ...full, ai: [] };
+    if (part === "terminal" || part === "files") {
+      return [{
+        ...s, forwards: [], hasTunnel: false, canForward: false, sftp: null,
+        tunnel: { state: "disconnected" as const }, mount: { ...s.mount, state: "unmounted" as const },
+        modules: { ...s.modules, mount: false },
+      }];
+    }
     if (part === "tunnel") return [{ ...s, sftp: null, modules: { ...s.modules, mount: false } }];
     if (part === "module") {
       const f = s.forwards.find((x) => x.key === entry);
@@ -205,16 +188,14 @@ export const useOverview = defineStore("overview", () => {
     ).length;
     return { connected, total: members.length };
   }
-  const groupPartlyActive = (g: FavoriteGroup) => membersOf(g).some((s) => tunnelActive(s) || s.mount.state === "mounted" || aiOpen(s));
-  const groupBusy = (g: FavoriteGroup) =>
-    membersOf(g).some((s) => s.tunnel.state === "connecting" || s.mount.state === "busy" || s.ai.some((a) => a.state === "busy"));
+  const runOf = (g: FavoriteGroup) => data.value?.favoriteRuns.find((r) => r.group === g.id);
+  /** A favorite as single modules with their state (ADR 0074). */
+  const rowsOf = (g: FavoriteGroup) => memberRows(g, connectById.value, data.value?.touch?.text ?? null, mountBlocker.value === null, runOf(g));
+  const groupPartlyActive = (g: FavoriteGroup) => rowsOf(g).some((r) => r.state === "done" || r.state === "busy");
+  const groupBusy = (g: FavoriteGroup) => !!runOf(g) || rowsOf(g).some(onItsWay);
   function groupActive(g: FavoriteGroup): boolean {
-    const m = membersOf(g);
-    const t = m.filter((s) => s.hasTunnel);
-    const mo = m.filter(countsMount);
-    const ai = m.filter((s) => s.ai.length > 0);
-    if (!t.length && !mo.length && !ai.length) return false;
-    return t.every(tunnelActive) && mo.every((s) => s.mount.state === "mounted") && ai.every(aiAllOpen);
+    const rows = rowsOf(g);
+    return rows.length > 0 && doneCount(rows) === rows.length;
   }
   const isFavorite = (s: ServerView) => (data.value?.favorites ?? []).some((g) => g.serverIDs.some((e) => memberEntry(e).id === s.id));
   const isActive = (s: ServerView) => tunnelActive(s) || s.mount.state === "mounted" || s.session.state === "ready" || aiOpen(s);
@@ -259,7 +240,7 @@ export const useOverview = defineStore("overview", () => {
   return {
     failures, seeFailures,
     data, error, toasts, lockRemaining, locked, servers, byId, blocker, mountBlocker, iconProgress,
-    start, refresh, run, pushToast, dismissToast, membersOf, memberView, progress, groupPartlyActive, groupBusy, groupActive,
+    start, refresh, run, pushToast, dismissToast, membersOf, memberView, runOf, rowsOf, progress, groupPartlyActive, groupBusy, groupActive,
     isFavorite, isActive, tunnelActive, aiOpen,
   };
 });

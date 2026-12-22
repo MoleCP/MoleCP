@@ -27,6 +27,7 @@ use crate::core::AppCore;
 pub mod ai;
 pub mod browser;
 pub mod diagnostics;
+pub mod favorites;
 pub mod known_hosts;
 pub mod overview;
 pub mod personal;
@@ -69,6 +70,9 @@ pub const COMMANDS: &[&str] = &[
     "network_run_stop",
     "group_connect",
     "group_disconnect",
+    "group_cancel",
+    "group_show",
+    "group_switch",
     "ai_access",
     "ai_end_access",
     "ai_end_all",
@@ -103,7 +107,11 @@ pub const COMMANDS: &[&str] = &[
     "favorite_rename",
     "favorite_delete",
     "favorite_order",
-    "favorite_toggle",
+    "favorite_put",
+    "favorite_remove",
+    "favorite_entries_order",
+    "favorite_windows",
+    "favorite_duplicate",
     // file browser
     "browser_state",
     "browser_connect",
@@ -159,6 +167,9 @@ pub fn handler() -> Handler {
         network_run_stop,
         group_connect,
         group_disconnect,
+        group_cancel,
+        group_show,
+        group_switch,
         ai_access,
         ai_end_access,
         ai_end_all,
@@ -192,7 +203,11 @@ pub fn handler() -> Handler {
         favorite_rename,
         favorite_delete,
         favorite_order,
-        favorite_toggle,
+        favorite_put,
+        favorite_remove,
+        favorite_entries_order,
+        favorite_windows,
+        favorite_duplicate,
         browser_state,
         browser_connect,
         browser_disconnect,
@@ -367,120 +382,6 @@ fn state_changed(core: &AppCore) {
 
 // MARK: Actions shared with the tray
 
-/// Tunnels + mounts of a favorites group (`Favorites.connect`): tunnels that are not running, SFTP endpoints that
-/// are not mounted (only when mounting is possible).
-pub fn connect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
-    check_blocker(core)?;
-    let settings = core.settings();
-    let group = settings
-        .favorite_groups
-        .iter()
-        .find(|g| g.id == group_id)
-        .ok_or("This favorites group no longer exists")?;
-    let catalog = core.catalog();
-    let view = View::new(&catalog, &settings);
-    let snapshot = core.engine.snapshot();
-    // each entry is a whole connection, its tunnels / mount, or one module tunnel `<server>+<module>` (ADR 0033)
-    let members: Vec<(&ServerEntry, fav::Part, &str)> = group
-        .server_ids
-        .iter()
-        .filter_map(|e| {
-            let (id, part) = fav::member(e);
-            catalog.selectable().find(|s| s.id == id).map(|s| (s, part, e.as_str()))
-        })
-        .collect();
-    let tunnels: Vec<String> = members
-        .iter()
-        .filter(|(s, part, _)| part.includes_tunnel() && view.has_tunnel(s))
-        .map(|(s, _, entry)| fav::module_tunnel(entry).map_or_else(|| s.id.clone(), str::to_owned))
-        .filter(|id| !core.engine.is_active(id))
-        .collect();
-    core.engine.connect_all(&tunnels);
-    if snapshot.mount_blocker.is_none() {
-        for (s, _, _) in members
-            .iter()
-            .filter(|(s, part, entry)| part.includes_mount() && fav::module_tunnel(entry).is_none() && s.sftp.is_some())
-        {
-            let status = snapshot
-                .servers
-                .iter()
-                .find(|x| x.id == s.id)
-                .and_then(|x| x.mount.clone());
-            if matches!(status, None | Some(MountStatus::Unmounted | MountStatus::Failed { .. })) {
-                core.engine.mount(&s.id);
-            }
-        }
-    }
-    // AI access (ADR 0066) logs in one source after another – off this thread, errors as an alert
-    let ai: Vec<String> = ai::members(core, &group.server_ids)
-        .into_iter()
-        .filter(|a| a.state == "off")
-        .map(|a| a.id)
-        .collect();
-    if !ai.is_empty() {
-        let app = core.app.clone();
-        let name = group.name.clone();
-        std::thread::spawn(move || {
-            let Some(core) = app.try_state::<AppCore>() else { return };
-            if let Err(message) = ai::access(&core, &ai) {
-                let _ = app.emit(
-                    "engine",
-                    Event::Alert {
-                        title: format!("AI access of “{name}” failed"),
-                        message,
-                    },
-                );
-            }
-        });
-    }
-    Ok(())
-}
-
-pub fn disconnect_group(core: &AppCore, group_id: &str) -> CmdResult<()> {
-    let settings = core.settings();
-    let group = settings
-        .favorite_groups
-        .iter()
-        .find(|g| g.id == group_id)
-        .ok_or("This favorites group no longer exists")?;
-    let snapshot = core.engine.snapshot();
-    for entry in &group.server_ids {
-        let (id, part) = fav::member(entry);
-        if part == fav::Part::Ai {
-            continue;
-        }
-        let Some(status) = snapshot.servers.iter().find(|s| s.id == id) else {
-            continue;
-        };
-        if let Some(key) = fav::module_tunnel(entry) {
-            if core.engine.is_active(key) {
-                core.engine.disconnect(key);
-            }
-            continue;
-        }
-        if part.includes_tunnel() && core.engine.is_active(&status.id) {
-            core.engine.disconnect(&status.id);
-        }
-        if part.includes_mount()
-            && matches!(
-                status.mount,
-                Some(MountStatus::Mounted | MountStatus::Mounting { .. } | MountStatus::WaitingForKey)
-            )
-        {
-            core.engine.unmount(&status.id);
-        }
-    }
-    let ai: Vec<String> = ai::members(core, &group.server_ids)
-        .into_iter()
-        .filter(overview::AiSourceView::is_open)
-        .map(|a| a.id)
-        .collect();
-    if !ai.is_empty() {
-        ai::end_access(core, &ai)?;
-    }
-    Ok(())
-}
-
 /// One click on a server (panel search Return, tray group item): the tunnel if it has one, else the mount.
 pub fn toggle_server(core: &AppCore, id: &str) -> CmdResult<()> {
     let entry = server(core, id)?;
@@ -525,6 +426,7 @@ fn close_terminals(core: &AppCore) {
 /// "End everything" of the panel's Running now and the tray menus (ADR 0071 addendum 2026-12-22): tunnels, mounts,
 /// terminals and AI access – file browser windows stay, like with the four single actions.
 pub fn end_all(core: &AppCore) {
+    core.favorite_runs.cancel_all();
     core.engine.disconnect_all();
     unmount_everything(core);
     close_terminals(core);
@@ -559,6 +461,7 @@ pub fn lock(core: &AppCore) {
 /// "Lock and Disconnect" of the panel, the Connect page and the tray menus: like pulling the security key, but for
 /// every connection whatever it logs in with – and AI access, else an assistant would ask for a new login at once.
 pub fn lock_disconnect(core: &AppCore) {
+    core.favorite_runs.cancel_all();
     core.auth.lock_now();
     ai::end_all(core);
     core.engine.disconnect_everything();
@@ -872,6 +775,7 @@ async fn network_run_stop(app: AppHandle) -> CmdResult<()> {
 #[tauri::command]
 async fn tunnels_disconnect_all(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core| {
+        core.favorite_runs.cancel_all();
         core.engine.disconnect_all();
         Ok(())
     })
@@ -879,13 +783,31 @@ async fn tunnels_disconnect_all(app: AppHandle) -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn group_connect(app: AppHandle, group: String) -> CmdResult<()> {
-    blocking(app, move |core| connect_group(core, &group)).await
+async fn group_connect(app: AppHandle, group: String, rest: Option<bool>) -> CmdResult<()> {
+    blocking(app, move |core| favorites::start(core, &group, rest.unwrap_or(false))).await
 }
 
 #[tauri::command]
 async fn group_disconnect(app: AppHandle, group: String) -> CmdResult<()> {
-    blocking(app, move |core| disconnect_group(core, &group)).await
+    blocking(app, move |core| favorites::end(core, &group)).await
+}
+
+/// "Cancel" of a starting favorite: what is up stays.
+#[tauri::command]
+async fn group_cancel(app: AppHandle, group: String) -> CmdResult<()> {
+    blocking(app, move |core| favorites::cancel(core, &group)).await
+}
+
+/// Opens the windows of a favorite again, or the one of `entry`.
+#[tauri::command]
+async fn group_show(app: AppHandle, group: String, entry: Option<String>) -> CmdResult<()> {
+    blocking(app, move |core| favorites::show(core, &group, entry.as_deref())).await
+}
+
+/// Connects / ends one member of a favorite.
+#[tauri::command]
+async fn group_switch(app: AppHandle, group: String, entry: String, on: bool) -> CmdResult<()> {
+    blocking(app, move |core| favorites::switch(core, &group, &entry, on)).await
 }
 
 /// "Access" / "Access all" of AI sources in Connect and the menu bar (ADR 0066).
@@ -1109,23 +1031,23 @@ async fn activate_first_search_result(app: AppHandle, query: String) -> CmdResul
 /// never from the web view – a page can't make the app open anything else.
 #[tauri::command]
 async fn forward_open(app: AppHandle, server: String, index: usize) -> CmdResult<()> {
-    blocking(app, move |core| {
-        use tauri_plugin_opener::OpenerExt as _;
-        let entry = self::server(core, &server)?;
-        let url = entry
-            .forwards
-            .get(index)
-            .and_then(|f| f.open.clone())
-            .ok_or_else(|| format!("{server}: this forward has no address to open"))?;
-        if !molecp_core::connections::is_web_url(&url) {
-            return Err(format!("{server}: only http:// or https:// addresses are opened"));
-        }
-        core.app
-            .opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| format!("Could not open the address: {e}"))
-    })
-    .await
+    blocking(app, move |core| open_forward(core, &server, index)).await
+}
+
+fn open_forward(core: &AppCore, server: &str, index: usize) -> CmdResult<()> {
+    let entry = self::server(core, server)?;
+    let url = entry
+        .forwards
+        .get(index)
+        .and_then(|f| f.open.clone())
+        .ok_or_else(|| format!("{server}: this forward has no address to open"))?;
+    if !molecp_core::connections::is_web_url(&url) {
+        return Err(format!("{server}: only http:// or https:// addresses are opened"));
+    }
+    core.app
+        .opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("Could not open the address: {e}"))
 }
 
 #[tauri::command]
@@ -1458,16 +1380,38 @@ async fn favorite_delete(app: AppHandle, group: String) -> CmdResult<()> {
     .await
 }
 
+/// Adds a member entry (`<id>`, `<id>+<module>`, `<id>:mount`, `<id>:terminal`, … – ADR 0033, 0066, 0074) or changes
+/// its place (`index` = the gap in the current list) and window.
 #[tauri::command]
-async fn favorite_toggle(app: AppHandle, group: String, server: String) -> CmdResult<()> {
-    blocking(app, move |core| {
-        check_group(core, &group)?;
-        // `server` is a member entry: `<id>`, `<id>:tunnel` or `<id>:mount`
-        self::server(core, fav::member(&server).0)?;
-        core.update_settings(|s| personal::edit_groups(s, |g| fav::toggle(g, &group, &server)));
-        Ok(())
-    })
-    .await
+async fn favorite_put(
+    app: AppHandle,
+    group: String,
+    entry: String,
+    open: Option<bool>,
+    index: Option<usize>,
+) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| favorites::put(core, &group, &entry, open, index)).await
+}
+
+#[tauri::command]
+async fn favorite_remove(app: AppHandle, group: String, entry: String) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| favorites::remove(core, &group, &entry)).await
+}
+
+/// The members in a new order: `entries` = every entry once.
+#[tauri::command]
+async fn favorite_entries_order(app: AppHandle, group: String, entries: Vec<String>) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| favorites::order(core, &group, &entries)).await
+}
+
+#[tauri::command]
+async fn favorite_windows(app: AppHandle, group: String, windows: fav::OpenWindows) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| favorites::set_windows(core, &group, windows)).await
+}
+
+#[tauri::command]
+async fn favorite_duplicate(app: AppHandle, group: String) -> CmdResult<FavoriteGroup> {
+    blocking(app, move |core| favorites::duplicate(core, &group)).await
 }
 
 // MARK: File browser
@@ -1797,6 +1741,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 84);
+        assert_eq!(COMMANDS.len(), 91);
     }
 }

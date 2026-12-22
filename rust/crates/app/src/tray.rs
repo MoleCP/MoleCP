@@ -486,40 +486,79 @@ mod model {
         }
     }
 
-    fn member(s: &ServerView) -> MemberStatus {
-        MemberStatus {
-            has_tunnel: s.has_tunnel,
-            has_sftp: s.modules.mount,
-            tunnel_active: s.tunnel_active(),
-            tunnel_connected: s.tunnel.state == "connected",
-            tunnel_connecting: s.tunnel.state == "connecting",
-            mounted: s.mounted(),
-            mount_busy: s.mount.state == "busy",
-            ..MemberStatus::default()
+    /// The modules a favorite entry stands for, one status each – what the tile and the panel count too (ADR 0074).
+    fn members(s: &ServerView, entry: &str) -> Vec<MemberStatus> {
+        let part = fav::member(entry).1;
+        let mut list = Vec::new();
+        if part.includes_tunnel() {
+            let only = fav::module_tunnel(entry);
+            for f in &s.forwards {
+                if f.off || f.port_text.is_empty() || only.is_some_and(|k| k != f.key) {
+                    continue;
+                }
+                list.push(MemberStatus {
+                    has_tunnel: true,
+                    tunnel_active: matches!(f.tunnel.state, "connecting" | "connected"),
+                    tunnel_connected: f.tunnel.state == "connected",
+                    tunnel_connecting: f.tunnel.state == "connecting",
+                    ..MemberStatus::default()
+                });
+            }
         }
+        if part.includes_mount() && s.modules.mount {
+            list.push(MemberStatus {
+                has_sftp: true,
+                mounted: s.mounted(),
+                mount_busy: s.mount.state == "busy",
+                ..MemberStatus::default()
+            });
+        }
+        if let Some((_, ai)) = fav::ai_member(entry) {
+            list.extend(
+                s.ai.iter()
+                    .filter(|a| ai.covers(ai_kind(a.kind), &a.module))
+                    .map(|a| MemberStatus {
+                        has_ai: true,
+                        ai_open: a.is_open(),
+                        ai_busy: a.state == "busy",
+                        ..MemberStatus::default()
+                    }),
+            );
+        }
+        let login = |there: bool, up: bool, busy: bool| {
+            there.then_some(MemberStatus {
+                has_login: true,
+                login_up: up,
+                login_busy: busy,
+                ..MemberStatus::default()
+            })
+        };
+        if part == fav::Part::Terminal {
+            let busy = s.session.terminal_requested && s.session.state == "connecting";
+            list.extend(login(s.modules.terminal, s.session.terminal_ready, busy));
+        }
+        if let Some((_, files)) = fav::files_member(entry) {
+            let (there, state) = match files {
+                fav::FilesMember::Own => {
+                    let there = s.file_modules.iter().any(|m| !m.named && !m.mount && !m.scp && !m.off);
+                    (there, s.browser.ssh)
+                }
+                fav::FilesMember::Endpoint => (s.modules.mount, s.browser.sftp),
+                fav::FilesMember::Module(name) => {
+                    let m = s.file_modules.iter().find(|m| m.named && m.key == name && !m.off);
+                    (m.is_some(), m.and_then(|m| m.browser))
+                }
+            };
+            list.extend(login(there, state == Some("ready"), state == Some("connecting")));
+        }
+        list
     }
 
-    /// An AI entry (`<server>:ai:<kind>[/<module>]`, ADR 0066): the sources it covers.
-    fn ai_member(s: &ServerView, entry: &str) -> MemberStatus {
-        let covered: Vec<_> = fav::ai_member(entry)
-            .map(|(_, m)| {
-                s.ai.iter()
-                    .filter(|a| {
-                        let kind = if a.kind == fav::AiKind::Logs.as_str() {
-                            fav::AiKind::Logs
-                        } else {
-                            fav::AiKind::Files
-                        };
-                        m.covers(kind, &a.module)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        MemberStatus {
-            has_ai: !covered.is_empty(),
-            ai_open: !covered.is_empty() && covered.iter().all(|a| a.is_open()),
-            ai_busy: covered.iter().any(|a| a.state == "busy"),
-            ..MemberStatus::default()
+    fn ai_kind(kind: &str) -> fav::AiKind {
+        if kind == fav::AiKind::Logs.as_str() {
+            fav::AiKind::Logs
+        } else {
+            fav::AiKind::Files
         }
     }
 
@@ -554,26 +593,7 @@ mod model {
                 let members: Vec<MemberStatus> = g
                     .server_ids
                     .iter()
-                    .filter_map(|e| {
-                        let (id, part) = fav::member(e);
-                        let s = o.server(id)?;
-                        if part == fav::Part::Ai {
-                            return Some(ai_member(s, e));
-                        }
-                        // one module tunnel `<server>+<module>`: only its state counts (ADR 0033)
-                        Some(
-                            match fav::module_tunnel(e).and_then(|k| s.forwards.iter().find(|f| f.key == k)) {
-                                Some(f) => MemberStatus {
-                                    has_tunnel: !f.port_text.is_empty(),
-                                    tunnel_active: matches!(f.tunnel.state, "connecting" | "connected"),
-                                    tunnel_connected: f.tunnel.state == "connected",
-                                    tunnel_connecting: f.tunnel.state == "connecting",
-                                    ..MemberStatus::default()
-                                },
-                                None => member(s).limited_to(part),
-                            },
-                        )
-                    })
+                    .flat_map(|e| o.server(fav::member(e).0).map(|s| members(s, e)).unwrap_or_default())
                     .collect();
                 let progress = fav::connection_progress(&members, mount_blocked);
                 Favorite {
@@ -989,9 +1009,9 @@ mod linux {
                             let id = id.clone();
                             act(&t.app, move |c| {
                                 if on {
-                                    connect::disconnect_group(c, &id)
+                                    connect::favorites::end(c, &id)
                                 } else {
-                                    connect::connect_group(c, &id)
+                                    connect::favorites::start(c, &id, false)
                                 }
                             });
                         }),
@@ -1301,8 +1321,8 @@ mod native {
         let Some((action, argument)) = parse(id) else { return };
         let arg = argument.to_owned();
         match action {
-            Action::GroupOn => act(app, move |c| connect::connect_group(c, &arg)),
-            Action::GroupOff => act(app, move |c| connect::disconnect_group(c, &arg)),
+            Action::GroupOn => act(app, move |c| connect::favorites::start(c, &arg, false)),
+            Action::GroupOff => act(app, move |c| connect::favorites::end(c, &arg)),
             Action::Toggle => act(app, move |c| connect::toggle_server(c, &arg)),
             Action::Disconnect => act(app, move |c| {
                 c.engine.disconnect(&arg);
@@ -1749,6 +1769,7 @@ mod tests {
             network_run: None,
             outages: 0,
             declined_unlock: Vec::new(),
+            favorite_runs: Vec::new(),
         }
     }
 
@@ -1770,6 +1791,7 @@ mod tests {
             id: "G".into(),
             name: "Daily".into(),
             server_ids: vec!["s1".into()],
+            ..FavoriteGroup::default()
         });
         let inputs = inputs();
         let o = overview::build(&catalog, &settings, &inputs);
@@ -1828,11 +1850,8 @@ mod tests {
             ..calling
         };
         let m = super::model::build(&overview::build(&catalog, &ai_settings, &ai_inputs), "Beta");
-        assert_eq!(
-            m.favorites[0].label, "Daily (0/2)",
-            "all logs: one of two open → not up"
-        );
-        assert!(!m.favorites[0].checked, "AI access counts only when fully open");
+        assert_eq!(m.favorites[0].label, "Daily (1/3)", "all logs count one by one");
+        assert!(m.favorites[0].checked);
         assert_eq!(m.status, "0 tunnels · 1 open for AI");
         assert_eq!(m.active[0].id, "s1", "an open AI source makes the connection active");
         ai_settings.favorite_groups[0].server_ids = vec!["s1:ai:logs/a".into()];

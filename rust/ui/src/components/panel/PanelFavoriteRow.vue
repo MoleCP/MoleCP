@@ -3,7 +3,7 @@
 // (`expanded` – ADR 0071 addendum 2026-12-22) also a progress bar, one line per member and Cancel.
 import { computed } from "vue";
 import { api, type FavoriteGroup } from "../../lib/api";
-import { memberRows, memberTip } from "../../lib/favoriteProgress";
+import { doneCount, memberTip } from "../../lib/favoriteProgress";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import Spinner from "../ui/Spinner.vue";
@@ -12,38 +12,27 @@ import Switch from "../ui/Switch.vue";
 const props = defineProps<{ group: FavoriteGroup; expanded?: boolean }>();
 const emit = defineEmits<{ started: [] }>();
 const o = useOverview();
-const p = computed(() => o.progress(o.membersOf(props.group)));
+const all = computed(() => o.rowsOf(props.group));
 const partly = computed(() => o.groupPartlyActive(props.group));
-const rows = computed(() => (props.expanded ? memberRows(o.membersOf(props.group), o.data?.touch?.text ?? null, o.mountBlocker === null) : []));
-/** While connecting the numbers count the lines below, else the connections. */
-const shown = computed(() => (rows.value.length ? { connected: rows.value.filter((r) => r.state === "done").length, total: rows.value.length } : p.value));
-const cancellable = computed(() => rows.value.filter((r) => r.cancel));
+const busy = computed(() => o.groupBusy(props.group));
+const rows = computed(() => (props.expanded ? all.value : []));
+const shown = computed(() => ({ connected: doneCount(all.value), total: all.value.length }));
 function toggle(on: boolean) {
   if (on) emit("started");
   void o.run(() => (on ? api.connectGroup(props.group.id) : api.disconnectGroup(props.group.id)));
 }
-/** Ends what is not up yet, the waiting ones first – else ending the running login would start the next. */
-function cancel() {
-  const list = [...cancellable.value].sort((a, b) => Number(a.state === "busy") - Number(b.state === "busy"));
-  void o.run(async () => {
-    for (const { cancel: c } of list) {
-      if (c?.kind === "tunnel") await api.disconnect(c.id);
-      else if (c) await api.unmount(c.id);
-    }
-  });
-}
 </script>
 
 <template>
-  <div class="frow" v-tip="memberTip(o.membersOf(group), o.mountBlocker)">
+  <div class="frow" v-tip="memberTip(all, o.mountBlocker)">
     <Icon name="star" filled class="star" />
     <span class="ellipsis">{{ group.name }}</span>
     <span class="spacer" />
-    <button v-if="cancellable.length" class="link small" v-tip="'Stops the logins still to come – what is connected stays'" @click="cancel">Cancel</button>
-    <Spinner v-else-if="o.groupBusy(group)" :size="10" />
+    <button v-if="expanded && busy" class="link small" v-tip="'Stops the logins still to come – what is connected stays'" @click="o.run(() => api.cancelGroup(group.id))">Cancel</button>
+    <Spinner v-else-if="busy" :size="10" />
     <span class="small digits" :class="shown.total > 0 && shown.connected === shown.total ? 'green' : 'muted'">{{ shown.connected }}/{{ shown.total }}</span>
     <span class="sw">
-      <Switch small :model-value="partly" :disabled="p.total === 0 || (!!o.blocker && !partly)" @update:model-value="toggle" />
+      <Switch small :model-value="partly" :disabled="shown.total === 0 || (!!o.blocker && !partly)" @update:model-value="toggle" />
     </span>
   </div>
   <div v-if="rows.length" class="members">

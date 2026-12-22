@@ -93,7 +93,7 @@ function paletteHit(e: PaletteEntry): PanelHit {
     title: e.group === "Go to" ? `Open ${e.title}` : e.title,
     detail: e.detail ?? (favorite ? "favorite" : ""),
     icon: e.icon,
-    verb: favorite ? (e.id.endsWith(":off") ? "disconnect" : "connect") : e.group === "Actions" ? "run" : "open",
+    verb: favorite ? (e.id.endsWith(":off") ? "disconnect" : e.id.endsWith(":show") ? "show" : "connect") : e.group === "Actions" ? "run" : "open",
     run: e.run,
   };
 }

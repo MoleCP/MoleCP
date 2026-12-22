@@ -5,14 +5,43 @@ use molecp_core::text::trim_blank;
 use serde::{Deserialize, Serialize};
 
 /// User-defined group of servers (not in connections.yaml). Stored JSON:
-/// `{"id":"<UUID>","name":"…","serverIDs":["…"]}`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// `{"id":"<UUID>","name":"…","serverIDs":["…"],"open":["…"],"openWindows":"together"}` – the last two are missing in
+/// groups saved before ADR 0074.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FavoriteGroup {
     /// UUID string (stored ids may be upper case).
     pub id: String,
     pub name: String,
+    /// Member entries in the order they start.
     #[serde(rename = "serverIDs")]
     pub server_ids: Vec<String>,
+    /// Entries (module tunnels, mounts) whose window opens after connecting: Data tab, web page or file manager. A
+    /// terminal / file browser entry always opens its window and is not listed here (ADR 0074).
+    #[serde(default)]
+    pub open: Vec<String>,
+    /// When those windows open.
+    #[serde(default, rename = "openWindows")]
+    pub open_windows: OpenWindows,
+}
+
+impl FavoriteGroup {
+    /// The entry opens a window once it is up.
+    pub fn opens(&self, entry: &str) -> bool {
+        matches!(member(entry).1, Part::Terminal | Part::Files) || self.open.iter().any(|e| e == entry)
+    }
+}
+
+/// When a favorite opens its windows (ADR 0074).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenWindows {
+    /// All of them at the end – no window takes the keyboard while another login still asks for a PIN.
+    #[default]
+    Together,
+    /// Each as soon as its connection is up.
+    Each,
+    /// Only by a click on the tile or in its list.
+    Manual,
 }
 
 /// UUID text: 8-4-4-4-12 hex digits, any case.
@@ -29,13 +58,17 @@ pub fn is_uuid(text: &str) -> bool {
 /// `serverIDs` as `<server>` (whole connection), `<server>:tunnel` or `<server>:mount` – `:` never occurs in a name.
 /// AI access to log / file sources (ADR 0066) is a part of its own: `<server>:ai:logs`, `<server>:ai:files` (all of
 /// that kind) or `<server>:ai:logs/<module>`, `<server>:ai:files/<key>` (one) – never in the whole connection, which
-/// stays tunnels + mount (an AI login may need a security key touch nobody asked for).
+/// stays tunnels + mount (an AI login may need a security key touch nobody asked for). The same holds for a terminal
+/// (`<server>:terminal`) and the file browser (ADR 0074): `<server>:files` (the unnamed files module), `<server>:files/<name>`
+/// (a named one), `<server>:files/mount` (the mount's SFTP endpoint – `mount` is reserved as a module name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     Whole,
     Tunnel,
     Mount,
     Ai,
+    Terminal,
+    Files,
 }
 
 impl Part {
@@ -116,11 +149,50 @@ pub fn ai_entry(server: &str, kind: AiKind, module: Option<&str>) -> String {
     }
 }
 
+const FILES_MARK: &str = ":files";
+
+/// Which file browser an entry opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesMember<'a> {
+    /// Over the server's own login (the unnamed files module).
+    Own,
+    /// A named files module (ADR 0048).
+    Module(&'a str),
+    /// The SFTP endpoint of the mount.
+    Endpoint,
+}
+
+/// Server and browser of a file browser entry (`None`: another entry, or a malformed one).
+pub fn files_member(entry: &str) -> Option<(&str, FilesMember<'_>)> {
+    let (server, rest) = entry.split_once(FILES_MARK)?;
+    if server.is_empty() || server.contains([':', '+']) {
+        return None;
+    }
+    let target = match rest.strip_prefix('/') {
+        None if rest.is_empty() => FilesMember::Own,
+        Some("mount") => FilesMember::Endpoint,
+        Some(name) if !name.is_empty() && !name.contains(['/', ':', '+']) => FilesMember::Module(name),
+        _ => return None,
+    };
+    Some((server, target))
+}
+
+pub fn files_entry(server: &str, target: FilesMember<'_>) -> String {
+    match target {
+        FilesMember::Own => format!("{server}{FILES_MARK}"),
+        FilesMember::Module(name) => format!("{server}{FILES_MARK}/{name}"),
+        FilesMember::Endpoint => format!("{server}{FILES_MARK}/mount"),
+    }
+}
+
 /// Server id and part of a member entry. A module tunnel `<server>+<module>` (ADR 0033) is a tunnel part – see
 /// [`module_tunnel`] for which one.
 pub fn member(entry: &str) -> (&str, Part) {
     if let Some((server, _)) = ai_member(entry) {
         return (server, Part::Ai);
+    }
+    if let Some((server, _)) = files_member(entry) {
+        return (server, Part::Files);
     }
     if let Some((server, _)) = molecp_core::models::split_tunnel_key(entry) {
         return (server, Part::Tunnel);
@@ -128,6 +200,7 @@ pub fn member(entry: &str) -> (&str, Part) {
     match entry.rsplit_once(':') {
         Some((server, "tunnel")) => (server, Part::Tunnel),
         Some((server, "mount")) => (server, Part::Mount),
+        Some((server, "terminal")) => (server, Part::Terminal),
         _ => (entry, Part::Whole),
     }
 }
@@ -146,6 +219,9 @@ pub fn entry(server: &str, part: Part) -> String {
         Part::Whole => server.to_owned(),
         Part::Tunnel => format!("{server}:tunnel"),
         Part::Mount => format!("{server}:mount"),
+        Part::Terminal => format!("{server}:terminal"),
+        // the unnamed files module – the others are built with [`files_entry`]
+        Part::Files => files_entry(server, FilesMember::Own),
         // AI entries name their kind / module – built with [`ai_entry`]
         Part::Ai => format!("{server}{AI_MARK}{}", AiKind::Logs.as_str()),
     }
@@ -160,56 +236,134 @@ pub fn renamed_entry(entry_text: &str, old: &str, new: &str) -> Option<String> {
     if let Some((_, ai)) = ai_member(entry_text) {
         return Some(ai_entry(new, ai.kind, ai.module));
     }
+    if let Some((_, files)) = files_member(entry_text) {
+        return Some(files_entry(new, files));
+    }
     Some(match molecp_core::models::split_tunnel_key(entry_text) {
         Some((_, module)) => format!("{new}{}{module}", molecp_core::models::TUNNEL_SEPARATOR),
         None => entry(new, part),
     })
 }
 
-/// Adds the member entry to the group or removes it. Entries of one server that overlap exclude each other: the
-/// whole connection replaces every part; `:tunnel` (all module tunnels) replaces single module tunnels
-/// (`<server>+<module>`) and the reverse; `:mount` and module tunnels coexist. AI entries only overlap AI entries of
-/// the same kind: all of a kind replaces single modules and the reverse.
-pub fn toggle(groups: &mut [FavoriteGroup], group_id: &str, entry_text: &str) {
-    let Some(group) = groups.iter_mut().find(|g| g.id == group_id) else {
-        return;
-    };
-    if let Some(pos) = group.server_ids.iter().position(|s| s == entry_text) {
-        group.server_ids.remove(pos);
-        return;
+/// `broad` stands for `entry` too: the whole connection for its tunnels and mount, `:tunnel` for single module tunnels,
+/// all AI sources of a kind for one of them. Terminal and file browser are never part of another entry.
+pub fn covers(broad: &str, entry: &str) -> bool {
+    let ((server, part), (other, other_part)) = (member(broad), member(entry));
+    if server != other || broad == entry {
+        return false;
     }
-    let (server, part) = member(entry_text);
-    let is_module = module_tunnel(entry_text).is_some();
-    let overlaps = |other: &str| -> bool {
-        let (s, p) = member(other);
-        if s != server {
-            return false;
+    match (part, other_part) {
+        (Part::Whole, Part::Tunnel | Part::Mount) => true,
+        (Part::Tunnel, Part::Tunnel) => module_tunnel(broad).is_none(),
+        (Part::Ai, Part::Ai) => matches!(
+            (ai_member(broad), ai_member(entry)),
+            (Some((_, a)), Some((_, b))) if a.kind == b.kind && a.module.is_none() && b.module.is_some()
+        ),
+        _ => false,
+    }
+}
+
+/// Replaces the broader entry that covers `entry` (if any) by the parts it stands for – `parts` = the single entries of
+/// the connection right now, in module order.
+/// Returns where that was and how many parts there are now.
+fn split_for(group: &mut FavoriteGroup, entry: &str, parts: &[String]) -> Option<(usize, usize)> {
+    let at = group.server_ids.iter().position(|e| covers(e, entry))?;
+    let broad = group.server_ids.remove(at);
+    let own: Vec<String> = parts.iter().filter(|p| covers(&broad, p)).cloned().collect();
+    let count = own.len();
+    group.server_ids.splice(at..at, own);
+    Some((at, count))
+}
+
+/// Adds an entry to the group, or changes one that is there. Entries of one server that overlap exclude each other: a
+/// broader entry replaces the parts it covers in place; a part of a broader entry stays in it – unless it gets a place
+/// or a window of its own, then the broader one is split into `parts`. `index`: the gap (0 = before the first) in the
+/// current list; without it a new entry goes next to the others of its connection. `open`: whether its window opens.
+pub fn put(group: &mut FavoriteGroup, entry: &str, parts: &[String], open: Option<bool>, index: Option<usize>) {
+    let mut index = index;
+    if group.server_ids.iter().any(|e| covers(e, entry)) {
+        if index.is_none() && open != Some(true) {
+            return;
         }
-        let other_module = module_tunnel(other).is_some();
-        match (part, p) {
-            (Part::Ai, Part::Ai) => match (ai_member(entry_text), ai_member(other)) {
-                (Some((_, a)), Some((_, b))) => a.kind == b.kind && a.module.is_none() != b.module.is_none(),
-                _ => false,
-            },
-            (Part::Ai, _) | (_, Part::Ai) => false,
-            (Part::Whole, _) | (_, Part::Whole) | (Part::Mount, Part::Mount) => true,
-            (Part::Tunnel, Part::Tunnel) => is_module != other_module, // `:tunnel` vs a single module
-            _ => false,
+        // the gap was counted in the list before the split
+        if let (Some((at, count)), Some(i)) = (split_for(group, entry, parts), index.as_mut())
+            && at < *i
+        {
+            *i = (*i + count).saturating_sub(1);
+        }
+    }
+    let replaced = group.server_ids.iter().position(|e| covers(entry, e));
+    let present = group.server_ids.iter().position(|e| e == entry);
+    let gap = match index {
+        Some(i) => {
+            let i = i.min(group.server_ids.len());
+            let gone = |e: &String| e == entry || covers(entry, e);
+            let before = group.server_ids.iter().take(i).filter(|e| gone(e)).count();
+            Some(i - before)
+        }
+        None if present.is_some() => None,
+        None => {
+            let server = member(entry).0;
+            Some(replaced.unwrap_or_else(|| {
+                group
+                    .server_ids
+                    .iter()
+                    .rposition(|e| member(e).0 == server)
+                    .map_or(group.server_ids.len(), |i| i + 1)
+            }))
         }
     };
-    let at = group.server_ids.iter().position(|s| overlaps(s));
-    group.server_ids.retain(|s| !overlaps(s));
-    let at = at
-        .or_else(|| {
-            group
-                .server_ids
-                .iter()
-                .rposition(|s| member(s).0 == server)
-                .map(|i| i + 1)
-        })
-        .unwrap_or(group.server_ids.len())
-        .min(group.server_ids.len());
-    group.server_ids.insert(at, entry_text.to_owned());
+    if let Some(gap) = gap {
+        group.server_ids.retain(|e| e != entry && !covers(entry, e));
+        group
+            .server_ids
+            .insert(gap.min(group.server_ids.len()), entry.to_owned());
+    }
+    if let Some(open) = open {
+        group.open.retain(|e| e != entry);
+        if open && has_window(entry) {
+            group.open.push(entry.to_owned());
+        }
+    }
+    forget_windows(group);
+}
+
+/// Takes an entry out of the group; one that is only part of a broader entry leaves the others (`parts`, like [`put`]).
+pub fn remove(group: &mut FavoriteGroup, entry: &str, parts: &[String]) {
+    split_for(group, entry, parts);
+    group.server_ids.retain(|e| e != entry);
+    forget_windows(group);
+}
+
+/// Entries whose window is a choice: one module tunnel or the mount.
+fn has_window(entry: &str) -> bool {
+    module_tunnel(entry).is_some() || member(entry).1 == Part::Mount
+}
+
+fn forget_windows(group: &mut FavoriteGroup) {
+    let FavoriteGroup { server_ids, open, .. } = group;
+    open.retain(|e| server_ids.contains(e));
+}
+
+/// A copy of the group right behind it ("<name> copy").
+pub fn duplicate(groups: &mut Vec<FavoriteGroup>, group_id: &str, new_id: &str) {
+    let Some(at) = groups.iter().position(|g| g.id == group_id) else {
+        return;
+    };
+    let mut copy = groups[at].clone();
+    new_id.clone_into(&mut copy.id);
+    copy.name = format!("{} copy", copy.name);
+    groups.insert(at + 1, copy);
+}
+
+/// Connection renames: every entry follows, also the ones that open a window.
+pub fn rename_server(group: &mut FavoriteGroup, renames: &std::collections::BTreeMap<String, String>) {
+    for entry in group.server_ids.iter_mut().chain(&mut group.open) {
+        let (server, _) = member(entry);
+        if let Some(new) = renames.get(server).and_then(|new| renamed_entry(entry, server, new)) {
+            *entry = new;
+        }
+    }
 }
 
 pub fn delete_group(groups: &mut Vec<FavoriteGroup>, group_id: &str) {
@@ -241,6 +395,7 @@ pub fn confirm_group_name(groups: &mut Vec<FavoriteGroup>, mode: GroupNameMode, 
                 id: new_id,
                 name: name.to_owned(),
                 server_ids: server_id.into_iter().collect(),
+                ..FavoriteGroup::default()
             });
         }
         GroupNameMode::Rename { group_id } => {
@@ -260,6 +415,11 @@ impl MemberStatus {
             s.has_ai = false;
             s.ai_open = false;
             s.ai_busy = false;
+        }
+        if !matches!(part, Part::Terminal | Part::Files) {
+            s.has_login = false;
+            s.login_up = false;
+            s.login_busy = false;
         }
         if !part.includes_tunnel() {
             s.has_tunnel = false;
@@ -294,6 +454,10 @@ pub struct MemberStatus {
     pub has_ai: bool,
     pub ai_open: bool,
     pub ai_busy: bool,
+    /// A terminal or file browser entry (ADR 0074): the module is there, logged in, logging in.
+    pub has_login: bool,
+    pub login_up: bool,
+    pub login_busy: bool,
 }
 
 /// "n/m" of a group: of the servers that have something to connect, how many are fully up.
@@ -321,7 +485,7 @@ pub fn counts_mount(member: &MemberStatus, mount_blocked: bool) -> bool {
 pub fn connection_progress(members: &[MemberStatus], mount_blocked: bool) -> Progress {
     let relevant: Vec<&MemberStatus> = members
         .iter()
-        .filter(|m| m.has_tunnel || counts_mount(m, mount_blocked) || m.has_ai)
+        .filter(|m| m.has_tunnel || counts_mount(m, mount_blocked) || m.has_ai || m.has_login)
         .collect();
     let connected = relevant
         .iter()
@@ -329,7 +493,7 @@ pub fn connection_progress(members: &[MemberStatus], mount_blocked: bool) -> Pro
             let tunnel_up = !m.has_tunnel || m.tunnel_connected;
             let mount_up = !counts_mount(m, mount_blocked) || m.mounted;
             let ai_up = !m.has_ai || m.ai_open;
-            tunnel_up && mount_up && ai_up
+            tunnel_up && mount_up && ai_up && (!m.has_login || m.login_up)
         })
         .count();
     Progress {
@@ -341,12 +505,16 @@ pub fn connection_progress(members: &[MemberStatus], mount_blocked: bool) -> Pro
 /// Anything of the group running (tunnel started, endpoint mounted or AI access open) – "Disconnect all" is offered
 /// then.
 pub fn is_partly_active(members: &[MemberStatus]) -> bool {
-    members.iter().any(|m| m.tunnel_active || m.mounted || m.ai_open)
+    members
+        .iter()
+        .any(|m| m.tunnel_active || m.mounted || m.ai_open || m.login_up)
 }
 
 /// Something of the group is still connecting / mounting / logging in for AI access.
 pub fn is_busy(members: &[MemberStatus]) -> bool {
-    members.iter().any(|m| m.tunnel_connecting || m.mount_busy || m.ai_busy)
+    members
+        .iter()
+        .any(|m| m.tunnel_connecting || m.mount_busy || m.ai_busy || m.login_busy)
 }
 
 /// Everything in the group is up: tunnels running, SFTP endpoints mounted and AI sources open.
@@ -354,15 +522,130 @@ pub fn is_active(members: &[MemberStatus], mount_blocked: bool) -> bool {
     let tunnels: Vec<&MemberStatus> = members.iter().filter(|m| m.has_tunnel).collect();
     let mounts: Vec<&MemberStatus> = members.iter().filter(|m| counts_mount(m, mount_blocked)).collect();
     let ai: Vec<&MemberStatus> = members.iter().filter(|m| m.has_ai).collect();
-    if tunnels.is_empty() && mounts.is_empty() && ai.is_empty() {
+    let logins: Vec<&MemberStatus> = members.iter().filter(|m| m.has_login).collect();
+    if tunnels.is_empty() && mounts.is_empty() && ai.is_empty() && logins.is_empty() {
         return false;
     }
-    tunnels.iter().all(|m| m.tunnel_active) && mounts.iter().all(|m| m.mounted) && ai.iter().all(|m| m.ai_open)
+    tunnels.iter().all(|m| m.tunnel_active)
+        && mounts.iter().all(|m| m.mounted)
+        && ai.iter().all(|m| m.ai_open)
+        && logins.iter().all(|m| m.login_up)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    /// The checkbox of the ☆: in when it is out, out when it is in.
+    fn toggle(groups: &mut [FavoriteGroup], id: &str, entry: &str) {
+        let g = groups.iter_mut().find(|g| g.id == id).unwrap();
+        if g.server_ids.iter().any(|e| e == entry) {
+            remove(g, entry, &[]);
+        } else {
+            // without parts a covering entry is replaced by the part alone
+            put(g, entry, &[], None, Some(place(g, entry)));
+        }
+    }
+
+    fn place(g: &FavoriteGroup, entry: &str) -> usize {
+        let related = |e: &String| covers(e, entry) || covers(entry, e);
+        g.server_ids.iter().position(related).unwrap_or_else(|| {
+            g.server_ids
+                .iter()
+                .rposition(|e| member(e).0 == member(entry).0)
+                .map_or(g.server_ids.len(), |i| i + 1)
+        })
+    }
+
+    #[test]
+    fn entries_with_windows() {
+        for (text, part) in [
+            ("a:terminal", Part::Terminal),
+            ("a:files", Part::Files),
+            ("a:files/docs", Part::Files),
+            ("a:files/mount", Part::Files),
+        ] {
+            assert_eq!(member(text), ("a", part));
+            assert_eq!(renamed_entry(text, "a", "z"), Some(text.replacen('a', "z", 1)));
+        }
+        assert_eq!(files_member("a:files/mount"), Some(("a", FilesMember::Endpoint)));
+        for bad in [
+            "a:files/",
+            "a:files/x/y",
+            "a:filesx",
+            "a+b:files",
+            ":files",
+            "a:ai:files",
+        ] {
+            assert_eq!(files_member(bad), None, "{bad}");
+        }
+        let parts: Vec<String> = ["a+db", "a+web", "a:mount", "a:terminal"].map(str::to_owned).into();
+        let mut g = FavoriteGroup {
+            server_ids: vec!["a".into(), "b".into()],
+            ..FavoriteGroup::default()
+        };
+        put(&mut g, "a+db", &parts, None, None);
+        assert_eq!(g.server_ids, ["a", "b"], "already part of the whole connection");
+        put(&mut g, "a:terminal", &parts, Some(true), None);
+        assert_eq!(g.server_ids, ["a", "a:terminal", "b"], "a terminal is never part of it");
+        assert!(g.opens("a:terminal") && g.open.is_empty());
+        put(&mut g, "a+db", &parts, Some(true), None);
+        assert_eq!(g.server_ids, ["a+db", "a+web", "a:mount", "a:terminal", "b"]);
+        assert!(g.opens("a+db") && !g.opens("a+web"));
+        // moving: the gap counts in the list as it is
+        put(&mut g, "a+db", &parts, None, Some(3));
+        assert_eq!(g.server_ids, ["a+web", "a:mount", "a+db", "a:terminal", "b"]);
+        put(&mut g, "a+db", &parts, None, Some(0));
+        assert_eq!(g.server_ids[0], "a+db");
+        assert!(g.opens("a+db"), "moving keeps the window");
+        put(&mut g, "a+db", &parts, Some(false), None);
+        assert_eq!((g.server_ids[0].as_str(), g.open.len()), ("a+db", 0));
+        put(&mut g, "a:mount", &parts, Some(true), None);
+        rename_server(&mut g, &[("a".to_owned(), "z".to_owned())].into());
+        assert_eq!(g.server_ids, ["z+db", "z+web", "z:mount", "z:terminal", "b"]);
+        assert_eq!(g.open, ["z:mount"]);
+        let mut split = FavoriteGroup {
+            server_ids: vec!["z".into(), "b".into(), "c".into()],
+            ..FavoriteGroup::default()
+        };
+        let all: Vec<String> = ["z+db", "z+web", "z:mount"].map(str::to_owned).into();
+        put(&mut split, "z+web", &all, None, Some(2));
+        assert_eq!(
+            split.server_ids,
+            ["z+db", "z:mount", "b", "z+web", "c"],
+            "dropped behind b"
+        );
+        put(&mut g, "z", &parts, None, None);
+        assert_eq!(
+            g.server_ids,
+            ["z", "z:terminal", "b"],
+            "the whole connection takes the place"
+        );
+        assert!(g.open.is_empty(), "windows of replaced entries are gone");
+        let parts: Vec<String> = ["z+db", "z+web", "z:mount"].map(str::to_owned).into();
+        remove(&mut g, "z+web", &parts);
+        assert_eq!(g.server_ids, ["z+db", "z:mount", "z:terminal", "b"], "the others stay");
+        let mut groups = vec![g, FavoriteGroup::default()];
+        groups[0].id = "1".into();
+        groups[0].name = "Day".into();
+        duplicate(&mut groups, "1", "2");
+        assert_eq!(
+            (groups.len(), groups[1].name.as_str(), groups[1].id.as_str()),
+            (3, "Day copy", "2")
+        );
+        assert_eq!(groups[0].server_ids, groups[1].server_ids);
+    }
+
+    #[test]
+    fn stored_groups_of_older_builds() {
+        let old: FavoriteGroup = serde_json::from_str(r#"{"id":"1","name":"Day","serverIDs":["a"]}"#).unwrap();
+        assert_eq!((old.open.len(), old.open_windows), (0, OpenWindows::Together));
+        let text = serde_json::to_string(&FavoriteGroup {
+            open_windows: OpenWindows::Each,
+            ..old
+        })
+        .unwrap();
+        assert!(text.contains(r#""openWindows":"each""#), "{text}");
+    }
 
     #[test]
     fn parts_of_a_connection() {
@@ -374,6 +657,7 @@ mod tests {
             id: "G".into(),
             name: "g".into(),
             server_ids: vec!["a".into(), "b".into()],
+            ..FavoriteGroup::default()
         }];
         toggle(&mut groups, "G", "a:mount");
         assert_eq!(
@@ -392,6 +676,7 @@ mod tests {
             id: "H".into(),
             name: "h".into(),
             server_ids: vec![],
+            ..FavoriteGroup::default()
         }];
         toggle(&mut g, "H", "t+mysql");
         toggle(&mut g, "H", "t+pg");
@@ -530,6 +815,7 @@ mod tests {
             id: "G".into(),
             name: "g".into(),
             server_ids: vec!["s".into()],
+            ..FavoriteGroup::default()
         }];
         // AI entries coexist with the whole connection and its parts
         toggle(&mut g, "G", "s:ai:logs/access");

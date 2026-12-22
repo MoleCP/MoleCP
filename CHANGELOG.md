@@ -7,6 +7,16 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
+- **Favorites start your work** – a click on a favorite's tile connects everything in it, top to bottom, and then opens
+  the windows you chose: the database in Data, a web page in the browser, a mount in the Finder, a terminal or a file
+  browser. Everything up already? The click brings the windows back to the front. The tile's tip says beforehand what
+  opens. Your existing favorites stay as they are – without windows until you choose some.
+- **Favorites: ▾ shows every module** with its state, connect / end for each, its window, **Connect rest**, **Cancel**
+  and **End connections** (windows stay open).
+- **Favorites: add by dragging** – drag a module chip, the terminal or the file browser button onto a tile and choose
+  *Connect only* or *Connect + Data*, or drop it on **New favorite**. The **☆** of a row does the same with ticks.
+- **Favorites: Edit…** – beside the list: name, order, what opens after each step and when – all windows together at
+  the end, each as soon as it connects, or only when you click. The rows show everything you can add as a chip.
 - **Security hardening** (full security check) – read-only database access now follows PostgreSQL's own rules for
   special characters, so no crafted query can hide a second, writing statement behind a dollar-quoted string; a
   ClickHouse query may no longer use table functions that read from another host or a file on the database server. A
@@ -73,8 +83,7 @@ entries are sorted by build date, newest first.
   **Try Again**, **Show Log** and **✕**.
 - **Connect: filter bar** – All, Active, Problems and Favorites with counts, then the kinds that are up, by name. The
   filter field also finds module names and local ports (`33238`). Groups show “2 of 4 active” and their problems.
-- **Connect: favorites as tiles** with a progress bar, **Connect all** / **Connect rest** and **End**; **New group…**
-  in the title. **Recent** brings your last tunnels and mounts back with one click.
+- **Connect: Recent** brings your last tunnels and mounts back with one click.
 - **Connections: module logins apply without Save** – changing an API / MCP module's login kind or **Client
   certificate** saves the connection at once (when it has no problems), and **Done** saves the module. **Your settings
   → Login** follows right away; before, it kept showing the certificate rows of the saved login until you clicked Save.

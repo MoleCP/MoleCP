@@ -2,7 +2,7 @@
 //! Assistants → Sources (`LogAccess::refresh`, `FileAccess::access_by_user`), started by the user's click – one source
 //! after another (a security key handles one login at a time, ADR 0011).
 
-use molecp_catalog::favorites::{self as fav, AiKind};
+use molecp_catalog::favorites::AiKind;
 use molecp_engine::events::Event;
 use tauri::Emitter;
 
@@ -34,23 +34,6 @@ fn resolve(core: &AppCore, ids: &[String]) -> Result<Vec<(String, AiSourceView)>
         .collect()
 }
 
-/// The sources of favorite entries (`<server>:ai:<kind>[/<module>]`); other entries are skipped.
-pub fn members(core: &AppCore, entries: &[String]) -> Vec<AiSourceView> {
-    let all = ai_sources(core);
-    let mut found: Vec<AiSourceView> = Vec::new();
-    for entry in entries {
-        let Some((server, member)) = fav::ai_member(entry) else {
-            continue;
-        };
-        for (s, a) in &all {
-            if s == server && member.covers(kind_of(a), &a.module) && !found.iter().any(|f| f.id == a.id) {
-                found.push(a.clone());
-            }
-        }
-    }
-    found
-}
-
 /// "Access" / "Access all": opens the sources that are not open yet, one after another. Sources already logging in
 /// (another click, another window) are skipped. Errors name the source; the others still run.
 pub fn access(core: &AppCore, ids: &[String]) -> Result<(), String> {
@@ -68,13 +51,7 @@ pub fn access(core: &AppCore, ids: &[String]) -> Result<(), String> {
     for (server, a) in &todo {
         core.set_ai_busy(&a.id, Some("Logging in…"));
         changed(core);
-        let result = match kind_of(a) {
-            AiKind::Logs => core
-                .logs
-                .source_by_id(&a.id)
-                .and_then(|source| core.logs.refresh(&source).map(|_| ())),
-            AiKind::Files => core.files.access_by_user(&a.id).map(|_| ()),
-        };
+        let result = open(core, a);
         core.set_ai_busy(&a.id, None);
         if let Err(e) = result {
             errors.push(format!("{server} / {}: {e}", a.module));
@@ -85,6 +62,28 @@ pub fn access(core: &AppCore, ids: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err(errors.join("\n"))
+    }
+}
+
+/// One source the caller has claimed (`AppCore::claim_ai_busy`) – a favorite's step (ADR 0074).
+pub fn access_claimed(core: &AppCore, id: &str) -> Result<(), String> {
+    changed(core);
+    let result = resolve(core, std::slice::from_ref(&id.to_owned())).and_then(|list| {
+        list.iter()
+            .try_for_each(|(server, a)| open(core, a).map_err(|e| format!("{server} / {}: {e}", a.module)))
+    });
+    core.set_ai_busy(id, None);
+    changed(core);
+    result
+}
+
+fn open(core: &AppCore, a: &AiSourceView) -> Result<(), String> {
+    match kind_of(a) {
+        AiKind::Logs => core
+            .logs
+            .source_by_id(&a.id)
+            .and_then(|source| core.logs.refresh(&source).map(|_| ())),
+        AiKind::Files => core.files.access_by_user(&a.id).map(|_| ()),
     }
 }
 

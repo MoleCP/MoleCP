@@ -3,6 +3,7 @@
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
 // 7 host key mismatch, 8 overwrite, 9 passphrase, 17–19 configuration changes proposed by an AI assistant (ADR 0065).
 import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
+import { favoriteHandlers, favoriteRuns } from "./mock-favorites";
 import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
@@ -54,6 +55,7 @@ import type {
   CertState,
   CertStoreEntry,
 } from "./api";
+import { connectView } from "../stores/overview";
 import { phraseQuery, wordsQuery } from "./search";
 
 // ---------------------------------------------------------------- data
@@ -144,8 +146,12 @@ const settings: Settings = {
   redisCliPath: "",
   terminalApp: "/System/Applications/Utilities/Terminal.app",
   favoriteGroups: [
-    { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"] },
-    { id: "g2", name: "Sales", serverIDs: ["stats1", "stats1:ai:logs", "webstats-db1", "webstats-db2", "bi-dwh1"] },
+    {
+      id: "g0", name: "Start of day", serverIDs: ["shop-db1+mysql", "shop-db1:terminal", "bi-dwh1+admin", "reports-sftp1:mount"],
+      open: ["shop-db1+mysql", "bi-dwh1+admin", "reports-sftp1:mount"], openWindows: "together",
+    },
+    { id: "g1", name: "Finance", serverIDs: ["shop-db1", "shop-replica1", "reports-sftp1"], open: [], openWindows: "together" },
+    { id: "g2", name: "Sales", serverIDs: ["stats1", "stats1:ai:logs", "webstats-db1", "bi-dwh1"], open: [], openWindows: "together" },
   ],
   extraCategories: ["marketing"],
   databaseLogins: [{ id: "l1", name: "Reporting readonly", user: "report_ro", database: "bi" }],
@@ -296,7 +302,7 @@ function forwardViews(s: MockServer): ForwardView[] {
               { title: "Connection URL", value: `postgresql://${user}@127.0.0.1:${port}/${db}` },
             ]
         : [];
-    const web = f.name === "grafana";
+    const web = f.name === "grafana" || f.name === "admin";
     const key = `${s.id}+${f.name}`;
     return {
       index, label: f.name, target: f.target, defaultPort: f.port, portText: port === null ? "" : String(port), engine, source, copyItems,
@@ -501,7 +507,8 @@ function overview(): Overview {
       return map;
     }, {}),
     groups: [...new Set(servers.map((s) => s.group))],
-    favorites: settings.favoriteGroups,
+    favorites: structuredClone(settings.favoriteGroups),
+    favoriteRuns: structuredClone([...favoriteRuns.values()]),
     connectionBlocker: blocker(),
     mountBlocker: blocker() ?? (settings.sshfsPath ? null : "sshfs not found – install FUSE-T + sshfs and set the path in Settings"),
     counts: {
@@ -622,26 +629,6 @@ function terminal(id: string) {
     changed();
   });
 }
-/** Server id of a favorite entry (`<id>`, `<id>:tunnel`, `<id>:mount`, `<id>+<module>`) – `memberEntry` in the store. */
-function entryServer(e: string): string {
-  const ai = e.indexOf(":ai:");
-  if (ai > 0) return e.slice(0, ai);
-  const plus = e.lastIndexOf("+");
-  return plus > 0 ? e.slice(0, plus) : e.replace(/:(tunnel|mount)$/, "");
-}
-function groupServers(gid: string): MockServer[] {
-  const g = settings.favoriteGroups.find((x) => x.id === gid);
-  return g ? servers.filter((s) => g.serverIDs.some((e) => !e.includes(":ai:") && entryServer(e) === s.id)) : [];
-}
-/** AI sources of a group's AI entries (`<server>:ai:<kind>[/<module>]`). */
-function groupAi(gid: string): string[] {
-  const g = settings.favoriteGroups.find((x) => x.id === gid);
-  const entries = (g?.serverIDs ?? []).filter((e) => e.includes(":ai:"));
-  return aiMock
-    .filter((a) => entries.some((e) => e === `${a.server}:ai:${a.kind}` || e === `${a.server}:ai:${a.kind}/${a.module}`))
-    .map(aiId);
-}
-
 // ---------------------------------------------------------------- module logins (ADR 0034 addendum 2026-12-15)
 const mockLogins = new Map<string, NonNullable<ModuleLoginView["saved"]>>();
 
@@ -1411,22 +1398,6 @@ const handlers: Record<string, (a: Args) => unknown> = {
     tunnels.clear();
     changed();
   },
-  group_connect: (a) => {
-    groupServers(str(a, "group")).forEach((s) => {
-      if (s.forwards.length) connect(s.id);
-      if (s.sftp && mounts.get(s.id)?.state !== "mounted") mount(s.id);
-    });
-    const ai = groupAi(str(a, "group"));
-    if (ai.length) aiAccess(ai);
-  },
-  group_disconnect: (a) => {
-    groupServers(str(a, "group")).forEach((s) => {
-      tunnels.delete(s.id);
-      if (mounts.get(s.id)?.state === "mounted") unmount(s.id);
-    });
-    groupAi(str(a, "group")).forEach((id) => aiStates.delete(id));
-    changed();
-  },
   ai_access: (a) => aiAccess(a["ids"] as string[]),
   ai_end_access: (a) => {
     (a["ids"] as string[]).forEach((id) => aiStates.delete(id));
@@ -1598,47 +1569,26 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   known_hosts_remove: () => changed(),
 
-  favorite_create: (a) => {
-    const g: FavoriteGroup = { id: `g${Date.now()}`, name: str(a, "name"), serverIDs: a["server"] ? [str(a, "server")] : [] };
-    settings.favoriteGroups.push(g);
-    changed();
-    return g;
-  },
-  favorite_rename: (a) => {
-    const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
-    if (g) g.name = str(a, "name");
-    changed();
-  },
-  favorite_order: (a) => {
-    const ids = a["groups"] as string[];
-    const sorted = ids.map((id) => settings.favoriteGroups.find((g) => g.id === id)).filter((g): g is FavoriteGroup => !!g);
-    if (sorted.length === settings.favoriteGroups.length) settings.favoriteGroups = sorted;
-  },
-  favorite_delete: (a) => {
-    settings.favoriteGroups = settings.favoriteGroups.filter((x) => x.id !== a["group"]);
-    changed();
-  },
-  favorite_toggle: (a) => {
-    const g = settings.favoriteGroups.find((x) => x.id === a["group"]);
-    const id = str(a, "server");
-    // like `molecp_catalog::favorites::toggle`: the whole connection replaces its parts (and the reverse), `:tunnel`
-    // replaces single module tunnels; module tunnels and `:mount` coexist
-    const parse = (e: string) => {
-      const server = entryServer(e);
-      const module = e.lastIndexOf("+") > 0;
-      const part = module || e.endsWith(":tunnel") ? "tunnel" : e.endsWith(":mount") ? "mount" : "whole";
-      return { id: server, part, module };
-    };
-    const me = parse(id);
-    const overlaps = (e: string) => {
-      const o = parse(e);
-      if (o.id !== me.id) return false;
-      if (me.part === "whole" || o.part === "whole" || (me.part === "mount" && o.part === "mount")) return true;
-      return me.part === "tunnel" && o.part === "tunnel" && me.module !== o.module;
-    };
-    if (g) g.serverIDs = g.serverIDs.includes(id) ? g.serverIDs.filter((x) => x !== id) : [...g.serverIDs.filter((x) => !overlaps(x)), id];
-    changed();
-  },
+  ...favoriteHandlers({
+    groups: () => settings.favoriteGroups,
+    setGroups: (groups) => (settings.favoriteGroups = groups),
+    views: () => overview().servers.map(connectView),
+    start: (m) => {
+      if (m.entry.includes(":ai:")) aiAccess(overview().servers.flatMap((s) => s.ai).filter((a) => a.entry === m.entry).map((a) => a.id));
+      else if (m.window === "terminal") terminal(m.server);
+      else if (m.window === "folder") mount(m.server);
+      else if (m.window !== "files") connect(m.entry);
+    },
+    stop: (m) => {
+      if (m.entry.includes(":ai:")) overview().servers.flatMap((s) => s.ai).filter((a) => a.entry === m.entry).forEach((a) => aiStates.delete(a.id));
+      else if (m.window === "terminal") sessions.delete(m.server);
+      else if (m.window === "folder") unmount(m.server);
+      else if (m.window !== "files") disconnect(m.entry);
+      changed();
+    },
+    open: (m) => console.info("[mock] open window", m.window, m.entry),
+    changed,
+  }),
 
   connections_drafts: () => draftsPayload(),
   connections_validate: (a) => validate(a["drafts"] as ConnectionDraft[]),
