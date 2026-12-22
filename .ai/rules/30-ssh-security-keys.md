@@ -218,6 +218,9 @@
   prompt.
 - "Use passwords, passphrase and PIN saved in the Keychain without asking" is default **on**; "Remember in Keychain" is
   pre-checked.
+- Lock by hand (`Auth::lock_now`) also holds with the timeout lock off (ADR 0007 addendum 2026-12-22). "Lock and
+  disconnect" (`connect::lock_disconnect` → `Engine::disconnect_everything`) shares `end_connections` with the key
+  removal but ends every connection.
 - Timeout lock (default on, 5 min): forget in-memory secrets; unlock with exactly one prompt – either the keychain
   prompt (detected by read duration) or LocalAuthentication (Touch ID / Mac password).
 - **Unlock password (ADR 0059):** an optional password wraps the master key in a key slot of `secrets.bin` v2

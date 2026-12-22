@@ -440,10 +440,17 @@ impl Auth {
         self.lock.is_unlocked(self.settings(), Instant::now())
     }
 
-    /// "Lock" / timeout: forget remembered values now. The loaded item stays in memory: re-reading would only add
+    /// "Lock" by the user or a pulled security key: forget remembered values now – also with the timeout lock off,
+    /// the next use of a saved value then needs the unlock (ADR 0007 addendum 2026-12-22).
+    pub fn lock_now(&self) {
+        self.lock.lock_by_user();
+        self.forget_unlocked();
+    }
+
+    /// The part "Lock" and the timeout share. The loaded item stays in memory: re-reading would only add
     /// a second OS prompt, the unlock is guarded by the owner authentication anyway. "Password only" (ADR 0059):
     /// the key and the loaded values go too – a real lock, only the password brings them back.
-    pub fn lock_now(&self) {
+    fn forget_unlocked(&self) {
         self.lock.clear();
         self.lock_generation.fetch_add(1, Ordering::SeqCst);
         locked(&self.cache).forget_all();
@@ -457,7 +464,7 @@ impl Auth {
 
     pub(crate) fn lock_if_expired(&self) {
         if self.lock.is_expired(self.settings(), Instant::now()) {
-            self.lock_now();
+            self.forget_unlocked();
         }
     }
 

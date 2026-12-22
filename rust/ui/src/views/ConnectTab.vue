@@ -12,6 +12,7 @@ import { connectActionsKey } from "../lib/connectActions";
 import { closeDetails, detailsOpen, detailsServer, LIST_MIN, openDetails, PANE_WIDTH } from "../lib/connectDetails";
 import { hasProblem, isRunning, matchesConnectFilter, type ConnectFilter, type FilterChip } from "../lib/connectState";
 import { recentRows } from "../lib/recent";
+import { LOCK_DISCONNECT_TIP } from "../lib/commands";
 import { useOverview } from "../stores/overview";
 import { useSettings } from "../stores/settings";
 import ConnectDetails from "../components/connect/ConnectDetails.vue";
@@ -66,6 +67,7 @@ provide(connectActionsKey, {
   mountSettings: (server) => (mountEdit.value = server),
   newGroup: (entry) => (groupPrompt.value = { mode: "new", server: entry }),
   details: (server) => openDetails(server),
+  toggleDetails: (server) => (selected.value === server ? closeDetails() : openDetails(server)),
 });
 
 // View options of the list (eye button, saved in `ui`): buttons always (user, 2026-12-22), host names on hover
@@ -154,9 +156,10 @@ watch(body, (el, old) => {
 onBeforeUnmount(() => watchSize.disconnect());
 const details = computed(() => (detailsServer.value ? (serverById(detailsServer.value) ?? null) : null));
 const selected = computed(() => (detailsOpen.value ? detailsServer.value : null));
-/** While the pane is open it follows the row that has the focus. */
+/** While the pane is open it follows the row that has the keyboard focus – a mouse press focuses the row too, its click
+ *  decides on its own (`toggleDetails`). */
 function followFocus(e: FocusEvent) {
-  if (!detailsOpen.value || !(e.target instanceof Element)) return;
+  if (!detailsOpen.value || !(e.target instanceof Element) || !e.target.matches(":focus-visible")) return;
   const id = e.target.closest("[data-connect-row]")?.getAttribute("data-connect-row");
   if (id) detailsServer.value = id;
 }
@@ -196,6 +199,8 @@ const n = (count: number) => (count ? ` (${count})` : "");
 const endItems = computed<MenuItem[]>(() => {
   const c = counts.value;
   const items: MenuItem[] = [
+    { label: "Lock and disconnect", icon: "lock", tip: LOCK_DISCONNECT_TIP, action: () => void o.run(api.lockAndDisconnect) },
+    { divider: true },
     { label: `Disconnect all tunnels${n(c.activeTunnels)}`, icon: "stop", disabled: !c.activeTunnels, action: () => void o.run(api.disconnectAll) },
     { label: `Unmount all${n(c.mounted)}`, icon: "eject", disabled: !c.mounted, action: () => void o.run(api.unmountAll) },
     {
@@ -325,9 +330,8 @@ onBeforeUnmount(() => unlisten?.());
       ><Icon name="info" :size="12" />Details</button>
       <MenuButton
         :items="endItems"
-        :disabled="!anyUp"
         button-class="btn"
-        tip="End tunnels, mounts, terminal connections or AI access"
+        tip="End tunnels, mounts, terminal connections or AI access – or lock and end everything"
       ><Icon name="stop" :size="11" filled />End…</MenuButton>
       <LockIndicator />
     </div>

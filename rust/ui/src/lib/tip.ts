@@ -1,11 +1,23 @@
 // `v-tip="'text'"`: fast styled tooltip (0.35 s) instead of the native `title` (≈1.5 s).
-// One shared floating element; multi-line text with "\n". Empty text = no tooltip.
+// One shared floating element; multi-line text with "\n", or lines with a status dot and a grey detail (`TipLine`).
+// Empty = no tooltip. It opens below the element, or below the surrounding `data-tip-anchor` (a tile's buttons stay
+// visible).
 import type { Directive } from "vue";
+
+export interface TipLine {
+  /** A bold line of its own (a connection's name); "" = a gap. */
+  title?: string;
+  /** Color class of `.dot` ("" = grey). */
+  dot?: string;
+  text?: string;
+  detail?: string;
+}
+type Tip = string | TipLine[];
 
 const DELAY = 350;
 let box: HTMLDivElement | null = null;
 let timer: number | undefined;
-const texts = new WeakMap<HTMLElement, string>();
+const texts = new WeakMap<HTMLElement, Tip>();
 
 function element(): HTMLDivElement {
   if (!box) {
@@ -22,15 +34,31 @@ function hide() {
   if (box) box.style.display = "none";
 }
 
+function part(className: string, text = ""): HTMLElement {
+  const el = document.createElement("span");
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function lineElement(l: TipLine): HTMLElement {
+  if (l.title !== undefined) return part("tip-title", l.title);
+  const row = part("tip-line");
+  if (l.dot !== undefined) row.append(part(`dot ${l.dot}`));
+  row.append(part("tip-text", l.text), part("tip-detail", l.detail));
+  return row;
+}
+
 function show(el: HTMLElement) {
   const text = texts.get(el);
-  if (!text || !el.isConnected) return;
+  if (!text?.length || !el.isConnected) return;
   const tip = element();
-  tip.textContent = text;
+  if (typeof text === "string") tip.textContent = text;
+  else tip.replaceChildren(...text.map(lineElement));
   tip.style.display = "block";
   tip.style.left = "0px";
   tip.style.top = "0px";
-  const r = el.getBoundingClientRect();
+  const r = (el.closest("[data-tip-anchor]") ?? el).getBoundingClientRect();
   const t = tip.getBoundingClientRect();
   let left = r.left + r.width / 2 - t.width / 2;
   left = Math.max(6, Math.min(left, window.innerWidth - t.width - 6));
@@ -45,7 +73,7 @@ function enter(this: HTMLElement) {
   timer = window.setTimeout(() => show(this), DELAY);
 }
 
-export const vTip: Directive<HTMLElement, string | null | undefined> = {
+export const vTip: Directive<HTMLElement, Tip | null | undefined> = {
   mounted(el, binding) {
     texts.set(el, binding.value ?? "");
     el.addEventListener("mouseenter", enter);

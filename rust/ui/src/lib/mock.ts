@@ -486,7 +486,7 @@ function topology(): TopologyView {
 
 function overview(): Overview {
   const remaining = unlockedUntil === null ? null : Math.max(0, (unlockedUntil - Date.now()) / 1000);
-  if (remaining === 0) unlockedUntil = null;
+  if (remaining === 0 && settings.secretLockEnabled) unlockedUntil = null;
   const views = servers.map(serverView);
   return {
     user: defaultUser(),
@@ -511,7 +511,7 @@ function overview(): Overview {
       readyMasters: views.filter((v) => v.session.state === "ready").length,
       aiOpen: views.reduce((n, v) => n + v.ai.filter((a) => a.state === "on").length, 0),
     },
-    lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, remainingSeconds: unlockedUntil ? remaining : null,
+    lock: { enabled: settings.secretLockEnabled, minutes: settings.secretLockMinutes, locked: unlockedUntil === null, remainingSeconds: settings.secretLockEnabled && unlockedUntil ? remaining : null,
       withPassword: settings.secretLockPassword && unlockMode === "keychainOrPassword" },
     touch: touch ? { text: touch } : null,
     mcpEnabled: settings.mcpEnabled,
@@ -1443,6 +1443,15 @@ const handlers: Record<string, (a: Args) => unknown> = {
     aiStates.clear();
     changed();
   },
+  lock_and_disconnect: () => {
+    unlockedUntil = null;
+    waitingForUnlock = [];
+    tunnels.clear();
+    [...mounts.keys()].forEach(unmount);
+    sessions.clear();
+    aiStates.clear();
+    changed();
+  },
   unlock_and_reconnect: () => {
     unlockedUntil = Date.now() + settings.secretLockMinutes * 60_000;
     waitingForUnlock.forEach((id) => {
@@ -1870,6 +1879,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   secrets_unlock: () => {
     passwordNeeded = false;
+    unlockedUntil = Date.now() + settings.secretLockMinutes * 60_000;
+    changed();
     return secrets();
   },
 
@@ -2011,7 +2022,7 @@ export async function mockCall<T>(cmd: string, args: Args): Promise<T> {
 
 // Lock countdown and occasional drop notification demo.
 window.setInterval(() => {
-  if (unlockedUntil !== null && Date.now() > unlockedUntil) {
+  if (settings.secretLockEnabled && unlockedUntil !== null && Date.now() > unlockedUntil) {
     unlockedUntil = null;
     changed();
   }

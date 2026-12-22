@@ -462,7 +462,7 @@ mod model {
         pub activity: bool,
         /// Dropped tunnels that wait for the unlock ("shop-db1 · mysql") – the first item unlocks and reconnects.
         pub waiting: Option<String>,
-        /// "Lock Now": the timeout lock is on and the saved values are unlocked.
+        /// "Lock Now": the saved values are not locked yet.
         pub can_lock: bool,
         /// "End Everything": a tunnel, mount, terminal or AI access is there to end.
         pub running: bool,
@@ -662,7 +662,7 @@ mod model {
             version: version.to_owned(),
             activity: o.activity_enabled,
             waiting: (!waiting.is_empty()).then(|| waiting.join(", ")),
-            can_lock: o.lock.enabled && o.lock.remaining_seconds.is_some(),
+            can_lock: !o.lock.locked,
             running: c.active_tunnels > 0 || c.mounted > 0 || c.terminals_ready > 0 || c.ai_open > 0,
             icon: label.badge(),
             mcp: label.mcp,
@@ -1045,6 +1045,12 @@ mod linux {
                     });
                 }));
             }
+            items.push(item("Lock and Disconnect", |t| {
+                act(&t.app, |c| {
+                    connect::lock_disconnect(c);
+                    Ok(())
+                });
+            }));
             if m.running {
                 items.push(item("End Everything", |t| {
                     act(&t.app, |c| {
@@ -1053,9 +1059,7 @@ mod linux {
                     });
                 }));
             }
-            if m.can_lock || m.running {
-                items.push(ksni::MenuItem::Separator);
-            }
+            items.push(ksni::MenuItem::Separator);
             items.push(disabled(m.status.clone()));
             items.push(item("Open Window", |t| crate::commands::show_main(&t.app)));
             if m.activity {
@@ -1229,6 +1233,7 @@ mod native {
         BrowseModule,
         Unlock,
         Lock,
+        LockDisconnect,
         EndAll,
         Window,
         Activity,
@@ -1236,7 +1241,7 @@ mod native {
         Quit,
     }
 
-    pub(super) const ACTIONS: [(Action, &str); 18] = [
+    pub(super) const ACTIONS: [(Action, &str); 19] = [
         (Action::GroupOn, "group-on"),
         (Action::GroupOff, "group-off"),
         (Action::Toggle, "toggle"),
@@ -1250,6 +1255,7 @@ mod native {
         (Action::BrowseModule, "browse-module"),
         (Action::Unlock, "unlock"),
         (Action::Lock, "lock"),
+        (Action::LockDisconnect, "lock-disconnect"),
         (Action::EndAll, "end-all"),
         (Action::Window, "window"),
         (Action::Activity, "activity"),
@@ -1326,6 +1332,10 @@ mod native {
             Action::Unlock => act(app, connect::unlock_waiting),
             Action::Lock => act(app, |c| {
                 connect::lock(c);
+                Ok(())
+            }),
+            Action::LockDisconnect => act(app, |c| {
+                connect::lock_disconnect(c);
                 Ok(())
             }),
             Action::EndAll => act(app, |c| {
@@ -1467,12 +1477,11 @@ mod native {
         if m.can_lock {
             items.push(item(app, "Lock Now", Action::Lock, "")?);
         }
+        items.push(item(app, "Lock and Disconnect", Action::LockDisconnect, "")?);
         if m.running {
             items.push(item(app, "End Everything", Action::EndAll, "")?);
         }
-        if m.can_lock || m.running {
-            items.push(separator(app)?);
-        }
+        items.push(separator(app)?);
         items.push(disabled(app, &m.status)?);
         items.push(item(app, "Open Window", Action::Window, "")?);
         if m.activity {
@@ -1731,6 +1740,7 @@ mod tests {
             snapshot: snapshot(),
             has_saved_secrets: false,
             lock_remaining: None,
+            locked: true,
             touch: None,
             terminal_app_name: "Terminal".into(),
             conflicts: Vec::new(),
@@ -1931,6 +1941,7 @@ mod tests {
 
         // unlocked: nothing waits any more
         inputs.lock_remaining = Some(std::time::Duration::from_secs(60));
+        inputs.locked = false;
         let (_, _, _, m) = show(&settings, &inputs);
         assert!(m.waiting.is_none() && m.can_lock);
 
@@ -1943,6 +1954,7 @@ mod tests {
         off.panel.status_icon = false;
         inputs.declined_unlock.clear();
         inputs.lock_remaining = None;
+        inputs.locked = true;
         let (icon, _, title, m) = show(&off, &inputs);
         assert_eq!((icon, title.as_str()), (Icon::Idle, "⚠︎"));
         assert_eq!(m.status, "0 tunnels · 1 failed");

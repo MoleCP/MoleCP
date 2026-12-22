@@ -13,6 +13,8 @@ export interface ConnectActions {
   newGroup: (entry: string) => void;
   /** Shows the connection in the details pane (opens it). */
   details: (server: string) => void;
+  /** Click on a row: shows the connection's details, a second click on the same one hides them. */
+  toggleDetails: (server: string) => void;
 }
 
 export const connectActionsKey: InjectionKey<ConnectActions> = Symbol("connectActions");

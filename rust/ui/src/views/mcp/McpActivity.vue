@@ -7,6 +7,7 @@
 // answers are never recorded. Older days come from the day files (paged) while log files exist.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type McpLogEntry } from "../../lib/api";
+import { groupBatches } from "../../lib/mcpBatches";
 import { copyText, dataApi, errorText } from "../../lib/api-data";
 import { vDtip } from "../../components/data/tooltip";
 import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
@@ -178,8 +179,6 @@ interface ListRow {
   part: boolean;
   group?: BatchGroup;
 }
-const batchKey = (e: McpLogEntry) => `${e.session}:${e.batch ?? ""}`;
-const isPart = (e: McpLogEntry) => !!e.batch && e.part !== undefined;
 /** Batches the user folded (by the run_parallel call's id) */
 const folded = ref(new Set<string>());
 function fold(e: McpLogEntry) {
@@ -191,16 +190,14 @@ function fold(e: McpLogEntry) {
 const endOf = (e: McpLogEntry) => e.time + (e.ms ?? Math.max(0, act.now - e.time));
 const listRows = computed<ListRow[]>(() => {
   const rows = act.rows;
-  const parents = new Map<string, McpLogEntry>();
-  for (const e of rows) if (e.tool === "run_parallel" && e.batch && !isPart(e)) parents.set(batchKey(e), e);
-  const parts = new Map<string, McpLogEntry[]>();
-  for (const e of rows) {
-    if (isPart(e) && parents.has(batchKey(e))) parts.set(batchKey(e), [...(parts.get(batchKey(e)) ?? []), e]);
-  }
+  const shown = new Set(rows.map((e) => e.id));
+  // grouped before the filter: a batch that matches shows all its calls
+  const { parts, parent } = groupBatches(act.source);
   const out: ListRow[] = [];
   for (const e of rows) {
-    if (isPart(e) && parents.has(batchKey(e))) continue;
-    const list = parents.get(batchKey(e)) === e ? (parts.get(batchKey(e)) ?? []).slice().sort((a, b) => (a.part ?? 0) - (b.part ?? 0)) : [];
+    const call = parent.get(e.id);
+    if (call && shown.has(call.id)) continue;
+    const list = parts.get(e.id) ?? [];
     if (!list.length) {
       out.push({ e, part: false });
       continue;

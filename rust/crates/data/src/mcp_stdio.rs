@@ -550,7 +550,9 @@ impl Batches {
     fn new_id(&self) -> String {
         let mut next = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *next += 1;
-        format!("b{next}")
+        // the assistant may still know a batch from before an app restart: `b1` again would hand it the answers of
+        // another batch (2026-12-22)
+        format!("b{next}-{:x}", molecp_platform::time::unix_millis() & 0xf_ffff)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Batch>> {

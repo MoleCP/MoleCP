@@ -19,8 +19,15 @@ const index = ref(0);
 const field = ref<HTMLInputElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 
-const entries = computed(() =>
-  paletteEntries(
+/** Not in `paletteEntries`: the panel's search has its own lock entries. */
+const lockEntries = computed<PaletteEntry[]>(() => {
+  const words = ["pin", "passphrase", "saved", "end", "everything"];
+  const both: PaletteEntry = { id: "lock-disconnect", group: "Actions", title: "Lock and disconnect", icon: "lock", words, run: () => void o.run(api.lockAndDisconnect) };
+  return o.locked ? [both] : [{ id: "lock", group: "Actions", title: "Lock Now", icon: "lock", words, run: () => void o.run(api.lockNow) }, both];
+});
+const entries = computed(() => [
+  ...lockEntries.value,
+  ...paletteEntries(
     {
       servers: o.servers,
       favorites: o.data?.favorites ?? [],
@@ -44,7 +51,7 @@ const entries = computed(() =>
       unmount: api.unmount,
     },
   ),
-);
+]);
 const shown = computed(() => filterEntries(entries.value, text.value));
 /** Rows with a group heading before the first entry of each group. */
 const rows = computed(() => shown.value.map((e, i) => ({ entry: e, heading: i === 0 || shown.value[i - 1]?.group !== e.group ? e.group : null })));

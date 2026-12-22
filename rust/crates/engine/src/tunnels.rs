@@ -233,6 +233,10 @@ impl Tunnels {
         self.waiting_unlock.insert(id.to_owned());
     }
 
+    pub(crate) fn forget_waiting_for_unlock(&mut self) {
+        self.waiting_unlock.clear();
+    }
+
     pub(crate) fn waiting_for_unlock(&self) -> Vec<String> {
         self.waiting_unlock.iter().cloned().collect()
     }

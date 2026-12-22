@@ -154,6 +154,11 @@ export const useOverview = defineStore("overview", () => {
   const connectById = computed(() => new Map(servers.value.map((s) => [s.id, s])));
   /** Full view – Connections (your settings of every module). */
   const byId = computed(() => new Map((data.value?.servers ?? []).map((s) => [s.id, s])));
+  /** Saved values are locked (the countdown runs out here a moment before the backend's event). */
+  const locked = computed(() => {
+    const l = data.value?.lock;
+    return !!l && (l.enabled ? lockRemaining.value === null : l.locked);
+  });
   const blocker = computed(() => data.value?.connectionBlocker ?? null);
   const mountBlocker = computed(() => data.value?.mountBlocker ?? null);
 
@@ -253,7 +258,7 @@ export const useOverview = defineStore("overview", () => {
 
   return {
     failures, seeFailures,
-    data, error, toasts, lockRemaining, servers, byId, blocker, mountBlocker, iconProgress,
+    data, error, toasts, lockRemaining, locked, servers, byId, blocker, mountBlocker, iconProgress,
     start, refresh, run, pushToast, dismissToast, membersOf, memberView, progress, groupPartlyActive, groupBusy, groupActive,
     isFavorite, isActive, tunnelActive, aiOpen,
   };

@@ -490,7 +490,6 @@ impl Engine {
         if !disconnect {
             return;
         }
-        self.generation.fetch_add(1, Ordering::SeqCst);
         let st = self.lock();
         let uses_key: BTreeMap<String, bool> = all_aliases(&st)
             .into_iter()
@@ -499,7 +498,6 @@ impl Engine {
                 (a, v)
             })
             .collect();
-        let jumps: Vec<String> = st.catalog.jump_proxies().iter().map(|s| s.id.clone()).collect();
         let mount_uses_key: BTreeMap<String, bool> = st
             .catalog
             .selectable()
@@ -507,8 +505,37 @@ impl Engine {
             .map(|s| (s.id.clone(), self.uses_security_key(&st, &s.sftp_alias())))
             .collect();
         drop(st);
-        let key = move |alias: &str| uses_key.get(alias).copied().unwrap_or(true);
-        let reason = "Security key removed";
+        self.end_connections(
+            "Security key removed",
+            move |alias| uses_key.get(alias).copied().unwrap_or(true),
+            move |id| mount_uses_key.get(id).copied().unwrap_or(true),
+        );
+    }
+
+    /// "Lock and Disconnect": ends every connection the way a pulled security key does, whatever it logged in with –
+    /// also file browsers, logins in progress, waiting reconnects and jump masters. Nothing comes back on its own:
+    /// dropped tunnels that waited for the unlock are forgotten too. The caller locks the secrets first.
+    pub fn disconnect_everything(&self) {
+        self.end_connections("Disconnected", |_| true, |_| true);
+        self.update(|st, fx| {
+            st.tunnels.forget_waiting_for_unlock();
+            fx.events.push(Event::StateChanged);
+        });
+    }
+
+    /// `key`: which host aliases / tunnel keys end, `mount`: which connections' mounts. Masters with a mount on them
+    /// only after the mount is gone (sshfs would reconnect at once with a PIN request).
+    fn end_connections(
+        &self,
+        reason: &'static str,
+        key: impl Fn(&str) -> bool + Send + 'static,
+        mount: impl Fn(&str) -> bool + Send + 'static,
+    ) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let jumps: Vec<String> = {
+            let st = self.lock();
+            st.catalog.jump_proxies().iter().map(|s| s.id.clone()).collect()
+        };
         self.browsers_disconnect_all(reason, &key);
         self.files_close_all(&key);
         self.tunnels_disconnect_all(&key);
@@ -519,8 +546,8 @@ impl Engine {
             self.sessions_exit_master(jump);
         }
         let Some(me) = self.arc() else { return };
-        spawn_thread("molecp-key-removed", move || {
-            me.mounts_tear_down_all(reason, &|id: &str| mount_uses_key.get(id).copied().unwrap_or(true));
+        spawn_thread("molecp-disconnect", move || {
+            me.mounts_tear_down_all(reason, &mount);
             me.sessions_close_all(&key, false);
         });
     }

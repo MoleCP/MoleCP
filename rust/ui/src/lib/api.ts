@@ -498,7 +498,9 @@ export interface TouchNotice {
 export interface LockState {
   enabled: boolean;
   minutes: number;
-  /** Seconds until the unlocked secrets are forgotten; null = locked. */
+  /** Saved values need the unlock – also with the timeout lock off, after “Lock”. */
+  locked: boolean;
+  /** Seconds until the unlocked secrets are forgotten; null = locked, or the timeout lock is off. */
   remainingSeconds: number | null;
   /** ADR 0059: unlocking after the lock asks the unlock password (mode keychainOrPassword). */
   withPassword?: boolean;
@@ -1901,6 +1903,8 @@ export const api = {
   aiEndAll: () => call<void>("ai_end_all"),
   /** Tunnels, mounts, terminals and AI access at once (ADR 0071 addendum 2026-12-22) */
   endEverything: () => call<void>("end_everything"),
+  /** Locks the saved values and ends every connection, like pulling the security key */
+  lockAndDisconnect: () => call<void>("lock_and_disconnect"),
   /** Unlocks the saved values, then reconnects the tunnels in `waitingForUnlock` */
   unlockAndReconnect: () => call<void>("unlock_and_reconnect"),
   openTerminal: (server: string) => call<void>("terminal_open", { server }),

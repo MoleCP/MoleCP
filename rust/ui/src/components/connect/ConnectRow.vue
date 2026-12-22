@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// One connection in Connect (ADR 0061 addendum, 0072): ☆ · status · name (host on hover; a click shows the details) ·
+// One connection in Connect (ADR 0061 addendum, 0072): ☆ · status · name (host on hover; a click on the row shows / hides the details) ·
 // module chips (each tunnel, the mount, AI access of logs / files) · terminal · file browser · Finder · upload · one
 // main action · "…"; below it its messages over the full width. Every row shares the grid of `.cgrid`, so a kind of
 // button never moves. A connection without a module leaves that column empty (or shows the "unavailable" look,
@@ -11,6 +11,7 @@ import { useConnectActions } from "../../lib/connectActions";
 import { connectionItems, connectionKey, mainAction } from "../../lib/connectMenus";
 import { dotOf } from "../../lib/connectState";
 import { showContextMenu } from "../../lib/contextMenu";
+import { isFreeAreaClick } from "../../lib/rowClick";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
@@ -45,6 +46,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
     :data-drop-server="server.sftp ? server.id : undefined"
     :aria-label="server.displayName"
     @keydown="connectionKey($event, o, server, act, () => menu?.show())"
+    @click="isFreeAreaClick($event) && act.toggleDetails(server.id)"
     @contextmenu="showContextMenu($event, items)"
   >
     <div class="cgrid line">
@@ -52,7 +54,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
       <span class="cell"><span class="dot" :class="dotOf(server)" /></span>
       <span class="name">
         <Icon v-if="server.jumpHost" name="branch" :size="12" class="muted" v-tip="'Jump host – other connections log in through it'" />
-        <button class="nm ellipsis" v-tip="'Show the details'" @click="act.details(server.id)">{{ server.displayName }}</button>
+        <button class="nm ellipsis" :aria-expanded="!!selected" v-tip="selected ? 'Hide the details' : 'Show the details'" @click="act.toggleDetails(server.id)">{{ server.displayName }}</button>
         <Icon v-if="server.personal" name="person" :size="11" class="muted" v-tip="'Personal connection'" />
         <span class="host muted small ellipsis selectable">{{ host }}</span>
       </span>
@@ -104,7 +106,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
 </template>
 
 <style scoped>
-.crow { padding: 4px 0; border-radius: 4px; outline: none; }
+.crow { padding: 4px 0; cursor: pointer; border-radius: 4px; outline: none; }
 .line { min-height: 28px; }
 .crow:hover, .crow:focus-within { background: var(--row-hover); }
 .crow.selected { background: var(--accent-soft); }

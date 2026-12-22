@@ -73,6 +73,7 @@ pub const COMMANDS: &[&str] = &[
     "ai_end_access",
     "ai_end_all",
     "end_everything",
+    "lock_and_disconnect",
     "unlock_and_reconnect",
     "terminal_open",
     "terminal_close",
@@ -162,6 +163,7 @@ pub fn handler() -> Handler {
         ai_end_access,
         ai_end_all,
         end_everything,
+        lock_and_disconnect,
         unlock_and_reconnect,
         terminal_open,
         terminal_close,
@@ -551,6 +553,15 @@ pub fn unlock_waiting(core: &AppCore) -> CmdResult<()> {
 /// Lock in the tray menus and the panel.
 pub fn lock(core: &AppCore) {
     core.auth.lock_now();
+    state_changed(core);
+}
+
+/// "Lock and Disconnect" of the panel, the Connect page and the tray menus: like pulling the security key, but for
+/// every connection whatever it logs in with – and AI access, else an assistant would ask for a new login at once.
+pub fn lock_disconnect(core: &AppCore) {
+    core.auth.lock_now();
+    ai::end_all(core);
+    core.engine.disconnect_everything();
     state_changed(core);
 }
 
@@ -946,6 +957,15 @@ async fn terminals_close_all(app: AppHandle) -> CmdResult<()> {
 async fn end_everything(app: AppHandle) -> CmdResult<()> {
     blocking(app, |core| {
         end_all(core);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn lock_and_disconnect(app: AppHandle) -> CmdResult<()> {
+    blocking(app, |core| {
+        lock_disconnect(core);
         Ok(())
     })
     .await
@@ -1777,6 +1797,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 83);
+        assert_eq!(COMMANDS.len(), 84);
     }
 }

@@ -3,7 +3,7 @@
 // (`expanded` – ADR 0071 addendum 2026-12-22) also a progress bar, one line per member and Cancel.
 import { computed } from "vue";
 import { api, type FavoriteGroup } from "../../lib/api";
-import { memberRows } from "../../lib/favoriteProgress";
+import { memberRows, memberTip } from "../../lib/favoriteProgress";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import Spinner from "../ui/Spinner.vue";
@@ -35,7 +35,7 @@ function cancel() {
 </script>
 
 <template>
-  <div class="frow" v-tip="o.membersOf(group).map((s) => s.id).join('\n')">
+  <div class="frow" v-tip="memberTip(o.membersOf(group), o.mountBlocker)">
     <Icon name="star" filled class="star" />
     <span class="ellipsis">{{ group.name }}</span>
     <span class="spacer" />
