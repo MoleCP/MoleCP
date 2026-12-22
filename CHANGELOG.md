@@ -16,6 +16,8 @@ entries are sorted by build date, newest first.
   them. **Details** in the right-click menu stays.
 - **Favorites tell what is in them** – hover a favorite (Connect page and menu bar panel) for the modules of every
   connection with local address or mount folder and state.
+- **Connect: no empty groups** – a group whose connections all stand under **Running now** is hidden until one of them
+  ends. The option in the eye menu is now called **Show Running in Groups Too**.
 - **Fixed: Activity mixed up parallel calls** – after a restart of MoleCP a batch could stand there without its calls
   while another one had too many (“batch 16/12 done”). Days already logged show correctly too. A filter that finds a
   batch now shows all its calls.

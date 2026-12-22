@@ -35,3 +35,9 @@ click option stays."
   no second click of a double click. The name does the same as the free area.
 - The open pane follows the **keyboard** focus only (`:focus-visible`): a mouse press focuses the row before its click,
   so the click always found its row "already shown" and would have closed the pane.
+
+## Addendum 2026-12-22: no empty groups
+**User (translated):** with the option off, empty groups can be left over – "I would remove those."
+- A group without a row of its own (all its connections under Running now) is hidden, with the column titles when no
+  group is left. Its counts and "Disconnect all" are gone meanwhile; the block and **End…** end the connections.
+- The option is called **Show Running in Groups Too** (formerly "Running Connections Also in Their Group").

@@ -88,7 +88,7 @@ const viewItems = computed<MenuItem[]>(() => [
     action: () => st.setUi("connectRunning", showRunning.value ? "hidden" : "shown"),
   },
   {
-    label: "Running Connections Also in Their Group",
+    label: "Show Running in Groups Too",
     checked: showRunning.value && runningInGroups.value,
     disabled: !showRunning.value,
     keepOpen: true,
@@ -134,6 +134,8 @@ const serverGroups = computed(() =>
     return { ...g, rows, above: g.items.length - rows.length, active: g.items.filter(isRunning).length, problems: g.items.filter(hasProblem).length };
   }),
 );
+/** Groups with a row to show: one whose connections all stand under "Running now" would be an empty title. */
+const listedGroups = computed(() => serverGroups.value.filter((g) => g.rows.length));
 const groups = computed(() => {
   // favorite groups are no connections – a chip filter shows only the connections
   if (chipFilter.value && chipFilter.value !== "favorites") return [];
@@ -424,7 +426,7 @@ onBeforeUnmount(() => unlisten?.());
         <span class="muted small">Recent</span>
         <RecentChip v-for="r in recent" :key="r.key" :row="r" />
       </section>
-      <div class="cgrid colhead" aria-hidden="true">
+      <div v-if="listedGroups.length" class="cgrid colhead" aria-hidden="true">
         <span /><span /><span class="l">Connection</span><span class="l">Modules</span>
         <span class="cell" v-tip="'Terminal'">Shell</span>
         <span class="cell" v-tip="'File browser'">Files</span>
@@ -432,7 +434,7 @@ onBeforeUnmount(() => unlisten?.());
         <span class="cell" v-tip="'Upload'">Up</span>
         <span /><span />
       </div>
-      <section v-for="dep in serverGroups" :key="dep.name">
+      <section v-for="dep in listedGroups" :key="dep.name">
         <div class="head row">
           <button
             class="fold-head grow row"
