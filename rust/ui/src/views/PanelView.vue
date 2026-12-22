@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // Menu bar panel (window style, ADR 0012): flat, one click per favorite, live state.
 // Search: Return switches the first (or the ↑/↓ chosen) result, ⌘/Ctrl+Return opens its terminal, ⌥/Alt+Return its
-// data, Escape clears. Sizes to its content (panel_set_height). Optional parts (ADR 0071): Settings → General → Menu
+// data, Escape clears. The cursor is in the field whenever the panel opens; typing and ↑/↓ also work after a click
+// elsewhere in the panel. Sizes to its content (panel_set_height). Optional parts (ADR 0071): Settings → General → Menu
 // bar panel.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type MainPage, type PanelSettings, type ServerView } from "../lib/api";
 import { dataApi } from "../lib/api-data";
 import { groupServers, matchesSearch } from "../lib/format";
 import { useAppUpdate } from "../lib/appUpdate";
+import { listenPanelFocused } from "../lib/backend";
 import { appInfo, isMac } from "../lib/platform";
 import { useMcpActivity } from "../stores/mcpActivity";
 import { STATE_LOOK } from "../lib/monitorLevels";
@@ -397,9 +399,74 @@ async function reportHeight() {
   }
 }
 watch([() => o.data, search, pinned, hovered, team, activeFilter, () => recent.value.length, () => aiRunning.value.length, ps, () => attention.value.length, () => st.ui("panelAiOpen"), () => monitorFolders.value.map((g) => `${g.folder.id}:${g.checks.length}`).join(), () => shownSections.value.join(), foldedSections, monitorProblems], () => void reportHeight(), { deep: false });
+
+// Keyboard: the search field has the cursor when the panel opens (the page's `focus` event or the app's own
+// `panel-focused`, whichever comes first). A text left from the last time is selected – typing replaces it; only once
+// per opening, the second event must not select what was typed meanwhile.
+let justOpened = true;
+function focusSearch() {
+  const field = searchField.value;
+  if (!field) return;
+  field.focus();
+  if (justOpened) field.select();
+  justOpened = false;
+}
+function onBlur() {
+  justOpened = true;
+  pointer = null;
+}
+/** Keys pressed while the cursor is not in the search field (a click on a row or button took it): ↑/↓ choose, typing
+ *  goes on in the field, Return acts unless a control has the focus (that one gets it). */
+function onPanelKey(e: KeyboardEvent) {
+  const field = searchField.value;
+  const target = e.target instanceof HTMLElement ? e.target : null;
+  if (e.defaultPrevented || e.isComposing || !field || target === field || target?.closest("select, input, textarea")) return;
+  const free = !target?.closest("button, a, [role='switch'], [tabindex]");
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!results.value.length) return;
+    e.preventDefault();
+    field.focus();
+    move(e.key === "ArrowDown" ? 1 : -1);
+  } else if (e.key === "Enter" && free) {
+    e.preventDefault();
+    field.focus();
+    submit(e);
+  } else if (e.key === "Escape") {
+    search.value = "";
+    field.focus();
+  } else if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    field.focus(); // the character of this key press lands in the field
+  }
+}
+/** Only a real mouse movement chooses a hit: hits that appear or scroll under a resting pointer (it rests right above
+ *  the panel after the click on the icon) fire mouse events too and took the choice away from ↑/↓. */
+let pointer: { x: number; y: number } | null = null;
+function onPointer(e: MouseEvent) {
+  const moved = pointer !== null && (pointer.x !== e.screenX || pointer.y !== e.screenY);
+  pointer = { x: e.screenX, y: e.screenY };
+  const hit = moved && e.target instanceof Element ? e.target.closest<HTMLElement>("[data-hit]") : null;
+  if (hit) selected.value = Number(hit.dataset.hit);
+}
+let stopPanelFocused: (() => void) | null = null;
+let unmounted = false;
 onMounted(() => {
-  searchField.value?.focus();
-  window.addEventListener("focus", () => searchField.value?.focus());
+  focusSearch();
+  window.addEventListener("focus", focusSearch);
+  window.addEventListener("blur", onBlur);
+  window.addEventListener("keydown", onPanelKey);
+  window.addEventListener("mousemove", onPointer);
+  void listenPanelFocused(focusSearch).then((stop) => {
+    if (unmounted) stop();
+    else stopPanelFocused = stop;
+  });
+});
+onBeforeUnmount(() => {
+  unmounted = true;
+  stopPanelFocused?.();
+  window.removeEventListener("focus", focusSearch);
+  window.removeEventListener("blur", onBlur);
+  window.removeEventListener("keydown", onPanelKey);
+  window.removeEventListener("mousemove", onPointer);
 });
 const update = useAppUpdate();
 </script>
@@ -481,7 +548,7 @@ const update = useAppUpdate();
         <template v-else>
           <div class="title section-title">{{ results.length === 1 ? "1 connection" : `${results.length} connections` }}</div>
           <div class="indent">
-            <div v-for="(s, i) in results.slice(0, SHOWN_RESULTS)" :key="s.id" class="hit" :class="{ sel: i === selected }" @mouseenter="selected = i">
+            <div v-for="(s, i) in results.slice(0, SHOWN_RESULTS)" :key="s.id" class="hit" :class="{ sel: i === selected }" :data-hit="i">
               <PanelServerRow :server="s" />
             </div>
           </div>
@@ -726,7 +793,7 @@ footer { gap: 6px; padding: 8px 10px; flex: none; }
 .key { gap: 4px; flex: none; }
 .key.green { color: var(--green); }
 .hit { border-radius: 5px; margin: 0 -6px; padding: 0 6px; }
-.hit.sel { background: var(--row-hover); }
+.hit.sel { background: var(--row-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .keys { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; padding-top: 6px; }
 .keys span { display: inline-flex; align-items: center; gap: 3px; }
 kbd { font-family: inherit; font-size: 10px; padding: 0 4px; border-radius: 3px; background: var(--row-hover); color: var(--fg); }

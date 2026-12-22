@@ -169,6 +169,7 @@ fn main() {
                 (label, tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })) if paths.is_empty() => {
                     commands::connect::note_internal_drop(window.app_handle(), label);
                 }
+                ("panel", tauri::WindowEvent::Focused(true)) => tray::note_panel_focused(window.app_handle()),
                 // The panel behaves like a menu: it closes when it loses focus.
                 ("panel", tauri::WindowEvent::Focused(false)) => {
                     let _ = window.hide();

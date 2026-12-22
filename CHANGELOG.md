@@ -7,6 +7,11 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
+- **Menu bar panel: type right away** – a click on the menu bar icon puts the cursor into the search field. Type part
+  of a name, choose with ↑/↓, then Return connects, ⌘ Return opens the terminal and ⌥ Return the data (Ctrl+Return /
+  Alt+Return on Linux and Windows). The keys also keep working after a click elsewhere in the panel, a mouse pointer
+  that only rests on the list no longer changes the choice, and text left from last time is selected, so typing
+  replaces it.
 - **AI assistants find a new MCP server without a restart** – an assistant that was started before MoleCP never
   heard of your MCP servers' tools; now it is told as soon as MoleCP runs. For assistants that ignore that notice
   (Claude Desktop) there are two new tools: *find_tools* names everything MoleCP offers right now – and MCP servers
