@@ -9,6 +9,7 @@
 import { computed } from "vue";
 import type { McpLogEntry } from "../../lib/api";
 import { FLOW_WINDOW_MS, PULSE_MS, bytesText, clientTitle, endTime, isRunning, targetKey, targetTitle, useMcpActivity, type Side } from "../../stores/mcpActivity";
+import { groupBatches } from "../../lib/mcpBatches";
 import { keys, primaryMod } from "../../lib/platform";
 import Icon from "../../components/ui/Icon.vue";
 import type { IconName } from "../../components/ui/Icon.vue";
@@ -125,8 +126,9 @@ const bytesOf = (list: McpLogEntry[]) => list.reduce((sum, e) => sum + (e.bytes 
  *  batch's row in the list (a "running now" count read like progress backwards, and counted calls that still waited
  *  for a free place; how many calls run is the hub's second line). Several batches at once are added up. */
 const batchText = computed(() => {
-  const partsOf = (b: McpLogEntry) => act.live.filter((e) => e.part !== undefined && e.session === b.session && e.batch === b.batch);
-  const running = act.live.filter((e) => e.tool === "run_parallel" && e.batch && partsOf(e).some(isRunning));
+  const { parts: batches } = groupBatches(act.live);
+  const partsOf = (b: McpLogEntry) => batches.get(b.id) ?? [];
+  const running = act.live.filter((e) => partsOf(e).some(isRunning));
   if (!running.length) return "";
   let done = 0;
   let total = 0;

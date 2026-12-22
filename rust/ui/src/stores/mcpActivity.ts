@@ -158,12 +158,13 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     paused.value = paused.value ? null : live.value.slice();
   }
 
-  /** Newest first, filtered: the live list (or its paused snapshot) or the chosen day. */
+  /** The live list (or its paused snapshot) or the chosen day – unfiltered. */
+  const source = computed(() => (view.value === "live" ? (paused.value ?? live.value) : dayEntries.value));
+  /** Newest first, filtered. */
   const rows = computed(() => {
-    const source = view.value === "live" ? (paused.value ?? live.value) : dayEntries.value;
     const f = filter.value;
     const query = wordsQuery(f.text);
-    return source
+    return source.value
       .filter((e) => !f.clients.length || f.clients.includes(clientTitle(e)))
       .filter((e) => !f.targets.length || f.targets.includes(targetKey(e)))
       .filter((e) => query.matches(e.tool, e.target, e.request, clientTitle(e), ...Object.values(e.details ?? {})))
@@ -225,6 +226,7 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     expanded,
     error,
     now,
+    source,
     rows,
     running,
     animating,

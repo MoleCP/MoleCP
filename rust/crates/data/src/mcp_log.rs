@@ -59,9 +59,15 @@ impl std::fmt::Debug for McpLog {
 impl McpLog {
     /// `dir` = the log folder (`EnginePaths::log_dir`). Today's file seeds the live view, so it survives a restart.
     pub fn new(dir: PathBuf) -> Self {
+        // an assistant keeps its session number over an app restart (relay, ADR 0069): counting from 1 again gave new
+        // calls the ids of today's older ones, and the Activity page replaced those (2026-12-22)
+        let state = State {
+            next: u64::try_from(molecp_platform::time::unix_millis()).unwrap_or_default(),
+            ..State::default()
+        };
         let log = Self {
             dir,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(state),
             on_change: Mutex::new(None),
         };
         let today = Self::today();
@@ -229,9 +235,18 @@ impl McpLog {
         if pure::civil_days(day).is_none() {
             return Vec::new();
         }
-        std::fs::read_to_string(self.path(day))
+        let mut entries = std::fs::read_to_string(self.path(day))
             .map(|text| pure::decode(&text))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // files of builds before 2026-12-22 repeat ids after an app restart
+        let mut seen = std::collections::HashSet::new();
+        for entry in &mut entries {
+            if !seen.insert(entry.id.clone()) {
+                entry.id = format!("{}@{}", entry.id, entry.time);
+                seen.insert(entry.id.clone());
+            }
+        }
+        entries
     }
 
     /// Deletes every day file and forgets the finished entries (running calls stay until they end).
@@ -361,6 +376,29 @@ mod tests {
         assert_eq!(McpLog::new(dir.clone()).recent().len(), 1);
         log.delete_all();
         assert!(log.days().is_empty() && log.recent().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An assistant's session goes on over an app restart – its new calls must not get the ids of older ones.
+    #[test]
+    fn ids_stay_unique_over_an_app_restart() {
+        let dir = temp("ids");
+        let call = |log: &McpLog| log.start(Some(7), 7, Some("Claude"), 42, "query", &json!({}));
+        let log = McpLog::new(dir.clone());
+        let first = call(&log);
+        log.end(&first, None, 1, None);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let log = McpLog::new(dir.clone());
+        let second = call(&log);
+        assert_ne!(first, second);
+        log.end(&second, None, 1, None);
+        // a file of a former build with a repeated id
+        let path = log.path(&McpLog::today());
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace(&second, &first)).unwrap();
+        let entries = log.day(&McpLog::today(), None, 10);
+        assert_eq!(entries.len(), 2);
+        assert_ne!(entries[0].id, entries[1].id);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

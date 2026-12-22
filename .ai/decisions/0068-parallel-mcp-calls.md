@@ -75,3 +75,12 @@ concurrent requests in one MCP session. `parallel::Slot` therefore carries `excl
   not active (also two different targets of one server could ask twice before).
 - Two calls without an MCP session may each initialize one; the later id is kept, the other session is left to the
   server's timeout (harmless, only on the first calls).
+
+## Addendum 2026-12-22: batches after an app restart
+Since ADR 0069 an assistant's session outlives the app: the relay reconnects with the same session number, but batch
+numbers and entry ids of the activity log started at 1 again. Two batches named `b1` of one session were mixed – one
+row without its calls ("query × 5" only), the other with too many ("batch 16/12 done"). Now:
+- batch ids carry a suffix (`b1-3fa2c`), so `run_parallel_result` never answers with another batch's results either;
+- entry ids continue from the start time of the app run; repeated ids in older day files are made unique on reading;
+- the UI groups in one place (`lib/mcpBatches.ts`): a part belongs to the latest call of its name that started before
+  it – older logs show correctly too. Grouping happens before the filter: a batch that matches shows all its calls.

@@ -597,8 +597,13 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     let replies = run(std::slice::from_ref(&batch));
     let answer = text(&replies[0]);
     assert_eq!(replies[0]["result"]["isError"], false, "{answer}");
+    let id = answer.split(' ').nth(1).unwrap().to_owned();
     assert!(
-        answer.starts_with("Batch b1 – all 3 calls finished (1 failed)."),
+        id.starts_with("b1-"),
+        "a suffix tells it from a batch before an app restart: {id}"
+    );
+    assert!(
+        answer.starts_with(&format!("Batch {id} – all 3 calls finished (1 failed).")),
         "{answer}"
     );
     assert!(answer.contains("[1] list_servers – ok:"), "{answer}");
@@ -608,14 +613,14 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     );
     let entries = log.recent();
     let parent = entries.iter().find(|e| e.tool == "run_parallel").unwrap();
-    assert_eq!((parent.batch.as_deref(), parent.part), (Some("b1"), None));
+    assert_eq!((parent.batch.as_deref(), parent.part), (Some(id.as_str()), None));
     assert_eq!(
         parent.request.as_deref(),
         Some("list_servers × 1, find_data × 1, query × 1")
     );
     let mut parts: Vec<(u32, &str)> = entries
         .iter()
-        .filter(|e| e.batch.as_deref() == Some("b1"))
+        .filter(|e| e.batch.as_deref() == Some(id.as_str()))
         .filter_map(|e| Some((e.part?, e.tool.as_str())))
         .collect();
     parts.sort_unstable();
@@ -628,7 +633,7 @@ fn run_parallel_answers_all_parts_and_logs_them() {
     ]}})]);
     assert_eq!(refused[0]["result"]["isError"], true);
     assert!(text(&refused[0]).contains("connect_server asks the user"));
-    let unknown = run(&[json!({"name": "run_parallel_result", "arguments": {"batch": "b1"}})]);
+    let unknown = run(&[json!({"name": "run_parallel_result", "arguments": {"batch": id}})]);
     assert!(
         text(&unknown[0]).starts_with("Unknown batch"),
         "collected batches are gone"

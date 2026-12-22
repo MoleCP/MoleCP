@@ -16,6 +16,9 @@ entries are sorted by build date, newest first.
   them. **Details** in the right-click menu stays.
 - **Favorites tell what is in them** – hover a favorite (Connect page and menu bar panel) for the modules of every
   connection with local address or mount folder and state.
+- **Fixed: Activity mixed up parallel calls** – after a restart of MoleCP a batch could stand there without its calls
+  while another one had too many (“batch 16/12 done”). Days already logged show correctly too. A filter that finds a
+  batch now shows all its calls.
 - **Menu bar panel: End all** is a real button now, easier to see.
 - **Menu bar panel: type right away** – a click on the menu bar icon puts the cursor into the search field. Type part
   of a name, choose with ↑/↓, then Return connects, ⌘ Return opens the terminal and ⌥ Return the data (Ctrl+Return /
