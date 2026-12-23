@@ -23,6 +23,7 @@ use molecp_ssh::secrets::{Secret, StoredSecret};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 fn ok(value: &str) -> Answer {
     Answer::Ok(Some(Secret::new(value.to_owned())))
@@ -323,14 +324,34 @@ impl Auth {
         if self.is_unlocked() && self.vault.is_loaded() {
             return self.vault.passphrase(account);
         }
-        let asked = self.open_vault(context)?;
-        if !self.is_unlocked() {
-            if !(asked || self.authenticate(UNLOCK_REASON)) {
-                return None;
-            }
-            self.unlock();
+        if !self.open_unlocked(context)? {
+            return None;
         }
         self.vault.passphrase(account)
+    }
+
+    /// Opens the saved values and unlocks them – one request at a time. Several logins at once (a favorite, tunnels
+    /// after the timeout lock) each showed an own "Unlock your saved …" dialog (four at once, 2026-12-23); the ones
+    /// that waited now use the answer of the first: unlocked, or refused. `None` = not readable / declined at the
+    /// unlock password, `Some(false)` = the owner prompt was refused.
+    fn open_unlocked(&self, context: Option<&str>) -> Option<bool> {
+        let refusals = self.unlock_refusals.load(Ordering::SeqCst);
+        let _one = locked(&self.unlocking);
+        let asked = self.open_vault(context)?;
+        if self.is_unlocked() {
+            return Some(true);
+        }
+        if !asked {
+            if self.unlock_refusals.load(Ordering::SeqCst) != refusals {
+                return Some(false);
+            }
+            if !self.authenticate(UNLOCK_REASON) {
+                self.unlock_refusals.fetch_add(1, Ordering::SeqCst);
+                return Some(false);
+            }
+        }
+        self.unlock();
+        Some(true)
     }
 
     /// Reads the saved values if not done yet: the OS store first (unless only the password can open them), then
@@ -406,18 +427,11 @@ impl Auth {
         }
         if !self.vault.is_loaded() || !self.is_unlocked() {
             let context = molecp_ssh::secrets::label(account, "", |_| None);
-            let Some(asked) = self.open_vault(Some(&context)) else {
-                return if self.needs_password() {
-                    StoredSecret::Locked // declined the unlock password
-                } else {
-                    StoredSecret::Unreadable
-                };
-            };
-            if !self.is_unlocked() {
-                if !(asked || self.authenticate(UNLOCK_REASON)) {
-                    return StoredSecret::Locked;
-                }
-                self.unlock();
+            match self.open_unlocked(Some(&context)) {
+                Some(true) => {}
+                Some(false) => return StoredSecret::Locked,
+                None if self.needs_password() => return StoredSecret::Locked, // declined the unlock password
+                None => return StoredSecret::Unreadable,
             }
         }
         match self.vault.passphrase(account) {

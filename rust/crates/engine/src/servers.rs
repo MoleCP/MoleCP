@@ -361,7 +361,7 @@ impl<'a> View<'a> {
             sftp_personal,
             app_internal: false,
             aws_command: None,
-            no_multiplexing: SessionStrategy::for_this_os() == SessionStrategy::Direct,
+            win32_openssh: SessionStrategy::for_this_os() == SessionStrategy::Direct,
         }
     }
 

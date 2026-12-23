@@ -31,7 +31,8 @@ setup, states and recent logs without secrets.
 - **Cause:** Win32-OpenSSH with `ConnectTimeout` (the app sets it on direct hosts) takes a refused first address for
   connected and never tries the next one – a name with an IPv6 address nobody listens on (`localhost` → `::1`) fails
   although IPv4 works (2026-12-23, `OpenSSH_for_Windows_9.5p2`).
-- **Fix:** `ssh: address-family: inet` in the connection (Edit → SSH options), or the IPv4 address as host.
+- **Fix:** a newer build than 0.17.0 (no `ConnectTimeout` for host names); with a `connect-timeout` of its own:
+  `ssh: address-family: inet` in the connection (Edit → SSH options), or the IPv4 address as host.
 
 ### Windows (0.17.0 and older): `getsockname failed: Not a socket` / "Host key verification failed." with a pinned key
 - **Cause:** a jump host with `control:` / the app refused its own askpass helper (stderr: "askpass request refused").

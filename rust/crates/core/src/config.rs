@@ -76,9 +76,12 @@ pub struct GlobalOptions {
     /// AWS CLI command of a `cloud: aws-ssm` `ProxyCommand` (ADR 0047) – `None` = plain `aws` (the user's own
     /// config, their shell's PATH); the app-internal config names the detected binary.
     pub aws_command: Option<String>,
-    /// Leave `ControlMaster` / `ControlPath` / `ControlPersist` out: Win32-OpenSSH has no multiplexing and ends every
-    /// connection with "getsockname failed: Not a socket", also each one through such a jump host (2026-12-23).
-    pub no_multiplexing: bool,
+    /// The config is for Win32-OpenSSH (2026-12-23):
+    /// - no `ControlMaster` / `ControlPath` / `ControlPersist`: it has no multiplexing and ends every connection with
+    ///   "getsockname failed: Not a socket", also each one through such a jump host,
+    /// - no `ConnectTimeout` of the app for a host *name*: with it a refused address counts as connected and the next
+    ///   one (IPv6 → IPv4) is never tried. Windows' own connect timeout (≈ 21 s per address) remains.
+    pub win32_openssh: bool,
 }
 
 /// AWS CLI command when none was detected.
@@ -148,7 +151,7 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
         ("ControlPath", &s.control_path),
         ("ControlPersist", &s.control_persist),
     ] {
-        if let Some(v) = value.as_ref().filter(|_| !global.no_multiplexing) {
+        if let Some(v) = value.as_ref().filter(|_| !global.win32_openssh) {
             options.push((key, v.clone()));
         }
     }
@@ -158,11 +161,7 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
             options.push(("LocalForward", format!("{port} {}", forward.target)));
         }
     }
-    options.extend(timing(
-        &s.ssh,
-        s.proxy.is_none() && s.cloud.is_none(),
-        global.app_internal,
-    ));
+    options.extend(timing(&s.ssh, s.proxy.is_none() && s.cloud.is_none(), &s.host, global));
 
     let mut out = host_block(&s.display_name(), &options);
     if global.app_internal {
@@ -350,7 +349,7 @@ fn sftp_block(s: &ServerEntry, global: &GlobalOptions) -> String {
         s.ssh.clone()
     };
     options.extend(ssh_options(&own));
-    let mut times = timing(&own, proxy.is_none() && cloud.is_none(), global.app_internal);
+    let mut times = timing(&own, proxy.is_none() && cloud.is_none(), &s.sftp_host_name(), global);
     // sftp/sshfs keep their keepalives in the user's own config too (mounts must notice a dead connection)
     if !global.app_internal {
         if !times.iter().any(|(k, _)| *k == "ServerAliveInterval") {
@@ -385,11 +384,15 @@ fn ssh_options(o: &SshOptions) -> Vec<(&'static str, String)> {
 /// the target's banner, which only arrives after the jump host login (PIN, touch) – the jump host's own timeout
 /// covers that hop; a cloud session may first refresh a login token (ADR 0047). A value the connection sets wins
 /// everywhere (ADR 0056); the user's own config gets only those.
-fn timing(o: &SshOptions, direct: bool, app_internal: bool) -> Vec<(&'static str, String)> {
+fn timing(o: &SshOptions, direct: bool, host: &str, global: &GlobalOptions) -> Vec<(&'static str, String)> {
+    let app_internal = global.app_internal;
+    let one_address = host.parse::<std::net::IpAddr>().is_ok();
     let mut options = Vec::new();
     match o.connect_timeout {
         Some(t) => options.push(("ConnectTimeout", t.to_string())),
-        None if app_internal && direct => options.push(("ConnectTimeout", CONNECT_TIMEOUT.into())),
+        None if app_internal && direct && (one_address || !global.win32_openssh) => {
+            options.push(("ConnectTimeout", CONNECT_TIMEOUT.into()));
+        }
         None => {}
     }
     match o.keepalive {

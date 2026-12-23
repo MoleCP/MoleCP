@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const PIN: &str = "Enter PIN for ED25519-SK key /Users/u/.ssh/id_ed25519_sk: ";
 const PIN_ACCOUNT: &str = PIN;
@@ -47,6 +48,8 @@ struct Script {
     host_keys: Mutex<Vec<String>>,
     unlocks: Mutex<usize>,
     unlock_answer: bool,
+    /// How long the owner prompt stays open.
+    unlock_takes: Duration,
     password_answers: Mutex<VecDeque<UnlockAnswer>>,
     password_prompts: Mutex<Vec<UnlockPrompt>>,
 }
@@ -97,6 +100,7 @@ impl Presenter for Script {
     fn touch_notice_changed(&self, _notices: &[TouchNotice]) {}
     fn ask_unlock(&self, _reason: &str) -> bool {
         *self.unlocks.lock().unwrap() += 1;
+        std::thread::sleep(self.unlock_takes);
         self.unlock_answer
     }
     fn ask_unlock_password(&self, prompt: &UnlockPrompt) -> UnlockAnswer {
@@ -453,6 +457,53 @@ fn unlock_refused_means_dialog() {
         "saved value untouched (it was never unlocked)"
     );
     stop(first);
+}
+
+/// Several requests at once after the lock: one owner prompt, its answer counts for all of them (2026-12-23: four
+/// identical dialogs on Windows). A later request asks again.
+#[test]
+fn one_owner_prompt_for_requests_at_the_same_time() {
+    for answer in [true, false] {
+        let script = Arc::new(Script {
+            unlock_answer: answer,
+            unlock_takes: Duration::from_millis(600),
+            ..Script::default()
+        });
+        let auth = Auth::new(
+            AuthOptions {
+                helper: PathBuf::from("/x"),
+                socket_path: PathBuf::from("/x"),
+                ssh_keygen: PathBuf::from("/x"),
+                settings: AuthSettings::default(),
+                unlock: UnlockMethod::PresenterOnly,
+            },
+            Box::new(Shared(Arc::new(MemoryStore::with_data(r#"{"database A":"pw"}"#)))),
+            script.clone(),
+        );
+        let start = Arc::new(std::sync::Barrier::new(4));
+        let results: Vec<StoredSecret> = (0..4)
+            .map(|_| {
+                let (auth, start) = (auth.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    auth.stored_secret("database A", true)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        let expected = if answer {
+            StoredSecret::Found(Secret::new("pw".to_owned()))
+        } else {
+            StoredSecret::Locked
+        };
+        assert_eq!(results, vec![expected; 4]);
+        assert_eq!(script.unlocks(), 1);
+        auth.lock_now();
+        let _ = auth.stored_secret("database A", true);
+        assert_eq!(script.unlocks(), 2);
+    }
 }
 
 #[test]

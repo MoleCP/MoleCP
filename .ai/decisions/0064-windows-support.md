@@ -189,3 +189,9 @@ umlauts, killed ssh → mounted again, unmount leaves no process); `mount_master
 mounts at once (two through the jump host), passphrase dialog cancelled / answered, 20 MB, server stopped for 13 s →
 mounted again on attempt 2 (`is_server_down` now knows Win32-OpenSSH's "banner exchange: … Connection refused"), quit
 with a mount up leaves no process and no folder. Not tested: a mount with a security key login.
+
+**Connect timeout:** `GlobalOptions::win32_openssh` also leaves the app's own `ConnectTimeout` out for host *names*:
+with it Win32-OpenSSH takes a refused address for connected and never tries the next one (`localhost` → `::1`). IP
+addresses keep the 10 s, a timeout set in the connection stays as it is. **Claude Desktop** as a package keeps its
+`%APPDATA%` copy in `Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming` (`registration::claude_store_config`).
+**Unlock:** `Auth::open_unlocked` handles one request at a time on every OS; who waited takes the first answer.

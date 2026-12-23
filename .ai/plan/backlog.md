@@ -142,11 +142,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 
-- Found in the Windows test of 0.17.0 (2026-12-23), open:
-  `ConnectTimeout` stops the IPv4 fallback on Windows; several requests at once after the timeout lock open one
-  "Unlock your saved …" dialog each (`Auth::authenticate` without a lock – Linux too); an SFTP-only log reads the file
-  with the newest time – on a tie the `.gz` as text; Claude Desktop from the Microsoft Store counts as not installed;
-  SSH Export hides the name of a connection with several ports; Connections cuts off the "Personal settings" hint.
+- Found in the Windows test of 0.17.0 (2026-12-23), open: programs installed with winget while MoleCP runs are found
+  only after a restart of the app; a mount login cannot be cancelled in the row, only in its dialog.
+- **Windows out of the preview** – what is missing: `2026-12-windows.md` → "Out of the preview".
 
 ## Known limitations
 - Remote commands (log scripts, SCP sources, server-side SQLite) are quoted for POSIX shells, fish and csh

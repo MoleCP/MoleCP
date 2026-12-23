@@ -730,10 +730,10 @@ fn cloud_access(c: &mut Checks) {
          path: ~/.ssh/cm-%C\n    persist: 10m\n  modules:\n    - type: terminal\n",
     )
     .unwrap_or_default();
-    let control_lines = |no_multiplexing: bool| {
+    let control_lines = |win32_openssh: bool| {
         jump.first().map_or(0, |s| {
             let global = GlobalOptions {
-                no_multiplexing,
+                win32_openssh,
                 ..GlobalOptions::default()
             };
             let selected = [config::SelectedServer {
@@ -748,6 +748,33 @@ fn cloud_access(c: &mut Checks) {
     c.expect(
         control_lines(false) == 3 && control_lines(true) == 0,
         "config: no Control* options where ssh has no multiplexing (Windows)",
+    );
+    let timeouts = |host: &str, win32_openssh: bool| {
+        let yaml = format!("- name: a\n  group: g\n  host: {host}\n  modules:\n    - type: terminal\n");
+        connections::servers_of(&yaml)
+            .unwrap_or_default()
+            .first()
+            .map_or(9, |s| {
+                let global = GlobalOptions {
+                    app_internal: true,
+                    win32_openssh,
+                    ..GlobalOptions::default()
+                };
+                let selected = [config::SelectedServer {
+                    server: s,
+                    forward_ports: Vec::new(),
+                }];
+                config::render(&[], &selected, &global, "~/x", "t")
+                    .matches("ConnectTimeout")
+                    .count()
+            })
+    };
+    c.expect(
+        timeouts("db.example.com", false) == 1
+            && timeouts("db.example.com", true) == 0
+            && timeouts("192.0.2.5", true) == 1
+            && timeouts("\"2001:db8::5\"", true) == 1,
+        "config: no ConnectTimeout for host names with Win32-OpenSSH (it stops the fallback to the next address)",
     );
     let tls = |engine: &str, target: &str, tls: &str| {
         rejected(&format!(
