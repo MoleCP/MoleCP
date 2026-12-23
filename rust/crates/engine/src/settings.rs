@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use molecp_catalog::ai_access::AskMode;
 use molecp_catalog::remote_data::DataRoles;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -677,6 +678,13 @@ pub struct Settings {
     /// every proposal is shown in a dialog and applied only by the user's click. All off by default.
     #[serde(default)]
     pub ai_changes: AiChanges,
+    /// How often AI assistants ask before they use a connection (ADR 0076; AI Assistants → Access, menu bar).
+    #[serde(default)]
+    pub ai_ask_mode: AskMode,
+    /// Connections blocked for AI assistants on this computer (ADR 0076): connection id → when (Unix seconds). Never
+    /// in connections.yaml or an export.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_blocked: BTreeMap<String, i64>,
     #[serde(default = "yes")]
     pub reconnect_on_network_change: bool,
     #[serde(default = "yes")]
@@ -799,6 +807,8 @@ fn unreachable_defaults() -> Settings {
         monitor_mcp: true,
         monitor_checks: BTreeMap::new(),
         ai_changes: AiChanges::default(),
+        ai_ask_mode: AskMode::default(),
+        ai_blocked: BTreeMap::new(),
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
         auto_reconnect_tunnels: true,

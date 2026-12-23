@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::registration::{Client, ConfigFormat, Setup};
+use crate::task_hooks::Agent;
 use molecp_core::reset::{self as pure, Level};
 
 /// Every path the reset looks at – from the platform for the real run, below a temp home in tests.
@@ -35,6 +36,8 @@ pub struct Paths {
     pub desktop_icon: PathBuf,
     /// AI clients and the file that holds our entry (`registration::Client` – the one list of clients).
     pub clients: Vec<(Client, PathBuf)>,
+    /// The files of the coding agents that may hold our hooks (ADR 0076).
+    pub hooks: Vec<(Agent, PathBuf)>,
 }
 
 impl Paths {
@@ -62,6 +65,7 @@ impl Paths {
             desktop_entry: molecp_platform::desktop::entry_path(),
             desktop_icon: molecp_platform::desktop::icon_path(256),
             clients: Client::ALL.into_iter().map(|c| (c, c.config())).collect(),
+            hooks: Agent::ALL.into_iter().map(|a| (a, a.path())).collect(),
         }
         .only_linux_desktop(linux)
     }
@@ -108,6 +112,7 @@ enum Action {
         config: PathBuf,
         conf_d: PathBuf,
     },
+    TaskHook(Agent, PathBuf),
     McpEntry(Client, PathBuf, ConfigFormat),
 }
 
@@ -349,6 +354,14 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
             }
         }
     }
+    for (agent, path) in p.hooks.iter().filter(|(_, path)| crate::task_hooks::has_entry(path)) {
+        steps.push(Step {
+            title: format!("Hooks in {}", agent.name()),
+            detail: tilde(path),
+            bytes: 0,
+            action: Action::TaskHook(*agent, path.clone()),
+        });
+    }
     if let Some(autostart) = p.autostart.as_ref().filter(|a| exists(a)) {
         steps.push(Step {
             title: "Open at login".into(),
@@ -478,6 +491,7 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
             Ok(())
         }
         Action::SshExport { output, config, conf_d } => ssh_export(output, config, conf_d, &ctx.paths.ssh_dir),
+        Action::TaskHook(agent, path) => crate::task_hooks::set(*agent, path, "", false).map(|_| ()),
         Action::McpEntry(client, path, format) => {
             if ctx.claude_desktop_running && *client == Client::ClaudeDesktop {
                 return Err("Claude Desktop is running – quit it and remove the MoleCP entry in its settings".into());
@@ -549,6 +563,11 @@ mod tests {
                     (Client::OpenCode, h.join("config/opencode/opencode.json")),
                     (Client::ClaudeCode, h.join(".claude.json")),
                     (Client::Codex, h.join(".codex/config.toml")),
+                ],
+                hooks: vec![
+                    (Agent::ClaudeCode, h.join(".claude/settings.json")),
+                    (Agent::Codex, h.join(".codex/hooks.json")),
+                    (Agent::OpenCode, h.join("config/opencode/plugins/molecp.js")),
                 ],
             },
             cli_binary: "/opt/MoleCP/molecp-cli".into(),

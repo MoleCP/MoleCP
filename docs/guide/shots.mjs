@@ -106,7 +106,7 @@ const SHOTS = {
     h: 640,
     steps: [`new Promise((r) => setTimeout(r, 2500)).then(() => true)`, click("shop", ".d-tree-row"), click("orders", ".d-tree-row")],
   },
-  "mcp-approval": { url: "#/dialog/4", w: 460, h: 176, steps: [] },
+  "mcp-approval": { url: "#/dialog/12", w: 500, h: 480, steps: [] },
   // a connection proposed by an AI assistant (ADR 0065)
   "mcp-config-change": { url: "#/dialog/17", w: 560, h: 530, steps: [] },
   // unlock password (ADR 0059): the dialog and Settings → Logins & Secrets → Unlock with, "Keychain or unlock password" picked

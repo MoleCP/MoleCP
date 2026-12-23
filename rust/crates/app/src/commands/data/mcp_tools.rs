@@ -185,6 +185,7 @@ fn connect_now(state: &DataState, ep: &Endpoint) -> Result<(), String> {
 /// attempt was seen running (or after a moment) – right after `connect` the previous attempt's failure may still
 /// be the state.
 fn wait_for_tunnel(info: &dyn molecp_data::TunnelInfo, key: &str) -> Result<(), String> {
+    info.note_user(key);
     if info.tunnel_state(key) == TunnelStatus::Connected {
         return Ok(());
     }

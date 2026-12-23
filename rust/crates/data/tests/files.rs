@@ -8,10 +8,11 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use molecp_catalog::ai_access::{AccessAnswer, AccessDialog, Decision};
 use molecp_catalog::files::sha256_hex;
-use molecp_core::models::ServerEntry;
 use molecp_data::access::{Listed, ListedKind};
-use molecp_data::files::{Asker, FileAccess};
+use molecp_data::ai_requests::{AiRequests, Asker, Caller};
+use molecp_data::files::FileAccess;
 use molecp_data::{Approver, RemoteFiles, SummaryAnswer, TunnelInfo};
 use molecp_engine::settings::SummaryConsent;
 use serde_json::json;
@@ -103,12 +104,19 @@ struct Answers {
 }
 
 impl Approver for Answers {
-    fn ask_tunnel_approval(&self, _: &ServerEntry, _: Option<&str>, _: Option<&str>) -> bool {
-        false
-    }
-    fn ask_file_access(&self, source: &str, _: Option<&str>, _: Option<&str>) -> bool {
-        self.asked.lock().unwrap().push(format!("access {source}"));
-        self.allow
+    fn ask_access(&self, _: u64, dialog: &AccessDialog) -> AccessAnswer {
+        let items = dialog.items.iter().map(|i| {
+            self.asked.lock().unwrap().push(format!("access {}", i.title));
+            Decision {
+                id: i.id,
+                allow: self.allow,
+                refusal: None,
+            }
+        });
+        AccessAnswer {
+            mode: None,
+            items: Some(items.collect()),
+        }
     }
     fn ask_summary_consent(&self, source: &str, first: bool, _: Option<&str>) -> SummaryAnswer {
         self.asked
@@ -146,6 +154,8 @@ fn setup(allow: bool) -> (Arc<FakeApp>, Arc<FileAccess>, Arc<Answers>, std::path
 }
 
 fn call(
+    app: &FakeApp,
+    requests: &AiRequests,
     files: &FileAccess,
     answers: &Answers,
     dialog: &Mutex<()>,
@@ -153,9 +163,11 @@ fn call(
     args: serde_json::Value,
 ) -> Result<String, String> {
     let asker = Asker {
+        app,
         approver: answers,
         dialog,
-        client: Some("Test"),
+        requests,
+        caller: Caller::session(Some("Test"), 1),
     };
     files.call(name, &args, &asker).map(|answer| answer.text)
 }
@@ -164,7 +176,8 @@ fn call(
 fn local_and_sftp_sources_with_access_hash_and_summaries() {
     let (app, files, answers, dir) = setup(true);
     let dialog = Mutex::new(());
-    let c = |name: &str, args| call(&files, &answers, &dialog, name, args);
+    let requests = AiRequests::default();
+    let c = |name: &str, args| call(&app, &requests, &files, &answers, &dialog, name, args);
 
     let sources = c("list_file_sources", json!({})).unwrap();
     assert!(
@@ -240,9 +253,11 @@ fn local_and_sftp_sources_with_access_hash_and_summaries() {
     std::fs::write(local.join("sub/big.bin"), vec![0u8; 1024 * 1024 + 1]).unwrap();
     std::fs::write(local.join("sub/limit.bin"), vec![0u8; 1024 * 1024]).unwrap();
     let asker = Asker {
+        app: app.as_ref(),
         approver: answers.as_ref(),
         dialog: &dialog,
-        client: Some("Test"),
+        requests: &requests,
+        caller: Caller::session(Some("Test"), 1),
     };
     let read = |path: &str| {
         files
@@ -370,9 +385,12 @@ fn local_and_sftp_sources_with_access_hash_and_summaries() {
 
 #[test]
 fn denied_access_reads_nothing() {
-    let (_app, files, answers, dir) = setup(false);
+    let (app, files, answers, dir) = setup(false);
     let dialog = Mutex::new(());
+    let requests = AiRequests::default();
     let denied = call(
+        &app,
+        &requests,
         &files,
         &answers,
         &dialog,
@@ -382,6 +400,8 @@ fn denied_access_reads_nothing() {
     assert!(denied.unwrap_err().contains("did not allow"));
     assert!(
         call(
+            &app,
+            &requests,
             &files,
             &answers,
             &dialog,

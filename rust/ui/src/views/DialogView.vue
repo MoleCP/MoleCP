@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Dialog window (#/dialog/<id>): askpass passphrase / PIN / password / one-time code, host key, touch notice,
-// MCP approval, overwrite. Decisions have no Return/Escape shortcut – the dialog pops up while the user types
+// access requests of AI assistants, overwrite. Decisions have no Return/Escape shortcut – the dialog pops up while the user types
 // elsewhere (Return would accept, Escape interrupts Claude Code). Only inside the secret field Return submits.
 // A typed secret goes to Rust once and is cleared here right after.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
@@ -12,6 +12,7 @@ import { onEvent } from "../stores/events";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Spinner from "../components/ui/Spinner.vue";
 import PasswordInput from "../components/ui/PasswordInput.vue";
+import AccessRequestsDialog from "../components/mcp/AccessRequestsDialog.vue";
 import ConfigChangeDialog from "../components/mcp/ConfigChangeDialog.vue";
 
 const props = defineProps<{ id: number }>();
@@ -25,8 +26,10 @@ const root = ref<HTMLElement | null>(null);
 
 /** The window opens at 440 × 230 and fits its content afterwards – a short question left a big empty area (Linux
  *  unlock dialog, 2026-11-25), a long message was cut off or needed scrolling. A proposed configuration change
- *  (ADR 0065) shows a diff: 560 wide (the backend opens it at that width) and taller. */
-const width = () => (dialog.value?.kind === "configChange" ? 560 : 440);
+ *  (ADR 0065) shows a diff: 560 wide and taller, access requests (ADR 0076) are a list: 500. The backend opens
+ *  them at these widths. */
+const WIDTHS: Partial<Record<Dialog["kind"], number>> = { configChange: 560, accessRequests: 500 };
+const width = () => WIDTHS[dialog.value?.kind ?? "notice"] ?? 440;
 const MIN_HEIGHT = 120;
 const maxHeight = () => (dialog.value?.kind === "configChange" ? 760 : 640);
 
@@ -107,7 +110,7 @@ async function load() {
 }
 const off = onEvent((e) => {
   // a touch notice ends when the key was touched; an answered request disappears → close
-  if (e.kind === "touch" || (e.kind === "dialog" && e.id === props.id)) void load().then(() => {
+  if (e.kind === "touch" || ((e.kind === "dialog" || e.kind === "dialogChanged") && e.id === props.id)) void load().then(() => {
     if (!dialog.value) void closeCurrentWindow();
   });
 });
@@ -154,11 +157,8 @@ const icon = computed<IconName>(() => {
     case "code": return "key";
     case "hostKey": case "hostKeyMismatch": case "overwrite": return "warning";
     case "touch": return "hand";
-    case "mcpApproval": return "database";
     case "mcpWrite": return "warning";
     case "mcpLogin": return "person";
-    case "fileAccess": return "folder";
-    case "logAccess": return "log";
     case "fileSummaries": return "log";
     default: return "lock";
   }
@@ -172,11 +172,8 @@ const title = computed(() => {
     case "hostKey": return "Unknown host key";
     case "hostKeyMismatch": return "Host key does not match";
     case "touch": return "Touch your security key";
-    case "mcpApproval": return "Allow database connection?";
     case "mcpWrite": return "Allow a write action?";
     case "mcpLogin": return "Log in to the MCP server?";
-    case "fileAccess": return "Allow file access?";
-    case "logAccess": return "Allow log access?";
     case "fileSummaries": return d.first ? "Store AI summaries of files?" : "Allow AI summaries in this session?";
     case "overwrite": return `“${d.name}” already exists ${d.location}.`;
     case "confirm": return "MoleCP";
@@ -197,6 +194,7 @@ const title = computed(() => {
       <div class="buttons"><button class="btn" @click="closeCurrentWindow()">Close</button></div>
     </template>
     <ConfigChangeDialog v-else-if="dialog.kind === 'configChange'" :dialog="dialog" :sending="sending" @answer="answer" @resize="fit" />
+    <AccessRequestsDialog v-else-if="dialog.kind === 'accessRequests'" :dialog="dialog" :sending="sending" @answer="answer" @resize="fit" />
     <template v-else>
       <div class="body">
         <img v-if="dialog.kind === 'confirm' && dialog.icon === 'app'" :src="logoUrl" alt="" class="app-logo" />
@@ -243,14 +241,6 @@ const title = computed(() => {
             <span class="msg muted selectable">{{ dialog.text }}</span>
           </template>
 
-          <template v-else-if="dialog.kind === 'mcpApproval'">
-            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to connect to {{ dialog.server }} ({{ dialog.group }})
-              for read-only database queries.</span>
-            <span class="msg">After that, you log in as usual.</span>
-            <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
-            <span v-else-if="dialog.notInConnect" class="msg orange">{{ dialog.server }} is not selected in the Connect tab, so you may not have access to it.</span>
-          </template>
-
           <template v-else-if="dialog.kind === 'mcpWrite'">
             <span v-if="dialog.api" class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to call <b>{{ dialog.tool }}</b> of the API {{ dialog.server }}.</span>
             <span v-else class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to run <b>{{ dialog.tool }}</b> on the remote MCP server {{ dialog.server }}.</span>
@@ -261,18 +251,6 @@ const title = computed(() => {
           <template v-else-if="dialog.kind === 'mcpLogin'">
             <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to use <b>{{ dialog.server }}</b>, but you are not logged in.</span>
             <span class="msg">“Log in…” opens the login page in your browser. The request continues once you are logged in.</span>
-          </template>
-
-          <template v-else-if="dialog.kind === 'fileAccess'">
-            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to list folders and read files in <b>{{ dialog.source }}</b>. Nothing is changed.</span>
-            <span class="msg">Remote folders log in like the file browser, possibly with your security key. You can end access in AI Assistants → Sources → File Sources.</span>
-            <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
-          </template>
-
-          <template v-else-if="dialog.kind === 'logAccess'">
-            <span class="msg">{{ dialog.requester ? `“${dialog.requester}”` : "An MCP client" }} wants to evaluate the server log <b>{{ dialog.source }}</b> – filtered and counted on the server where possible. Nothing is changed.</span>
-            <span class="msg">Logs can contain personal data (addresses, user names). MoleCP logs in with the connection, possibly with your security key; access ends with “End Access” in AI Assistants → Sources → Logs, a network change or when MoleCP quits.</span>
-            <span v-if="dialog.note" class="msg orange">{{ dialog.note }}</span>
           </template>
 
           <template v-else-if="dialog.kind === 'fileSummaries'">
@@ -347,10 +325,6 @@ const title = computed(() => {
         <template v-else-if="dialog.kind === 'touch'">
           <button class="btn" v-tip="'Cancel this login so the security key stops waiting'" @click="answer({ kind: 'cancel' })">Cancel</button>
         </template>
-        <template v-else-if="dialog.kind === 'mcpApproval'">
-          <button class="btn" @click="answer({ kind: 'deny' })">Don't Allow</button>
-          <button class="btn" @click="answer({ kind: 'allow' })">Connect</button>
-        </template>
         <template v-else-if="dialog.kind === 'mcpWrite'">
           <button class="btn" @click="answer({ kind: 'deny' })">Don't Allow</button>
           <button class="btn" @click="answer({ kind: 'allow' })">Allow Once</button>
@@ -358,10 +332,6 @@ const title = computed(() => {
         <template v-else-if="dialog.kind === 'mcpLogin'">
           <button class="btn" @click="answer({ kind: 'deny' })">Not Now</button>
           <button class="btn" @click="answer({ kind: 'allow' })"><Icon name="person" :size="12" />Log in…</button>
-        </template>
-        <template v-else-if="dialog.kind === 'fileAccess' || dialog.kind === 'logAccess'">
-          <button class="btn" @click="answer({ kind: 'deny' })">Don't Allow</button>
-          <button class="btn" @click="answer({ kind: 'allow' })"><Icon name="lockOpen" :size="12" />Allow Access</button>
         </template>
         <template v-else-if="dialog.kind === 'fileSummaries' && dialog.first">
           <button class="btn" @click="answer({ kind: 'choice', value: 'never' })">Never</button>

@@ -76,6 +76,8 @@ pub const COMMANDS: &[&str] = &[
     "ai_access",
     "ai_end_access",
     "ai_end_all",
+    "ai_end_connection",
+    "ai_block",
     "end_everything",
     "lock_and_disconnect",
     "unlock_and_reconnect",
@@ -173,6 +175,8 @@ pub fn handler() -> Handler {
         ai_access,
         ai_end_access,
         ai_end_all,
+        ai_end_connection,
+        ai_block,
         end_everything,
         lock_and_disconnect,
         unlock_and_reconnect,
@@ -394,6 +398,7 @@ pub fn toggle_server(core: &AppCore, id: &str) -> CmdResult<()> {
             core.engine.disconnect(id);
         } else {
             check_blocker(core)?;
+            core.user_uses(id);
             core.engine.connect(id);
         }
     } else if entry.sftp.is_some() {
@@ -735,6 +740,7 @@ async fn tunnel_connect(app: AppHandle, server: String) -> CmdResult<()> {
     blocking(app, move |core| {
         self::server(core, &server)?;
         check_blocker(core)?;
+        core.user_uses(&server);
         core.engine.connect(&server);
         Ok(())
     })
@@ -756,6 +762,9 @@ async fn tunnels_connect(app: AppHandle, servers: Vec<String>) -> CmdResult<()> 
     blocking(app, move |core| {
         self::servers(core, &servers)?;
         check_blocker(core)?;
+        for server in &servers {
+            core.user_uses(server);
+        }
         core.engine.connect_all(&servers);
         Ok(())
     })
@@ -821,6 +830,37 @@ async fn ai_access(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
 async fn ai_end_access(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
     let ids = ai_ids(ids)?;
     blocking(app, move |core| ai::end_access(core, &ids)).await
+}
+
+/// "End AI Access" of a connection (ADR 0076): assistants ask again; what they opened for a task is closed.
+#[tauri::command]
+async fn ai_end_connection(app: AppHandle, connection: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        known_connection(core, &connection)?;
+        core.control_handler.end_ai_access(&connection);
+        Ok(())
+    })
+    .await
+}
+
+/// "Block for AI Assistants" / "Allow Again" (ADR 0076) – this computer only.
+#[tauri::command]
+async fn ai_block(app: AppHandle, connection: String, blocked: bool) -> CmdResult<()> {
+    blocking(app, move |core| {
+        known_connection(core, &connection)?;
+        core.control_handler.set_ai_blocked(&connection, blocked);
+        state_changed(core);
+        Ok(())
+    })
+    .await
+}
+
+fn known_connection(core: &AppCore, name: &str) -> CmdResult<()> {
+    if core.catalog().file.connections.iter().any(|c| c.name() == name) {
+        Ok(())
+    } else {
+        Err(format!("Unknown connection “{}”", name.escape_debug()))
+    }
 }
 
 #[tauri::command]
@@ -1741,6 +1781,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 91);
+        assert_eq!(COMMANDS.len(), 93);
     }
 }

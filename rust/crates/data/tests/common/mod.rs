@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use molecp_core::models::ServerEntry;
+use molecp_catalog::ai_access::{AccessAnswer, AccessDialog, Decision};
 use molecp_data::access::{Secret, StoredSecret};
 use molecp_data::{Approver, SecretAccess, TunnelInfo, TunnelStatus};
 use molecp_engine::servers::{Catalog, View};
@@ -60,6 +60,7 @@ pub struct FakeApp {
     pub settings: Mutex<Settings>,
     pub states: Mutex<HashMap<String, TunnelStatus>>,
     pub connects: Mutex<Vec<String>>,
+    pub disconnects: Mutex<Vec<String>>,
     /// File sessions (`SQLite` modules, ADR 0052) – none by default.
     #[allow(dead_code)] // only the SQLite test sets it
     pub files: Mutex<Option<Arc<dyn molecp_data::access::RemoteFiles>>>,
@@ -87,6 +88,7 @@ impl FakeApp {
             settings: Mutex::new(settings),
             states: Mutex::new(HashMap::new()),
             connects: Mutex::new(Vec::new()),
+            disconnects: Mutex::new(Vec::new()),
             files: Mutex::new(None),
         })
     }
@@ -103,6 +105,7 @@ impl FakeApp {
             settings: Mutex::new(settings),
             states: Mutex::new(HashMap::new()),
             connects: Mutex::new(Vec::new()),
+            disconnects: Mutex::new(Vec::new()),
             files: Mutex::new(None),
         })
     }
@@ -151,6 +154,10 @@ impl TunnelInfo for FakeApp {
         self.connects.lock().unwrap().push(id.into());
         self.set_state(id, TunnelStatus::Connected);
     }
+    fn disconnect(&self, id: &str) {
+        self.disconnects.lock().unwrap().push(id.into());
+        self.set_state(id, TunnelStatus::Disconnected);
+    }
     fn connection_blocker(&self) -> Option<String> {
         None
     }
@@ -195,12 +202,23 @@ impl FakeApprover {
 }
 
 impl Approver for FakeApprover {
-    fn ask_tunnel_approval(&self, server: &ServerEntry, client: Option<&str>, note: Option<&str>) -> bool {
-        self.asked
-            .lock()
-            .unwrap()
-            .push((server.id.clone(), client.map(str::to_owned), note.map(str::to_owned)));
-        self.answer
+    fn ask_access(&self, _: u64, dialog: &AccessDialog) -> AccessAnswer {
+        let items = dialog.items.iter().map(|i| {
+            self.asked.lock().unwrap().push((
+                i.title.clone(),
+                dialog.requester.clone(),
+                i.warning.clone().or_else(|| i.note.clone()),
+            ));
+            Decision {
+                id: i.id,
+                allow: self.answer,
+                refusal: None,
+            }
+        });
+        AccessAnswer {
+            mode: None,
+            items: Some(items.collect()),
+        }
     }
 }
 

@@ -480,6 +480,13 @@ setup, states and recent logs without secrets.
 
 ### MCP: connection "denied" / "not allowed", but no dialog was seen
 - After a denial the same server is not asked again for a minute ("denied … less than a minute ago, no dialog shown").
+- "… is blocked by the user for AI assistants": "Never" in the dialog or "Block for AI Assistants" in Connect – AI
+  Assistants → Access → Blocked for AI → Allow Again. "refused … for this session" ends with the assistant's session.
+- Asks after 30 minutes instead of per task: the hooks are missing (setup shown as outdated) – set the assistant up again
+  and restart it (ADR 0076). Codex: the hook is not trusted yet (`/hooks`). VS Code: only its Copilot agent reads
+  `~/.copilot/hooks`. Claude Desktop has no hooks.
+- Asks too often in an editor: all chats of one program share the reports. By hand: `molecp-cli --agent-hook <agent> stop`
+  in a terminal does nothing (no agent above it) – check with the agent itself.
   The approval dialog shows on all Spaces and has no keyboard shortcuts. Other causes: "not running" = the MCP process
   cannot reach the control socket (app quit, or an MCP client started before the app); "MCP access is turned off" =
   AI Assistants → Access.
@@ -656,6 +663,12 @@ setup, states and recent logs without secrets.
   not fall back to a copy then (ADR 0052 addendum): only a login that refuses commands (SFTP-only, nologin) reads a copy.
 - **Fix:** try again once the connection works; for a login without shell set Connections → the module → Read: on this
   computer (`process: local`).
+
+## Building on macOS 27: `error[E0463]: can't find crate for` `serde` / `time_macros`
+- The crate is there: macOS 27 refuses to load a proc macro whose symbols our Rust version (1.94.1) stripped ("mis-aligned
+  LINKEDIT string pool"), and rustc reports that as a missing crate. An empty build cache does not help (2026-12-23).
+- Fix: `[profile.release.build-override] strip = "none"` in `rust/Cargo.toml` – only proc macros and build scripts, the
+  shipped binaries stay stripped. Needed until the pinned Rust writes aligned files (rust-lang/rust#157750).
 
 ## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
 - **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and

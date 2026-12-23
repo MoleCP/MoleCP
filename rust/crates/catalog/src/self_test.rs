@@ -13,6 +13,7 @@ pub fn run(c: &mut Checks) {
     mcp_log(c);
     glossary_scopes(c);
     parallel(c);
+    ai_access(c);
 }
 
 /// Parallel calls (ADR 0068): a batch only reads, and its limits stay in range.
@@ -346,13 +347,173 @@ fn mcp_scope(c: &mut Checks) {
     );
 }
 
+/// Requests and grants of AI assistants (ADR 0076).
+fn ai_access(c: &mut Checks) {
+    use crate::ai_access::{
+        AskMode, Check, Denied, Ledger, Reach, Refusal, Resource, TIMED_SECONDS, Target, TargetKind,
+    };
+    const A: u64 = 1;
+    const B: u64 = 2;
+    let target = |name: &str, reach: Reach| Target {
+        key: format!("database:{name}"),
+        connection: name.to_owned(),
+        kind: TargetKind::Database,
+        title: name.to_owned(),
+        detail: String::new(),
+        reach,
+        resource: Some(Resource::Tunnel(format!("{name}+mysql"))),
+        warning: None,
+        note: None,
+    };
+    let tunnel = |name: &str| Resource::Tunnel(format!("{name}+mysql"));
+    let closed = target("db1", Reach::Closed);
+    let open = target("db1", Reach::Open);
+    let allowed = |check: Check| matches!(check, Check::Allowed(_));
+    let ledger = |mode: AskMode| {
+        let mut l = Ledger::default();
+        l.set_general(mode);
+        l.note_reporting(A);
+        l.note_reporting(B);
+        l
+    };
+
+    let mut l = ledger(AskMode::Once);
+    c.expect(
+        l.check(A, &closed, false, 0) == Check::Ask
+            && allowed(l.check(A, &open, false, 0))
+            && l.check(A, &open, true, 0) == Check::Denied(Denied::Blocked),
+        "ai access: ask once – a closed tunnel asks, an open one does not, a blocked connection never",
+    );
+
+    let mut l = ledger(AskMode::Close);
+    let asked = l.check(A, &open, false, 0) == Check::Ask;
+    l.allow(A, None, &closed, AskMode::Close, 0);
+    l.opened(A, &closed.key);
+    let granted = allowed(l.check(A, &open, false, 1));
+    c.expect(
+        asked && granted && l.check(B, &open, false, 1) == Check::Ask,
+        "ai access: every task – an open tunnel asks too, a grant belongs to one session",
+    );
+    c.expect(
+        l.check(A, &closed, false, 1) == Check::Ask,
+        "ai access: a tunnel closed during the task asks again",
+    );
+    c.expect(
+        l.task_end(A) == vec![tunnel("db1")] && l.check(A, &open, false, 2) == Check::Ask && l.task_end(A).is_empty(),
+        "ai access: then disconnect – the end of the task closes what the assistant opened",
+    );
+
+    let mut l = ledger(AskMode::Close);
+    l.allow(A, None, &open, AskMode::Close, 0);
+    let was_open = l.task_end(A).is_empty();
+    l.allow(A, None, &closed, AskMode::Close, 0);
+    l.opened(A, &closed.key);
+    l.claim(&tunnel("db1"));
+    let claimed = l.task_end(A).is_empty();
+    l.allow(A, None, &closed, AskMode::Close, 0);
+    l.opened(A, &closed.key);
+    l.allow(B, None, &open, AskMode::Close, 0);
+    let shared = l.task_end(A).is_empty();
+    c.expect(
+        was_open && claimed && shared && l.session_end(B) == vec![tunnel("db1")],
+        "ai access: a tunnel that was open, that the user uses or another assistant uses stays open",
+    );
+
+    let mut l = ledger(AskMode::Task);
+    l.allow(A, None, &closed, AskMode::Task, 0);
+    l.opened(A, &closed.key);
+    c.expect(
+        l.task_end(A).is_empty() && l.check(A, &open, false, 1) == Check::Ask,
+        "ai access: every task without disconnect – access ends, the tunnel stays",
+    );
+
+    let mut l = ledger(AskMode::Task);
+    l.refuse(A, &open, Refusal::Once, 0);
+    let paused =
+        l.check(A, &open, false, 59) == Check::Denied(Denied::Recently) && l.check(A, &open, false, 60) == Check::Ask;
+    l.refuse(A, &open, Refusal::Session, 60);
+    l.task_end(A);
+    c.expect(
+        paused
+            && l.check(A, &open, false, 9999) == Check::Denied(Denied::Session)
+            && l.check(B, &open, false, 9999) == Check::Ask,
+        "ai access: not this time holds a minute, not in this session holds for that session only",
+    );
+
+    let mut l = ledger(AskMode::Once);
+    let other = target("db2", Reach::Closed);
+    l.refuse(A, &closed, Refusal::Once, 0);
+    l.refuse(A, &other, Refusal::Session, 0);
+    l.refuse(B, &closed, Refusal::Once, 0);
+    l.task_end(A); // a call of the model: no report
+    let held = l.check(A, &closed, false, 1) == Check::Denied(Denied::Recently);
+    l.note_reporting(A);
+    c.expect(
+        held && l.check(A, &closed, false, 1) == Check::Ask
+            && l.check(A, &other, false, 1) == Check::Denied(Denied::Session)
+            && l.check(B, &closed, false, 1) == Check::Denied(Denied::Recently),
+        "ai access: not this time ends with the user's next message, not in this session does not",
+    );
+
+    let mut l = Ledger::default();
+    l.set_general(AskMode::Close);
+    l.allow(A, None, &closed, AskMode::Close, 0);
+    l.opened(A, &closed.key);
+    let before =
+        allowed(l.check(A, &open, false, TIMED_SECONDS - 1)) && l.tick(TIMED_SECONDS - 1, &|_| true).is_empty();
+    c.expect(
+        before
+            && l.check(A, &open, false, TIMED_SECONDS) == Check::Ask
+            && l.tick(TIMED_SECONDS, &|_| true) == vec![tunnel("db1")],
+        "ai access: an assistant that does not report its tasks loses access after 30 minutes",
+    );
+
+    let mut l = ledger(AskMode::Once);
+    l.note_use(A, None, &open, 0);
+    l.set_general(AskMode::Task);
+    let running = allowed(l.check(A, &open, false, 1));
+    l.task_end(A);
+    let after = l.check(A, &open, false, 1) == Check::Ask;
+    let mut l = ledger(AskMode::Once);
+    l.note_use(A, None, &open, 0);
+    l.task_end(A);
+    l.set_general(AskMode::Task);
+    c.expect(
+        running && after && l.check(A, &open, false, 1) == Check::Ask,
+        "ai access: a stricter mode lets the running task finish, then asks",
+    );
+
+    let mut l = ledger(AskMode::Task);
+    l.allow(A, None, &closed, AskMode::Once, 0);
+    l.tick(1, &|_| true);
+    l.task_end(A);
+    let kept = allowed(l.check(A, &open, false, 2));
+    l.tick(3, &|_| false);
+    c.expect(
+        kept && l.check(A, &open, false, 4) == Check::Ask,
+        "ai access: ask once chosen in the dialog holds until the tunnel is closed",
+    );
+
+    let mut l = ledger(AskMode::Once);
+    l.allow(A, None, &closed, AskMode::Close, 0);
+    l.opened(A, &closed.key);
+    let views = l.views();
+    c.expect(
+        views.len() == 1
+            && views.iter().all(|v| v.closes && v.until.is_none())
+            && l.end_connection("db1") == vec![tunnel("db1")]
+            && l.views().is_empty(),
+        "ai access: a mode chosen in the dialog counts for its connections, the user can end it",
+    );
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 30);
+        assert_eq!(c.results.len(), 42);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

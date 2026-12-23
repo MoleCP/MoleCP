@@ -3,10 +3,12 @@
 //! `mcp` (scope and tool answer texts), `remote` / `remote_data` (remote MCP gateway, MCP servers in the Data tab),
 //! `favorites` / `favorite_run` (favorite groups and their start, ADR 0074), `files` (file catalog, paths, summaries and the file tools of ADR 0037), `mcp_log`
 //! (MCP activity log entries and day files, ADR 0040), `parallel` (parallel calls of assistants, ADR 0068),
-//! `tool_finder` (tools added after an assistant listed them, ADR 0069).
+//! `tool_finder` (tools added after an assistant listed them, ADR 0069), `ai_access` (requests and grants of AI
+//! assistants, ADR 0076).
 //! Reading/writing files, running the catalog queries and the stdio server are engine work: the functions here take
 //! the loaded data (and "now", formatters, loaders) as parameters.
 
+pub mod ai_access;
 pub mod catalog;
 pub mod favorite_run;
 pub mod favorites;

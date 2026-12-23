@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use molecp_core::text::base64;
 use serde_json::{Map, Value, json};
 
+use crate::task_hooks::{self, Agent};
+
 /// The name the clients list the server under (the product name; user, 2026-11-27).
 pub const NAME: &str = "MoleCP";
 pub const BACKUP_EXTENSION: &str = "bak-molecp";
@@ -42,6 +44,22 @@ fn shell_quote(text: &str) -> String {
     } else {
         format!("'{}'", text.replace('\'', r"'\''"))
     }
+}
+
+/// What MCP clients start with `--mcp` and coding agents run as a hook: the `AppImage` itself – its mount path
+/// (`/tmp/.mount_…`) changes with every start, the app binary hands both to its `molecp-cli` (`main`) – else
+/// `molecp-cli` next to this binary (app bundle, `.deb`; rust/build.sh bundles it).
+pub fn cli_binary() -> String {
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
+        return appimage.to_string_lossy().into_owned();
+    }
+    let name = molecp_platform::tools::executable_name("molecp-cli");
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
+        .unwrap_or_else(|| PathBuf::from(&name))
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// How a client's config file lists MCP servers.
@@ -128,13 +146,27 @@ impl Entries {
     }
 }
 
+/// Adds the hooks that report the end of a task – part of the setup commands the user runs (ADR 0076).
+fn hook_command(binary: &str, agent: Agent) -> String {
+    // `PowerShell` runs a quoted path only with the call operator
+    let call = if std::env::consts::OS == "windows" { "& " } else { "" };
+    format!(
+        "{call}{} {} {} add",
+        shell_quote(binary),
+        task_hooks::OPTION,
+        agent.id()
+    )
+}
+
 /// Command for Claude Code: removes the entry first when the app moved (`claude mcp add` refuses an existing name),
-/// then adds it.
+/// then adds it – and the hooks that report the end of a task (ADR 0076).
 pub fn command(binary: &str, entries: &Entries) -> String {
     let add = format!("claude mcp add --scope user {NAME} -- {} --mcp", shell_quote(binary));
+    let hook = hook_command(binary, Agent::ClaudeCode);
     match entries.current.as_deref() {
-        Some(command) if command != binary => format!("claude mcp remove --scope user {NAME}; {add}"),
-        _ => add,
+        Some(command) if command == binary => hook,
+        Some(_) => format!("claude mcp remove --scope user {NAME}; {add}; {hook}"),
+        None => format!("{add}; {hook}"),
     }
 }
 
@@ -616,8 +648,27 @@ impl Client {
         }
     }
 
+    /// The agent whose hooks report the end of a task; `None` = not possible (Claude Desktop has no hooks).
+    pub fn agent(self) -> Option<Agent> {
+        Some(match self {
+            Self::ClaudeCode => Agent::ClaudeCode,
+            Self::ClaudeDesktop => return None,
+            Self::Codex => Agent::Codex,
+            Self::VsCode | Self::CopilotCli => Agent::Copilot,
+            Self::Cursor => Agent::Cursor,
+            Self::Antigravity => Agent::Antigravity,
+            Self::GeminiCli => Agent::GeminiCli,
+            Self::Windsurf => Agent::Windsurf,
+            Self::OpenCode => Agent::OpenCode,
+        })
+    }
+
+    /// A client without its hooks counts as outdated: it has to be set up once more (ADR 0076).
     pub fn status(self, binary: &str) -> Status {
-        self.entries().status(binary)
+        match self.entries().status(binary) {
+            Status::Registered if self.agent().is_some_and(|a| !task_hooks::installed(a, binary)) => Status::Outdated,
+            status => status,
+        }
     }
 
     /// The command the user runs ([`Setup::Command`] clients): removes an outdated entry first (both CLIs refuse an
@@ -631,9 +682,11 @@ impl Client {
             ),
             _ => return None,
         };
+        let hook = hook_command(binary, Agent::Codex);
         Some(match self.entries().current.as_deref() {
-            Some(current) if current != binary => format!("{remove}; {add}"),
-            _ => add,
+            Some(current) if current == binary => hook,
+            Some(_) => format!("{remove}; {add}; {hook}"),
+            None => format!("{add}; {hook}"),
         })
     }
 
@@ -659,7 +712,7 @@ impl Client {
     }
 }
 
-fn env_dir(name: &str) -> Option<PathBuf> {
+pub(crate) fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from)
 }
 
@@ -749,15 +802,21 @@ mod tests {
     #[test]
     fn commands_and_link() {
         let none = Entries::default();
+        let call = if cfg!(windows) { "& " } else { "" };
         assert_eq!(
             command("/Applications/MoleCP.app/Contents/MacOS/x", &none),
-            "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/x' --mcp"
+            format!(
+                "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/x' --mcp; \
+                 {call}'/Applications/MoleCP.app/Contents/MacOS/x' --agent-hook claude-code add"
+            )
         );
         // the shell the copied command is pasted into: POSIX, on Windows `PowerShell` (ADR 0064)
         let quoted = if cfg!(windows) { "'/it''s'" } else { r"'/it'\''s'" };
         assert_eq!(
             command("/it's", &none),
-            format!("claude mcp add --scope user MoleCP -- {quoted} --mcp")
+            format!(
+                "claude mcp add --scope user MoleCP -- {quoted} --mcp; {call}{quoted} --agent-hook claude-code add"
+            )
         );
         // app moved: `claude mcp add` refuses an existing name
         let moved = Entries {
@@ -765,12 +824,20 @@ mod tests {
         };
         assert_eq!(
             command("/a", &moved),
-            "claude mcp remove --scope user MoleCP; claude mcp add --scope user MoleCP -- '/a' --mcp"
+            format!(
+                "claude mcp remove --scope user MoleCP; claude mcp add --scope user MoleCP -- '/a' --mcp; \
+                 {call}'/a' --agent-hook claude-code add"
+            )
         );
         let fine = Entries {
             current: Some("/a".into()),
         };
         assert_eq!(fine.status("/a"), Status::Registered);
+        assert_eq!(
+            command("/a", &fine),
+            format!("{call}'/a' --agent-hook claude-code add"),
+            "only the hooks are missing"
+        );
         assert_eq!(moved.status("/a"), Status::Outdated);
         assert_eq!(none.status("/a"), Status::Missing);
         assert_eq!(base64(b"Man"), "TWFu");

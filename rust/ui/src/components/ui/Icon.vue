@@ -90,6 +90,10 @@ const paths = {
   pause: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6.5 5.5v5M9.5 5.5v5",
   linkOff: "M7 4.5l1.5-1.5a2.5 2.5 0 0 1 3.5 3.5L10.5 8M9 11.5 7.5 13a2.5 2.5 0 0 1-3.5-3.5L5.5 8M2 2l12 12",
   play: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6.5 5.2v5.6L11 8z",
+  // how often AI assistants ask (ADR 0076): speech bubble with a check / a question mark, a crossed out plug
+  askOnce: "M2 2.5h12v8.5H8l-3.5 3V11H2zM5.3 6.8l1.9 1.9 3.6-3.8",
+  askTask: "M2 2.5h12v8.5H8l-3.5 3V11H2zM6.4 5.6a1.6 1.6 0 1 1 2.3 1.4c-.5.3-.7.5-.7 1M8 9.3h.01",
+  askClose: "M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5M1.5 14 14.5 2",
   // client certificates (ADR 0070): a certificate with its seal; a smart card
   cert: "M1.5 2.5h13v8.5h-5M1.5 2.5v8.5h4M4 5h8M4 7.5h3.5M10.5 8a1.8 1.8 0 1 0 .01 0zM9.6 11.2l-.6 3.3 1.5-.9 1.5.9-.6-3.3",
   card: "M1.5 3.5h13v9h-13zM3.5 6h3v3h-3zM9 6.5h3.5M9 9h2",

@@ -16,6 +16,7 @@ import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton from "../ui/MenuButton.vue";
+import AiAccessState from "./AiAccessState.vue";
 import AiChip from "./AiChip.vue";
 import ConnectMessages from "./ConnectMessages.vue";
 import FavoriteStar from "./FavoriteStar.vue";
@@ -62,6 +63,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
         <ForwardChip v-for="f in server.forwards" :key="f.key" :server="server" :forward="f" @favorites="favorites" />
         <MountChip v-if="server.sftp" :server="server" @favorites="favorites" />
         <AiChip v-for="k in kinds" :key="k.key" :server="server" :kind="k.kind" :sources="k.sources" @favorites="favorites" />
+        <AiAccessState :server="server" />
       </div>
       <span class="cell fx" :class="{ keep: server.session.terminalReady }">
         <TerminalButton v-if="server.modules.terminal" :server="server" />

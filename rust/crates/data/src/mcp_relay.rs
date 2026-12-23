@@ -56,6 +56,8 @@ impl RelayEnv {
 struct Pending {
     id: Value,
     method: String,
+    /// Claude Code's hook (ADR 0076) – never answered with an error.
+    hook: bool,
 }
 
 #[derive(Debug, Default)]
@@ -193,7 +195,11 @@ impl<W: Write + Send> Relay<'_, W> {
             state.pending.drain().map(|(_, p)| p).collect()
         };
         for pending in orphaned {
-            self.send_value(&failure(&pending.id, &pending.method, RESTARTED));
+            self.send_value(&if pending.hook {
+                crate::mcp_stdio::task_answer(&pending.id)
+            } else {
+                failure(&pending.id, &pending.method, RESTARTED)
+            });
         }
     }
 
@@ -224,6 +230,7 @@ impl<W: Write + Send> Relay<'_, W> {
                         Pending {
                             id: id.clone(),
                             method: method.clone(),
+                            hook: is_hook(&method, message.get("params")),
                         },
                     );
                 }
@@ -275,6 +282,8 @@ impl<W: Write + Send> Relay<'_, W> {
                 }
                 json!({"tools": tools})
             }),
+            // no task to end while no app runs – an error would show up in Claude Code after every message
+            _ if is_hook(method, params) => return crate::mcp_stdio::task_answer(id),
             _ => return failure(id, method, &text),
         };
         json!({"jsonrpc": "2.0", "id": id, "result": result})
@@ -282,6 +291,11 @@ impl<W: Write + Send> Relay<'_, W> {
 }
 
 /// A failed request: a tool call gets an error result the assistant reads, anything else a JSON-RPC error.
+fn is_hook(method: &str, params: Option<&Value>) -> bool {
+    method == "tools/call"
+        && params.and_then(|p| p.get("name")).and_then(Value::as_str) == Some(molecp_catalog::ai_access::TASK_TOOL)
+}
+
 fn failure(id: &Value, method: &str, text: &str) -> Value {
     if method == "tools/call" {
         json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}], "isError": true}})

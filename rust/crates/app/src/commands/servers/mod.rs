@@ -5,7 +5,7 @@
 //! (`blocking`). Inputs from the web view are validated again here; results never contain secrets.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Manager as _};
@@ -348,23 +348,7 @@ pub fn tilde(path: &Path) -> String {
     molecp_platform::paths::tilde(path)
 }
 
-/// What MCP clients start with `--mcp`: the AppImage itself – its mount path (`/tmp/.mount_…`) changes with every
-/// start, the app binary hands `--mcp` to its `molecp-cli` (`main`) – else `molecp-cli` next to the app binary
-/// (app bundle, `.deb`; rust/build.sh bundles it).
-pub fn mcp_binary() -> String {
-    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
-        return appimage.to_string_lossy().into_owned();
-    }
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.parent()
-                .map(|dir| dir.join(molecp_platform::tools::executable_name("molecp-cli")))
-        })
-        .unwrap_or_else(|| PathBuf::from(molecp_platform::tools::executable_name("molecp-cli")))
-        .to_string_lossy()
-        .into_owned()
-}
+pub use molecp_data::registration::cli_binary as mcp_binary;
 
 /// Copies text to the system clipboard (written by Rust, never read).
 pub fn copy_to_clipboard(core: &AppCore, text: &str) -> CmdResult<()> {

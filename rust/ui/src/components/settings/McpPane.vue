@@ -3,6 +3,9 @@ import { computed, ref } from "vue";
 import { api, type McpRegistration } from "../../lib/api";
 import { goTo } from "../../stores/navigation";
 import { useSettings } from "../../stores/settings";
+import { blockedText } from "../../lib/askMode";
+import { useOverview } from "../../stores/overview";
+import AskModeRadios from "../mcp/AskModeRadios.vue";
 import Icon from "../ui/Icon.vue";
 import CopyCommandButton from "./CopyCommandButton.vue";
 import SettingsRow from "./SettingsRow.vue";
@@ -10,6 +13,19 @@ import SettingsRow from "./SettingsRow.vue";
 const st = useSettings();
 const s = computed(() => st.settings);
 const status = computed(() => st.status);
+const o = useOverview();
+o.start();
+/** Who tells MoleCP when a task ends (ADR 0076). A set-up client has its hooks too – without them it is outdated. */
+const taskEnds = computed(() => {
+  const all = (status.value?.mcp.clients ?? []).filter((c) => c.installed);
+  const names = (list: typeof all) => list.map((c) => c.name).join(", ");
+  return {
+    reported: names(all.filter((c) => c.reportsTasks && c.status === "registered")),
+    open: names(all.filter((c) => c.reportsTasks && c.status !== "registered")),
+    never: names(all.filter((c) => !c.reportsTasks)) || "Other assistants",
+  };
+});
+const blocked = computed(() => (o.data?.aiBlocked ?? []).map((b) => ({ ...b, group: o.byId.get(b.connection)?.group ?? "" })));
 const off = computed(() => !s.value?.mcpEnabled);
 /** ADR 0065: the areas AI assistants may propose changes for. */
 const CHANGE_AREAS = [
@@ -57,7 +73,7 @@ const shownClients = computed(() => {
 });
 const hiddenClients = computed(() => (status.value?.mcp.clients ?? []).filter((c) => !c.installed).length);
 const regText = (r: McpRegistration | null, name: string) =>
-  r === "registered" ? `Set up as MCP server “${name}”` : r === "outdated" ? "Outdated – the app moved" : "Not set up yet";
+  r === "registered" ? `Set up as MCP server “${name}”` : r === "outdated" ? "Set up again – outdated, or the hook for the end of a task is missing" : "Not set up yet";
 </script>
 
 <template>
@@ -69,6 +85,27 @@ const regText = (r: McpRegistration | null, name: string) =>
       </label>
       <span class="muted">The assistants set up below start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
+    </SettingsRow>
+    <SettingsRow label="Requests">
+      <AskModeRadios :model-value="s.aiAskMode" :disabled="off" @update:model-value="st.patch({ aiAskMode: $event })" />
+      <span class="muted">Applies to databases, logs, files, APIs and remote MCP servers. Requests that come together are always collected in one dialog.</span>
+    </SettingsRow>
+    <SettingsRow label="End of a task">
+      <div v-if="taskEnds.reported" class="task" :class="{ dim: off }"><span class="dot green" /><span>{{ taskEnds.reported }} – reported to MoleCP</span></div>
+      <div v-if="taskEnds.open" class="task" :class="{ dim: off }"><span class="dot" /><span>{{ taskEnds.open }} – once set up here (see below)</span></div>
+      <div class="task" :class="{ dim: off }"><span class="dot" /><span class="muted">{{ taskEnds.never }} – not available</span></div>
+      <span class="muted">Without a report access ends 30 minutes after you allowed it. The hooks that report it are part of the setup below
+        and never pass on your messages. With “Ask once” MoleCP ignores the reports.</span>
+    </SettingsRow>
+    <SettingsRow v-if="blocked.length" label="Blocked for AI">
+      <div class="blocked">
+        <div v-for="b in blocked" :key="b.connection" class="row">
+          <Icon name="lock" :size="14" class="muted" />
+          <span class="col grow"><b class="ellipsis">{{ b.connection }}</b><span class="muted small">{{ b.group ? `${b.group} · ` : "" }}{{ blockedText(b.since) }}</span></span>
+          <button class="btn" @click="o.run(() => api.aiBlock(b.connection, false))"><Icon name="lockOpen" :size="12" />Allow Again</button>
+        </div>
+      </div>
+      <span class="muted">Assistants are refused without a dialog, even while the tunnel is up. Applies to this computer only and is never exported.</span>
     </SettingsRow>
     <SettingsRow label="Data catalog">
       <div class="row" :class="{ dim: off }">
@@ -228,14 +265,14 @@ const regText = (r: McpRegistration | null, name: string) =>
         <template v-else>
           <span :class="c.status === 'outdated' ? 'orange row' : 'muted'">
             <Icon v-if="c.status === 'outdated'" name="warning" />
-            {{ c.setup === "command" && c.status !== "registered" ? (c.status === "outdated" ? "Outdated (the app moved) – run in a terminal:" : "Not set up yet – run in a terminal:") : regText(c.status, status.mcp.name) }}
+            {{ c.setup === "command" && c.status !== "registered" ? (c.status === "outdated" ? "Outdated – run in a terminal:" : "Not set up yet – run in a terminal:") : regText(c.status, status.mcp.name) }}
           </span>
           <CopyCommandButton v-if="c.setup === 'command' && c.command && c.status !== 'registered'" :command="c.command" />
           <button
             v-else-if="c.setup !== 'command' && c.status !== 'registered'"
             class="btn"
             :disabled="off || c.pending"
-            v-tip="c.setup === 'link' ? `Opens ${c.name}, which asks you to confirm the MCP server` : `Adds the MCP server to ${c.config}${c.id === 'claudeDesktop' ? ' – Claude must not be running while the file is written' : ''}`"
+            v-tip="c.setup === 'link' ? `Opens ${c.name}, which asks you to confirm the MCP server, and adds the hooks that report the end of a task` : `Adds the MCP server to ${c.config}${c.reportsTasks ? ' and the hooks that report the end of a task' : ''}${c.id === 'claudeDesktop' ? ' – Claude must not be running while the file is written' : ''}`"
             @click="api.mcpSetup(c.id).then(st.load)"
           >Add to {{ c.name }}</button>
         </template>
@@ -243,6 +280,7 @@ const regText = (r: McpRegistration | null, name: string) =>
       <code v-if="c.installed && c.setup === 'command' && c.command && c.status !== 'registered'" class="mono small selectable cmd">{{ c.command }}</code>
       <span v-if="c.message" class="muted">{{ c.message }}</span>
       <code v-if="c.message?.includes('by hand')" class="mono small selectable cmd">{{ c.entry }}</code>
+      <span v-if="c.installed && c.taskNote" class="muted">{{ c.taskNote }}</span>
       <span v-if="c.installed && c.hint && c.status !== 'registered'" class="muted">{{ c.hint }}</span>
     </SettingsRow>
     <SettingsRow v-if="hiddenClients" label="">
@@ -266,6 +304,10 @@ const regText = (r: McpRegistration | null, name: string) =>
 
 <style scoped>
 .dim { opacity: 0.5; }
+.task { display: flex; align-items: baseline; gap: 7px; }
+.blocked { width: 100%; max-width: 560px; border: 0.5px solid var(--line-strong); border-radius: 8px; background: var(--pane); }
+.blocked .row { gap: 9px; padding: 7px 10px; }
+.blocked .row + .row { border-top: 0.5px solid var(--line); }
 .changes { gap: 3px; }
 .hours { width: 70px; }
 .hours.wide { width: 84px; }
