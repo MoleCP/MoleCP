@@ -28,6 +28,13 @@ Build a new version of MoleCP:
    tag. `.github/workflows/release.yml` builds macOS + Linux amd64/arm64 and creates a **draft** release (ADR 0038)
    whose notes are the build sections since the previous version; check its files and notes, I publish it – without
    "Generate release notes" (no "What's Changed … by @…").
+   - Cloud sessions can neither push a tag nor create or edit a release (HTTP 403, seen 2026-12-23): give the user the
+     `git tag` / `git push` commands with the checked commit of `main`. That way the release starts as a draft.
+   - GitHub's release form publishes at once (the tag is only created then), before the packages exist: tick "Set as a
+     pre-release" first, and "Set as the latest release" once the files are there. Otherwise the update check offers a
+     version without a download and `install-linux.sh` fails meanwhile (0.17.0).
+   - The packages are uploaded only after every platform was built. A macOS job that found no runner is repeated by
+     `runner-retry.yml`; that can delay the files.
 9. Summary: what is new, which files I have to send (`rust/release/MoleCP.dmg` or the Linux packages,
    a link to the user guide + the team export `connections_team_<team>.yaml`), notes for users (Gatekeeper, import),
    what could not be tested.
