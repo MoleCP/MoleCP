@@ -224,7 +224,7 @@ jobs:
             (by hand: save the AppImage as \`~/Applications/MoleCP.AppImage\`, \`chmod +x\`, and replace it under
             that name on updates – "Open at login" and the MCP setup store its path).
           - **Windows** (preview): run the installer (per user, no admin). It is not signed: SmartScreen → More info →
-            Run anyway. Mounts are not available on Windows yet.
+            Run anyway. Mounts need WinFsp and SSHFS-Win – Setup → Requirements shows the install commands.
           - User guide: https://github.com/${REPO}/blob/${TAG}/docs/guide/user-guide.md. Checksums: \`sha256sum -c SHA256SUMS\`.
           EOF
           } > notes.md
