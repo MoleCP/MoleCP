@@ -215,6 +215,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
 | `data/src/logins.rs` | Personal database logins (ADR 0019) |
+| `data/src/task_hooks.rs` | End of a task reported by coding agents (ADR 0076): hook files per agent, the `--agent-hook` command, which session a hook belongs to (processes above hook and relay) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
@@ -312,8 +313,11 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in Connections; single modules
   switched off in `disabledModules` – ADR 0053) and `selectedServers` (SSH export). Device settings of a connection are edited in Connections (section
   "Personal settings", applied immediately, never in connections.yaml or exports) – ADR 0021, 0033.
-- `~/.claude/settings.json` (ADR 0076): only through `molecp-cli --claude-hook add|remove` (part of the copied Claude Code setup
-  command) and Reset – our two hooks (`UserPromptSubmit`, `Stop`), nothing else in the file; a backup of the former content is kept.
+- Hooks of the coding agents (ADR 0076, table `molecp_data::task_hooks::Agent`) – only with the setup of the client (click or copied
+  command, `molecp-cli --agent-hook <agent> add|remove`) and Reset; our own entries only, a backup of the former content is kept:
+  `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.copilot/hooks/molecp.json` (own file; VS Code + Copilot CLI), `~/.cursor/hooks.json`,
+  `~/.gemini/config/hooks.json` (Antigravity), `~/.gemini/settings.json` (Gemini CLI), `~/.codeium/windsurf/hooks.json`,
+  `~/.config/opencode/plugins/molecp.js` (own file).
 - "Open at login": `~/Library/LaunchAgents/local.molecp.autostart.plist` (`~/.config/autostart/`).
 - Linux AppImage only: `~/.local/share/applications/molecp.desktop` (shown in the start menu, marker
   `X-MoleCP-AppImage=true` – a foreign file of that name is left alone) and `~/.local/share/icons/hicolor/256x256/apps/molecp.png`, rewritten

@@ -84,6 +84,7 @@ use crate::glossary_store;
 use crate::logins;
 use crate::mcp_log::McpLog;
 use crate::remote::{Endpoint, RemoteError};
+use crate::task_hooks::Relays;
 use crate::updater::CatalogUpdater;
 
 /// Answer text while the MCP mode is disabled.
@@ -185,6 +186,8 @@ pub struct ControlHandler {
     calls: crate::cancel::Calls,
     /// Requests and grants of the assistants (ADR 0076).
     pub requests: Arc<AiRequests>,
+    /// Which processes run the open sessions – for the hooks of the coding agents ([`crate::task_hooks`]).
+    relays: Mutex<Relays>,
     /// One approval dialog at a time.
     dialog: Mutex<()>,
     /// One browser login for a call at a time, and how many finished per module (key = secret account): calls of
@@ -222,6 +225,7 @@ impl ControlHandler {
             calls: crate::cancel::Calls::default(),
             proposals: crate::proposals::Proposals::default(),
             requests: Arc::default(),
+            relays: Mutex::default(),
             dialog: Mutex::new(()),
             login_running: Mutex::new(()),
             logins_done: Mutex::new(HashMap::new()),
@@ -1153,8 +1157,26 @@ impl ControlHandler {
         }
     }
 
+    /// An assistant's session starts; `pid` = its relay.
+    pub fn session_started(&self, session: u64, pid: Option<i32>) {
+        let relay = pid.map(crate::task_hooks::ancestors).unwrap_or_default();
+        if locked(&self.relays).add(session, relay) {
+            self.requests.task_end(session, true);
+        }
+    }
+
+    /// `molecp-cli --agent-hook`: a coding agent starts or ends a task – `pid` = the hook, its agent's sessions are meant.
+    pub fn task_hook(&self, pid: Option<i32>) {
+        let hook = pid.map(crate::task_hooks::ancestors).unwrap_or_default();
+        let sessions = locked(&self.relays).report(hook);
+        for session in sessions {
+            self.close(&self.requests.task_end(session, true));
+        }
+    }
+
     /// An assistant's session ended (called when its connection closed – calls may still be waiting for a dialog).
     pub fn session_ended(&self, session: u64) {
+        locked(&self.relays).remove(session);
         let close = self.requests.session_end(session, self.approver.as_ref());
         self.close(&close);
     }
@@ -1723,6 +1745,23 @@ fn is_helper(name: &str) -> bool {
     HELPERS.contains(&name) || name.to_lowercase().ends_with(".appimage")
 }
 
+/// Coding agents that are Node.js scripts – `node` is a launcher otherwise, and the dialog named the terminal instead
+/// of the agent (seen 2026-12-23).
+fn node_agent(name: &str, argv: &[String]) -> Option<&'static str> {
+    if name.trim_end_matches(".exe") != "node" {
+        return None;
+    }
+    let script = argv.iter().skip(1).find(|a| !a.starts_with('-'))?.replace('\\', "/");
+    let file = script.rsplit('/').next().unwrap_or(&script);
+    if file == "gemini" || script.contains("/@google/gemini-cli/") {
+        Some("Gemini CLI")
+    } else if file == "copilot" || script.contains("/@github/copilot") {
+        Some("GitHub Copilot CLI")
+    } else {
+        None
+    }
+}
+
 /// A script interpreter is named by its script: `mcp_drive.py (python3.14)` instead of `python3.14` (seen
 /// 2026-11-29 – a test script showed only the interpreter).
 fn interpreter_label(name: &str, argv: &[String]) -> Option<String> {
@@ -1779,8 +1818,11 @@ pub fn requester_name(stream: &LocalStream) -> Option<String> {
         let path = peer::executable_path(parent)?;
         let path = path.to_string_lossy().into_owned();
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        let argv = molecp_platform::procs::arguments(parent).unwrap_or_default();
+        if let Some(agent) = node_agent(&name, &argv) {
+            return Some(agent.to_owned());
+        }
         if !is_helper(&name) {
-            let argv = molecp_platform::procs::arguments(parent).unwrap_or_default();
             return Some(interpreter_label(&name, &argv).unwrap_or_else(|| display_name(&path, &name)));
         }
         current = parent;
@@ -1889,6 +1931,12 @@ fn serve(stream: LocalStream, handler: &Arc<ControlHandler>, sessions: &Sessions
         mcp_session(stream, reader, &request, handler, requester, pid, sessions);
         return;
     }
+    if request.get("op").and_then(Value::as_str) == Some("taskHook") {
+        handler.task_hook(pid);
+        let mut stream = stream;
+        let _ = stream.write_all(b"{\"ok\":true}\n");
+        return;
+    }
     let response = handler.handle_call(&request, Caller::process(requester.as_deref(), pid));
     let mut stream = stream;
     // the peer may be gone (MCP client cancelled): BrokenPipe is "peer gone"
@@ -1962,6 +2010,7 @@ fn mcp_session(
     let Ok(writer) = stream.try_clone() else { return };
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
     locked(sessions).insert(id, stream);
+    handler.session_started(id, pid);
     let settings = handler.app.settings();
     let glossaries = glossary_store::all_paths(settings.glossary_path.as_deref(), &settings.glossary_extra_paths);
     let session = pid.and_then(|p| u32::try_from(p).ok()).unwrap_or_default();
@@ -1980,6 +2029,27 @@ fn mcp_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_run_by_node() {
+        let argv = |script: &str| {
+            vec![
+                "node".to_owned(),
+                "--max-old-space-size=8192".to_owned(),
+                script.to_owned(),
+            ]
+        };
+        assert_eq!(
+            node_agent("node", &argv("/opt/homebrew/bin/gemini")),
+            Some("Gemini CLI")
+        );
+        assert_eq!(
+            node_agent("node.exe", &argv(r"C:\x\node_modules\@github\copilot\index.js")),
+            Some("GitHub Copilot CLI")
+        );
+        assert_eq!(node_agent("node", &argv("/x/server.js")), None);
+        assert_eq!(node_agent("zsh", &argv("gemini")), None);
+    }
 
     #[test]
     fn names_and_lines() {

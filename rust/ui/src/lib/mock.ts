@@ -938,11 +938,13 @@ function mockClients(): import("./api").McpClientRow[] {
     id, name, setup, installed, status, command, config, message: null, pending: false,
     entry: `{\n  "mcpServers": {\n    "MoleCP": {\n      "command": "${MOCK_BIN}",\n      "args": ["--mcp"]\n    }\n  }\n}`,
     hint: id === "opencode" ? "OpenCode works with the model provider you choose there: whatever MoleCP answers (query results, file contents) is sent to that provider – choose one you are fine sharing this data with." : null,
+    reportsTasks: id !== "claudeDesktop",
+    taskNote: id === "codex" ? "Codex asks once whether you trust the new hook (also under /hooks) – until you do, access ends after 30 minutes." : null,
   });
   return [
-    row("claudeCode", "Claude Code", "command", true, "registered", "~/.claude.json", `claude mcp add --scope user MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("claudeCode", "Claude Code", "command", true, "registered", "~/.claude.json", `claude mcp add --scope user MoleCP -- '${MOCK_BIN}' --mcp; '${MOCK_BIN}' --agent-hook claude-code add`),
     row("claudeDesktop", "Claude Desktop", "file", true, "missing", "~/Library/Application Support/Claude/claude_desktop_config.json"),
-    row("codex", "Codex", "command", true, "missing", "~/.codex/config.toml", `codex mcp add MoleCP -- '${MOCK_BIN}' --mcp`),
+    row("codex", "Codex", "command", true, "missing", "~/.codex/config.toml", `codex mcp add MoleCP -- '${MOCK_BIN}' --mcp; '${MOCK_BIN}' --agent-hook codex add`),
     row("vscode", "VS Code (GitHub Copilot)", "file", true, "missing", "~/Library/Application Support/Code/User/mcp.json"),
     row("copilotCli", "GitHub Copilot CLI", "file", false, "missing", "~/.copilot/mcp-config.json"),
     row("cursor", "Grok Build (Cursor)", "link", false, "missing", "~/.cursor/mcp.json"),

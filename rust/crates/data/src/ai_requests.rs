@@ -334,7 +334,9 @@ impl Asker<'_> {
             (self.app.settings().ai_ask_mode, !ledger.reports(session))
         };
         // before Claude Code's first report the installed hook says that one will come
-        let timed = timed && !(self.caller.client == Some("Claude Code") && crate::registration::hook_installed());
+        let timed = timed
+            && !(self.caller.client == Some("Claude Code")
+                && crate::task_hooks::installed(crate::task_hooks::Agent::ClaudeCode, ""));
         let mut queue = locked(&self.requests.queue);
         let items = queue
             .items

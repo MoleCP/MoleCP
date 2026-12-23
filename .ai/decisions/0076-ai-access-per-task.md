@@ -28,7 +28,7 @@ together, single ones switched off or blocked for good, and optionally access "o
 - **Other clients:** access ends 30 minutes after it was allowed, and the dialog says so. This is a fixed expiry, not a
   guess about the task (rule 15: no time heuristics).
 - **The hook belongs to the Claude Code setup:** the copied command registers the server and runs
-  `molecp-cli --claude-hook add`, which edits `~/.claude/settings.json` (backup, through links, only our own entries;
+  `molecp-cli --agent-hook claude-code add`, which edits `~/.claude/settings.json` (backup, through links, only our own entries;
   an unknown form is left alone). A setup without the hook counts as outdated. Reset removes both. MoleCP itself runs nothing.
 - The rules are pure (`molecp_catalog::ai_access`, `Ledger`) with self-test cases `ai access: …`; `molecp_data::ai_requests`
   adds the dialog and the threads. Grants live in memory only.
@@ -39,3 +39,25 @@ The hook fires for a background report as well, so access may end a little early
 
 **Rejected:** guessing the task from pauses, reading Claude's transcript files (the user's chat), a task id passed by the
 model (it could reuse the old one), a dropdown in the panel (three icons with the current mode as text – user).
+
+**Addendum 2026-12-23 – hooks for the other coding agents** (user, translated: "now do the thing with the hooks for other
+coding agents too"):
+- **A command instead of an MCP call:** Codex, GitHub Copilot (one file for VS Code and the CLI), Grok Build (Cursor),
+  Antigravity, Gemini CLI, Windsurf run `molecp-cli --agent-hook <agent> prompt|stop`; OpenCode has plugins, so it gets a
+  small one that runs the same command. Codex also knows `mcp_tool`, but an older version might refuse a file with it.
+  The one table of files, events and forms is `molecp_data::task_hooks::Agent`.
+- **Which session:** the app compares the processes above the hook with those above each session's relay. The nearest
+  common one is the agent if only launchers and its own helper processes lie between – two agents in one terminal, or an
+  agent in an editor's terminal, stay apart. An editor runs all chats in one program: all its sessions are meant (asks
+  once more at worst). A report before the session exists is remembered for it. No session id is used: the agents do
+  not tell MCP servers theirs in a common way.
+- **Only the user's task counts:** Codex runs the hooks for subagents too (`agent_id` in the input), OpenCode's subagents are
+  sessions with a parent, Antigravity's `PreInvocation` runs before each model call (only `invocationNum` 0 counts) and
+  its `Stop` may come with `fullyIdle: false`. The input is read for this only and never passed on.
+- **Never in the way:** exit code 0 whatever happens (2 blocks the message in most agents), at most a few seconds, silent
+  while MoleCP is off. A model can run the command in its shell: it ends its own access, clears refusals that were
+  "not this time" and counts as reporting – it never gets access without the dialog.
+- **Setup:** part of the same click / command; a client without the hooks counts as outdated. Files are edited like Claude
+  Code's (own entries only, backup, no JSONC). Codex runs a hook only after the user trusted it there.
+- **Tested** with the real programs and a local model stub: Codex 0.180, Copilot CLI 1.0.129, Gemini CLI 0.74.1, OpenCode
+  1.19.6. **From the documentation only:** VS Code, Grok Build (Cursor), Antigravity, Windsurf, and all agents on Windows.

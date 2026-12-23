@@ -1467,6 +1467,10 @@ export interface McpClientRow {
   /** Our entry for adding it by hand (a file with comments is not rewritten). */
   entry: string;
   hint: string | null;
+  /** Can tell when a task ends (ADR 0076); "registered" includes its hooks then. */
+  reportsTasks: boolean;
+  /** What the user has to do for that in the client. */
+  taskNote: string | null;
 }
 /** An identity in Settings → Logins & Keychain with its usage. */
 export interface IdentityStatus extends SshIdentity {

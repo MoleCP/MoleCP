@@ -57,10 +57,13 @@ chat message Claude has to ask again. But that should be optional."
 - [x] `control.rs`, `files.rs`, `logs.rs`: queue instead of the dialog lock; grant check on every call, not only on connect
 - [x] `connect_server` with several servers; answers per server
 - [x] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard; three icons in `Icon.vue`
+- [x] Hooks for the other coding agents (`task_hooks.rs`, ADR 0076 addendum) – tested with Codex, Copilot CLI, Gemini CLI, OpenCode
 - [x] Dialog, blocked list, Connect chip and menu; mocks, guide, changelog, ADR
 ## Verification
 Self-test for grants and late requests; mock UI; a real Claude Code session with parallel and serial requests.
 ## Open points
+- Hooks of VS Code, Grok Build (Cursor), Antigravity and Windsurf follow their documentation, not tested with the programs.
+- Windows: a hook path with a space is quoted for `cmd`; an agent that uses `PowerShell` cannot run it then.
 - How the interactive terminal shows the non-blocking hook error when MoleCP is switched off for a project in Claude
   Code (tested in `-p` mode only); the desktop app's Code tab is untested as well.
 - `UserPromptSubmit` also fires when a background subagent reports back or a scheduled prompt runs, and `Stop` can fire

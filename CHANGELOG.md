@@ -18,8 +18,11 @@ entries are sorted by build date, newest first.
   the assistant opened are closed when it is done; yours stay). Switch it with the three icons in the menu bar panel,
   with a right click on the menu bar icon, in AI Assistants → Access, in the setup or in the dialog itself. Connect shows
   who has access, with **End AI Access**.
-- **Claude Code: run the setup command once more** – it now also adds a hook that tells MoleCP when a task starts and
-  ends (never your messages). Until then, and for other assistants, access ends 30 minutes after you allowed it.
+- **Set up your assistants once more** (AI Assistants → Access) – the setup now also adds hooks that tell MoleCP when a
+  task starts and ends, never your messages: Claude Code, Codex, VS Code, GitHub Copilot CLI, Grok Build (Cursor),
+  Antigravity, Gemini CLI, Windsurf and OpenCode. Codex asks once whether you trust the hook. Without it, and in
+  Claude Desktop, access ends 30 minutes after you allowed it.
+- **AI assistants: Gemini CLI and Copilot CLI are named** in the dialogs – not the terminal they run in.
 - **Tooltips appear faster** – after 0.1 seconds everywhere.
 - **Data: tabs** – several connections in one window. Each tab has its own connection, table and query; the sidebar
   follows the tab. **+** (⌘T) finds a connection, a table or a saved query. The small arrow in a tab changes its

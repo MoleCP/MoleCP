@@ -15,11 +15,15 @@ const s = computed(() => st.settings);
 const status = computed(() => st.status);
 const o = useOverview();
 o.start();
-/** A registered Claude Code has the hook too – a setup without it counts as outdated (ADR 0076). */
-const reportsTasks = computed(() => status.value?.mcp.clients.some((c) => c.id === "claudeCode" && c.installed && c.status === "registered") ?? false);
-const others = computed(() => {
-  const names = (status.value?.mcp.clients ?? []).filter((c) => c.installed && c.id !== "claudeCode").map((c) => c.name);
-  return names.length ? names.join(", ") : "Other assistants";
+/** Who tells MoleCP when a task ends (ADR 0076). A set-up client has its hooks too – without them it is outdated. */
+const taskEnds = computed(() => {
+  const all = (status.value?.mcp.clients ?? []).filter((c) => c.installed);
+  const names = (list: typeof all) => list.map((c) => c.name).join(", ");
+  return {
+    reported: names(all.filter((c) => c.reportsTasks && c.status === "registered")),
+    open: names(all.filter((c) => c.reportsTasks && c.status !== "registered")),
+    never: names(all.filter((c) => !c.reportsTasks)) || "Other assistants",
+  };
 });
 const blocked = computed(() => (o.data?.aiBlocked ?? []).map((b) => ({ ...b, group: o.byId.get(b.connection)?.group ?? "" })));
 const off = computed(() => !s.value?.mcpEnabled);
@@ -69,7 +73,7 @@ const shownClients = computed(() => {
 });
 const hiddenClients = computed(() => (status.value?.mcp.clients ?? []).filter((c) => !c.installed).length);
 const regText = (r: McpRegistration | null, name: string) =>
-  r === "registered" ? `Set up as MCP server “${name}”` : r === "outdated" ? "Outdated – set it up again" : "Not set up yet";
+  r === "registered" ? `Set up as MCP server “${name}”` : r === "outdated" ? "Set up again – outdated, or the hook for the end of a task is missing" : "Not set up yet";
 </script>
 
 <template>
@@ -87,14 +91,11 @@ const regText = (r: McpRegistration | null, name: string) =>
       <span class="muted">Applies to databases, logs, files, APIs and remote MCP servers. Requests that come together are always collected in one dialog.</span>
     </SettingsRow>
     <SettingsRow label="End of a task">
-      <div class="task" :class="{ dim: off }">
-        <span class="dot" :class="{ green: reportsTasks }" />
-        <span>{{ reportsTasks ? "Claude Code reports it" : "Claude Code – not set up here yet (see below): access ends 30 minutes after you allowed it" }}</span>
-      </div>
-      <div class="task" :class="{ dim: off }">
-        <span class="dot" /><span class="muted">{{ others }} – not available: access ends 30 minutes after you allowed it</span>
-      </div>
-      <span class="muted">Part of the Claude Code setup and removed together with it. With “Ask once” MoleCP ignores the reports.</span>
+      <div v-if="taskEnds.reported" class="task" :class="{ dim: off }"><span class="dot green" /><span>{{ taskEnds.reported }} – reported to MoleCP</span></div>
+      <div v-if="taskEnds.open" class="task" :class="{ dim: off }"><span class="dot" /><span>{{ taskEnds.open }} – once set up here (see below)</span></div>
+      <div class="task" :class="{ dim: off }"><span class="dot" /><span class="muted">{{ taskEnds.never }} – not available</span></div>
+      <span class="muted">Without a report access ends 30 minutes after you allowed it. The hooks that report it are part of the setup below
+        and never pass on your messages. With “Ask once” MoleCP ignores the reports.</span>
     </SettingsRow>
     <SettingsRow v-if="blocked.length" label="Blocked for AI">
       <div class="blocked">
@@ -271,7 +272,7 @@ const regText = (r: McpRegistration | null, name: string) =>
             v-else-if="c.setup !== 'command' && c.status !== 'registered'"
             class="btn"
             :disabled="off || c.pending"
-            v-tip="c.setup === 'link' ? `Opens ${c.name}, which asks you to confirm the MCP server` : `Adds the MCP server to ${c.config}${c.id === 'claudeDesktop' ? ' – Claude must not be running while the file is written' : ''}`"
+            v-tip="c.setup === 'link' ? `Opens ${c.name}, which asks you to confirm the MCP server, and adds the hooks that report the end of a task` : `Adds the MCP server to ${c.config}${c.reportsTasks ? ' and the hooks that report the end of a task' : ''}${c.id === 'claudeDesktop' ? ' – Claude must not be running while the file is written' : ''}`"
             @click="api.mcpSetup(c.id).then(st.load)"
           >Add to {{ c.name }}</button>
         </template>
@@ -279,6 +280,7 @@ const regText = (r: McpRegistration | null, name: string) =>
       <code v-if="c.installed && c.setup === 'command' && c.command && c.status !== 'registered'" class="mono small selectable cmd">{{ c.command }}</code>
       <span v-if="c.message" class="muted">{{ c.message }}</span>
       <code v-if="c.message?.includes('by hand')" class="mono small selectable cmd">{{ c.entry }}</code>
+      <span v-if="c.installed && c.taskNote" class="muted">{{ c.taskNote }}</span>
       <span v-if="c.installed && c.hint && c.status !== 'registered'" class="muted">{{ c.hint }}</span>
     </SettingsRow>
     <SettingsRow v-if="hiddenClients" label="">

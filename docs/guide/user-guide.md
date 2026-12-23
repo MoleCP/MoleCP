@@ -357,14 +357,18 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 *Requests that come together are one dialog. Switch off what the assistant should not use, then **Allow 3 of 4**.*
 
 - A request can be for a database, a log, files, an API or a remote MCP server. One that arrives while the dialog is open joins the list, marked **New**. A connection you did not select in Connect starts switched off.
-- **Refuse** a row with **Not this time** (Claude Code may ask again after your next message, other assistants after a minute), for the assistant's session, or with **Never – block for AI assistants**. A blocked connection is refused without a dialog, even while its tunnel is up. It is listed under **AI Assistants → Access → Blocked for AI** (**Allow Again**). In Connect, right-click a connection → **Block for AI Assistants**. This applies to your computer only and is never exported.
+- **Refuse** a row with **Not this time** (the assistant may ask again after your next message, or after a minute if it does not report tasks), for the assistant's session, or with **Never – block for AI assistants**. A blocked connection is refused without a dialog, even while its tunnel is up. It is listed under **AI Assistants → Access → Blocked for AI** (**Allow Again**). In Connect, right-click a connection → **Block for AI Assistants**. This applies to your computer only and is never exported.
 - **How often assistants ask** – in **AI Assistants → Access**, with the three icons in the menu bar panel, or with a right click on the menu bar icon:
   - **Ask once** (default): a connected tunnel is used without asking again until it is disconnected.
   - **Ask for every task**: after each of your messages the assistant asks again, also for tunnels that are already open. Tunnels stay connected.
   - **Ask for every task, then disconnect**: the same, and tunnels the assistant opened are closed when the task ends. Tunnels you opened or use yourself stay. With a security key, reconnecting needs a touch each time.
 - **From now on** in the dialog changes this only for the connections in that dialog.
 - Connect shows who has access (“Claude Code · this task”) with **End AI Access**; listing servers and searching the data catalog or glossary never asks.
-- **When does a task end?** Claude Code tells MoleCP through a hook that is part of the copied setup command. It passes on only that a task started or ended, never your messages. Other assistants cannot do this: their access ends 30 minutes after you allowed it. If Access shows Claude Code as outdated, run the command again and restart Claude Code. The command also adds two entries to `~/.claude/settings.json` (a backup is kept); **Reset** removes them.
+- **When does a task end?** The assistant tells MoleCP through hooks, which the setup adds together with the MCP server. They pass on only that a task started or ended, never your messages. This works with Claude Code, Codex, GitHub Copilot (VS Code and CLI), Grok Build (Cursor), Antigravity, Gemini CLI, Windsurf and OpenCode. Without a report – Claude Desktop and other assistants – access ends 30 minutes after you allowed it.
+  - If Access asks you to set up an assistant again, its hooks are missing: click **Add to …** or run the copied command, then restart the assistant.
+  - **Codex** asks once whether you trust the new hook (also under `/hooks`); it does not run before that.
+  - Editors run all chats in one program: a new message or a finished answer in one chat ends the access of the others too, and they ask again.
+  - The hooks are entries in the assistant's own hook or settings file (a backup is kept); **Reset** removes them.
 
 ### Glossary
 

@@ -10,15 +10,16 @@
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)
 //! molecp-cli --mcp                             (MCP for Claude Code / Claude Desktop / Codex …: a relay from stdin/stdout
 //!                                          to the MCP server inside the running app – ADR 0069)
-//! molecp-cli --claude-hook add|remove          (adds / removes the hooks in ~/.claude/settings.json that tell MoleCP when
-//!                                          a task of Claude Code ends – part of the copied setup command, ADR 0076)
+//! molecp-cli --agent-hook <agent> add|remove   (adds / removes the hooks of a coding agent that tell MoleCP when a task
+//!                                          ends – part of the copied setup commands, ADR 0076)
+//! molecp-cli --agent-hook <agent> prompt|stop  (what those hooks run: reports the event to the running app)
 //! molecp-cli --collect-catalog <server> --port <local port> --user <db user> [--postgres] [--database name]
 //!                                         (collects the data catalog through an open tunnel and saves it;
 //!                                          password: environment variable MOLECP_DB_PASSWORD, never an argument)
 //! molecp-cli --reset cache|all [--dry-run]     (Reset, ADR 0039: cache = what the app rebuilds; all = every file,
 //!                                          setting, secret and entry of MoleCP – only while the app does not run)
 //! ```
-//! Apart from `--collect-catalog` (catalog file), `--claude-hook` and `--reset` it writes nothing, only prints to stdout. Any other "--" option
+//! Apart from `--collect-catalog` (catalog file), `--agent-hook … add|remove` and `--reset` it writes nothing, only prints to stdout. Any other "--" option
 //! exits with 2 – it must never fall through to starting something else (an unknown option once started a second
 //! GUI instance that took over the running app's sockets).
 
@@ -49,7 +50,7 @@ const OPTIONS: &[&str] = &[
     "--postgres",
     "--database",
     "--mcp",
-    "--claude-hook",
+    "--agent-hook",
     "--reset",
     "--dry-run",
 ];
@@ -82,8 +83,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     if args.iter().any(|a| a == "--mcp") {
         return Ok(mcp());
     }
-    if args.iter().any(|a| a == "--claude-hook") {
-        return claude_hook(value_of("--claude-hook", args).unwrap_or_default());
+    if args.iter().any(|a| a == "--agent-hook") {
+        return agent_hook(args);
     }
     if args.iter().any(|a| a == "--reset") {
         return reset(value_of("--reset", args).unwrap_or_default(), args);
@@ -119,7 +120,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     output::err(
         "Usage: molecp-cli --print <ids> [--servers f] [--user u] [--app-internal] | --render-yaml <f> | \
-         --render-glossary <f> | --render-monitors <f> | --print-topology <f> | --self-test | --mcp | --claude-hook add|remove | --collect-catalog <server> --port <p> --user <u> | \
+         --render-glossary <f> | --render-monitors <f> | --print-topology <f> | --self-test | --mcp | --agent-hook <agent> add|remove|prompt|stop | --collect-catalog <server> --port <p> --user <u> | \
          --reset cache|all [--dry-run]",
     );
     Ok(ExitCode::from(2))
@@ -302,26 +303,44 @@ fn print_config(names: &str, args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--claude-hook add|remove`: the user runs it with the copied setup command.
-fn claude_hook(action: &str) -> Result<ExitCode, String> {
-    use molecp_data::registration::{claude_settings, set_hook};
-    let on = match action {
-        "add" => true,
-        "remove" => false,
-        _ => {
-            output::err("Usage: molecp-cli --claude-hook add|remove");
-            return Ok(ExitCode::from(2));
+/// `--agent-hook <agent> add|remove`: the user runs it with the copied setup command. `… prompt|stop`: a coding agent
+/// runs it – always exit code 0 then (2 would stop the user's message in most of them).
+fn agent_hook(args: &[String]) -> Result<ExitCode, String> {
+    use molecp_data::task_hooks::{self, Agent, Event};
+    let mut values = args.iter().skip_while(|a| *a != task_hooks::OPTION).skip(1);
+    let agent = values.next().and_then(|a| Agent::from_id(a));
+    let action = values.next().map(String::as_str).unwrap_or_default();
+    if let Some(event) = Event::from_id(action) {
+        if let Some(agent) = agent {
+            task_hooks::report(agent, event, &molecp_data::control::default_socket_path());
+            output::out(agent.answer(event));
         }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (Some(agent), "add" | "remove") = (agent, action) else {
+        let agents: Vec<&str> = Agent::ALL.into_iter().map(Agent::id).collect();
+        output::err(&format!(
+            "Usage: molecp-cli --agent-hook {} add|remove|prompt|stop",
+            agents.join("|")
+        ));
+        return Ok(ExitCode::from(2));
     };
-    let changed = set_hook(&claude_settings(), on)?;
-    output::out(match (on, changed) {
+    let on = action == "add";
+    let path = agent.path();
+    let changed = task_hooks::set(agent, &path, &molecp_data::registration::cli_binary(), on)?;
+    let (name, path) = (agent.name(), path.display());
+    let mut text = match (on, changed) {
         (true, true) => {
-            "MoleCP: Claude Code now reports when a task ends (~/.claude/settings.json). Restart running sessions once.\n"
+            format!("MoleCP: {name} now reports when a task ends ({path}). Restart running sessions once.\n")
         }
-        (true, false) => "MoleCP: Claude Code already reports when a task ends.\n",
-        (false, true) => "MoleCP: the hooks were removed from ~/.claude/settings.json.\n",
-        (false, false) => "MoleCP: no hooks of MoleCP in ~/.claude/settings.json.\n",
-    });
+        (true, false) => format!("MoleCP: {name} already reports when a task ends.\n"),
+        (false, true) => format!("MoleCP: the hooks were removed from {path}.\n"),
+        (false, false) => format!("MoleCP: no hooks of MoleCP in {path}.\n"),
+    };
+    if let Some(note) = agent.note().filter(|_| on) {
+        text = format!("{text}{note}\n");
+    }
+    output::out(&text);
     Ok(ExitCode::SUCCESS)
 }
 

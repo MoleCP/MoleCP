@@ -41,6 +41,7 @@ pub mod remote;
 pub mod reset;
 pub mod sqlite;
 pub mod store;
+pub mod task_hooks;
 pub mod updater;
 
 mod ids;

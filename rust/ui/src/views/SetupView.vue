@@ -289,7 +289,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
               <div v-for="c in shownClients" :key="c.id" class="r">
                 <span class="col grow">
                   <span :class="{ muted: !c.installed }">{{ c.name }}</span>
-                  <span v-if="c.id === 'claudeCode' && c.installed" class="muted small">The command also adds a hook that tells MoleCP when a task starts and ends. It never passes on your messages.</span>
+                  <span v-if="c.installed && c.taskNote" class="muted small">{{ c.taskNote }}</span>
                 </span>
                 <span v-if="!c.installed" class="faint small">not installed</span>
                 <span v-else-if="c.status === 'registered'" class="green small row nowrap"><Icon name="checkCircle" :size="12" />set up</span>
@@ -297,6 +297,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
                 <button v-else class="btn small" :disabled="c.pending" @click="setupClient(c)"><Icon :name="c.setup === 'link' ? 'openExternal' : 'plus'" :size="12" />Add</button>
               </div>
               <div v-for="c in shownClients.filter((x) => x.message)" :key="`${c.id}-m`" class="r muted small">{{ c.name }}: {{ c.message }}</div>
+              <div class="r muted small">The setup also adds hooks that tell MoleCP when a task starts and ends. They never pass on your messages.</div>
               <div v-if="hiddenClients" class="r"><button class="link small" @click="showAllClients = !showAllClients">{{ showAllClients ? "Hide assistants that are not installed" : `Show ${hiddenClients} more (not installed)` }}</button></div>
             </template>
           </div>

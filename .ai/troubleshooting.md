@@ -482,8 +482,11 @@ setup, states and recent logs without secrets.
 - After a denial the same server is not asked again for a minute ("denied … less than a minute ago, no dialog shown").
 - "… is blocked by the user for AI assistants": "Never" in the dialog or "Block for AI Assistants" in Connect – AI
   Assistants → Access → Blocked for AI → Allow Again. "refused … for this session" ends with the assistant's session.
-- Asks after 30 minutes instead of per task although it is Claude Code: the hook is missing (setup shown as outdated) – run
-  the copied command again and restart the Claude Code session (ADR 0076).
+- Asks after 30 minutes instead of per task: the hooks are missing (setup shown as outdated) – set the assistant up again
+  and restart it (ADR 0076). Codex: the hook is not trusted yet (`/hooks`). VS Code: only its Copilot agent reads
+  `~/.copilot/hooks`. Claude Desktop has no hooks.
+- Asks too often in an editor: all chats of one program share the reports. By hand: `molecp-cli --agent-hook <agent> stop`
+  in a terminal does nothing (no agent above it) – check with the agent itself.
   The approval dialog shows on all Spaces and has no keyboard shortcuts. Other causes: "not running" = the MCP process
   cannot reach the control socket (app quit, or an MCP client started before the app); "MCP access is turned off" =
   AI Assistants → Access.

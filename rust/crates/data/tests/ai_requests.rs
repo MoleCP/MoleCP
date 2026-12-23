@@ -314,3 +314,37 @@ fn hook_calls_over_mcp() {
     );
     assert!(text.contains("pgsrv is connected") && text.contains('x'), "{text}");
 }
+
+/// `molecp-cli --agent-hook` of a coding agent: found by the processes – this test is the agent that started both.
+#[test]
+fn hook_commands_find_their_session() {
+    let (app, window, handler) = setup("req-agent", AskMode::Close);
+    let program = |name: &str| {
+        let mut command = std::process::Command::new(name);
+        command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null());
+        command.spawn().unwrap()
+    };
+    // both wait for their input
+    let name = if cfg!(windows) { "more" } else { "cat" };
+    let (mut relay, mut report) = (program(name), program(name));
+    let pid = |child: &std::process::Child| i32::try_from(child.id()).ok();
+    handler.session_started(1, pid(&relay));
+    handler.session_started(2, None);
+    handler.task_hook(pid(&report));
+    let call = ask(&handler, 1, json!({"op": "connect", "server": "dbsrv"}));
+    let dialog = window.wait(1);
+    window.decide(&dialog, &["dbsrv"], Refusal::Once, None);
+    call.join().unwrap();
+    assert_eq!(handler.requests.grants().len(), 1);
+    handler.task_hook(None);
+    assert_eq!(handler.requests.grants().len(), 1, "an unknown process ends nothing");
+    handler.task_hook(pid(&report));
+    assert!(handler.requests.grants().is_empty());
+    assert_eq!(*app.disconnects.lock().unwrap(), ["dbsrv+mysql"]);
+    for child in [&mut relay, &mut report] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}

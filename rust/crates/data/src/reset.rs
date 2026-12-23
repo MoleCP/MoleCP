@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::registration::{Client, ConfigFormat, Setup};
+use crate::task_hooks::Agent;
 use molecp_core::reset::{self as pure, Level};
 
 /// Every path the reset looks at – from the platform for the real run, below a temp home in tests.
@@ -35,8 +36,8 @@ pub struct Paths {
     pub desktop_icon: PathBuf,
     /// AI clients and the file that holds our entry (`registration::Client` – the one list of clients).
     pub clients: Vec<(Client, PathBuf)>,
-    /// Claude Code's settings with our hooks (ADR 0076).
-    pub claude_settings: PathBuf,
+    /// The files of the coding agents that may hold our hooks (ADR 0076).
+    pub hooks: Vec<(Agent, PathBuf)>,
 }
 
 impl Paths {
@@ -64,7 +65,7 @@ impl Paths {
             desktop_entry: molecp_platform::desktop::entry_path(),
             desktop_icon: molecp_platform::desktop::icon_path(256),
             clients: Client::ALL.into_iter().map(|c| (c, c.config())).collect(),
-            claude_settings: crate::registration::claude_settings(),
+            hooks: Agent::ALL.into_iter().map(|a| (a, a.path())).collect(),
         }
         .only_linux_desktop(linux)
     }
@@ -111,7 +112,7 @@ enum Action {
         config: PathBuf,
         conf_d: PathBuf,
     },
-    ClaudeHook(PathBuf),
+    TaskHook(Agent, PathBuf),
     McpEntry(Client, PathBuf, ConfigFormat),
 }
 
@@ -353,12 +354,12 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
             }
         }
     }
-    if crate::registration::has_hook_entry(&p.claude_settings) {
+    for (agent, path) in p.hooks.iter().filter(|(_, path)| crate::task_hooks::has_entry(path)) {
         steps.push(Step {
-            title: "Hooks in Claude Code".into(),
-            detail: tilde(&p.claude_settings),
+            title: format!("Hooks in {}", agent.name()),
+            detail: tilde(path),
             bytes: 0,
-            action: Action::ClaudeHook(p.claude_settings.clone()),
+            action: Action::TaskHook(*agent, path.clone()),
         });
     }
     if let Some(autostart) = p.autostart.as_ref().filter(|a| exists(a)) {
@@ -490,7 +491,7 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
             Ok(())
         }
         Action::SshExport { output, config, conf_d } => ssh_export(output, config, conf_d, &ctx.paths.ssh_dir),
-        Action::ClaudeHook(path) => crate::registration::set_hook(path, false).map(|_| ()),
+        Action::TaskHook(agent, path) => crate::task_hooks::set(*agent, path, "", false).map(|_| ()),
         Action::McpEntry(client, path, format) => {
             if ctx.claude_desktop_running && *client == Client::ClaudeDesktop {
                 return Err("Claude Desktop is running – quit it and remove the MoleCP entry in its settings".into());
@@ -563,7 +564,11 @@ mod tests {
                     (Client::ClaudeCode, h.join(".claude.json")),
                     (Client::Codex, h.join(".codex/config.toml")),
                 ],
-                claude_settings: h.join(".claude/settings.json"),
+                hooks: vec![
+                    (Agent::ClaudeCode, h.join(".claude/settings.json")),
+                    (Agent::Codex, h.join(".codex/hooks.json")),
+                    (Agent::OpenCode, h.join("config/opencode/plugins/molecp.js")),
+                ],
             },
             cli_binary: "/opt/MoleCP/molecp-cli".into(),
             own_pid: 1,
