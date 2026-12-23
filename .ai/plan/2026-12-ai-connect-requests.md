@@ -1,5 +1,5 @@
-# Connection requests of AI assistants: one dialog, block, "Only for this task"
-Status: planned (mockup `mockups/ai-connect-requests.html`, waiting for the user's decision)
+# Connection requests of AI assistants: one dialog, block, three ask modes
+Status: planned (mockup `mockups/ai-connect-requests.html`, modes decided by the user 2026-12-23)
 ## Goal
 User (2026-12-23, translated): "One connect request after another comes up when Claude wants to connect … those directly
 after each other I would like collected as one prompt. It should be possible to switch off single ones and to object
@@ -20,24 +20,32 @@ chat message Claude has to ask again. But that should be optional."
   one-after-another case; collecting alone only helps with parallel calls.
 - **Refusal**: not this time / not in this session / never. "Never" is a device setting per connection (not in
   connections.yaml, not exported), is refused without a dialog and also applies while the tunnel is up.
-- **Only for this task** (off by default): the grant belongs to one assistant session and ends at `Stop`,
-  `Interrupt`, the next `UserPromptSubmit` or the end of the session. Tunnels opened for it are closed unless the user
-  or another grant uses them; then only the assistant's access ends.
+- **Three modes** (user, 2026-12-23), one general setting: AI Assistants → Access, menu bar panel, tray right-click menu,
+  setup wizard (step AI assistants, with explanations). The dialog starts with it and can change it for one request.
+  1. *Ask once* (default, today's behavior): an open tunnel is used without a question.
+  2. *Ask for every task*: asks after each chat message, **also for tunnels already open**; tunnels stay open.
+  3. *Ask for every task, then disconnect*: same, and tunnels the assistant opened are closed when the task ends. A
+     tunnel that was open before the request is never closed. One the assistant opened stays while the user (Data tab,
+     Connect) or another grant uses it.
+- In modes 2 and 3 the question covers everything an assistant reaches through a connection: databases, logs, files, APIs and
+  remote MCP servers, with or without a tunnel (our reading of the user's "whether the tools may be used").
+  Local answers (`list_servers`, `find_data`, catalog, glossary) never ask.
+- A grant belongs to one assistant session and ends at `Stop`, `Interrupt`, the next `UserPromptSubmit` or the end of
+  the session. Switching to a stricter mode applies to existing access from the end of the running task.
 - The hook's tool can only end grants, never give one – a model calling it itself does no harm.
-- The option shows only when the session's client reports the end of a task. Others get a fixed "Only for 30
-  minutes" – an expiry the user chose, not a guess about the task.
+- Clients that do not report the end of a task (or a missing hook): access ends 30 minutes after it was allowed – a
+  fixed expiry the dialog names, not a guess about the task.
 - The hook is written to `~/.claude/settings.json` only on a click (ADR 0055), removed by Reset (ADR 0039).
 ## Steps
 - [ ] Prototype the hook: does an `mcp_tool` hook reach the same MCP session, and must the tool be in `tools/list`?
 - [ ] Pure request list + grants in `molecp-catalog` with self-test cases
 - [ ] `control.rs`, `files.rs`, `logs.rs`: queue instead of the dialog lock; grant check on every call, not only on connect
 - [ ] `connect_server` with several servers; answers per server
-- [ ] Dialog, Access page, Connect chip and menu; mocks, guide, changelog, ADR
+- [ ] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard with the hook button
+- [ ] Dialog, blocked list, Connect chip and menu; mocks, guide, changelog, ADR
 ## Verification
 Self-test for grants and late requests; mock UI; a real Claude Code session with parallel and serial requests.
 ## Open points
 - `UserPromptSubmit` also fires when a background subagent reports back or a scheduled prompt runs, and `Stop` can fire
   while background tasks still run: the access then ends early and Claude asks again (safe, but one more dialog).
-- With a security key every new task costs a touch per connection. Alternative: keep the tunnel up and end only the
-  assistant's access.
-- Does an app-wide default "Only for this task" make sense, or per connection (e.g. only production)?
+- Mode 3 with a security key costs a touch per closed connection and task; mode 2 avoids it (the texts say so).

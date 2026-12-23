@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>AI Connection Requests – Mockup</title>
-<meta name="claude:search" content="UI mockup of MoleCP's approval dialog for AI assistants: several connection requests collected in one window with a switch per connection, a block option, and access for the current task only. The first dialog can be clicked through; further boards show late requests, the Access page, Connect rows and the chat flow.">
+<meta name="claude:search" content="UI mockup of MoleCP's approval dialog for AI assistants: several connection requests collected in one window with a switch per connection, a block option, and three modes for how often assistants ask. The first dialog can be clicked through; further boards show the modes, menu bar, setup wizard, Access page and Connect rows.">
 <meta name="viewport" content="width=device-width">
 <!-- Mockup only (not app code) for ../2026-12-ai-connect-requests.md. Styling copies the tokens of rust/ui/src/style.css and
      the icon paths of components/ui/Icon.vue. Open in a browser. -->
@@ -207,9 +207,6 @@ label.check.disabled { opacity: 0.5; }
   .req .d.orange { color: var(--orange); }
   .req .why { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
   .badge { font-size: 10.5px; font-weight: 600; color: var(--accent); margin-left: 5px; }
-  .task { display: flex; gap: 7px; align-items: flex-start; }
-  .task input { margin-top: 1px; }
-  .task .s { display: block; color: var(--muted); font-size: 11.5px; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; }
   .buttons .btn { min-width: 72px; justify-content: center; }
   .switch { position: relative; width: 30px; height: 17px; border-radius: 9px; border: none; padding: 0; background: var(--line-strong); cursor: pointer; flex: none; }
@@ -221,6 +218,32 @@ label.check.disabled { opacity: 0.5; }
   .menu div.hl { background: var(--accent); color: #fff; }
   .menu hr { border: 0; border-top: 0.5px solid var(--line-strong); margin: 4px 0; }
 
+  .mode { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .mode + .s { color: var(--muted); font-size: 11.5px; margin-top: -4px; }
+  .cmp { width: 100%; border-collapse: collapse; background: var(--pane); border-radius: 10px; overflow: hidden; font-size: 13px; }
+  .cmp th, .cmp td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 0.5px solid var(--line); overflow-wrap: anywhere; }
+  .cmp tr:last-child > * { border-bottom: none; }
+  .cmp tbody th { color: var(--muted); font-weight: 400; }
+  .radio { display: flex; gap: 9px; align-items: flex-start; padding: 8px 11px; border-top: 0.5px solid var(--line); }
+  .radio:first-child { border-top: none; }
+  .radio input { margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+  .radio .s { display: block; color: var(--muted); font-size: 11.5px; }
+  .box { background: var(--pane); border: 0.5px solid var(--line-strong); border-radius: 8px; }
+  .box > .r { display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-top: 0.5px solid var(--line); min-height: 34px; }
+  .box > .r:first-child { border-top: none; }
+  .setup { display: flex; width: 760px; max-width: 100%; background: var(--bg); }
+  .side { width: 170px; flex: none; padding: 14px 10px; border-right: 0.5px solid var(--line); }
+  .side div { padding: 5px 8px; border-radius: 6px; }
+  .side .active { background: var(--row-select); font-weight: 600; }
+  .side .icon { color: var(--green); margin-right: 7px; }
+  .main { flex: 1; min-width: 0; }
+  .content { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .content h2 { margin: 0; font-size: 17px; }
+  .foot { display: flex; gap: 8px; padding: 10px 14px; border-top: 0.5px solid var(--line); }
+  .panel { width: 400px; max-width: 100%; }
+  .panel .p { display: flex; align-items: center; gap: 7px; padding: 7px 14px; }
+  .panel .p .icon { color: var(--accent); }
+  .menu .in { padding-left: 29px; }
   .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; width: 100%; }
   .step { background: var(--pane); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
   .step b { display: flex; gap: 6px; align-items: center; }
@@ -235,7 +258,7 @@ label.check.disabled { opacity: 0.5; }
   .chip.on { color: var(--accent); border-color: var(--accent); }
   .chip.no { color: var(--muted); }
   pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); background: var(--pane); border-radius: 8px; padding: 12px 14px; width: 100%; }
-  @media (max-width: 600px) { .srow { grid-template-columns: 1fr; } .srow > .l { text-align: left; font-weight: 600; } }
+  @media (max-width: 600px) { .side { display: none; } .cmp th, .cmp td { padding: 7px 6px; font-size: 12px; } .srow { grid-template-columns: 1fr; } .srow > .l { text-align: left; font-weight: 600; } }
 </style>
 </head>
 <body>
@@ -259,46 +282,52 @@ const win = (title, html, o = {}) => `<div class="win ${o.cls || ""}" ${o.theme 
 const notes = (list) => `<ul class="notes">${list.map((t) => `<li>${t}</li>`).join("")}</ul>`;
 const NO = [["once", "Not this time"], ["session", "Not in this Claude session"], ["never", "Never – block for AI assistants"]];
 
+const MODES = [
+  ["once", "Ask once", "Once connected, assistants may use it without asking again until it is disconnected."],
+  ["task", "Ask for every task", "After each of your messages, assistants ask again before they use a connection. Tunnels stay connected."],
+  ["close", "Ask for every task, then disconnect", "Same, and tunnels an assistant opened are closed when the task ends. Tunnels that were already open stay open. With a security key, reconnecting needs a touch each time."],
+];
+const opts = (m) => MODES.map(([v, t]) => `<option value="${v}" ${v === m ? "selected" : ""}>${t}</option>`).join("");
+const radios = (m, name) => MODES.map(([v, t, d], i) => `<label class="radio"><input type="radio" name="${name}" ${v === m ? "checked" : ""}><span>${t}${i ? "" : ' <span class="muted">(default)</span>'}<span class="s">${d}</span></span></label>`).join("");
 const REQ = [
   { icon: "database", n: "shop-db1", d: "sales · MySQL, read-only queries", on: true },
-  { icon: "database", n: "stats1", d: "sales · PostgreSQL, read-only queries", on: true },
+  { icon: "database", n: "stats1", open: true, d: "sales · PostgreSQL, read-only queries", on: true },
   { icon: "log", n: "web1 · access", d: "Server log, evaluated on the server", on: true },
   { icon: "database", n: "finance-db1", d: "finance · not selected in Connect – you may not have access", warn: true, on: false, no: "once" },
 ];
-const LATE = { icon: "folder", n: "reports-sftp1 · files", d: "List folders and read files", on: true, fresh: true };
+const LATE = { icon: "plug", n: "team-mcp · common", d: "Remote MCP server, reached without a tunnel", on: true, fresh: true };
 
 const row = (r, i) => `<div class="req ${r.on ? "" : "off"} ${r.fresh ? "fresh" : ""}">${I(r.icon, 16)}
-  <div><div class="n">${r.n}${r.fresh ? '<span class="badge">New</span>' : ""}</div><div class="d ${r.warn ? "orange" : ""}">${r.d}</div></div>
+  <div><div class="n">${r.n}${r.fresh ? '<span class="badge">New</span>' : ""}</div><div class="d ${r.warn ? "orange" : ""}">${r.d}</div>${r.open ? '<div class="d"><span class="dot green" style="display:inline-block;width:7px;height:7px"></span> Already connected – stays connected</div>' : ""}</div>
   <button class="switch ${r.on ? "on" : ""}" role="switch" aria-checked="${r.on}" aria-label="Allow ${r.n}" data-i="${i}"></button>
   ${r.on ? "" : `<label class="why">Refuse: <select data-i="${i}" aria-label="How to refuse ${r.n}">${NO.map(([v, t]) => `<option value="${v}" ${v === r.no ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}</div>`;
-const taskBox = (on, note = "Claude asks again after your next message. Tunnels opened for it are closed.") =>
-  `<label class="task"><input type="checkbox" class="taskbox" ${on ? "checked" : ""}><span>Only for this task<span class="s">${note}</span></span></label>`;
+const HINT = { once: "No further questions until disconnected.", task: "Claude asks again after your next message. Tunnels stay connected.", close: "Claude asks again after your next message. Tunnels opened now are closed when the task ends." };
+const modeLine = (m) => `<label class="mode">From now on: <select class="modesel" aria-label="How often to ask">${opts(m)}</select></label><div class="s">${HINT[m]}</div>`;
 const batch = (list, o = {}) => {
   const n = list.filter((r) => r.on).length;
   return win("MoleCP", `<div class="body">${I("sparkles", 30)}<div class="text">
     <div class="title">${o.who || "Claude Code"} asks for access to ${list.length} connections</div>
     <div class="list">${list.map(row).join("")}</div>
-    ${o.extra ?? taskBox(o.task)}
-    <div class="muted small">After that, you log in as usual – with a security key, one touch per connection.</div>
+    ${o.extra ?? modeLine(o.mode || "close")}
+    <div class="muted small">After that, you log in as usual – with a security key, one touch per new connection.</div>
   </div></div><div class="buttons"><button class="btn" data-a="none">Don't Allow Any</button>
   <button class="btn" data-a="ok" ${n && !o.wait ? "" : "disabled"}>${n ? `Allow ${n} of ${list.length}` : "Allow"}</button></div>`, { cls: "dlg", theme: o.theme });
 };
 const single = (open) => win("MoleCP", `<div class="body">${I("database", 30)}<div class="text">
     <div class="title">Allow database connection?</div>
     <div>“Claude Code” wants to connect to <b>shop-db1</b> (sales) for read-only database queries.</div>
-    <div>After that, you log in as usual.</div>${taskBox(false)}</div></div>
+    <div>After that, you log in as usual.</div>${modeLine("once")}</div></div>
     <div class="buttons"><button class="btn">Don't Allow ▾</button><button class="btn">Connect</button></div>`, { cls: "dlg" }) +
   (open ? `<div><div class="sub">Menu of “Don't Allow ▾”</div><div class="menu"><div class="hl">${I("x")}Not this time</div><div>${I("sparkles")}Not in this Claude session</div><hr><div>${I("lock")}Never – block for AI assistants</div></div></div>` : "");
 
 const access = () => win("MoleCP – Access", `<div class="page">
   <div class="srow"><div class="l">Requests</div><div class="c">
-    <label class="check"><input type="checkbox" checked> Collect requests that arrive together in one dialog</label>
-    <label class="check"><input type="checkbox"> Preselect “Only for this task”</label>
-    <span class="muted">You can still change it in every dialog. Tunnels you connected yourself stay available to assistants, unless the connection is blocked below.</span></div></div>
+    <div class="box" style="width:100%">${radios("close", "acc")}</div>
+    <span class="muted">Applies to databases, logs, files, APIs and remote MCP servers. Requests that come together are always collected in one dialog.</span></div></div>
   <div class="srow"><div class="l">End of a task</div><div class="c">
     <div class="row"><span class="dot green"></span>Claude Code reports it <button class="btn">Remove Hook</button></div>
-    <div class="row"><span class="dot"></span><span class="muted">Claude Desktop, Codex, … – not available, “For 30 minutes” is offered instead</span></div>
-    <span class="muted">MoleCP adds two entries to <span class="mono">~/.claude/settings.json</span> after your click. They only tell MoleCP that a task ended – your messages are not passed on.</span></div></div>
+    <div class="row"><span class="dot"></span><span class="muted">Claude Desktop, Codex, … – not available: access ends 30 minutes after you allowed it</span></div>
+    <span class="muted">MoleCP adds entries to <span class="mono">~/.claude/settings.json</span> after your click. They only tell MoleCP that a task ended – your messages are not passed on.</span></div></div>
   <div class="srow" style="margin:0"><div class="l">Blocked for AI</div><div class="c">
     <div class="list">
       <div class="req">${I("lock", 16)}<div><div class="n">finance-db1</div><div class="d">finance · blocked today, 14:12</div></div><button class="btn">${I("undo", 12)}Allow Again</button></div>
@@ -308,60 +337,94 @@ const access = () => win("MoleCP – Access", `<div class="page">
 </div>`);
 
 const connect = () => win("MoleCP – Connect", `<div style="width:620px;max-width:100%">
-  <div class="crow"><span class="dot green"></span><b>shop-db1</b><span class="muted">connected</span><span class="spacer"></span><span class="chip on">${I("sparkles", 12)}Claude Code · this task</span><button class="btn">End AI Access</button></div>
+  <div class="crow"><span class="dot green"></span><b>shop-db1</b><span class="muted">connected</span><span class="spacer"></span><span class="chip on" title="Closed when the task ends">${I("sparkles", 12)}Claude Code · closes after this task</span><button class="btn">End AI Access</button></div>
   <div class="crow"><span class="dot green"></span><b>stats1</b><span class="muted">connected</span><span class="spacer"></span><span class="chip on">${I("sparkles", 12)}Claude Code · this task</span><button class="btn">End AI Access</button></div>
   <div class="crow" style="border:0"><span class="dot"></span><b>finance-db1</b><span class="muted">disconnected</span><span class="spacer"></span><span class="chip no">${I("lock", 12)}Blocked for AI</span><button class="btn">Connect</button></div></div>`) +
   `<div><div class="sub">Right click on a connection</div><div class="menu"><div>${I("plug")}Disconnect</div><hr><div class="hl">${I("lock")}Block for AI Assistants</div></div></div>`;
 
+const compare = `<table class="cmp"><thead><tr><th></th>${MODES.map((m) => `<th>${m[1]}</th>`).join("")}</tr></thead><tbody>${[
+  ["Tunnel is closed", "Asks, then connects", "Asks, then connects", "Asks, then connects"],
+  ["Tunnel is already open", "Uses it without asking", "Asks", "Asks"],
+  ["More calls in the same task", "No question", "No question", "No question"],
+  ["Task ends", "Nothing changes", "Access ends, tunnels stay open", "Access ends, tunnels Claude opened close, all others stay open"],
+  ["Your next message", "No question", "Asks again, no new login", "Asks again, new login for closed tunnels"],
+].map(([h, ...c]) => `<tr><th>${h}</th>${c.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+const panel = () => win("Menu bar panel", `<div class="panel">
+  <div class="p"><b>MoleCP</b><span class="spacer"></span><span class="muted small">2 tunnels</span></div>
+  <div class="divider"></div>
+  <div class="p new">${I("sparkles")}<span>AI access</span><span class="spacer"></span><select aria-label="AI access" style="width:250px">${opts("close")}</select></div>
+  <div class="divider"></div>
+  <div class="p section-title">Running now</div>
+  <div class="p"><span class="dot green"></span>shop-db1<span class="spacer"></span><span class="muted small">Claude Code, closes after this task</span></div>
+  <div class="p"><span class="dot green"></span>stats1<span class="spacer"></span><span class="muted small">Claude Code, this task</span></div>
+  <div class="divider"></div>
+  <div class="p"><button class="btn">${I("lock", 12)}Lock and disconnect</button></div></div>`) +
+  `<div><div class="sub">Right click on the menu bar icon</div><div class="menu"><div class="muted">AI access</div><div class="in">Ask once</div><div class="in">Ask for every task</div><div class="hl">${I("check")}Ask for every task, then disconnect</div><hr><div>Lock Now</div><div>Lock and Disconnect</div><hr><div>Open Window</div><div>Settings</div></div></div>`;
+
+const STEPS = ["Welcome", "Requirements", "SSH identity", "Connections", "Security", "App"];
+const setup = () => win("MoleCP Setup", `<div class="setup"><div class="side">${STEPS.map((x) => `<div>${I("check", 10)}${x}</div>`).join("")}<div class="active">7&nbsp; AI assistants</div><div class="muted">8&nbsp; Monitor</div><div class="muted">9&nbsp; Done</div></div>
+  <div class="main"><div class="content"><div><h2>AI assistants</h2><span class="muted">Let Claude, Codex, Copilot & co. read your databases and shared files. Read-only, and you approve every tunnel.</span></div>
+  <div class="box"><div class="r"><span class="switch on"></span><span>MCP server</span></div>
+    <div class="r"><span class="grow">Claude Code</span><span class="green small">${I("check", 12)} set up</span></div>
+    <div class="r"><span class="grow">Claude Desktop</span><button class="btn small">Add</button></div></div>
+  <div><b>How often should assistants ask?</b><br><span class="muted">A task is everything an assistant does to answer one of your messages. You can switch this any time in the menu bar.</span></div>
+  <div class="box">${radios("close", "wiz")}</div>
+  <div class="box"><div class="r"><span class="grow">Claude Code tells MoleCP when a task ends<br><span class="muted small">Adds entries to ~/.claude/settings.json. Your messages are not passed on. Without it, access ends after 30 minutes.</span></span><button class="btn small">Add</button></div></div>
+  </div><div class="foot"><button class="btn">Back</button><span class="spacer"></span><button class="btn">Skip</button><button class="btn primary">Next</button></div></div></div>`);
+
 const flow = [
   ["person", "Your message", `<span class="say">Compare yesterday's orders with the statistics.</span>`],
-  ["sparkles", "One dialog", "Claude asks for shop-db1 and stats1. You tick “Only for this task” and allow both."],
+  ["sparkles", "One dialog", "Claude asks for shop-db1 (closed) and stats1 (you connected it earlier). You allow both."],
   ["database", "Claude works", "As many queries as needed on both, no further question."],
-  ["check", "Task done", "Claude Code reports the end. MoleCP ends the access and closes both tunnels. One you also use in the Data tab stays up."],
+  ["check", "Task done", "Claude Code reports the end. MoleCP ends the access to both and closes shop-db1. stats1 stays connected."],
   ["person", "Next message", `<span class="say">And the day before?</span>`],
-  ["sparkles", "Asked again", "The dialog opens again, with your last choice preselected."],
+  ["sparkles", "Asked again", "The dialog opens again for both. shop-db1 needs a new login, stats1 does not."],
 ];
 
 document.getElementById("board").innerHTML = `<div><h1>Connection requests of AI assistants</h1>
-  <div class="lead">Requests that come together are answered in one dialog. Each connection has its own switch, can be blocked for good, and access can be limited to the current task. Sample data.</div></div>` + [
-  ["1 · Several requests in one dialog", "Try it: the switches, the refusal choice and the late request work.",
+  <div class="lead">Requests that come together are answered in one dialog. Each connection has its own switch, can be blocked for good, and one setting decides how often assistants ask. Sample data.</div></div>` + [
+  ["1 · Several requests in one dialog", "Shown with “Ask for every task, then disconnect”. Try it: switches, refusal choice, mode and the late request work.",
    `<div><div id="live"></div><div class="try"><button class="btn" id="late">Claude asks for one more</button><button class="btn" id="reset">Reset</button><span id="out" role="status"></span></div></div>` + notes([
      "Switch on = allowed. Switch off = refused, and the row offers how long the refusal holds.",
      "“Never” blocks the connection for every AI assistant on this computer until you lift it.",
-     "Database, log and file access share the dialog. Write actions, logins and configuration changes keep their own dialog, because each needs a closer look.",
-     "“Only for this task” is off unless you preselect it in Access.",
+     "Databases, logs, files, APIs and remote MCP servers share the dialog. Write actions, logins and configuration changes keep their own dialog, because each needs a closer look.",
+     "“From now on” starts with your general setting. A change here applies only to the connections in this dialog.",
    ])],
   ["2 · A request arrives while the dialog is open", "It joins the list instead of opening another window. Allow pauses for a second, so a click never covers a row you have not seen.",
    `<div>${batch([REQ[0], REQ[1], LATE], { wait: true })}</div>`],
-  ["3 · A single request", "Stays as short as today, with two additions.", single(true)],
-  ["4 · “Only for this task” from start to end", "", `<div class="flow">${flow.map(([i, t, s]) => `<div class="step"><b>${I(i)}${t}</b><span>${s}</span></div>`).join("")}</div>`],
-  ["5 · Assistants that do not report the end of a task", "Claude Desktop, for example, gives MoleCP no sign of a new message. The dialog does not promise what it cannot keep and offers a fixed time.",
-   batch([REQ[0], REQ[1]], { who: "Claude Desktop", extra: `<label class="task"><input type="checkbox"><span>Only for 30 minutes<span class="s">Claude Desktop does not tell MoleCP when a task ends.</span></span></label>` })],
-  ["6 · AI Assistants → Access", "New rows for the defaults, the Claude Code hook and the blocked connections.", access()],
-  ["7 · Connect", "Shows who has access right now, ends it with one click, and blocks a connection without waiting for a request.", connect()],
-  ["8 · What Claude gets back", "Claude can name several connections in one request, and learns what was refused so it does not try again.",
+  ["3 · A single request", "Stays short. Shown with “Ask once”, today's behavior.", single(true)],
+  ["4 · Three modes", "“Ask once” is today's behavior and stays the default.", compare],
+  ["5 · “Ask for every task, then disconnect” from start to end", "", `<div class="flow">${flow.map(([i, t, s]) => `<div class="step"><b>${I(i)}${t}</b><span>${s}</span></div>`).join("")}</div>`],
+  ["6 · Menu bar", "The setting is one click away in the panel and in the right-click menu. A stricter mode also applies to access already given, from the end of the running task.", panel()],
+  ["7 · Setup wizard", "In the existing step “AI assistants”, shown once the MCP server is on.", setup()],
+  ["8 · AI Assistants → Access", "The same setting, the Claude Code hook and the blocked connections.", access()],
+  ["9 · Assistants that do not report the end of a task", "Claude Desktop, for example, gives MoleCP no sign of a new message. The dialog does not promise what it cannot keep and offers a fixed time.",
+   batch([REQ[0], REQ[1]], { who: "Claude Desktop", extra: `<label class="mode">From now on: <select aria-label="How often to ask"><option>Ask once</option><option>Ask every 30 minutes</option><option selected>Ask every 30 minutes, then disconnect</option></select></label><div class="s">Claude Desktop does not tell MoleCP when a task ends.</div>` })],
+  ["10 · Connect", "Shows who has access right now, ends it with one click, and blocks a connection without waiting for a request.", connect()],
+  ["11 · What Claude gets back", "Claude can name several connections in one request, and learns what was refused so it does not try again.",
    `<pre>connect_server { "servers": ["shop-db1", "stats1", "finance-db1"] }
 
-shop-db1: connected (allowed for this task only)
-stats1: connected (allowed for this task only)
+shop-db1: connected, allowed for this task (closed afterwards)
+stats1: already connected, allowed for this task
 finance-db1: blocked by the user for AI assistants. Do not ask again; continue without it.</pre>`],
-  ["9 · Dark mode", "", batch(REQ, { theme: "dark", task: true })],
+  ["12 · Dark mode", "", batch(REQ, { theme: "dark" })],
 ].map(([t, s, h]) => `<section class="shot"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div><div class="stage">${h}</div></section>`).join("");
 
 // board 1 is live
 const live = document.getElementById("live"), out = document.getElementById("out");
-let list, task, wait, timer;
-const draw = () => { live.innerHTML = batch(list, { task, wait }); document.getElementById("late").disabled = list.some((r) => r.n === LATE.n); };
-const reset = () => { clearTimeout(timer); list = REQ.map((r) => ({ ...r })); task = false; wait = false; out.textContent = ""; draw(); };
+let list, mode, wait, timer;
+const draw = () => { live.innerHTML = batch(list, { mode, wait }); document.getElementById("late").disabled = list.some((r) => r.n === LATE.n); };
+const reset = () => { clearTimeout(timer); list = REQ.map((r) => ({ ...r })); mode = "close"; wait = false; out.textContent = ""; draw(); };
 live.addEventListener("click", (e) => {
   const s = e.target.closest(".switch"), a = e.target.closest("[data-a]");
   if (s) { const r = list[s.dataset.i]; r.on = !r.on; r.no ||= "once"; draw(); live.querySelector(`.switch[data-i="${s.dataset.i}"]`).focus(); }
   if (a) {
     const ok = a.dataset.a === "ok" ? list.filter((r) => r.on) : [], never = list.filter((r) => !r.on && r.no === "never");
-    out.textContent = (ok.length ? `Allowed${task ? " for this task" : ""}: ${ok.map((r) => r.n).join(", ")}.` : "Nothing allowed.") + (never.length ? ` Blocked: ${never.map((r) => r.n).join(", ")}.` : "");
+    out.textContent = (ok.length ? `Allowed${mode === "once" ? "" : " for this task"}: ${ok.map((r) => r.n).join(", ")}.` : "Nothing allowed.") + (never.length ? ` Blocked: ${never.map((r) => r.n).join(", ")}.` : "");
   }
 });
-live.addEventListener("change", (e) => { if (e.target.matches("select")) list[e.target.dataset.i].no = e.target.value; if (e.target.matches(".taskbox")) task = e.target.checked; });
+live.addEventListener("change", (e) => { if (e.target.matches(".modesel")) { mode = e.target.value; draw(); live.querySelector(".modesel").focus(); } else if (e.target.matches("select")) list[e.target.dataset.i].no = e.target.value; });
 document.getElementById("late").addEventListener("click", () => { list.push({ ...LATE }); wait = true; draw(); timer = setTimeout(() => { wait = false; draw(); }, 1000); });
 document.getElementById("reset").addEventListener("click", reset);
 reset();
