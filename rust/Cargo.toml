@@ -45,3 +45,8 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
+
+# Proc macros and build scripts only run during the build; the shipped binaries stay stripped. macOS 27 refuses to load
+# proc macros stripped by our Rust version – cargo then reports "can't find crate for `serde`" (seen 2026-12-23).
+[profile.release.build-override]
+strip = "none"

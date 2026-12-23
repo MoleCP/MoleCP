@@ -661,6 +661,12 @@ setup, states and recent logs without secrets.
 - **Fix:** try again once the connection works; for a login without shell set Connections → the module → Read: on this
   computer (`process: local`).
 
+## Building on macOS 27: `error[E0463]: can't find crate for` `serde` / `time_macros`
+- The crate is there: macOS 27 refuses to load a proc macro whose symbols our Rust version (1.94.1) stripped ("mis-aligned
+  LINKEDIT string pool"), and rustc reports that as a missing crate. An empty build cache does not help (2026-12-23).
+- Fix: `[profile.release.build-override] strip = "none"` in `rust/Cargo.toml` – only proc macros and build scripts, the
+  shipped binaries stay stripped. Needed until the pinned Rust writes aligned files (rust-lang/rust#157750).
+
 ## Building on Windows: `error: Error calling dlltool 'dlltool.exe': program not found`
 - **Cause:** the GNU Rust toolchain (`x86_64-pc-windows-gnu`) on Windows; `windows-sys` links with `raw-dylib` and
   needs MinGW's `dlltool.exe` (seen 2026-12-13 on the test PC).
