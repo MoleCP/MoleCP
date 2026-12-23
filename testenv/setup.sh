@@ -254,7 +254,8 @@ check_all() {
     result $? "PostgreSQL: database login pwuser (password)" "database volume older than .env – rerun setup.sh without --keep-data"
     retry 120 docker compose exec -T db-clickhouse clickhouse client -q 'SELECT count() FROM analytics.page_views'
     result $? "ClickHouse: dummy data loaded"
-    retry 30 docker compose exec -T ssh-postgres sqlite3 -readonly -safe /home/dev/files/data/shop.db \
+    # Git Bash on Windows would turn /home/dev/… into C:/Program Files/Git/home/dev/…
+    MSYS_NO_PATHCONV=1 retry 30 docker compose exec -T ssh-postgres sqlite3 -readonly -safe /home/dev/files/data/shop.db \
         'SELECT count(*) FROM customers'
     result $? "SQLite: sample database on ssh-postgres (sqlite3 installed)"
     retry 30 docker compose exec -T db-clickhouse clickhouse client --user dev --password "$(env_value DEV_DB_PASSWORD)" \
@@ -595,7 +596,7 @@ connections:
       - type: database
         name: postgres
         engine: postgresql
-        local-port: 48902
+        local-port: 48906
         target: db-postgres.molecp.test:5432
         ai: named
       - type: database
