@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-23
 
+- **Version 0.17.0** – contains this build and the builds of 2026-12-17 to 2026-12-22 below.
 - **AI assistants: one dialog instead of many** – requests that come together are listed in one dialog with a switch for
   each connection, for databases, logs, files, APIs and remote MCP servers. A connection you did not select in Connect
   starts switched off.
@@ -40,7 +41,6 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-22
 
-- **Version 0.17.0** – contains this build and the builds of 2026-12-17 to 2026-12-21 below.
 - **Favorites start your work** – a click on a favorite's tile connects everything in it, top to bottom, and then opens
   the windows you chose: the database in Data, a web page in the browser, a mount in the Finder, a terminal or a file
   browser. Everything up already? The click brings the windows back to the front. The tile's tip says beforehand what

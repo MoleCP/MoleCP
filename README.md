@@ -26,7 +26,7 @@ only after you said yes.
 |---|---|
 | **Tunnels, mounts, terminals, files** – one row per connection, one button per module | **Databases** – finds the right table and reads it, never writes |
 | **Favorites** – one click connects everything you need and opens its windows | **Server logs** – searched and counted on the server, only results travel |
-| **Data browser** – seven database engines, read-only | **Files** – folders on servers or on your computer that you share |
+| **Data browser** – seven database engines, read-only, several connections in tabs | **Files** – folders on servers or on your computer that you share |
 | **Monitor** – checks web pages and certificates on a schedule | **REST APIs** – any OpenAPI / Swagger description becomes tools |
 | **Security keys** – YubiKey & co. with PIN and touch | **Team MCP servers** – also behind a jump host, tools reviewed by you |
 
@@ -89,10 +89,22 @@ flowchart LR
 For a question about your data, the assistant
 
 1. **finds** the table in your glossary and data catalog – no connection needed,
-2. **asks** you to open the tunnel; you allow it and log in as usual,
+2. **asks** you for the connections the task needs; you allow them and log in as usual,
 3. **reads** with one read-only query.
 
-<p align="center"><img src="docs/guide/img/mcp-approval.png" width="430" alt="Approval dialog before a tunnel opens"></p>
+<p align="center"><img src="docs/guide/img/mcp-approval.png" width="430" alt="Approval dialog: an assistant asks for four connections, three are allowed"></p>
+<p align="center"><sub>One dialog for everything a task needs. Switch off what the assistant should not use.</sub></p>
+
+**You choose how often it asks** – in the menu bar panel, in *AI Assistants → Access* or right in the dialog:
+
+| Setting | What it means |
+|---|---|
+| **Ask once** (default) | A connected tunnel can be used without asking again until you disconnect it |
+| **Ask for every task** | The assistant asks again after each of your messages, also for tunnels that are already open |
+| **Ask for every task, then disconnect** | The same, and tunnels the assistant opened are closed when it is done; yours stay |
+
+You can refuse a connection for now, for this session or for good. A blocked connection stays closed to assistants even
+while you use it yourself ([details](docs/guide/user-guide.md#what-assistants-ask-for-and-how-often)).
 
 ### What it can use
 
@@ -103,7 +115,7 @@ For a question about your data, the assistant
 | **Server logs** | nginx / Apache, JSON, logfmt, csv or your own pattern, filtered and grouped on the server with `jq` or `grep` | [Logs](docs/guide/user-guide.md#server-logs-for-your-assistant) |
 | **Files** | Server folders over SFTP or SCP and local folders, with optional summaries | [Files](docs/guide/user-guide.md#files-for-your-assistant) |
 | **REST APIs** | Operations from an OpenAPI 3 / Swagger 2 description; API key, OAuth, OpenID Connect, AWS Signature V4, client certificates, … | [APIs](docs/guide/user-guide.md#apis-for-your-assistant) |
-| **Remote MCP servers** | Your team's servers, through a tunnel if needed; also usable in the Data page | [Remote MCP](docs/guide/user-guide.md#remote-mcp-servers) |
+| **Remote MCP servers** | Your team's servers, through a tunnel if needed; you can run their read tools in the Data page too | [Remote MCP](docs/guide/user-guide.md#remote-mcp-servers) |
 | **Monitor** | State of your checks and the page text of the last run | [Monitor](docs/guide/user-guide.md#9-monitor-watch-web-pages) |
 
 Your assistant can also **propose** connections, Monitor checks and glossary terms. You see the difference and the
@@ -116,10 +128,12 @@ risks, and you decide ([details](docs/guide/user-guide.md#changes-proposed-by-yo
 
 **AI Assistants → Access** sets up Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI,
 Grok Build (formerly Cursor), Antigravity, Gemini CLI, Windsurf and OpenCode: it writes the entry into the config file
-or copies the command. For Claude Code on a Mac that is:
+or copies the command. Except for Claude Desktop it also adds small hooks that tell MoleCP when a task starts and ends –
+never your messages. For Claude Code on a Mac the commands are:
 
 ```bash
 claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --mcp
+'/Applications/MoleCP.app/Contents/MacOS/molecp-cli' --agent-hook claude-code add
 ```
 
 <details>
@@ -145,6 +159,9 @@ running; it asks you before anything is opened).
 | **Goose** (local models via Ollama) | `goose configure` → *Add Extension* → *Command-line Extension* → `<command> --mcp` |
 | Others (Cline, Continue, Zed, Cherry Studio, …) | Their MCP settings, "stdio" / "command" server: `<command>` with the argument `--mcp` |
 
+Without the hooks – set up by hand, or in Claude Desktop – access in the two *every task* settings ends 30 minutes after
+you allowed it.
+
 ChatGPT in the browser only connects to remote MCP servers over HTTPS and cannot start MoleCP. With local models,
 pick one trained for tool calls (e.g. Qwen, Llama 3.1+, Mistral). MoleCP's limits (read-only, your approval) apply to
 every assistant alike.
@@ -159,7 +176,7 @@ every assistant alike.
 | `list_servers` | Databases of the connections you ticked for Connect, with tunnel status |
 | `find_data` | Keywords → matching glossary terms, tables and the servers that have them |
 | `describe_table` | Columns of a table with its glossary notes – keys and foreign keys live when connected |
-| `connect_server` | Asks you to open a tunnel (dialog), then waits for your login |
+| `connect_server` | Asks you for one or several connections (one dialog), then waits for your login |
 | `query` | One read-only statement (SQL, a MongoDB `find` / `aggregate`, a Redis read command), row limit |
 | `browse_table` | Rows of one table with filter, sort and limit – without writing SQL |
 | `refresh_catalog` | Collects the catalog of a connected server again |
@@ -180,8 +197,8 @@ every assistant alike.
 
 ## Security
 
-- **You approve.** No tunnel opens and no file or log is read for an assistant before you allow it. Only connections and
-  modules you switched on are offered.
+- **You approve.** No tunnel opens and no file or log is read for an assistant before you allow it – once or for every
+  task, as you choose. Connections can be blocked for assistants for good.
 - **Databases are read-only, twice.** The database gets a read-only transaction or mode, and MoleCP checks every
   statement itself. Use a read-only database user anyway: a `SELECT` can still call a function with side effects.
 - **Writing is the exception.** Only API operations and tools of remote MCP servers can write – after you reviewed them,
@@ -198,7 +215,10 @@ The reasons and trade-offs are in the [decision records](.ai/decisions/). Found 
 
 ## Databases
 
-<p align="center"><img src="docs/guide/img/data-table.png" width="860" alt="Data page: a MySQL table with filter, sorting and paging"></p>
+The **Data** page works like a browser: each tab has its own connection, and two tabs fit side by side. MongoDB
+collections, Redis keys, server logs and the tools of remote MCP servers open the same way as SQL tables.
+
+<p align="center"><img src="docs/guide/img/data-tabs.png" width="860" alt="Data page: a MySQL table and a tool of an MCP server side by side in two tabs"></p>
 
 | | Engine | What you can do | Client needed |
 |---|---|---|---|
