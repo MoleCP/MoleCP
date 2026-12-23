@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>AI Connection Requests – Mockup</title>
+<meta name="claude:search" content="UI mockup of MoleCP's approval dialog for AI assistants: several connection requests collected in one window with a switch per connection, a block option, and access for the current task only. The first dialog can be clicked through; further boards show late requests, the Access page, Connect rows and the chat flow.">
+<meta name="viewport" content="width=device-width">
+<!-- Mockup only (not app code) for ../2026-12-ai-connect-requests.md. Styling copies the tokens of rust/ui/src/style.css and
+     the icon paths of components/ui/Icon.vue. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"], .win[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  html, body { height: auto; }
+  body { overflow: visible; background: var(--bg); padding: 28px 20px; user-select: auto; -webkit-user-select: auto; }
+  .board { display: flex; flex-direction: column; gap: 40px; max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .lead, .cap small { color: var(--muted); font-size: 13.5px; line-height: 1.5; max-width: 860px; }
+  .shot { display: flex; flex-direction: column; gap: 14px; }
+  .cap { font-size: 16px; font-weight: 600; }
+  .cap small { display: block; font-weight: 400; margin-top: 3px; }
+  .stage { display: flex; flex-wrap: wrap; gap: 26px; align-items: flex-start; }
+  .stage > * { min-width: 0; max-width: 100%; }
+  .win { background: var(--pane); color: var(--fg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; max-width: 100%; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--bg); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; color: var(--muted); margin-right: 52px; }
+  .icon { flex: none; vertical-align: -2px; }
+  .notes { flex: 1 1 300px; max-width: 480px; margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+  .notes li { margin-bottom: 8px; }
+  .sub { font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+  .try { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; color: var(--muted); }
+
+  .dlg { width: 480px; max-width: 100%; }
+  .dlg .body { display: flex; gap: 14px; padding: 18px 18px 8px; }
+  .dlg .body > .icon { color: var(--accent); }
+  .text { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+  .title { font-size: 13.5px; font-weight: 600; }
+  .list { border: 0.5px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+  .req { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 0.5px solid var(--line); }
+  .req:last-child { border-bottom: none; }
+  .req > .icon { color: var(--accent); }
+  .req.off > .icon, .req.off .n { color: var(--faint); }
+  .req.fresh { background: var(--accent-soft); }
+  .req .n { font-weight: 600; }
+  .req .d { color: var(--muted); font-size: 11.5px; }
+  .req .d.orange { color: var(--orange); }
+  .req .why { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+  .badge { font-size: 10.5px; font-weight: 600; color: var(--accent); margin-left: 5px; }
+  .task { display: flex; gap: 7px; align-items: flex-start; }
+  .task input { margin-top: 1px; }
+  .task .s { display: block; color: var(--muted); font-size: 11.5px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; }
+  .buttons .btn { min-width: 72px; justify-content: center; }
+  .switch { position: relative; width: 30px; height: 17px; border-radius: 9px; border: none; padding: 0; background: var(--line-strong); cursor: pointer; flex: none; }
+  .switch.on { background: var(--accent); }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .switch.on::after { transform: translateX(13px); }
+  .menu { width: 290px; background: var(--pane); border-radius: 7px; box-shadow: var(--shadow); padding: 4px; }
+  .menu div { padding: 4px 8px; display: flex; gap: 7px; align-items: center; border-radius: 4px; }
+  .menu div.hl { background: var(--accent); color: #fff; }
+  .menu hr { border: 0; border-top: 0.5px solid var(--line-strong); margin: 4px 0; }
+
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; width: 100%; }
+  .step { background: var(--pane); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .step b { display: flex; gap: 6px; align-items: center; }
+  .step .icon { color: var(--accent); }
+  .say { display: block; background: var(--accent-soft); border-radius: 8px; padding: 6px 9px; }
+  .srow { display: grid; grid-template-columns: 130px minmax(0, 1fr); column-gap: 12px; align-items: baseline; margin-bottom: 18px; }
+  .srow > .l { text-align: right; }
+  .srow > .c { display: flex; flex-direction: column; gap: 6px; }
+  .page { padding: 18px; width: 760px; max-width: 100%; }
+  .crow { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-bottom: 0.5px solid var(--line); flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border: 0.5px solid var(--button-line); border-radius: 10px; font-size: 11.5px; }
+  .chip.on { color: var(--accent); border-color: var(--accent); }
+  .chip.no { color: var(--muted); }
+  pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); background: var(--pane); border-radius: 8px; padding: 12px 14px; width: 100%; }
+  @media (max-width: 600px) { .srow { grid-template-columns: 1fr; } .srow > .l { text-align: left; font-weight: 600; } }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+{
+const P = {
+  database: "M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  folder: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  log: "M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M9.5 12.5l1.5 1.5M8 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  lock: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  plug: "M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5",
+  person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  check: "M3 8.5 6.5 12 13 4.5",
+  x: "M4 4l8 8M12 4l-8 8",
+  undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",
+};
+const I = (n, s = 14) => `<svg class="icon" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const win = (title, html, o = {}) => `<div class="win ${o.cls || ""}" ${o.theme ? `data-theme="${o.theme}"` : ""}><div class="tbar"><span class="tl"></span><span class="tl"></span><span class="tl"></span><span class="t">${title}</span></div>${html}</div>`;
+const notes = (list) => `<ul class="notes">${list.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+const NO = [["once", "Not this time"], ["session", "Not in this Claude session"], ["never", "Never – block for AI assistants"]];
+
+const REQ = [
+  { icon: "database", n: "shop-db1", d: "sales · MySQL, read-only queries", on: true },
+  { icon: "database", n: "stats1", d: "sales · PostgreSQL, read-only queries", on: true },
+  { icon: "log", n: "web1 · access", d: "Server log, evaluated on the server", on: true },
+  { icon: "database", n: "finance-db1", d: "finance · not selected in Connect – you may not have access", warn: true, on: false, no: "once" },
+];
+const LATE = { icon: "folder", n: "reports-sftp1 · files", d: "List folders and read files", on: true, fresh: true };
+
+const row = (r, i) => `<div class="req ${r.on ? "" : "off"} ${r.fresh ? "fresh" : ""}">${I(r.icon, 16)}
+  <div><div class="n">${r.n}${r.fresh ? '<span class="badge">New</span>' : ""}</div><div class="d ${r.warn ? "orange" : ""}">${r.d}</div></div>
+  <button class="switch ${r.on ? "on" : ""}" role="switch" aria-checked="${r.on}" aria-label="Allow ${r.n}" data-i="${i}"></button>
+  ${r.on ? "" : `<label class="why">Refuse: <select data-i="${i}" aria-label="How to refuse ${r.n}">${NO.map(([v, t]) => `<option value="${v}" ${v === r.no ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}</div>`;
+const taskBox = (on, note = "Claude asks again after your next message. Tunnels opened for it are closed.") =>
+  `<label class="task"><input type="checkbox" class="taskbox" ${on ? "checked" : ""}><span>Only for this task<span class="s">${note}</span></span></label>`;
+const batch = (list, o = {}) => {
+  const n = list.filter((r) => r.on).length;
+  return win("MoleCP", `<div class="body">${I("sparkles", 30)}<div class="text">
+    <div class="title">${o.who || "Claude Code"} asks for access to ${list.length} connections</div>
+    <div class="list">${list.map(row).join("")}</div>
+    ${o.extra ?? taskBox(o.task)}
+    <div class="muted small">After that, you log in as usual – with a security key, one touch per connection.</div>
+  </div></div><div class="buttons"><button class="btn" data-a="none">Don't Allow Any</button>
+  <button class="btn" data-a="ok" ${n && !o.wait ? "" : "disabled"}>${n ? `Allow ${n} of ${list.length}` : "Allow"}</button></div>`, { cls: "dlg", theme: o.theme });
+};
+const single = (open) => win("MoleCP", `<div class="body">${I("database", 30)}<div class="text">
+    <div class="title">Allow database connection?</div>
+    <div>“Claude Code” wants to connect to <b>shop-db1</b> (sales) for read-only database queries.</div>
+    <div>After that, you log in as usual.</div>${taskBox(false)}</div></div>
+    <div class="buttons"><button class="btn">Don't Allow ▾</button><button class="btn">Connect</button></div>`, { cls: "dlg" }) +
+  (open ? `<div><div class="sub">Menu of “Don't Allow ▾”</div><div class="menu"><div class="hl">${I("x")}Not this time</div><div>${I("sparkles")}Not in this Claude session</div><hr><div>${I("lock")}Never – block for AI assistants</div></div></div>` : "");
+
+const access = () => win("MoleCP – Access", `<div class="page">
+  <div class="srow"><div class="l">Requests</div><div class="c">
+    <label class="check"><input type="checkbox" checked> Collect requests that arrive together in one dialog</label>
+    <label class="check"><input type="checkbox"> Preselect “Only for this task”</label>
+    <span class="muted">You can still change it in every dialog. Tunnels you connected yourself stay available to assistants, unless the connection is blocked below.</span></div></div>
+  <div class="srow"><div class="l">End of a task</div><div class="c">
+    <div class="row"><span class="dot green"></span>Claude Code reports it <button class="btn">Remove Hook</button></div>
+    <div class="row"><span class="dot"></span><span class="muted">Claude Desktop, Codex, … – not available, “For 30 minutes” is offered instead</span></div>
+    <span class="muted">MoleCP adds two entries to <span class="mono">~/.claude/settings.json</span> after your click. They only tell MoleCP that a task ended – your messages are not passed on.</span></div></div>
+  <div class="srow" style="margin:0"><div class="l">Blocked for AI</div><div class="c">
+    <div class="list">
+      <div class="req">${I("lock", 16)}<div><div class="n">finance-db1</div><div class="d">finance · blocked today, 14:12</div></div><button class="btn">${I("undo", 12)}Allow Again</button></div>
+      <div class="req">${I("lock", 16)}<div><div class="n">hr-files1</div><div class="d">finance · blocked 12 Dec</div></div><button class="btn">${I("undo", 12)}Allow Again</button></div>
+    </div>
+    <span class="muted">Assistants are refused without a dialog, even while the tunnel is up. Applies to this computer only and is never exported.</span></div></div>
+</div>`);
+
+const connect = () => win("MoleCP – Connect", `<div style="width:620px;max-width:100%">
+  <div class="crow"><span class="dot green"></span><b>shop-db1</b><span class="muted">connected</span><span class="spacer"></span><span class="chip on">${I("sparkles", 12)}Claude Code · this task</span><button class="btn">End AI Access</button></div>
+  <div class="crow"><span class="dot green"></span><b>stats1</b><span class="muted">connected</span><span class="spacer"></span><span class="chip on">${I("sparkles", 12)}Claude Code · this task</span><button class="btn">End AI Access</button></div>
+  <div class="crow" style="border:0"><span class="dot"></span><b>finance-db1</b><span class="muted">disconnected</span><span class="spacer"></span><span class="chip no">${I("lock", 12)}Blocked for AI</span><button class="btn">Connect</button></div></div>`) +
+  `<div><div class="sub">Right click on a connection</div><div class="menu"><div>${I("plug")}Disconnect</div><hr><div class="hl">${I("lock")}Block for AI Assistants</div></div></div>`;
+
+const flow = [
+  ["person", "Your message", `<span class="say">Compare yesterday's orders with the statistics.</span>`],
+  ["sparkles", "One dialog", "Claude asks for shop-db1 and stats1. You tick “Only for this task” and allow both."],
+  ["database", "Claude works", "As many queries as needed on both, no further question."],
+  ["check", "Task done", "Claude Code reports the end. MoleCP ends the access and closes both tunnels. One you also use in the Data tab stays up."],
+  ["person", "Next message", `<span class="say">And the day before?</span>`],
+  ["sparkles", "Asked again", "The dialog opens again, with your last choice preselected."],
+];
+
+document.getElementById("board").innerHTML = `<div><h1>Connection requests of AI assistants</h1>
+  <div class="lead">Requests that come together are answered in one dialog. Each connection has its own switch, can be blocked for good, and access can be limited to the current task. Sample data.</div></div>` + [
+  ["1 · Several requests in one dialog", "Try it: the switches, the refusal choice and the late request work.",
+   `<div><div id="live"></div><div class="try"><button class="btn" id="late">Claude asks for one more</button><button class="btn" id="reset">Reset</button><span id="out" role="status"></span></div></div>` + notes([
+     "Switch on = allowed. Switch off = refused, and the row offers how long the refusal holds.",
+     "“Never” blocks the connection for every AI assistant on this computer until you lift it.",
+     "Database, log and file access share the dialog. Write actions, logins and configuration changes keep their own dialog, because each needs a closer look.",
+     "“Only for this task” is off unless you preselect it in Access.",
+   ])],
+  ["2 · A request arrives while the dialog is open", "It joins the list instead of opening another window. Allow pauses for a second, so a click never covers a row you have not seen.",
+   `<div>${batch([REQ[0], REQ[1], LATE], { wait: true })}</div>`],
+  ["3 · A single request", "Stays as short as today, with two additions.", single(true)],
+  ["4 · “Only for this task” from start to end", "", `<div class="flow">${flow.map(([i, t, s]) => `<div class="step"><b>${I(i)}${t}</b><span>${s}</span></div>`).join("")}</div>`],
+  ["5 · Assistants that do not report the end of a task", "Claude Desktop, for example, gives MoleCP no sign of a new message. The dialog does not promise what it cannot keep and offers a fixed time.",
+   batch([REQ[0], REQ[1]], { who: "Claude Desktop", extra: `<label class="task"><input type="checkbox"><span>Only for 30 minutes<span class="s">Claude Desktop does not tell MoleCP when a task ends.</span></span></label>` })],
+  ["6 · AI Assistants → Access", "New rows for the defaults, the Claude Code hook and the blocked connections.", access()],
+  ["7 · Connect", "Shows who has access right now, ends it with one click, and blocks a connection without waiting for a request.", connect()],
+  ["8 · What Claude gets back", "Claude can name several connections in one request, and learns what was refused so it does not try again.",
+   `<pre>connect_server { "servers": ["shop-db1", "stats1", "finance-db1"] }
+
+shop-db1: connected (allowed for this task only)
+stats1: connected (allowed for this task only)
+finance-db1: blocked by the user for AI assistants. Do not ask again; continue without it.</pre>`],
+  ["9 · Dark mode", "", batch(REQ, { theme: "dark", task: true })],
+].map(([t, s, h]) => `<section class="shot"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div><div class="stage">${h}</div></section>`).join("");
+
+// board 1 is live
+const live = document.getElementById("live"), out = document.getElementById("out");
+let list, task, wait, timer;
+const draw = () => { live.innerHTML = batch(list, { task, wait }); document.getElementById("late").disabled = list.some((r) => r.n === LATE.n); };
+const reset = () => { clearTimeout(timer); list = REQ.map((r) => ({ ...r })); task = false; wait = false; out.textContent = ""; draw(); };
+live.addEventListener("click", (e) => {
+  const s = e.target.closest(".switch"), a = e.target.closest("[data-a]");
+  if (s) { const r = list[s.dataset.i]; r.on = !r.on; r.no ||= "once"; draw(); live.querySelector(`.switch[data-i="${s.dataset.i}"]`).focus(); }
+  if (a) {
+    const ok = a.dataset.a === "ok" ? list.filter((r) => r.on) : [], never = list.filter((r) => !r.on && r.no === "never");
+    out.textContent = (ok.length ? `Allowed${task ? " for this task" : ""}: ${ok.map((r) => r.n).join(", ")}.` : "Nothing allowed.") + (never.length ? ` Blocked: ${never.map((r) => r.n).join(", ")}.` : "");
+  }
+});
+live.addEventListener("change", (e) => { if (e.target.matches("select")) list[e.target.dataset.i].no = e.target.value; if (e.target.matches(".taskbox")) task = e.target.checked; });
+document.getElementById("late").addEventListener("click", () => { list.push({ ...LATE }); wait = true; draw(); timer = setTimeout(() => { wait = false; draw(); }, 1000); });
+document.getElementById("reset").addEventListener("click", reset);
+reset();
+}
+</script>
+</body>
+</html>
