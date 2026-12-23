@@ -16,6 +16,8 @@ const paths: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   "window-plus": "M3 6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v3M3 9h15M3 6v11a2 2 0 0 0 2 2h7M18 14v7M14.5 17.5h7",
+  // two tabs side by side
+  split: "M3 5h18v14H3zM12 5v14",
   table: "M3 5h18v14H3zM3 10h18M3 15h18M9 5v14",
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   cylinder: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",

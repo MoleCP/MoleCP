@@ -10,7 +10,7 @@ use molecp_catalog::remote::{Access, ToolState, valid_tool_name};
 use molecp_catalog::remote_data::{self, FormField};
 use molecp_data::TunnelStatus;
 use molecp_data::browser::ExportSource;
-use molecp_data::mcp_data::{self, McpSource};
+use molecp_data::mcp_data::{self, DataRole, McpSource};
 use molecp_data::remote::{Endpoint, Progress, RemoteError};
 use molecp_sql::kind::ColumnKind;
 use molecp_sql::tabular::TabularResult;
@@ -18,11 +18,9 @@ use serde::Serialize;
 use tauri::State;
 
 use super::cache::KeptResult;
-use super::dto::{DataErrorDto, TabularDto, TunnelDto};
+use super::dto::{DataErrorDto, Empty, TabularDto, TunnelDto};
+use super::recent::Recent;
 use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate};
-
-/// Arguments of one tool call at most.
-const MAX_ARGUMENTS: usize = 100;
 
 /// What the Data tab can do with an MCP server (`DataServer.mcp`).
 #[derive(Debug, Clone, Serialize)]
@@ -107,6 +105,9 @@ pub struct McpToolDto {
     pub runnable: bool,
     /// What the Data tab uses it for: `tables`, `structure`, `query` or null.
     pub role: Option<&'static str>,
+    /// Could be chosen as the table list / query tool ("Use as …", ADR 0075).
+    pub can_list: bool,
+    pub can_query: bool,
     pub fields: Vec<McpFieldDto>,
 }
 
@@ -241,6 +242,8 @@ fn tools_dto(state: &DataState, source: &McpSource) -> McpToolsDto {
                 access,
                 runnable: *tool_state == ToolState::Confirmed(Access::Read),
                 role: role(&tool.name),
+                can_list: remote_data::list_call(tool).is_some(),
+                can_query: remote_data::query_call(tool).is_some(),
                 fields: remote_data::form(&tool.schema).iter().map(McpFieldDto::from).collect(),
             }
         })
@@ -324,13 +327,7 @@ pub async fn data_mcp_tool_run(
     if !valid_tool_name(&tool) {
         return Err(CommandError::input(format!("Invalid tool name: {tool:?}")));
     }
-    if values.len() > MAX_ARGUMENTS {
-        return Err(CommandError::input("Too many arguments"));
-    }
-    for (name, value) in &values {
-        validate::text("Argument", name, validate::MAX_NAME, false)?;
-        validate::text("Value", value, validate::MAX_SQL, true)?;
-    }
+    validate::arguments(&values)?;
     let state = Arc::clone(&data.0);
     blocking(move || {
         let source = mcp(&state, &server_id)?;
@@ -368,6 +365,8 @@ pub async fn data_mcp_tool_run(
         };
         match run.answer {
             Ok(answer) => {
+                let rows = answer.table.as_ref().map(|t| t.rows.len());
+                locked(&state.recent).record(&server_id, &tool, &values, rows, molecp_platform::time::unix_now());
                 if let Some(rows) = answer.table {
                     let result = TabularResult::new(rows.columns, rows.rows);
                     let kinds = ColumnKind::kinds(&result.columns, &result.rows, &HashMap::new());
@@ -388,6 +387,47 @@ pub async fn data_mcp_tool_run(
             Err(error) => dto.error = Some(DataErrorDto::from(&error)),
         }
         Ok(dto)
+    })
+    .await?
+}
+
+/// Earlier arguments of a tool in this app run, newest first ("Recent" next to Run).
+#[tauri::command]
+pub fn data_mcp_recent(data: State<'_, Data>, server_id: String, tool: String) -> CmdResult<Vec<Recent>> {
+    validate::data_source(&data.0.data, &server_id)?;
+    Ok(locked(&data.0.recent).list(&server_id, &tool))
+}
+
+#[tauri::command]
+pub fn data_mcp_recent_clear(data: State<'_, Data>, server_id: String, tool: String) -> CmdResult<()> {
+    validate::data_source(&data.0.data, &server_id)?;
+    locked(&data.0.recent).clear(&server_id, &tool);
+    Ok(())
+}
+
+/// "Use as Table List" / "Not a Table List" (and the query tool): only for tools confirmed for read. A table list is
+/// called once first – when its answer is no list, nothing changes and the reason is the error.
+#[tauri::command]
+pub async fn data_mcp_set_role(
+    data: State<'_, Data>,
+    server_id: String,
+    tool: String,
+    role: DataRole,
+    on: bool,
+) -> CmdResult<McpToolsDto> {
+    if !valid_tool_name(&tool) {
+        return Err(CommandError::input(format!("Invalid tool name: {tool:?}")));
+    }
+    let state = Arc::clone(&data.0);
+    blocking(move || {
+        let source = mcp(&state, &server_id)?;
+        state
+            .data
+            .mcp_set_role(&source, &tool, role, on)
+            .map_err(|e| CommandError::failed(e.to_string()))?;
+        state.emit("data-servers-changed", Empty {});
+        let source = mcp(&state, &server_id)?;
+        Ok(tools_dto(&state, &source))
     })
     .await?
 }

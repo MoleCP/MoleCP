@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use molecp_catalog::remote_data::DataRoles;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -175,6 +176,9 @@ pub struct RemoteMcpSettings {
     /// Tool name → the decision and the fingerprint it was made for.
     #[serde(default)]
     pub tools: BTreeMap<String, ToolReview>,
+    /// Tools chosen as table list / query tool of the Data tab (ADR 0075).
+    #[serde(default, skip_serializing_if = "DataRoles::is_empty")]
+    pub roles: DataRoles,
     /// Client certificate / CA files of the login (ADR 0034 addendum 2026-12-15).
     #[serde(flatten)]
     pub tls: TlsFiles,

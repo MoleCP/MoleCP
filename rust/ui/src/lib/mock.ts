@@ -2,7 +2,7 @@
 // dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
 // 7 host key mismatch, 8 overwrite, 9 passphrase, 17–19 configuration changes proposed by an AI assistant (ADR 0065).
-import { MCP_KEY, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
+import { HELPDESK_KEY, MCP_KEY, helpdeskMock, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
 import { favoriteHandlers, favoriteRuns } from "./mock-favorites";
 import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
@@ -912,6 +912,16 @@ function remoteUpdate(key: string, change: (s: RemoteServerView) => void): Remot
     mcpMock.loggedIn = view.loggedIn;
     reviewMcpMock(view.tools.filter((t) => t.state === "confirmed").map((t) => ({ tool: t.name, access: t.access })));
     return dataMcpView();
+  }
+  if (key === HELPDESK_KEY) {
+    const tools = helpdeskMock.tools.map((t) => ({ name: t.name, description: t.description, readOnlyHint: null, state: t.state, access: t.access }));
+    const view: RemoteServerView = {
+      key, title: "helpdesk · tickets", connection: "helpdesk", url: "https://helpdesk.example.com/mcp", oauth: false, loggedIn: true, tunnelServer: "", tunnelState: "",
+      writeAccess: false, fetched: helpdeskMock.fetched, tools, pending: 0, counted: true, warning: null,
+    };
+    change(view);
+    reviewMcpMock(view.tools.filter((t) => t.state === "confirmed").map((t) => ({ tool: t.name, access: t.access })), helpdeskMock);
+    return view;
   }
   const s = remoteServers.find((x) => x.key === key);
   if (!s) throw new Error(`Unknown MCP server ${key}`);

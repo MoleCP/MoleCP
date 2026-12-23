@@ -1,6 +1,7 @@
 //! Extra Data windows: own browser per window (label `data-<windowId>`, route
 //! `#/data/<windowId>`), title "Data – <server>" plus table / "Query". The main window remembers its server
-//! (`dataServer`); extra windows live in memory only.
+//! (`dataServer`) and its tabs (`dataTabs`, written by the web view); extra windows live in memory only. A window's
+//! state here is the one of its active tab (ADR 0075).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use molecp_data::store;
 use tauri::{Manager as _, State, WebviewUrl, WebviewWindowBuilder};
 
-use super::dto::{DataWindowState, MainPending, OpenWindowDto, Pane};
+use super::dto::{DataWindowState, MainPending, OpenWindowDto, Pane, TabStart};
 use super::{CmdResult, CommandError, Data, DataState, locked, validate};
 
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
@@ -31,6 +32,14 @@ fn check_state(data: &DataState, state: &DataWindowState) -> CmdResult<()> {
     if let Some(table) = &state.table {
         validate::text("Table", table, validate::MAX_NAME, false)?;
     }
+    if let Some(start) = &state.start {
+        for name in [&start.query, &start.tool].into_iter().flatten() {
+            validate::text("Name", name, validate::MAX_NAME, false)?;
+        }
+        validate::arguments(&start.values)?;
+        validate::text("Filter", &start.filter, validate::MAX_FILTER, true)?;
+        super::tables::sort_keys(&start.order)?;
+    }
     Ok(())
 }
 
@@ -41,13 +50,15 @@ pub async fn data_open_window(
     server_id: Option<String>,
     table: Option<String>,
     pane: Option<Pane>,
+    start: Option<TabStart>,
 ) -> CmdResult<OpenWindowDto> {
     let initial = DataWindowState {
         server_id,
         table,
         pane: pane.unwrap_or_default(),
-        query: None,
+        query: start.as_ref().and_then(|s| s.query.clone()),
         open_table: None,
+        start,
     };
     check_state(&data.0, &initial)?;
     let window_id = open_window(&data.0, initial)?;
@@ -102,6 +113,7 @@ pub fn show_source(data: &Arc<DataState>, source: &str) -> CmdResult<()> {
         pane: Pane::default(),
         query: None,
         open_table: None,
+        start: None,
     };
     check_state(data, &initial)?;
     let shown: Vec<String> = locked(&data.windows)
@@ -145,6 +157,7 @@ pub fn data_window_state(data: State<'_, Data>, window_id: String) -> CmdResult<
             pane: Pane::Data,
             query: None,
             open_table: None,
+            start: None,
         });
     }
     Ok(locked(&data.0.windows).get(&window_id).cloned().unwrap_or_default())
@@ -200,6 +213,7 @@ mod tests {
             pane: Pane::Data,
             query: None,
             open_table: None,
+            start: None,
         };
         assert_eq!(window_title(&state), "Data – srv-x");
         state.table = Some("shop.orders".into());
