@@ -243,6 +243,13 @@ label.check.disabled { opacity: 0.5; }
   .panel { width: 400px; max-width: 100%; }
   .panel .p { display: flex; align-items: center; gap: 7px; padding: 7px 14px; }
   .panel .p .icon { color: var(--accent); }
+  .iseg { display: inline-flex; background: rgba(128,128,128,.2); border-radius: 6px; padding: 1px; }
+  .iseg button { border: 0; background: none; width: 32px; height: 22px; padding: 0; border-radius: 5px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .panel .iseg .icon { color: inherit; }
+  .iseg .on { background: var(--button); color: var(--accent); box-shadow: 0 .5px 2px rgba(0,0,0,.2); }
+  .tip { position: absolute; z-index: 9; width: 250px; padding: 6px 9px; border-radius: 6px; background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; line-height: 1.4; pointer-events: none; }
+  .tip.still { position: static; }
+  .tip b { display: block; }
   .menu .in { padding-left: 29px; }
   .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; width: 100%; }
   .step { background: var(--pane); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
@@ -275,6 +282,10 @@ const P = {
   person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
   check: "M3 8.5 6.5 12 13 4.5",
   x: "M4 4l8 8M12 4l-8 8",
+  // new icons for components/ui/Icon.vue
+  askOnce: "M2 2.5h12v8.5H8l-3.5 3V11H2zM5.3 6.8l1.9 1.9 3.6-3.8",
+  askTask: "M2 2.5h12v8.5H8l-3.5 3V11H2zM6.4 5.6a1.6 1.6 0 1 1 2.3 1.4c-.5.3-.7.5-.7 1M8 9.3h.01",
+  askClose: "M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5M1.5 14 14.5 2",
   undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",
 };
 const I = (n, s = 14) => `<svg class="icon" width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
@@ -325,9 +336,9 @@ const access = () => win("MoleCP – Access", `<div class="page">
     <div class="box" style="width:100%">${radios("close", "acc")}</div>
     <span class="muted">Applies to databases, logs, files, APIs and remote MCP servers. Requests that come together are always collected in one dialog.</span></div></div>
   <div class="srow"><div class="l">End of a task</div><div class="c">
-    <div class="row"><span class="dot green"></span>Claude Code reports it <button class="btn">Remove Hook</button></div>
+    <div class="row"><span class="dot green"></span>Claude Code reports it</div>
     <div class="row"><span class="dot"></span><span class="muted">Claude Desktop, Codex, … – not available: access ends 30 minutes after you allowed it</span></div>
-    <span class="muted">MoleCP adds entries to <span class="mono">~/.claude/settings.json</span> after your click. They only tell MoleCP that a task ended – your messages are not passed on.</span></div></div>
+    <span class="muted">Part of the Claude Code setup and removed together with it. With “Ask once” MoleCP ignores the reports.</span></div></div>
   <div class="srow" style="margin:0"><div class="l">Blocked for AI</div><div class="c">
     <div class="list">
       <div class="req">${I("lock", 16)}<div><div class="n">finance-db1</div><div class="d">finance · blocked today, 14:12</div></div><button class="btn">${I("undo", 12)}Allow Again</button></div>
@@ -350,27 +361,30 @@ const compare = `<table class="cmp"><thead><tr><th></th>${MODES.map((m) => `<th>
   ["Your next message", "No question", "Asks again, no new login", "Asks again, new login for closed tunnels"],
 ].map(([h, ...c]) => `<tr><th>${h}</th>${c.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
+const SHORT = { once: "ask once", task: "ask for every task", close: "ask, then disconnect" };
+const ICON = { once: "askOnce", task: "askTask", close: "askClose" };
+const tipText = (v) => { const m = MODES.find((x) => x[0] === v); return `<b>${m[1]}</b>${m[2]}`; };
+const asks = (m) => `${I("sparkles")}<span>AI: ${SHORT[m]}</span><span class="spacer"></span><span class="iseg" role="radiogroup" aria-label="How often AI assistants ask">${MODES.map(([v, t]) => `<button role="radio" aria-checked="${v === m}" aria-label="${t}" class="${v === m ? "on" : ""}" data-m="${v}">${I(ICON[v], 15)}</button>`).join("")}</span>`;
 const panel = () => win("Menu bar panel", `<div class="panel">
   <div class="p"><b>MoleCP</b><span class="spacer"></span><span class="muted small">2 tunnels</span></div>
   <div class="divider"></div>
-  <div class="p new">${I("sparkles")}<span>AI access</span><span class="spacer"></span><select aria-label="AI access" style="width:250px">${opts("close")}</select></div>
+  <div class="p" id="asks">${asks("close")}</div>
   <div class="divider"></div>
   <div class="p section-title">Running now</div>
   <div class="p"><span class="dot green"></span>shop-db1<span class="spacer"></span><span class="muted small">Claude Code, closes after this task</span></div>
   <div class="p"><span class="dot green"></span>stats1<span class="spacer"></span><span class="muted small">Claude Code, this task</span></div>
   <div class="divider"></div>
   <div class="p"><button class="btn">${I("lock", 12)}Lock and disconnect</button></div></div>`) +
-  `<div><div class="sub">Right click on the menu bar icon</div><div class="menu"><div class="muted">AI access</div><div class="in">Ask once</div><div class="in">Ask for every task</div><div class="hl">${I("check")}Ask for every task, then disconnect</div><hr><div>Lock Now</div><div>Lock and Disconnect</div><hr><div>Open Window</div><div>Settings</div></div></div>`;
+  `<div><div class="sub">Tooltips of the three icons</div><div style="display:flex;flex-direction:column;gap:8px">${MODES.map(([v]) => `<div class="row" style="align-items:flex-start">${I(ICON[v], 18)}<div class="tip still">${tipText(v)}</div></div>`).join("")}</div></div><div><div class="sub">Right click on the menu bar icon</div><div class="menu"><div class="muted">AI access</div><div class="in">Ask once</div><div class="in">Ask for every task</div><div class="hl">${I("check")}Ask for every task, then disconnect</div><hr><div>Lock Now</div><div>Lock and Disconnect</div><hr><div>Open Window</div><div>Settings</div></div></div>`;
 
 const STEPS = ["Welcome", "Requirements", "SSH identity", "Connections", "Security", "App"];
 const setup = () => win("MoleCP Setup", `<div class="setup"><div class="side">${STEPS.map((x) => `<div>${I("check", 10)}${x}</div>`).join("")}<div class="active">7&nbsp; AI assistants</div><div class="muted">8&nbsp; Monitor</div><div class="muted">9&nbsp; Done</div></div>
   <div class="main"><div class="content"><div><h2>AI assistants</h2><span class="muted">Let Claude, Codex, Copilot & co. read your databases and shared files. Read-only, and you approve every tunnel.</span></div>
   <div class="box"><div class="r"><span class="switch on"></span><span>MCP server</span></div>
-    <div class="r"><span class="grow">Claude Code</span><span class="green small">${I("check", 12)} set up</span></div>
+    <div class="r"><span class="grow">Claude Code<br><span class="muted small">The command also adds a hook that tells MoleCP when a task starts and ends. It never passes on your messages.</span></span><button class="btn small">Copy command</button></div>
     <div class="r"><span class="grow">Claude Desktop</span><button class="btn small">Add</button></div></div>
   <div><b>How often should assistants ask?</b><br><span class="muted">A task is everything an assistant does to answer one of your messages. You can switch this any time in the menu bar.</span></div>
   <div class="box">${radios("close", "wiz")}</div>
-  <div class="box"><div class="r"><span class="grow">Claude Code tells MoleCP when a task ends<br><span class="muted small">Adds entries to ~/.claude/settings.json. Your messages are not passed on. Without it, access ends after 30 minutes.</span></span><button class="btn small">Add</button></div></div>
   </div><div class="foot"><button class="btn">Back</button><span class="spacer"></span><button class="btn">Skip</button><button class="btn primary">Next</button></div></div></div>`);
 
 const flow = [
@@ -396,9 +410,9 @@ document.getElementById("board").innerHTML = `<div><h1>Connection requests of AI
   ["3 · A single request", "Stays short. Shown with “Ask once”, today's behavior.", single(true)],
   ["4 · Three modes", "“Ask once” is today's behavior and stays the default.", compare],
   ["5 · “Ask for every task, then disconnect” from start to end", "", `<div class="flow">${flow.map(([i, t, s]) => `<div class="step"><b>${I(i)}${t}</b><span>${s}</span></div>`).join("")}</div>`],
-  ["6 · Menu bar", "The setting is one click away in the panel and in the right-click menu. A stricter mode also applies to access already given, from the end of the running task.", panel()],
+  ["6 · Menu bar", "Three icons, the current mode as text beside them. Hover: the tooltip appears after 0.1 s (elsewhere in the app 0.35 s). Try it. A stricter mode also applies to access already given, from the end of the running task.", panel()],
   ["7 · Setup wizard", "In the existing step “AI assistants”, shown once the MCP server is on.", setup()],
-  ["8 · AI Assistants → Access", "The same setting, the Claude Code hook and the blocked connections.", access()],
+  ["8 · AI Assistants → Access", "The same setting, which assistants report the end of a task, and the blocked connections.", access()],
   ["9 · Assistants that do not report the end of a task", "Claude Desktop, for example, gives MoleCP no sign of a new message. The dialog does not promise what it cannot keep and offers a fixed time.",
    batch([REQ[0], REQ[1]], { who: "Claude Desktop", extra: `<label class="mode">From now on: <select aria-label="How often to ask"><option>Ask once</option><option>Ask every 30 minutes</option><option selected>Ask every 30 minutes, then disconnect</option></select></label><div class="s">Claude Desktop does not tell MoleCP when a task ends.</div>` })],
   ["10 · Connect", "Shows who has access right now, ends it with one click, and blocks a connection without waiting for a request.", connect()],
@@ -426,6 +440,12 @@ live.addEventListener("click", (e) => {
 });
 live.addEventListener("change", (e) => { if (e.target.matches(".modesel")) { mode = e.target.value; draw(); live.querySelector(".modesel").focus(); } else if (e.target.matches("select")) list[e.target.dataset.i].no = e.target.value; });
 document.getElementById("late").addEventListener("click", () => { list.push({ ...LATE }); wait = true; draw(); timer = setTimeout(() => { wait = false; draw(); }, 1000); });
+const asksEl = document.getElementById("asks"), tip = document.createElement("div"); let tipTimer;
+tip.className = "tip"; tip.hidden = true; tip.setAttribute("role", "tooltip"); document.body.append(tip);
+const hideTip = () => { clearTimeout(tipTimer); tip.hidden = true; };
+const showTip = (e) => { const b = e.target.closest("[data-m]"); hideTip(); if (!b) return; tipTimer = setTimeout(() => { if (!b.isConnected) return; const q = b.getBoundingClientRect(); tip.innerHTML = tipText(b.dataset.m); tip.style.left = `${Math.max(8, Math.min(q.right - 250, innerWidth - 258)) + scrollX}px`; tip.style.top = `${q.bottom + 6 + scrollY}px`; tip.hidden = false; }, 100); };
+asksEl.addEventListener("mouseover", showTip); asksEl.addEventListener("focusin", showTip); asksEl.addEventListener("mouseleave", hideTip); asksEl.addEventListener("focusout", hideTip);
+asksEl.addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (b) { const m = b.dataset.m; asksEl.innerHTML = asks(m); asksEl.querySelector(`[data-m="${m}"]`).focus(); } });
 document.getElementById("reset").addEventListener("click", reset);
 reset();
 }

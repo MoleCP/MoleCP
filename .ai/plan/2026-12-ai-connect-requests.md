@@ -35,17 +35,34 @@ chat message Claude has to ask again. But that should be optional."
 - The hook's tool can only end grants, never give one – a model calling it itself does no harm.
 - Clients that do not report the end of a task (or a missing hook): access ends 30 minutes after it was allowed – a
   fixed expiry the dialog names, not a guess about the task.
-- The hook is written to `~/.claude/settings.json` only on a click (ADR 0055), removed by Reset (ADR 0039).
+- **Hook always part of the Claude Code setup** (user, 2026-12-23): the copied setup command registers the server and adds
+  the hook to `~/.claude/settings.json`; removing the setup / Reset removes both. MoleCP ignores the reports in *Ask once*.
+  Existing setups count as outdated until the command ran again.
+- **Menu bar panel**: three icons with the current mode as text instead of a dropdown (user, 2026-12-23), tooltip after
+  0.1 s; the native right-click menu keeps the texts.
+## Why a hook (tested 2026-12-23, Claude Code 2.1.357, stub MCP server)
+- Without it nothing marks a new message: a `tools/call` carries only `_meta.claudecode/toolUseId` and a progress
+  token, no prompt or session id; the MCP connection stays the same over all messages.
+- Rejected: reading Claude's transcript files (the user's chat), an id the model passes itself (it could reuse the old
+  one), guessing from pauses between calls (rule 15: no time heuristics for security decisions).
+- Works: `UserPromptSubmit` and `Stop` hooks of type `mcp_tool` arrive as `tools/call` **on the same MCP connection**,
+  with `${session_id}` and `${prompt_id}` filled in, also when the tool is not in `tools/list` (so the model never sees
+  it). Only these ids are passed, never the message.
+- Never blocks: with the server missing or answering an error the prompt runs on; the hook only reports a non-blocking error.
+  Therefore the relay answers the hook's call itself with success while the app is not running.
 ## Steps
-- [ ] Prototype the hook: does an `mcp_tool` hook reach the same MCP session, and must the tool be in `tools/list`?
+- [x] Prototype the hook (see "Why a hook")
+- [ ] Setup command with the hook (`registration.rs`, `molecp-cli`), Reset; relay answers the hook while the app is off
 - [ ] Pure request list + grants in `molecp-catalog` with self-test cases
 - [ ] `control.rs`, `files.rs`, `logs.rs`: queue instead of the dialog lock; grant check on every call, not only on connect
 - [ ] `connect_server` with several servers; answers per server
-- [ ] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard with the hook button
+- [ ] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard; three icons in `Icon.vue`
 - [ ] Dialog, blocked list, Connect chip and menu; mocks, guide, changelog, ADR
 ## Verification
 Self-test for grants and late requests; mock UI; a real Claude Code session with parallel and serial requests.
 ## Open points
+- How the interactive terminal shows the non-blocking hook error when MoleCP is switched off for a project in Claude
+  Code (tested in `-p` mode only); the desktop app's Code tab is untested as well.
 - `UserPromptSubmit` also fires when a background subagent reports back or a scheduled prompt runs, and `Stop` can fire
   while background tasks still run: the access then ends early and Claude asks again (safe, but one more dialog).
 - Mode 3 with a security key costs a touch per closed connection and task; mode 2 avoids it (the texts say so).
