@@ -43,10 +43,15 @@ fn panel_hid_just_now() -> bool {
 /// Keyboard focus for the panel that was just shown: the window, then the web view inside it. A focused window alone
 /// may not be enough – the keys go to the window's first responder / focused widget, which must be the web view (user
 /// report 2026-12-22: the cursor was not in the search field after a click on the icon).
+/// Not on Windows: the web view already gets the keyboard with its window there, and focusing it once more moves the
+/// focus inside `WebView2` – reported as "lost", so the panel closed itself 20 ms after it opened (2026-12-23).
 fn focus_panel(panel: &tauri::WebviewWindow) {
     let _ = panel.set_focus();
-    let webview: &tauri::Webview = panel.as_ref();
-    let _ = webview.set_focus();
+    #[cfg(not(windows))]
+    {
+        let webview: &tauri::Webview = panel.as_ref();
+        let _ = webview.set_focus();
+    }
 }
 
 /// The panel has the keyboard (main.rs): its page puts the cursor into the search field. An own event – the page's

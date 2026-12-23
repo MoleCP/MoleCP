@@ -282,6 +282,8 @@ The preview label is ours: README (badge, "beta" paragraph, install section), gu
 notes table, and `release` does not wait for `windows`). Removing it means Windows blocks a release like macOS / Linux.
 Must:
 - [ ] The fixes of 2026-12-23 in a release – 0.17.0 cannot log in with any prompt, find a security key or mount.
+- [ ] One instance: starting MoleCP again (desktop icon, start menu) opens a second app without askpass / MCP sockets
+      that shares the settings file (2026-12-23) – it must show the window of the running one instead.
 - [ ] The installer itself (GNU cross-build) tested on the PC: the tests so far ran on an MSVC debug build. Install,
       update over a running app, uninstall, first start with the setup wizard, "Open at login", Reset.
 - [ ] Real use with a security key: PIN retries, cancel, key removed, mount login; network change, sleep / wake.

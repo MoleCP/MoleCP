@@ -13,6 +13,9 @@ entries are sorted by build date, newest first.
 - **Windows: mounts work**, also after the server was away for a moment, and *Show in Explorer* opens the folder.
 - **Windows: MySQL and PostgreSQL** – the data catalog was empty and the last column had a stray character. Refresh a
   catalog that is still empty.
+- **Windows: the panel at the tray icon stays open** – it closed again right after the click.
+- **Data tab** – blue buttons such as *Connect* stay readable under the mouse.
+- **Windows installer** – asks to *close* a running MoleCP and says that open connections end.
 - **Windows: host names with IPv6 and IPv4** – when nothing answers on IPv6, IPv4 is tried.
 - **Windows: Claude Desktop from the Microsoft Store** is found in AI Assistants → Access.
 - **One question to unlock** – several connections started at once after the lock asked for your saved values once each;
