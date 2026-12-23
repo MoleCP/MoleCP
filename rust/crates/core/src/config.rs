@@ -76,6 +76,9 @@ pub struct GlobalOptions {
     /// AWS CLI command of a `cloud: aws-ssm` `ProxyCommand` (ADR 0047) – `None` = plain `aws` (the user's own
     /// config, their shell's PATH); the app-internal config names the detected binary.
     pub aws_command: Option<String>,
+    /// Leave `ControlMaster` / `ControlPath` / `ControlPersist` out: Win32-OpenSSH has no multiplexing and ends every
+    /// connection with "getsockname failed: Not a socket", also each one through such a jump host (2026-12-23).
+    pub no_multiplexing: bool,
 }
 
 /// AWS CLI command when none was detected.
@@ -145,7 +148,7 @@ fn block(s: &ServerEntry, forward_ports: &[Option<i64>], global: &GlobalOptions)
         ("ControlPath", &s.control_path),
         ("ControlPersist", &s.control_persist),
     ] {
-        if let Some(v) = value {
+        if let Some(v) = value.as_ref().filter(|_| !global.no_multiplexing) {
             options.push((key, v.clone()));
         }
     }

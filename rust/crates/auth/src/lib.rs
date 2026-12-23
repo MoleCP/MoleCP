@@ -148,7 +148,7 @@ impl Auth {
     /// `store`: `molecp_platform::secrets::system_store(app_store_id())` in the app.
     pub fn new(options: AuthOptions, store: Box<dyn SecretStore>, presenter: Arc<dyn Presenter>) -> Arc<Self> {
         // proc_pidpath / /proc/<pid>/exe report the resolved path
-        let helper = std::fs::canonicalize(&options.helper).unwrap_or(options.helper);
+        let helper = molecp_platform::fs::resolve(&options.helper);
         Arc::new(Self {
             helper_text: helper.to_string_lossy().into_owned(),
             helper,

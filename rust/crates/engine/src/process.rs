@@ -172,6 +172,25 @@ pub(crate) fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) -> Opt
     std::thread::Builder::new().name(name.to_owned()).spawn(f).ok()
 }
 
+/// Connects two processes – stdout of each is the stdin of the other – and starts them, `first` first. The app keeps
+/// no end of the pipes, so either process sees the end of the other. Takes the commands by value: they hold the pipe
+/// ends until they are dropped. When the second one cannot start, the first is ended again.
+pub fn spawn_connected(mut first: Command, mut second: Command) -> std::io::Result<(Arc<Proc>, Arc<Proc>)> {
+    let (first_in, second_out) = std::io::pipe()?;
+    let (second_in, first_out) = std::io::pipe()?;
+    first.stdin(first_in).stdout(first_out);
+    second.stdin(second_in).stdout(second_out);
+    let started = Proc::spawn(&mut first)?;
+    match Proc::spawn(&mut second) {
+        Ok(other) => Ok((started, other)),
+        Err(e) => {
+            started.kill();
+            let _ = started.wait_timeout(Duration::from_secs(2));
+            Err(e)
+        }
+    }
+}
+
 /// Tells when a [`read_text_chunks`] thread has handed over everything it will ever read (EOF or a read error).
 #[derive(Debug)]
 pub struct Drained(std::sync::mpsc::Receiver<()>);

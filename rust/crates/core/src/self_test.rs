@@ -725,6 +725,30 @@ fn cloud_access(c: &mut Checks) {
         rendered.matches(command).count() == 2 && !rendered.contains("ConnectTimeout"),
         "cloud: ProxyCommand on the host and its SFTP alias, no ConnectTimeout",
     );
+    let jump = connections::servers_of(
+        "- name: jump\n  group: g\n  host: jump.example.com\n  jump-host: yes\n  control:\n    master: auto\n    \
+         path: ~/.ssh/cm-%C\n    persist: 10m\n  modules:\n    - type: terminal\n",
+    )
+    .unwrap_or_default();
+    let control_lines = |no_multiplexing: bool| {
+        jump.first().map_or(0, |s| {
+            let global = GlobalOptions {
+                no_multiplexing,
+                ..GlobalOptions::default()
+            };
+            let selected = [config::SelectedServer {
+                server: s,
+                forward_ports: Vec::new(),
+            }];
+            config::render(&[], &selected, &global, "~/x", "t")
+                .matches("    Control")
+                .count()
+        })
+    };
+    c.expect(
+        control_lines(false) == 3 && control_lines(true) == 0,
+        "config: no Control* options where ssh has no multiplexing (Windows)",
+    );
     let tls = |engine: &str, target: &str, tls: &str| {
         rejected(&format!(
             "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: {engine}\n      target: \

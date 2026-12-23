@@ -774,6 +774,15 @@ impl DatabaseConnection {
         let output = run_client(spec);
         let program = self.engine.client_name();
         match output.status {
+            ClientStatus::Exited(0)
+                if molecp_platform::tools::TEXT_MODE_OUTPUT
+                    && matches!(
+                        self.engine,
+                        DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Postgresql
+                    ) =>
+            {
+                Ok(client::undo_text_mode(&output.stdout))
+            }
             ClientStatus::Exited(0) => Ok(output.stdout),
             // curl `--fail-with-body`: the server's error text is the body (`Code: 60. DB::Exception: …`)
             ClientStatus::Exited(22) if self.wire == Wire::Http && !output.stdout.trim().is_empty() => {

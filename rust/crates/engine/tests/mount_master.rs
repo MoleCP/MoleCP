@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{script, settings, temp_dir, wait_for};
-use molecp_engine::config::EngineConfig;
+use molecp_engine::config::{EngineConfig, SessionStrategy};
 use molecp_engine::hooks::NoAuth;
 use molecp_engine::mounts::MountStatus;
 use molecp_engine::sessions::SessionStatus;
@@ -102,5 +102,51 @@ fn master_of_a_terminal_stays_after_the_mount() {
     assert_eq!(control_log(&dir), "", "the terminal's master must stay");
     assert_eq!(session(&e, "s1"), SessionStatus::Ready);
     assert!(dir.join("cm-s1").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Without a master (`SessionStrategy::Direct`, Windows): an own ssh and sshfs in slave mode talk over two pipes, and
+/// the end of one ends the other – no login stays behind without a mount.
+#[test]
+fn without_a_master_sshfs_runs_over_its_own_ssh() {
+    let dir = temp_dir("mm-pair");
+    let ssh = script(
+        &dir,
+        "ssh",
+        &format!(
+            "echo \"$$ $*\" >> '{0}/ssh.log'\necho 'from ssh'\nread -r line\necho \"$line\" >> '{0}/ssh.log'\nexec sleep 30",
+            dir.display()
+        ),
+    );
+    let sshfs = script(
+        &dir,
+        "sshfs",
+        "read -r line\necho \"got: $line\" >&2\necho 'from sshfs'\nsleep 1\nexit 1",
+    );
+    let mut s = settings("me");
+    s.sshfs_path = sshfs.to_string_lossy().into_owned();
+    s.mount_base = dir.join("mnt").to_string_lossy().into_owned();
+    s.sshfs_options = "reconnect,idmap=user".into();
+    let mut cfg = EngineConfig::for_tests(&dir, ssh);
+    cfg.strategy = SessionStrategy::Direct;
+    let e = common::engine(cfg, s, YAML, Arc::new(NoAuth::default()));
+    e.mount("s1");
+    assert!(
+        wait_for(T, || matches!(e.mount_state("s1"), MountStatus::Failed { .. })),
+        "{:?}",
+        e.mount_state("s1")
+    );
+    let state = e.mount_state("s1");
+    assert!(
+        matches!(&state, MountStatus::Failed { message, .. } if message == "got: from ssh"),
+        "{state:?}"
+    );
+    let log = std::fs::read_to_string(dir.join("ssh.log")).unwrap();
+    assert!(
+        log.contains("ClearAllForwardings=yes -s s1-sftp sftp\nfrom sshfs\n"),
+        "{log}"
+    );
+    let pid: i32 = log.split(' ').next().unwrap().parse().unwrap();
+    assert!(!molecp_platform::procs::alive(pid), "ssh still runs");
     std::fs::remove_dir_all(&dir).unwrap();
 }

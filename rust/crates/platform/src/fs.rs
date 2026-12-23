@@ -105,7 +105,22 @@ pub fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 /// Resolves symlinks of an existing file (e.g. a synced `~/.ssh/config`); a missing file resolves to itself.
 pub fn resolve(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    std::fs::canonicalize(path).map_or_else(|_| path.to_owned(), without_verbatim_prefix)
+}
+
+/// Windows: `canonicalize` answers `\\?\C:\…`, process lookups and every other tool say `C:\…` – the askpass peer
+/// check compared the two and refused the app's own helper, so no login that asks anything worked (test PC,
+/// 2026-12-23). Only drive paths are shortened (`\\?\UNC\…` has no such plain form); elsewhere unchanged.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(plain) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
+            && plain.as_bytes().get(1) == Some(&b':')
+        {
+            return PathBuf::from(plain);
+        }
+    }
+    path
 }
 
 /// Writes `data` atomically (temp file in the same folder + rename) with mode 0600, through symlinks.
@@ -162,6 +177,16 @@ pub fn open_append(path: &Path) -> std::io::Result<std::fs::File> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// The askpass peer check compares the resolved helper path with the process lookup's path (ADR 0022).
+    #[test]
+    fn resolved_path_equals_the_process_lookup() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(
+            Some(resolve(&exe)),
+            crate::procs::executable_path(crate::procs::current_pid())
+        );
+    }
 
     #[test]
     fn owned_private_dir_tightens_own_and_refuses_links() {

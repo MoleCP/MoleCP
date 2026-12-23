@@ -27,6 +27,20 @@ setup, states and recent logs without secrets.
 - **Fix:** check who owns the folder (`ls -ld <folder>`); remove it if it is not yours (ask the admin if someone
   else created it on purpose) and try again – the app creates it 0700 for you.
 
+### Windows: `banner exchange: Connection to UNKNOWN port -1: Connection refused`
+- **Cause:** Win32-OpenSSH with `ConnectTimeout` (the app sets it on direct hosts) takes a refused first address for
+  connected and never tries the next one – a name with an IPv6 address nobody listens on (`localhost` → `::1`) fails
+  although IPv4 works (2026-12-23, `OpenSSH_for_Windows_9.5p2`).
+- **Fix:** `ssh: address-family: inet` in the connection (Edit → SSH options), or the IPv4 address as host.
+
+### Windows (0.17.0 and older): `getsockname failed: Not a socket` / "Host key verification failed." with a pinned key
+- **Cause:** a jump host with `control:` / the app refused its own askpass helper (stderr: "askpass request refused").
+- **Fix:** a newer build (ADR 0064 addendum 2026-12-23).
+
+### Windows (0.17.0 and older): a mount fails with "sshfs exited with code 1" right after the login
+- **Cause:** SSHFS-Win and the Windows ssh cannot talk to each other (ADR 0064 addendum 2026-12-23).
+- **Fix:** a newer build; until then the file browser.
+
 ### `Permission denied (publickey)` with a security key (`id_ed25519_sk`)
 - **Cause:** macOS' own `/usr/bin/ssh` is used – it cannot use FIDO keys and skips the key silently
   (log: `ignoring authenticator-hosted key … no SecurityKeyProvider`).

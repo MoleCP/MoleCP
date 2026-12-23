@@ -190,6 +190,10 @@ pub fn windows_client_candidates(vendors: &[&str], names: &[&str]) -> Vec<PathBu
     }
 }
 
+/// `mysql`, `mariadb` and `psql` write stdout in the C runtime's text mode here: every `\n` arrives as `\r\n`
+/// (`molecp_sql::client::undo_text_mode`).
+pub const TEXT_MODE_OUTPUT: bool = cfg!(windows);
+
 /// The first candidate that exists and can be started.
 pub fn first_executable(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| crate::fs::is_executable(p)).cloned()

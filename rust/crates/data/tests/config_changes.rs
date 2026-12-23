@@ -1,7 +1,6 @@
 //! Configuration changes proposed by AI assistants (ADR 0065) over the control socket (temp socket in /tmp, never the
 //! app's): the areas the user allowed, the dialog's view, Apply / Decline with a note, stale revisions, the Connect
 //! tick of a new connection and the glossary file.
-#![cfg(unix)] // the control socket – the Windows twin comes with the pipe server (ADR 0064)
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::field_reassign_with_default)]
 
 mod common;

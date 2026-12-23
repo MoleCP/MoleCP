@@ -655,13 +655,16 @@ unsafe fn socket_address(
     }
 }
 
-/// Present HID devices as (instance id, compatible ids) – `fido` picks the FIDO ones by the usage page in the ids
+/// Present HID devices as (instance id, hardware + compatible ids) – `fido` picks the FIDO ones by the usage page in the ids
 /// (`HID_DEVICE_UP:F1D0_U:0001`). Registry data of the device manager only: the device is never opened (Windows
 /// refuses that to non-admin processes for FIDO keys anyway, and it would compete with ssh's `WebAuthn` call).
+/// The usage page is in the **hardware** ids; a `YubiKey` 5 has no compatible ids at all – reading only those, the app
+/// waited for a plugged-in key forever (test PC, 2026-12-23).
 pub fn hid_devices() -> std::io::Result<Vec<(String, Vec<String>)>> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_COMPATIBLEIDS, SetupDiDestroyDeviceInfoList,
-        SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
+        DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_COMPATIBLEIDS, SPDRP_HARDWAREID,
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+        SetupDiGetDeviceRegistryPropertyW,
     };
 
     let enumerator = wide(std::ffi::OsStr::new("HID"));
@@ -703,29 +706,31 @@ pub fn hid_devices() -> std::io::Result<Vec<(String, Vec<String>)>> {
             continue;
         }
         let id_len = id.iter().position(|c| *c == 0).unwrap_or(id.len());
-        // u16 elements keep the REG_MULTI_SZ buffer aligned; the length is passed in bytes
-        let mut ids = [0u16; 2048];
-        // SAFETY: the buffer size in bytes matches the array; the property is a REG_MULTI_SZ of wide strings.
-        let ok = unsafe {
-            SetupDiGetDeviceRegistryPropertyW(
-                set,
-                &raw const data,
-                SPDRP_COMPATIBLEIDS,
-                std::ptr::null_mut(),
-                ids.as_mut_ptr().cast(),
-                u32::try_from(ids.len() * 2).unwrap_or(0),
-                &raw mut needed,
-            )
-        };
-        let compatible = if ok == 0 {
-            Vec::new()
-        } else {
-            ids.split(|c| *c == 0)
-                .take_while(|s| !s.is_empty())
-                .map(String::from_utf16_lossy)
-                .collect()
-        };
-        devices.push((String::from_utf16_lossy(&id[..id_len]), compatible));
+        let mut names: Vec<String> = Vec::new();
+        for property in [SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS] {
+            // u16 elements keep the REG_MULTI_SZ buffer aligned; the length is passed in bytes
+            let mut ids = [0u16; 2048];
+            // SAFETY: the buffer size in bytes matches the array; the property is a REG_MULTI_SZ of wide strings.
+            let ok = unsafe {
+                SetupDiGetDeviceRegistryPropertyW(
+                    set,
+                    &raw const data,
+                    property,
+                    std::ptr::null_mut(),
+                    ids.as_mut_ptr().cast(),
+                    u32::try_from(ids.len() * 2).unwrap_or(0),
+                    &raw mut needed,
+                )
+            };
+            if ok != 0 {
+                names.extend(
+                    ids.split(|c| *c == 0)
+                        .take_while(|s| !s.is_empty())
+                        .map(String::from_utf16_lossy),
+                );
+            }
+        }
+        devices.push((String::from_utf16_lossy(&id[..id_len]), names));
     }
     // SAFETY: `set` came from SetupDiGetClassDevsW and is destroyed once.
     unsafe { SetupDiDestroyDeviceInfoList(set) };

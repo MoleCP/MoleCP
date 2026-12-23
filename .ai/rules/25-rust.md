@@ -67,8 +67,9 @@ general rules in `15-coding.md` apply as well.
   path limit 103/107 bytes.
 - **Mounts**: sshfs `-f` on both; Linux unmount `fusermount3 -u` (fallback `fusermount -u`, then lazy `-z`); mount state
   from `getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo` only – never touch the mount point.
-  Windows (ADR 0064 addendum 2026-12-14): SSHFS-Win's Cygwin sshfs on WinFsp with the Win32 `ssh.exe` as
-  `ssh_command` (our config + askpass), the mount point must not exist before, mounted = the folder is a directory
+  Windows (ADR 0064 addendum 2026-12-14): SSHFS-Win's Cygwin sshfs on WinFsp with `-o slave`, connected by
+  two pipes to the app's own Win32 `ssh.exe -s … sftp` (our config + askpass; as `ssh_command` it cannot read the socket
+  sshfs gives it – addendum 2026-12-23), the mount point must not exist before, mounted = the folder is a directory
   reparse point (`GetFileAttributesW` only), unmount = end sshfs (no tool). Never `reconnect` there (no master
   → sshfs' ssh would log in again and again): sshfs ending while mounted = lost connection → the app's remount rules.
 - **Dialogs**: askpass/approval windows on all Spaces and over full-screen apps on macOS; Linux/Wayland may refuse to
@@ -253,6 +254,8 @@ general rules in `15-coding.md` apply as well.
   at `/src`, so cargo sees the same paths. After a build in another checkout, files with older mtimes look fresh and
   cargo links stale crates (seen 2026-11-29: `delete_item` "not a member of trait" right after a merge). Before
   checking or building a worktree another checkout built in between: `find rust/crates -name '*.rs' -exec touch {} +`.
+  Compare `date -u` inside and outside first: the clock of Docker Desktop's VM was 57 minutes ahead (2026-12-23), so an
+  edited file looked older than the last build even after a `touch` – then `cargo clean -p <crate>` in the container.
 - Docker helper `rust/docker/linux.sh <cmd>` runs Linux builds/tests headless (Ubuntu 24.04);
   `rust/docker/secret-service-test.sh` runs the Secret Service round trip against a throwaway gnome-keyring. GUI,
   tray, FUSE, uevents and security keys still need a real Linux desktop.
