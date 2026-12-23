@@ -7,6 +7,7 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-23
 
+- **Version 0.17.0** – contains this build and the builds of 2026-12-17 to 2026-12-22 below.
 - **AI assistants: one dialog instead of many** – requests that come together are listed in one dialog with a switch for
   each connection, for databases, logs, files, APIs and remote MCP servers. A connection you did not select in Connect
   starts switched off.

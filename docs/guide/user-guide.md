@@ -21,7 +21,7 @@ Beta · macOS, Linux and Windows (preview). Screenshots show demo data in dark m
 
 MoleCP starts and watches your SSH connections: port forwards to databases and web tools, SFTP mounts, a file browser, terminal sessions and read-only database access – also for AI assistants that speak MCP (Claude, Grok Build (formerly Cursor), GitHub Copilot, Codex, LM Studio, …). It uses the OpenSSH you already have (security keys such as a YubiKey work), asks for passphrases, PINs and passwords in its own dialogs and can keep them in the Keychain.
 
-Everything is organized as **connections**: a connection says *how* you reach something (a host, maybe through a jump host), its **modules** say *what* you do there – terminal, files, mount, database, port forward or a remote MCP server.
+Everything is organized as **connections**: a connection says *how* you reach something (a host, maybe through a jump host), its **modules** say *what* you do there – terminal, files, mount, database, port forward, logs, API or a remote MCP server.
 
 The main window has a **sidebar** with three groups. **Work**: Connect (⌘1), Data (⌘2) and Monitor (⌘3, while switched on). **AI Assistants** (while AI assistants are allowed): Activity (⌘4), Glossary, Data Catalog, Sources (remote MCP servers, APIs, file sources) and Access (what assistants may do, where they are set up). **Setup**: Connections (⌘5 – your connection list, import and export), SSH Export and Requirements. Badges show what needs a look: active tunnels, failing Monitor checks, running assistant calls, tools and API operations waiting for your review (Sources – the same numbers on its **To Review**, Remote Servers and APIs buttons), unsaved connections, a missing tool. On Linux and Windows every shortcut uses Ctrl instead of ⌘. The button at the bottom of the sidebar shows icons only; a narrow window does that by itself. Right click a sidebar item → **Open in New Window** to keep a page in a window of its own, e.g. Monitor next to the Connect page.
 
@@ -512,6 +512,7 @@ MoleCP's MCP server runs inside the app, so an update reaches assistants that ar
 - Pinned host keys: a matching key is trusted without asking, a different one is refused. **Show Pinned Key…** in that warning (and next to a `known_hosts` conflict in Connect) opens the connection in Settings with the pinned key marked – change it only if you know the server's key really changed.
 - Files from colleagues are checked on import: no shell commands, only http/https addresses, names without special characters. Review foreign files before importing them.
 - Databases are read-only for the Data page and AI assistants. Still use a read-only database user where you can.
+- AI assistants use a connection only after you allowed it – once or for every task, as you choose – and never one you blocked for them (section 10, *What assistants ask for, and how often*).
 - Files: AI assistants read only after you allowed access, and never change files. Paths cannot leave the shared folder; local folders on network mounts are refused.
 
 ![Settings → Logins & Keychain → Unlock with](img/unlock-mode.png)
