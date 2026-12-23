@@ -326,9 +326,8 @@ fn hook_commands_find_their_session() {
             .stdout(std::process::Stdio::null());
         command.spawn().unwrap()
     };
-    // both wait for their input
-    let name = if cfg!(windows) { "more" } else { "cat" };
-    let (mut relay, mut report) = (program(name), program(name));
+    // both wait for their input; `sort` is an .exe on Windows too (`more` is a .com file, which is not found)
+    let (mut relay, mut report) = (program("sort"), program("sort"));
     let pid = |child: &std::process::Child| i32::try_from(child.id()).ok();
     handler.session_started(1, pid(&relay));
     handler.session_started(2, None);
