@@ -348,6 +348,7 @@ pub async fn data_table_open(
             pane: Pane::Data,
             query: None,
             open_table: Some(open),
+            start: None,
         };
         super::windows::open_window(&data.0, initial)?;
         return Ok(());
@@ -414,6 +415,7 @@ pub async fn data_query_open(
             pane: Pane::Query,
             query: Some(tab.id.clone()),
             open_table: None,
+            start: None,
         };
         super::windows::open_window(&data.0, initial)?;
         return Ok(SavedQueryDto::from(&tab));

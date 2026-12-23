@@ -277,7 +277,7 @@ pub struct CountDto {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SortKeyDto {
     pub column: String,
     pub descending: bool,
@@ -807,6 +807,23 @@ pub struct DataWindowState {
     /// addendum 2026-12-02). Engine-side: sent to the frontend once, what the frontend sends is ignored.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub open_table: Option<OpenTableEvent>,
+    /// What a tab moved to a window of its own keeps (ADR 0075). Engine-side like `open_table`.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub start: Option<TabStart>,
+}
+
+/// The state of a Data tab that travels with it into another window – in memory only (filters and arguments may hold
+/// personal data).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TabStart {
+    /// Query tab shown in the Query pane
+    pub query: Option<String>,
+    /// Tool of an MCP server and its form
+    pub tool: Option<String>,
+    pub values: BTreeMap<String, String>,
+    pub filter: String,
+    pub order: Vec<SortKeyDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]

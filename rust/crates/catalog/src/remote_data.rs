@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use molecp_core::models::DatabaseEngine;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::catalog::{CatalogColumn, CatalogTable};
@@ -613,30 +614,79 @@ fn string_arg<'a>(props: &'a [Property], names: &[&str]) -> Option<&'a Property>
     })
 }
 
+/// The user's choice for one role of an MCP server in the Data tab (ADR 0075): this tool, or none at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleChoice {
+    Tool(String),
+    Off,
+}
+
+/// Role choices of one MCP server ("Use as Table List" in the Data tab) – `None` = recognized by name and schema.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DataRoles {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tables: Option<RoleChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<RoleChoice>,
+}
+
+impl DataRoles {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How the tool is called as the query tool – `None` when it has no SQL argument or needs more than that. An optional
+/// database argument carries the Query tab's chosen database (else the table names get its prefix –
+/// `molecp_sql::qualify`, 2026-11-26).
+pub fn query_call(tool: &RemoteTool) -> Option<ToolCall> {
+    let props = properties(&tool.schema);
+    let arg = string_arg(&props, QUERY_ARGS)?;
+    let schema = string_arg(&props, SCHEMA_ARGS);
+    let mut allowed = vec![arg.name.as_str()];
+    allowed.extend(schema.map(|s| s.name.as_str()));
+    only_required(&props, &allowed).then(|| ToolCall {
+        tool: tool.name.clone(),
+        argument: Some(arg.name.clone()),
+        schema_argument: schema.map(|s| s.name.clone()),
+    })
+}
+
+/// How the tool is called as the table list – `None` when it needs an argument.
+pub fn list_call(tool: &RemoteTool) -> Option<ToolCall> {
+    only_required(&properties(&tool.schema), &[]).then(|| ToolCall {
+        tool: tool.name.clone(),
+        argument: None,
+        schema_argument: None,
+    })
+}
+
+/// A role: the user's choice wins; a chosen tool that is gone, no longer confirmed or changed its arguments counts as
+/// no choice.
+fn role(
+    tools: &[RemoteTool],
+    choice: Option<&RoleChoice>,
+    names: &[&str],
+    call: fn(&RemoteTool) -> Option<ToolCall>,
+) -> Option<ToolCall> {
+    match choice {
+        Some(RoleChoice::Off) => return None,
+        Some(RoleChoice::Tool(name)) => {
+            if let Some(found) = tools.iter().find(|t| t.name == *name).and_then(call) {
+                return Some(found);
+            }
+        }
+        None => {}
+    }
+    named(tools, names).into_iter().find_map(call)
+}
+
 /// Picks the tools for the Data tab among `tools` (the caller passes only the tools the user confirmed for read).
-pub fn data_tools(tools: &[RemoteTool]) -> DataTools {
-    // an optional database argument carries the Query tab's chosen database (else the table names get its prefix –
-    // `molecp_sql::qualify`, 2026-11-26)
-    let query = named(tools, QUERY_NAMES).into_iter().find_map(|t| {
-        let props = properties(&t.schema);
-        let arg = string_arg(&props, QUERY_ARGS)?;
-        let schema = string_arg(&props, SCHEMA_ARGS);
-        let mut allowed = vec![arg.name.as_str()];
-        allowed.extend(schema.map(|s| s.name.as_str()));
-        only_required(&props, &allowed).then(|| ToolCall {
-            tool: t.name.clone(),
-            argument: Some(arg.name.clone()),
-            schema_argument: schema.map(|s| s.name.clone()),
-        })
-    });
-    let list_tables = named(tools, LIST_NAMES).into_iter().find_map(|t| {
-        let props = properties(&t.schema);
-        only_required(&props, &[]).then(|| ToolCall {
-            tool: t.name.clone(),
-            argument: None,
-            schema_argument: None,
-        })
-    });
+pub fn data_tools(tools: &[RemoteTool], roles: &DataRoles) -> DataTools {
+    let query = role(tools, roles.query.as_ref(), QUERY_NAMES, query_call);
+    let list_tables = role(tools, roles.tables.as_ref(), LIST_NAMES, list_call);
     let describe = named(tools, DESCRIBE_NAMES).into_iter().find_map(|t| {
         let props = properties(&t.schema);
         let table = string_arg(&props, TABLE_ARGS)?;
@@ -996,7 +1046,7 @@ mod tests {
                 "",
             ),
         ];
-        let found = data_tools(&tools);
+        let found = data_tools(&tools, &DataRoles::default());
         assert_eq!(found.query.as_ref().unwrap().tool, "query");
         assert_eq!(found.list_tables.as_ref().unwrap().tool, "list_tables");
         let describe = found.describe.unwrap();
@@ -1010,7 +1060,7 @@ mod tests {
             "query",
             &json!({"properties": {"sql": {"type": "string"}, "database": {"type": "string"}}, "required": ["sql"]}),
             "",
-        )])
+        )], &DataRoles::default())
         .query
         .unwrap();
         assert_eq!(with_db.schema_argument.as_deref(), Some("database"));
@@ -1021,19 +1071,60 @@ mod tests {
         assert_eq!(query_arguments(&with_db, "SELECT 1", None), json!({"sql": "SELECT 1"}));
         assert_eq!(engine(&tools), (DatabaseEngine::Mysql, false));
         // a tool that needs an argument the Data tab can't fill is not used
-        assert!(data_tools(&tools[3..]).query.is_none());
+        assert!(data_tools(&tools[3..], &DataRoles::default()).query.is_none());
         let split = tool(
             "pg_describe_table",
             &json!({"properties": {"schema": {"type": "string"}, "table_name": {"type": "string"}},
                    "required": ["schema", "table_name"]}),
             "PostgreSQL",
         );
-        let found = data_tools(std::slice::from_ref(&split));
+        let found = data_tools(std::slice::from_ref(&split), &DataRoles::default());
         assert_eq!(
             describe_arguments(found.describe.as_ref().unwrap(), "public", "t"),
             json!({"schema": "public", "table_name": "t"})
         );
         assert_eq!(engine(&[split]), (DatabaseEngine::Postgresql, false));
+    }
+
+    #[test]
+    fn chosen_roles() {
+        let tools = [
+            tool("list_tables", &json!({}), ""),
+            tool("get_objects", &json!({"properties": {"kind": {"type": "string"}}}), ""),
+            tool(
+                "search",
+                &json!({"properties": {"q": {"type": "string"}}, "required": ["q"]}),
+                "",
+            ),
+            tool(
+                "get_ticket",
+                &json!({"properties": {"ticket_id": {"type": "string"}}, "required": ["ticket_id"]}),
+                "",
+            ),
+        ];
+        let list = |roles: &DataRoles| data_tools(&tools, roles).list_tables.map(|c| c.tool);
+        let mut roles = DataRoles::default();
+        assert_eq!(list(&roles).as_deref(), Some("list_tables"));
+        roles.tables = Some(RoleChoice::Tool("get_objects".into()));
+        assert_eq!(list(&roles).as_deref(), Some("get_objects"));
+        roles.tables = Some(RoleChoice::Off);
+        assert_eq!(list(&roles), None);
+        // needs an argument, or gone (not confirmed any more): recognized by name again
+        for name in ["get_ticket", "gone"] {
+            roles.tables = Some(RoleChoice::Tool(name.into()));
+            assert_eq!(list(&roles).as_deref(), Some("list_tables"), "{name}");
+        }
+        roles.query = Some(RoleChoice::Tool("search".into()));
+        let query = data_tools(&tools, &roles).query.unwrap();
+        assert_eq!(query_arguments(&query, "SELECT 1", None), json!({"q": "SELECT 1"}));
+        roles.query = Some(RoleChoice::Tool("get_ticket".into()));
+        assert!(data_tools(&tools, &roles).query.is_none(), "no SQL argument");
+
+        roles.tables = Some(RoleChoice::Off);
+        let text = serde_json::to_string(&roles).unwrap();
+        assert_eq!(text, r#"{"tables":"off","query":{"tool":"get_ticket"}}"#);
+        assert_eq!(serde_json::from_str::<DataRoles>(&text).unwrap(), roles);
+        assert!(serde_json::from_str::<DataRoles>("{}").unwrap().is_empty());
     }
 
     #[test]

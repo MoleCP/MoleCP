@@ -246,7 +246,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0074), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
-| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows`, `mcp_tools` (tool browser) |
+| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
 Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, Setup = Connections / SSH Export /
@@ -257,6 +257,8 @@ Connect (ADR 0072): one state / menu implementation for rows, "Running now" and 
 `lib/connectState.ts`, `connectMenus.ts`, `connectActions.ts` – every action must stay reachable without the pane;
 favorites (ADR 0074): `lib/favorites.ts` (`favModules` = twin of Rust `modules_of`), `favoriteProgress.ts` (rows per module), `favoriteEdit.ts`,
 `favoriteDrag.ts` (pointer drag onto tiles / the editor), `components/connect/Favorite*.vue`;
+Data page (ADR 0075): `stores/dataTabs.ts` (tabs of a window; engine calls take the window id `browser.host`, never the tab's),
+`components/data/DataView.vue` (strip + sidebars + bodies), `lib/toolJump.ts`;
 PanelView with `lib/panelSearch.ts` and `lib/favoriteProgress.ts`, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
 contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
@@ -293,14 +295,14 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
   extra groups (`extraCategories`), ignored Requirements (`ignoredRequirements`: tool ids without the Attention warning), update check (`updateCheck` default on – ADR 0057; What's new window `updatePopup` default on, `updateShown` = the
   version it was shown for), Monitor (`monitorEnabled` default off, `monitorMcp` default on – ADR 0058), changes proposed by AI assistants (`aiChanges { connections, monitor, glossary }`, all default off – ADR 0065), menu bar panel (`panel { recent 3, copyButton, lockKey, aiRunning, networkBanner, statusIcon, hotkey }` – ADR 0071), recent connections (`recentConnections`, written by the app only), `appearance` (`system` default / `light` / `dark` – `data-theme` on every window,
-  `lib/theme.ts`), remote MCP review and write access (`mcpRemote` – ADR 0034), AI file access
+  `lib/theme.ts`), remote MCP review, write access and Data tab roles (`mcpRemote` – ADR 0034, 0075), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), parallel MCP calls (`mcpParallel { enabled, overall 4, perServer 2, maxCalls 16, waitSeconds 60 }` – ADR 0068), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate (file, Keychain or Windows store) / key / own CA per module – ADR 0060, 0070), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
-  `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
+  `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataTabs` = the main window's Data tabs and `dataToolJumps`, names only – ADR 0075, `dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.

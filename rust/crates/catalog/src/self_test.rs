@@ -277,7 +277,7 @@ fn remote_gateway(c: &mut Checks) {
 /// MCP servers in the Data tab (ADR 0036): only callable tools are used, answers become rows, forms check input.
 fn remote_data(c: &mut Checks) {
     use crate::remote::RemoteTool;
-    use crate::remote_data::{answer, arguments, data_tools, form};
+    use crate::remote_data::{DataRoles, RoleChoice, answer, arguments, data_tools, form};
     let tool = |name: &str, schema: serde_json::Value| RemoteTool {
         name: name.into(),
         description: String::new(),
@@ -294,10 +294,19 @@ fn remote_data(c: &mut Checks) {
             json!({"properties": {"token": {"type": "string"}}, "required": ["token"]}),
         ),
     ];
-    let found = data_tools(&tools);
+    let found = data_tools(&tools, &DataRoles::default());
     c.expect(
         found.query.is_some_and(|q| q.argument.as_deref() == Some("sql")) && found.list_tables.is_none(),
         "remote data: tools needing arguments the Data tab can't fill are not used",
+    );
+    let chosen = DataRoles {
+        tables: Some(RoleChoice::Tool("rebuild_cache".into())),
+        query: Some(RoleChoice::Off),
+    };
+    let found = data_tools(&tools, &chosen);
+    c.expect(
+        found.query.is_none() && found.list_tables.is_none(),
+        "remote data: a chosen tool outside the tools confirmed for read is not used",
     );
     let rows = answer(&json!({"content": [{"type": "text", "text": "a\tb\n1\tNULL"}]})).table;
     c.expect(
@@ -343,7 +352,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 29);
+        assert_eq!(c.results.len(), 30);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

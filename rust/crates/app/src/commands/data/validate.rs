@@ -2,6 +2,8 @@
 //! from the frontend are UTF-16 code units (JS string indices); the SQL crate works in the same unit, so they are
 //! only checked against the text's UTF-16 length here, never turned into byte offsets by hand.
 
+use std::collections::BTreeMap;
+
 use molecp_core::models::DatabaseEngine;
 use molecp_data::TunnelInfo;
 use molecp_data::browser::{DataContext, Source};
@@ -20,6 +22,8 @@ pub const MAX_NAME: usize = 1024;
 pub const MAX_ORDER: usize = 64;
 /// Values of one quick filter / selected rows.
 pub const MAX_VALUES: usize = 100_000;
+/// Arguments of one tool call at most.
+const MAX_ARGUMENTS: usize = 100;
 
 /// Length of a text in UTF-16 code units (`CodeMirror` / JS string length).
 pub fn utf16_len(text: &str) -> usize {
@@ -50,6 +54,18 @@ pub fn text(what: &str, value: &str, max: usize, multiline: bool) -> Result<(), 
         .any(|c| c.is_control() && !(multiline && matches!(c, '\n' | '\r' | '\t')));
     if bad {
         return Err(CommandError::input(format!("{what} contains control characters")));
+    }
+    Ok(())
+}
+
+/// Arguments of a tool form: field → text.
+pub fn arguments(values: &BTreeMap<String, String>) -> Result<(), CommandError> {
+    if values.len() > MAX_ARGUMENTS {
+        return Err(CommandError::input("Too many arguments"));
+    }
+    for (name, value) in values {
+        text("Argument", name, MAX_NAME, false)?;
+        text("Value", value, MAX_SQL, true)?;
     }
     Ok(())
 }

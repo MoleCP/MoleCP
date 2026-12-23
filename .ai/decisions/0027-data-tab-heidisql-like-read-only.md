@@ -140,3 +140,5 @@ virtualized columns (`ResultGrid.vue`). PostgreSQL is untested end to end (no se
   in a free query do not count: an unknown column there may belong to another table of the list. A name the list
   does not know (a typo) never reads the list. The age of the list is shown below the filter field (orange after a
   day).
+**Addendum 2026-12-23 – tabs after all (ADR 0075):** the Data page and every Data window have tabs, each with its own
+connection; the rejection above ("windows can be put side by side") is superseded. Several windows stay possible.

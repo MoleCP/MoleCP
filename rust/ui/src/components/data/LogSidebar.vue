@@ -95,7 +95,7 @@ function fileMenu(event: MouseEvent, f: LogFileInfo) {
 </script>
 
 <template>
-  <div class="d-col" style="flex: none; gap: 6px; padding: 0 8px 8px">
+  <div class="d-col" style="flex: none; gap: 6px; padding: 8px">
     <div v-if="busyText" class="d-row d-caption d-muted"><span class="d-spinner" style="width: 9px; height: 9px" /> {{ busyText }}</div>
     <div v-else-if="connected" class="d-row d-caption" style="gap: 4px">
       <span class="d-row d-ellipsis" style="color: var(--d-ok); gap: 4px"><DIcon name="dot" :size="9" fill /> Session open{{ modeText ? ` · ${modeText}` : "" }}</span>
