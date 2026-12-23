@@ -70,7 +70,7 @@ fn main() {
     // MCP clients start the AppImage itself with `--mcp` (its mount path `/tmp/.mount_…` changes with every start, so
     // the bundled molecp-cli cannot be registered – 2026-11-29): hand over to it before anything of the app starts.
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--mcp") {
+    if args.first().is_some_and(|a| a == "--mcp" || a == "--claude-hook") {
         let cli = std::env::current_exe().ok().and_then(|exe| {
             exe.parent()
                 .map(|dir| dir.join(molecp_platform::tools::executable_name("molecp-cli")))

@@ -213,10 +213,10 @@ const endItems = computed<MenuItem[]>(() => {
       action: () => void o.run(api.closeAllTerminals),
     },
     {
-      label: `End AI access${n(c.aiOpen)}`,
+      label: `End AI access${n(aiAccess.value)}`,
       icon: "sparkles",
-      disabled: !c.aiOpen,
-      tip: "AI assistants can no longer read any log or file source until access is given again",
+      disabled: !aiAccess.value,
+      tip: "AI assistants ask again; log and file sources are closed for them until access is given again",
       action: () => void o.run(api.aiEndAll),
     },
     { divider: true },
@@ -224,15 +224,16 @@ const endItems = computed<MenuItem[]>(() => {
   ];
   return items;
 });
+const aiAccess = computed(() => counts.value.aiOpen || (o.data?.aiGrants.length ?? 0));
 const anyUp = computed(() => {
   const c = counts.value;
-  return c.activeTunnels + c.mounted + c.terminalsReady + c.aiOpen > 0;
+  return c.activeTunnels + c.mounted + c.terminalsReady + aiAccess.value > 0;
 });
 /** One after another, like the single items – mounts after the tunnels, terminals last. */
 function endEverything() {
   const c = counts.value;
   void o.run(async () => {
-    if (c.aiOpen) await api.aiEndAll();
+    if (aiAccess.value) await api.aiEndAll();
     if (c.activeTunnels) await api.disconnectAll();
     if (c.mounted) await api.unmountAll();
     if (c.terminalsReady) await api.closeAllTerminals();

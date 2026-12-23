@@ -43,7 +43,11 @@ pub const INSTRUCTIONS: &str = "Read-only access to the databases of the servers
     in list_servers must only be used when the user names them. list_servers and find_data only cover the servers \
     the user selected for Connect in the app; other servers in MoleCP are used only when the user names them \
     (the user may have no access to them). If a tunnel is not connected, call connect_server – the user has to \
-    approve it in the app and log in with the security key. Never open tunnels the user did not ask for. When a \
+    approve it in the app and log in with the security key. Name everything the task needs in one call \
+    (servers: [...]) – the user then answers one dialog instead of several; ask for logs and files right along with \
+    it (parallel calls are collected in the same dialog). The user may allow access for one task only: after the \
+    next message a tool may ask again – that is normal, just call it. When the user refused or blocked a server, \
+    continue without it and do not ask again. Never open tunnels the user did not ask for. When a \
     connected server's catalog is missing, old or lacks a table that exists, call refresh_catalog for it. Only \
     read-only statements are allowed. PostgreSQL servers: the catalog names tables database.schema.table – pass the \
     database to query and use schema.table in the SQL. MongoDB servers (engine MongoDB in list_servers): the sql \
@@ -118,11 +122,13 @@ pub fn tools() -> Value {
         },
         {
             "name": "connect_server",
-            "description": "Asks the user to open the tunnel to a server. The app shows an approval dialog; after approval the user logs in with the security key (PIN and touch). Waits up to 3 minutes for the tunnel. Only call it when the user's request needs this server.",
+            "description": "Asks the user for access to one or several servers and opens their tunnels. The app shows one dialog with a switch per server; after that the user logs in with the security key (PIN and touch). Waits up to 3 minutes for the tunnels. Name all servers the task needs in one call (servers) and only those; the answer has one line per server.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"server": {"type": "string", "description": "Server id or alias from list_servers"}},
-                "required": ["server"],
+                "properties": {
+                    "servers": {"type": "array", "items": {"type": "string"}, "maxItems": 20, "description": "Server ids or aliases from list_servers – everything the task needs"},
+                    "server": {"type": "string", "description": "One server (instead of servers)"},
+                },
             },
             "annotations": {"readOnlyHint": true, "openWorldHint": true},
         },
@@ -185,7 +191,7 @@ pub fn in_connect(servers: &[Value]) -> Vec<Value> {
 
 /// Put in front of the answer when Claude uses a server by name that the user did not select for Connect.
 pub fn not_in_connect_note(server: &Value) -> String {
-    if json_bool(server, "connect") != Some(false) {
+    if json_bool(server, "blocked") == Some(true) || json_bool(server, "connect") != Some(false) {
         return String::new();
     }
     format!(
@@ -265,7 +271,13 @@ pub fn list_text(
         if let Some(detail) = json_str(server, "detail") {
             let _ = write!(status, " ({detail})");
         }
-        let usage = if source.explicit { "explicit only" } else { "any" };
+        let usage = if json_bool(server, "blocked").unwrap_or(false) {
+            "blocked by the user for AI assistants"
+        } else if source.explicit {
+            "explicit only"
+        } else {
+            "any"
+        };
         let mut database = json_str(server, "engine").unwrap_or("MySQL").to_owned();
         if let Some(forward) = json_str(server, "forward") {
             let _ = write!(database, " via forward {forward}");
@@ -303,9 +315,9 @@ pub fn unknown_server(name: Option<&Value>) -> String {
 pub enum ToolCall {
     /// Finished answer.
     Answer(Answer),
-    /// Ask the app to connect (`connect_answer`, then poll with `connect_poll`); every resulting text – also
+    /// Ask the app for one or several servers (`connect_answer`, then poll with `connect_poll`); every text – also
     /// `NOT_RUNNING` – gets `prefix` (the not-in-Connect note) in front.
-    Connect { server: Value, prefix: String },
+    Connect(Vec<ConnectTarget>),
     /// Run the query in the app (`query_request` / `query_answer`); every resulting text – also errors – gets
     /// `prefix` (the team rules) in front.
     Query { server: Value, prefix: String },
@@ -418,18 +430,8 @@ pub fn dispatch(name: &str, arguments: &Value, ctx: &CallContext<'_>) -> ToolCal
             }
         }
         "connect_server" => {
-            let Some(server) = find_server(arguments.get("server"), &servers) else {
-                return ToolCall::Answer(Answer::error(unknown_server(arguments.get("server"))));
-            };
-            let prefix = not_in_connect_note(server);
-            if json_str(server, "status") == Some("connected") {
-                let id = json_str(server, "id").unwrap_or_default();
-                return ToolCall::Answer(Answer::ok(format!("{prefix}{id} is already connected.")));
-            }
-            ToolCall::Connect {
-                server: server.clone(),
-                prefix,
-            }
+            // always through the app, also for a connected server: the user may allow access per task (ADR 0076)
+            ToolCall::Connect(connect_targets(arguments, &servers))
         }
         "query" => {
             let Some(server) = find_server(arguments.get("server"), &servers) else {
@@ -561,15 +563,47 @@ pub fn refresh_text(id: &str, schema: &ServerSchema) -> String {
     text
 }
 
+/// One name of a `connect_server` call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectTarget {
+    Server { server: Value, prefix: String },
+    Unknown(String),
+}
+
+/// The names of a `connect_server` call: `servers`, else `server` (at most 20, each once).
+fn connect_targets(arguments: &Value, servers: &[Value]) -> Vec<ConnectTarget> {
+    let names: Vec<Option<&Value>> = match arguments.get("servers").and_then(Value::as_array) {
+        Some(list) if !list.is_empty() => list.iter().take(20).map(Some).collect(),
+        _ => vec![arguments.get("server")],
+    };
+    let mut targets: Vec<ConnectTarget> = Vec::new();
+    for name in names {
+        let target = match find_server(name, servers) {
+            Some(server) => ConnectTarget::Server {
+                server: server.clone(),
+                prefix: not_in_connect_note(server),
+            },
+            None => ConnectTarget::Unknown(unknown_server(name)),
+        };
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    targets
+}
+
 /// Seconds `connect_server` waits for the tunnel after the approval (polling every 0.5 s).
 pub const CONNECT_TIMEOUT_SECS: u64 = 180;
 
 /// Request for the control socket to connect a server.
-pub fn connect_request(id: &str) -> Value {
-    json!({"op": "connect", "server": id})
+pub fn connect_request(ids: &[&str]) -> Value {
+    match ids {
+        [id] => json!({"op": "connect", "server": id}),
+        _ => json!({"op": "connect", "servers": ids}),
+    }
 }
 
-/// Reply of the app to the connect request: `Some` = finished (error or denied), `None` = approved → wait.
+/// Reply of the app for one server: `Some` = finished (error or refused), `None` = allowed → wait for the tunnel.
 pub fn connect_answer(id: &str, answer: &Value) -> Option<Answer> {
     if let Some(error) = json_str(answer, "error") {
         return Some(Answer::error(error));
@@ -577,11 +611,14 @@ pub fn connect_answer(id: &str, answer: &Value) -> Option<Answer> {
     if json_str(answer, "result") != Some("denied") {
         return None;
     }
+    if let Some(text) = json_str(answer, "text") {
+        return Some(Answer::error(text));
+    }
     if json_bool(answer, "recent") == Some(true) {
         return Some(Answer::error(format!(
             "The user denied the connection to {id} less than a minute ago, so no dialog was shown this time. Tell \
              the user; if they want the connection, call connect_server again after a minute – they then have to \
-             click “Connect” in the dialog of MoleCP."
+             allow it in the dialog of MoleCP."
         )));
     }
     Some(Answer::error(format!(
@@ -674,15 +711,34 @@ mod tests {
              a/mysql2\tsales\tA2/mysql2\tMySQL via forward mysql2\toff\tconnected\tnone\tany\n\
              (1 more server(s) in MoleCP are not selected for Connect – use them only when the user names them.)"
         );
-        let ToolCall::Connect { server, prefix } = dispatch("connect_server", &json!({"server": " B "}), &ctx) else {
+        let ToolCall::Connect(targets) = dispatch("connect_server", &json!({"server": " B "}), &ctx) else {
+            panic!()
+        };
+        let [ConnectTarget::Server { server, prefix }] = targets.as_slice() else {
             panic!()
         };
         assert_eq!(server["id"], "b");
         assert!(prefix.starts_with("Note: b is not selected for Connect"));
-        let ToolCall::Answer(done) = dispatch("connect_server", &json!({"server": "a2"}), &ctx) else {
+        // an open tunnel is asked for too – the mode decides whether the user sees a dialog (ADR 0076)
+        let ToolCall::Connect(targets) = dispatch("connect_server", &json!({"servers": ["a2", "nope"]}), &ctx) else {
             panic!()
         };
-        assert_eq!(done.text, "a is already connected.");
+        let [ConnectTarget::Server { server, prefix }, ConnectTarget::Unknown(text)] = targets.as_slice() else {
+            panic!()
+        };
+        assert_eq!((&server["id"], prefix.as_str()), (&json!("a"), ""));
+        assert!(text.starts_with("Unknown server “nope”"), "{text}");
+        let blocked = json!({"ok": true, "enabled": true, "servers": [
+            {"id": "a", "aliases": ["a"], "status": "connected", "connect": true, "blocked": true}]});
+        let blocked = CallContext { info: &blocked, ..ctx };
+        let ToolCall::Answer(list) = dispatch("list_servers", &json!({}), &blocked) else {
+            panic!()
+        };
+        assert!(
+            list.text.ends_with("blocked by the user for AI assistants"),
+            "{}",
+            list.text
+        );
         let ToolCall::Query { server, .. } = dispatch("query", &json!({"server": "a2/MYSQL2"}), &ctx) else {
             panic!()
         };

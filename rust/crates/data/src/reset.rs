@@ -35,6 +35,8 @@ pub struct Paths {
     pub desktop_icon: PathBuf,
     /// AI clients and the file that holds our entry (`registration::Client` – the one list of clients).
     pub clients: Vec<(Client, PathBuf)>,
+    /// Claude Code's settings with our hooks (ADR 0076).
+    pub claude_settings: PathBuf,
 }
 
 impl Paths {
@@ -62,6 +64,7 @@ impl Paths {
             desktop_entry: molecp_platform::desktop::entry_path(),
             desktop_icon: molecp_platform::desktop::icon_path(256),
             clients: Client::ALL.into_iter().map(|c| (c, c.config())).collect(),
+            claude_settings: crate::registration::claude_settings(),
         }
         .only_linux_desktop(linux)
     }
@@ -108,6 +111,7 @@ enum Action {
         config: PathBuf,
         conf_d: PathBuf,
     },
+    ClaudeHook(PathBuf),
     McpEntry(Client, PathBuf, ConfigFormat),
 }
 
@@ -349,6 +353,14 @@ fn entry_steps(ctx: &Context, steps: &mut Vec<Step>, manual: &mut Vec<Manual>) {
             }
         }
     }
+    if crate::registration::has_hook_entry(&p.claude_settings) {
+        steps.push(Step {
+            title: "Hooks in Claude Code".into(),
+            detail: tilde(&p.claude_settings),
+            bytes: 0,
+            action: Action::ClaudeHook(p.claude_settings.clone()),
+        });
+    }
     if let Some(autostart) = p.autostart.as_ref().filter(|a| exists(a)) {
         steps.push(Step {
             title: "Open at login".into(),
@@ -478,6 +490,7 @@ fn execute(action: &Action, ctx: &Context, hooks: &Hooks<'_>) -> Result<(), Stri
             Ok(())
         }
         Action::SshExport { output, config, conf_d } => ssh_export(output, config, conf_d, &ctx.paths.ssh_dir),
+        Action::ClaudeHook(path) => crate::registration::set_hook(path, false).map(|_| ()),
         Action::McpEntry(client, path, format) => {
             if ctx.claude_desktop_running && *client == Client::ClaudeDesktop {
                 return Err("Claude Desktop is running – quit it and remove the MoleCP entry in its settings".into());
@@ -550,6 +563,7 @@ mod tests {
                     (Client::ClaudeCode, h.join(".claude.json")),
                     (Client::Codex, h.join(".codex/config.toml")),
                 ],
+                claude_settings: h.join(".claude/settings.json"),
             },
             cli_binary: "/opt/MoleCP/molecp-cli".into(),
             own_pid: 1,

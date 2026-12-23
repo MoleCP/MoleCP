@@ -16,7 +16,7 @@ import type {
   BrowserRef,
   BrowserState,
   DatabaseLogin,
-  Dialog,
+  AiGrantView, Dialog,
   DraftsPayload,
   EngineEvent,
   ExportServer,
@@ -174,6 +174,7 @@ const settings: Settings = {
   launchAtLogin: true,
   launchAtLoginApplied: true,
   mcpEnabled: true,
+  aiAskMode: "once",
   fileCatalogMaxAgeHours: 24,
   fileReadMaxMb: 10,
   logMaxTransferMb: 200,
@@ -528,6 +529,9 @@ function overview(): Overview {
     networkRun,
     waitingForUnlock: unlockedUntil === null ? [...waitingForUnlock] : [],
     recent: structuredClone(recent),
+    aiAskMode: settings.aiAskMode,
+    aiGrants: settings.aiAskMode === "once" ? [] : structuredClone(aiGrants),
+    aiBlocked: [...aiBlocked].map(([connection, since]) => ({ connection, since })),
   };
 }
 
@@ -1042,6 +1046,22 @@ function transfer(r: BrowserRef, title: string, total: number, done: () => void)
   }, 250);
 }
 
+// ---------------------------------------------------------------- AI access (ADR 0076)
+let aiGrants: AiGrantView[] = [
+  { connection: "stats1", client: "Claude Code", titles: ["stats1"], closes: false, until: null },
+  { connection: "shop-db1", client: "Claude Code", titles: ["shop-db1"], closes: true, until: null },
+];
+const aiBlocked = new Map<string, number>([["bi-dwh1", Math.floor(Date.now() / 1000) - 600]]);
+
+/** Dialog 31: a third request joins 2.5 s after it opened. */
+let joining = false;
+function joinRequest() {
+  const d = dialogs.get(31);
+  if (d?.kind !== "accessRequests") return;
+  d.items.push({ id: 3, kind: "mcp", title: "team-mcp · common", detail: "Remote MCP server, reached without a tunnel", open: false, warning: null, note: null, fresh: true });
+  emit({ kind: "dialogChanged", id: 31 });
+}
+
 // ---------------------------------------------------------------- dialogs
 const dialogs = new Map<number, Dialog>([
   [1, { id: 1, kind: "secret", secretKind: "pin", title: "Security key PIN", headline: "1/2 Jump host SalesJump",
@@ -1051,7 +1071,8 @@ const dialogs = new Map<number, Dialog>([
     fingerprint: "SHA256:p1Rk2f7bJm0Qc3Xz9vYwT5nL8sA4dE6gH1jK2lM3nO4" }],
   [3, { id: 3, kind: "touch", headline: "1/2 Jump host SalesJump – then stats1",
     text: "Confirm user presence for key ED25519-SK SHA256:qWv1Lm3Xp8Rt2Yz6Bc9Df4Gh7Jk0Mn5Pq8St1Vw4Xy7" }],
-  [4, { id: 4, kind: "mcpApproval", requester: "claude-code", server: "stats1", group: "sales", notInConnect: false }],
+  [4, { id: 4, kind: "accessRequests", requester: "Claude Code", mode: "once", timed: false, items: [
+    { id: 1, kind: "database", title: "stats1", detail: "sales · MySQL, read-only queries", open: false, warning: null, note: null, fresh: false }] }],
   [5, { id: 5, kind: "secret", secretKind: "password", title: "Password", headline: "partner-sftp1 (SFTP)",
     message: "(partner_upload@partner-sftp.example.com) Password:", canRemember: true, prefilled: true }],
   [6, { id: 6, kind: "code", title: "One-time code", headline: "ml-train1", message: "Verification code:\n\nOne-time codes are never saved." }],
@@ -1062,8 +1083,16 @@ const dialogs = new Map<number, Dialog>([
     message: "Enter passphrase for key '/Users/demo/.ssh/id_ed25519':", canRemember: true, prefilled: false }],
   [10, { id: 10, kind: "confirm", icon: "app", message: "Unlock the saved SSH passwords, key passphrase and PIN?" }],
   [11, { id: 11, kind: "mcpLogin", requester: "claude-code", server: "team-mcp · common" }],
-  [12, { id: 12, kind: "fileAccess", requester: "Claude Code", source: "reports-sftp1 · files", note: null }],
-  [16, { id: 16, kind: "logAccess", requester: "Claude Code", source: "web1 · access", note: "IP addresses are masked in the answers for this log." }],
+  [12, { id: 12, kind: "accessRequests", requester: "Claude Code", mode: "close", timed: false, items: [
+    { id: 1, kind: "database", title: "shop-db1", detail: "sales · MySQL, read-only queries", open: false, warning: null, note: null, fresh: false },
+    { id: 2, kind: "database", title: "stats1", detail: "sales · PostgreSQL, read-only queries", open: true, warning: null, note: null, fresh: false },
+    { id: 3, kind: "logs", title: "web1 · access", detail: "Server log, evaluated on the server", open: false, warning: null, note: "IP addresses are masked in the answers for this log.", fresh: false },
+    { id: 4, kind: "database", title: "finance-db1", detail: "finance · MySQL, read-only queries", open: false, warning: "Not selected in Connect – you may not have access.", note: null, fresh: false }] }],
+  [16, { id: 16, kind: "accessRequests", requester: "Claude Desktop", mode: "close", timed: true, items: [
+    { id: 1, kind: "logs", title: "web1 · access", detail: "Server log, evaluated on the server", open: true, warning: null, note: "IP addresses are masked in the answers for this log.", fresh: false }] }],
+  [31, { id: 31, kind: "accessRequests", requester: "Claude Code", mode: "task", timed: false, items: [
+    { id: 1, kind: "database", title: "shop-db1", detail: "sales · MySQL, read-only queries", open: false, warning: null, note: null, fresh: false },
+    { id: 2, kind: "files", title: "reports-sftp1 · files", detail: "Files over SFTP", open: false, warning: null, note: null, fresh: false }] }],
   [13, { id: 13, kind: "fileSummaries", requester: "Claude Code", source: "Local · Team Dropbox", first: true }],
   [14, { id: 14, kind: "unlockPassword", context: "Tunnel stats1 (2/2 via SalesJump)", wrong: false, keychain: true, confirmOnly: false }],
   [15, { id: 15, kind: "unlockPassword", context: "MCP query on bi-dwh1", wrong: true, keychain: false, confirmOnly: false }],
@@ -1413,7 +1442,18 @@ const handlers: Record<string, (a: Args) => unknown> = {
     (a["ids"] as string[]).forEach((id) => aiStates.delete(id));
     changed();
   },
+  ai_end_connection: (a) => {
+    aiGrants = aiGrants.filter((g) => g.connection !== str(a, "connection"));
+    changed();
+  },
+  ai_block: (a) => {
+    if (a["blocked"]) aiBlocked.set(str(a, "connection"), Math.floor(Date.now() / 1000));
+    else aiBlocked.delete(str(a, "connection"));
+    aiGrants = aiGrants.filter((g) => !aiBlocked.has(g.connection));
+    changed();
+  },
   ai_end_all: () => {
+    aiGrants = [];
     aiStates.clear();
     changed();
   },
@@ -1964,9 +2004,16 @@ const handlers: Record<string, (a: Args) => unknown> = {
   browser_drag_drop: () => undefined,
   browser_set_selection: () => undefined,
 
-  dialog_get: (a) => dialogs.get(Number(a["id"])) ?? null,
+  dialog_get: (a) => {
+    const id = Number(a["id"]);
+    if (id === 31 && !joining) {
+      joining = true;
+      later(2500, joinRequest);
+    }
+    return structuredClone(dialogs.get(id)) ?? null;
+  },
   dialog_answer: (a) => {
-    console.info("[mock] dialog answer", a["id"], (a["answer"] as { kind: string }).kind);
+    console.info("[mock] dialog answer", a["id"], (a["answer"] as { kind: string }).kind, "items" in (a["answer"] as object) ? JSON.stringify(a["answer"]) : "");
     dialogs.delete(Number(a["id"]));
   },
 };

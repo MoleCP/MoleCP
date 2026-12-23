@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use molecp_catalog::ai_access::{AccessAnswer, AccessDialog};
 pub use molecp_engine::files::StreamEnd;
 use molecp_engine::servers::Catalog;
 use molecp_engine::settings::Settings;
@@ -56,6 +57,14 @@ pub trait TunnelInfo: Send + Sync {
     fn forward_port(&self, id: &str, index: usize) -> Option<u16>;
     /// Starts the tunnel through the normal path (queue, askpass, status) – only after the user's approval or click.
     fn connect(&self, id: &str);
+    /// Ends a tunnel an AI assistant opened (ADR 0076, "then disconnect").
+    fn disconnect(&self, id: &str) {
+        let _ = id;
+    }
+    /// The user works over this tunnel (Data tab): an AI assistant's task must not close it (ADR 0076).
+    fn note_user(&self, tunnel: &str) {
+        let _ = tunnel;
+    }
     /// Why connections cannot be started right now (user name missing, connections.yaml broken, …).
     fn connection_blocker(&self) -> Option<String>;
     /// The app's remote file sessions – `SQLite` modules read their file through them (ADR 0052).
@@ -167,16 +176,24 @@ pub struct ProposalAnswer {
     pub option: bool,
 }
 
-/// The approval dialog before an MCP client opens a tunnel (ADR 0015): no Return/Escape shortcuts, on all Spaces.
+/// The dialogs before an AI assistant gets something (ADR 0015, 0076): no Return/Escape shortcuts, on all Spaces.
 pub trait Approver: Send + Sync {
-    /// `client`: "Claude Code", "Cursor", … (`None` = unknown MCP client); `note`: extra text for the dialog, e.g.
-    /// "srv-x is not selected in the Connect tab, so you may not have access to it." (ADR 0025). Blocks until the user decided.
-    fn ask_tunnel_approval(
-        &self,
-        server: &molecp_core::models::ServerEntry,
-        client: Option<&str>,
-        note: Option<&str>,
-    ) -> bool;
+    /// The collected requests of one assistant session (ADR 0076): one dialog with a switch per connection. Blocks
+    /// until the user decided; default: nothing is allowed.
+    fn ask_access(&self, session: u64, dialog: &AccessDialog) -> AccessAnswer {
+        let _ = (session, dialog);
+        AccessAnswer::default()
+    }
+
+    /// Another request joined the open dialog of the session.
+    fn update_access(&self, session: u64, dialog: &AccessDialog) {
+        let _ = (session, dialog);
+    }
+
+    /// The assistant is gone: the session's dialog closes.
+    fn withdraw_access(&self, session: u64) {
+        let _ = session;
+    }
 
     /// Before every call of a remote MCP tool the user classified as writing (ADR 0034). `server`: "connection ·
     /// module", `arguments`: the call's arguments as JSON text. Blocks until decided; default: not allowed.
@@ -197,18 +214,6 @@ pub trait Approver: Send + Sync {
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
         let _ = (server, client);
         false
-    }
-
-    /// An AI assistant asks for access to a file source (ADR 0037): like a tunnel approval. Default: not allowed.
-    fn ask_file_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
-        let _ = (source, client, note);
-        false
-    }
-
-    /// An AI assistant asks for access to a log source (ADR 0062): like file access. Default: the file access dialog
-    /// with the log's title.
-    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
-        self.ask_file_access(&format!("log {source}"), client, note)
     }
 
     /// An AI assistant wants to store a file summary. `first`: nothing chosen yet – the one-time dialog with

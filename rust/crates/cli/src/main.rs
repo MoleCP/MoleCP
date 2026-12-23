@@ -10,13 +10,15 @@
 //! molecp-cli --self-test                       (built-in checks, used by tests/regression.sh)
 //! molecp-cli --mcp                             (MCP for Claude Code / Claude Desktop / Codex …: a relay from stdin/stdout
 //!                                          to the MCP server inside the running app – ADR 0069)
+//! molecp-cli --claude-hook add|remove          (adds / removes the hooks in ~/.claude/settings.json that tell MoleCP when
+//!                                          a task of Claude Code ends – part of the copied setup command, ADR 0076)
 //! molecp-cli --collect-catalog <server> --port <local port> --user <db user> [--postgres] [--database name]
 //!                                         (collects the data catalog through an open tunnel and saves it;
 //!                                          password: environment variable MOLECP_DB_PASSWORD, never an argument)
 //! molecp-cli --reset cache|all [--dry-run]     (Reset, ADR 0039: cache = what the app rebuilds; all = every file,
 //!                                          setting, secret and entry of MoleCP – only while the app does not run)
 //! ```
-//! Apart from `--collect-catalog` (catalog file) and `--reset` it writes nothing, only prints to stdout. Any other "--" option
+//! Apart from `--collect-catalog` (catalog file), `--claude-hook` and `--reset` it writes nothing, only prints to stdout. Any other "--" option
 //! exits with 2 – it must never fall through to starting something else (an unknown option once started a second
 //! GUI instance that took over the running app's sockets).
 
@@ -47,6 +49,7 @@ const OPTIONS: &[&str] = &[
     "--postgres",
     "--database",
     "--mcp",
+    "--claude-hook",
     "--reset",
     "--dry-run",
 ];
@@ -78,6 +81,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if args.iter().any(|a| a == "--mcp") {
         return Ok(mcp());
+    }
+    if args.iter().any(|a| a == "--claude-hook") {
+        return claude_hook(value_of("--claude-hook", args).unwrap_or_default());
     }
     if args.iter().any(|a| a == "--reset") {
         return reset(value_of("--reset", args).unwrap_or_default(), args);
@@ -113,7 +119,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     output::err(
         "Usage: molecp-cli --print <ids> [--servers f] [--user u] [--app-internal] | --render-yaml <f> | \
-         --render-glossary <f> | --render-monitors <f> | --print-topology <f> | --self-test | --mcp | --collect-catalog <server> --port <p> --user <u> | \
+         --render-glossary <f> | --render-monitors <f> | --print-topology <f> | --self-test | --mcp | --claude-hook add|remove | --collect-catalog <server> --port <p> --user <u> | \
          --reset cache|all [--dry-run]",
     );
     Ok(ExitCode::from(2))
@@ -293,6 +299,29 @@ fn print_config(names: &str, args: &[String]) -> Result<ExitCode, String> {
         &time::local_timestamp(time::unix_now()),
     );
     output::out(&text);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `--claude-hook add|remove`: the user runs it with the copied setup command.
+fn claude_hook(action: &str) -> Result<ExitCode, String> {
+    use molecp_data::registration::{claude_settings, set_hook};
+    let on = match action {
+        "add" => true,
+        "remove" => false,
+        _ => {
+            output::err("Usage: molecp-cli --claude-hook add|remove");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let changed = set_hook(&claude_settings(), on)?;
+    output::out(match (on, changed) {
+        (true, true) => {
+            "MoleCP: Claude Code now reports when a task ends (~/.claude/settings.json). Restart running sessions once.\n"
+        }
+        (true, false) => "MoleCP: Claude Code already reports when a task ends.\n",
+        (false, true) => "MoleCP: the hooks were removed from ~/.claude/settings.json.\n",
+        (false, false) => "MoleCP: no hooks of MoleCP in ~/.claude/settings.json.\n",
+    });
     Ok(ExitCode::SUCCESS)
 }
 

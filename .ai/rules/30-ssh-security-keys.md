@@ -143,7 +143,7 @@
   the read limit (`fileReadMaxMb` / module `max-file-size`, addendum 2026-11-29); above it metadata only.
 - Local folders: no symbolic links below the root (`no_symlink_below` in `molecp_data::files`, ADR 0046) – a link
   from a cloned repository led out of the shared folder.
-- Nothing is listed or read before access (user click or `fileAccess` approval). Summaries need the consent setting
+- Nothing is listed or read before access (user click or an allowed access request – ADR 0076). Summaries need the consent setting
   and pass `molecp_catalog::files::check_summary` (personal data / secrets refused) – keep its self-test cases.
 
 ## Shared masters for mounts, dropped tunnels
@@ -188,6 +188,9 @@
   tunnel (`ControlHandler` in `molecp_data::control`); named servers outside it still work, with a note + hint in the
   approval dialog. New MCP code must take the server list from `{"op":"servers","all":true}` and filter with
   `molecp_catalog::mcp::in_connect`.
+- Access (ADR 0076): a tool that reaches a connection – database, log, files, API, remote MCP – asks through `Asker`
+  (`molecp_data::ai_requests`) on **every** call, also with the tunnel up: the block, refusals and the ask mode are decided
+  there. Tunnels the user starts or uses call `TunnelInfo::note_user` / `AppCore::user_uses`, or the end of a task closes them.
 - `molecp_sql::read_only::check` is the second line of defense (read-only transaction first): the normalized
   statement keeps string contents verbatim, so the scanner must end every string where the server does. Backslash
   escaping depends on the server (PostgreSQL `E'…'`/`standard_conforming_strings`, MySQL `NO_BACKSLASH_ESCAPES`/

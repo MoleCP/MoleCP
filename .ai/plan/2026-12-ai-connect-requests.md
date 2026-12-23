@@ -1,5 +1,5 @@
 # Connection requests of AI assistants: one dialog, block, three ask modes
-Status: planned (mockup `mockups/ai-connect-requests.html`, modes decided by the user 2026-12-23)
+Status: implemented 2026-12-23, ADR 0076 (mockup `mockups/ai-connect-requests.html`, modes decided by the user 2026-12-23)
 ## Goal
 User (2026-12-23, translated): "One connect request after another comes up when Claude wants to connect … those directly
 after each other I would like collected as one prompt. It should be possible to switch off single ones and to object
@@ -52,12 +52,12 @@ chat message Claude has to ask again. But that should be optional."
   Therefore the relay answers the hook's call itself with success while the app is not running.
 ## Steps
 - [x] Prototype the hook (see "Why a hook")
-- [ ] Setup command with the hook (`registration.rs`, `molecp-cli`), Reset; relay answers the hook while the app is off
-- [ ] Pure request list + grants in `molecp-catalog` with self-test cases
-- [ ] `control.rs`, `files.rs`, `logs.rs`: queue instead of the dialog lock; grant check on every call, not only on connect
-- [ ] `connect_server` with several servers; answers per server
-- [ ] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard; three icons in `Icon.vue`
-- [ ] Dialog, blocked list, Connect chip and menu; mocks, guide, changelog, ADR
+- [x] Setup command with the hook (`registration.rs`, `molecp-cli`), Reset; relay answers the hook while the app is off
+- [x] Pure request list + grants in `molecp-catalog` with self-test cases
+- [x] `control.rs`, `files.rs`, `logs.rs`: queue instead of the dialog lock; grant check on every call, not only on connect
+- [x] `connect_server` with several servers; answers per server
+- [x] Setting (three modes) in Access, panel, tray menu (Linux + native), setup wizard; three icons in `Icon.vue`
+- [x] Dialog, blocked list, Connect chip and menu; mocks, guide, changelog, ADR
 ## Verification
 Self-test for grants and late requests; mock UI; a real Claude Code session with parallel and serial requests.
 ## Open points

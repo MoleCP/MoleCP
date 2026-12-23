@@ -7,6 +7,20 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-23
 
+- **AI assistants: one dialog instead of many** – requests that come together are listed in one dialog with a switch for
+  each connection, for databases, logs, files, APIs and remote MCP servers. A connection you did not select in Connect
+  starts switched off.
+- **AI assistants: refuse for good** – say no only now, for this session, or **Never**. A blocked connection is refused
+  without a dialog, also while its tunnel is up. You find it in AI Assistants → Access → Blocked for AI and can allow it
+  again; right-click a connection in Connect to block it yourself. This stays on your computer.
+- **AI assistants: ask for every task** – choose how often assistants ask: *Ask once* (as before), *Ask for every task*
+  (again after each of your messages, also for tunnels already open) or *Ask for every task, then disconnect* (tunnels
+  the assistant opened are closed when it is done; yours stay). Switch it with the three icons in the menu bar panel,
+  with a right click on the menu bar icon, in AI Assistants → Access, in the setup or in the dialog itself. Connect shows
+  who has access, with **End AI Access**.
+- **Claude Code: run the setup command once more** – it now also adds a hook that tells MoleCP when a task starts and
+  ends (never your messages). Until then, and for other assistants, access ends 30 minutes after you allowed it.
+- **Tooltips appear faster** – after 0.1 seconds everywhere.
 - **Data: tabs** – several connections in one window. Each tab has its own connection, table and query; the sidebar
   follows the tab. **+** (⌘T) finds a connection, a table or a saved query. The small arrow in a tab changes its
   connection – nothing loads by itself then, but a table both have is one click away. ⌘W closes a tab, ⇧⌘T brings it

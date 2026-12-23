@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use molecp_catalog::ai_access::AskMode;
 use molecp_core::models::DatabaseEngine;
 use molecp_data::registration::{self, Client, Setup, Status};
 use molecp_engine::events::Event;
@@ -58,6 +59,9 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         if key == "recentConnections" {
             // the panel's recent list follows what came up (ADR 0071) – only the app writes it
             return Err("The recent connections are kept by the app".to_owned());
+        }
+        if key == "aiBlocked" {
+            return Err("Connections are blocked with “Block for AI Assistants”".to_owned());
         }
         if key == "ui" {
             let Value::Object(changes) = value else {
@@ -216,6 +220,14 @@ fn alert(core: &AppCore, title: &str, message: &str) {
     );
 }
 
+/// How often AI assistants ask (ADR 0076): Access page, setup, panel and tray. Access of a running task stays until it
+/// ends.
+pub fn set_ask_mode(core: &AppCore, mode: AskMode) {
+    core.update_settings(|s| s.ai_ask_mode = mode);
+    core.access.requests.sync(mode);
+    let _ = core.app.emit("engine", Event::StateChanged);
+}
+
 /// Applied immediately; side effects: login item, connections.yaml path, MCP control socket on/off. Lock settings reach `Auth` through
 /// `AppCore::update_settings`.
 #[tauri::command]
@@ -260,6 +272,9 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         {
             // registered elsewhere already: the setting stays, the user sees why it does nothing
             alert(core, "Menu bar panel shortcut", &e);
+        }
+        if before.ai_ask_mode != after.ai_ask_mode {
+            set_ask_mode(core, after.ai_ask_mode);
         }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);

@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use molecp_catalog::ai_access::TASK_TOOL;
 use molecp_core::text::base64;
 use serde_json::{Map, Value, json};
 
@@ -129,13 +130,130 @@ impl Entries {
 }
 
 /// Command for Claude Code: removes the entry first when the app moved (`claude mcp add` refuses an existing name),
-/// then adds it.
+/// then adds it – and the hooks that report the end of a task (ADR 0076).
 pub fn command(binary: &str, entries: &Entries) -> String {
     let add = format!("claude mcp add --scope user {NAME} -- {} --mcp", shell_quote(binary));
+    // `PowerShell` runs a quoted path only with the call operator
+    let call = if std::env::consts::OS == "windows" { "& " } else { "" };
+    let hook = format!("{call}{} {HOOK_OPTION} add", shell_quote(binary));
     match entries.current.as_deref() {
-        Some(command) if command != binary => format!("claude mcp remove --scope user {NAME}; {add}"),
-        _ => add,
+        Some(command) if command == binary => hook,
+        Some(_) => format!("claude mcp remove --scope user {NAME}; {add}; {hook}"),
+        None => format!("{add}; {hook}"),
     }
+}
+
+/// `molecp-cli --claude-hook add|remove`: part of the copied setup command.
+pub const HOOK_OPTION: &str = "--claude-hook";
+
+/// The events that end a task: Claude finished its answer, or the user sent the next message (also after an
+/// interruption, which fires no `Stop`).
+const HOOK_EVENTS: [(&str, &str); 2] = [("UserPromptSubmit", "prompt"), ("Stop", "stop")];
+
+/// Claude Code's user settings.
+pub fn claude_settings() -> PathBuf {
+    molecp_platform::paths::home().join(".claude/settings.json")
+}
+
+/// The hook calls our MCP server over the connection the session already has – no program is started, and only the
+/// event is passed on, never a message of the user.
+fn hook_entry(event: &str) -> Value {
+    json!({"type": "mcp_tool", "server": NAME, "tool": TASK_TOOL, "input": {"event": event}})
+}
+
+fn is_our_hook(hook: &Value) -> bool {
+    hook.get("server").and_then(Value::as_str) == Some(NAME)
+        && hook.get("tool").and_then(Value::as_str) == Some(TASK_TOOL)
+}
+
+/// Both events call our tool.
+pub fn hook_installed_in(path: &Path) -> bool {
+    let json = std::fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
+    HOOK_EVENTS.iter().all(|(event, _)| {
+        json.as_ref()
+            .and_then(|j| j.get("hooks")?.get(event)?.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|group| group.get("hooks")?.as_array())
+            .flatten()
+            .any(is_our_hook)
+    })
+}
+
+pub fn hook_installed() -> bool {
+    hook_installed_in(&claude_settings())
+}
+
+/// Some part of our hooks is there (Reset).
+pub fn has_hook_entry(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.contains(TASK_TOOL))
+}
+
+/// Adds or removes our hooks in Claude Code's settings; every other key and hook stays, the previous content is kept
+/// as a backup, an unparsable file is never written. Returns whether the file changed.
+pub fn set_hook(path: &Path, on: bool) -> Result<bool, String> {
+    let shown = path.display();
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{shown}: {e}")),
+    };
+    let before: Value = if data.iter().all(u8::is_ascii_whitespace) {
+        json!({})
+    } else {
+        serde_json::from_slice(&data)
+            .map_err(|_| format!("{shown} is not valid JSON – left unchanged, fix it and run the command again"))?
+    };
+    let mut json = before.clone();
+    let root = json
+        .as_object_mut()
+        .ok_or_else(|| format!("{shown} is no JSON object – left unchanged"))?;
+    if on && !root.contains_key("hooks") {
+        root.insert("hooks".into(), json!({}));
+    }
+    let Some(hooks) = root.get_mut("hooks") else {
+        return Ok(false);
+    };
+    let hooks = hooks
+        .as_object_mut()
+        .ok_or_else(|| format!("{shown}: “hooks” has an unknown form – left unchanged"))?;
+    for (event, input) in HOOK_EVENTS {
+        if let Some(groups) = hooks.get_mut(event) {
+            let groups = groups
+                .as_array_mut()
+                .ok_or_else(|| format!("{shown}: the hooks of {event} have an unknown form – left unchanged"))?;
+            groups.retain_mut(|group| {
+                let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                    return true;
+                };
+                let count = list.len();
+                list.retain(|h| !is_our_hook(h));
+                list.len() == count || !list.is_empty()
+            });
+            if on {
+                groups.push(json!({"hooks": [hook_entry(input)]}));
+            } else if groups.is_empty() {
+                hooks.remove(event);
+            }
+        } else if on {
+            hooks.insert(event.to_owned(), json!([{"hooks": [hook_entry(input)]}]));
+        }
+    }
+    if hooks.is_empty() {
+        root.remove("hooks");
+    }
+    if json == before {
+        return Ok(false);
+    }
+    if !data.is_empty() {
+        let backup = PathBuf::from(format!("{shown}.{BACKUP_EXTENSION}"));
+        molecp_platform::fs::write_private(&backup, &data).map_err(|e| format!("{}: {e}", backup.display()))?;
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    molecp_platform::fs::write_private(path, format!("{text}\n").as_bytes()).map_err(|e| format!("{shown}: {e}"))?;
+    Ok(true)
 }
 
 pub fn claude_code_config() -> PathBuf {
@@ -616,8 +734,12 @@ impl Client {
         }
     }
 
+    /// Claude Code without the hooks counts as outdated: the setup command has to run once more (ADR 0076).
     pub fn status(self, binary: &str) -> Status {
-        self.entries().status(binary)
+        match self.entries().status(binary) {
+            Status::Registered if self == Self::ClaudeCode && !hook_installed() => Status::Outdated,
+            status => status,
+        }
     }
 
     /// The command the user runs ([`Setup::Command`] clients): removes an outdated entry first (both CLIs refuse an
@@ -749,15 +871,19 @@ mod tests {
     #[test]
     fn commands_and_link() {
         let none = Entries::default();
+        let call = if cfg!(windows) { "& " } else { "" };
         assert_eq!(
             command("/Applications/MoleCP.app/Contents/MacOS/x", &none),
-            "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/x' --mcp"
+            format!(
+                "claude mcp add --scope user MoleCP -- '/Applications/MoleCP.app/Contents/MacOS/x' --mcp; \
+                 {call}'/Applications/MoleCP.app/Contents/MacOS/x' --claude-hook add"
+            )
         );
         // the shell the copied command is pasted into: POSIX, on Windows `PowerShell` (ADR 0064)
         let quoted = if cfg!(windows) { "'/it''s'" } else { r"'/it'\''s'" };
         assert_eq!(
             command("/it's", &none),
-            format!("claude mcp add --scope user MoleCP -- {quoted} --mcp")
+            format!("claude mcp add --scope user MoleCP -- {quoted} --mcp; {call}{quoted} --claude-hook add")
         );
         // app moved: `claude mcp add` refuses an existing name
         let moved = Entries {
@@ -765,12 +891,20 @@ mod tests {
         };
         assert_eq!(
             command("/a", &moved),
-            "claude mcp remove --scope user MoleCP; claude mcp add --scope user MoleCP -- '/a' --mcp"
+            format!(
+                "claude mcp remove --scope user MoleCP; claude mcp add --scope user MoleCP -- '/a' --mcp; \
+                 {call}'/a' --claude-hook add"
+            )
         );
         let fine = Entries {
             current: Some("/a".into()),
         };
         assert_eq!(fine.status("/a"), Status::Registered);
+        assert_eq!(
+            command("/a", &fine),
+            format!("{call}'/a' --claude-hook add"),
+            "only the hooks are missing"
+        );
         assert_eq!(moved.status("/a"), Status::Outdated);
         assert_eq!(none.status("/a"), Status::Missing);
         assert_eq!(base64(b"Man"), "TWFu");
@@ -810,6 +944,43 @@ mod tests {
                 .contains("is not valid JSON")
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claude_hooks_keep_everything_else() {
+        let dir = std::env::temp_dir().join(format!("molecp-hook-{}", std::process::id()));
+        let path = dir.join(".claude/settings.json");
+        assert!(!hook_installed_in(&path));
+        assert_eq!(set_hook(&path, false), Ok(false), "nothing to remove, no file created");
+        assert!(!path.exists());
+        assert_eq!(set_hook(&path, true), Ok(true));
+        assert!(hook_installed_in(&path));
+        assert_eq!(
+            set_hook(&path, true),
+            Ok(false),
+            "running the command twice changes nothing"
+        );
+        assert_eq!(set_hook(&path, false), Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), "{}");
+
+        let mine = json!({"model": "x", "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": []}]}});
+        std::fs::write(&path, mine.to_string()).unwrap();
+        assert_eq!(set_hook(&path, true), Ok(true));
+        let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["hooks"]["Stop"][0], mine["hooks"]["Stop"][0]);
+        assert_eq!(json["hooks"]["Stop"][1]["hooks"][0]["tool"], TASK_TOOL);
+        assert_eq!(set_hook(&path, false), Ok(true));
+        let json: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json, mine);
+
+        for broken in ["{ // mine\n}", "[]", r#"{"hooks": 1}"#, r#"{"hooks": {"Stop": {}}}"#] {
+            std::fs::write(&path, broken).unwrap();
+            assert!(set_hook(&path, true).is_err(), "{broken}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

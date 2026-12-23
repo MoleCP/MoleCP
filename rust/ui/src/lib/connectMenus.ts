@@ -152,6 +152,21 @@ export function aiItems(o: Store, s: ServerView, kind: AiSourceView["kind"], sou
   return list;
 }
 
+/** AI assistants on this connection (ADR 0076): end the access of the running task, block it / allow it again. */
+export function aiAccessItems(o: Store, s: ServerView): MenuItem[] {
+  if (!o.data?.mcpEnabled) return [];
+  const list: MenuItem[] = [{ divider: true }];
+  if (o.grantsOf(s.id).length) {
+    list.push({ label: "End AI Access", icon: "stop", tip: "Assistants ask again; tunnels they opened for this task are closed", action: () => void o.run(() => api.aiEndConnection(s.id)) });
+  }
+  list.push(
+    o.blockedSince(s.id) === null
+      ? { label: "Block for AI Assistants", icon: "lock", tip: "Refused without a dialog, even while the tunnel is up – only on this computer", action: () => void o.run(() => api.aiBlock(s.id, true)) }
+      : { label: "Allow for AI Assistants", icon: "lockOpen", tip: "Assistants may ask for this connection again", action: () => void o.run(() => api.aiBlock(s.id, false)) },
+  );
+  return list;
+}
+
 /** The "…" menu of a connection. */
 export function connectionItems(o: Store, s: ServerView, act: ConnectActions, favorites: () => void): MenuItem[] {
   const list: MenuItem[] = [];
@@ -188,6 +203,7 @@ export function connectionItems(o: Store, s: ServerView, act: ConnectActions, fa
   if (favoriteEntries(s).length) list.push({ label: "Favorites…", icon: "star", action: favorites });
   const only = tunnels.length === 1 ? tunnels[0] : undefined;
   if (only) list.push({ label: "Show Log", icon: "log", disabled: !s.logs.tunnel, action: () => act.log(s.id, "tunnel") });
+  list.push(...aiAccessItems(o, s));
   return list;
 }
 

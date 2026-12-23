@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use molecp_core::connections::ConnectionsFile;
-use molecp_core::models::ServerEntry;
 use molecp_data::access::{ProposalAnswer, ProposalDecision};
 use molecp_data::catalog_store::CatalogStore;
 use molecp_data::control::{self, ControlHandler, ControlServer};
@@ -102,9 +101,6 @@ struct Scripted {
 }
 
 impl Approver for Scripted {
-    fn ask_tunnel_approval(&self, _server: &ServerEntry, _client: Option<&str>, _note: Option<&str>) -> bool {
-        false
-    }
     fn ask_config_change(&self, proposal: &Value, _timeout: Duration) -> ProposalAnswer {
         self.shown.lock().unwrap().push(proposal.clone());
         self.answers.lock().unwrap().pop_front().unwrap_or(ProposalAnswer {

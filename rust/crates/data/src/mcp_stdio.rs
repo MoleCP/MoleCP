@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use molecp_catalog::ai_access;
 use molecp_catalog::mcp::{self, CallContext, ToolCall};
 use molecp_catalog::parallel;
 use molecp_catalog::search::Answer;
@@ -50,6 +51,8 @@ pub enum Link {
         handler: Arc<control::ControlHandler>,
         requester: Option<String>,
         session: u32,
+        /// Number of this connection – what the user allows belongs to it (ADR 0076).
+        connection: u64,
     },
     /// Over the control socket (tests and tools that talk to a running app from outside).
     Socket(PathBuf),
@@ -92,6 +95,7 @@ impl McpEnv {
         handler: Arc<control::ControlHandler>,
         requester: Option<String>,
         session: u32,
+        connection: u64,
         default_glossaries: Vec<PathBuf>,
     ) -> Self {
         Self {
@@ -100,6 +104,7 @@ impl McpEnv {
                 handler,
                 requester,
                 session,
+                connection,
             },
             default_glossaries,
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -112,7 +117,15 @@ impl McpEnv {
     /// One request to the control handler (`None` = no app answers – only over a socket).
     pub fn request(&self, request: &Value) -> Option<Value> {
         match &self.link {
-            Link::App { handler, requester, .. } => Some(handler.handle_call(request, requester.as_deref())),
+            Link::App {
+                handler,
+                requester,
+                connection,
+                ..
+            } => {
+                let caller = crate::ai_requests::Caller::session(requester.as_deref(), *connection);
+                Some(handler.handle_call(request, caller))
+            }
             Link::Socket(path) => control::send(path, request),
         }
     }
@@ -309,6 +322,15 @@ fn serve<'scope, 'env, W: Write + Send>(
                     .filter(|a| a.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
+                if name == ai_access::TASK_TOOL {
+                    // Claude Code's hooks (ADR 0076). In order with the calls, so the next task's requests come
+                    // after it. A call of the model carries `_meta` – it may end its own access, but says nothing
+                    // about whether tasks are reported.
+                    let hook = params.get("_meta").is_none();
+                    env.request(&json!({"op": "taskBoundary", "hook": hook}));
+                    ctx.output.send(&task_answer(&id));
+                    continue;
+                }
                 // its own thread: the limits decide how many run at once (ADR 0068)
                 scope.spawn(move || {
                     let result = tool_call(&name, &arguments, ctx, scope);
@@ -324,6 +346,11 @@ fn serve<'scope, 'env, W: Write + Send>(
             return Ok(());
         }
     }
+}
+
+/// The hook's answer: an empty result, so nothing is added to the user's conversation.
+pub fn task_answer(id: &Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": "{}"}]}})
 }
 
 /// One `tools/call`: logged (ADR 0040), run within the limits (unless it waits for the user), answered.
@@ -1028,7 +1055,7 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
     };
     match mcp::dispatch(name, arguments, &ctx) {
         ToolCall::Answer(answer) => answer,
-        ToolCall::Connect { server, prefix } => prefixed(&prefix, &connect(&server, env, log_call)),
+        ToolCall::Connect(targets) => connect(&targets, env, log_call),
         ToolCall::Refresh { server } => {
             let id = server.get("id").and_then(Value::as_str).unwrap_or_default();
             match env.request(&tagged(mcp::refresh_request(id), log_call)) {
@@ -1064,18 +1091,54 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
 }
 
 /// Asks the app to connect, then waits for the tunnel (the user approves and logs in with the security key).
-fn connect(server: &Value, env: &McpEnv, log_call: Option<&str>) -> Answer {
-    let id = server.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let Some(reply) = env.request(&tagged(mcp::connect_request(&id), log_call)) else {
-        return Answer::error(mcp::NOT_RUNNING);
-    };
-    if let Some(done) = mcp::connect_answer(&id, &reply) {
-        return done;
+fn connect(targets: &[mcp::ConnectTarget], env: &McpEnv, log_call: Option<&str>) -> Answer {
+    struct Row<'a> {
+        id: &'a str,
+        prefix: &'a str,
+        scope: String,
+        last: String,
+        done: Option<Answer>,
+    }
+    let mut rows: Vec<Row<'_>> = Vec::with_capacity(targets.len());
+    for target in targets {
+        rows.push(match target {
+            mcp::ConnectTarget::Unknown(text) => Row {
+                id: "",
+                prefix: "",
+                scope: String::new(),
+                last: String::new(),
+                done: Some(Answer::error(text.clone())),
+            },
+            mcp::ConnectTarget::Server { server, prefix } => Row {
+                id: server.get("id").and_then(Value::as_str).unwrap_or_default(),
+                prefix,
+                scope: String::new(),
+                last: String::new(),
+                done: None,
+            },
+        });
+    }
+    let ids: Vec<&str> = rows.iter().filter(|r| r.done.is_none()).map(|r| r.id).collect();
+    let mut wait = false;
+    if !ids.is_empty() {
+        let Some(reply) = env.request(&tagged(mcp::connect_request(&ids), log_call)) else {
+            return Answer::error(mcp::NOT_RUNNING);
+        };
+        let results = reply.get("results").and_then(Value::as_array);
+        for (index, row) in rows.iter_mut().filter(|r| r.done.is_none()).enumerate() {
+            let result = results.and_then(|list| list.get(index)).unwrap_or(&reply);
+            let scope = result.get("scope").and_then(Value::as_str);
+            scope.unwrap_or_default().clone_into(&mut row.scope);
+            row.done = mcp::connect_answer(row.id, result);
+            wait |= row.done.is_none() && result.get("result").and_then(Value::as_str) != Some("active");
+        }
     }
     let deadline = Instant::now() + env.connect_timeout;
-    let mut last = String::new();
-    while Instant::now() < deadline {
-        std::thread::sleep(env.poll_interval);
+    while rows.iter().any(|r| r.done.is_none()) && Instant::now() < deadline {
+        if wait {
+            std::thread::sleep(env.poll_interval);
+        }
+        wait = true;
         let Some(info) = env.request(&json!({"op": "servers", "all": true})) else {
             continue;
         };
@@ -1084,14 +1147,30 @@ fn connect(server: &Value, env: &McpEnv, log_call: Option<&str>) -> Answer {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let Some(current) = mcp::find_server(Some(&json!(id)), &servers) else {
-            continue;
-        };
-        if let Some(done) = mcp::connect_poll(&id, current, &mut last) {
-            return done;
+        for row in rows.iter_mut().filter(|r| r.done.is_none()) {
+            if let Some(current) = mcp::find_server(Some(&json!(row.id)), &servers) {
+                row.done = mcp::connect_poll(row.id, current, &mut row.last);
+            }
         }
     }
-    mcp::still_connecting(&id, &last)
+    let answers: Vec<Answer> = rows
+        .into_iter()
+        .map(|row| {
+            let answer = row.done.unwrap_or_else(|| mcp::still_connecting(row.id, &row.last));
+            let scope = if answer.is_error { "" } else { row.scope.as_str() };
+            prefixed(
+                row.prefix,
+                &Answer {
+                    text: format!("{}{scope}", answer.text),
+                    is_error: answer.is_error,
+                },
+            )
+        })
+        .collect();
+    Answer {
+        is_error: answers.iter().all(|a| a.is_error),
+        text: answers.into_iter().map(|a| a.text).collect::<Vec<_>>().join("\n"),
+    }
 }
 
 #[cfg(test)]

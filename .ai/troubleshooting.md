@@ -480,6 +480,10 @@ setup, states and recent logs without secrets.
 
 ### MCP: connection "denied" / "not allowed", but no dialog was seen
 - After a denial the same server is not asked again for a minute ("denied … less than a minute ago, no dialog shown").
+- "… is blocked by the user for AI assistants": "Never" in the dialog or "Block for AI Assistants" in Connect – AI
+  Assistants → Access → Blocked for AI → Allow Again. "refused … for this session" ends with the assistant's session.
+- Asks after 30 minutes instead of per task although it is Claude Code: the hook is missing (setup shown as outdated) – run
+  the copied command again and restart the Claude Code session (ADR 0076).
   The approval dialog shows on all Spaces and has no keyboard shortcuts. Other causes: "not running" = the MCP process
   cannot reach the control socket (app quit, or an MCP client started before the app); "MCP access is turned off" =
   AI Assistants → Access.

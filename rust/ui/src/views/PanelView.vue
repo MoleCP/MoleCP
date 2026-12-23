@@ -28,6 +28,7 @@ import PanelGroup from "../components/panel/PanelGroup.vue";
 import PanelFavoriteRow from "../components/panel/PanelFavoriteRow.vue";
 import PanelServerRow from "../components/panel/PanelServerRow.vue";
 import PanelRecentRow from "../components/panel/PanelRecentRow.vue";
+import PanelAskMode from "../components/panel/PanelAskMode.vue";
 import PanelNetworkBanner from "../components/panel/PanelNetworkBanner.vue";
 import LockIndicator from "../components/LockIndicator.vue";
 import TouchBanner from "../components/TouchBanner.vue";
@@ -332,14 +333,15 @@ function retryAll() {
 // "End all" of Running now (ADR 0071 addendum 2026-12-22 – before, four buttons in the footer)
 const endItems = computed<MenuItem[]>(() => {
   const c = counts.value;
+  const aiAccess = c.aiOpen || (d.value?.aiGrants.length ?? 0);
   const one = (label: string, icon: IconName, n: number, run: () => Promise<unknown>, tip?: string): MenuItem => ({ label, icon, meta: n ? String(n) : "", disabled: n === 0, tip, action: () => perform(run) });
   return [
-    { label: "End everything", icon: "stop", disabled: !(c.activeTunnels || c.mounted || c.terminalsReady || c.aiOpen), tip: "Tunnels, mounts, terminals and AI access", action: () => perform(api.endEverything) },
+    { label: "End everything", icon: "stop", disabled: !(c.activeTunnels || c.mounted || c.terminalsReady || aiAccess), tip: "Tunnels, mounts, terminals and AI access", action: () => perform(api.endEverything) },
     { divider: true },
     one("Disconnect all", "linkOff", c.activeTunnels, api.disconnectAll),
     one("Unmount all", "eject", c.mounted, api.unmountAll),
     one("Close terminals", "terminal", c.terminalsReady, api.closeAllTerminals),
-    one("End AI access", "sparkles", c.aiOpen, api.aiEndAll, "AI assistants can no longer read any log or file source"),
+    one("End AI access", "sparkles", aiAccess, api.aiEndAll, "AI assistants ask again; log and file sources are closed for them"),
   ];
 });
 
@@ -691,6 +693,10 @@ const update = useAppUpdate();
     </div>
     <TouchBanner :progress="touchProgress" />
     <PanelNetworkBanner v-if="ps.networkBanner" />
+    <template v-if="d?.mcpEnabled">
+      <div class="divider" />
+      <PanelAskMode />
+    </template>
     <div class="divider" />
 
     <div ref="content" class="list scroll" data-sort-list>

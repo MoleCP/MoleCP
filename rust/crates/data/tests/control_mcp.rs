@@ -177,7 +177,7 @@ fn control_protocol_round_trip() {
     assert_eq!(asked.len(), 1);
     assert_eq!(
         asked[0].2.as_deref(),
-        Some("pgsrv is not selected in the Connect tab, so you may not have access to it.")
+        Some("Not selected in Connect – you may not have access.")
     );
     assert!(app.connects.lock().unwrap().is_empty());
     // MCP off → connect/query refused
@@ -711,7 +711,7 @@ fn a_new_mcp_server_is_found_without_listing_again() {
     control.set_log(log.clone());
     let env = McpEnv {
         tool_watch: None,
-        ..McpEnv::in_app(control, None, 1, Vec::new())
+        ..McpEnv::in_app(control, None, 1, 1, Vec::new())
     };
     let run = |name: &str, arguments: Value| -> (String, bool) {
         let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",

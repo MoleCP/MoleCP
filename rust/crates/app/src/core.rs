@@ -6,11 +6,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use molecp_auth::{AskpassServer, Auth};
+use molecp_catalog::ai_access::{AccessAnswer, AccessDialog};
 use molecp_core::models::ServerEntry;
 use molecp_data::access::{
     Approver, ProposalAnswer, ProposalDecision, RemoteFiles, SecretAccess, SummaryAnswer, TunnelInfo,
     TunnelStatus as DataTunnelStatus,
 };
+use molecp_data::ai_requests::AiRequests;
 use molecp_data::browser::DataContext;
 use molecp_data::catalog_store::CatalogStore;
 use molecp_data::control::{ControlHandler, ControlServer};
@@ -106,6 +108,8 @@ pub struct EngineAccess {
     /// Set by the reset "Clear Cache & Config" (ADR 0039): nothing is applied or saved any more – a late save (Data tab
     /// flush at quit, a click) would write the settings file and `connections.conf` again after they were removed.
     frozen: std::sync::atomic::AtomicBool,
+    /// What AI assistants may use (ADR 0076) – shared with the control socket.
+    pub requests: Arc<AiRequests>,
 }
 
 impl EngineAccess {
@@ -158,6 +162,12 @@ impl TunnelInfo for EngineAccess {
     fn connect(&self, id: &str) {
         self.engine.connect(id);
     }
+    fn disconnect(&self, id: &str) {
+        self.engine.disconnect(id);
+    }
+    fn note_user(&self, tunnel: &str) {
+        self.requests.claim_tunnel(tunnel);
+    }
     fn connection_blocker(&self) -> Option<String> {
         self.engine.connection_blocker()
     }
@@ -192,15 +202,33 @@ impl TunnelInfo for EngineAccess {
     }
 }
 
-/// MCP approval dialog (ADR 0015/0025).
+fn access_dialog(dialog: &AccessDialog) -> serde_json::Value {
+    let mut json = serde_json::to_value(dialog).unwrap_or_default();
+    json["kind"] = serde_json::json!("accessRequests");
+    json
+}
+
+/// The dialogs an AI assistant's request opens (ADR 0015, 0025, 0076).
 struct DialogApprover(Arc<Dialogs>);
 
 impl Approver for DialogApprover {
-    fn ask_tunnel_approval(&self, server: &ServerEntry, client: Option<&str>, note: Option<&str>) -> bool {
-        self.0.ask_value(serde_json::json!({
-            "kind": "mcpApproval", "requester": client, "server": server.id, "group": server.group,
-            "notInConnect": note.is_some(), "note": note,
-        }))
+    fn ask_access(&self, session: u64, dialog: &AccessDialog) -> AccessAnswer {
+        match self.0.ask_access(session, access_dialog(dialog)) {
+            crate::dialogs::Answer::Access { mode, items } => AccessAnswer {
+                mode,
+                items: Some(items),
+            },
+            // closed window or any other answer = nothing is allowed
+            _ => AccessAnswer::default(),
+        }
+    }
+
+    fn update_access(&self, session: u64, dialog: &AccessDialog) {
+        self.0.update_access(session, access_dialog(dialog));
+    }
+
+    fn withdraw_access(&self, session: u64) {
+        self.0.withdraw_access(session);
     }
 
     fn ask_remote_write(&self, server: &str, tool: &str, arguments: &str, client: Option<&str>) -> bool {
@@ -219,18 +247,6 @@ impl Approver for DialogApprover {
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
         self.0
             .ask_value(serde_json::json!({ "kind": "mcpLogin", "requester": client, "server": server }))
-    }
-
-    fn ask_file_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
-        self.0.ask_value(serde_json::json!({
-            "kind": "fileAccess", "requester": client, "source": source, "note": note,
-        }))
-    }
-
-    fn ask_log_access(&self, source: &str, client: Option<&str>, note: Option<&str>) -> bool {
-        self.0.ask_value(serde_json::json!({
-            "kind": "logAccess", "requester": client, "source": source, "note": note,
-        }))
     }
 
     fn ask_summary_consent(&self, source: &str, first: bool, client: Option<&str>) -> SummaryAnswer {
@@ -355,7 +371,7 @@ pub struct AppCore {
     pub settings_path: PathBuf,
     askpass: Mutex<Option<AskpassServer>>,
     /// Answers the control socket; kept while MCP is off so it can start again at runtime.
-    control_handler: Arc<ControlHandler>,
+    pub control_handler: Arc<ControlHandler>,
     control: Mutex<Option<ControlServer>>,
 }
 
@@ -398,6 +414,7 @@ impl AppCore {
             settings_path: settings_path.clone(),
             writing: Mutex::new(()),
             frozen: std::sync::atomic::AtomicBool::new(false),
+            requests: Arc::default(),
         });
         let secrets: Arc<dyn SecretAccess> = Arc::new(SecretBridge(auth.clone()));
         let updater = CatalogUpdater::new(CatalogStore::new(molecp_platform::paths::data_dir().join("catalog")));
@@ -513,13 +530,27 @@ impl AppCore {
 
         let monitor = start_monitor(app, &access, &secrets);
 
-        let control_handler = Arc::new(ControlHandler::new(
+        let mut control_handler = ControlHandler::new(
             access.clone(),
             secrets.clone(),
             Arc::new(DialogApprover(dialogs.clone())),
             updater.clone(),
             remote.clone(),
-        ));
+        );
+        control_handler.requests = access.requests.clone();
+        let control_handler = Arc::new(control_handler);
+        let ai_events = app.clone();
+        access.requests.set_on_change(Box::new(move || {
+            let _ = ai_events.emit("engine", molecp_engine::events::Event::StateChanged);
+        }));
+        let ticking = Arc::downgrade(&control_handler);
+        std::thread::spawn(move || {
+            while let Some(handler) = ticking.upgrade() {
+                handler.tick();
+                drop(handler);
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+        });
         control_handler.set_files(files.clone());
         control_handler.set_log(mcp_log.clone());
         control_handler.set_monitor(monitor.clone());
@@ -561,6 +592,22 @@ impl AppCore {
     /// Activity → Stop on a running AI assistant call (`ControlHandler::cancel`).
     pub fn cancel_mcp_call(&self, call: &str) -> bool {
         self.control_handler.cancel(call)
+    }
+
+    /// The user starts or uses an entry (server id, module tunnel, favorite step): what an AI assistant had opened
+    /// stays open from now on (ADR 0076).
+    pub fn user_uses(&self, id: &str) {
+        let keys = match molecp_core::models::split_tunnel_key(id) {
+            Some(_) => vec![id.to_owned()],
+            None => self
+                .catalog()
+                .server(id)
+                .map(ServerEntry::tunnel_keys)
+                .unwrap_or_default(),
+        };
+        for key in keys {
+            self.access.requests.claim_tunnel(&key);
+        }
     }
 
     /// Starts or stops the MCP control socket (AI Assistants → Access applies at once – before 2026-11-29 it needed a

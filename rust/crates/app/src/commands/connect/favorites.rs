@@ -460,6 +460,11 @@ pub fn start(core: &AppCore, group_id: &str, rest: bool) -> CmdResult<()> {
         open_windows(core, &group.name, opening.map(|(m, _)| m));
         return Ok(());
     }
+    for m in &modules {
+        if matches!(m.target, Target::Tunnel { .. }) {
+            core.user_uses(&m.entry); // also one an AI assistant had opened (ADR 0076)
+        }
+    }
     let mut plan = Run::new(&steps, &states, group.open_windows, rest);
     let Some(run) = core.favorite_runs.begin(group_id) else {
         return Ok(());

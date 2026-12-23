@@ -6,6 +6,8 @@ import type { MenuItem } from "../ui/MenuButton.vue";
 import { showContextMenu } from "../../lib/contextMenu";
 import { useSecondsUntil, withCountdown } from "../../lib/countdown";
 import { basename, portsText } from "../../lib/format";
+import { grantText } from "../../lib/askMode";
+import { aiAccessItems } from "../../lib/connectMenus";
 import { fileManager } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import { useSettings } from "../../stores/settings";
@@ -118,6 +120,7 @@ function context(e: MouseEvent) {
     items.push({ label: "Upload Files…", disabled: !!o.blocker, action: () => void o.run(() => api.uploadChoose(v.id)) });
   }
   for (const f of v.forwards) for (const c of f.copyItems) items.push({ label: `Copy ${c.title}`, action: () => void api.copyText(c.value) });
+  items.push(...aiAccessItems(o, v));
   if (hasFailure.value) items.push({ label: "Dismiss Errors", icon: "x", action: () => void o.run(() => api.failuresDismiss(v.id)) });
   showContextMenu(e, items);
 }
@@ -130,6 +133,8 @@ function context(e: MouseEvent) {
     <span class="name ellipsis" v-tip="help">{{ server.id }}</span>
     <span v-if="server.sftp" class="muted" v-tip="'SFTP – mountable'"><Icon name="drive" :size="11" /></span>
     <span class="spacer" />
+    <span v-for="g in o.grantsOf(server.id)" :key="g.client" class="muted ai-access ellipsis" v-tip="`AI access: ${grantText(g)}`"><Icon name="sparkles" :size="10" />{{ g.client }}</span>
+    <span v-if="o.blockedSince(server.id) !== null" class="muted" v-tip="'Blocked for AI assistants'"><Icon name="lock" :size="10" /></span>
     <button
       v-if="mountIsMain"
       class="link folder ellipsis"
@@ -233,6 +238,7 @@ function context(e: MouseEvent) {
 </template>
 
 <style scoped>
+.ai-access { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; }
 .prow { display: flex; align-items: center; gap: 6px; height: 24px; min-width: 0; }
 .small-dot { width: 8px; height: 8px; }
 .name { flex: 0 1 auto; }

@@ -1,4 +1,4 @@
-// `v-tip="'text'"`: fast styled tooltip (0.35 s) instead of the native `title` (≈1.5 s).
+// `v-tip="'text'"`: fast styled tooltip (0.1 s) instead of the native `title` (≈1.5 s).
 // One shared floating element; multi-line text with "\n", or lines with a status dot and a grey detail (`TipLine`).
 // Empty = no tooltip. It opens below the element, or below the surrounding `data-tip-anchor` (a tile's buttons stay
 // visible).
@@ -14,7 +14,8 @@ export interface TipLine {
 }
 type Tip = string | TipLine[];
 
-const DELAY = 350;
+/** Also the Data tab's (`components/data/tooltip.ts`). */
+export const TIP_DELAY = 100;
 let box: HTMLDivElement | null = null;
 let timer: number | undefined;
 const texts = new WeakMap<HTMLElement, Tip>();
@@ -70,7 +71,7 @@ function show(el: HTMLElement) {
 
 function enter(this: HTMLElement) {
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => show(this), DELAY);
+  timer = window.setTimeout(() => show(this), TIP_DELAY);
 }
 
 export const vTip: Directive<HTMLElement, Tip | null | undefined> = {

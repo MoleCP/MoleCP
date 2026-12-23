@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock, PoisonError, Weak};
 
 use molecp_auth::Auth;
 use molecp_auth::{Presenter, SecretAnswer, SecretPrompt, TouchNotice, UnlockAnswer, UnlockPrompt};
+use molecp_catalog::ai_access::{AskMode, Decision};
 use molecp_engine::events::Event;
 use molecp_ssh::askpass::Kind;
 use molecp_ssh::secrets::Secret;
@@ -52,6 +53,11 @@ pub enum Answer {
         note: Option<String>,
         option: bool,
     },
+    /// Requests of an AI assistant (ADR 0076): one decision per row the dialog showed, and "From now on".
+    Access {
+        mode: Option<AskMode>,
+        items: Vec<Decision>,
+    },
     Ok,
 }
 
@@ -60,11 +66,36 @@ struct Pending {
     reply: Sender<Answer>,
 }
 
+/// The request dialog of an assistant session.
+#[derive(Debug, Default)]
+struct AccessSlot {
+    id: Option<u64>,
+    early: Option<Value>,
+}
+
+/// Every request of `dialog` is in `early` too – not one left over from an earlier dialog.
+fn holds_all(early: &Value, dialog: &Value) -> bool {
+    let ids = |d: &Value| -> Vec<Value> {
+        d["items"]
+            .as_array()
+            .map(|list| list.iter().map(|i| i["id"].clone()).collect())
+            .unwrap_or_default()
+    };
+    let early = ids(early);
+    ids(dialog).iter().all(|id| early.contains(id))
+}
+
+fn rows(dialog: &Value) -> usize {
+    dialog["items"].as_array().map_or(0, Vec::len)
+}
+
 /// Open dialogs by id.
 pub struct Dialogs {
     app: AppHandle,
     next: AtomicU64,
     pending: Mutex<HashMap<u64, Pending>>,
+    /// Open request dialogs: assistant session → dialog id (ADR 0076).
+    access: Mutex<HashMap<u64, AccessSlot>>,
     /// The touch notice window currently shown (id, ssh pid).
     touch: Mutex<Option<(u64, i32)>>,
     /// Set after `Auth` is created (it needs the presenter first) – for "Cancel" in the touch notice.
@@ -86,6 +117,7 @@ impl Dialogs {
             app,
             next: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            access: Mutex::new(HashMap::new()),
             touch: Mutex::new(None),
             auth: OnceLock::new(),
             proposal_draft: Mutex::new(None),
@@ -101,11 +133,19 @@ impl Dialogs {
     }
 
     /// Registers a dialog, opens its window and returns the channel the answer arrives on.
-    fn open(&self, mut dialog: Value, focus: bool) -> (u64, Receiver<Answer>) {
+    fn open(&self, dialog: Value, focus: bool) -> (u64, Receiver<Answer>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        (id, self.open_as(id, dialog, focus))
+    }
+
+    fn open_as(&self, id: u64, mut dialog: Value, focus: bool) -> Receiver<Answer> {
         dialog["id"] = json!(id);
         // a proposed configuration change shows a diff – wider than the questions (DialogView's WIDTH per kind)
-        let width = if dialog["kind"] == "configChange" { 560.0 } else { 440.0 };
+        let width = match dialog["kind"].as_str() {
+            Some("configChange") => 560.0,
+            Some("accessRequests") => 500.0,
+            _ => 440.0,
+        };
         let (reply, answer) = channel();
         self.pending().insert(id, Pending { dialog, reply });
         let label = format!("dialog-{id}");
@@ -126,13 +166,65 @@ impl Dialogs {
             self.finish(id, Answer::Cancel);
         }
         let _ = self.app.emit("engine", Event::Dialog { id });
-        (id, answer)
+        answer
     }
 
     /// Blocks the calling (server) thread until answered; a closed window counts as cancel.
     fn ask(&self, dialog: Value) -> Answer {
         let (_, answer) = self.open(dialog, true);
         answer.recv().unwrap_or(Answer::Cancel)
+    }
+
+    /// The requests of one assistant session; [`Self::update_access`] adds to it while it is open.
+    pub fn ask_access(&self, session: u64, mut dialog: Value) -> Answer {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut access = self.access();
+            let slot = access.entry(session).or_default();
+            // a request that joined before the window was registered – building it takes a moment
+            if let Some(early) = slot.early.take()
+                && holds_all(&early, &dialog)
+            {
+                dialog = early;
+            }
+            slot.id = Some(id);
+        }
+        let answer = self.open_as(id, dialog, true).recv().unwrap_or(Answer::Cancel);
+        self.access().remove(&session);
+        answer
+    }
+
+    fn access(&self) -> std::sync::MutexGuard<'_, HashMap<u64, AccessSlot>> {
+        self.access.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// More requests joined the open dialog: the window asks for it again (`dialog_get`).
+    pub fn update_access(&self, session: u64, mut dialog: Value) {
+        let id = {
+            let mut access = self.access();
+            let slot = access.entry(session).or_default();
+            let registered = slot.id.filter(|id| self.pending().contains_key(id));
+            let Some(id) = registered else {
+                slot.early = Some(dialog);
+                return;
+            };
+            id
+        };
+        dialog["id"] = json!(id);
+        if let Some(p) = self.pending().get_mut(&id)
+            && rows(&dialog) >= rows(&p.dialog)
+        {
+            p.dialog = dialog;
+        }
+        let _ = self.app.emit("engine", json!({ "kind": "dialogChanged", "id": id }));
+    }
+
+    /// The assistant is gone.
+    pub fn withdraw_access(&self, session: u64) {
+        let id = self.access().get(&session).and_then(|slot| slot.id);
+        if let Some(id) = id {
+            self.finish(id, Answer::Cancel);
+        }
     }
 
     /// `ask` with a deadline: `None` = not answered in time – the window closes (proposals expire after 10 minutes,

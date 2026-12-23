@@ -1,0 +1,40 @@
+# 0076 Access requests of AI assistants: one dialog, block, asking per task
+**Status:** accepted (2026-12-23, with the user – mockups shown first, plan `2026-12-ai-connect-requests.md`). Extends
+0015, 0025, 0034, 0037, 0060, 0062 and 0066; replaces their separate approval dialogs for access.
+
+**Context:** Connect requests of an assistant came up one window after another, "Don't Allow" held only a minute, and
+once a tunnel was up every assistant could use it. The user wanted (translated) one prompt for requests that come
+together, single ones switched off or blocked for good, and optionally access "only for the current Claude task".
+
+**Decision:**
+- **One dialog per assistant session** (`accessRequests`) for databases, logs, files, APIs and remote MCP servers. Requests
+  are collected for 150 ms and join the open dialog; "Allow" pauses for a second then. The answer carries exactly
+  the ids that were shown – anything newer stays open. A closed window refuses what it showed. A connection not selected in
+  Connect starts switched off. Write actions, logins and configuration changes keep their own dialogs.
+- **`connect_server { servers }`** (up to 20) and the instructions ask for everything a task needs in one call.
+- **Refusals:** once (60 s without a new dialog), for the session, never. "Never" is the device setting `aiBlocked`
+  (connection id → time), never in connections.yaml or an export; it is checked before everything else, also with the
+  tunnel up, and covers every module of the connection.
+- **`aiAskMode`:** `once` (default, the former behavior), `task` (asks again for every task, also for open tunnels),
+  `close` (and closes what the assistant opened). The dialog may choose another mode for its connections; changing the
+  setting drops those choices. A stricter mode applies to existing access from the end of the running task.
+  Local answers (list_servers, find_data, catalog, glossary) never ask.
+- **What gets closed:** only what the assistant's own request opened, once no other grant uses it. A tunnel the
+  user had open, starts again, or uses in the Data tab is the user's (`AiRequests::claim`) and stays.
+- **End of a task** comes from Claude Code: hooks of type `mcp_tool` on `UserPromptSubmit` and `Stop` call the tool
+  `task_boundary` on the session's MCP connection. It is not in the tool list, takes only the event – never a message –
+  and can only end access. An interrupted answer fires no `Stop`; the next message ends the access then.
+- **Other clients:** access ends 30 minutes after it was allowed, and the dialog says so. This is a fixed expiry, not a
+  guess about the task (rule 15: no time heuristics).
+- **The hook belongs to the Claude Code setup:** the copied command registers the server and runs
+  `molecp-cli --claude-hook add`, which edits `~/.claude/settings.json` (backup, through links, only our own entries;
+  an unknown form is left alone). A setup without the hook counts as outdated. Reset removes both. MoleCP itself runs nothing.
+- The rules are pure (`molecp_catalog::ai_access`, `Ledger`) with self-test cases `ai access: …`; `molecp_data::ai_requests`
+  adds the dialog and the threads. Grants live in memory only.
+
+**Consequences:** Every assistant call that reaches a connection passes `Asker` – a new tool that does must use it too.
+The hook fires for a background report as well, so access may end a little early; the next call asks again. Writing
+`~/.claude/settings.json` sorts its keys (serde_json without `preserve_order`), like the config files of the other clients.
+
+**Rejected:** guessing the task from pauses, reading Claude's transcript files (the user's chat), a task id passed by the
+model (it could reuse the old one), a dropdown in the panel (three icons with the current mode as text – user).

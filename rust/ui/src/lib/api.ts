@@ -37,6 +37,8 @@
 //   group_disconnect      { group }                  → void
 //   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
 //   ai_end_access         { ids: string[] }          → void
+//   ai_end_connection     { connection }             → void   (an assistant's access for its task – ADR 0076)
+//   ai_block              { connection, blocked }    → void   (this device only)
 //   ai_end_all                                       → void   (every log / file source AI assistants can read now)
 //   terminal_open         { server }                 → void   (log in via the app, then open the terminal app)
 //   terminal_close        { server }                 → void   (close the terminal connection, keep mounts)
@@ -557,6 +559,21 @@ export interface Overview {
   recent: RecentUse[];
   /** Module tunnels that dropped while the saved values are locked and come back after the unlock (`unlockAndReconnect`). */
   waitingForUnlock: string[];
+  /** How often AI assistants ask (ADR 0076). */
+  aiAskMode: AskMode;
+  /** Access AI assistants have for a task (empty with "Ask once"). */
+  aiGrants: AiGrantView[];
+  /** Connections blocked for AI assistants on this computer. */
+  aiBlocked: { connection: string; since: number }[];
+}
+export interface AiGrantView {
+  connection: string;
+  client: string;
+  titles: string[];
+  /** Something the assistant opened is closed with the end of its access. */
+  closes: boolean;
+  /** Unix seconds – assistants that do not report the end of a task. */
+  until: number | null;
 }
 export interface NetworkRun {
   done: number;
@@ -1346,6 +1363,8 @@ export interface Settings {
   launchAtLogin: boolean;
   /** The login item was written once (first start or toggle) – owned by the backend. */
   launchAtLoginApplied: boolean;
+  /** How often AI assistants ask (ADR 0076). */
+  aiAskMode: AskMode;
   mcpEnabled: boolean;
   /** AI file access (ADR 0037): metadata age, read limit (MB, 1–100) and summaries – a module may override them;
    *  fileSummaries null = ask once */
@@ -1624,12 +1643,11 @@ export type Dialog =
   | { id: number; kind: "touch"; headline: string | null; text: string }
   /** icon "app": the question is MoleCP's own (unlock) – shows the app logo */
   | { id: number; kind: "confirm"; message: string; icon?: "app" }
-  | { id: number; kind: "mcpApproval"; requester: string | null; server: string; group: string; notInConnect: boolean; note?: string | null }
+  /** ADR 0076: the access requests of one AI assistant; more can join while it is open (`dialogChanged`). */
+  | { id: number; kind: "accessRequests"; requester: string | null; mode: AskMode; timed: boolean; items: AccessRequest[] }
   | { id: number; kind: "mcpWrite"; requester: string | null; server: string; tool: string; arguments: string; api?: boolean }
   /** an AI assistant called a tool of a remote MCP server that needs a login (OAuth) */
   | { id: number; kind: "mcpLogin"; requester: string | null; server: string }
-  | { id: number; kind: "fileAccess"; requester: string | null; source: string; note: string | null }
-  | { id: number; kind: "logAccess"; requester: string | null; source: string; note: string | null }
   | { id: number; kind: "fileSummaries"; requester: string | null; source: string; first: boolean }
   | { id: number; kind: "overwrite"; name: string; location: string }
   | { id: number; kind: "notice"; title: string; message: string }
@@ -1637,6 +1655,28 @@ export type Dialog =
   | { id: number; kind: "unlockPassword"; context: string | null; wrong: boolean; keychain: boolean; confirmOnly: boolean }
   /** ADR 0065: a configuration change an AI assistant proposed – shown as a diff, written only on Apply. */
   | ({ id: number; kind: "configChange" } & ConfigChange);
+
+/** How often AI assistants ask (ADR 0076). */
+export type AskMode = "once" | "task" | "close";
+export type AccessRefusal = "once" | "session" | "never";
+export interface AccessRequest {
+  id: number;
+  kind: "database" | "logs" | "files" | "api" | "mcp";
+  title: string;
+  detail: string;
+  /** The tunnel or session is up already. */
+  open: boolean;
+  /** Not selected in Connect – starts switched off. */
+  warning: string | null;
+  note: string | null;
+  /** Joined while the dialog was open. */
+  fresh: boolean;
+}
+export interface AccessDecision {
+  id: number;
+  allow: boolean;
+  refusal: AccessRefusal | null;
+}
 
 export type DiffState = "added" | "removed" | "changed" | "same";
 export interface DiffField {
@@ -1682,6 +1722,7 @@ export type DialogAnswer =
   | { kind: "cancel" }
   | { kind: "allow" }
   | { kind: "deny" }
+  | { kind: "access"; mode: AskMode | null; items: AccessDecision[] }
   | { kind: "overwrite"; decision: "replace" | "skip" | "replaceAll" | "cancel" }
   | { kind: "choice"; value: "always" | "session" | "never" | "keychain" | "without" }
   | { kind: "proposal"; decision: "apply" | "decline" | "declineAll" | "editor"; note: string | null; option: boolean }
@@ -1695,6 +1736,8 @@ export type EngineEvent =
   | { kind: "touch"; active: boolean; text: string }
   | { kind: "alert"; title: string; message: string }
   | { kind: "dialog"; id: number }
+  /** An open dialog has new content (ADR 0076: another request joined). */
+  | { kind: "dialogChanged"; id: number }
   | { kind: "progress"; id: string; done: number; total: number }
   /** ADR 0065: connections.yaml changed outside the editor (an applied AI proposal) */
   | { kind: "connectionsChanged" }
@@ -1929,6 +1972,8 @@ export const api = {
   aiAccess: (ids: string[]) => call<void>("ai_access", { ids }),
   aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
   aiEndAll: () => call<void>("ai_end_all"),
+  aiEndConnection: (connection: string) => call<void>("ai_end_connection", { connection }),
+  aiBlock: (connection: string, blocked: boolean) => call<void>("ai_block", { connection, blocked }),
   /** Tunnels, mounts, terminals and AI access at once (ADR 0071 addendum 2026-12-22) */
   endEverything: () => call<void>("end_everything"),
   /** Locks the saved values and ends every connection, like pulling the security key */

@@ -129,6 +129,7 @@ pub fn data_connect_tunnel(data: State<'_, Data>, server_id: String) -> CmdResul
         validate::AnySource::Mcp(source) => super::mcp_tools::connect(&data.0, *source),
         source @ validate::AnySource::Database(_) => {
             if let Some(tunnel) = source.tunnel() {
+                data.0.tunnel_info().note_user(tunnel);
                 data.0.tunnel_info().connect(tunnel);
             }
         }

@@ -410,7 +410,7 @@ document.getElementById("board").innerHTML = `<div><h1>Connection requests of AI
   ["3 · A single request", "Stays short. Shown with “Ask once”, today's behavior.", single(true)],
   ["4 · Three modes", "“Ask once” is today's behavior and stays the default.", compare],
   ["5 · “Ask for every task, then disconnect” from start to end", "", `<div class="flow">${flow.map(([i, t, s]) => `<div class="step"><b>${I(i)}${t}</b><span>${s}</span></div>`).join("")}</div>`],
-  ["6 · Menu bar", "Three icons, the current mode as text beside them. Hover: the tooltip appears after 0.1 s (elsewhere in the app 0.35 s). Try it. A stricter mode also applies to access already given, from the end of the running task.", panel()],
+  ["6 · Menu bar", "Three icons, the current mode as text beside them. Hover: the tooltip appears after 0.1 s (the whole app now). Try it. A stricter mode also applies to access already given, from the end of the running task.", panel()],
   ["7 · Setup wizard", "In the existing step “AI assistants”, shown once the MCP server is on.", setup()],
   ["8 · AI Assistants → Access", "The same setting, which assistants report the end of a task, and the blocked connections.", access()],
   ["9 · Assistants that do not report the end of a task", "Claude Desktop, for example, gives MoleCP no sign of a new message. The dialog does not promise what it cannot keep and offers a fixed time.",
