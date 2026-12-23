@@ -52,3 +52,5 @@ Consequences: an AI assistant's gateway call also opens a session (the gateway i
 Data tab may show a server as connected after an assistant used it – that is the truth, not a bug. No idle timeout
 (the server's own session expiry is handled by the 404 → new session path); no HTTP DELETE of the session on
 Disconnect (optional in the spec, would need token + tunnel at that moment).
+**Addendum 2026-12-23 (ADR 0075):** the tool list moved from the Tools pane into the sidebar, a server without a table list
+shows only its tools, and the tools for the table list / the queries can be chosen by the user instead of by name only.

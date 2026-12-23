@@ -30,6 +30,7 @@ import type {
   McpInfo,
   McpTool,
   McpToolRun,
+  McpRecent,
   McpTools,
   QueryRun,
   QueryTabs,
@@ -411,6 +412,10 @@ TABLES["mcp:shop-db1/common"] = (TABLES["shop-db1"] ?? []).filter((t) => t.schem
 
 // MARK: Servers and tunnels
 
+/** An MCP server without a tool that lists tables (ADR 0075) */
+export const HELPDESK_SOURCE = "mcp:helpdesk/tickets";
+export const HELPDESK_KEY = "C-HELPDESK/tickets";
+
 interface MockServer {
   /** Source id (ADR 0031): "<server>/<forward>" for a further database of a server. */
   id: string;
@@ -432,6 +437,7 @@ const servers: MockServer[] = [
   { id: "bi-dwh1/mysql-socket", server: "bi-dwh1", engine: "mysql", tunnel: { state: "disconnected", blocker: null }, aiNamed: false, catalog: false, updated: "" },
   { id: "reports-sftp1", engine: "mysql", tunnel: { state: "failed", message: "Permission denied (publickey)" }, aiNamed: true, catalog: true, updated: "2026-11-12T10:30:00Z" },
   { id: "legacy-reports1", engine: null, tunnel: { state: "disconnected", blocker: null }, aiNamed: false, catalog: false, updated: "" },
+  { id: HELPDESK_SOURCE, server: "helpdesk", kind: "mcp", title: "helpdesk · tickets", engine: null, tunnel: { state: "connected" }, aiNamed: false, catalog: false, updated: "" },
   { id: "mcp:shop-db1/common", server: "shop-db1", kind: "mcp", title: "shop-db1 · common", engine: "mysql", tunnel: { state: "disconnected", blocker: null }, aiNamed: false, catalog: true, updated: "2026-11-25T09:30:00Z" },
 ];
 
@@ -453,9 +459,9 @@ export const mcpMock = {
   loggedIn: true,
   fetched: "2026-11-25 09:30:00",
   tools: [
-    { name: "list_tables", description: "Tables and views of the shop database with row estimates.", state: "confirmed", access: "read", runnable: true, role: "tables", fields: [{ name: "schema", kind: "text", required: false, description: "Optional filter", defaultValue: null, options: [] }] },
-    { name: "describe_table", description: "Columns of one table, e.g. shop.orders.", state: "confirmed", access: "read", runnable: true, role: "structure", fields: [{ name: "table", kind: "text", required: true, description: "schema.table", defaultValue: null, options: [] }] },
-    { name: "query", description: "Runs one read-only MySQL statement and returns at most 500 rows as tab separated text.", state: "confirmed", access: "read", runnable: true, role: "query", fields: [{ name: "sql", kind: "multiline", required: true, description: "", defaultValue: null, options: [] }] },
+    { name: "list_tables", description: "Tables and views of the shop database with row estimates.", state: "confirmed", access: "read", runnable: true, role: "tables", canList: true, canQuery: false, fields: [{ name: "schema", kind: "text", required: false, description: "Optional filter", defaultValue: null, options: [] }] },
+    { name: "describe_table", description: "Columns of one table, e.g. shop.orders.", state: "confirmed", access: "read", runnable: true, role: "structure", canList: false, canQuery: false, fields: [{ name: "table", kind: "text", required: true, description: "schema.table", defaultValue: null, options: [] }] },
+    { name: "query", description: "Runs one read-only MySQL statement and returns at most 500 rows as tab separated text.", state: "confirmed", access: "read", runnable: true, role: "query", canList: false, canQuery: true, fields: [{ name: "sql", kind: "multiline", required: true, description: "", defaultValue: null, options: [] }] },
     {
       name: "customer_lookup",
       description: "Customers by e-mail / city with their order count, as JSON.",
@@ -463,6 +469,8 @@ export const mcpMock = {
       access: "read",
       runnable: true,
       role: null,
+      canList: true,
+      canQuery: false,
       fields: [
         { name: "city", kind: "text", required: false, description: "City (exact)", defaultValue: null, options: [] },
         { name: "email", kind: "text", required: false, description: "Part of the e-mail address", defaultValue: null, options: [] },
@@ -471,37 +479,85 @@ export const mcpMock = {
         { name: "segment", kind: "choice", required: false, description: "", defaultValue: null, options: ["new", "regular", "vip"] },
       ],
     },
-    { name: "server_info", description: "Version and size of the database (structured content).", state: "new", access: "read", runnable: false, role: null, fields: [] },
-    { name: "rebuild_cache", description: "Rebuilds the reporting cache.", state: "confirmed", access: "write", runnable: false, role: null, fields: [{ name: "full", kind: "boolean", required: false, description: "", defaultValue: null, options: [] }] },
+    { name: "server_info", description: "Version and size of the database (structured content).", state: "new", access: "read", runnable: false, role: null, canList: false, canQuery: false, fields: [] },
+    { name: "rebuild_cache", description: "Rebuilds the reporting cache.", state: "confirmed", access: "write", runnable: false, role: null, canList: false, canQuery: false, fields: [{ name: "full", kind: "boolean", required: false, description: "", defaultValue: null, options: [] }] },
   ] as McpTool[],
 };
 
-export function reviewMcpMock(decisions: { tool: string; access: "read" | "write" | "excluded" }[]): void {
+const mockField = (name: string, required: boolean, description: string, options: string[] = []) => ({ name, kind: options.length ? ("choice" as const) : ("text" as const), required, description, defaultValue: null, options });
+export const helpdeskMock: typeof mcpMock = {
+  loggedIn: true,
+  fetched: "2026-12-23 09:12:00",
+  tools: [
+    { name: "search_tickets", description: "Tickets by subject, customer or status, newest first.", state: "confirmed", access: "read", runnable: true, role: null, canList: false, canQuery: false, fields: [mockField("query", true, "Words in the subject"), mockField("status", false, "", ["open", "pending", "closed"])] },
+    { name: "get_ticket", description: "One ticket with its messages.", state: "confirmed", access: "read", runnable: true, role: null, canList: false, canQuery: false, fields: [mockField("ticket_id", true, "Number of the ticket")] },
+    { name: "list_customer_tickets", description: "All tickets of a customer.", state: "confirmed", access: "read", runnable: true, role: null, canList: false, canQuery: false, fields: [mockField("customer_id", true, "")] },
+    { name: "list_queues", description: "Queues with their open tickets.", state: "confirmed", access: "read", runnable: true, role: null, canList: true, canQuery: false, fields: [] },
+    { name: "get_agent_stats", description: "Tickets per agent and week.", state: "new", access: "read", runnable: false, role: null, canList: true, canQuery: false, fields: [] },
+    { name: "reply_ticket", description: "Sends an answer to the customer.", state: "confirmed", access: "write", runnable: false, role: null, canList: false, canQuery: false, fields: [mockField("ticket_id", true, ""), mockField("text", true, "")] },
+    { name: "delete_ticket", description: "Deletes a ticket.", state: "confirmed", access: "excluded", runnable: false, role: null, canList: false, canQuery: false, fields: [mockField("ticket_id", true, "")] },
+  ],
+};
+const mcpOf = (id: string) => (id === HELPDESK_SOURCE ? helpdeskMock : mcpMock);
+/** Earlier arguments per "server|tool" – the engine keeps them in memory too */
+const mockRecent: Record<string, McpRecent[]> = {};
+
+function helpdeskRun(tool: string, values: Record<string, string>): McpToolRun {
+  const base: McpToolRun = { arguments: JSON.stringify(values, null, 2), result: null, note: null, text: "", json: null, error: null, elapsedMs: 180, resultId: null };
+  const t = helpdeskMock.tools.find((x) => x.name === tool);
+  if (!t?.runnable) return { ...base, error: { kind: "refused", message: `“${tool}” is not confirmed for reading – review it first.` } };
+  const missing = t.fields.find((f) => f.required && !values[f.name]?.trim());
+  if (missing) return { ...base, error: { kind: "server", message: `“${missing.name}” is required` } };
+  const table = (columns: string[], rows: (string | null)[][]): McpToolRun => {
+    const result: TabularResult = { columns, rows, kinds: kindsOf(columns, rows, {}) };
+    const objects = rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
+    return { ...base, result, text: JSON.stringify(objects), json: JSON.stringify(objects, null, 2), resultId: keepResult(result, tool, "mysql", () => result) };
+  };
+  const subjects = ["Login not possible after the update", "Login code never arrives", "Login on a second device", "Wrong login page language", "Login blocked after three attempts", "Invoice shows the old address", "Cancel the plus plan"];
+  const tickets = subjects.map((subject, i) => [String(4711 - i * 13), subject, i % 3 === 1 ? "open" : "closed", String(1001 + (i % 4)), `customer${i + 1}@example.com`, `2026-12-${String(22 - i).padStart(2, "0")} 09:${10 + i}:00`]);
+  if (tool === "search_tickets") {
+    const words = (values.query ?? "").toLowerCase();
+    return table(["id", "subject", "status", "customer_id", "email", "created"], tickets.filter((r) => (r[1] ?? "").toLowerCase().includes(words) && (!values.status || r[2] === values.status)));
+  }
+  if (tool === "get_ticket") {
+    const row = tickets.find((r) => r[0] === values.ticket_id);
+    if (!row) return { ...base, error: { kind: "server", message: `No ticket ${values.ticket_id}` } };
+    return table(["ticket_id", "from", "sent", "text"], [[row[0] ?? "", row[4] ?? "", row[5] ?? "", `${row[1]}.`], [row[0] ?? "", "Max Mustermann", row[5] ?? "", "We are looking into it."]]);
+  }
+  if (tool === "list_queues") return table(["queue", "open"], [["accounts", "12"], ["billing", "4"]]);
+  if (tool === "list_customer_tickets") return table(["id", "subject", "status"], tickets.filter((r) => r[3] === values.customer_id).map((r) => r.slice(0, 3)));
+  return table(["agent", "week", "tickets"], [["Max Mustermann", "2026-51", "31"]]);
+}
+
+export function reviewMcpMock(decisions: { tool: string; access: "read" | "write" | "excluded" }[], mock: typeof mcpMock = mcpMock): void {
   for (const d of decisions) {
-    const t = mcpMock.tools.find((x) => x.name === d.tool);
+    const t = mock.tools.find((x) => x.name === d.tool);
     if (t) Object.assign(t, { access: d.access, state: "confirmed", runnable: d.access === "read" });
   }
 }
 
-function mcpInfo(): McpInfo {
-  const role = (r: string) => mcpMock.tools.find((t) => t.role === r && t.runnable)?.name ?? null;
+function mcpInfo(id: string): McpInfo {
+  const mock = mcpOf(id);
+  const role = (r: string) => mock.tools.find((t) => t.role === r && t.runnable)?.name ?? null;
   return {
-    key: MCP_KEY,
+    key: id === HELPDESK_SOURCE ? HELPDESK_KEY : MCP_KEY,
     tables: role("tables"),
     structure: role("structure"),
     query: role("query"),
-    pending: mcpMock.tools.filter((t) => t.state !== "confirmed").length,
-    toolCount: mcpMock.tools.length,
-    oauth: true,
-    loggedIn: mcpMock.loggedIn,
+    pending: mock.tools.filter((t) => t.state !== "confirmed").length,
+    toolCount: mock.tools.length,
+    oauth: mock === mcpMock,
+    loggedIn: mock.loggedIn,
     engineGuessed: false,
-    fetched: mcpMock.fetched,
-    direct: false,
+    fetched: mock.fetched,
+    direct: mock !== mcpMock,
   };
 }
 
-function mcpTools(): McpTools {
-  return { serverId: MCP_SOURCE, title: "shop-db1 · common", key: MCP_KEY, info: mcpInfo(), tunnel: server(MCP_SOURCE)?.tunnel ?? { state: "disconnected", blocker: null }, tools: clone(mcpMock.tools) };
+function mcpTools(id: string): McpTools {
+  const info = mcpInfo(id);
+  const entry = server(id);
+  return { serverId: id, title: entry?.title ?? id, key: info.key, info, tunnel: entry?.tunnel ?? { state: "disconnected", blocker: null }, tools: clone(mcpOf(id).tools) };
 }
 
 function mcpRun(tool: string, values: Record<string, string>): McpToolRun {
@@ -1948,14 +2004,39 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
         kind: s.kind ?? s.engine ?? "sql",
         engine: s.engine,
         tunnel: s.tunnel,
-        ...(s.kind === "mcp" ? { mcp: mcpInfo() } : {}),
+        ...(s.kind === "mcp" ? { mcp: mcpInfo(s.id) } : {}),
       })).concat(mockLogServers());
     case "data_mcp_tools":
     case "data_mcp_refresh_tools":
-      return mcpTools();
+      return mcpTools(str(args, "serverId"));
+    case "data_mcp_recent":
+      return clone(mockRecent[`${str(args, "serverId")}|${str(args, "tool")}`] ?? []);
+    case "data_mcp_recent_clear":
+      delete mockRecent[`${str(args, "serverId")}|${str(args, "tool")}`];
+      return null;
+    case "data_mcp_set_role": {
+      const id = str(args, "serverId");
+      const mock = mcpOf(id);
+      const role = str(args, "role") as "tables" | "query";
+      const t = mock.tools.find((x) => x.name === str(args, "tool"));
+      if (args.on === true && role === "tables" && t?.name !== "list_tables") throw new Error(`No tables could be read from the answer of “${t?.name}” (schema-qualified names are needed):\n[{"queue":"accounts","open":12},{"queue":"billing","open":4}]`);
+      for (const x of mock.tools) if (x.role === role) x.role = null;
+      if (t && args.on === true) t.role = role;
+      const entry = server(id);
+      if (entry && role === "tables") entry.catalog = args.on === true;
+      emit("data-servers-changed", {});
+      return mcpTools(id);
+    }
     case "data_mcp_tool_run": {
       await sleep(200);
-      return mcpRun(str(args, "tool"), (args.values as Record<string, string> | undefined) ?? {});
+      const values = (args.values as Record<string, string> | undefined) ?? {};
+      const run = str(args, "serverId") === HELPDESK_SOURCE ? helpdeskRun(str(args, "tool"), values) : mcpRun(str(args, "tool"), values);
+      if (!run.error && Object.keys(values).length) {
+        const key = `${str(args, "serverId")}|${str(args, "tool")}`;
+        const same = JSON.stringify(values);
+        mockRecent[key] = [{ values, rows: run.result?.rows.length ?? null, at: Math.floor(Date.now() / 1000) }, ...(mockRecent[key] ?? []).filter((r) => JSON.stringify(r.values) !== same)].slice(0, 10);
+      }
+      return run;
     }
     case "data_connect_tunnel":
       connect(str(args, "serverId"));
@@ -2289,7 +2370,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
     }
     case "data_open_window": {
       const windowId = `w${Date.now().toString(36)}`;
-      store.windows[windowId] = { serverId: optStr(args, "serverId"), table: optStr(args, "table"), pane: ((optStr(args, "pane") ?? "data") as DataWindowState["pane"]) };
+      store.windows[windowId] = { serverId: optStr(args, "serverId"), table: optStr(args, "table"), pane: ((optStr(args, "pane") ?? "data") as DataWindowState["pane"]), start: (args.start as DataWindowState["start"]) ?? null };
       persist();
       window.open(`${location.pathname}#/data/${windowId}`, "_blank", "width=1100,height=680");
       return { windowId };

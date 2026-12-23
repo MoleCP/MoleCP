@@ -32,6 +32,7 @@ mod glossary;
 mod logins;
 mod mcp_tools;
 mod queries;
+mod recent;
 mod tables;
 mod validate;
 pub(super) mod windows;
@@ -85,6 +86,9 @@ pub const COMMANDS: &[&str] = &[
     "data_mcp_tools",
     "data_mcp_refresh_tools",
     "data_mcp_tool_run",
+    "data_mcp_recent",
+    "data_mcp_recent_clear",
+    "data_mcp_set_role",
     "mcp_catalog_servers",
     "mcp_catalog",
     "mcp_catalog_update",
@@ -153,6 +157,9 @@ pub fn handler() -> Handler {
         mcp_tools::data_mcp_tools,
         mcp_tools::data_mcp_refresh_tools,
         mcp_tools::data_mcp_tool_run,
+        mcp_tools::data_mcp_recent,
+        mcp_tools::data_mcp_recent_clear,
+        mcp_tools::data_mcp_set_role,
         catalogs::mcp_catalog_servers,
         catalogs::mcp_catalog,
         catalogs::mcp_catalog_update,
@@ -247,6 +254,8 @@ pub struct DataState {
     pub results: Mutex<ResultCache>,
     /// Live table structures (declared types of binary columns, primary key for "Open n Rows in Query").
     pub structures: Mutex<HashMap<(String, String), TableStructure>>,
+    /// Earlier arguments per tool of the MCP servers – in memory only (ADR 0075).
+    pub recent: Mutex<recent::RecentArguments>,
     /// Extra Data windows: what they show (in memory – they do not survive a restart).
     pub windows: Mutex<HashMap<String, dto::DataWindowState>>,
     /// "Open in Data" / "Open in Query" while the main window does not exist: closing destroys it (its web view grew to
@@ -344,6 +353,7 @@ pub fn init(app: &AppHandle) {
         store: DataStore::new(info.as_ref()),
         results: Mutex::new(ResultCache::default()),
         structures: Mutex::new(HashMap::new()),
+        recent: Mutex::new(recent::RecentArguments::default()),
         windows: Mutex::new(HashMap::new()),
         main_pending: Mutex::new(dto::MainPending::default()),
         glossary: Arc::new(Mutex::new(GlossaryStore::open(glossary_path))),

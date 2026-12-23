@@ -261,7 +261,7 @@ With a team chosen in **Export**, the team file contains only that team's module
 
 ## 8. Data page
 
-Browse tables, filter, sort and run SELECT queries on the databases of your connections – always read-only (read-only transaction plus a check of every statement). Database logins are set per database in its module (*Your settings → Login*). If the database's tunnel is not connected yet, the Data page offers to connect just that one – also right when you pick a database that is not connected in the server list. Once it is up, the table list is read fresh, and the table, its structure or the schema overview load again by themselves.
+Browse tables, filter, sort and run SELECT queries on the databases of your connections – always read-only (read-only transaction plus a check of every statement). Database logins are set per database in its module (*Your settings → Login*). If the database's tunnel is not connected yet, the Data page offers to connect just that one – also right when you pick a database that is not connected. Once it is up, the table list is read fresh, and the table, its structure or the schema overview load again by themselves.
 
 - **Schema overview**: click a schema (MySQL database / PostgreSQL schema) in the sidebar to see all its tables with engine, estimated rows, data and index size, collation, auto increment, created / updated and comment. Click a column header to sort, a row to open the table. The collations in use are listed on top – mixed collations are marked, because joining text columns of different collations may need `COLLATE` and skip indexes. The arrow only folds the schema.
 - **Column hints**: in the **WHERE** filter and in a query's `WHERE` / `JOIN … ON`, a column the table does not have is underlined in red (*Unknown column: statsu*, with *Did you mean status?* for a likely typo). A column no index can serve gets a blue dotted line; hover one for the reason – no index on the column, only a later column of a multi-column index, the column inside a function (`DATE(created_at) = …` – compare a range instead) or `LIKE '%…'`. Such a condition may make the database read the whole table – on big tables, add a condition on an indexed column. The notes next to the field (*Unknown column: …*, *No index: city*, *3 index notes*) list them all. The query still runs as typed. In the Query tab the hints appear after the first run (the structures of the query's tables are read then).
@@ -273,9 +273,21 @@ Browse tables, filter, sort and run SELECT queries on the databases of your conn
 - **Temporary queries** (clock icon, name in italics) are not saved and are gone when MoleCP quits. Create one with the clock button next to **+**; **Keep** in the query bar (or *Keep (Save Query)* in the tab's context menu) saves it like any other tab, *Make Temporary* does the opposite.
 - **Format** (⇧⌘F) lays out the selection or the whole tab: each clause keyword (`SELECT`, `FROM`, `WHERE`, …) on its own line with its content indented below, one column per line, `AND` / `OR` on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved words change – undo (⌘Z) brings the old layout back.
 
+### Tabs: several connections in one window
+
+![Tabs in the Data page](img/data-tabs.png)
+
+*Two tabs side by side: a table of one database and a tool of an MCP server. The sidebar belongs to the tab with the blue line.*
+
+- **+** (⌘T) opens a tab: search for a connection, a table or a saved query. In the sidebar, **+** on a row, **⌘-click** or a **middle click** opens a table or tool in a new tab.
+- A click on a tab shows it. The small **arrow** in it changes the tab's connection. Nothing loads by itself then; when the new connection has the table you were looking at, **Open … here too** opens it.
+- The button with the two halves shows **two tabs side by side**. A right click on a tab (or **…**) has the rest: **Move to New Window**, **Duplicate Tab**, **Close Other Tabs**, **Reopen Closed Tab** (⇧⌘T). **⌘W** closes a tab, the last one closes with the window; Ctrl+Tab goes to the next.
+- The tabs in the **Query** view are your saved queries of that database – the same ones in every tab and window.
+- After a restart the main window shows its tabs again, without connecting. Filters and tool arguments are not remembered.
+
 ### Server logs in the Data page
 
-Log modules (section 10, *Server logs for your assistant*) show up in the source menu with a **LOG** badge. **Connect** opens the log in a session of the Data page – your assistant gets no access by that. **Rows** lists the newest matching lines (time window, conditions per field, text in the line, sort by clicking a column), **Group by** counts lines per field value or time bucket, or sums / averages a number field. The status line says whether the result is complete, how many lines were read and how much came to your computer.
+Log modules (section 10, *Server logs for your assistant*) show up in the connection list of a tab with a **LOG** badge. **Connect** opens the log in a session of the Data page – your assistant gets no access by that. **Rows** lists the newest matching lines (time window, conditions per field, text in the line, sort by clicking a column), **Group by** counts lines per field value or time bucket, or sums / averages a number field. The status line says whether the result is complete, how many lines were read and how much came to your computer.
 
 The **sidebar** lists the log's fields (kind, how often they occur, a clock at the time field) and its files with size, newest first – read when you connect, again with the reload button next to the filter. Hover a field: the funnel adds a condition for it, the bars show its top values (lines per hour for the time field). Right-click a field for more: group by it, top values per hour, the average per hour of a number, a CIDR condition for an address, or copy its name. **Double-click a field** to show it as a column of Rows; the chips above the grid remove a column again, **Show All** brings every column back. The columns are kept until MoleCP quits.
 
@@ -300,11 +312,15 @@ Both are read-only too: MoleCP never runs text you type as a script – it reads
 
 ![Tools pane of an MCP server](img/data-mcp-tools.png)
 
-*An MCP server in the Data page (badge **MCP**): the Tools pane builds a form from each tool's input schema and shows the answer as a table, JSON or text.*
+*An MCP server in the Data page (badge **MCP**): the sidebar lists its tables and tools; each tool gets a form built from its input schema and shows the answer as a table, JSON or text.*
 
-The MCP server modules of your connections show up in the server list too. MoleCP uses the server's tools where it can recognize them: a tool that **lists tables** fills the sidebar, one that **describes a table** fills **Structure**, and a **query** tool runs the **Data** pages, Count and the **Query** tab – still SELECT only. What works depends on the server; the **Tools** pane always lets you call any tool by hand. The database chosen in the Query tab goes to the query tool – as its database argument, or as the prefix of the table names after FROM/JOIN (visible in the sent statement).
+The MCP server modules of your connections show up in the connection list too. MoleCP uses the server's tools where it can recognize them: a tool that **lists tables** fills the sidebar, one that **describes a table** fills **Structure**, and a **query** tool runs the **Data** pages, Count and the **Query** tab – still SELECT only. What works depends on the server; the **Tools** pane always lets you call any tool by hand. The database chosen in the Query tab goes to the query tool – as its database argument, or as the prefix of the table names after FROM/JOIN (visible in the sent statement).
 
-- Only tools you confirmed for **reading** run – review new tools right in the Tools pane, in Connections (connection → **MCP login and tools**) or under AI Assistants → Sources → Remote Servers (the same decision applies to AI assistants). Tools that write never run from the Data page.
+- The sidebar groups the tools: **Tools** you can run, **Waiting for your review**, **Write tools** and **Excluded**. A server that cannot list tables shows only its tools.
+- MoleCP did not recognize the table list or the query tool? Right-click the tool: **Use as Table List** or **Use as Query Tool** (**Not a Table List** undoes it). A table list is tried first – if its answer is no list of tables, MoleCP shows the answer and changes nothing.
+- **Recent** next to **Run** lists arguments you used before with the number of rows. A click only fills them in. They stay in memory and are gone when MoleCP quits.
+- Right-click a value in an answer to use it in another tool, e.g. **Open in get_ticket (ticket_id)** on a ticket number; **Open in Another Tool…** lists all that take a value. It opens a new tab with the value filled in and does not run by itself. MoleCP remembers which tool you chose for that column.
+- Only tools you confirmed for **reading** run – review new tools right in their form, in Connections (connection → **MCP login and tools**) or under AI Assistants → Sources → Remote Servers (the same decision applies to AI assistants). Tools that write never run from the Data page.
 - An MCP server starts **not connected** (grey dot), also when it is reachable by its URL. **Connect** in the sidebar starts its tunnel (if it has one), opens the login in your browser when the server needs one and none is saved (**Connect & Log In**), and opens a session – then the dot turns green. **Disconnect** ends the session (a tunnel stays; disconnect it in the Connect page). Opening a table while not connected asks **Connect to …?** first.
 - **Log in…** also appears right next to a login error in the Data page; the login fetches the tools too. **Fetch Tools** reads the tool list again.
 - If no tool names MySQL or PostgreSQL, MoleCP assumes MySQL quoting (shown in the Tools pane).

@@ -226,6 +226,7 @@
 //   | progress{id,done,total}
 // ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+import type { SavedDataTabs } from "./api-data";
 import { call, listenEngine } from "./backend";
 
 // ---------- App ----------
@@ -1382,6 +1383,10 @@ export interface Settings {
 }
 /** Keys the UI keeps in `settings.ui` (per-user conveniences, never secrets). */
 export interface UiState {
+  /** Data page of the main window: its tabs over a restart (ADR 0075). */
+  dataTabs?: SavedDataTabs;
+  /** "Open in <tool>" on a value of an MCP answer: the tool chosen last per "source|tool|column" (`lib/toolJump.ts`). */
+  dataToolJumps?: Record<string, string>;
   /** Page of the main window (the key kept its name from the tab bar before ADR 0061). */
   mainTab?: MainPage;
   /** Section of the Sources page (holds "general" in settings of builds before ADR 0061 – checked on read). */

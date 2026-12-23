@@ -1,20 +1,20 @@
 <script setup lang="ts">
-// Sidebar: server pull-down (always opens below the button, status dot + badge), new window, tunnel line, table
-// search (also column names), reload, database/table tree from the data catalog.
-import { computed, h, onBeforeUnmount, onMounted, ref } from "vue";
+// Sidebar of the active tab: tunnel line, table search (also column names), reload, database/table tree from the data
+// catalog, the tools of an MCP server. The connection is chosen in the tab (ADR 0075).
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useBrowser } from "./browserKey";
-import { ageText, compactRows, dateText, engineTitle } from "./dataFormat";
-import { menuIcon, openMenu, openMenuBelow, type MenuItem } from "./menu";
+import { ageText, compactRows, dateText } from "./dataFormat";
+import { menuIcon, openMenu, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
-import { useDataShared } from "../../stores/dataShared";
-import type { DataServer } from "../../lib/api-data";
+import { primaryMod } from "../../lib/platform";
+import { useDataTabs } from "../../stores/dataTabs";
 import DIcon from "./DIcon.vue";
-import SourceIcon from "./SourceIcon.vue";
 import LogSidebar from "./LogSidebar.vue";
 import McpLoginAction from "./McpLoginAction.vue";
+import McpToolList from "./McpToolList.vue";
 
 const browser = useBrowser();
-const shared = useDataShared();
+const tabs = useDataTabs(browser.host);
 const searching = computed(() => browser.search.trim().length > 0);
 // age of the table list ("Tables read 3 h ago") – a clock tick a minute is enough for that caption
 const now = ref(Date.now());
@@ -29,13 +29,6 @@ const listAge = computed(() => {
   const old = now.value - new Date(updated).getTime() > 24 * 3600 * 1000;
   return { text: `Tables read ${text}`, tip: `The table list was read ${dateText(updated)}. Reload reads it again – connecting from the Data page does too.`, old };
 });
-const statusTitle = { connected: "connected", connecting: "connecting", failed: "failed", disconnected: "not connected" } as const;
-const sourceTitle = (s: { kind: string; engine: Parameters<typeof engineTitle>[0] }) => (s.kind === "mcp" ? "MCP server" : s.kind === "log" ? "Log" : engineTitle(s.engine));
-// an MCP server is connected while a session is open (ADR 0036 addendum) – "tunnel connected" would be wrong there
-const connectionTip = (s: DataServer) =>
-  s.kind === "log"
-    ? (s.tunnel.state === "connected" ? "session open" : "not connected")
-    : s.kind === "mcp" ? `${statusTitle[s.tunnel.state]}${s.mcp?.direct ? " · direct, no tunnel" : " · through a tunnel"}` : `tunnel ${statusTitle[s.tunnel.state]}`;
 const isMcp = computed(() => browser.server?.kind === "mcp");
 /** "Connect & Log In" when the Connect will open the browser login */
 const connectLabel = computed(() => (isMcp.value && browser.server?.mcp?.oauth && !browser.server.mcp.loggedIn ? "Connect & Log In" : "Connect"));
@@ -44,21 +37,6 @@ const connectTip = computed(() =>
     ? `${browser.server?.mcp?.direct ? "" : "Starts the tunnel, "}${browser.server?.mcp?.oauth && !browser.server.mcp.loggedIn ? "logs in (in your browser) and " : ""}opens a session with the MCP server`
     : (browser.server?.tunnel.state === "disconnected" ? (browser.server.tunnel.blocker ?? "") : ""),
 );
-const serverTip = computed(() => (browser.server ? `${sourceTitle(browser.server)} · ${connectionTip(browser.server)}` : ""));
-
-function chooseServer(event: MouseEvent) {
-  openMenuBelow(
-    event.currentTarget as HTMLElement,
-    shared.servers.map((s) => ({
-      label: s.title,
-      checked: s.id === browser.serverId,
-      tip: `${sourceTitle(s)} · ${connectionTip(s)}`,
-      icon: () => h(SourceIcon, { kind: s.kind, tunnel: s.tunnel.state }),
-      action: () => void browser.chooseServer(s.id),
-    })),
-  );
-}
-
 // SQLite copy on this computer (ADR 0052): age of the copy, or the progress while a fresh one is fetched
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0);
 const copy = computed(() => browser.sqliteCopy);
@@ -92,9 +70,22 @@ function isOpen(schema: string, count: number): boolean {
   return searching.value || count === 1 || browser.expanded.includes(schema);
 }
 
+function openTab(table: string) {
+  tabs.open({ serverId: browser.serverId, table, pane: "data" });
+}
+
+function clickTable(event: MouseEvent, table: string) {
+  if (primaryMod(event)) openTab(table);
+  else browser.selectTable(table);
+}
+
 function tableMenu(event: MouseEvent, table: string) {
   event.preventDefault();
-  const items: MenuItem[] = [{ label: "Open in New Window", icon: menuIcon("window-plus"), action: () => void browser.openWindow(table) }, { separator: true }];
+  const items: MenuItem[] = [
+    { label: "Open in New Tab", icon: menuIcon("plus"), action: () => openTab(table) },
+    { label: "Open in New Window", icon: menuIcon("window-plus"), action: () => void tabs.openInWindow({ serverId: browser.serverId, table, pane: "data" }) },
+    { separator: true },
+  ];
   if (table === browser.tableId) {
     items.push({
       label: "Reload Rows and Structure",
@@ -143,23 +134,8 @@ function schemaMenu(event: MouseEvent, schema: string) {
 <template>
   <div class="d-col d-sidebar">
     <!-- flex: none – with a long table list the header shrank and the tree was drawn over the filter field -->
-    <div class="d-col" style="flex: none; gap: 6px; padding: 8px">
-      <div class="d-row">
-        <button v-dtip="serverTip" class="d-pulldown" :disabled="!shared.servers.length" @click="chooseServer">
-          <SourceIcon v-if="browser.server" :kind="browser.server.kind" :tunnel="browser.server.tunnel.state" />
-          <span class="d-ellipsis" style="flex: 1; text-align: left">{{ browser.server?.title ?? browser.serverId ?? (shared.servers.length ? "Choose a server" : "No database server") }}</span>
-          <DIcon name="chevron-down" :size="11" class="d-muted" />
-        </button>
-        <button
-          v-dtip="'Open this server and table in a new Data window – compare data side by side, even from the same server'"
-          class="d-icon-btn"
-          :disabled="!browser.serverId"
-          @click="browser.openWindow()"
-        >
-          <DIcon name="window-plus" :size="15" />
-        </button>
-      </div>
-      <template v-if="browser.server && browser.server.kind !== 'log'">
+    <div v-if="browser.server?.kind !== 'log'" class="d-col" style="flex: none; gap: 6px; padding: 8px">
+      <template v-if="browser.server">
         <div v-if="browser.server.tunnel.state === 'connected'" class="d-row d-caption" style="gap: 4px">
           <span class="d-row" style="color: var(--d-ok); gap: 4px">
             <DIcon name="dot" :size="9" fill /> {{ isMcp ? (browser.server.mcp?.direct ? "Connected" : "Connected via tunnel") : browser.engine === "sqlite" ? "File – no tunnel needed" : "Tunnel connected" }}
@@ -190,20 +166,22 @@ function schemaMenu(event: MouseEvent, schema: string) {
           <button class="d-link" :disabled="browser.collecting" @click="browser.collectCatalog()">Fetch fresh</button>
         </div>
       </template>
-      <div v-if="browser.server?.kind !== 'log'" class="d-row">
-        <input v-model="browser.search" class="d-input d-grow" placeholder="Filter tables or columns" />
-        <button v-dtip="copy ? 'Fetch a fresh copy of the file and read its tables again' : 'Reload the list of databases and tables'" class="d-icon-btn" :disabled="!browser.tunnelConnected || browser.collecting" @click="browser.collectCatalog()">
+      <div class="d-row">
+        <input v-model="browser.search" class="d-input d-grow" :placeholder="browser.toolsOnly ? 'Filter tools' : isMcp ? 'Filter tables or tools' : 'Filter tables or columns'" />
+        <button v-if="!browser.toolsOnly" v-dtip="copy ? 'Fetch a fresh copy of the file and read its tables again' : 'Reload the list of databases and tables'" class="d-icon-btn" :disabled="!browser.tunnelConnected || browser.collecting" @click="browser.collectCatalog()">
           <span v-if="browser.collecting" class="d-spinner" />
           <DIcon v-else name="reload" />
         </button>
       </div>
     </div>
-    <div v-if="listAge && browser.server?.kind !== 'log'" v-dtip="listAge.tip" class="d-caption d-ellipsis" :class="listAge.old ? 'd-warn-text' : 'd-faint'" style="padding: 0 10px 4px">
+    <div v-if="listAge && !browser.toolsOnly && browser.server?.kind !== 'log'" v-dtip="listAge.tip" class="d-caption d-ellipsis" :class="listAge.old ? 'd-warn-text' : 'd-faint'" style="padding: 0 10px 4px">
       <template v-if="browser.collecting">Reading tables…</template>
       <template v-else>{{ listAge.text }}</template>
     </div>
     <LogSidebar v-if="browser.server?.kind === 'log'" />
     <div v-else class="d-tree d-grow">
+      <template v-if="!browser.toolsOnly">
+      <div v-if="isMcp" class="d-tree-group">Tables</div>
       <template v-for="schema in browser.schemas" :key="schema.name">
         <div
           v-dtip="browser.server?.kind === 'mcp' ? 'Click: fold · right-click: reload' : 'Click: overview of the tables (engine, rows, sizes, collations) · arrow: fold · right-click: reload'"
@@ -225,13 +203,16 @@ function schemaMenu(event: MouseEvent, schema: string) {
             :key="table.qualifiedName"
             v-dtip="table.note ?? table.qualifiedName"
             class="d-tree-row d-tree-table"
-            :class="{ 'd-tree-on': table.qualifiedName === browser.tableId }"
-            @click="browser.selectTable(table.qualifiedName)"
+            :class="{ 'd-tree-on': table.qualifiedName === browser.tableId && browser.pane !== 'tools' }"
+            @click="clickTable($event, table.qualifiedName)"
+            @mousedown.middle.prevent
+            @auxclick="$event.button === 1 && openTab(table.qualifiedName)"
             @contextmenu="tableMenu($event, table.qualifiedName)"
           >
             <DIcon :name="table.view ? 'eye' : 'table'" :size="13" class="d-muted" />
             <span class="d-ellipsis" style="flex: 1">{{ table.name }}</span>
-            <span v-if="table.rows !== null" class="d-faint d-caption d-num">{{ compactRows(table.rows) }}</span>
+            <span v-if="table.rows !== null" class="d-faint d-caption d-num d-tree-count">{{ compactRows(table.rows) }}</span>
+            <button v-dtip="'Open in a new tab'" class="d-icon-btn d-tree-plus" :aria-label="`Open ${table.name} in a new tab`" @click.stop="openTab(table.qualifiedName)"><DIcon name="plus" :size="12" /></button>
           </div>
         </template>
       </template>
@@ -242,13 +223,14 @@ function schemaMenu(event: MouseEvent, schema: string) {
           <template v-if="browser.server?.kind === 'mcp'">
             <McpLoginAction v-if="browser.server.mcp?.oauth && !browser.server.mcp.loggedIn" :error="{ kind: 'mcpLogin', message: '', login: 'required' }" />
             <button v-else class="d-link" @click="browser.collectCatalog()">Try again</button>
-            <button class="d-link" @click="browser.setPane('tools')">Open Tools</button>
           </template>
         </template>
         <span v-else-if="!browser.serverId" class="d-muted">No server with a MySQL/PostgreSQL forward is ticked for Connect.</span>
         <span v-else-if="!browser.catalog" class="d-muted">{{ browser.tunnelConnected ? "No table list yet" : isMcp ? "Connect to read the tables." : "Connect the tunnel to read the tables." }}</span>
         <span v-else class="d-muted">No matching tables</span>
       </div>
+      </template>
+      <McpToolList v-if="isMcp" />
     </div>
   </div>
 </template>
@@ -257,26 +239,6 @@ function schemaMenu(event: MouseEvent, schema: string) {
 .d-sidebar {
   background: var(--d-side);
   height: 100%;
-}
-.d-pulldown {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px 0 6px;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--d-fg);
-  background: var(--d-control);
-  border: 1px solid var(--d-line);
-  border-radius: 6px;
-  cursor: default;
-  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.06);
-}
-.d-pulldown:disabled {
-  color: var(--d-faint);
 }
 .d-tree {
   flex: 1 1 0;
@@ -315,6 +277,19 @@ function schemaMenu(event: MouseEvent, schema: string) {
 }
 .d-tree-row:hover {
   background: var(--d-hover);
+}
+.d-tree-row .d-tree-plus {
+  display: none;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+}
+.d-tree-row:hover .d-tree-plus,
+.d-tree-plus:focus-visible {
+  display: inline-flex;
+}
+.d-tree-row:hover .d-tree-count {
+  display: none;
 }
 .d-tree-row.d-tree-on {
   background: var(--d-accent);

@@ -14,9 +14,10 @@ import {
   type ColumnKind,
   type DataError,
   type DataPaneKind,
-  type DataWindowState,
+  type DataTabState,
   type FunctionHint,
   type RanStatements,
+  type SavedQuery,
   type SchemaOverview,
   type ServerSchema,
   type SortKey,
@@ -26,6 +27,7 @@ import {
   type TabularResult,
 } from "../lib/api-data";
 import { useDataShared } from "./dataShared";
+import { useMcpTools } from "./mcpTools";
 import { api, type LogDataState } from "../lib/api";
 import { phraseQuery } from "../lib/search";
 
@@ -97,10 +99,12 @@ function grouped(catalog: ServerSchema | null, search: string): { name: string; 
   return out;
 }
 
-export function useDataBrowser(windowId: string) {
+/** One browser per tab (ADR 0075): `windowId` is the tab's id, `host` the Data window it is in – the engine knows only
+ *  windows (query tab it remembers, title). */
+export function useDataBrowser(windowId: string, host: string = windowId) {
   return defineStore(`data-browser-${windowId}`, () => {
     const shared = useDataShared();
-    const persistent = windowId === "main";
+    const tools = useMcpTools(windowId);
 
     const serverId = ref<string | null>(null);
     const search = ref("");
@@ -173,7 +177,6 @@ export function useDataBrowser(windowId: string) {
     let overviewRequest = 0;
     let catalogRequest = 0;
     const stops: (() => void)[] = [];
-    let started = false;
 
     // MARK: Derived
 
@@ -189,6 +192,20 @@ export function useDataBrowser(windowId: string) {
     /** Redis has no Query pane (ADR 0054 addendum 2026-12-02, user: the key browser is enough): one command per line
      *  of an allowlist is what an expert types into redis-cli – the browser covers what the Data tab is for. */
     const hasQueryPane = computed(() => engine.value !== "redis");
+    /** An MCP server whose tools are known and none of them lists tables: the sidebar shows only its tools and there is
+     *  no Data / Structure pane (user 2026-12-22 – an error over an empty table list helped nobody). */
+    const toolsOnly = computed(() => {
+      const mcp = server.value?.mcp;
+      return !!mcp && mcp.fetched !== "" && mcp.tables === null;
+    });
+    const panes = computed<DataPaneKind[]>(() => {
+      const mcp = server.value?.mcp;
+      if (toolsOnly.value) return mcp?.query ? ["query", "tools"] : ["tools"];
+      const list: DataPaneKind[] = ["data", "structure"];
+      if (hasQueryPane.value && !noQueryTool.value) list.push("query");
+      if (server.value?.kind === "mcp") list.push("tools");
+      return list;
+    });
     const tunnelConnected = computed(() => server.value?.tunnel.state === "connected");
     const table = computed(() => (tableId.value ? (catalog.value?.tables.find((t) => t.qualifiedName === tableId.value) ?? null) : null));
     const schemas = computed(() => grouped(catalog.value, search.value));
@@ -225,11 +242,28 @@ export function useDataBrowser(windowId: string) {
     });
     const isReset = computed(() => !appliedFilter.value && !filter.value && !order.value.length && offset.value === 0);
 
+    /** The table shown before the tab's connection was changed. Nothing is loaded by itself then (user 2026-12-22);
+     *  when this connection has it too, "Choose a table" offers it. */
+    const previousTable = ref<CatalogTable | null>(null);
+    const sameTable = computed(() => {
+      const before = previousTable.value;
+      if (!before || tableId.value) return null;
+      const tables = catalog.value?.tables ?? [];
+      const exact = tables.find((t) => t.qualifiedName === before.qualifiedName);
+      const named = tables.filter((t) => t.name === before.name);
+      return exact ?? (named.length === 1 ? (named[0] ?? null) : null);
+    });
+
     // MARK: Lifecycle
 
-    async function start(initial?: DataWindowState) {
-      if (started) return;
-      started = true;
+    let ready: Promise<void> | null = null;
+    /** `quiet`: a tab restored after a restart – it never asks to connect. */
+    function start(initial: DataTabState, quiet = false): Promise<void> {
+      ready ??= begin(initial, quiet);
+      return ready;
+    }
+
+    async function begin(initial: DataTabState, quiet: boolean) {
       await shared.start();
       limitText.value = String(shared.settings.rowLimit);
       // The tunnel state comes from the shared server list – watched instead of the raw event, so the reaction
@@ -249,9 +283,24 @@ export function useDataBrowser(windowId: string) {
         watch(
           () => [serverId.value, server.value?.mcp?.tables ?? null] as const,
           ([id, tool], [previousId, before]) => {
-            if (id === previousId && tool && tool !== before && !catalog.value) void loadCatalog(true);
+            if (id !== previousId || tool === before) return;
+            if (tool && !catalog.value) void loadCatalog(true);
+            else if (!tool) {
+              // "Not a Table List", or the tool was reviewed again: its tables are gone with it
+              catalog.value = null;
+              if (tableId.value) selectTable(null);
+            }
           },
         ),
+        // tools fetched, reviewed or logged in elsewhere (another tab, AI Assistants → Sources)
+        watch(
+          () => [serverId.value, JSON.stringify(server.value?.mcp ?? null), server.value?.tunnel.state] as const,
+          ([id, info], [previousId]) => {
+            if (id === previousId && info !== "null") void tools.load(id);
+          },
+        ),
+        // a pane can go away (MCP tools reviewed or fetched)
+        watch(panes, () => fitPane()),
         // the source list changed (connections saved / imported, Connect ticks): pick a server when there was none,
         // leave one that is gone – the chosen one stays as long as it exists
         watch(
@@ -289,19 +338,45 @@ export function useDataBrowser(windowId: string) {
           if (sqlitePoll) window.clearInterval(sqlitePoll);
         },
       );
-      const state = initial ?? (await dataApi.windowState(windowId).catch(() => null));
       const choices = shared.servers;
-      const wanted = state?.serverId && choices.some((s) => s.id === state.serverId) ? state.serverId : (choices[0]?.id ?? null);
+      const wanted = initial.serverId && choices.some((s) => s.id === initial.serverId) ? initial.serverId : (choices[0]?.id ?? null);
       await setServer(wanted);
-      if (state?.table && catalog.value?.tables.some((t) => t.qualifiedName === state.table)) selectTable(state.table);
-      if (state?.pane) setPane(state.pane);
-      if (state?.openTable) showTable(state.openTable.table, state.openTable.filter);
-      if (windowId === "main") {
-        stops.push(
-          watch(() => shared.openRequest, () => void showRequestedQuery(), { immediate: true }),
-          watch(() => shared.openTableRequest, () => void showRequestedTable(), { immediate: true }),
-        );
+      if (wanted !== initial.serverId) return; // the rest belongs to another connection
+      if (initial.query && queries.value.some((q) => q.id === initial.query)) selectQuery(initial.query);
+      if (initial.tool && wanted) {
+        tools.toolName = initial.tool;
+        Object.assign(tools.fieldValues(initial.tool), initial.values);
       }
+      // the picker's index names PostgreSQL tables without their database
+      const table = initial.table;
+      const known = table === null ? undefined : (catalog.value?.tables.find((t) => t.qualifiedName === table) ?? catalog.value?.tables.find((t) => t.qualifiedName.endsWith(`.${table}`)));
+      if (known) {
+        tableId.value = known.qualifiedName;
+        unfold(known.schema);
+        reset();
+        filter.value = initial.filter ?? "";
+        order.value = initial.order ?? [];
+        void loadData(!quiet);
+        void loadStructure(false);
+      }
+      setPane(initial.pane, !quiet);
+      if (initial.openTable) showTable(initial.openTable.table, initial.openTable.filter);
+      else rememberWindow();
+    }
+
+    /** What closing, duplicating or moving this tab keeps. */
+    function snapshot(): DataTabState {
+      const tool = tools.toolName;
+      return {
+        serverId: serverId.value,
+        table: tableId.value,
+        pane: pane.value,
+        query: queryId.value,
+        tool,
+        values: tool ? { ...tools.fieldValues(tool) } : {},
+        filter: appliedFilter.value,
+        order: order.value.map((k) => ({ ...k })),
+      };
     }
 
     function stop() {
@@ -310,7 +385,8 @@ export function useDataBrowser(windowId: string) {
     }
 
     function rememberWindow() {
-      void dataApi.setWindowState(windowId, { serverId: serverId.value, table: tableId.value, pane: pane.value }).catch(() => undefined);
+      if (shared.activeTab[host] !== windowId) return;
+      void dataApi.setWindowState(host, { serverId: serverId.value, table: tableId.value, pane: pane.value }).catch(() => undefined);
     }
 
     async function setServer(id: string | null) {
@@ -327,9 +403,7 @@ export function useDataBrowser(windowId: string) {
       // the spinner belonged to the previous server – the new one reports its own state with its catalog
       collecting.value = false;
       for (const key of Object.keys(outcomes)) delete outcomes[key];
-      // the Tools pane exists only for remote MCP servers (ADR 0036)
-      if (pane.value === "tools" && server.value?.kind !== "mcp") pane.value = "data";
-      if (pane.value === "query" && !hasQueryPane.value) pane.value = "data";
+      fitPane();
       rememberWindow();
       if (!id) return;
       logState.value = null;
@@ -340,16 +414,20 @@ export function useDataBrowser(windowId: string) {
         void loadLogState();
         return;
       }
-      await Promise.all([loadCatalog(true), loadQueries()]);
+      await Promise.all([toolsOnly.value ? undefined : loadCatalog(true), loadQueries(), tools.load(server.value?.kind === "mcp" ? id : null)]);
     }
 
-    function setPane(next: DataPaneKind) {
-      if (next === "tools" && server.value?.kind !== "mcp") return;
-      if (next === "query" && !hasQueryPane.value) return;
+    /** The Tools pane exists only for remote MCP servers (ADR 0036), Query not for Redis. */
+    function fitPane() {
+      if (server.value && server.value.kind !== "log" && !panes.value.includes(pane.value)) pane.value = toolsOnly.value ? "tools" : "data";
+    }
+
+    function setPane(next: DataPaneKind, userAction = true) {
+      if (server.value?.kind === "log" || !panes.value.includes(next)) return;
       pane.value = next;
-      if (next === "structure" && !structure.value && !structureError.value) void loadStructure(true);
+      if (next === "structure" && tableId.value && !structure.value && !structureError.value) void loadStructure(userAction);
       // rows skipped while the MCP server had no query tool (confirmed in the Tools pane meanwhile)
-      if (next === "data" && tableId.value && !result.value && !error.value && !loading.value) void loadData(true);
+      if (next === "data" && tableId.value && !result.value && !error.value && !loading.value) void loadData(userAction);
       rememberWindow();
     }
 
@@ -379,7 +457,11 @@ export function useDataBrowser(windowId: string) {
     }
 
     function selectTable(id: string | null) {
+      if (id && pane.value === "tools") pane.value = "data";
       if (id === tableId.value && !schemaId.value) return;
+      previousTable.value = null;
+      const chosen = catalog.value?.tables.find((t) => t.qualifiedName === id);
+      if (chosen) unfold(chosen.schema);
       tableId.value = id;
       schemaId.value = null;
       reset();
@@ -425,12 +507,22 @@ export function useDataBrowser(windowId: string) {
     /** The server pull-down: choosing a source that is not connected asks to connect it right away (user 2026-12-16)
      *  – only for this click, never when a source is chosen for the user (start, removed source, MCP activity). */
     async function chooseServer(id: string) {
+      const before = table.value ?? null;
+      const wasTool = pane.value === "tools";
       await setServer(id);
+      previousTable.value = before;
+      // from a tool to a database: back to its tables, a query stays a query
+      if (wasTool && !panes.value.includes("tools")) pane.value = "data";
+      if (id === serverId.value) askToConnect();
+    }
+
+    /** Asks to connect the chosen source when it is not and can be. */
+    function askToConnect() {
       const s = server.value;
-      if (id !== serverId.value || !s || s.kind === "log" || connectPrompt.value) return;
+      if (!s || s.kind === "log" || connectPrompt.value) return;
       const tunnel = s.tunnel;
       const possible = tunnel.state === "failed" || (tunnel.state === "disconnected" && (tunnel.blocker === null || (s.kind === "mcp" && !!s.mcp?.direct)));
-      if (possible) connectPrompt.value = id;
+      if (possible) connectPrompt.value = s.id;
     }
 
     function cancelConnect() {
@@ -461,7 +553,9 @@ export function useDataBrowser(windowId: string) {
         const fresh = refreshOnConnect !== null && refreshOnConnect === serverId.value;
         refreshOnConnect = null;
         // a SQLite copy is not fetched again here – that is "Fetch fresh" (a big file takes a while)
-        if (fresh) void collectCatalog(false);
+        // an MCP server's tools were read by the connect – what they can do is part of the server list
+        if (server.value?.kind === "mcp") void shared.loadServers();
+        if (fresh && !toolsOnly.value) void collectCatalog(false);
         reloadMissing(!fresh);
       } else if (state === "failed" || state === "disconnected") {
         pendingQuery = false;
@@ -472,7 +566,7 @@ export function useDataBrowser(windowId: string) {
     /** Reads again what failed or is missing (after connect, after an MCP login / unlock). `catalog`: false when a
      *  forced table list update runs already. */
     function reloadMissing(catalogToo = true) {
-      if (!catalog.value && catalogToo) void loadCatalog(true);
+      if (!catalog.value && catalogToo && !toolsOnly.value) void loadCatalog(true);
       if (tableId.value) {
         if (!result.value || error.value) void loadData(false);
         if (!structure.value) void loadStructure(false);
@@ -648,6 +742,11 @@ export function useDataBrowser(windowId: string) {
       }
     }
 
+    /** The chosen table is visible in the tree – also when a tab opened it. */
+    function unfold(name: string) {
+      if (!expanded.value.includes(name)) expanded.value = [...expanded.value, name];
+    }
+
     function toggleSchema(name: string) {
       expanded.value = expanded.value.includes(name) ? expanded.value.filter((n) => n !== name) : [...expanded.value, name];
     }
@@ -667,7 +766,7 @@ export function useDataBrowser(windowId: string) {
       appliedFilter.value = filter.value;
       loading.value = true;
       try {
-        const page = await dataApi.tablePage({ windowId, serverId: id, table: t, filter: filter.value, order: order.value, limit: limit.value, offset: offset.value });
+        const page = await dataApi.tablePage({ windowId: host, serverId: id, table: t, filter: filter.value, order: order.value, limit: limit.value, offset: offset.value });
         if (mine !== request) return;
         sql.value = page.sql;
         elapsedMs.value = page.elapsedMs;
@@ -845,7 +944,7 @@ export function useDataBrowser(windowId: string) {
         return;
       }
       try {
-        const selected = await shared.loadQueries(windowId, id);
+        const selected = await shared.loadQueries(host, id);
         if (id === serverId.value) queryId.value = selected;
       } catch (e) {
         message.value = errorText(e);
@@ -854,7 +953,7 @@ export function useDataBrowser(windowId: string) {
 
     function selectQuery(id: string) {
       queryId.value = id;
-      if (serverId.value) void dataApi.selectQuery(windowId, serverId.value, id).catch(() => undefined);
+      if (serverId.value) void dataApi.selectQuery(host, serverId.value, id).catch(() => undefined);
     }
 
     function updateSql(id: string, text: string) {
@@ -866,7 +965,7 @@ export function useDataBrowser(windowId: string) {
       const id = serverId.value;
       if (!id) return;
       const query = await dataApi.createQuery({
-        windowId,
+        windowId: host,
         serverId: id,
         sql: sqlText,
         database: database !== undefined ? database : (currentQuery.value?.database ?? tableDatabase.value),
@@ -880,7 +979,7 @@ export function useDataBrowser(windowId: string) {
       const id = serverId.value;
       if (!id) return;
       shared.flush();
-      const copy = await dataApi.duplicateQuery(windowId, id, queryIdToCopy);
+      const copy = await dataApi.duplicateQuery(host, id, queryIdToCopy);
       shared.insert(id, copy, queryIdToCopy);
       queryId.value = copy.id;
     }
@@ -933,24 +1032,12 @@ export function useDataBrowser(windowId: string) {
       }
     }
 
-    /** MCP activity → "Open in Query" (main window only): the new temporary tab on its server, Query pane. */
-    async function showRequestedQuery() {
-      const request = shared.openRequest;
-      if (windowId !== "main" || !request) return;
-      // the list may lag behind (server just connected) – read it again before giving up
-      if (!shared.server(request.serverId)) await shared.loadServers();
-      if (shared.openRequest !== request) return; // a newer request took over
-      shared.openRequest = null;
-      if (!shared.server(request.serverId)) {
-        // never leave the user on the previous server without a word (data_tab off, not selected for Connect)
-        message.value = `“${request.serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open the query.`;
-        return;
-      }
-      shared.insert(request.serverId, request.query);
-      if (serverId.value !== request.serverId) await setServer(request.serverId);
-      if (serverId.value !== request.serverId) return;
-      shared.insert(request.serverId, request.query);
-      queryId.value = request.query.id;
+    /** MCP activity → "Open in Query" (`stores/dataTabs.ts` finds or opens the tab): the new temporary query tab. */
+    function showQuery(query: SavedQuery) {
+      const id = serverId.value;
+      if (!id) return;
+      shared.insert(id, query);
+      queryId.value = query.id;
       setPane("query");
       focusEditor.value = true;
     }
@@ -982,22 +1069,6 @@ export function useDataBrowser(windowId: string) {
       focusFilter.value = true;
     }
 
-    /** MCP activity → "Open in Data" in the main window (event data-open-table, taken once the browser runs). */
-    async function showRequestedTable() {
-      const request = shared.openTableRequest;
-      if (windowId !== "main" || !request) return;
-      if (!shared.server(request.serverId)) await shared.loadServers();
-      if (shared.openTableRequest !== request) return;
-      shared.openTableRequest = null;
-      if (!shared.server(request.serverId)) {
-        message.value = `“${request.serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open it.`;
-        return;
-      }
-      if (serverId.value !== request.serverId) await setServer(request.serverId);
-      if (serverId.value !== request.serverId) return;
-      showTable(request.table, request.filter);
-    }
-
     /** "Open in Query": shown data (visible columns, filter, sort, limit, page) – or selected rows by primary key. */
     async function openDataInQuery(rowIndexes?: number[]) {
       const id = serverId.value;
@@ -1006,8 +1077,8 @@ export function useDataBrowser(windowId: string) {
       try {
         const query = await dataApi.openInQuery(
           result.value
-            ? { windowId, serverId: id, table: t, filter: appliedFilter.value, order: order.value, limit: limit.value, offset: offset.value, resultId: resultId.value, rowIndexes }
-            : { windowId, serverId: id, table: t, limit: limit.value },
+            ? { windowId: host, serverId: id, table: t, filter: appliedFilter.value, order: order.value, limit: limit.value, offset: offset.value, resultId: resultId.value, rowIndexes }
+            : { windowId: host, serverId: id, table: t, limit: limit.value },
         );
         shared.insert(id, query);
         queryId.value = query.id;
@@ -1054,7 +1125,7 @@ export function useDataBrowser(windowId: string) {
       const text = query.sql;
       try {
         const run = await dataApi.runQuery({
-          windowId,
+          windowId: host,
           serverId: id,
           queryId: query.id,
           sql: query.sql,
@@ -1196,17 +1267,15 @@ export function useDataBrowser(windowId: string) {
       valueView.value = request;
     }
 
-    async function openWindow(tableName?: string | null) {
-      try {
-        await dataApi.openWindow({ serverId: serverId.value, table: tableName ?? tableId.value, pane: tableName ? "data" : pane.value });
-      } catch (e) {
-        message.value = errorText(e);
-      }
+    /** Sidebar click on a tool of the MCP server: its form – it runs only with Run. */
+    function selectTool(name: string) {
+      tools.toolName = name;
+      setPane("tools");
     }
 
     return {
       windowId,
-      persistent,
+      host,
       serverId,
       search,
       catalog,
@@ -1281,10 +1350,19 @@ export function useDataBrowser(windowId: string) {
       databases,
       tableDatabase,
       isReset,
+      toolsOnly,
+      panes,
+      sameTable,
+      previousTable,
+      snapshot,
+      rememberWindow,
+      showQuery,
+      showTable,
       start,
       stop,
       setServer,
       chooseServer,
+      askToConnect,
       setPane,
       selectTable,
       selectSchema,
@@ -1332,7 +1410,7 @@ export function useDataBrowser(windowId: string) {
       exportTable,
       exportQuery,
       showValue,
-      openWindow,
+      selectTool,
     };
   })();
 }

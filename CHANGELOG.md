@@ -5,6 +5,22 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-23
+
+- **Data: tabs** – several connections in one window. Each tab has its own connection, table and query; the sidebar
+  follows the tab. **+** (⌘T) finds a connection, a table or a saved query. The small arrow in a tab changes its
+  connection – nothing loads by itself then, but a table both have is one click away. ⌘W closes a tab, ⇧⌘T brings it
+  back, ⌘-click or a middle click in the sidebar opens a new one. The main window remembers its tabs (never filters
+  or tool arguments).
+- **Data: two tabs side by side**, and **Move to New Window** – several windows work as before.
+- **Data: tools of MCP servers in the sidebar**, sorted by what they may do. A server that cannot list tables shows just
+  its tools instead of an error. A new tool is reviewed right in its form.
+- **Data: choose the table list yourself** – right-click a tool: *Use as Table List* or *Use as Query Tool*, and *Not a …*
+  to undo it. MoleCP tries a table list first and changes nothing when the answer is none.
+- **Data: Recent** next to **Run** fills in arguments you used before (kept in memory until MoleCP quits).
+- **Data: from a value to the next tool** – right-click a value of an answer, e.g. a ticket number, and choose *Open in
+  get_ticket*: a new tab with the number filled in. You start it with Run.
+
 ### Build 2026-12-22
 
 - **Favorites start your work** – a click on a favorite's tile connects everything in it, top to bottom, and then opens
