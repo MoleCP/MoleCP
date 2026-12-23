@@ -254,6 +254,24 @@ fn the_end_of_a_session_withdraws_its_dialog() {
     assert!(app.connects.lock().unwrap().is_empty());
 }
 
+/// "Not this time", then "count again" within the minute: the dialog comes back (user, 2026-12-23).
+#[test]
+fn a_new_message_asks_again_after_not_this_time() {
+    let (_, window, handler) = setup("req-again", AskMode::Once);
+    let request = json!({"op": "connect", "server": "dbsrv"});
+    let call = ask(&handler, 1, request.clone());
+    let dialog = window.wait(1);
+    window.decide(&dialog, &[], Refusal::Once, None);
+    call.join().unwrap();
+    assert_eq!(ask(&handler, 1, request.clone()).join().unwrap()["recent"], true);
+    *window.shown.lock().unwrap() = None;
+    hook(&handler, 1);
+    let call = ask(&handler, 1, request);
+    let dialog = window.wait(1);
+    window.decide(&dialog, &["dbsrv"], Refusal::Once, None);
+    assert_ne!(call.join().unwrap()["result"], "denied");
+}
+
 /// Claude Code's hook arrives as a call without `_meta`; a call of the model never counts as a report.
 #[test]
 fn hook_calls_over_mcp() {

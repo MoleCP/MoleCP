@@ -357,7 +357,7 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 *Requests that come together are one dialog. Switch off what the assistant should not use, then **Allow 3 of 4**.*
 
 - A request can be for a database, a log, files, an API or a remote MCP server. One that arrives while the dialog is open joins the list, marked **New**. A connection you did not select in Connect starts switched off.
-- **Refuse** a row for now, for the assistant's session, or with **Never – block for AI assistants**. A blocked connection is refused without a dialog, even while its tunnel is up. It is listed under **AI Assistants → Access → Blocked for AI** (**Allow Again**). In Connect, right-click a connection → **Block for AI Assistants**. This applies to your computer only and is never exported.
+- **Refuse** a row with **Not this time** (Claude Code may ask again after your next message, other assistants after a minute), for the assistant's session, or with **Never – block for AI assistants**. A blocked connection is refused without a dialog, even while its tunnel is up. It is listed under **AI Assistants → Access → Blocked for AI** (**Allow Again**). In Connect, right-click a connection → **Block for AI Assistants**. This applies to your computer only and is never exported.
 - **How often assistants ask** – in **AI Assistants → Access**, with the three icons in the menu bar panel, or with a right click on the menu bar icon:
   - **Ask once** (default): a connected tunnel is used without asking again until it is disconnected.
   - **Ask for every task**: after each of your messages the assistant asks again, also for tunnels that are already open. Tunnels stay connected.

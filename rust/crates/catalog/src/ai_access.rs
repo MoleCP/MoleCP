@@ -18,7 +18,8 @@ pub const TASK_TOOL: &str = "task_boundary";
 /// How long an allowed access lasts for an assistant that does not report the end of a task.
 pub const TIMED_SECONDS: i64 = 30 * 60;
 
-/// "Not this time": the same target is refused without a dialog for this long (a client may retry in a loop).
+/// "Not this time": the same target is refused without a dialog for this long (a client may retry in a loop) – or until
+/// the user's next message, where the client reports it ([`Ledger::note_reporting`]).
 pub const DENIED_SECONDS: i64 = 60;
 
 /// How often AI assistants ask (general setting, `aiAskMode`).
@@ -142,7 +143,8 @@ impl Denied {
             ),
             Self::Recently => format!(
                 "The user refused access to {title} less than a minute ago, so no dialog was shown this time. Tell \
-                 the user; if they want it, try again after a minute."
+                 the user and do not retry on your own. When they ask for it in a new message, try again right away \
+                 (without a report of new messages the dialog comes back after a minute)."
             ),
             Self::Session => {
                 format!("The user refused {title} for this session. Do not ask again; continue without it.")
@@ -379,9 +381,11 @@ impl Ledger {
         self.refused.insert((session, target.key.clone()), until);
     }
 
-    /// The client reports task boundaries (its hook ran – only counts when it was no call of the model).
+    /// The client reports task boundaries (its hook ran – only counts when it was no call of the model). "Not this time"
+    /// was about the task that is over: a new message of the user may ask again at once (user, 2026-12-23).
     pub fn note_reporting(&mut self, session: u64) {
         self.reporting.insert(session);
+        self.refused.retain(|(s, _), until| *s != session || until.is_none());
     }
 
     /// The task of a session ended (or a new message arrived). Returns what has to be closed.

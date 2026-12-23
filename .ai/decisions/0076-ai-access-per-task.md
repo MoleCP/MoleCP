@@ -12,7 +12,8 @@ together, single ones switched off or blocked for good, and optionally access "o
   the ids that were shown – anything newer stays open. A closed window refuses what it showed. A connection not selected in
   Connect starts switched off. Write actions, logins and configuration changes keep their own dialogs.
 - **`connect_server { servers }`** (up to 20) and the instructions ask for everything a task needs in one call.
-- **Refusals:** once (60 s without a new dialog), for the session, never. "Never" is the device setting `aiBlocked`
+- **Refusals:** once (60 s without a new dialog, or until the user's next message where the
+  hook reports it – also in *Ask once*; a repeated request is a new try, user 2026-12-23), for the session, never. "Never" is the device setting `aiBlocked`
   (connection id → time), never in connections.yaml or an export; it is checked before everything else, also with the
   tunnel up, and covers every module of the connection.
 - **`aiAskMode`:** `once` (default, the former behavior), `task` (asks again for every task, also for open tunnels),

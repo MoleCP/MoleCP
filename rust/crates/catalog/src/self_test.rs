@@ -440,6 +440,21 @@ fn ai_access(c: &mut Checks) {
         "ai access: not this time holds a minute, not in this session holds for that session only",
     );
 
+    let mut l = ledger(AskMode::Once);
+    let other = target("db2", Reach::Closed);
+    l.refuse(A, &closed, Refusal::Once, 0);
+    l.refuse(A, &other, Refusal::Session, 0);
+    l.refuse(B, &closed, Refusal::Once, 0);
+    l.task_end(A); // a call of the model: no report
+    let held = l.check(A, &closed, false, 1) == Check::Denied(Denied::Recently);
+    l.note_reporting(A);
+    c.expect(
+        held && l.check(A, &closed, false, 1) == Check::Ask
+            && l.check(A, &other, false, 1) == Check::Denied(Denied::Session)
+            && l.check(B, &closed, false, 1) == Check::Denied(Denied::Recently),
+        "ai access: not this time ends with the user's next message, not in this session does not",
+    );
+
     let mut l = Ledger::default();
     l.set_general(AskMode::Close);
     l.allow(A, None, &closed, AskMode::Close, 0);
@@ -498,7 +513,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 41);
+        assert_eq!(c.results.len(), 42);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

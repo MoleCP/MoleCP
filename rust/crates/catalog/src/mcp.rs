@@ -617,8 +617,8 @@ pub fn connect_answer(id: &str, answer: &Value) -> Option<Answer> {
     if json_bool(answer, "recent") == Some(true) {
         return Some(Answer::error(format!(
             "The user denied the connection to {id} less than a minute ago, so no dialog was shown this time. Tell \
-             the user; if they want the connection, call connect_server again after a minute – they then have to \
-             allow it in the dialog of MoleCP."
+             the user and do not retry on your own. When they ask for it in a new message, call connect_server again \
+             right away – they then have to allow it in the dialog of MoleCP."
         )));
     }
     Some(Answer::error(format!(
