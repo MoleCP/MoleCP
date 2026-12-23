@@ -19,6 +19,8 @@ export const useDataShared = defineStore("data-shared", () => {
   /** A Redis key group the main window's Data tab is asked to show (MCP activity → "Open in Data", event
    *  data-open-table) – set by MainView, taken by the main browser once it runs */
   const openTableRequest = ref<{ serverId: string; table: string; filter: string } | null>(null);
+  /** The active tab per Data window (ADR 0075) – only that tab reports its state to the engine (window title) */
+  const activeTab = reactive<Record<string, string>>({});
   /** Query tabs whose SQL is typed right now (not yet saved) – a reload keeps the local text */
   const editing = new Set<string>();
   const saveTimers = new Map<string, number>();
@@ -229,6 +231,7 @@ export const useDataShared = defineStore("data-shared", () => {
     queries,
     openRequest,
     openTableRequest,
+    activeTab,
     start,
     loadServers,
     server,

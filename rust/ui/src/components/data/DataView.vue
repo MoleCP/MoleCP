@@ -1,132 +1,120 @@
 <script setup lang="ts">
-// Data tab / Data window (HeidiSQL-like, ADR 0027): sidebar (server + table tree) | header with Data / Structure /
-// Query and the pane. Each DataView has its own browser (`windowId`); query tabs and hidden columns are shared.
-import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
-import { isNoSql, type DataPaneKind, type DataWindowState } from "../../lib/api-data";
+// Data page of the main window / a Data window (ADR 0027, 0075): the tabs, and below them the active tab's sidebar and
+// content – or two tabs side by side. Tabs stay mounted once shown (scroll positions, editors, results survive).
+// `windowId` is the Data window; each tab has its own browser. Shortcuts: ⌘T new, ⌘W close (the last tab leaves it to
+// the window), ⇧⌘T reopen, Ctrl+Tab next.
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { primaryMod } from "../../lib/platform";
 import { useDataBrowser } from "../../stores/dataBrowser";
-import { browserKey } from "./browserKey";
-import { vDtip } from "./tooltip";
-import DataPane from "./DataPane.vue";
+import { useDataTabs } from "../../stores/dataTabs";
+import { useSettings } from "../../stores/settings";
 import DataSidebar from "./DataSidebar.vue";
-import DIcon from "./DIcon.vue";
-import DModal from "./DModal.vue";
+import DataTabBody from "./DataTabBody.vue";
+import DataTabScope from "./DataTabScope.vue";
+import DataTabStrip from "./DataTabStrip.vue";
 import DSplitter from "./DSplitter.vue";
-import ExportSheet from "./ExportSheet.vue";
-import LogPane from "./LogPane.vue";
-import McpNoQueryTool from "./McpNoQueryTool.vue";
-import QueryPane from "./QueryPane.vue";
-import SchemaPane from "./SchemaPane.vue";
-import StructurePane from "./StructurePane.vue";
-import ToolsPane from "./ToolsPane.vue";
-import ValueViewer from "./ValueViewer.vue";
 import "./data.css";
 
-const props = withDefaults(defineProps<{ windowId: string; initial?: DataWindowState | null }>(), { initial: null });
-const browser = useDataBrowser(props.windowId);
-provide(browserKey, browser);
-
+const props = defineProps<{ windowId: string }>();
+const tabs = useDataTabs(props.windowId);
+const root = ref<HTMLElement | null>(null);
+const strip = ref<InstanceType<typeof DataTabStrip> | null>(null);
 const sidebarWidth = ref(270);
-const panes = computed(() => {
-  const list: { id: DataPaneKind; title: string }[] = [
-    { id: "data", title: "Data" },
-    { id: "structure", title: "Structure" },
-  ];
-  if (browser.hasQueryPane) list.push({ id: "query", title: "Query" });
-  // remote MCP servers (ADR 0036): their tools with a form each
-  if (browser.server?.kind === "mcp") list.push({ id: "tools", title: "Tools" });
-  return list;
-});
+/** Share of the left tab while two are shown */
+const leftWidth = ref(480);
+const shown = computed(() => tabs.tabs.filter((t) => tabs.opened.includes(t.id)));
+const two = computed(() => tabs.visible.length > 1);
 
-const flush = () => browser.stop();
+function key(event: KeyboardEvent) {
+  // the main window keeps this page mounted behind the others
+  if (event.defaultPrevented || event.altKey || !root.value?.getClientRects().length) return;
+  if (event.ctrlKey && event.key === "Tab") {
+    event.preventDefault();
+    tabs.step(event.shiftKey ? -1 : 1);
+    return;
+  }
+  if (!primaryMod(event)) return;
+  const name = event.key.toLowerCase();
+  if (name === "t") {
+    event.preventDefault();
+    if (event.shiftKey) tabs.reopen();
+    else strip.value?.pick();
+  } else if (name === "w" && !event.shiftKey && tabs.tabs.length > 1) {
+    event.preventDefault();
+    tabs.close(tabs.activeId);
+  }
+}
+
+const flush = () => {
+  for (const id of tabs.opened) useDataBrowser(id, props.windowId).stop();
+};
 onMounted(() => {
-  void browser.start(props.initial ?? undefined);
+  // the remembered tabs and tool choices are settings; an extra Data window has no other reason to load them
+  useSettings().start();
+  void tabs.start();
+  window.addEventListener("keydown", key, true);
   window.addEventListener("beforeunload", flush);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", key, true);
   window.removeEventListener("beforeunload", flush);
-  browser.stop();
+  flush();
 });
 
-function openInQuery() {
-  void browser.openDataInQuery();
+function split(event: Event) {
+  leftWidth.value = Math.round(((event.currentTarget as HTMLElement).closest(".d-root")?.querySelector(".dt-bodies")?.clientWidth ?? 960) / 2);
+  if (two.value) tabs.endSplit();
+  else tabs.showBeside(tabs.activeId);
 }
 </script>
 
 <template>
-  <div class="d-root">
-    <div :style="{ width: `${sidebarWidth}px`, flex: 'none' }">
-      <DataSidebar />
-    </div>
-    <DSplitter v-model:size="sidebarWidth" axis="x" :min="220" :max="420" />
-    <div class="d-col d-grow">
-      <div v-if="!browser.serverId" class="d-empty">
-        <DIcon name="cylinder" :size="34" />
-        <h3>No database server</h3>
-        <p>In Connections, tick “Connect” for a connection with a database, MCP server or Logs module.</p>
+  <div ref="root" class="d-root" style="flex-direction: column">
+    <DataTabStrip ref="strip" :host="windowId" @split="split" />
+    <div class="d-row d-grow" style="align-items: stretch; gap: 0">
+      <div :style="{ width: `${sidebarWidth}px`, flex: 'none' }">
+        <DataTabScope v-for="t in shown" :id="t.id" :key="t.id" :host="windowId">
+          <DataSidebar v-show="t.id === tabs.activeId" />
+        </DataTabScope>
       </div>
-      <!-- a log (ADR 0062): its own pane – time window, conditions, Rows / Group by -->
-      <LogPane v-else-if="browser.server?.kind === 'log'" :id="browser.serverId" />
-      <template v-else>
-        <div class="d-bar" style="gap: 10px; padding: 6px 10px; background: var(--d-bg)">
-          <template v-if="browser.pane === 'query'">
-            <DIcon name="cursor" class="d-muted" />
-            <b class="d-ellipsis">SELECT queries on {{ browser.server?.title ?? browser.serverId }}</b>
-            <span v-if="browser.server?.mcp?.query" class="d-muted d-caption d-ellipsis">through the tool “{{ browser.server.mcp.query }}”</span>
-          </template>
-          <template v-else-if="browser.pane === 'tools'">
-            <DIcon name="wrench" class="d-muted" />
-            <b class="d-ellipsis">Tools of {{ browser.server?.title ?? browser.serverId }}</b>
-          </template>
-          <template v-else-if="browser.table">
-            <DIcon :name="browser.table.view ? 'eye' : 'table'" class="d-muted" />
-            <b class="d-ellipsis" style="user-select: text">{{ browser.table.qualifiedName }}</b>
-            <span v-if="browser.table.note" class="d-muted d-caption d-ellipsis">{{ browser.table.note }}</span>
-          </template>
-          <template v-else-if="browser.schemaId">
-            <DIcon name="cylinder" style="color: var(--d-accent)" />
-            <b class="d-ellipsis" style="user-select: text">{{ browser.schemaId }}</b>
-            <span class="d-muted d-caption">Schema overview</span>
-          </template>
-          <span class="d-spacer" />
-          <button
-            v-if="browser.pane !== 'query' && browser.pane !== 'tools' && browser.table && !browser.noQueryTool && !isNoSql(browser.engine)"
-            v-dtip="'Open the table (with filter, sort and visible columns) in a new query tab'"
-            class="d-link"
-            @click="openInQuery"
+      <DSplitter v-model:size="sidebarWidth" axis="x" :min="220" :max="420" />
+      <div class="d-row d-grow dt-bodies" style="align-items: stretch; gap: 0">
+        <template v-for="t in shown" :key="t.id">
+          <div
+            v-show="tabs.visible.includes(t.id)"
+            class="d-col"
+            :class="[two && tabs.split?.left === t.id ? 'dt-left' : 'd-grow', { 'dt-pane': two, 'dt-current': two && t.id === tabs.activeId }]"
+            :style="two ? { order: tabs.split?.left === t.id ? 1 : 3, ...(tabs.split?.left === t.id ? { width: `${leftWidth}px` } : {}) } : {}"
+            @pointerdown.capture="two && tabs.activate(t.id)"
+            @focusin="two && tabs.activate(t.id)"
           >
-            Open in Query
-          </button>
-          <span class="d-segmented">
-            <button v-for="p in panes" :key="p.id" :class="{ 'd-active': browser.pane === p.id }" style="min-width: 76px" @click="browser.setPane(p.id)">{{ p.title }}</button>
-          </span>
-        </div>
-        <McpNoQueryTool v-if="browser.noQueryTool && (browser.pane === 'query' || (browser.pane === 'data' && browser.table))" :pane="browser.pane === 'query' ? 'query' : 'data'" />
-        <QueryPane v-else-if="browser.pane === 'query'" />
-        <ToolsPane v-else-if="browser.pane === 'tools'" />
-        <SchemaPane v-else-if="!browser.table && browser.schemaId" />
-        <div v-else-if="!browser.table" class="d-empty">
-          <DIcon name="table" :size="34" />
-          <h3>Choose a table</h3>
-          <p>Shows the first {{ browser.limit }} rows; filter them with a WHERE condition, e.g. id IN (10, 20, 33). Write your own SELECT queries in the Query tab. Click a schema for an overview of its tables.</p>
-        </div>
-        <DataPane v-else-if="browser.pane === 'data'" />
-        <StructurePane v-else />
-      </template>
-    </div>
-
-    <DModal v-if="browser.connectPrompt" :width="400" @close="browser.cancelConnect()">
-      <h2>Connect to {{ browser.server?.title ?? browser.connectPrompt }}?</h2>
-      <p v-if="browser.server?.kind === 'mcp'" style="margin: 0; line-height: 1.4" class="d-muted">
-        The MCP server is not connected. Connect it now?{{ browser.server.mcp?.direct ? "" : " Its tunnel starts first with your usual SSH login, e.g. with your security key." }}{{ browser.server.mcp?.oauth && !browser.server.mcp.loggedIn ? " The login opens in your browser." : "" }}
-      </p>
-      <p v-else style="margin: 0; line-height: 1.4" class="d-muted">The tunnel is not connected. Connect now? You'll log in as usual, then the table list is read fresh.</p>
-      <div class="d-actions">
-        <button class="d-btn" @click="browser.cancelConnect()">Cancel</button>
-        <button class="d-btn d-primary" @click="browser.confirmConnect()">Connect</button>
+            <DataTabScope :id="t.id" :host="windowId"><DataTabBody :shown="tabs.visible.includes(t.id)" /></DataTabScope>
+          </div>
+        </template>
+        <DSplitter v-if="two" v-model:size="leftWidth" axis="x" :min="300" :max="1600" style="order: 2" />
       </div>
-    </DModal>
-    <ExportSheet v-if="browser.exportRequest" :request="browser.exportRequest" @close="browser.exportRequest = null" />
-    <ValueViewer v-if="browser.valueView" :request="browser.valueView" @close="browser.valueView = null" />
-    <div v-if="browser.message" class="d-float d-toast" @click="browser.message = null">{{ browser.message }}</div>
+    </div>
   </div>
 </template>
+
+<style>
+.dt-pane.dt-left {
+  flex: 0 1 auto;
+}
+/* half the width: bars wrap instead of drawing over each other */
+.dt-pane .d-bar {
+  flex-wrap: wrap;
+}
+.dt-pane .d-segmented button {
+  min-width: 0 !important;
+}
+.dt-pane {
+  flex-basis: 0;
+  min-width: 260px;
+  border-top: 2px solid transparent;
+}
+/* which of the two the sidebar belongs to */
+.dt-pane.dt-current {
+  border-top-color: var(--d-accent);
+}
+</style>

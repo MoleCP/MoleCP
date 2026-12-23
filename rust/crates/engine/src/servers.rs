@@ -108,6 +108,16 @@ impl Catalog {
             .collect()
     }
 
+    /// The stable id of a connection by its name (settings that must survive a rename); its name where the connections
+    /// file does not hold it.
+    pub fn connection_id(&self, name: &str) -> String {
+        self.file
+            .connections
+            .iter()
+            .find(|c| c.name() == name && !c.id.is_empty())
+            .map_or_else(|| name.to_owned(), |c| c.id.clone())
+    }
+
     /// Drops selections of servers that no longer exist (only when servers were loaded).
     pub fn prune_selection(&self, settings: &mut Settings) {
         if self.servers.is_empty() {

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use molecp_catalog::ai_access::AskMode;
 use molecp_core::models::DatabaseEngine;
 use molecp_data::registration::{self, Client, Setup, Status};
 use molecp_engine::events::Event;
@@ -58,6 +59,9 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         if key == "recentConnections" {
             // the panel's recent list follows what came up (ADR 0071) – only the app writes it
             return Err("The recent connections are kept by the app".to_owned());
+        }
+        if key == "aiBlocked" {
+            return Err("Connections are blocked with “Block for AI Assistants”".to_owned());
         }
         if key == "ui" {
             let Value::Object(changes) = value else {
@@ -216,6 +220,14 @@ fn alert(core: &AppCore, title: &str, message: &str) {
     );
 }
 
+/// How often AI assistants ask (ADR 0076): Access page, setup, panel and tray. Access of a running task stays until it
+/// ends.
+pub fn set_ask_mode(core: &AppCore, mode: AskMode) {
+    core.update_settings(|s| s.ai_ask_mode = mode);
+    core.access.requests.sync(mode);
+    let _ = core.app.emit("engine", Event::StateChanged);
+}
+
 /// Applied immediately; side effects: login item, connections.yaml path, MCP control socket on/off. Lock settings reach `Auth` through
 /// `AppCore::update_settings`.
 #[tauri::command]
@@ -260,6 +272,9 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         {
             // registered elsewhere already: the setting stays, the user sees why it does nothing
             alert(core, "Menu bar panel shortcut", &e);
+        }
+        if before.ai_ask_mode != after.ai_ask_mode {
+            set_ask_mode(core, after.ai_ask_mode);
         }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
@@ -315,6 +330,10 @@ pub struct McpClientRow {
     /// Our entry for adding it by hand (a file with comments is not rewritten).
     pub entry: String,
     pub hint: Option<&'static str>,
+    /// The client can tell when a task ends (ADR 0076); set up = its hooks are there too.
+    pub reports_tasks: bool,
+    /// What the user has to do for that in the client.
+    pub task_note: Option<&'static str>,
 }
 
 fn client_rows(state: &ServersState, binary: &str) -> Vec<McpClientRow> {
@@ -345,6 +364,8 @@ fn client_rows(state: &ServersState, binary: &str) -> Vec<McpClientRow> {
                 pending: c == Client::ClaudeDesktop && desktop.pending,
                 entry: c.entry_text(binary),
                 hint: (c == Client::OpenCode).then_some(requirements::OPENCODE_HINT),
+                reports_tasks: c.agent().is_some(),
+                task_note: c.agent().and_then(molecp_data::task_hooks::Agent::note),
             }
         })
         .collect()
@@ -832,6 +853,15 @@ fn setup_claude_desktop(core: &AppCore, state: &ServersState) -> CmdResult<()> {
     Ok(())
 }
 
+/// The hooks that report the end of a task belong to the setup (ADR 0076). `Some` = why they could not be added – the
+/// tools work without them, access then ends after 30 minutes.
+fn add_task_hook(client: Client, binary: &str) -> Option<String> {
+    let agent = client.agent()?;
+    molecp_data::task_hooks::set(agent, &agent.path(), binary, true)
+        .err()
+        .map(|e| format!("{} cannot report the end of a task yet: {e}", client.name()))
+}
+
 fn setup_client(core: &AppCore, state: &ServersState, client: Client) -> CmdResult<()> {
     if !client.installed() {
         return Err(format!("{} is not installed", client.name()));
@@ -846,6 +876,12 @@ fn setup_client(core: &AppCore, state: &ServersState, client: Client) -> CmdResu
         }
         Setup::Link => {
             use tauri_plugin_opener::OpenerExt as _;
+            if let Some(message) = add_task_hook(client, &binary) {
+                locked(&state.client_messages).insert(client.id(), message);
+            }
+            if client.entries().status(&binary) == Status::Registered {
+                return Ok(()); // only the hooks were missing
+            }
             core.app
                 .opener()
                 .open_url(registration::cursor_install_url(&binary), None::<&str>)
@@ -856,8 +892,14 @@ fn setup_client(core: &AppCore, state: &ServersState, client: Client) -> CmdResu
             let format = client
                 .format()
                 .ok_or_else(|| format!("{} keeps no JSON config", client.name()))?;
-            let message = match registration::add_to_config(&client.config(), &binary, format) {
-                Ok(()) => format!("Added – start {} again, and the tools will appear.", client.name()),
+            let added = if client.entries().status(&binary) == Status::Registered {
+                Ok(()) // only the hooks are missing
+            } else {
+                registration::add_to_config(&client.config(), &binary, format)
+            };
+            let message = match added {
+                Ok(()) => add_task_hook(client, &binary)
+                    .unwrap_or_else(|| format!("Added – start {} again, and the tools will appear.", client.name())),
                 Err(e) => format!("Could not add: {e}"),
             };
             locked(&state.client_messages).insert(client.id(), message);

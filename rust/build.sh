@@ -12,6 +12,7 @@
 #   rust/build.sh --native     macOS, for installing on this Mac only: this Mac's architecture, thin LTO, own target
 #                              dir (≈1 min instead of ≈5 once its cache is warm) → rust/dist/, no ZIP (never share it)
 #   --keep-build               keep rust/ui/node_modules (~100 MB, the project lives in a synced folder) – removed otherwise
+#   --clean                    macOS: empty the build cache first (cargo clean of this variant) – everything is compiled again
 #   MOLECP_BUILD_TIME="YYYY-MM-DD HH:MM"   build time in UTC shown in Settings → Version (default: now)
 # --macos, --linux and --windows can be combined. Unknown options exit with code 2.
 # Helpers (molecp-askpass, molecp-cli) are bundled next to the app binary (Contents/MacOS) and signed with it.
@@ -21,7 +22,7 @@ HERE="${0:A:h}"
 cd "$HERE"
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 
-MACOS=0; LINUX=0; WINDOWS=0; NATIVE=0; KEEP_BUILD=0
+MACOS=0; LINUX=0; WINDOWS=0; NATIVE=0; KEEP_BUILD=0; CLEAN=0
 for arg in "$@"; do
     case "$arg" in
         --macos) MACOS=1 ;;
@@ -29,7 +30,8 @@ for arg in "$@"; do
         --windows) WINDOWS=1 ;;
         --native) NATIVE=1; MACOS=1 ;;
         --keep-build) KEEP_BUILD=1 ;;
-        -h|--help) sed -n '2,18p' "$HERE/build.sh"; exit 0 ;;
+        --clean) CLEAN=1 ;;
+        -h|--help) sed -n '2,19p' "$HERE/build.sh"; exit 0 ;;
         *) echo "Unknown option $arg (see rust/build.sh --help)"; exit 2 ;;
     esac
 done
@@ -75,6 +77,7 @@ build_macos() {
     fi
     export MACOSX_DEPLOYMENT_TARGET=14.0
     export MOLECP_BUILD_TIME="$BUILD_TIME"
+    if (( CLEAN )); then cargo clean; fi   # only the build cache of this variant (CARGO_TARGET_DIR)
 
     # 1. Frontend (npm replaces a symlinked node_modules with a real folder, so it lives in ui/ during the build only)
     (cd ui && npm ci --no-audit --no-fund && npm run build)

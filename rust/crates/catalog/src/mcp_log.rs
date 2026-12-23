@@ -273,7 +273,20 @@ pub fn describe(tool: &str, arguments: &Value) -> (Kind, Option<String>, Option<
         "find_data" => (Kind::Catalog, server(), text(arguments, "keywords")),
         "find_tools" => (Kind::Catalog, None, text(arguments, "keywords")),
         "describe_table" => (Kind::Catalog, server(), text(arguments, "table")),
-        "connect_server" | "refresh_catalog" => (Kind::Database, server(), None),
+        "connect_server" => {
+            let names: Vec<&str> = arguments
+                .get("servers")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).take(20).collect())
+                .unwrap_or_default();
+            let target = if names.is_empty() {
+                server()
+            } else {
+                Some(names.join(", "))
+            };
+            (Kind::Database, target, None)
+        }
+        "refresh_catalog" => (Kind::Database, server(), None),
         "query" => (Kind::Database, server(), text(arguments, "sql")),
         // the app replaces the request with the statement it built and sent
         "browse_table" => (Kind::Database, server(), text(arguments, "table")),

@@ -7,7 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { copyText, type ColumnKind, type ColumnMarks, type SortKey, type TabularResult } from "../../lib/api-data";
 import { flatValue, kindClass, markSymbols, tsv } from "./dataFormat";
 import { cellMenu, headerMenu, type GridMenuContext } from "./gridMenus";
-import { openMenu } from "./menu";
+import { openMenu, type MenuItem } from "./menu";
 import { hideTip, showTip, showValueTip, tipColumn } from "./tooltip";
 import DIcon from "./DIcon.vue";
 
@@ -25,8 +25,10 @@ const props = withDefaults(
     quickFilter?: boolean;
     openInQuery?: boolean;
     exportable?: boolean;
+    /** Further items for a value's right-click menu (an MCP answer: "Open in <tool>"), on top */
+    cellItems?: (column: string, value: string | null, x: number, y: number) => MenuItem[];
   }>(),
-  { order: () => [], fallbackColumns: () => [], types: () => ({}), marks: () => ({}), hidden: () => [], serverSort: false, quickFilter: false, openInQuery: false, exportable: true },
+  { order: () => [], fallbackColumns: () => [], types: () => ({}), marks: () => ({}), hidden: () => [], serverSort: false, quickFilter: false, openInQuery: false, exportable: true, cellItems: undefined },
 );
 const emit = defineEmits<{
   sort: [column: string, additive: boolean];
@@ -277,7 +279,10 @@ function onCellMenu(event: MouseEvent) {
   if (!hit) return;
   event.preventDefault();
   hideTip();
-  openMenu(event.clientX, event.clientY, cellMenu(menuContext(), rows.value, sortedSelection(), hit.row, hit.column));
+  const { clientX: x, clientY: y } = event;
+  const name = hit.column === null ? undefined : columns.value[hit.column];
+  const extra = name === undefined || hit.column === null ? [] : (props.cellItems?.(name, rows.value[hit.row]?.[hit.column] ?? null, x, y) ?? []);
+  openMenu(x, y, [...extra, ...(extra.length ? [{ separator: true } as const] : []), ...cellMenu(menuContext(), rows.value, sortedSelection(), hit.row, hit.column)]);
 }
 
 function onHeaderMenu(event: MouseEvent, column: number | null) {

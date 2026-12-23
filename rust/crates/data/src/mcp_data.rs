@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use molecp_catalog::catalog::{CatalogTable, ServerSchema};
 use molecp_catalog::remote::{Access, RemoteTool, ToolState};
-use molecp_catalog::remote_data::{self as pure, DataTools, ToolAnswer, ToolCall};
+use molecp_catalog::remote_data::{self as pure, DataTools, RoleChoice, ToolAnswer, ToolCall};
 use molecp_core::models::DatabaseEngine;
 use molecp_sql::structure::{Column, Key, TableStructure};
 use molecp_sql::table::{TableQuery, TableRef};
@@ -84,7 +84,9 @@ impl McpSource {
 fn source(app: &dyn TunnelInfo, remote: &Remote, ep: Endpoint) -> McpSource {
     let settings = app.settings();
     let cache = remote.cached_tools(&ep);
-    let tools = remote::review_states(&cache, settings.mcp_remote.get(&ep.key));
+    let device = settings.mcp_remote.get(&ep.key);
+    let roles = device.map(|d| d.roles.clone()).unwrap_or_default();
+    let tools = remote::review_states(&cache, device);
     let readable: Vec<RemoteTool> = tools
         .iter()
         .filter(|(_, s)| *s == ToolState::Confirmed(Access::Read))
@@ -93,7 +95,7 @@ fn source(app: &dyn TunnelInfo, remote: &Remote, ep: Endpoint) -> McpSource {
     let (engine, engine_guessed) = pure::engine(&cache.tools);
     McpSource {
         id: source_id(&ep),
-        data: pure::data_tools(&readable),
+        data: pure::data_tools(&readable, &roles),
         endpoint: ep,
         tools,
         readable,
@@ -168,6 +170,14 @@ fn shortened(text: &str, max: usize) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
+}
+
+/// A role a tool can be chosen for (ADR 0075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DataRole {
+    Tables,
+    Query,
 }
 
 /// What a tool call returned (tool browser).
@@ -516,13 +526,67 @@ impl DataContext {
         self.mcp_rows(source, &checked, None)
     }
 
+    /// The tables in the answer of `tool`, called without arguments; an answer that is no table list is an error.
+    fn mcp_tables(&self, source: &McpSource, tool: &str) -> Result<Vec<CatalogTable>, DataError> {
+        let answer = self.mcp_call(source, tool, &Value::Object(serde_json::Map::new()))?;
+        let tables = answer.table.as_ref().map(pure::tables_from).unwrap_or_default();
+        if tables.is_empty() {
+            return Err(DataError::Query(format!(
+                "No tables could be read from the answer of “{tool}” (schema-qualified names are needed):\n{}",
+                shortened(answer.text.trim(), 1000)
+            )));
+        }
+        Ok(tables)
+    }
+
+    /// "Use as Table List" / "Use as Query Tool" and their opposites (ADR 0075): the choice is stored on this device.
+    /// A table list is tried first – an answer that is no list changes nothing.
+    pub fn mcp_set_role(&self, source: &McpSource, tool: &str, role: DataRole, on: bool) -> Result<(), DataError> {
+        let choice = if on {
+            let Some(found) = source.readable.iter().find(|t| t.name == tool) else {
+                return Err(DataError::Refused(format!("“{tool}” is not confirmed for reading.")));
+            };
+            let usable = match role {
+                DataRole::Tables => pure::list_call(found),
+                DataRole::Query => pure::query_call(found),
+            };
+            if usable.is_none() {
+                return Err(DataError::Refused(match role {
+                    DataRole::Tables => format!("“{tool}” needs arguments – a table list is called without any."),
+                    DataRole::Query => format!("“{tool}” has no SQL argument, or needs further ones."),
+                }));
+            }
+            if role == DataRole::Tables {
+                self.mcp_tables(source, tool)?;
+            }
+            RoleChoice::Tool(tool.to_owned())
+        } else {
+            RoleChoice::Off
+        };
+        self.app.update_settings(&mut |s| {
+            let roles = &mut s.mcp_remote.entry(source.endpoint.key.clone()).or_default().roles;
+            match role {
+                DataRole::Tables => roles.tables = Some(choice.clone()),
+                DataRole::Query => roles.query = Some(choice.clone()),
+            }
+        });
+        if role == DataRole::Tables {
+            if on {
+                self.collect_catalog(&source.id);
+            } else {
+                self.updater.delete(&source.id);
+            }
+        }
+        Ok(())
+    }
+
     /// Reads the table list through the list tool (and the columns of the first tables through the describe tool).
     pub(crate) fn mcp_collect(&self, source: &McpSource) -> Result<ServerSchema, String> {
         let call = source.data.list_tables.as_ref().ok_or_else(|| {
             // a list tool that only waits for the review: say so – "has no tool" sent users looking for a server
             // problem (dev-mcp-open-direct, 2026-11-28)
             let all: Vec<RemoteTool> = source.tools.iter().map(|(t, _)| t.clone()).collect();
-            match pure::data_tools(&all).list_tables {
+            match pure::data_tools(&all, &pure::DataRoles::default()).list_tables {
                 Some(waiting) => format!(
                     "“{}” of {} lists the tables but is not confirmed for reading yet – review the tools in the \
                      Tools pane (or AI Assistants → Sources → Remote Servers), then the tables are read.",
@@ -536,17 +600,7 @@ impl DataContext {
                 ),
             }
         })?;
-        let answer = self
-            .mcp_call(source, &call.tool, &Value::Object(serde_json::Map::new()))
-            .map_err(|e| e.to_string())?;
-        let mut tables = answer.table.as_ref().map(pure::tables_from).unwrap_or_default();
-        if tables.is_empty() {
-            return Err(format!(
-                "No tables could be read from the answer of “{}” (schema-qualified names are needed):\n{}",
-                call.tool,
-                shortened(answer.text.trim(), 1000)
-            ));
-        }
+        let mut tables = self.mcp_tables(source, &call.tool).map_err(|e| e.to_string())?;
         if source.data.describe.is_some() {
             for table in tables.iter_mut().take(DESCRIBE_AT_MOST) {
                 if let Ok(columns) = self.mcp_describe(source, table) {

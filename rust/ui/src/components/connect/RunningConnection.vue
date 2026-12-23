@@ -13,6 +13,7 @@ import { isFreeAreaClick } from "../../lib/rowClick";
 import { useOverview } from "../../stores/overview";
 import Icon from "../ui/Icon.vue";
 import MenuButton from "../ui/MenuButton.vue";
+import AiAccessState from "./AiAccessState.vue";
 import AiChip from "./AiChip.vue";
 import ConnectMessages from "./ConnectMessages.vue";
 import FavoriteStar from "./FavoriteStar.vue";
@@ -73,6 +74,7 @@ const menu = ref<InstanceType<typeof MenuButton> | null>(null);
         <MountChip v-if="restMount" :server="server" @favorites="favorites" />
         <AiChip v-for="k in restAi" :key="k.key" :server="server" :kind="k.kind" :sources="k.sources" @favorites="favorites" />
       </div>
+      <div v-if="o.grantsOf(server.id).length || o.blockedSince(server.id) !== null" class="rest"><AiAccessState :server="server" end /></div>
       <ConnectMessages :server="server" hide-progress />
     </div>
   </div>

@@ -11,6 +11,7 @@
 //! client, which runs it inside a read-only transaction (ADR 0015, 0019, 0027).
 
 pub mod access;
+pub mod ai_requests;
 pub mod api;
 pub mod app_update;
 pub mod browser;
@@ -40,6 +41,7 @@ pub mod remote;
 pub mod reset;
 pub mod sqlite;
 pub mod store;
+pub mod task_hooks;
 pub mod updater;
 
 mod ids;

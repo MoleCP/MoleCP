@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use molecp_catalog::ai_access::{Reach, Resource, Target, TargetKind};
 use molecp_catalog::files::{
     self as pure, ContentHash, EntryKind, FileCatalog, FileEntry, below_mount, join, relative_path,
 };
@@ -24,7 +25,8 @@ use molecp_engine::servers::View;
 use molecp_engine::settings::{FileModuleSettings, SummaryConsent};
 use serde_json::Value;
 
-use crate::access::{Approver, Listed, ListedKind, RemoteFiles, SummaryAnswer, TunnelInfo};
+use crate::access::{Listed, ListedKind, RemoteFiles, SummaryAnswer, TunnelInfo};
+use crate::ai_requests::Asker;
 
 /// Entries one walk stores at most.
 const MAX_ENTRIES: usize = 20_000;
@@ -96,6 +98,35 @@ pub struct FileSource {
     /// The module's `read_file` size limit in MB (`None` = the general setting).
     pub max_file_size_mb: Option<u32>,
 }
+
+impl FileSource {
+    /// Name of its connection – also of a local folder's (no SSH, so no `server`).
+    pub fn connection(&self) -> &str {
+        let rest = self.id.split_once(':').map_or(self.id.as_str(), |(_, rest)| rest);
+        rest.split('/').next().unwrap_or(rest)
+    }
+
+    fn target(&self, accessed: bool) -> Target {
+        Target {
+            key: self.id.clone(),
+            connection: self.connection().to_owned(),
+            kind: TargetKind::Files,
+            title: self.title.clone(),
+            detail: if self.kind == SourceKind::Local {
+                "Folder on this computer, read-only".into()
+            } else {
+                "Files on the server, read-only".into()
+            },
+            reach: if accessed { Reach::Open } else { Reach::Closed },
+            resource: Some(Resource::Files(self.id.clone())),
+            warning: (!self.connect).then(|| NOT_IN_CONNECT.to_owned()),
+            note: None,
+        }
+    }
+}
+
+/// The dialog's warning for a connection the user did not select (ADR 0025).
+pub const NOT_IN_CONNECT: &str = "Not selected in Connect – you may not have access.";
 
 /// Start of the answer for a source id that is no file source (the control socket adds log pointers to it).
 pub const UNKNOWN_SOURCE: &str = "Unknown file source";
@@ -301,21 +332,6 @@ impl std::fmt::Debug for FileAccess {
     }
 }
 
-/// Approval dialogs of one call (the control socket's dialog lock, the requesting client).
-pub struct Asker<'a> {
-    pub approver: &'a dyn Approver,
-    pub dialog: &'a Mutex<()>,
-    pub client: Option<&'a str>,
-}
-
-impl std::fmt::Debug for Asker<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Asker")
-            .field("client", &self.client)
-            .finish_non_exhaustive()
-    }
-}
-
 fn arg<'a>(arguments: &'a Value, key: &str) -> Option<&'a str> {
     arguments
         .get(key)
@@ -473,6 +489,15 @@ impl FileAccess {
         }
         self.root(source)
             .ok_or_else(|| format!("{} is not accessed", source.id))
+    }
+
+    /// [`Self::require_access`] for an assistant: also its own permission (ADR 0076) – the source may be open because
+    /// the user or another assistant opened it.
+    fn require_grant(&self, source: &FileSource, asker: &Asker<'_>) -> Result<String, String> {
+        if self.is_accessed(source) {
+            asker.allow(&source.target(true))?;
+        }
+        self.require_access(source)
     }
 
     /// Opens the source without asking (the user clicked "Access" in the app) and refreshes stale metadata.
@@ -865,7 +890,7 @@ impl FileAccess {
             "list_files" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
                 let recursive = arguments.get("recursive").and_then(Value::as_bool) == Some(true);
-                self.list_text(&source, arg(arguments, "path").unwrap_or_default(), recursive)
+                self.list_text(&source, arg(arguments, "path").unwrap_or_default(), recursive, asker)
             }
             "read_file" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
@@ -874,12 +899,13 @@ impl FileAccess {
                     arg(arguments, "path").unwrap_or_default(),
                     arg_usize(arguments, "offset").unwrap_or(0),
                     arg_usize(arguments, "length").unwrap_or(pure::DEFAULT_READ_CHARS),
+                    asker,
                 );
             }
             "refresh_files" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
                 let checksums = arguments.get("checksums").and_then(Value::as_bool) == Some(true);
-                self.refresh_text(&source, arg(arguments, "path").unwrap_or_default(), checksums)
+                self.refresh_text(&source, arg(arguments, "path").unwrap_or_default(), checksums, asker)
             }
             "save_file_summary" => {
                 let source = self.source(arg(arguments, "source").unwrap_or_default())?;
@@ -1013,32 +1039,21 @@ impl FileAccess {
     }
 
     fn access_for_assistant(&self, source: &FileSource, asker: &Asker<'_>) -> Result<String, String> {
-        if !self.is_accessed(source) {
-            if source.ai == AiAccess::Off {
-                return Err(format!("{} is not shared with AI assistants", source.title));
-            }
-            let note = (!source.connect).then(|| {
-                format!(
-                    "{} is not ticked for Connect – you may have no access to it.",
-                    source.server.clone().unwrap_or_default()
-                )
-            });
-            let allowed = {
-                let _dialog = locked(asker.dialog);
-                asker
-                    .approver
-                    .ask_file_access(&source.title, asker.client, note.as_deref())
-            };
-            if !allowed {
-                return Err(format!("The user did not allow access to {}.", source.title));
-            }
+        if source.ai == AiAccess::Off && !self.is_accessed(source) {
+            return Err(format!("{} is not shared with AI assistants", source.title));
+        }
+        let accessed = self.is_accessed(source);
+        let target = source.target(accessed);
+        asker.allow(&target)?;
+        if !accessed {
             self.open(source)?;
+            asker.opened(&target);
         }
         self.refresh_if_stale(source)
     }
 
-    fn list_text(&self, source: &FileSource, path: &str, recursive: bool) -> Result<String, String> {
-        let root = self.require_access(source)?;
+    fn list_text(&self, source: &FileSource, path: &str, recursive: bool, asker: &Asker<'_>) -> Result<String, String> {
+        let root = self.require_grant(source, asker)?;
         let rel = Self::resolve(source, &root, path)?;
         let catalog = self.load(&source.id).filter(|c| c.root == root);
         let known = catalog.as_ref().is_some_and(|c| {
@@ -1051,8 +1066,14 @@ impl FileAccess {
         Ok(pure::listing_text(&catalog, &rel, recursive))
     }
 
-    fn refresh_text(&self, source: &FileSource, path: &str, checksums: bool) -> Result<String, String> {
-        let root = self.require_access(source)?;
+    fn refresh_text(
+        &self,
+        source: &FileSource,
+        path: &str,
+        checksums: bool,
+        asker: &Asker<'_>,
+    ) -> Result<String, String> {
+        let root = self.require_grant(source, asker)?;
         let rel = Self::resolve(source, &root, path)?;
         let catalog = self.walk(source, &rel, checksums)?;
         Ok(format!(
@@ -1076,8 +1097,15 @@ impl FileAccess {
     /// Reads a file and stores its SHA-256 (the whole file is read for it, up to `HASH_LIMIT`): a text window, or the
     /// whole image / binary file as an attachment – up to the read limit (module `max-file-size`, else Settings →
     /// MCP; ADR 0037, amended 2026-11-29). Above it only the metadata goes back.
-    pub fn read(&self, source: &FileSource, path: &str, offset: usize, length: usize) -> Result<FileAnswer, String> {
-        let root = self.require_access(source)?;
+    pub fn read(
+        &self,
+        source: &FileSource,
+        path: &str,
+        offset: usize,
+        length: usize,
+        asker: &Asker<'_>,
+    ) -> Result<FileAnswer, String> {
+        let root = self.require_grant(source, asker)?;
         let rel = Self::resolve(source, &root, path)?;
         if rel.is_empty() {
             return Err("That is the source's root folder – name a file".into());
@@ -1178,7 +1206,7 @@ impl FileAccess {
         summary: &str,
         asker: &Asker<'_>,
     ) -> Result<String, String> {
-        let root = self.require_access(source)?;
+        let root = self.require_grant(source, asker)?;
         let rel = Self::resolve(source, &root, path)?;
         let text = pure::check_summary(summary)?;
         let allowed_for_session = locked(&self.access)
@@ -1201,7 +1229,7 @@ impl FileAccess {
                     let _dialog = locked(asker.dialog);
                     asker
                         .approver
-                        .ask_summary_consent(&source.title, consent.is_none(), asker.client)
+                        .ask_summary_consent(&source.title, consent.is_none(), asker.caller.client)
                 };
                 let decided = match answer {
                     SummaryAnswer::Always => Some(SummaryConsent::Always),
@@ -1241,7 +1269,7 @@ impl FileAccess {
             .load(&source.id)
             .filter(|c| c.root == root)
             .ok_or_else(|| format!("No stored metadata for {} – read the file first", source.id))?;
-        catalog.set_summary(&rel, sha256, text, now(), asker.client.map(str::to_owned))?;
+        catalog.set_summary(&rel, sha256, text, now(), asker.caller.client.map(str::to_owned))?;
         self.save(&catalog)?;
         self.changed();
         Ok(format!(

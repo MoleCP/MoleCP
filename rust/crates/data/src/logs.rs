@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use molecp_catalog::ai_access::{Reach, Resource, Target, TargetKind};
 use molecp_core::connections::{LogModule, ModuleKind};
 use molecp_core::log_format::{LogFormat, is_pattern, name_matches};
 use molecp_core::models::AiAccess;
@@ -36,7 +37,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::access::{RemoteFiles, TunnelInfo};
-use crate::files::Asker;
+use crate::ai_requests::Asker;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -77,6 +78,23 @@ impl LogSource {
     /// so a preview never counts as access for AI assistants).
     pub fn session_key(&self) -> String {
         format!("session-{}", self.id)
+    }
+
+    fn target(&self, open: bool) -> Target {
+        Target {
+            key: self.id.clone(),
+            connection: self.connection.clone(),
+            kind: TargetKind::Logs,
+            title: self.title(),
+            detail: "Server log, evaluated on the server".into(),
+            reach: if open { Reach::Open } else { Reach::Closed },
+            resource: Some(Resource::Logs(self.id.clone())),
+            warning: (!self.connect).then(|| crate::files::NOT_IN_CONNECT.to_owned()),
+            note: self
+                .module
+                .mask_ips
+                .then(|| "IP addresses are masked in the answers.".to_owned()),
+        }
     }
 }
 
@@ -1181,32 +1199,16 @@ impl LogAccess {
     }
 
     fn require_access(&self, source: &LogSource, asker: &Asker<'_>) -> Result<(), String> {
-        if self.logs.is_open(self.remote.as_ref(), source) {
+        let open = self.logs.is_open(self.remote.as_ref(), source);
+        let target = source.target(open);
+        asker.allow(&target)?;
+        if open {
             return Ok(());
         }
-        let mut notes = Vec::new();
-        if !source.connect {
-            notes.push(format!(
-                "{} is not ticked for Connect – you may have no access to it.",
-                source.connection
-            ));
-        }
-        if source.module.mask_ips {
-            notes.push("IP addresses are masked in the answers for this log.".to_owned());
-        }
-        let note = (!notes.is_empty()).then(|| notes.join(" "));
-        let allowed = {
-            let _dialog = locked(asker.dialog);
-            asker
-                .approver
-                .ask_log_access(&source.title(), asker.client, note.as_deref())
-        };
-        if !allowed {
-            return Err(format!("The user did not allow access to {}.", source.title()));
-        }
-        let opened = self.logs.open(self.remote.as_ref(), source).map(|_| ());
+        self.logs.open(self.remote.as_ref(), source)?;
+        asker.opened(&target);
         self.changed();
-        opened
+        Ok(())
     }
 
     fn listed(&self, s: &LogSource) -> log_tools::Listed {

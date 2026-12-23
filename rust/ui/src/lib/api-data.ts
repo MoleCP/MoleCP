@@ -62,7 +62,7 @@
 //   data_set_export_options    { options }                                     → void
 //   data_export_preview        { request }                                     → string (first 12 rows)
 //   data_export                { request, target }                             → ExportOutcome
-//   data_open_window           { serverId?, table?, pane? }                    → { windowId }
+//   data_open_window           { serverId?, table?, pane?, start? }            → { windowId } (start: DataTabStart)
 //   data_window_state          { windowId }                                    → DataWindowState ("main": remembered server)
 //   data_main_pending          {}                                              → MainPending (taken once: "Open in …"
 //                                                                                requests made while no main window existed)
@@ -76,6 +76,10 @@
 //   data_mcp_tools             { serverId }                                    → McpTools
 //   data_mcp_refresh_tools     { serverId }                                    → McpTools (tools/list; rejects with the reason)
 //   data_mcp_tool_run          { windowId, serverId, tool, values }            → McpToolRun (values: field → text)
+//   data_mcp_recent            { serverId, tool }                              → McpRecent[] (newest first, this app run)
+//   data_mcp_recent_clear      { serverId, tool }                              → void
+//   data_mcp_set_role          { serverId, tool, role, on }                    → McpTools (rejects with the reason, e.g.
+//                                the answer is no table list – then nothing changed)
 //
 // Commands – MCP tab
 //   mcp_catalog_servers        {}                                              → CatalogServer[]
@@ -192,6 +196,9 @@ export interface McpTool {
   /** Confirmed for read – only these run in the Data tab */
   runnable: boolean;
   role: "tables" | "structure" | "query" | null;
+  /** Could be chosen as the table list (needs no argument) / query tool (has an SQL argument) – ADR 0075 */
+  canList: boolean;
+  canQuery: boolean;
   fields: McpField[];
 }
 
@@ -203,6 +210,18 @@ export interface McpTools {
   info: McpInfo;
   tunnel: TunnelStatus;
   tools: McpTool[];
+}
+
+/** Roles the user can choose a tool for (ADR 0075). */
+export type McpDataRole = "tables" | "query";
+
+/** Earlier arguments of a tool – the engine keeps them in memory until the app quits. */
+export interface McpRecent {
+  values: Record<string, string>;
+  /** Rows of the answer, null when it was no table */
+  rows: number | null;
+  /** Unix seconds */
+  at: number;
 }
 
 export interface McpToolRun {
@@ -572,6 +591,33 @@ export interface DataWindowState {
   /** A Data window opened by MCP activity → "Open in Data" (Redis key group + pattern) – sent by the
    *  engine only, ignored when the frontend sends it */
   openTable?: { table: string; filter: string } | null;
+  /** A tab moved into this window: the rest of its state – sent by the engine only */
+  start?: DataTabStart | null;
+}
+
+/** What a Data tab shows besides connection, table and pane (ADR 0075). Filters and arguments may hold personal data:
+ *  they stay in memory. */
+export interface DataTabStart {
+  /** Query tab */
+  query?: string | null;
+  tool?: string | null;
+  values?: Record<string, string>;
+  filter?: string;
+  order?: SortKey[];
+}
+
+/** One tab of the Data page – how it starts, and what closing or moving it keeps. */
+export interface DataTabState extends DataTabStart {
+  serverId: string | null;
+  table: string | null;
+  pane: DataPaneKind;
+  openTable?: { table: string; filter: string } | null;
+}
+
+/** `ui.dataTabs`: the main window's tabs over a restart – names only, never filters or arguments. */
+export interface SavedDataTabs {
+  active: number;
+  tabs: Pick<DataTabState, "serverId" | "table" | "pane" | "query" | "tool">[];
 }
 
 // MARK: MCP types
@@ -867,7 +913,7 @@ export const dataApi = {
   setExportOptions: (options: ExportOptions) => call<void>("data_set_export_options", { options }),
   exportPreview: (request: ExportRequest) => call<string>("data_export_preview", { request }),
   export: (request: ExportRequest, target: "file" | "clipboard") => call<ExportOutcome>("data_export", { request, target }),
-  openWindow: (args: { serverId: string | null; table?: string | null; pane?: DataPaneKind }) =>
+  openWindow: (args: { serverId: string | null; table?: string | null; pane?: DataPaneKind; start?: DataTabStart }) =>
     call<{ windowId: string }>("data_open_window", args),
   windowState: (windowId: string) => call<DataWindowState>("data_window_state", { windowId }),
   mainPending: () => call<MainPending>("data_main_pending"),
@@ -876,6 +922,9 @@ export const dataApi = {
   mcpRefreshTools: (serverId: string) => call<McpTools>("data_mcp_refresh_tools", { serverId }),
   mcpToolRun: (windowId: string, serverId: string, tool: string, values: Record<string, string>) =>
     call<McpToolRun>("data_mcp_tool_run", { windowId, serverId, tool, values }),
+  mcpRecent: (serverId: string, tool: string) => call<McpRecent[]>("data_mcp_recent", { serverId, tool }),
+  mcpRecentClear: (serverId: string, tool: string) => call<void>("data_mcp_recent_clear", { serverId, tool }),
+  mcpSetRole: (serverId: string, tool: string, role: McpDataRole, on: boolean) => call<McpTools>("data_mcp_set_role", { serverId, tool, role, on }),
 };
 
 export const mcpApi = {

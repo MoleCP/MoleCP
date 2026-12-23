@@ -113,6 +113,7 @@ general rules in `15-coding.md` apply as well.
   - `rust/build.sh --native` – for installing on the dev Mac: this Mac's architecture, thin LTO / 16 codegen units
     (env overrides of the release profile), own target dir `~/Library/Caches/molecp-cargo-native`, no DMG. The full
     build spends ≈2 min per architecture in fat LTO – use it only for disk images that are shared.
+  - `--clean` (with a macOS build) empties that variant's cargo cache first; never the default (every crate compiles again).
   - `rust/build.sh --linux` – deb + AppImage for amd64 and arm64 (frontend built from a copy inside the container:
     `ui/node_modules` is a symlink to the Mac's cache and must not be replaced by Linux packages). The host's own
     architecture uses the plain image/volumes; the other one `MOLECP_LINUX_PLATFORM` (emulated, own image/volumes
@@ -153,7 +154,8 @@ general rules in `15-coding.md` apply as well.
 - macOS: `MACOSX_DEPLOYMENT_TARGET=14.0`, universal build, helper bins inside the bundle, sign inside-out (helpers,
   then app) ad-hoc with `--options runtime`, no `--deep`; bundle id `local.molecp`.
 - Linux: `.deb` + AppImage; no Flatpak/Snap (sandbox breaks ssh/sshfs/FUSE/sockets).
-- Release profile: `lto = true`, `codegen-units = 1`, `strip = "symbols"`.
+- Release profile: `lto = true`, `codegen-units = 1`, `strip = "symbols"`; proc macros and build scripts unstripped
+  (`build-override`) – macOS 27 does not load stripped ones (`.ai/troubleshooting.md`).
 - Version: the UI shows the release stage **Beta** (`RELEASE_STAGE` / `display_version()` in
   `crates/app/src/commands/mod.rs`) plus the build time `MOLECP_BUILD_TIME` set by `rust/build.sh` (UTC, the value ends in " UTC"). The package
   version stays semver (`0.12.0`) in three places – `rust/Cargo.toml` (`workspace.package.version`),

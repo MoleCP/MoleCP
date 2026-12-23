@@ -14,6 +14,7 @@ import IdentitiesEditor from "../components/settings/IdentitiesEditor.vue";
 import UnlockModePane from "../components/settings/UnlockModePane.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
+import AskModeRadios from "../components/mcp/AskModeRadios.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Segmented from "../components/ui/Segmented.vue";
 import Switch from "../components/ui/Switch.vue";
@@ -286,16 +287,27 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
             <template v-if="s.mcpEnabled">
               <div class="r"><span class="section-title grow">Set up in</span><span class="muted small">installed on this computer</span></div>
               <div v-for="c in shownClients" :key="c.id" class="r">
-                <span class="grow" :class="{ muted: !c.installed }">{{ c.name }}</span>
+                <span class="col grow">
+                  <span :class="{ muted: !c.installed }">{{ c.name }}</span>
+                  <span v-if="c.installed && c.taskNote" class="muted small">{{ c.taskNote }}</span>
+                </span>
                 <span v-if="!c.installed" class="faint small">not installed</span>
-                <span v-else-if="c.status === 'registered'" class="green small row"><Icon name="checkCircle" :size="12" />set up</span>
+                <span v-else-if="c.status === 'registered'" class="green small row nowrap"><Icon name="checkCircle" :size="12" />set up</span>
                 <button v-else-if="c.setup === 'command'" class="btn small" v-tip="(c.command ?? '') + '\n\nCopies the command – run it in a terminal. MoleCP never runs it itself.'" @click="setupClient(c)"><Icon name="copy" :size="12" />Copy command</button>
                 <button v-else class="btn small" :disabled="c.pending" @click="setupClient(c)"><Icon :name="c.setup === 'link' ? 'openExternal' : 'plus'" :size="12" />Add</button>
               </div>
               <div v-for="c in shownClients.filter((x) => x.message)" :key="`${c.id}-m`" class="r muted small">{{ c.name }}: {{ c.message }}</div>
+              <div class="r muted small">The setup also adds hooks that tell MoleCP when a task starts and ends. They never pass on your messages.</div>
               <div v-if="hiddenClients" class="r"><button class="link small" @click="showAllClients = !showAllClients">{{ showAllClients ? "Hide assistants that are not installed" : `Show ${hiddenClients} more (not installed)` }}</button></div>
             </template>
           </div>
+          <template v-if="s.mcpEnabled">
+            <div class="col">
+              <b>How often should assistants ask?</b>
+              <span class="muted small">A task is everything an assistant does to answer one of your messages. You can switch this any time in the menu bar.</span>
+            </div>
+            <AskModeRadios :model-value="s.aiAskMode" @update:model-value="st.patch({ aiAskMode: $event })" />
+          </template>
           <div class="box">
             <div class="r top">
               <Switch :model-value="s.mcpLogEnabled" :disabled="!s.mcpEnabled" @update:model-value="st.patch({ mcpLogEnabled: $event })" />

@@ -188,6 +188,9 @@ export const useOverview = defineStore("overview", () => {
     ).length;
     return { connected, total: members.length };
   }
+  /** AI access for a task (ADR 0076) and "Blocked for AI" of a connection. */
+  const grantsOf = (server: string) => data.value?.aiGrants.filter((g) => g.connection === server) ?? [];
+  const blockedSince = (server: string) => data.value?.aiBlocked.find((b) => b.connection === server)?.since ?? null;
   const runOf = (g: FavoriteGroup) => data.value?.favoriteRuns.find((r) => r.group === g.id);
   /** A favorite as single modules with their state (ADR 0074). */
   const rowsOf = (g: FavoriteGroup) => memberRows(g, connectById.value, data.value?.touch?.text ?? null, mountBlocker.value === null, runOf(g));
@@ -240,7 +243,7 @@ export const useOverview = defineStore("overview", () => {
   return {
     failures, seeFailures,
     data, error, toasts, lockRemaining, locked, servers, byId, blocker, mountBlocker, iconProgress,
-    start, refresh, run, pushToast, dismissToast, membersOf, memberView, runOf, rowsOf, progress, groupPartlyActive, groupBusy, groupActive,
+    start, refresh, run, pushToast, dismissToast, membersOf, memberView, grantsOf, blockedSince, runOf, rowsOf, progress, groupPartlyActive, groupBusy, groupActive,
     isFavorite, isActive, tunnelActive, aiOpen,
   };
 });

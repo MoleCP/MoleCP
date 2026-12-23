@@ -5,6 +5,39 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-23
+
+- **AI assistants: one dialog instead of many** – requests that come together are listed in one dialog with a switch for
+  each connection, for databases, logs, files, APIs and remote MCP servers. A connection you did not select in Connect
+  starts switched off.
+- **AI assistants: refuse for good** – say no only now, for this session, or **Never**. A blocked connection is refused
+  without a dialog, also while its tunnel is up. You find it in AI Assistants → Access → Blocked for AI and can allow it
+  again; right-click a connection in Connect to block it yourself. This stays on your computer.
+- **AI assistants: ask for every task** – choose how often assistants ask: *Ask once* (as before), *Ask for every task*
+  (again after each of your messages, also for tunnels already open) or *Ask for every task, then disconnect* (tunnels
+  the assistant opened are closed when it is done; yours stay). Switch it with the three icons in the menu bar panel,
+  with a right click on the menu bar icon, in AI Assistants → Access, in the setup or in the dialog itself. Connect shows
+  who has access, with **End AI Access**.
+- **Set up your assistants once more** (AI Assistants → Access) – the setup now also adds hooks that tell MoleCP when a
+  task starts and ends, never your messages: Claude Code, Codex, VS Code, GitHub Copilot CLI, Grok Build (Cursor),
+  Antigravity, Gemini CLI, Windsurf and OpenCode. Codex asks once whether you trust the hook. Without it, and in
+  Claude Desktop, access ends 30 minutes after you allowed it.
+- **AI assistants: Gemini CLI and Copilot CLI are named** in the dialogs – not the terminal they run in.
+- **Tooltips appear faster** – after 0.1 seconds everywhere.
+- **Data: tabs** – several connections in one window. Each tab has its own connection, table and query; the sidebar
+  follows the tab. **+** (⌘T) finds a connection, a table or a saved query. The small arrow in a tab changes its
+  connection – nothing loads by itself then, but a table both have is one click away. ⌘W closes a tab, ⇧⌘T brings it
+  back, ⌘-click or a middle click in the sidebar opens a new one. The main window remembers its tabs (never filters
+  or tool arguments).
+- **Data: two tabs side by side**, and **Move to New Window** – several windows work as before.
+- **Data: tools of MCP servers in the sidebar**, sorted by what they may do. A server that cannot list tables shows just
+  its tools instead of an error. A new tool is reviewed right in its form.
+- **Data: choose the table list yourself** – right-click a tool: *Use as Table List* or *Use as Query Tool*, and *Not a …*
+  to undo it. MoleCP tries a table list first and changes nothing when the answer is none.
+- **Data: Recent** next to **Run** fills in arguments you used before (kept in memory until MoleCP quits).
+- **Data: from a value to the next tool** – right-click a value of an answer, e.g. a ticket number, and choose *Open in
+  get_ticket*: a new tab with the number filled in. You start it with Run.
+
 ### Build 2026-12-22
 
 - **Version 0.17.0** – contains this build and the builds of 2026-12-17 to 2026-12-21 below.

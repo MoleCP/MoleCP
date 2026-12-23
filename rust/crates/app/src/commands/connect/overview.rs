@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use molecp_catalog::ai_access::{AskMode, GrantView};
 use molecp_core::connections::ModuleKind;
 use molecp_core::models::{
     AiAccess, DatabaseEngine, FILES_MODULE_KEY, FileModuleEntry, Files, ForwardKind, LoginAuth, MOUNT_MODULE_KEY,
@@ -347,6 +348,12 @@ pub struct Overview {
     pub network_run: Option<molecp_engine::NetworkRunView>,
     /// Module tunnels / mounts that came up, newest first (ADR 0071 – the panel's "Recent" rows).
     pub recent: Vec<molecp_engine::settings::RecentUse>,
+    /// How often AI assistants ask (ADR 0076; panel, tray, Access page).
+    pub ai_ask_mode: AskMode,
+    /// Access AI assistants have for a task (empty with "Ask once").
+    pub ai_grants: Vec<AiGrantView>,
+    /// Connections blocked for AI assistants on this computer.
+    pub ai_blocked: Vec<AiBlockedView>,
     /// Favorites that are starting, with the entries that wait for their turn (ADR 0074).
     pub favorite_runs: Vec<super::favorites::RunView>,
     /// Dropped module tunnels that wait for the saved values to be unlocked – empty while they are unlocked (ADR 0071
@@ -365,6 +372,56 @@ pub struct Overview {
 #[serde(rename_all = "camelCase")]
 pub struct SecurityKeyView {
     pub present: bool,
+}
+
+/// One assistant's access to a connection.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiGrantView {
+    pub connection: String,
+    pub client: String,
+    /// What it may use ("shop-db1", "web1 · access").
+    pub titles: Vec<String>,
+    /// Something the assistant opened is closed with the end of its access.
+    pub closes: bool,
+    /// Unix seconds – only for assistants that do not report the end of a task.
+    pub until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiBlockedView {
+    pub connection: String,
+    /// Unix seconds.
+    pub since: i64,
+}
+
+/// One row per connection and assistant.
+fn grant_views(grants: &[GrantView]) -> Vec<AiGrantView> {
+    let mut list: Vec<AiGrantView> = Vec::new();
+    for g in grants {
+        let client = g.client.as_deref().unwrap_or("AI assistant");
+        let row = list
+            .iter_mut()
+            .find(|v| v.connection == g.connection && v.client == client);
+        match row {
+            Some(row) => {
+                if !row.titles.contains(&g.title) {
+                    row.titles.push(g.title.clone());
+                }
+                row.closes |= g.closes;
+                row.until = row.until.max(g.until);
+            }
+            None => list.push(AiGrantView {
+                connection: g.connection.clone(),
+                client: client.to_owned(),
+                titles: vec![g.title.clone()],
+                closes: g.closes,
+                until: g.until,
+            }),
+        }
+    }
+    list
 }
 
 impl Overview {
@@ -698,6 +755,8 @@ pub struct Inputs {
     /// Tunnels whose unlock the user declined at the icon (`tray::declined_unlock`).
     pub declined_unlock: Vec<String>,
     pub favorite_runs: Vec<super::favorites::RunView>,
+    /// `AiRequests::grants`
+    pub ai_grants: Vec<GrantView>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -853,6 +912,24 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         network_run: inputs.network_run.clone(),
         recent: settings.recent_connections.clone(),
         favorite_runs: inputs.favorite_runs.clone(),
+        ai_ask_mode: settings.ai_ask_mode,
+        ai_grants: if settings.mcp_enabled {
+            grant_views(&inputs.ai_grants)
+        } else {
+            Vec::new()
+        },
+        ai_blocked: catalog
+            .file
+            .connections
+            .iter()
+            .filter_map(|c| {
+                let since = *settings.ai_blocked.get(&catalog.connection_id(c.name()))?;
+                Some(AiBlockedView {
+                    connection: c.name().to_owned(),
+                    since,
+                })
+            })
+            .collect(),
         outages: if settings.panel.status_icon { inputs.outages } else { 0 },
         offer_unlock: settings.panel.status_icon
             && waiting_for_unlock.iter().any(|id| !inputs.declined_unlock.contains(id)),
@@ -888,6 +965,7 @@ pub fn collect(core: &AppCore) -> Overview {
         outages: core.monitor.outages(),
         declined_unlock: crate::tray::declined_unlock(),
         favorite_runs: core.favorite_runs.views(),
+        ai_grants: core.access.requests.grants(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -1046,6 +1124,7 @@ mod tests {
             known: vec!["SHA256:x".into()],
         };
         let inputs = Inputs {
+            ai_grants: Vec::new(),
             snapshot,
             has_saved_secrets: false,
             lock_remaining: None,

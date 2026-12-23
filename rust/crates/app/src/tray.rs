@@ -411,6 +411,7 @@ mod placement {
 
 /// What the tray menu (right click) shows – built from the overview (pure, so it is tested on every OS).
 mod model {
+    use molecp_catalog::ai_access::AskMode;
     use molecp_catalog::favorites::{self as fav, MemberStatus};
 
     use crate::commands::connect::overview::{Overview, ServerView};
@@ -466,6 +467,8 @@ mod model {
         pub can_lock: bool,
         /// "End Everything": a tunnel, mount, terminal or AI access is there to end.
         pub running: bool,
+        /// "AI access": the mode while MCP access is on (ADR 0076).
+        pub ask_mode: Option<AskMode>,
         /// Same rule as the macOS menu bar icon (`status::build`).
         #[cfg_attr(target_os = "macos", allow(dead_code))]
         pub icon: super::status::Badge,
@@ -683,7 +686,12 @@ mod model {
             activity: o.activity_enabled,
             waiting: (!waiting.is_empty()).then(|| waiting.join(", ")),
             can_lock: !o.lock.locked,
-            running: c.active_tunnels > 0 || c.mounted > 0 || c.terminals_ready > 0 || c.ai_open > 0,
+            running: c.active_tunnels > 0
+                || c.mounted > 0
+                || c.terminals_ready > 0
+                || c.ai_open > 0
+                || !o.ai_grants.is_empty(),
+            ask_mode: o.mcp_enabled.then_some(o.ai_ask_mode),
             icon: label.badge(),
             mcp: label.mcp,
         }
@@ -704,6 +712,7 @@ mod linux {
 
     use ksni::TrayMethods as _;
     use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+    use molecp_catalog::ai_access::AskMode;
     use molecp_platform::notify::{Notification, Notifier};
     use tauri::{AppHandle, Listener as _, Manager as _};
 
@@ -1057,6 +1066,26 @@ mod linux {
             if !m.groups.is_empty() {
                 items.push(ksni::MenuItem::Separator);
             }
+            if let Some(current) = m.ask_mode {
+                items.push(disabled("AI access"));
+                for mode in AskMode::ALL {
+                    items.push(
+                        CheckmarkItem {
+                            label: mode.title().into(),
+                            checked: mode == current,
+                            activate: Box::new(move |t: &mut Self| {
+                                act(&t.app, move |c| {
+                                    crate::commands::servers::settings::set_ask_mode(c, mode);
+                                    Ok(())
+                                });
+                            }),
+                            ..Default::default()
+                        }
+                        .into(),
+                    );
+                }
+                items.push(ksni::MenuItem::Separator);
+            }
             if m.can_lock {
                 items.push(item("Lock Now", |t| {
                     act(&t.app, |c| {
@@ -1236,6 +1265,7 @@ mod native {
     use super::status::{self, Badge, Label};
     use crate::commands::connect;
     use crate::core::AppCore;
+    use molecp_catalog::ai_access::AskMode;
 
     /// What a menu item does – its menu id is `<action>:<argument>` (server ids and favorite ids are plain names).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1255,13 +1285,14 @@ mod native {
         Lock,
         LockDisconnect,
         EndAll,
+        AskMode,
         Window,
         Activity,
         Settings,
         Quit,
     }
 
-    pub(super) const ACTIONS: [(Action, &str); 19] = [
+    pub(super) const ACTIONS: [(Action, &str); 20] = [
         (Action::GroupOn, "group-on"),
         (Action::GroupOff, "group-off"),
         (Action::Toggle, "toggle"),
@@ -1277,6 +1308,7 @@ mod native {
         (Action::Lock, "lock"),
         (Action::LockDisconnect, "lock-disconnect"),
         (Action::EndAll, "end-all"),
+        (Action::AskMode, "ask-mode"),
         (Action::Window, "window"),
         (Action::Activity, "activity"),
         (Action::Settings, "settings"),
@@ -1360,6 +1392,12 @@ mod native {
             }),
             Action::EndAll => act(app, |c| {
                 connect::end_all(c);
+                Ok(())
+            }),
+            Action::AskMode => act(app, move |c| {
+                if let Some(mode) = AskMode::parse(&arg) {
+                    crate::commands::servers::settings::set_ask_mode(c, mode);
+                }
                 Ok(())
             }),
             Action::Window => crate::commands::show_main(app),
@@ -1492,6 +1530,20 @@ mod native {
             items.push(submenu(app, name, &sub)?);
         }
         if !m.groups.is_empty() {
+            items.push(separator(app)?);
+        }
+        if let Some(current) = m.ask_mode {
+            items.push(disabled(app, "AI access")?);
+            for mode in AskMode::ALL {
+                items.push(Box::new(CheckMenuItem::with_id(
+                    app,
+                    menu_id(Action::AskMode, mode.as_str()),
+                    mode.title(),
+                    true,
+                    mode == current,
+                    None::<&str>,
+                )?));
+            }
             items.push(separator(app)?);
         }
         if m.can_lock {
@@ -1757,6 +1809,7 @@ mod tests {
 
     fn inputs() -> Inputs {
         Inputs {
+            ai_grants: Vec::new(),
             snapshot: snapshot(),
             has_saved_secrets: false,
             lock_remaining: None,
@@ -1831,6 +1884,10 @@ mod tests {
         };
         let o = overview::build(&catalog, &recording, &calling);
         assert!(super::status::build(&o).mcp && super::model::build(&o, "Beta").mcp);
+        assert_eq!(
+            super::model::build(&o, "Beta").ask_mode,
+            Some(molecp_catalog::ai_access::AskMode::Once)
+        );
 
         // AI access (ADR 0066): an AI favorite counts its sources; the whole connection never includes them
         let source = |module: &str, state: &'static str| overview::AiSourceView {

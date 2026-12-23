@@ -1,13 +1,12 @@
-// Fast, styled tooltips: one floating element in <body>, 0.35 s delay, at once
+// Fast, styled tooltips: one floating element in <body>, 0.1 s delay, at once
 // while another tooltip is visible (moving from cell to cell), hidden by clicks, keys, scrolling. Never takes focus.
 // `v-dtip="'text'"` is the directive form (own name – the app's global `v-tip` belongs to the other UI part).
 import { createApp, defineComponent, h, reactive, shallowRef, type Directive, type VNodeChild } from "vue";
 import { dataApi, type ColumnKind, type ColumnMarks, type FormattedValue, type StructureColumn } from "../../lib/api-data";
 import { enumValues, isEnumLike, keyColor, kindClass, kindOfType, jsonSegments, noteKind } from "./dataFormat";
 import { shiftClick } from "../../lib/platform";
+import { TIP_DELAY } from "../../lib/tip";
 import "./data.css";
-
-const DELAY = 350;
 
 const state = reactive({
   visible: false,
@@ -79,7 +78,7 @@ export function showTip(key: string, x: number, y: number, render: () => VNodeCh
       state.render = render;
       state.visible = true;
     },
-    state.visible ? 30 : DELAY,
+    state.visible ? 30 : TIP_DELAY,
   );
 }
 

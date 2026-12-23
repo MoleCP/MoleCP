@@ -1,13 +1,12 @@
-// Tool browser of a remote MCP server in the Data tab (ADR 0036), one per Data browser (window): the server's tools
+// Tool browser of a remote MCP server in the Data tab (ADR 0036), one per Data browser (tab): the server's tools
 // with their review state, the form values per tool and the last answer per tool. Arguments are checked against the
 // input schema and tools are called by the engine – only tools confirmed for read run. Login and the review use the
 // MCP tab's commands (remote_mcp_*), so one decision counts for AI assistants and the Data tab alike.
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import { api, type ToolAccess } from "../lib/api";
-import { dataApi, errorText, type McpTool, type McpToolRun, type McpTools } from "../lib/api-data";
+import { dataApi, errorText, type McpDataRole, type McpRecent, type McpTool, type McpToolRun, type McpTools } from "../lib/api-data";
 import { useDataShared } from "./dataShared";
-import { phraseQuery } from "../lib/search";
 
 export interface ToolRunState {
   run: McpToolRun | null;
@@ -26,28 +25,25 @@ export function useMcpTools(windowId: string) {
     const tools = ref<McpTools | null>(null);
     const error = ref<string | null>(null);
     const loading = ref(false);
-    const busy = ref<"refresh" | "login" | "review" | null>(null);
+    const busy = ref<"refresh" | "login" | "review" | "role" | null>(null);
     const toolName = ref<string | null>(null);
-    const search = ref("");
+    /** Earlier arguments of the chosen tool (this app run, all windows) */
+    const recent = ref<McpRecent[]>([]);
+    /** Why a tool was not taken as the table list – its answer is shown to the user, nothing was changed */
+    const roleProblem = ref<string | null>(null);
     /** serverId → tool → field → text */
     const values = reactive<Record<string, Record<string, Record<string, string>>>>({});
     /** "serverId|tool" → last run */
     const runs = reactive<Record<string, ToolRunState>>({});
 
     const tool = computed<McpTool | null>(() => tools.value?.tools.find((t) => t.name === toolName.value) ?? null);
-    const filtered = computed(() => {
-      const query = phraseQuery(search.value);
-      const list = tools.value?.tools ?? [];
-      return query.empty ? list : list.filter((t) => query.matches(t.name, t.description));
-    });
     const pending = computed(() => tools.value?.tools.filter((t) => t.state !== "confirmed") ?? []);
     const current = computed(() => (serverId.value && toolName.value ? (runs[`${serverId.value}|${toolName.value}`] ?? null) : null));
 
     function apply(next: McpTools) {
       tools.value = next;
-      if (!next.tools.some((t) => t.name === toolName.value)) {
-        toolName.value = next.tools.find((t) => t.runnable)?.name ?? next.tools[0]?.name ?? null;
-      }
+      // not chosen for the user (2026-12-22); a restored tab keeps its tool until the tools are read
+      if (next.tools.length && !next.tools.some((t) => t.name === toolName.value)) toolName.value = null;
     }
 
     async function load(id: string | null) {
@@ -55,6 +51,7 @@ export function useMcpTools(windowId: string) {
         serverId.value = id;
         tools.value = null;
         toolName.value = null;
+        recent.value = [];
         error.value = null;
       }
       if (!id) return;
@@ -69,7 +66,7 @@ export function useMcpTools(windowId: string) {
       }
     }
 
-    async function guarded(what: "refresh" | "login" | "review", f: () => Promise<unknown>) {
+    async function guarded(what: "refresh" | "login" | "review" | "role", f: () => Promise<unknown>) {
       const id = serverId.value;
       if (!id || busy.value) return;
       busy.value = what;
@@ -98,6 +95,46 @@ export function useMcpTools(windowId: string) {
       guarded("review", async () => {
         if (tools.value && decisions.length) await api.remoteMcpReview(tools.value.key, decisions);
       });
+
+    /** "Use as Table List" / "Not a Table List": the engine tries a table list first – no list, no change. */
+    async function setRole(tool: string, role: McpDataRole, on: boolean) {
+      const id = serverId.value;
+      if (!id || busy.value) return;
+      busy.value = "role";
+      try {
+        apply(await dataApi.mcpSetRole(id, tool, role, on));
+        await shared.loadServers();
+      } catch (e) {
+        roleProblem.value = errorText(e);
+      } finally {
+        busy.value = null;
+      }
+    }
+
+    async function loadRecent() {
+      const id = serverId.value;
+      const name = toolName.value;
+      if (!id || !name) {
+        recent.value = [];
+        return;
+      }
+      const list = await dataApi.mcpRecent(id, name).catch(() => []);
+      if (id === serverId.value && name === toolName.value) recent.value = list;
+    }
+
+    async function clearRecent() {
+      if (!serverId.value || !toolName.value) return;
+      await dataApi.mcpRecentClear(serverId.value, toolName.value).catch(() => undefined);
+      await loadRecent();
+    }
+
+    /** Earlier arguments into the form – running stays the user's click. Fields the tool lost meanwhile are left out. */
+    function fill(entry: McpRecent) {
+      const t = tool.value;
+      if (!t) return;
+      const form = fieldValues(t.name);
+      for (const f of t.fields) form[f.name] = entry.values[f.name] ?? "";
+    }
 
     // read back through the reactive maps: `a[k] ??= {}` would return the raw object and changes would not render
     function fieldValues(name: string): Record<string, string> {
@@ -142,6 +179,7 @@ export function useMcpTools(windowId: string) {
         };
       } finally {
         state.loading = false;
+        void loadRecent();
       }
     }
 
@@ -152,15 +190,19 @@ export function useMcpTools(windowId: string) {
       loading,
       busy,
       toolName,
-      search,
       tool,
-      filtered,
       pending,
       current,
       load,
       refresh,
       login,
       review,
+      recent,
+      roleProblem,
+      setRole,
+      loadRecent,
+      clearRecent,
+      fill,
       fieldValues,
       runState,
       run,

@@ -113,15 +113,16 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Embedded terminal instead of opening Terminal/iTerm.
 - Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
-  remember open Data windows across restarts.
+  remember open Data windows across restarts (the main window's tabs are remembered – ADR 0075); sort Data tabs by dragging;
+  Activity → Open in Query as a new tab instead of an extra window.
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
   (`a:2:{…}` → tree); export straight to .xlsx; query history; column widths remembered per table; completion of functions
   and of columns in subqueries' own FROM.
 - Data tab sidebar for sources without tables (proposed 2026-12-16, user: "rather empty" for logs; mockup
   `mockups/data-sidebar.html`). Done 2026-12-17: proposal A (log fields + files, hover / right-click quick actions,
   double-click = column of Rows), the schema menu's "New Query in <schema>". Left: B – remembered log searches,
-  **personal** (device only, `settings.json` – user 2026-12-17: never in connections.yaml or team exports); C – MCP
-  servers without a table tool: their tools by role (click = Tools pane with that tool); the log mode (jq / grep /
+  **personal** (device only, `settings.json` – user 2026-12-17: never in connections.yaml or team exports); C (MCP
+  servers without a table tool) is done (ADR 0075); the log mode (jq / grep /
   SFTP) as a sidebar line; tree reload per schema (needs a per-schema catalog update).
 - AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms, Undo + "Changes"
   filter on the Activity page – `2026-12-ai-config-changes.md` → Not done yet.

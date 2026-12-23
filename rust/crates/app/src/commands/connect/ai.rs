@@ -2,6 +2,7 @@
 //! Assistants → Sources (`LogAccess::refresh`, `FileAccess::access_by_user`), started by the user's click – one source
 //! after another (a security key handles one login at a time, ADR 0011).
 
+use molecp_catalog::ai_access::Resource;
 use molecp_catalog::favorites::AiKind;
 use molecp_engine::events::Event;
 use tauri::Emitter;
@@ -78,6 +79,11 @@ pub fn access_claimed(core: &AppCore, id: &str) -> Result<(), String> {
 }
 
 fn open(core: &AppCore, a: &AiSourceView) -> Result<(), String> {
+    // the user's own click: an assistant's task no longer closes it (ADR 0076)
+    core.access.requests.claim(&match kind_of(a) {
+        AiKind::Logs => Resource::Logs(a.id.clone()),
+        AiKind::Files => Resource::Files(a.id.clone()),
+    });
     match kind_of(a) {
         AiKind::Logs => core
             .logs
@@ -106,6 +112,7 @@ pub fn end_access(core: &AppCore, ids: &[String]) -> Result<(), String> {
 /// "End AI access" (Connect toolbar, menu bar footer): every log and file source AI assistants can read now – also
 /// those an assistant opened after the approval dialog. The Data tab's own log sessions stay.
 pub fn end_all(core: &AppCore) {
+    core.control_handler.end_all_ai_access();
     core.logs.end_all();
     core.files.end_all();
     changed(core);

@@ -85,8 +85,8 @@ virtualized columns (`ResultGrid.vue`). PostgreSQL is untested end to end (no se
   ascending/descending, remove, add, reset – applied at once) and "Columns (shown/all)" (checkboxes, search, show/hide
   all) above the filter; header ⇧-click stays. Key colors follow HeidiSQL: primary gold, unique red, index green,
   FULLTEXT blue, SPATIAL purple (display kind from MySQL's index type).
-- **Tooltips (later the same day):** native tooltips need ~1.5 s and show plain text. own styled tooltip (0.35 s
-  delay, follows from cell to cell without a new delay, hidden on click/key/scroll) for grid cells, headers and
+- **Tooltips (later the same day):** native tooltips need ~1.5 s and show plain text. own styled tooltip (0.35 s,
+  since 2026-12-23 0.1 s delay – user, follows from cell to cell without a new delay, hidden on click/key/scroll) for grid cells, headers and
   controls – the whole app uses it instead of native tooltips (UI: `v-tip`, `rust/ui/src/lib/tip.ts`).
 - **Binary columns, cell copy (later the same day):** the mysql client prints raw bytes, decoded as UTF-8 they are
   garbage. The Data grid selects binary columns (`ColumnKind::Binary` from the catalog type) as `HEX(col) AS col`
@@ -140,3 +140,5 @@ virtualized columns (`ResultGrid.vue`). PostgreSQL is untested end to end (no se
   in a free query do not count: an unknown column there may belong to another table of the list. A name the list
   does not know (a typo) never reads the list. The age of the list is shown below the filter field (orange after a
   day).
+**Addendum 2026-12-23 – tabs after all (ADR 0075):** the Data page and every Data window have tabs, each with its own
+connection; the rejection above ("windows can be put side by side") is superseded. Several windows stay possible.

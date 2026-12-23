@@ -285,6 +285,7 @@ impl DataContext {
 
     /// Client, port and login (may unlock saved passwords – the user asked for it).
     fn connection(&self, source: &Source) -> Result<DatabaseConnection, DataError> {
+        self.app.note_user(&source.db.tunnel);
         db::database_connection(
             self.app.as_ref(),
             self.secrets.as_ref(),

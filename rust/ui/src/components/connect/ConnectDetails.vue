@@ -11,6 +11,7 @@ import { showConnection } from "../../stores/navigation";
 import { useOverview } from "../../stores/overview";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import Switch from "../ui/Switch.vue";
+import AiAccessState from "./AiAccessState.vue";
 import ConnectMessages from "./ConnectMessages.vue";
 import FavoriteStar from "./FavoriteStar.vue";
 import ModuleLine from "./ModuleLine.vue";
@@ -66,6 +67,7 @@ const browsers = computed(() => (props.server ? browserTargets(props.server) : [
     <div v-else class="content">
       <div class="row state"><span class="dot" :class="dotOf(server)" />{{ state }}<span class="muted small ellipsis">{{ server.group }}</span></div>
       <div class="msgs"><ConnectMessages :server="server" /></div>
+      <div v-if="o.grantsOf(server.id).length || o.blockedSince(server.id) !== null" class="row wrap ai-line"><AiAccessState :server="server" end /></div>
       <div class="row wrap">
         <button v-if="server.modules.terminal" class="btn" :disabled="!!o.blocker" v-tip="o.blocker ?? undefined" @click="o.run(() => api.openTerminal(server!.id))">
           <Icon name="terminal" :size="12" />Terminal
@@ -125,6 +127,7 @@ const browsers = computed(() => (props.server ? browserTargets(props.server) : [
 .details { display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-left: 0.5px solid var(--line-strong); }
 header { gap: 6px; padding: 8px 10px 8px 12px; border-bottom: 0.5px solid var(--line); flex: none; }
 .content { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 16px; }
+.ai-line { margin-bottom: 8px; }
 .pad { padding: 4px 14px; }
 .state { gap: 7px; margin-bottom: 8px; }
 .wrap { flex-wrap: wrap; gap: 6px; }

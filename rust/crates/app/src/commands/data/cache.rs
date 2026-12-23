@@ -45,7 +45,7 @@ pub struct ResultCache {
 
 impl Default for ResultCache {
     fn default() -> Self {
-        Self::new(48, 6_000_000)
+        Self::new(96, 6_000_000) // several tabs per window hold a result each (ADR 0075)
     }
 }
 

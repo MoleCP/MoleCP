@@ -335,14 +335,6 @@ struct LoginApprover {
 }
 
 impl molecp_data::Approver for LoginApprover {
-    fn ask_tunnel_approval(
-        &self,
-        _server: &molecp_core::models::ServerEntry,
-        _client: Option<&str>,
-        _note: Option<&str>,
-    ) -> bool {
-        false
-    }
     fn ask_remote_login(&self, server: &str, client: Option<&str>) -> bool {
         self.asked
             .lock()

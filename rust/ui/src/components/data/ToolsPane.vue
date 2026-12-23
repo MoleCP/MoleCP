@@ -1,14 +1,19 @@
 <script setup lang="ts">
-// Tools pane of a remote MCP server (ADR 0036): tool list | form built from the tool's input schema, Run (⌘↩), the
-// answer as table (JSON lists, TSV, Markdown, CSV), JSON or text. Only tools confirmed for read run; the review and
-// the OAuth login are the Sources page's (one decision for AI assistants and the Data tab).
+// Tools pane of a remote MCP server (ADR 0036, 0075): form built from the input schema of the tool chosen in the
+// sidebar, Run (⌘↩), the answer as table (JSON lists, TSV, Markdown, CSV), JSON or text. Only tools confirmed for read
+// run; the review and the OAuth login are the Sources page's (one decision for AI assistants and the Data tab). A value
+// of an answer can open another tool in a new tab – nothing there runs by itself.
 import { computed, ref, watch } from "vue";
 import type { ToolAccess } from "../../lib/api";
 import { copyText, type McpField, type McpTool } from "../../lib/api-data";
 import { keys } from "../../lib/platform";
 import { useMcpTools } from "../../stores/mcpTools";
+import { useDataTabs } from "../../stores/dataTabs";
+import { useSettings } from "../../stores/settings";
+import { allTargets, jumpKey, parseTarget, suggestTargets, withChoice, type ToolTarget } from "../../lib/toolJump";
 import { useBrowser } from "./browserKey";
 import { seconds } from "./dataFormat";
+import { menuIcon, openMenu, openMenuBelow, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
@@ -17,19 +22,17 @@ import ResultGrid from "./ResultGrid.vue";
 
 const browser = useBrowser();
 const tools = useMcpTools(browser.windowId);
-const listWidth = ref(230);
+const tabs = useDataTabs(browser.host);
+const settings = useSettings();
 const formHeight = ref(220);
 /** Review choices until "Confirm" (tool → access) */
 const choices = ref<Record<string, ToolAccess>>({});
 
 watch(
   () => browser.serverId,
-  (id) => {
-    choices.value = {};
-    void tools.load(id);
-  },
-  { immediate: true },
+  () => (choices.value = {}),
 );
+watch(() => [tools.serverId, tools.tool?.name], () => void tools.loadRecent(), { immediate: true });
 
 const values = computed(() => (tools.tool ? tools.fieldValues(tools.tool.name) : {}));
 const state = computed(() => tools.current);
@@ -51,13 +54,53 @@ function choose(t: McpTool, access: ToolAccess) {
 async function confirmReview() {
   const decisions = tools.pending.map((t) => ({ tool: t.name, access: choice(t) }));
   choices.value = {};
+  await decide(decisions);
+}
+async function decide(decisions: { tool: string; access: ToolAccess }[]) {
   await tools.review(decisions);
   // the sidebar said "no tool to list tables" while the tools waited for this review – read the tables now
-  if (browser.catalogError || !browser.catalog?.tables.length) void browser.collectCatalog();
+  if (!browser.toolsOnly && (browser.catalogError || !browser.catalog?.tables.length)) void browser.collectCatalog();
+}
+
+// MARK: Recent arguments
+
+function recentMenu(event: Event) {
+  const items: MenuItem[] = tools.recent.map((r) => {
+    const text = Object.entries(r.values).map(([name, value]) => `${name} = ${value.replace(/\s+/g, " ")}`).join(", ");
+    const rows = r.rows === null ? "" : r.rows === 1 ? "1 row · " : `${r.rows} rows · `;
+    const time = new Date(r.at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    return { label: text.length > 70 ? `${text.slice(0, 70)}…` : text, icon: menuIcon("history"), hint: rows + time, action: () => tools.fill(r) };
+  });
+  items.push({ separator: true }, { header: "Kept in memory until MoleCP quits" }, { label: "Clear", icon: menuIcon("trash"), action: () => void tools.clearRecent() });
+  openMenuBelow(event.currentTarget as HTMLElement, items);
+}
+
+// MARK: From a value to another tool
+
+function jump(target: ToolTarget, column: string, value: string) {
+  const id = tools.serverId;
+  const source = tools.tool?.name;
+  if (!id || !source) return;
+  settings.setUi("dataToolJumps", withChoice(settings.ui("dataToolJumps"), jumpKey(id, source, column), target));
+  tabs.open({ serverId: id, table: null, pane: "tools", tool: target.tool, values: { [target.field]: value } });
+}
+function jumpItems(column: string, value: string | null, x: number, y: number): MenuItem[] {
+  const id = tools.serverId;
+  const source = tools.tool?.name;
+  const all = tools.tools?.tools ?? [];
+  if (!id || !source || !value) return [];
+  const others = allTargets(all, source);
+  if (!others.length) return [];
+  const remembered = parseTarget(settings.ui("dataToolJumps")?.[jumpKey(id, source, column)]);
+  const item = (t: ToolTarget, prefix: string): MenuItem => ({ label: `${prefix}${t.tool} (${t.field})`, icon: menuIcon("wrench"), action: () => jump(t, column, value) });
+  return [
+    ...suggestTargets(all, source, column, remembered).map((t) => item(t, "Open in ")),
+    { label: "Open in Another Tool…", icon: menuIcon("wrench"), action: () => openMenu(x, y, [{ header: `Tool for this ${column}` }, ...others.map((t) => item(t, ""))]) },
+  ];
 }
 function stateTip(t: McpTool): string {
   if (t.runnable) return "Confirmed for reading – runs here and for AI assistants";
-  if (t.state === "new") return "Not reviewed yet – confirm it below";
+  if (t.state === "new") return "Not reviewed yet – decide what it does before it can run";
   if (t.state === "changed") return "Changed since your review – excluded until you confirm it again";
   return t.access === "write" ? "Writes – only AI assistants may call it, with your approval per call" : "Excluded – not offered, and refused when called";
 }
@@ -112,8 +155,8 @@ function exportRows(selected: number[] | null = null) {
     </div>
     <div v-if="tools.error" class="d-bar d-caption d-error-text" style="padding: 5px 10px; user-select: text; white-space: pre-wrap">{{ tools.error }}</div>
 
-    <!-- review of new / changed tools -->
-    <div v-if="tools.pending.length" class="d-review">
+    <!-- review of new / changed tools: all of them while none is chosen, else only the chosen one (in its form) -->
+    <div v-if="tools.pending.length && !tools.tool" class="d-review">
       <div class="d-row" style="gap: 6px">
         <DIcon name="warning" :size="14" style="color: var(--d-orange)" />
         <b style="flex: none">{{ tools.pending.length === 1 ? "1 tool is waiting" : `${tools.pending.length} tools are waiting` }} for your review</b>
@@ -131,37 +174,14 @@ function exportRows(selected: number[] | null = null) {
     </div>
 
     <div class="d-row d-grow" style="align-items: stretch; min-height: 0">
-      <!-- tool list -->
-      <div class="d-col" :style="{ width: `${listWidth}px`, flex: 'none', background: 'var(--d-side)' }">
-        <div style="padding: 8px; flex: none"><input v-model="tools.search" class="d-input" style="width: 100%" placeholder="Filter tools" /></div>
-        <div class="d-tree d-grow">
-          <div
-            v-for="t in tools.filtered"
-            :key="t.name"
-            v-dtip="stateTip(t)"
-            class="d-tree-row"
-            :class="{ 'd-tree-on': t.name === tools.toolName }"
-            @click="tools.toolName = t.name"
-          >
-            <DIcon :name="t.runnable ? 'wrench' : 'lock'" :size="12" :class="{ 'd-faint': !t.runnable }" />
-            <span class="d-ellipsis" style="flex: 1" :class="{ 'd-faint': !t.runnable && t.name !== tools.toolName }">{{ t.name }}</span>
-            <span v-if="t.role" class="d-chip">{{ ROLE[t.role] }}</span>
-          </div>
-          <div v-if="!tools.filtered.length" class="d-center d-caption">
-            <span v-if="tools.loading" class="d-spinner" />
-            <span v-else class="d-muted">{{ tools.tools?.tools.length ? "No matching tools" : "No tools yet – Connect, or Fetch Tools." }}</span>
-          </div>
-        </div>
-      </div>
-      <DSplitter v-model:size="listWidth" axis="x" :min="170" :max="420" />
-
       <!-- form and answer -->
       <div v-if="tools.tool" class="d-col d-grow" style="min-width: 0" @keydown="keydown">
         <div class="d-col d-tool-form" :style="{ height: `${formHeight}px` }">
           <div class="d-row" style="gap: 8px">
-            <b style="user-select: text">{{ tools.tool.name }}</b>
             <span v-if="tools.tool.role" class="d-chip">{{ ROLE[tools.tool.role] }}</span>
+            <span v-if="!tools.tool.runnable" class="d-caption d-muted d-row" style="gap: 4px"><DIcon name="lock" :size="11" /> {{ stateTip(tools.tool) }}</span>
             <span class="d-spacer" />
+            <button v-if="tools.recent.length" v-dtip="'Fill in arguments you used before – nothing runs by itself'" class="d-btn d-row" style="gap: 4px" @click="recentMenu"><DIcon name="history" :size="11" /> Recent</button>
             <button
               v-dtip="tools.tool.runnable ? `Run the tool (${keys('⌘↩')})` : stateTip(tools.tool)"
               class="d-btn d-primary d-row"
@@ -171,6 +191,14 @@ function exportRows(selected: number[] | null = null) {
             >
               <DIcon name="play" :size="11" /> Run
             </button>
+          </div>
+          <div v-if="tools.tool.state !== 'confirmed'" class="d-review" style="border: 0; border-radius: 6px">
+            <span class="d-caption">What does this tool do? The same decision applies to AI assistants; the server’s read-only hint is only a suggestion.</span>
+            <div class="d-row" style="gap: 6px">
+              <button class="d-btn" :disabled="tools.busy !== null" @click="decide([{ tool: tools.tool.name, access: 'read' }])"><DIcon name="eye" :size="11" /> Reads only</button>
+              <button class="d-btn" :disabled="tools.busy !== null" @click="decide([{ tool: tools.tool.name, access: 'write' }])"><DIcon name="lock" :size="11" /> Writes</button>
+              <button class="d-btn" :disabled="tools.busy !== null" @click="decide([{ tool: tools.tool.name, access: 'excluded' }])"><DIcon name="x-circle" :size="11" /> Exclude</button>
+            </div>
           </div>
           <p v-if="tools.tool.description" class="d-muted d-caption" style="margin: 0; white-space: pre-wrap; user-select: text">{{ tools.tool.description }}</p>
           <div v-if="tools.tool.fields.length" class="d-form-grid">
@@ -213,6 +241,7 @@ function exportRows(selected: number[] | null = null) {
             class="d-grow"
             :result="run.result"
             :version="state.version"
+            :cell-items="jumpItems"
             @export="exportRows($event)"
             @show-value="browser.showValue({ ...$event, context: tools.tool.name })"
           />
@@ -254,7 +283,7 @@ function exportRows(selected: number[] | null = null) {
       <div v-else class="d-empty d-grow">
         <DIcon name="wrench" :size="34" />
         <h3>Choose a tool</h3>
-        <p>Tools of {{ tools.tools?.title ?? browser.server?.title }}, each with a form built from its input schema. The tools for the table list, structure and queries are also used by the other panes.</p>
+        <p>The sidebar lists the tools of {{ tools.tools?.title ?? browser.server?.title }}. Each one gets a form built from its input schema; nothing runs until you press Run.</p>
       </div>
     </div>
   </div>
