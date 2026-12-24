@@ -7,7 +7,8 @@ export type Picked = { kind: "connection"; serverId: string } | { kind: "table";
 // catalogs on this computer) and saved queries by name. ↑/↓ and Return choose, Esc closes. Nothing is read from a
 // server here.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { mcpApi, type DataServer, type IndexedTable } from "../../lib/api-data";
+import type { DataServer } from "../../lib/api-data";
+import { searchQueries, searchTables } from "../../lib/dataSearch";
 import { phraseQuery } from "../../lib/search";
 import { useDataShared } from "../../stores/dataShared";
 import { engineTitle } from "./dataFormat";
@@ -25,7 +26,6 @@ const search = ref("");
 const active = ref(0);
 const box = ref<HTMLElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
-const index = ref<IndexedTable[]>([]);
 
 const rect = props.anchor.getBoundingClientRect();
 const place = { left: `${Math.max(6, Math.min(rect.left, window.innerWidth - WIDTH - 6))}px`, top: `${rect.bottom + 3}px`, width: `${WIDTH}px`, maxHeight: `${Math.max(160, Math.min(460, window.innerHeight - rect.bottom - 12))}px` };
@@ -46,22 +46,13 @@ const sections = computed(() => {
     .map<Row>((s) => ({ key: `c${s.id}`, server: s, title: s.title, detail: typeOf(s), icon: null, choice: { kind: "connection", serverId: s.id } }));
   const out = [{ title: "Connections", rows: connections }];
   if (props.onlyConnections || query.empty) return out;
-  const tables: Row[] = [];
-  for (const t of index.value) {
-    if (tables.length >= AT_MOST) break;
-    if (!query.matches(t.name)) continue;
-    for (const id of t.servers) {
-      const server = shared.server(id);
-      if (server) tables.push({ key: `t${id}|${t.name}`, server, title: t.name, detail: server.title, icon: "table", choice: { kind: "table", serverId: id, table: t.name } });
-    }
-  }
-  const queries: Row[] = [];
-  for (const server of shared.servers) {
-    for (const q of shared.list(server.id)) {
-      if (queries.length < AT_MOST && q.sql.trim() && query.matches(q.name)) queries.push({ key: `q${q.id}`, server, title: q.name, detail: server.title, icon: "cursor", choice: { kind: "query", serverId: server.id, query: q.id } });
-    }
-  }
-  out.push({ title: "Tables", rows: tables.slice(0, AT_MOST) }, { title: "Queries", rows: queries });
+  const tables = searchTables(shared.tableIndex, shared.servers, (name) => query.matches(name), AT_MOST).map<Row>(({ server, table }) => ({
+    key: `t${server.id}|${table}`, server, title: table, detail: server.title, icon: "table", choice: { kind: "table", serverId: server.id, table },
+  }));
+  const queries = searchQueries(shared.servers, shared.list, (name) => query.matches(name), AT_MOST).map<Row>(({ server, query: q }) => ({
+    key: `q${q.id}`, server, title: q.name, detail: server.title, icon: "cursor", choice: { kind: "query", serverId: server.id, query: q.id },
+  }));
+  out.push({ title: "Tables", rows: tables }, { title: "Queries", rows: queries });
   return out;
 });
 const rows = computed(() => sections.value.flatMap((s) => s.rows));
@@ -96,9 +87,7 @@ onMounted(async () => {
   await nextTick();
   input.value?.focus();
   if (props.onlyConnections) return;
-  index.value = await mcpApi.catalogIndex().catch(() => []);
-  // saved queries of connections no tab has shown yet
-  for (const s of shared.servers) if (s.kind !== "log" && !shared.list(s.id).length) void shared.loadQueries(props.host, s.id).catch(() => undefined);
+  await shared.loadSearch(props.host);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("mousedown", outside);
