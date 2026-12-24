@@ -106,7 +106,9 @@ async function save() {
                   <span class="muted small ellipsis">{{ s.host }}{{ s.proxy ? `  via ${s.proxy}` : "" }}</span>
                 </span>
               </label>
-              <ForwardPortField v-for="f in s.forwards" :key="f.index" :server="s.id" :forward="f" :disabled="!s.selected" show-reset />
+              <span v-if="s.forwards.length" class="ports">
+                <ForwardPortField v-for="f in s.forwards" :key="f.index" :server="s.id" :forward="f" :disabled="!s.selected" show-reset />
+              </span>
             </div>
           </section>
         </div>
@@ -155,6 +157,9 @@ async function save() {
 .list { flex: 1; padding: 0 12px 10px; background: var(--pane); }
 .shead { padding: 10px 0 4px; border-bottom: 0.5px solid var(--line); font-size: 11px; font-weight: 600; color: var(--muted); }
 .srow { padding: 4px 0; border-bottom: 0.5px solid var(--line); }
+/* many ports wrap below each other instead of pushing the name out of the row */
+.srow > .check { flex: 1 0 150px; }
+.ports { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; min-width: 0; }
 .preview { flex: 1; margin: 0; padding: 12px; background: var(--field); font-family: var(--mono); font-size: 11.5px; white-space: pre; }
 .footer { padding: 10px 16px; gap: 8px; flex: none; }
 .msgs { max-height: 110px; display: flex; flex-direction: column; gap: 4px; }

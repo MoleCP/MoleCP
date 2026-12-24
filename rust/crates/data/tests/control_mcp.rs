@@ -1,5 +1,4 @@
 //! Control socket protocol round trip (temp socket in /tmp, never the app's) and the `--mcp` stdio loop against it.
-#![cfg(unix)] // the control socket – the Windows twin comes with the pipe server (ADR 0064)
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::format_collect)]
 
 mod common;

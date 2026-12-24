@@ -160,3 +160,38 @@ macOS / Linux release. The CI job `Windows (clippy, tests)` keeps the MSVC toolc
     from ssh.exe under sshfs; the reparse-point check and the folder's removal after the kill; the options above;
     File Explorer shows the volume name; quitting ends every mount; sshfs ends (not hangs) when the connection drops
     and the app mounts again.
+
+## Addendum 2026-12-23 – 0.17.0 on the test PC (YubiKey, `testenv` containers)
+Fixed (each one alone made the feature unusable on Windows):
+- **Askpass peer check:** `canonicalize` returns `\\?\C:\…`, the process lookup `C:\…` – the app refused its own helper,
+  so every host key, passphrase, password and code prompt failed. Resolve paths only with `platform::fs::resolve`.
+- **`control:` of a connection** (`ControlMaster` …) broke every login through it ("getsockname failed: Not a socket"):
+  `GlobalOptions::no_multiplexing` leaves it out, also in the SSH export.
+- **`mysql.exe` / `psql.exe`** write `\r\n`: the last column kept a `\r`, the catalog stayed empty
+  (`tools::TEXT_MODE_OUTPUT`, `client::undo_text_mode`). `sqlite3`, `mongosh` and curl are not affected.
+- **Security key detection:** the usage page is in the *hardware* ids; a YubiKey 5 has no compatible ids.
+
+Verified: host key mismatch dialog, password / passphrase with a wrong first try, one-time codes
+(keyboard-interactive works), cancel, remembered values, two touches through a jump host, file browser, logs in all
+modes with the live view, terminal, the MCP server and its tests over named pipes.
+
+**Mounts – changed way** (replaces `ssh_command` of the 2026-12-14 addendum; user's OK 2026-12-23): SSHFS-Win gives
+`ssh_command` an overlapped socket as stdin, which Win32 programs cannot read (`read: Connection reset by peer`; a plain
+relay fails with os error 87) – no mount ever worked. Without a master (`SessionStrategy::Direct`) the engine now starts
+`ssh -s <alias> sftp` itself (`sftp_ssh_args`: app config, askpass) and connects it by two pipes to `sshfs -o slave`
+(`slave_args`, `process::spawn_connected`; 3.5.2 has no `passive`). The mount's process is that ssh (PIN / cancel rules
+go by its pid); when one of the two ends, the app ends the other (`wait_for_pair`) and a lost connection is mounted again
+under the usual rules. ssh options among the user's sshfs options have no effect on Windows. "Show in file manager"
+starts Explorer (it was `xdg-open`).
+
+Test: `engine/tests/windows_mount.rs` with `MOLECP_TEST_MOUNT_KEY` against `testenv`'s `sftp-only` (files both ways,
+umlauts, killed ssh → mounted again, unmount leaves no process); `mount_master.rs` has the pair with fake programs. In the app: three
+mounts at once (two through the jump host), passphrase dialog cancelled / answered, 20 MB, server stopped for 13 s →
+mounted again on attempt 2 (`is_server_down` now knows Win32-OpenSSH's "banner exchange: … Connection refused"), quit
+with a mount up leaves no process and no folder. Not tested: a mount with a security key login.
+
+**Connect timeout:** `GlobalOptions::win32_openssh` also leaves the app's own `ConnectTimeout` out for host *names*:
+with it Win32-OpenSSH takes a refused address for connected and never tries the next one (`localhost` → `::1`). IP
+addresses keep the 10 s, a timeout set in the connection stays as it is. **Claude Desktop** as a package keeps its
+`%APPDATA%` copy in `Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming` (`registration::claude_store_config`).
+**Unlock:** `Auth::open_unlocked` handles one request at a time on every OS; who waited takes the first answer.

@@ -185,6 +185,13 @@ const NOISE_PREFIXES: [&str; 2] = [
     "mysql: Deprecated program name",
 ];
 
+/// Windows: the MySQL and PostgreSQL clients write every `\n` as `\r\n`. The last column of each row then ended with
+/// a `\r` – table names in the catalog, values and the header (test PC, 2026-12-23). Exactly the reverse of what the C
+/// runtime did, so a `\r` that belongs to a value stays.
+pub fn undo_text_mode(output: &str) -> String {
+    output.replace("\r\n", "\n")
+}
+
 /// The client's error text without the known warning lines (see [`NOISE_PREFIXES`]), trimmed.
 pub fn client_error(stderr: &str) -> String {
     stderr

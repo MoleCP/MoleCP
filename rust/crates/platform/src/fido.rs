@@ -11,7 +11,7 @@
 //!   trigger, then the usage page from `/sys/class/hidraw/*/device/report_descriptor` (sysfs, world readable) – never
 //!   `/dev/hidraw*`. Without the uevent socket (container, restricted kernel) sysfs is polled every 2 s.
 //! - Windows (ADR 0064): the device manager's list of present HID devices, polled every 2 s – a FIDO interface carries
-//!   the usage page in its compatible ids (`HID_DEVICE_UP:F1D0_U:0001`); Windows refuses to open FIDO devices to
+//!   the usage page in its hardware ids (`HID_DEVICE_UP:F1D0_U:0001`); Windows refuses to open FIDO devices to
 //!   non-admin processes anyway (`WebAuthn` owns them).
 
 use std::collections::BTreeSet;
@@ -170,7 +170,7 @@ pub fn scan_hidraw(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Windows: a HID device whose compatible ids name the FIDO usage page (`HID_DEVICE_UP:F1D0_U:0001`).
+/// Windows: a HID device whose hardware or compatible ids name the FIDO usage page (`HID_DEVICE_UP:F1D0_U:0001`).
 pub fn is_fido_compatible_id(ids: &[String]) -> bool {
     ids.iter()
         .any(|id| id.to_ascii_uppercase().starts_with("HID_DEVICE_UP:F1D0"))

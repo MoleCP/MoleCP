@@ -222,7 +222,14 @@ impl Approver for FakeApprover {
     }
 }
 
-/// Short socket path in /tmp (≤ 103 bytes) – never the app's real `molecp-control-<uid>.sock`.
+/// Short socket path in /tmp (≤ 103 bytes), on Windows a pipe of its own (ADR 0064) – never the app's real
+/// `molecp-control-<uid>.sock`.
+#[cfg(windows)]
+pub fn socket_path(tag: &str) -> std::path::PathBuf {
+    molecp_platform::peer::socket_path(&format!("test-{tag}-{}", std::process::id()))
+}
+
+#[cfg(not(windows))]
 pub fn socket_path(tag: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("/tmp/molecp-{tag}-{}.sock", std::process::id()))
 }

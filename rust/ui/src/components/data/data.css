@@ -218,6 +218,10 @@
   border-color: var(--d-accent);
   color: #fff;
 }
+/* the plain hover color is almost transparent – the white text disappeared on it */
+.d-btn.d-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--d-accent) 88%, #000);
+}
 .d-btn.d-primary:disabled {
   opacity: 0.5;
   color: #fff;
@@ -225,7 +229,8 @@
 .d-btn.d-danger {
   color: var(--d-error);
 }
-.d-btn.d-on {
+.d-btn.d-on,
+.d-btn.d-on:hover:not(:disabled) {
   background: var(--d-accent-soft);
   border-color: var(--d-accent);
 }

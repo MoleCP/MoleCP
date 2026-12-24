@@ -449,6 +449,8 @@ function scope(v: "team" | "personal") {
 .facts { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .fact { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
 .personal { margin-bottom: 8px; }
+/* the hint wraps instead of being cut off in a narrow window */
+.personal > .link { max-width: 100%; text-align: left; white-space: normal; }
 .chev { transition: transform 0.15s; }
 .chev.open { transform: rotate(90deg); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 4px 0; }

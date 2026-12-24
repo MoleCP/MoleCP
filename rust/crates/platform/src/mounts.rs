@@ -66,9 +66,7 @@ pub fn mount_table_path(path: &Path) -> PathBuf {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     // canonicalize = realpath(3): keeps /private on macOS; only the parent is resolved
-    std::fs::canonicalize(parent)
-        .unwrap_or_else(|_| parent.to_owned())
-        .join(name)
+    crate::fs::resolve(parent).join(name)
 }
 
 /// Something is mounted at `path` (mount table only). An unreadable mount table counts as "not mounted";
@@ -91,18 +89,6 @@ pub fn mount_point_arg(path: &Path) -> String {
     } else {
         text.into_owned()
     }
-}
-
-/// A program path inside sshfs' `ssh_command` (split at blanks, `\` an escape): Windows gets `/` separators and,
-/// when the path has a blank (`C:\Program Files\OpenSSH\ssh.exe` of `OpenSSH.Preview`), its 8.3 short form.
-pub fn ssh_command_program(program: &Path) -> String {
-    #[cfg(windows)]
-    if program.to_string_lossy().contains(' ')
-        && let Some(short) = crate::ffi::windows::short_path(program)
-    {
-        return mount_point_arg(&short);
-    }
-    mount_point_arg(program)
 }
 
 /// sshfs `-o` options of this OS (before the user's own from Settings): macFUSE / FUSE-T show `volname` in Finder;
@@ -540,7 +526,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let resolved = mount_table_path(&dir.join("molecp-not-there-mount"));
         assert!(resolved.ends_with("molecp-not-there-mount"));
-        assert_eq!(resolved.parent().unwrap(), std::fs::canonicalize(&dir).unwrap());
+        assert_eq!(resolved.parent().unwrap(), crate::fs::resolve(&dir));
         // a missing parent stays as given
         let missing = Path::new("/molecp-no-such-dir/x");
         assert_eq!(mount_table_path(missing), missing);

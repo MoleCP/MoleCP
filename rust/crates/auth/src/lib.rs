@@ -129,6 +129,10 @@ pub struct Auth {
     sealed: RwLock<Option<Arc<SealedStore>>>,
     /// One unlock password dialog at a time; requests arriving meanwhile wait for its outcome.
     password_dialog: Mutex<()>,
+    /// One unlock after the timeout lock at a time ([`Self::open_unlocked`]) – taken before `password_dialog`.
+    unlocking: Mutex<()>,
+    /// Counts refused owner prompts: who waited for that prompt takes the refusal instead of asking again.
+    unlock_refusals: AtomicU64,
     /// "Continue without saved values": no unlock password dialog opens by itself again in this app run.
     password_declined: AtomicBool,
     /// Counts `lock_now` – remembered values outside the vault (a Keychain certificate export, ADR 0070) end with it.
@@ -148,7 +152,7 @@ impl Auth {
     /// `store`: `molecp_platform::secrets::system_store(app_store_id())` in the app.
     pub fn new(options: AuthOptions, store: Box<dyn SecretStore>, presenter: Arc<dyn Presenter>) -> Arc<Self> {
         // proc_pidpath / /proc/<pid>/exe report the resolved path
-        let helper = std::fs::canonicalize(&options.helper).unwrap_or(options.helper);
+        let helper = molecp_platform::fs::resolve(&options.helper);
         Arc::new(Self {
             helper_text: helper.to_string_lossy().into_owned(),
             helper,
@@ -165,6 +169,8 @@ impl Auth {
             login_context: RwLock::new(LoginContext::default()),
             sealed: RwLock::new(None),
             password_dialog: Mutex::new(()),
+            unlocking: Mutex::new(()),
+            unlock_refusals: AtomicU64::new(0),
             password_declined: AtomicBool::new(false),
             lock_generation: AtomicU64::new(0),
         })
@@ -263,7 +269,8 @@ impl Auth {
         }
         if !self.is_unlocked() && !store_asked && !self.sealed().is_some_and(|s| s.mode() == UnlockMode::Password) {
             // opened from memory or the OS store without a prompt: the owner proof still applies (ADR 0007)
-            if !self.authenticate(molecp_ssh::askpass::UNLOCK_REASON) {
+            let _one = locked(&self.unlocking);
+            if !self.is_unlocked() && !self.authenticate(molecp_ssh::askpass::UNLOCK_REASON) {
                 return Err("Not unlocked.".to_owned());
             }
         }

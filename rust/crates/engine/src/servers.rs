@@ -11,6 +11,7 @@ use molecp_core::models::{self, DatabaseEngine, LoginAuth, ServerEntry};
 use molecp_core::search::SearchQuery;
 use molecp_core::text::trim_blank;
 
+use crate::config::SessionStrategy;
 use crate::settings::{DatabaseLogin, FileModuleSettings, IdentityAuth, Settings, SshIdentity};
 
 /// The loaded connections file (`connections.yaml`, ADR 0033) and its runtime view.
@@ -360,6 +361,7 @@ impl<'a> View<'a> {
             sftp_personal,
             app_internal: false,
             aws_command: None,
+            win32_openssh: SessionStrategy::for_this_os() == SessionStrategy::Direct,
         }
     }
 

@@ -142,6 +142,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Drag from the file browser to Finder: only as a native file promise (`NSFilePromiseProvider`, download starts on
   drop – engine `browser_deliver` / `Job::Promise` exist for it). Never download on drag start (decided 2026-11-22).
 
+- Found in the Windows test of 0.17.0 (2026-12-23), open: programs installed with winget while MoleCP runs are found
+  only after a restart of the app; a mount login cannot be cancelled in the row, only in its dialog.
+- **Windows out of the preview** – what is missing: `2026-12-windows.md` → "Out of the preview".
+
 ## Known limitations
 - Remote commands (log scripts, SCP sources, server-side SQLite) are quoted for POSIX shells, fish and csh
   (`remote_cmd::quote`, ADR 0073 addendum). A Windows server whose OpenSSH default shell is `cmd.exe` or PowerShell

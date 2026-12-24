@@ -130,6 +130,12 @@ pub fn is_server_down(line: &str) -> bool {
             && ["Connection refused", "No route to host", "timed out", "unreachable"]
                 .iter()
                 .any(|n| line.contains(n)))
+        // Win32-OpenSSH with `ConnectTimeout`: a refused address counts as connected, the banner exchange fails
+        // ("banner exchange: Connection to UNKNOWN port -1: Connection refused", 2026-12-23)
+        || (line.starts_with("banner exchange:")
+            && ["Connection refused", "No route to host", "timed out", "unreachable"]
+                .iter()
+                .any(|n| line.contains(n)))
         || line.starts_with("kex_exchange_identification:")
         || line.contains("Connection reset by peer")
 }

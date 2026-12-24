@@ -180,8 +180,14 @@ pub fn parse_files(output: &str, path: &str) -> (Vec<LogFile>, bool) {
             });
         }
     }
-    files.sort_by(|a, b| a.modified.cmp(&b.modified).then_with(|| b.path.cmp(&a.path)));
+    sort_newest_last(&mut files);
     (files, unreadable)
+}
+
+/// Oldest first. Files with the same time (whole seconds – a rotation right after a write): the log itself after its
+/// rotated copies, `access.log.2.gz` before `access.log`.
+pub fn sort_newest_last(files: &mut [LogFile]) {
+    files.sort_by(|a, b| a.modified.cmp(&b.modified).then_with(|| b.path.cmp(&a.path)));
 }
 
 /// The files a run reads: oldest first, a file last written before `from` (Unix s) holds only older lines and is

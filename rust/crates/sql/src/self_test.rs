@@ -281,6 +281,11 @@ fn client_noise(c: &mut Checks) {
         crate::client::client_error("WARNING: something else\nERROR 2003") == "WARNING: something else\nERROR 2003",
         "client: other warnings stay",
     );
+    c.expect(
+        crate::client::undo_text_mode("id\tcity\r\n1\tK\u{f6}ln\r\n") == "id\tcity\n1\tK\u{f6}ln\n"
+            && crate::client::undo_text_mode("a\r\r\n") == "a\r\n",
+        "client: Windows text mode line ends undone, a value's own CR stays",
+    );
 }
 
 #[allow(clippy::unnecessary_wraps)] // a non-NULL cell of an expected row

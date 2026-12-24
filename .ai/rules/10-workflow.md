@@ -82,6 +82,8 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   host key prompt over the askpass helper. Socket paths must be short (≤ 103 chars) – not in the scratchpad.
   End-to-end ssh tests: own `sshd` as user on 127.0.0.1 (`/opt/homebrew/sbin/sshd -f <config>`), pre-filled
   `UserKnownHostsFile`, an isolated app ssh dir (never the app's runtime/log folders – `EnginePaths::at`).
+- Windows mounts (ADR 0064 addendum 2026-12-23): `crates/engine/tests/windows_mount.rs` with
+  `MOLECP_TEST_MOUNT_KEY=<repo>/testenv/keys/id_ed25519_dev` against `testenv`'s `sftp-only` (host key already known).
 - MySQL tests: Homebrew `mysqld` is installed – `mysqld --no-defaults --initialize-insecure --datadir=<scratch>`, run
   with `--port=3399 --bind-address=127.0.0.1 --mysqlx=OFF --socket=$TMPDIR/<short>.sock` (socket path ≤ 103 chars –
   the scratchpad path is too long), create a password user, stop it with `kill $(cat pid)` and delete the data dir.

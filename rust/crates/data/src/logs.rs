@@ -368,7 +368,7 @@ impl Logs {
                     modified: l.modified.unwrap_or(0),
                 })
                 .collect();
-            list.sort_by_key(|f| f.modified);
+            log_cmd::sort_newest_last(&mut list);
             return Ok(list);
         }
         let out = Self::small(files, &key, &log_cmd::list_files(path, source.module.rotated)?)?;
@@ -593,7 +593,12 @@ impl Logs {
                 report.outcome = evaluate(&parser, request, &whole_lines(&text, false, !cut));
             }
             Mode::Minimal => {
-                let current = list.last().ok_or("The log file was not found")?;
+                // never a `.gz` (read as text) – it can carry the newest time when it was copied or touched
+                let current = list
+                    .iter()
+                    .rev()
+                    .find(|f| !f.compressed())
+                    .ok_or("The log file was not found")?;
                 let start = current.size.saturating_sub(limits.transfer_bytes);
                 let mut raw = Vec::new();
                 files.read_from(&key, &current.path, start, &mut |chunk| {

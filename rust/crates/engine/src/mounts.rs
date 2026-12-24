@@ -103,9 +103,8 @@ pub fn without_reconnect(extra: &str) -> String {
 }
 
 /// sshfs arguments. sshfs splits `ssh_command` at spaces (quotes allowed) and the `-o` list at commas.
-/// `os_options`: `mount_table::sshfs_options` (macOS `volname` – Linux FUSE rejects it; Windows owner / umask). With
-/// `mux` (over a master) sshfs' ssh gets [`MUX_ONLY`]; without (no master, `SessionStrategy::Direct`) it logs in
-/// itself – then sshfs' `reconnect` is left out of the user's options ([`without_reconnect`]).
+/// `os_options`: `mount_table::sshfs_options` (macOS `volname` – Linux FUSE rejects it). With
+/// `mux` (over a master) sshfs' ssh gets [`MUX_ONLY`]. Without a master: [`slave_args`].
 pub fn sshfs_args(
     config: &Path,
     remote: &str,
@@ -115,11 +114,10 @@ pub fn sshfs_args(
     extra: &str,
     os_options: &[String],
 ) -> Vec<String> {
-    let mux_only = if mux.is_empty() { &[][..] } else { &MUX_ONLY[..] };
     let quoted: Vec<String> = mux
         .iter()
         .map(String::as_str)
-        .chain(mux_only.iter().copied())
+        .chain(MUX_ONLY)
         .map(|o| {
             if o.contains(' ') {
                 format!("\"{o}\"")
@@ -128,21 +126,14 @@ pub fn sshfs_args(
             }
         })
         .collect();
-    let mut ssh_command = format!("ssh_command={} -v", mount_table::ssh_command_program(ssh));
-    if !quoted.is_empty() {
-        ssh_command = format!("{ssh_command} {}", quoted.join(" "));
-    }
-    let mut options = vec![ssh_command];
+    let ssh = mount_table::mount_point_arg(ssh);
+    let mut options = vec![format!("ssh_command={ssh} -v {}", quoted.join(" "))];
     options.extend(os_options.iter().cloned());
     options.push("ServerAliveInterval=15".into());
     options.push("ServerAliveCountMax=3".into());
-    let extra = if mux.is_empty() {
-        without_reconnect(extra)
-    } else {
-        extra.trim().to_owned()
-    };
+    let extra = extra.trim();
     if !extra.is_empty() {
-        options.push(extra);
+        options.push(extra.to_owned());
     }
     vec![
         "-f".into(),
@@ -153,6 +144,60 @@ pub fn sshfs_args(
         "-o".into(),
         options.join(","),
     ]
+}
+
+/// The ssh of a mount without a master (`SessionStrategy::Direct`, Windows – ADR 0064 addendum 2026-12-23): it logs in
+/// and carries the SFTP connection, `sshfs` ([`slave_args`]) talks to it over two pipes. sshfs cannot start it itself
+/// there: SSHFS-Win hands `ssh_command` a socket as stdin that Win32 programs cannot read ("read: Connection reset by
+/// peer"). Keepalives come from the app's config.
+pub fn sftp_ssh_args(config: &Path, alias: &str) -> Vec<String> {
+    let mut args = vec![
+        "-v".to_owned(),
+        "-F".to_owned(),
+        molecp_platform::paths::ssh_config_arg(config),
+    ];
+    args.extend(["-o", "ClearAllForwardings=yes", "-s", alias, "sftp"].map(str::to_owned));
+    args
+}
+
+/// sshfs arguments next to [`sftp_ssh_args`]: SFTP over stdin/stdout (`slave`; SSHFS-Win's 3.5.2 does not know the
+/// newer name `passive`). ssh options among the user's options have no effect there, `reconnect` is left out
+/// ([`without_reconnect`]).
+pub fn slave_args(remote: &str, mount_path: &Path, extra: &str, os_options: &[String]) -> Vec<String> {
+    let mut options = vec!["slave".to_owned()];
+    options.extend(os_options.iter().cloned());
+    let extra = without_reconnect(extra);
+    if !extra.is_empty() {
+        options.push(extra);
+    }
+    vec![
+        "-f".into(),
+        remote.to_owned(),
+        mount_table::mount_point_arg(mount_path),
+        "-o".into(),
+        options.join(","),
+    ]
+}
+
+/// Waits until one of the two connected processes ended and ends the other one: an sshfs without its ssh is a dead
+/// mount, an ssh without its sshfs a login nobody uses. The other one gets a moment to end by itself (its pipe is
+/// closed) and to write its last lines. Returns sshfs' exit code, or ssh's when ssh ended first (the cause).
+fn wait_for_pair(ssh: &Proc, sshfs: &Proc) -> i32 {
+    loop {
+        let (code, other) = match (ssh.exit_code(), sshfs.exit_code()) {
+            (Some(code), _) => (code, sshfs),
+            (None, Some(code)) => (code, ssh),
+            (None, None) => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        if other.wait_timeout(Duration::from_secs(2)).is_none() {
+            other.kill();
+            let _ = other.wait_timeout(Duration::from_secs(5));
+        }
+        return code;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -174,6 +219,7 @@ pub(crate) struct Mounts {
     /// Waiting for the security key, in request order: (server id, sftp alias).
     waiting_for_key: Vec<(String, String)>,
     starting_waiting: bool,
+    /// The process that logs in: sshfs, or its ssh without a master ([`sftp_ssh_args`]).
     procs: HashMap<String, Arc<Proc>>,
     /// Mounts being mounted again after a lost connection – value: the run's id. Unmount/Cancel removes the entry,
     /// which stops the run.
@@ -460,30 +506,47 @@ impl Engine {
             .mounts
             .master_of(id)
             .unwrap_or_else(|| st.view().mount_master(&server));
-        let args = sshfs_args(
-            &self.cfg.paths.config_file(),
-            &format!(
-                "{}:{}",
-                server.sftp_alias(),
-                st.view()
-                    .mount_remote_path(&server)
-                    .unwrap_or_else(|| sftp.path.clone())
-            ),
-            &path,
-            &self.tools().ssh,
-            &self.mux_options(&master),
-            &st.settings.sshfs_options,
-            &mount_table::sshfs_options(&path),
+        let config = self.cfg.paths.config_file();
+        let alias = server.sftp_alias();
+        let remote = format!(
+            "{alias}:{}",
+            st.view()
+                .mount_remote_path(&server)
+                .unwrap_or_else(|| sftp.path.clone())
         );
+        let (extra, os_options) = (&st.settings.sshfs_options, mount_table::sshfs_options(&path));
+        let ssh = &self.tools().ssh;
+        // without a master: (ssh's arguments) – sshfs then runs over that ssh
+        let own_ssh = (self.strategy() == SessionStrategy::Direct).then(|| sftp_ssh_args(&config, &alias));
+        let args = if own_ssh.is_some() {
+            slave_args(&remote, &path, extra, &os_options)
+        } else {
+            sshfs_args(
+                &config,
+                &remote,
+                &path,
+                ssh,
+                &self.mux_options(&master),
+                extra,
+                &os_options,
+            )
+        };
         st.mounts.logs.remove(id);
         let log = self.cfg.paths.mount_log(id);
-        process::reset_log(&log, &format!("{}\n", process::command_line(&sshfs, &args)));
-        let mut cmd = process::command(&sshfs, &args, &self.hooks.child_env());
-        // a file, not a pipe: sshfs keeps running (and writing) after the app quits – the mount stays
-        if process::output_to_file(&mut cmd, &log).is_err() {
-            cmd.stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+        let mut header = format!("{}\n", process::command_line(&sshfs, &args));
+        if let Some(ssh_args) = &own_ssh {
+            header.insert_str(0, &format!("{}\n", process::command_line(ssh, ssh_args)));
         }
+        process::reset_log(&log, &header);
+        // a file, not a pipe: sshfs keeps running (and writing) after the app quits – the mount stays
+        let logged = |program: &Path, args: &[String]| {
+            let mut cmd = process::command(program, args, &self.hooks.child_env());
+            if process::output_to_file(&mut cmd, &log).is_err() {
+                cmd.stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+            }
+            cmd
+        };
         st.mounts.busy.insert(id.to_owned());
         st.mounts.set(
             fx,
@@ -492,7 +555,12 @@ impl Engine {
                 phase: "Mounting…".into(),
             },
         );
-        let proc = match Proc::spawn(&mut cmd) {
+        let started = match &own_ssh {
+            Some(ssh_args) => process::spawn_connected(logged(ssh, ssh_args), logged(&sshfs, &args))
+                .map(|(ssh, sshfs)| (ssh, Some(sshfs))),
+            None => Proc::spawn(&mut logged(&sshfs, &args)).map(|p| (p, None)),
+        };
+        let (proc, over_ssh) = match started {
             Ok(p) => p,
             Err(e) => {
                 st.mounts.busy.remove(id);
@@ -511,7 +579,9 @@ impl Engine {
         st.mounts.procs.insert(id.to_owned(), Arc::clone(&proc));
         let weak = self.weak();
         let (ended, ended_path) = (id.to_owned(), path.clone());
-        proc.watch(move |code| {
+        let login = Arc::clone(&proc);
+        spawn_thread("molecp-mount-end", move || {
+            let code = over_ssh.map_or_else(|| login.wait(), |sshfs| wait_for_pair(&login, &sshfs));
             if let Some(e) = weak.upgrade() {
                 e.mount_process_ended(&ended, &ended_path, code, pid);
             }
@@ -569,8 +639,8 @@ impl Engine {
     /// file session uses it, like the browser's `session_release`). Not while a tear-down restarts the mount (network
     /// change, key removal: those end the masters themselves, after the mount is gone).
     ///
-    /// Without a master (`SessionStrategy::Direct`, Windows) sshfs' own ssh carries the connection and sshfs runs
-    /// without `reconnect` ([`without_reconnect`]): sshfs ending on its own while mounted is the lost connection – the
+    /// Without a master (`SessionStrategy::Direct`, Windows) an own ssh carries the connection ([`sftp_ssh_args`])
+    /// and this runs when both ended ([`wait_for_pair`]): ending on their own while mounted is the lost connection – the
     /// twin of a lost master ([`Self::mounts_lost`]). A failed remount attempt because the server is still down is
     /// marked like the master login's (`remount_down`, no error shown between the attempts).
     fn mount_process_ended(&self, id: &str, path: &Path, code: i32, pid: u32) {
@@ -1073,6 +1143,7 @@ impl Engine {
         if tracked.is_empty() {
             return;
         }
+        let direct = self.strategy() == SessionStrategy::Direct;
         let Ok(table) = mount_table::mounts() else { return };
         let mounted: HashSet<String> = tracked
             .iter()
@@ -1089,6 +1160,9 @@ impl Engine {
                 }
                 let is = mounted.contains(id);
                 match st.mounts.status(id) {
+                    // the mount point goes a moment before `mount_process_ended` runs – that one decides whether the
+                    // connection was lost (remount), "Unmounted" here would hide it
+                    MountStatus::Mounted if !is && direct && st.mounts.procs.contains_key(id) => {}
                     MountStatus::Mounted if !is => st.mounts.set(fx, id, MountStatus::Unmounted),
                     MountStatus::Unmounted | MountStatus::Failed { .. } if is => {
                         st.mounts.set(fx, id, MountStatus::Mounted);
@@ -1105,10 +1179,15 @@ impl Engine {
             let st = self.lock();
             st.server(id).and_then(|s| st.view().mount_path(&s))
         };
-        let Some(path) = path else { return };
+        // collected again: Explorer opens the Documents folder for a path with `/` in it (`…\mnt/reports`)
+        let Some(path) = path.map(|p| p.components().collect::<PathBuf>()) else {
+            return;
+        };
         // belongs into molecp-platform (file manager launcher) – kept here until it exists there
         let program = if cfg!(target_os = "macos") {
             "/usr/bin/open"
+        } else if cfg!(windows) {
+            "explorer.exe"
         } else {
             "xdg-open"
         };
@@ -1245,32 +1324,29 @@ mod tests {
                  ServerAliveInterval=15,ServerAliveCountMax=3,reconnect,umask=0000",
             ]
         );
-        let direct = sshfs_args(
-            Path::new("/c"),
-            "a:/p",
-            Path::new("/m/x"),
-            Path::new("/ssh"),
-            &[],
-            "",
-            &[],
-        );
+        // no master: sshfs over an own ssh – never `ssh_command`, never `reconnect` (it cannot log in again)
         assert_eq!(
-            direct[6],
-            "ssh_command=/ssh -v,ServerAliveInterval=15,ServerAliveCountMax=3"
+            slave_args(
+                "a-sftp:/p",
+                Path::new("/m/x"),
+                " reconnect, idmap=user ,reconnect",
+                &["volname=x".to_owned()]
+            ),
+            ["-f", "a-sftp:/p", "/m/x", "-o", "slave,volname=x,idmap=user"]
         );
-        // its own login (no master): sshfs' reconnect would log in again and again – left out, the rest kept
-        let direct = sshfs_args(
-            Path::new("/c"),
-            "a:/p",
-            Path::new("/m/x"),
-            Path::new("/ssh"),
-            &[],
-            " reconnect, idmap=user ,reconnect",
-            &[],
-        );
+        assert_eq!(slave_args("a:/p", Path::new("/m/x"), "", &[])[4], "slave");
         assert_eq!(
-            direct[6],
-            "ssh_command=/ssh -v,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user"
+            sftp_ssh_args(Path::new("/c"), "a-sftp"),
+            [
+                "-v",
+                "-F",
+                "/c",
+                "-o",
+                "ClearAllForwardings=yes",
+                "-s",
+                "a-sftp",
+                "sftp"
+            ]
         );
         assert_eq!(without_reconnect("reconnect"), "");
         assert_eq!(

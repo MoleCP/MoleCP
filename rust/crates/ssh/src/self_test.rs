@@ -331,7 +331,10 @@ pub fn pin_errors(c: &mut Checks) {
                  channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed\n\
                  Connection closed by UNKNOWN port 65535",
             )
-            && ssh_output::login_failed_server_down("kex_exchange_identification: read: Connection reset by peer"),
+            && ssh_output::login_failed_server_down("kex_exchange_identification: read: Connection reset by peer")
+            && ssh_output::login_failed_server_down(
+                "banner exchange: Connection to UNKNOWN port -1: Connection refused",
+            ),
         "remount: refused / reset / target refused behind the jump host = server down, try again",
     );
     c.expect(

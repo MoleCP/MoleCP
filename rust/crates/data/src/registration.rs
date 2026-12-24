@@ -182,9 +182,31 @@ pub fn cursor_config() -> PathBuf {
 /// Claude Desktop's config file (macOS `~/Library/Application Support/Claude`, Linux `$XDG_CONFIG_HOME/Claude`,
 /// Windows `%APPDATA%\Claude`).
 pub fn claude_desktop_config() -> PathBuf {
-    molecp_platform::paths::app_settings_root()
-        .join("Claude")
-        .join("claude_desktop_config.json")
+    let roaming = molecp_platform::paths::app_settings_root();
+    match claude_store_folder() {
+        Some(package) if !claude_desktop_classic() => claude_store_config(&package, &roaming),
+        _ => claude_config_below(&roaming),
+    }
+}
+
+fn claude_config_below(roaming: &Path) -> PathBuf {
+    roaming.join("Claude").join("claude_desktop_config.json")
+}
+
+/// Windows: the data folder of Claude Desktop installed as a package (Microsoft Store / MSIX –
+/// counted as not installed until 2026-12-23).
+fn claude_store_folder() -> Option<PathBuf> {
+    molecp_platform::paths::local_app_data()
+        .map(|local| local.join("Packages").join("Claude_pzs8sxrjxfjjc"))
+        .filter(|p| p.is_dir())
+}
+
+/// A packaged app sees `%APPDATA%` with its own copies on top (`LocalCache\Roaming`): its copy wins, a file it never
+/// changed is still the real one, and a new file goes to its copy.
+fn claude_store_config(package: &Path, roaming: &Path) -> PathBuf {
+    let own = claude_config_below(&package.join("LocalCache").join("Roaming"));
+    let real = claude_config_below(roaming);
+    if !own.exists() && real.exists() { real } else { own }
 }
 
 /// Installed as a macOS bundle, one of the Linux binaries or (Windows) one of the files below `%LOCALAPPDATA%`.
@@ -214,8 +236,12 @@ pub fn cursor_installed() -> bool {
     ) || app_installed("Grok Build", &[])
 }
 
-/// Windows: the per-user installer puts Claude Desktop below `%LOCALAPPDATA%\AnthropicClaude`.
 pub fn claude_desktop_installed() -> bool {
+    claude_desktop_classic() || claude_store_folder().is_some()
+}
+
+/// Windows: the former per-user installer put Claude Desktop below `%LOCALAPPDATA%\AnthropicClaude`.
+fn claude_desktop_classic() -> bool {
     app_installed_with(
         "Claude",
         &["/usr/bin/claude-desktop", "/opt/Claude/claude-desktop"],
@@ -846,6 +872,24 @@ mod tests {
         let url = cursor_install_url("/x/y");
         assert!(url.starts_with("cursor://anysphere.cursor-deeplink/mcp/install?name=MoleCP&config="));
         assert!(!url.contains('+'));
+    }
+
+    /// Claude Desktop as a Windows package: its own copy of the config wins, an unchanged real file is used, a new one
+    /// goes to the package's folder.
+    #[test]
+    fn claude_store_config_file() {
+        let dir = std::env::temp_dir().join(format!("molecp-reg-store-{}", std::process::id()));
+        let (package, roaming) = (dir.join("package"), dir.join("roaming"));
+        let own = package.join("LocalCache/Roaming/Claude/claude_desktop_config.json");
+        let real = roaming.join("Claude/claude_desktop_config.json");
+        assert_eq!(claude_store_config(&package, &roaming), own);
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "{}").unwrap();
+        assert_eq!(claude_store_config(&package, &roaming), real);
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "{}").unwrap();
+        assert_eq!(claude_store_config(&package, &roaming), own);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

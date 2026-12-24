@@ -725,6 +725,57 @@ fn cloud_access(c: &mut Checks) {
         rendered.matches(command).count() == 2 && !rendered.contains("ConnectTimeout"),
         "cloud: ProxyCommand on the host and its SFTP alias, no ConnectTimeout",
     );
+    let jump = connections::servers_of(
+        "- name: jump\n  group: g\n  host: jump.example.com\n  jump-host: yes\n  control:\n    master: auto\n    \
+         path: ~/.ssh/cm-%C\n    persist: 10m\n  modules:\n    - type: terminal\n",
+    )
+    .unwrap_or_default();
+    let control_lines = |win32_openssh: bool| {
+        jump.first().map_or(0, |s| {
+            let global = GlobalOptions {
+                win32_openssh,
+                ..GlobalOptions::default()
+            };
+            let selected = [config::SelectedServer {
+                server: s,
+                forward_ports: Vec::new(),
+            }];
+            config::render(&[], &selected, &global, "~/x", "t")
+                .matches("    Control")
+                .count()
+        })
+    };
+    c.expect(
+        control_lines(false) == 3 && control_lines(true) == 0,
+        "config: no Control* options where ssh has no multiplexing (Windows)",
+    );
+    let timeouts = |host: &str, win32_openssh: bool| {
+        let yaml = format!("- name: a\n  group: g\n  host: {host}\n  modules:\n    - type: terminal\n");
+        connections::servers_of(&yaml)
+            .unwrap_or_default()
+            .first()
+            .map_or(9, |s| {
+                let global = GlobalOptions {
+                    app_internal: true,
+                    win32_openssh,
+                    ..GlobalOptions::default()
+                };
+                let selected = [config::SelectedServer {
+                    server: s,
+                    forward_ports: Vec::new(),
+                }];
+                config::render(&[], &selected, &global, "~/x", "t")
+                    .matches("ConnectTimeout")
+                    .count()
+            })
+    };
+    c.expect(
+        timeouts("db.example.com", false) == 1
+            && timeouts("db.example.com", true) == 0
+            && timeouts("192.0.2.5", true) == 1
+            && timeouts("\"2001:db8::5\"", true) == 1,
+        "config: no ConnectTimeout for host names with Win32-OpenSSH (it stops the fallback to the next address)",
+    );
     let tls = |engine: &str, target: &str, tls: &str| {
         rejected(&format!(
             "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: {engine}\n      target: \
