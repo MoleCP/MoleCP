@@ -13,6 +13,7 @@ import GroupManager from "../components/servers/GroupManager.vue";
 import ImportDialog from "../components/servers/ImportDialog.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
+import VersionsDialog from "../components/servers/VersionsDialog.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
 import Modal from "../components/ui/Modal.vue";
@@ -26,6 +27,10 @@ const showSshImport = ref(false);
 /** Blocks from the ~/.ssh/config import, reviewed by the import dialog. */
 const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(undefined);
 const showExport = ref(false);
+/** Versions… (ADR 0078); "newest" = opened by the Undo… link, the state before the last change is selected. */
+const showVersions = ref<"list" | "newest" | null>(null);
+const UNDO = { import: "Imported", ai: "Changed by an AI assistant", restore: "Restored" } as const;
+const undoText = computed(() => (cs.undoable && cs.undoable in UNDO && !cs.dirty ? UNDO[cs.undoable as keyof typeof UNDO] : null));
 const newGroup = ref<string | null>(null);
 
 onMounted(async () => {
@@ -36,7 +41,7 @@ onMounted(async () => {
 });
 // ADR 0065: an applied AI proposal (reload or warn), a proposal sent to the editor while this page is open
 const offEvents = onEvent((e) => {
-  if (e.kind === "connectionsChanged") cs.savedElsewhere();
+  if (e.kind === "connectionsChanged") cs.savedElsewhere(e.reason);
   else if (e.kind === "connectionsProposal") void cs.takeProposal();
 });
 onBeforeUnmount(() => {
@@ -106,6 +111,7 @@ function wizardImport() {
         <option v-for="t in cs.allTeams" :key="t" :value="t">Team {{ t }}</option>
       </select>
       <span class="spacer" />
+      <button class="btn" v-tip="'Earlier versions of your connections – compare and restore'" @click="showVersions = 'list'"><Icon name="history" />Versions…</button>
       <button class="btn" @click="showImport = true"><Icon name="download" />Import…</button>
       <button class="btn" :disabled="!cs.drafts.length" @click="showExport = true"><Icon name="upload" />Export…</button>
     </div>
@@ -134,6 +140,7 @@ function wizardImport() {
         <span v-if="firstProblem" class="orange row ellipsis"><Icon name="warning" /><span class="ellipsis">{{ firstProblem }}</span></span>
         <span class="muted small ellipsis">Saved to: {{ cs.storePath }}</span>
       </div>
+      <span v-if="undoText" class="row small undo"><Icon name="check" :size="12" />{{ undoText }}<button class="link small" @click="showVersions = 'newest'">Undo…</button></span>
       <button class="btn" :disabled="!cs.dirty" @click="cs.reset()"><Icon name="undo" />Revert</button>
       <button class="btn primary" :disabled="!cs.dirty || cs.problemList.length > 0 || cs.busy" v-tip="`Save (${shortcut('s')})`" @click="cs.save()"><Icon name="check" />Save</button>
     </div>
@@ -142,6 +149,7 @@ function wizardImport() {
     <ImportDialog v-if="showImport" :preset="importPreset" @close="closeImport" />
     <SshConfigImport v-if="showSshImport" @close="showSshImport = false" @review="reviewSshConfig" />
     <ExportDialog v-if="showExport" @close="showExport = false" />
+    <VersionsDialog v-if="showVersions" :newest="showVersions === 'newest'" @close="showVersions = null" />
     <GroupManager v-if="showGroups" @close="showGroups = false" />
     <Modal v-if="newGroup !== null" title="New group" :width="340" escape @close="newGroup = null">
       <input v-model="newGroup" class="full" placeholder="Name, e.g. marketing" autofocus @keydown.enter="confirmNewGroup" />
@@ -166,6 +174,7 @@ function wizardImport() {
 .right { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .right > * { flex: 1; min-height: 0; }
 .footer { padding: 8px 12px; }
+.undo { gap: 5px; color: var(--muted); white-space: nowrap; }
 .full { width: 100%; }
 .pre { white-space: pre-line; }
 </style>

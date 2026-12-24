@@ -26,6 +26,49 @@ pub fn run(c: &mut Checks) {
     monitor_checks(c);
     log_modules(c);
     proposals(c);
+    connection_versions(c);
+}
+
+/// Earlier versions of connections.yaml (ADR 0078): the web view names a version by its file name – nothing else may
+/// pass; a version is never lost to a clock set back, never written twice, and survives Clear Cache.
+fn connection_versions(c: &mut Checks) {
+    use crate::reset::{is_early_leftover, is_rebuilt_catalog};
+    use crate::versions::{FOLDER, VersionId, needed, next_time};
+    c.expect(
+        VersionId::parse("1766577600123-import.yaml").is_some_and(|v| v.file_name() == "1766577600123-import.yaml"),
+        "versions: a version's file name",
+    );
+    let refused = [
+        "../connections.yaml",
+        "1766577600123-../x.yaml",
+        "/etc/passwd",
+        "-1-edited.yaml",
+        "+1-edited.yaml",
+        "01-edited.yaml",
+        "1-other.yaml",
+        "1-edited.yaml/..",
+        "99999999999999999999-edited.yaml",
+        "",
+    ];
+    c.expect(
+        refused.iter().all(|n| VersionId::parse(n).is_none()),
+        "versions: no other name (path, unknown reason, another spelling of the number)",
+    );
+    c.expect(
+        needed(b"a", b"b", None)
+            && needed(b"a", b"b", Some(b"x"))
+            && !needed(b"a", b"a", None)
+            && !needed(b"a", b"b", Some(b"a")),
+        "versions: none without a change, none twice",
+    );
+    c.expect(
+        next_time(5, VersionId::parse("9-ai.yaml")) == 10,
+        "versions: the order holds when the clock was set back",
+    );
+    c.expect(
+        !is_early_leftover(FOLDER) && !is_rebuilt_catalog(FOLDER),
+        "reset: Clear Cache keeps the versions of connections.yaml",
+    );
 }
 
 /// Configuration changes proposed by AI assistants (ADR 0065): the app names the change from the difference, never

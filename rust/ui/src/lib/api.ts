@@ -77,7 +77,11 @@
 // Connections (connections.yaml editor – drafts live in the UI, Rust validates/renders/writes)
 //   connections_drafts                                       → DraftsPayload
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
-//   connections_save      { drafts: ConnectionDraft[] }      → DraftsPayload  (writes connections.yaml, applies renames)
+//   connections_save      { drafts: ConnectionDraft[], imported } → DraftsPayload  (writes connections.yaml, applies renames;
+//                         imported = the drafts hold an import – names the version kept, ADR 0078)
+//   connections_versions                                     → ConnectionVersions  (states before each change, newest first)
+//   connections_version_diff    { id }                       → VersionComparison  (what restoring it would change now)
+//   connections_version_restore { id }                       → DraftsPayload  (saved like an edit, undoable the same way)
 //   connections_import_pick                                  → ImportPick  (native open panel; either format, checked)
 //   connections_import_review { drafts, scope, team, blocks } → ReviewEntry[]  (what importing the blocks would do)
 //   connections_import_apply  { drafts, scope, team, blocks, decisions } → ConnectionDraft[]  (merged; saved by the UI)
@@ -913,6 +917,39 @@ export interface DraftsPayload {
   /** Team tags in use. */
   teams: string[];
 }
+/** The change that replaced a version of connections.yaml (ADR 0078). */
+export type VersionReason = "edited" | "import" | "ai" | "restore" | "ids";
+export interface VersionChange {
+  name: string;
+  renamedFrom: string | null;
+  state: "added" | "removed" | "changed";
+  /** "host", "adds Forward “grafana”"; empty for a changed one = only the order of its modules */
+  labels: string[];
+  /** empty in the list of versions */
+  lines: DiffLine[];
+}
+export interface VersionComparison {
+  changes: VersionChange[];
+  /** the order of the connections differs */
+  reordered: boolean;
+}
+export interface ConnectionVersion {
+  id: string;
+  /** unix seconds of the change that replaced this state */
+  time: number;
+  reason: VersionReason;
+  /** connections in this state; null = unreadable */
+  connections: number | null;
+  /** why it cannot be read (not restorable) */
+  problem: string | null;
+  /** what that change did; null when one of the two states is unreadable */
+  change: VersionComparison | null;
+}
+export interface ConnectionVersions {
+  versions: ConnectionVersion[];
+  keep: number;
+  folder: string;
+}
 export type ImportPick =
   | { state: "cancelled" }
   | { state: "picked"; fileName: string; scope: FileScope; team: string | null; blocks: string[] };
@@ -1702,6 +1739,8 @@ export interface DiffField {
   /** word diff of a changed value (empty when not useful) */
   words: { state: DiffState; text: string }[];
 }
+/** One line of a YAML line diff (ADR 0065, 0078). */
+export type DiffLine = { state: "same" | "added" | "removed"; text: string } | { state: "gap"; count: number };
 export interface ConfigChange {
   requester: string | null;
   area: "connections" | "monitor" | "glossary";
@@ -1717,7 +1756,7 @@ export interface ConfigChange {
   fields: DiffField[];
   itemsTitle: string;
   items: { kind: string; label: string; state: DiffState; detail: string; fields: DiffField[] }[];
-  lines: ({ state: "same" | "added" | "removed"; text: string } | { state: "gap"; count: number })[];
+  lines: DiffLine[];
   /** the checkbox: "Use in Connect and the menu bar" (new connection) / "Start checking right away" (new check) */
   option: { label: string; value: boolean } | null;
   /** "Open in Editor…" offered (connections) */
@@ -1754,8 +1793,8 @@ export type EngineEvent =
   /** An open dialog has new content (ADR 0076: another request joined). */
   | { kind: "dialogChanged"; id: number }
   | { kind: "progress"; id: string; done: number; total: number }
-  /** ADR 0065: connections.yaml changed outside the editor (an applied AI proposal) */
-  | { kind: "connectionsChanged" }
+  /** connections.yaml changed outside the editor: an applied AI proposal (ADR 0065), a restored version (ADR 0078) */
+  | { kind: "connectionsChanged"; reason: VersionReason }
   /** ADR 0065: a proposed connection waits for the editor (`connectionsProposalTake`) */
   | { kind: "connectionsProposal" };
 
@@ -2041,7 +2080,10 @@ export const api = {
   // servers editor
   connectionsDrafts: () => call<DraftsPayload>("connections_drafts"),
   connectionsValidate: (drafts: ConnectionDraft[]) => call<Record<string, string[]>>("connections_validate", { drafts }),
-  connectionsSave: (drafts: ConnectionDraft[]) => call<DraftsPayload>("connections_save", { drafts }),
+  connectionsSave: (drafts: ConnectionDraft[], imported: boolean) => call<DraftsPayload>("connections_save", { drafts, imported }),
+  connectionsVersions: () => call<ConnectionVersions>("connections_versions"),
+  connectionsVersionDiff: (id: string) => call<VersionComparison>("connections_version_diff", { id }),
+  connectionsVersionRestore: (id: string) => call<DraftsPayload>("connections_version_restore", { id }),
   connectionsImportPick: () => call<ImportPick>("connections_import_pick"),
   connectionsImportReview: (drafts: ConnectionDraft[], scope: FileScope, team: string | null, blocks: string[]) =>
     call<ReviewEntry[]>("connections_import_review", { drafts, scope, team, blocks }),

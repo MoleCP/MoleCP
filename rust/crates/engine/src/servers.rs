@@ -10,8 +10,10 @@ use molecp_core::connections::{self, ConnectionsFile};
 use molecp_core::models::{self, DatabaseEngine, LoginAuth, ServerEntry};
 use molecp_core::search::SearchQuery;
 use molecp_core::text::trim_blank;
+use molecp_core::versions;
 
 use crate::config::SessionStrategy;
+use crate::connection_store;
 use crate::settings::{DatabaseLogin, FileModuleSettings, IdentityAuth, Settings, SshIdentity};
 
 /// The loaded connections file (`connections.yaml`, ADR 0033) and its runtime view.
@@ -30,7 +32,8 @@ pub struct Catalog {
 
 impl Catalog {
     /// Loads `path`; a missing file = no connections yet (created or imported in Connections). Connections
-    /// without an id (hand-written file) get one, and the file is written back so the ids stay stable.
+    /// without an id (hand-written file) get one, and the file is written back so the ids stay stable (its former
+    /// text, with the free comments a rewrite drops, stays as a version – ADR 0078).
     pub fn load(path: &Path) -> Self {
         let mut catalog = Self {
             path: Some(path.to_owned()),
@@ -40,7 +43,8 @@ impl Catalog {
             Ok(text) => match connections::load(&text) {
                 Ok(mut file) => {
                     if file.fill_ids(molecp_platform::ids::new_uuid)
-                        && let Err(e) = molecp_platform::fs::write_private(path, connections::render(&file).as_bytes())
+                        && let Err(e) =
+                            connection_store::write(path, &connections::render(&file), versions::Reason::IdsAdded)
                     {
                         catalog.load_error = Some(format!("{}: {e}", path.display()));
                     }

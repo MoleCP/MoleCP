@@ -8,6 +8,7 @@ import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
+import { keepVersion, versionHandlers } from "./mock-versions";
 import { resetHandlers } from "./mock-reset";
 import type {
   ModuleLoginTest,
@@ -816,6 +817,13 @@ function drafts(): ConnectionDraft[] {
     modules: [mod("folder", { name: "shared", path: "~/Library/CloudStorage/Dropbox/Team", ai: "auto", summaries: "never" })],
   });
   return [...jumps, ...rest];
+}
+/** Like the backend: the saved drafts come back with new ids and their saved names. */
+function storeDrafts(list: ConnectionDraft[]): DraftsPayload {
+  savedDrafts = (JSON.parse(JSON.stringify(list)) as ConnectionDraft[]).map((d) => ({
+    ...d, id: `${d.id}-s`, originalName: d.aliasList[0] ?? null, modules: d.modules.map((m) => ({ ...m, id: `${m.id}-s` })),
+  }));
+  return { ...draftsPayload(), drafts: JSON.parse(JSON.stringify(savedDrafts)) as ConnectionDraft[], savedNames: savedDrafts.map((d) => d.aliasList[0] ?? "") };
 }
 function draftsPayload(): DraftsPayload {
   const list = drafts();
@@ -1648,12 +1656,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
   connections_drafts: () => draftsPayload(),
   connections_validate: (a) => validate(a["drafts"] as ConnectionDraft[]),
   connections_save: (a) => {
-    // like the backend: the saved drafts come back with new ids and their saved names
-    savedDrafts = (JSON.parse(JSON.stringify(a["drafts"])) as ConnectionDraft[]).map((d) => ({
-      ...d, id: `${d.id}-s`, originalName: d.aliasList[0] ?? null, modules: d.modules.map((m) => ({ ...m, id: `${m.id}-s` })),
-    }));
-    return { ...draftsPayload(), drafts: JSON.parse(JSON.stringify(savedDrafts)) as ConnectionDraft[], savedNames: savedDrafts.map((d) => d.aliasList[0] ?? "") };
+    keepVersion(savedDrafts ?? drafts(), a["imported"] === true ? "import" : "edited");
+    return storeDrafts(a["drafts"] as ConnectionDraft[]);
   },
+  ...versionHandlers(() => savedDrafts ?? drafts(), storeDrafts),
   connections_import_pick: () => ({ state: "picked", fileName: "connections_personal_sales.yaml", scope: "personal", team: "sales", blocks: importBlocks }),
   connections_import_review: (a) => {
     const blocks = a["blocks"] as string[];
