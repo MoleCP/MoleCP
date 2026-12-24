@@ -43,4 +43,5 @@ Files:
 - `2026-12-client-certificates.md` – client certificates for MCP / API modules without converting: `.p12` / `.pfx` files, macOS Keychain identities, Windows certificate store; PKCS#12 rewritten per call, PEM passed through; Monitor checks get the same logins as API modules (built 2026-12-19, ADR 0070; mockup `mockups/client-certificates.html`).
 - `2026-12-ai-connect-requests.md` – connection requests of AI assistants collected in one dialog with a switch per connection, block for AI, three modes for how often assistants ask (once / every task / every task, then disconnect) (implemented 2026-12-23, ADR 0076; mockup `mockups/ai-connect-requests.html`).
 - `2026-12-data-tabs.md` – Data page with tabs: several connections in one window, side by side, MCP tools in the sidebar, recent arguments (ADR 0075; mockup: design canvas "MoleCP – Data tabs").
+- `2026-12-team-matrix.md` – team matrix over all connections, in the module editor and the wizard; modules without a team yet; rename a team (done in code 2026-12-24, ADR 0078).
 - `backlog.md` – ideas and known gaps not implemented yet.
