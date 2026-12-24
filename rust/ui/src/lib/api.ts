@@ -329,6 +329,16 @@ export interface TopologyView {
   serversColumn: number;
 }
 
+/** Several tunnels that dropped together (`molecp_engine::drops`). */
+export interface DropGroup {
+  /** "Connection through FinanceJump lost" */
+  title: string;
+  /** The cause as far as it is known. */
+  cause: string;
+  /** Tunnel keys `<server>+<module>`. */
+  keys: string[];
+}
+
 // ---------- Overview ----------
 export interface TunnelStatus {
   state: "disconnected" | "connecting" | "connected" | "failed";
@@ -563,6 +573,8 @@ export interface Overview {
   recent: RecentUse[];
   /** Module tunnels that dropped while the saved values are locked and come back after the unlock (`unlockAndReconnect`). */
   waitingForUnlock: string[];
+  /** Tunnels that dropped together and are all still down – one Attention row for all (ADR 0020 addendum 3). */
+  dropGroups: DropGroup[];
   /** How often AI assistants ask (ADR 0076). */
   aiAskMode: AskMode;
   /** Access AI assistants have for a task (empty with "Ask once"). */

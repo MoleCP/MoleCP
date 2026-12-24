@@ -25,6 +25,7 @@ import type {
   ForwardView,
   LoginTestResult,
   MountStatus,
+  DropGroup,
   NetworkRun,
   Overview,
   RecentUse,
@@ -232,6 +233,12 @@ function noteRecent(entry: string) {
 let waitingForUnlock: string[] =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).has("locked") ? ["shop-replica1+mysql"] : [];
 for (const id of waitingForUnlock) tunnels.set(id, { state: "failed", message: "Connection closed by remote host" });
+/** `npm run dev` with `?dropped` in the URL: tunnels behind one jump host dropped together (Attention, Connect rows). */
+const droppedTogether: string[] =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("dropped") ? ["stats1", "webstats-db2", "bi-dwh1"] : [];
+for (const id of droppedTogether) {
+  tunnels.set(id, { state: "failed", message: `Connection to ${id}.example.com closed by remote host. – lost together with other tunnels through SalesJump` });
+}
 /** `npm run dev` with `?network` in the URL: a reconnect run after a network change (the panel's banner). */
 let networkRun: NetworkRun | null =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).has("network")
@@ -529,11 +536,19 @@ function overview(): Overview {
     securityKey: { present: true },
     networkRun,
     waitingForUnlock: unlockedUntil === null ? [...waitingForUnlock] : [],
+    dropGroups: dropGroups(views),
     recent: structuredClone(recent),
     aiAskMode: settings.aiAskMode,
     aiGrants: settings.aiAskMode === "once" ? [] : structuredClone(aiGrants),
     aiBlocked: [...aiBlocked].map(([connection, since]) => ({ connection, since })),
   };
+}
+
+/** Like `drop_groups` of the app: only while every tunnel of the group is still down. */
+function dropGroups(views: ServerView[]): DropGroup[] {
+  const down = views.filter((v) => droppedTogether.includes(v.id)).flatMap((v) => v.forwards);
+  if (!down.length || down.some((f) => f.tunnel.state !== "failed")) return [];
+  return [{ title: "Connection through SalesJump lost", cause: "Cause unclear: jump host or network.", keys: down.map((f) => f.key) }];
 }
 
 // ---------------------------------------------------------------- actions
