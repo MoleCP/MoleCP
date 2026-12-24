@@ -1,5 +1,5 @@
 # Team matrix and modules without a team
-Status: done in code 2026-12-24 (branch `feat/team-matrix`) – ADR 0078
+Status: done in code 2026-12-24 (branch `claude/stoic-curie-w2ilb3`) – ADR 0078
 ## Goal
 User (2026-12-24, translated): "At some point we introduced that modules can be bound to teams too. What could we do to
 improve it?" Of three proposals (teams on the tile, matrix, "my teams") the matrix was chosen – usable with many teams,
@@ -8,7 +8,7 @@ shown for a new module; a module nobody assigned is only in the export without t
 - [x] `core`: `Module::unassigned` (key `unassigned: yes`), checks (not with teams, not personal), export / import /
       review, panel filter map; self-test cases `unassigned module: …`, fixture `shop.yaml` (only the YAML golden changed).
 - [x] App: `ModuleDraft::unassigned`.
-- [x] UI: `TeamGrid.vue`, `TeamPicker.vue`, `TeamMatrix.vue` (Teams…), `ModuleTeams.vue` (module editor), wizard step
+- [x] UI: `TeamGrid.vue`, `TeamPicker.vue`, `TeamMatrix.vue` (Teams…), `ModuleTeams.vue` (module editor: a plain team list, no matrix), wizard step
       Sharing, export notice with Assign…, chips and tiles, rename (`renameTeam`), mocks.
 - [x] ADR 0078, rules 40, user guide with screenshot, changelog.
 ## Verification

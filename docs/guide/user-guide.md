@@ -258,7 +258,7 @@ The type only preselects modules – everything stays editable. A **jump host** 
 
 *Connections → Teams…: modules as rows, teams as columns. **All** = every team of the connection, also teams it gets later. The numbers in a connection's row switch all its modules at once.*
 
-**Teams…** shows who gets what over all connections. The list on the left chooses the columns, up to four teams; a click on a name shows only that team, and “+2” in a row means further teams that are not shown. **Without team** lists the modules nobody has chosen a team for. The pencil next to a team **renames** it everywhere – send a new export afterwards, because a file with the old name brings it back. **Done** saves. The same table is in the editor of a module and in the last step of the wizard.
+**Teams…** shows who gets what over all connections. The list on the left chooses the columns, up to four teams; a click on a name shows only that team, and “+2” in a row means further teams that are not shown. **Without team** lists the modules nobody has chosen a team for. The pencil next to a team **renames** it everywhere – send a new export afterwards, because a file with the old name brings it back. **Done** saves. The last step of the wizard has the same table; the editor of a single module has one checkbox per team.
 
 ![Export dialog](img/export.png)
 

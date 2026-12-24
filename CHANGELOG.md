@@ -12,8 +12,8 @@ entries are sorted by build date, newest first.
 - **New modules wait for a team** – on a connection with several teams a new module belongs to nobody yet. No team's
   export contains it until you choose; the export without a team filter does. Such modules are marked **No team**, and
   **Export** names them with **Assign…**. Existing modules stay as they are.
-- **Teams while adding a module** – the module's editor and the last step of the wizard show the same table, with *All
-  teams*, *Same as …* and *Only me* in one click.
+- **Teams while adding a module** – the module's editor has one checkbox per team, plus *All teams* and *Same as …*
+  (another module) in one click. The last step of the wizard shows the table for all new modules.
 - **Rename a team** everywhere at once (the pencil in Teams…). Send a new export afterwards – files with the old name
   bring it back.
 - **Export: “all teams” is now “Everything (no team filter)”** – it takes the modules of every team.

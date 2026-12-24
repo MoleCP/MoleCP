@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The team matrix (ADR 0078): modules as rows, the given teams as columns. One building block for the Teams dialog
-// (every connection), the module editor (one connection, the edited module marked) and the wizard's last step.
+// (every connection) and the wizard's last step (the new connection). A single module's editor has a plain team list
+// instead (`ModuleTeams.vue`).
 // "All" = every team of the connection, also ones it gets later; ticking teams narrows it; unticking the last one leaves
 // the module without a team – never back to all teams.
 import { computed } from "vue";
@@ -17,12 +18,9 @@ const props = defineProps<{
   heads?: boolean;
   /** The rows are only some of the connection's modules: its row does not switch the ones that are not shown. */
   partial?: boolean;
-  /** Only this module can be changed, the others are there to compare. */
-  only?: string;
 }>();
 const cs = useConnections();
 const label = (m: ModuleDraft) => (m.name ? `${MODULE_INFO[m.type].title} · ${m.name}` : MODULE_INFO[m.type].title);
-const editable = (m: ModuleDraft) => !props.only || props.only === m.id;
 const personal = (d: ConnectionDraft, m: ModuleDraft) => moduleScope(d, m) === "personal";
 const isAll = (m: ModuleDraft) => !m.ownTeams && !m.unassigned;
 /** Can the module be for `team`? Only teams of the connection (ADR 0063) – or one it still names, to take it off. */
@@ -74,13 +72,13 @@ function toggleConnection(d: ConnectionDraft, team: string) {
         </td>
         <td v-if="hasOthers" />
       </tr>
-      <tr v-for="m in g.modules" :key="m.id" :class="{ marked: only === m.id }">
+      <tr v-for="m in g.modules" :key="m.id">
         <td :class="{ inner: heads }">
           <span class="row name">
             <Icon :name="MODULE_INFO[m.type].icon" :size="13" />
             <span class="ellipsis" v-tip="label(m)">{{ heads ? label(m) : m.name || label(m) }}</span>
             <span v-if="personal(g.draft, m)" class="muted small row state"><Icon name="person" :size="11" />personal</span>
-            <span v-else-if="unassigned(g.draft, m) && only !== m.id" class="orange small row state" v-tip="'In no single team\'s export until you choose its teams'"><Icon name="warning" :size="11" />No team yet</span>
+            <span v-else-if="unassigned(g.draft, m)" class="orange small row state" v-tip="'In no single team\'s export until you choose its teams'"><Icon name="warning" :size="11" />No team yet</span>
           </span>
         </td>
         <template v-if="personal(g.draft, m)">
@@ -89,18 +87,16 @@ function toggleConnection(d: ConnectionDraft, team: string) {
         <template v-else>
           <td>
             <button
-              v-if="editable(m)"
               class="cell"
               :class="{ on: isAll(m) }"
               :aria-pressed="isAll(m)"
               :aria-label="`${label(m)} for all teams`"
               @click="toggleAll(g.draft, m)"
             ><Icon v-if="isAll(m)" name="check" :size="12" /></button>
-            <Icon v-else-if="isAll(m)" name="check" :size="12" class="muted" />
           </td>
           <td v-for="t in columns" :key="t">
             <button
-              v-if="editable(m) && possible(g.draft, m, t)"
+              v-if="possible(g.draft, m, t)"
               class="cell"
               :class="{ on: moduleForTeam(g.draft, m, t), all: isAll(m), stray: !g.draft.teams.includes(t) }"
               :aria-pressed="moduleForTeam(g.draft, m, t)"
@@ -108,8 +104,7 @@ function toggleConnection(d: ConnectionDraft, team: string) {
               v-tip="g.draft.teams.includes(t) ? '' : `The connection no longer has team ${t} – click to take it off`"
               @click="toggle(g.draft, m, t)"
             ><Icon v-if="moduleForTeam(g.draft, m, t)" name="check" :size="12" /></button>
-            <Icon v-else-if="moduleForTeam(g.draft, m, t)" name="check" :size="12" class="muted" />
-            <span v-else class="faint">{{ editable(m) ? "–" : "" }}</span>
+            <span v-else class="faint">–</span>
           </td>
         </template>
         <td v-if="hasOthers" class="muted small" v-tip="others(g.draft, m).join(', ')">{{ others(g.draft, m).length ? `+${others(g.draft, m).length}` : "" }}</td>
@@ -128,7 +123,6 @@ th:first-child, td:first-child { text-align: left; max-width: 0; width: 46%; min
 .inner { padding-left: 22px; }
 .row { gap: 6px; }
 .state { gap: 3px; flex: none; }
-.marked td { background: var(--accent-soft); }
 .cell {
   display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 20px; padding: 0; border-radius: 5px;
   border: 0.5px solid var(--button-line); background: var(--button); color: #fff; vertical-align: middle;

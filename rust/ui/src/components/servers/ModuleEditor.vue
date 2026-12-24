@@ -140,7 +140,7 @@ const tlsTip =
       <button v-if="closable" class="btn" v-tip="'Back to the overview'" @click="emit('close')"><Icon name="check" />Done</button>
     </div>
 
-    <ModuleTeams v-if="teamsChoice" :draft="draft" :module="module" @personal="scope = 'personal'" />
+    <ModuleTeams v-if="teamsChoice" :draft="draft" :module="module" />
 
     <template v-if="module.type === 'files'">
       <FormRow label="Name" hint="optional – a further files module of the connection needs one (e.g. logs)">

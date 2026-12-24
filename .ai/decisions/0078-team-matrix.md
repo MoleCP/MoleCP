@@ -22,8 +22,10 @@ choose it, but then it only shows up in the export for all teams and otherwise n
   with **Assign…** in the export dialog – also without a team filter, because then everyone gets these modules.
   The dialog's choice "all teams" is called "Everything (no team filter)" now: "All teams" means something else on a
   module.
-- **The matrix** (`TeamGrid.vue`) is one building block: the Teams dialog (all connections), the module editor (its
-  connection, the module marked) and the wizard. At most **four teams are columns**, picked in a list with a filter
+- **The matrix** (`TeamGrid.vue`) is one building block: the Teams dialog (all connections) and the wizard (several new
+  modules at once). The **module editor has a plain list** instead (`ModuleTeams.vue`): one checkbox per team, "All teams |
+  Selected", "Same as …" (user 2026-12-24, translated: "Does it make sense at all to edit the other modules in a
+  connection's module? A simple team list would do"). A matrix there meant two sets of checkboxes for one question. At most **four teams are columns**, picked in a list with a filter
   (`TeamPicker.vue`); other teams of a row show as "+2". Only teams of the connection can be ticked.
 - **Rename a team** in that list: every connection and module at once. An existing name is refused – joining two teams
   would hand each the other's modules.
