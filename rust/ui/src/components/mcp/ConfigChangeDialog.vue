@@ -5,6 +5,7 @@
 // Like every dialog that pops up unasked: no Return/Escape on the decision buttons.
 import { computed, nextTick, ref } from "vue";
 import type { ConfigChange, DialogAnswer, DiffField } from "../../lib/api";
+import YamlDiff from "../ui/YamlDiff.vue";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import Segmented from "../ui/Segmented.vue";
 
@@ -129,12 +130,7 @@ function setView(v: "summary" | "yaml") {
               </div>
             </div>
           </template>
-          <div v-else class="ydiff selectable">
-            <template v-for="(l, i) in dialog.lines" :key="i">
-              <div v-if="l.state === 'gap'" class="gap">… {{ l.count }} unchanged {{ l.count === 1 ? "line" : "lines" }}</div>
-              <div v-else :class="l.state">{{ l.state === "added" ? "+ " : l.state === "removed" ? "- " : "  " }}{{ l.text }}</div>
-            </template>
-          </div>
+          <YamlDiff v-else :lines="dialog.lines" />
         </div>
 
         <label v-if="dialog.option" class="check"><input v-model="option" type="checkbox" :disabled="sending" /> {{ dialog.option.label }}</label>
@@ -213,12 +209,6 @@ table.diff td.f { color: var(--muted); white-space: nowrap; width: 90px; }
 .item.changed .mk { color: var(--orange); }
 .item.same { color: var(--muted); }
 .item.same .mi { color: var(--faint); }
-.ydiff { font: 11.5px/1.55 var(--mono); padding: 6px 0; max-height: 360px; overflow: auto; }
-.ydiff div { padding: 0 10px; white-space: pre; }
-.ydiff .added { background: color-mix(in srgb, var(--green) 14%, transparent); }
-.ydiff .removed { background: color-mix(in srgb, var(--red) 12%, transparent); }
-.ydiff .same { color: var(--muted); }
-.ydiff .gap { color: var(--faint); background: var(--row-hover); }
 .notefield { gap: 4px; }
 .notefield input { width: 100%; height: 24px; }
 .cc-buttons { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; flex: none; }
