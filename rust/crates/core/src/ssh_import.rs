@@ -285,11 +285,13 @@ pub fn connections(candidates: &[Candidate], choices: &[Choice]) -> Vec<Connecti
                 Module {
                     scope: None,
                     teams: Vec::new(),
+                    unassigned: false,
                     kind: ModuleKind::Terminal,
                 },
                 Module {
                     scope: None,
                     teams: Vec::new(),
+                    unassigned: false,
                     kind: ModuleKind::Files {
                         name: None,
                         path: None,
@@ -301,6 +303,7 @@ pub fn connections(candidates: &[Candidate], choices: &[Choice]) -> Vec<Connecti
             modules.extend(c.forwards.iter().map(|(port, target)| Module {
                 scope: None,
                 teams: Vec::new(),
+                unassigned: false,
                 kind: ModuleKind::Forward(ForwardModule {
                     name: format!("forward-{port}"),
                     local_port: Some(*port),

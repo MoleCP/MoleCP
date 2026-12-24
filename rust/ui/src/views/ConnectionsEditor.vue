@@ -12,6 +12,7 @@ import ExportDialog from "../components/servers/ExportDialog.vue";
 import GroupManager from "../components/servers/GroupManager.vue";
 import ImportDialog from "../components/servers/ImportDialog.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
+import TeamMatrix from "../components/servers/TeamMatrix.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import Empty from "../components/ui/Empty.vue";
 import Icon from "../components/ui/Icon.vue";
@@ -20,6 +21,8 @@ import Modal from "../components/ui/Modal.vue";
 const cs = useConnections();
 const o = useOverview();
 const showGroups = ref(false);
+/** The team matrix (ADR 0078); "unassigned" = opened from "Assign…" with the modules without team. */
+const showTeams = ref<false | "all" | "unassigned">(false);
 const showWizard = ref(false);
 const showImport = ref(false);
 const showSshImport = ref(false);
@@ -101,6 +104,12 @@ function wizardImport() {
       ><Icon name="trash" />Delete</button>
       <span class="vdivider" />
       <button class="btn" @click="showGroups = true"><Icon name="folder" />Groups…</button>
+      <button
+        v-if="cs.allTeams.length"
+        class="btn"
+        v-tip="cs.unassignedCount ? `Which team gets which module – ${cs.unassignedCount} without a team yet` : 'Which team gets which module'"
+        @click="showTeams = 'all'"
+      ><Icon name="people" />Teams…<span v-if="cs.unassignedCount" class="orange">{{ cs.unassignedCount }}</span></button>
       <select v-if="cs.allTeams.length" v-model="cs.teamFilter" class="team" v-tip="'Show only the connections of one team'">
         <option value="">All teams</option>
         <option v-for="t in cs.allTeams" :key="t" :value="t">Team {{ t }}</option>
@@ -141,7 +150,8 @@ function wizardImport() {
     <NewConnectionWizard v-if="showWizard" @close="showWizard = false" @import="wizardImport" @import-ssh-config="sshConfigImport" />
     <ImportDialog v-if="showImport" :preset="importPreset" @close="closeImport" />
     <SshConfigImport v-if="showSshImport" @close="showSshImport = false" @review="reviewSshConfig" />
-    <ExportDialog v-if="showExport" @close="showExport = false" />
+    <ExportDialog v-if="showExport" @close="showExport = false" @assign="showExport = false, showTeams = 'unassigned'" />
+    <TeamMatrix v-if="showTeams" :start-unassigned="showTeams === 'unassigned'" @close="showTeams = false" />
     <GroupManager v-if="showGroups" @close="showGroups = false" />
     <Modal v-if="newGroup !== null" title="New group" :width="340" escape @close="newGroup = null">
       <input v-model="newGroup" class="full" placeholder="Name, e.g. marketing" autofocus @keydown.enter="confirmNewGroup" />

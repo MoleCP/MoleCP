@@ -234,7 +234,7 @@ pub struct ServerView {
     pub personal: bool,
     /// Team tags (panel team filter).
     pub teams: Vec<String>,
-    /// Modules with own teams (ADR 0063): device key → teams; the others are for every team of the connection.
+    /// Modules with own teams (ADR 0063): device key → teams, empty = no team yet (ADR 0078); the others are for every team of the connection.
     pub module_teams: std::collections::BTreeMap<String, Vec<String>>,
     /// What Connect and the menu bar show – modules switched off on this device are left out (ADR 0053).
     pub modules: ModuleFlags,

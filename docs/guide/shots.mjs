@@ -47,6 +47,17 @@ const SHOTS = {
   // Connections and the MCP configuration are Settings tabs (ADR 0045)
   connections: { url: "#/?tab=connections", w: 1100, h: 760, steps: [] },
   export: { url: "#/?tab=connections", w: 1100, h: 680, steps: [click("Export…", "button")] },
+  // the team matrix (ADR 0078), scrolled to the connection two teams share
+  teams: {
+    url: "#/?tab=connections",
+    w: 1100,
+    h: 680,
+    steps: [
+      click("Teams…", "button"),
+      `new Promise((r) => setTimeout(r, 300)).then(() => true)`,
+      `(() => { const el = [...document.querySelectorAll(".sheet .head")].find((e) => e.textContent.includes("shop-app1")); el.scrollIntoView({ block: "center" }); return true; })()`,
+    ],
+  },
   "import-review": { url: "#/?tab=connections", w: 1100, h: 680, steps: [click("Import…", "button"), click("Foreign file", "button, div")] },
   "wizard-type": { url: "#/?tab=connections", w: 1100, h: 620, steps: [click("New…", "button")] },
   "mcp-remote": { url: "#/?tab=sources&section=remote", w: 1100, h: 520, steps: [] },
