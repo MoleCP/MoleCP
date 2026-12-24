@@ -138,6 +138,7 @@ pub async fn connections_save(app: AppHandle, drafts: Vec<ConnectionDraft>) -> C
             .collect();
         let renames = drafts::renames(&drafts, &before);
         core.update_settings(|s| apply_renames(s, &renames));
+        core.query_history.rename(&renames);
         core.reload_servers();
         Ok(payload(core))
     })

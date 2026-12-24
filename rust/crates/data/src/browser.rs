@@ -4,8 +4,8 @@
 //!
 //! Every statement passes the read-only check as the **last** step before the client: table pages via
 //! `TableQuery::checked` (the WHERE filter is user text), the Query tab via `variables::prepare` → `check_select`
-//! (nothing is replaced after it). The client then runs it inside a read-only transaction. A tunnel is never started
-//! here – `TunnelMissing` lets the UI ask the user ("Connect" button).
+//! (nothing is replaced after it; Explain: `explain::statement`, which checks its fixed prefix too – ADR 0080). The
+//! client then runs it inside a read-only transaction. A tunnel is never started here – `TunnelMissing` lets the UI ask the user ("Connect" button).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use molecp_catalog::catalog::{CatalogTable, ServerSchema};
 use molecp_core::models::{DatabaseEngine, DatabaseSource, ServerEntry};
+use molecp_sql::explain;
 use molecp_sql::export::{self, ExportOptions};
 use molecp_sql::kind::ColumnKind;
 use molecp_sql::lexer::Utf16Range;
@@ -569,6 +570,16 @@ impl DataContext {
 
     /// Query tab: SET @variables → values put into the query → `check_select` (last step) → client.
     pub fn run_query(&self, request: &QueryRequest) -> QueryOutcome {
+        self.run_statement(request, false)
+    }
+
+    /// "Explain" (ADR 0080): the plan of the statement under the cursor – the same way as a run, only the last step is
+    /// `explain::statement` (`check_select`, the fixed prefix, `check`). Never `ANALYZE`: the statement does not run.
+    pub fn explain_query(&self, request: &QueryRequest) -> QueryOutcome {
+        self.run_statement(request, true)
+    }
+
+    fn run_statement(&self, request: &QueryRequest, explain: bool) -> QueryOutcome {
         let started = Instant::now();
         let mut outcome = QueryOutcome {
             sql: String::new(),
@@ -584,6 +595,10 @@ impl DataContext {
             outcome
         };
         if mcp_data::is_mcp(&request.server) {
+            if explain {
+                let text = "Explain is not available for MCP servers – their query tool runs SELECT only";
+                return finish(outcome, Err(DataError::Refused(text.into())));
+            }
             return match self.mcp_source(&request.server) {
                 Ok(mcp) => self.mcp_run_query(&mcp, request),
                 Err(e) => finish(outcome, Err(e)),
@@ -609,7 +624,12 @@ impl DataContext {
             return finish(outcome, Err(e));
         }
         // last step before the server: SELECT only (nothing is replaced after this)
-        let checked = match read_only::check_select(&prepared.statement, engine) {
+        let checked = if explain {
+            explain::statement(&prepared.statement, engine)
+        } else {
+            read_only::check_select(&prepared.statement, engine)
+        };
+        let checked = match checked {
             Ok(text) => text,
             Err(r) => return finish(outcome, Err(DataError::Refused(format!("Query refused: {r}")))),
         };

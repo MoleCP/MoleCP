@@ -16,6 +16,7 @@ import {
   type DataPaneKind,
   type DataTabState,
   type FunctionHint,
+  type QueryPlan,
   type RanStatements,
   type SavedQuery,
   type SchemaOverview,
@@ -32,6 +33,8 @@ import { api, type LogDataState } from "../lib/api";
 import { phraseQuery } from "../lib/search";
 
 export interface QueryOutcome {
+  /** The last run was "Explain" (ADR 0080): `result` is the plan, not rows of the query */
+  plan: QueryPlan | null;
   result: TabularResult | null;
   /** Result as it came from the server (local sort keeps it) */
   original: TabularResult | null;
@@ -1120,6 +1123,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       const existing = outcomes[id];
       if (existing) return existing;
       outcomes[id] = {
+        plan: null,
         result: null,
         original: null,
         error: null,
@@ -1140,7 +1144,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
     }
 
     /** Runs the selection, or the statement under the cursor (engine: variables → SELECT-only check → server). */
-    async function runQuery() {
+    async function runQuery(explain = false) {
       const id = serverId.value;
       const query = currentQuery.value;
       if (!id || !query) return;
@@ -1150,7 +1154,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       const selection = editorSelection.value;
       const text = query.sql;
       try {
-        const run = await dataApi.runQuery({
+        const args = {
           windowId: host,
           serverId: id,
           queryId: query.id,
@@ -1158,8 +1162,8 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
           selectionFrom: selection.from,
           selectionTo: selection.to,
           database: query.database,
-          limit: limit.value,
-        });
+        };
+        const run = await (explain ? dataApi.explainQuery(args) : dataApi.runQuery({ ...args, limit: limit.value }));
         if (mine !== state.request) return;
         state.ran = run.ranges.length ? { ranges: run.ranges, failed: run.error !== null, text } : null;
         state.sql = run.sql;
@@ -1170,11 +1174,13 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
           if (run.error.kind !== "tunnel") {
             state.result = null;
             state.original = null;
+            state.plan = null;
           }
           noteTunnel(run.error, true);
           // a table the list still names is gone: the engine reads the list again – show the spinner meanwhile
           if (run.error.kind === "server" && id === serverId.value) void loadCatalog(false);
         } else {
+          state.plan = run.plan;
           state.result = run.result;
           state.original = run.result;
           state.more = run.more;
@@ -1191,6 +1197,24 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
         }
       } finally {
         if (mine === state.request) state.loading = false;
+      }
+    }
+
+    /** "Explain": the plan of the statement a run would take – it does not run and is no history entry (ADR 0080). */
+    const explainQuery = () => runQuery(true);
+
+    /** History (ADR 0079): the text goes into the shown tab when that is empty, else into a new temporary tab. */
+    async function useHistory(sqlText: string, database?: string | null) {
+      const id = serverId.value;
+      const query = currentQuery.value;
+      try {
+        if (id && query && !query.sql.trim()) {
+          updateSql(query.id, sqlText);
+          await setQueryDatabase(query.id, database ?? null);
+        } else await newQuery(sqlText, database ?? null, true);
+        focusEditor.value = true;
+      } catch (e) {
+        message.value = errorText(e);
       }
     }
 
@@ -1272,7 +1296,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       const state = currentOutcome.value;
       const shown = state?.result;
       if (!query || !state || !shown || !state.resultId) return;
-      const hiddenNames = hidden(queryHiddenKey.value);
+      const hiddenNames = state.plan ? [] : hidden(queryHiddenKey.value);
       exportRequest.value = {
         source: "query",
         name: query.name,
@@ -1280,7 +1304,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
         resultId: state.resultId,
         visible: shown.columns.map((_c, i) => i).filter((i) => !hiddenNames.includes(shown.columns[i] ?? "")),
         selected,
-        canFetchAll: state.more,
+        canFetchAll: state.more && !state.plan,
         rowOrder: state.rowOrder,
         sort:
           state.sortColumn !== null && state.original
@@ -1433,6 +1457,8 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       focusFilter,
       hasQueryPane,
       runQuery,
+      explainQuery,
+      useHistory,
       sortQueryResult,
       hidden,
       setHidden,

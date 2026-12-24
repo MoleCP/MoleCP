@@ -345,6 +345,9 @@ pub enum SummaryConsent {
 fn default_mcp_log_days() -> u32 {
     molecp_catalog::mcp_log::DEFAULT_DAYS
 }
+fn default_query_history_days() -> u32 {
+    30
+}
 fn default_file_age() -> u32 {
     24
 }
@@ -722,6 +725,12 @@ pub struct Settings {
     /// Days the MCP log keeps its day files (1–365).
     #[serde(default = "default_mcp_log_days")]
     pub mcp_log_days: u32,
+    /// Statements run in the Query tab are kept on this computer (ADR 0079). Off: nothing is kept, the file is removed.
+    #[serde(default = "yes")]
+    pub query_history: bool,
+    /// Days without another run after which a statement is forgotten (1–365).
+    #[serde(default = "default_query_history_days")]
+    pub query_history_days: u32,
     /// Parallel calls of AI assistants (ADR 0068).
     #[serde(default)]
     pub mcp_parallel: McpParallel,
@@ -823,6 +832,8 @@ fn unreachable_defaults() -> Settings {
         file_summaries: None,
         mcp_log_enabled: false,
         mcp_log_days: default_mcp_log_days(),
+        query_history: true,
+        query_history_days: default_query_history_days(),
         mcp_parallel: McpParallel::default(),
         log_max_transfer_mb: default_log_transfer_mb(),
         log_max_seconds: default_log_seconds(),

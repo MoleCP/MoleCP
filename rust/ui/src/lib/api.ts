@@ -1390,6 +1390,9 @@ export interface Settings {
   mcpLogEnabled: boolean;
   /** Days the MCP log keeps its day files (1–365) */
   mcpLogDays: number;
+  /** Statements run in the Query tab are remembered on this computer (ADR 0079), days without another run (1–365) */
+  queryHistory: boolean;
+  queryHistoryDays: number;
   /** Parallel calls of AI assistants (ADR 0068): calls at once overall / per server, calls per run_parallel batch,
    *  its default wait in seconds. Off = one call at a time. */
   mcpParallel: { enabled: boolean; overall: number; perServer: number; maxCalls: number; waitSeconds: number };

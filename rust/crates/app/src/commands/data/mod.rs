@@ -29,6 +29,7 @@ mod dto;
 mod events;
 mod export;
 mod glossary;
+mod history;
 mod logins;
 mod mcp_tools;
 mod queries;
@@ -64,6 +65,10 @@ pub const COMMANDS: &[&str] = &[
     "data_query_close",
     "data_query_select",
     "data_query_run",
+    "data_query_explain",
+    "data_query_history",
+    "data_query_history_remove",
+    "data_query_history_clear",
     "data_completions",
     "data_function_hint",
     "data_index_hints",
@@ -135,6 +140,10 @@ pub fn handler() -> Handler {
         queries::data_query_close,
         queries::data_query_select,
         queries::data_query_run,
+        queries::data_query_explain,
+        history::data_query_history,
+        history::data_query_history_remove,
+        history::data_query_history_clear,
         queries::data_completions,
         queries::data_function_hint,
         queries::data_index_hints,
@@ -254,6 +263,8 @@ pub struct DataState {
     pub results: Mutex<ResultCache>,
     /// Live table structures (declared types of binary columns, primary key for "Open n Rows in Query").
     pub structures: Mutex<HashMap<(String, String), TableStructure>>,
+    /// Statements run in the Query tab (ADR 0079).
+    pub history: Arc<molecp_data::query_history::QueryHistory>,
     /// Earlier arguments per tool of the MCP servers – in memory only (ADR 0075).
     pub recent: Mutex<recent::RecentArguments>,
     /// Extra Data windows: what they show (in memory – they do not survive a restart).
@@ -353,6 +364,7 @@ pub fn init(app: &AppHandle) {
         store: DataStore::new(info.as_ref()),
         results: Mutex::new(ResultCache::default()),
         structures: Mutex::new(HashMap::new()),
+        history: Arc::clone(&core.query_history),
         recent: Mutex::new(recent::RecentArguments::default()),
         windows: Mutex::new(HashMap::new()),
         main_pending: Mutex::new(dto::MainPending::default()),

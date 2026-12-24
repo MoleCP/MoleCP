@@ -185,6 +185,8 @@ const settings: Settings = {
   // on in the mock (off by default in the app) so the Activity tab shows the simulated session
   mcpLogEnabled: true,
   mcpLogDays: 7,
+  queryHistory: true,
+  queryHistoryDays: 30,
   mcpParallel: { enabled: true, overall: 4, perServer: 2, maxCalls: 16, waitSeconds: 60 },
   fileSummaries: null,
   reconnectOnNetworkChange: true,
