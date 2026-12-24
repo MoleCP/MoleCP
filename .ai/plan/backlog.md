@@ -22,12 +22,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Sources badge: fetching tools / loading an API description changes no settings, so the badge follows at the next
   state change or window focus – an own event would make it immediate.
 - Remember the last Sources section per visit instead of globally (`ui.mcpSection`).
-- Command palette: recently used entries first; Data tab tables and saved queries as entries.
+- Command palette: tables of remote MCP servers are not found (the index of the data catalogs leaves them out, ADR 0036).
 - Proposals of 2026-12-19 not built yet (the Connect toolbar, To Review and the Connect rows were – ADR 0061 addenda): back / forward
   between pages (⌘[ / ⌘], a "← Back to …" chip after a jump, history in memory with page + section + selection);
   Connections detail in tabs (Overview · Modules · Your settings · AI &
   Logins, modules as compact rows); one page header for all pages (title, sections, actions, "?" popover instead of
-  cut-off descriptions); palette prefixes (`>` actions, `@` connections, `#` tables, `/` pages); ⌘F focuses the page
+  cut-off descriptions); ⌘F focuses the page
   filter; AI pages greyed instead of hidden while MCP is off; a badge click opens the page already filtered.
 
 ## Cloud access (ADR 0047 – AWS Session Manager and database TLS done 2026-12-01)
@@ -86,7 +86,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 
 ## App
 - Index hints (ADR 0067), possible next steps: sorting (`ORDER BY`, the Data grid's header sort) by a column without
-  index on big tables; an optional "Explain" button that runs `EXPLAIN` on click (needs its own read-only rule);
+  index on big tables (the Explain button is done, ADR 0080);
   index hints for MCP `query` answers to the assistant.
 - Monitor (ADR 0058, built 2026-12-08) – possible next steps: regex conditions, tray icon in the worst level's
   color, uptime history over days (day files like ADR 0040), custom headers from an allowlist, HTTPS through a tunnel
@@ -94,6 +94,13 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Monitor folders (ADR 0058 addendum 2026-12-19): subfolders only if one level proves too flat.
 - Search fields: `|` alternatives work everywhere (2026-12-08); a hint in the placeholder or a tooltip could make it
   discoverable.
+- Versions of connections.yaml (ADR 0078), possible next steps: restore a single connection instead of the whole file;
+  a "Delete all versions" button (they hold former hosts – today only Reset removes them); versions for glossary.yaml
+  and monitors.yaml with the same store.
+- Query history (ADR 0079): "keep" / star for single entries, a search over all databases. Saved query tabs
+  (`dataQueries`) do not follow a renamed connection yet – the history does (`history::rename`).
+- Frontend tests (ADR 0081): the same pages in Playwright's WebKit (closer to the app's web view than Chromium), more
+  flows (favorites, import review, the access dialog), screenshots compared – only if layout bugs slip through.
 - Connection map (`2026-12-connection-map.md`): collapse big groups that are not on an active path into one node
   ("legacy · 14 connections", click expands); export of the map (SVG / Mermaid) only with a "contains hostnames" note
   – both left out of the first version.
@@ -102,13 +109,15 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   the master would need `ssh -O cancel` on disconnect (forwards stay in the master); worth it only if colleagues still
   complain about touches.
 - PostgreSQL: test against a real production server (e.g. a BI server's repository); maybe `--csv` output for values with tabs/newlines.
-- Silent network loss is not detected (seen 2026-11-12): LAN adapter `en7` vanished at 14:28:33 without user action,
-  VPN `utun4` carries the jump host, `NWPathMonitor` only listed `en0` – `NetworkWatcher` did not fire, all tunnels
-  via the shared jump master dropped together 43 s later (ServerAlive 15 × 3) with "closed by remote host", no
-  automatic reconnect (security key → notification). Ideas: find out what the path monitor reports in that case
-  (watch it while unplugging LAN with VPN up), and show a clearer drop message ("Connection lost – network change
-  or jump host connection ended", name the jump host when several tunnels behind it drop at once). Not an MCP
-  issue: tunnels belong to the app and stay open when the MCP process ends.
+- Silent network loss is not detected (seen 2026-11-12): LAN adapter `en7` vanished without user action, VPN `utun4`
+  carries the jump host, `NWPathMonitor` only listed `en0` – `NetworkWatcher` did not fire, all tunnels via the shared
+  jump master dropped together 43 s later (ServerAlive 15 × 3). The message is clear since 2026-12-24 (ADR 0020
+  addendum 3), the detection is open. To observe on the Mac: unplug the LAN with the VPN up and note (1) whether
+  `network_changed` runs (do tunnels reconnect after about 3 s?), (2) interfaces and gateways before / after
+  (`scutil --nwi`, `netstat -rn -f inet`), (3) whether `utun4` keeps its address and route – then the signature in
+  `platform/src/net.rs` cannot change and needs the VPN's underlying interface.
+- Drop message (ADR 0020 addendum 3): name mounts lost with the same master; on macOS a joined drop shows a second
+  notification (`osascript` cannot replace one).
 - SFTP file browser: done (`2026-11-sftp-browser.md`); open: row upload on the own SFTP client.
 - Embedded terminal instead of opening Terminal/iTerm.
 - Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
@@ -116,7 +125,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   remember open Data windows across restarts (the main window's tabs are remembered – ADR 0075); sort Data tabs by dragging;
   Activity → Open in Query as a new tab instead of an extra window.
 - Data tab: binary columns in free queries (detect by result type – the clients print no types); PHP-serialized values in the viewer
-  (`a:2:{…}` → tree); export straight to .xlsx; query history; column widths remembered per table; completion of functions
+  (`a:2:{…}` → tree); export straight to .xlsx; column widths remembered per table; completion of functions
   and of columns in subqueries' own FROM.
 - Data tab sidebar for sources without tables (proposed 2026-12-16, user: "rather empty" for logs; mockup
   `mockups/data-sidebar.html`). Done 2026-12-17: proposal A (log fields + files, hover / right-click quick actions,
@@ -134,6 +143,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   as the tunnel owner). Only relevant on shared Macs.
 
 ## Platforms (ADR 0028)
+- One running app (ADR 0064 addendum 2026-12-24): on Wayland an open main window may only ask for attention on a second
+  start – hand the new process' `XDG_ACTIVATION_TOKEN` over (like the tray does for the panel).
+- macOS: `main.rs` does not handle `RunEvent::Reopen` – check what a click on the app in the Finder / Dock does in menu
+  bar mode without a window.
 - Master key rotation ("New master key": seal with a new key, keep the old one until the file reads back; the backup
   copy in a password manager is then outdated – say so) – ADR 0043 left it out.
 - Windows build (plan: `2026-12-windows.md`, planned; prepared, not built). Mounts on Windows come after the first
@@ -195,8 +208,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Security audit follow-ups (2026-11-30, ADR 0046): full Tauri ACL per window for app commands (`AppManifest` +
   capabilities per window family – today only `dialog-*` windows are limited); release integrity (signatures or
   GitHub artifact attestations next to `SHA256SUMS`, actions pinned by commit SHA in `release.yml`, Node/rustup in
-  `rust/docker/linux-dev.Dockerfile` with checksums, base image by digest); `cargo audit` / `cargo deny` as a scheduled
-  CI job; raise `rust-version` to 1.92+ so Tauri 2.13 (+ plugins) is no longer held back by the MSRV-aware resolver.
+  `rust/docker/linux-dev.Dockerfile` with checksums, base image by digest); raise `rust-version` to 1.92+ so Tauri 2.13 (+ plugins) is no longer held back by the MSRV-aware resolver.
 - AI access rows in Connect (ADR 0066) follow-ups: a "Live" button on a log row that opens the Data tab's live view of
   that log (needs a command that opens the Data window on a given source); local folder connections (no host) have
   no Connect row, so their AI access stays in AI Assistants → Sources.

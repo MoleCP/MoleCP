@@ -76,6 +76,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/update.rs` | Update check, pure (ADR 0057): release tags → versions (no pre-releases), the release file for this computer (`Package`), links only of this repository, the macOS quarantine command for the installed bundle |
 | `core/src/order.rs` | Drag-sorted lists (ADR 0061 addendum): `reorder` applies a new order only when the ids are an exact permutation of the list |
 | `core/src/proposal.rs` | Configuration changes proposed by AI assistants (ADR 0065), pure: diff of one item (fields, word diff, modules / rules, YAML line diff), add / extend / change, `revision`, risks of a connection / check |
+| `core/src/versions.rs` | Earlier versions of connections.yaml, pure (ADR 0078): file names (`<unix ms>-<reason>.yaml`, the only form accepted from the web view), which ones go, comparison of two states over `proposal::diff`, renames and ids of a restored state |
 | `core/src/check.rs` | Self-test infrastructure (`Checks`) shared by all crates; `molecp-cli --self-test` prints it |
 | `core/src/self_test.rs` | Self-test cases: YAML, connections files as untrusted input, sharing rules |
 | `ssh/src/lib.rs` | Pure SSH logic root – no I/O |
@@ -103,6 +104,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/variables.rs` | MySQL user variables in the Query tab (`SET @var` substitution before the check) |
 | `sql/src/qualify.rs` | Database prefix for table names of a query sent to a remote MCP query tool without a database argument (runs before the read-only check) |
 | `sql/src/saved.rs` | Named query tabs (`SavedQuery`/`QueryStore`) |
+| `sql/src/history.rs` | Query history (ADR 0079), pure: entries (statement + outcome as numbers), collapsing repeats, caps, expiry, file format, renamed connections |
+| `sql/src/explain.rs` | "Explain" (ADR 0080): the only way to an EXPLAIN (`check_select` → fixed prefix → `check`, never ANALYZE), plan → lines + certain facts (full scans) |
 | `sql/src/kind.rs` | Column kind for type colors |
 | `sql/src/binary.rs` | Binary columns as readable text (UUIDs, hex) |
 | `sql/src/format.rs` / `sql/src/xml.rs` | Value viewer formats (JSON/XML pretty, hex); minimal XML parser + printer |
@@ -167,6 +170,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `platform/src/net.rs` | Network change detection (LAN ↔ WLAN; Windows: adapter list polled) |
 | `platform/src/mounts.rs` | Mount table (`getmntinfo(MNT_NOWAIT)` / `/proc/self/mountinfo`) and unmount helpers |
 | `platform/src/peer.rs` | IPC sockets and peer lookups for the askpass peer check (ADR 0022) |
+| `platform/src/instance.rs` | One running app per user (ADR 0064 addendum 2026-12-24): endpoint `instance`, who is first (pipe / lock file), handing a second start over, quitting / hanging / crashed app |
 | `platform/src/command.rs` | `command()` for external tools: children get no AppImage library/data paths |
 | `platform/src/desktop.rs` | Linux AppImage: desktop entry + hicolor icon so Wayland shows the logo as window icon |
 | `platform/src/procs.rs` | Parent pid, executable path, argv, process list, descendants, signals |
@@ -195,6 +199,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/engine.rs` | The engine: settings, servers, connection managers |
 | `engine/src/settings.rs` | Per-user settings file (`settings.json`, camelCase keys) |
 | `engine/src/servers.rs` | Loaded servers and derived state (selection, ports, aliases) |
+| `engine/src/connection_store.rs` | The only writer of connections.yaml (ADR 0078): keeps the state before each change in `connection-versions/`, no copy = no save |
 | `engine/src/config.rs` | Engine paths, binaries, session strategy |
 | `engine/src/process.rs` | Child processes: argument arrays, askpass environment, log files |
 | `engine/src/tunnels.rs` | One `ssh -N` per forward module (`<server>+<module>`, ADR 0033; a server id = all of them), queue, status, orphaned tunnels at launch |
@@ -204,7 +209,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/uploads.rs` | Uploads with `sftp -b` |
 | `engine/src/files.rs` | File sessions for AI file access (ADR 0037): login over the session master, SFTP client or SCP (`ssh … ls/find`, `scp -O -T`) – never through a mount |
 | `engine/src/login_test.rs` | "Test Login" in Connections |
-| `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect |
+| `engine/src/drops.rs` | Dropped tunnels: notification and automatic reconnect; grouping by shared jump host / server and the cause as far as facts show it, late drops join (ADR 0020 addendum 3) |
 | `engine/src/ssh_state.rs` | SSH setup state for the export (`Include`, foreign `Host` patterns via `molecp_core::ssh_config`), the `~/.ssh` key list on request |
 | `engine/src/logs.rs` | Caps/cleans log files |
 | `engine/src/events.rs` / `engine/src/hub.rs` | Engine events to the UI, throttled (≤ 10/s) |
@@ -218,6 +223,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
 | `data/src/logins.rs` | Personal database logins (ADR 0019); user check (Redis: empty = `default`) |
+| `data/src/query_history.rs` | Query history file: record a run, list, remove, clear, switch off, closed by a reset; an unreadable file is never overwritten |
 | `data/src/task_hooks.rs` | End of a task reported by coding agents (ADR 0076): hook files per agent, the `--agent-hook` command, which session a hook belongs to (processes above hook and relay) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
@@ -249,14 +255,15 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/focus.rs` | Window focus around system prompts (Keychain, Touch ID): the focused window gets it back, nothing else changes |
 | `app/src/tray.rs` | Tray / menu bar status item: icon state (`status`: failures, Monitor outages, a waiting unlock), panel window on left click (Linux / Windows ADR 0032 / 0064), right-click menu from one `model` – `native` (macOS + Windows), Linux `ksni`; unlock by a click on the icon (ADR 0071) |
 | `app/src/hotkey.rs` | Global shortcut for the menu bar panel (ADR 0071, `tauri-plugin-global-shortcut`): parse `panel.hotkey` (Command/Ctrl/Alt required), register off the main thread |
+| `app/src/instance.rs` | What a second start does (Windows, Linux): show the running app's window, the question when it does not answer, `--autostart` |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0074), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055) |
-| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055), `versions` (Connections → Versions…: list, compare, restore – ADR 0078) |
+| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075), `history` (query history, ADR 0079) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
 Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, Setup = Connections / SSH Export /
-Requirements, and the command palette `components/nav/CommandPalette.vue` + `lib/commands.ts` (⌘K / Ctrl+K) – ADR 0061;
+Requirements, and the command palette `components/nav/CommandPalette.vue` + `lib/commands.ts` (⌘K / Ctrl+K) – ADR 0061; what it lists, ranking and Recent: `lib/paletteSearch.ts`; tables / saved queries by name: `lib/dataSearch.ts`, shared with the Data page's picker;
 pages in a window of their own (`views/PageWindow.vue` around `components/nav/PageBody.vue`, route `#/page/<page>`, right click
 on a sidebar item), drag sorting `lib/dragSort.ts` (pointer events, ↑/↓ on the handle);
 Connect (ADR 0072): one state / menu implementation for rows, "Running now" and the details pane in
@@ -267,13 +274,14 @@ Data page (ADR 0075): `stores/dataTabs.ts` (tabs of a window; engine calls take 
 `components/data/DataView.vue` (strip + sidebars + bodies), `lib/toolJump.ts`;
 PanelView with `lib/panelSearch.ts` and `lib/favoriteProgress.ts`, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
 BrowserView, DialogView), `components/<area>/`, `stores/` (Pinia), `lib/api.ts` + `lib/api-data.ts` (typed command
-contract), `lib/mock*.ts` (browser mocks for `npm run dev`).
+contract), `lib/mock*.ts` (browser mocks for `npm run dev`). Tests: `rust/ui/tests/unit` (pure `lib/`), `tests/ui` (pages against the mocks) – ADR 0081.
 
 ## Files the app writes
 Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets). Settings → General → Reset /
 `molecp-cli --reset` (ADR 0039, `molecp_data::reset`) removes all of them – a new place must be added there too.
 - Askpass and MCP control sockets `molecp-askpass-<uid>.sock`, `molecp-control-<uid>.sock` (0600) in `$TMPDIR`
-  (`$XDG_RUNTIME_DIR`).
+  (`$XDG_RUNTIME_DIR`). `molecp-instance.sock` + `.lock` there (Linux;
+  Windows: named pipe): the running app (ADR 0064 addendum 2026-12-24).
 - App runtime folder (ADR 0041, `paths::app_runtime_dir`, 0700): macOS `~/Library/Caches/MoleCP/` (Linux
   `/run/user/<uid>/molecp/`, fallback `/tmp/molecp-<uid>/`): `connections.conf` (app-internal config, written before
   every ssh start), `cm-*` control sockets, `sqlite-cache/` (SQLite copies read on this computer – encrypted `*.bin`, or `*.db` + `*.meta` when the user switched the encryption off, ADR 0052), `mongosh-home/` (mongosh's private home: config without telemetry and logs – ADR 0054),
@@ -287,7 +295,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   quit); downloads write `.<name>.molecp-download` next to the target until complete.
 - `~/.ssh/conf.d/generated-servers.conf` (Servers → SSH Export, optional) + `Include ~/.ssh/conf.d/*.conf` in `~/.ssh/config`.
 - Data folder `~/Library/Application Support/MoleCP/` (`~/.local/share/molecp/`): `connections.yaml` (0600, the app's
-  only connections store – no external file, data in/out by import/export, ADR 0033), `glossary.yaml` (or the file
+  only connections store – no external file, data in/out by import/export, ADR 0033), `connection-versions/` (0700, the newest 20 states of connections.yaml before each change, 0600 – ADR 0078; Clear Cache keeps them), `glossary.yaml` (or the file
   chosen in AI Assistants → Glossary; further glossary files the user added stay where they are – `glossaryExtraPaths`, ADR 0044), `catalog/<server>.json` (0600, folder 0700; further databases of a server
   `catalog/<server>@<forward>.json` – ADR 0031) – MCP data catalog; `catalog/mcp-<connection id>@<module>.json` – tools
   of a remote MCP server (ADR 0034); `catalog/api-<connection id>@<module>.json` – the stored description of an API module (ADR 0060); `catalog/logs-<connection id>@<module>.json` – the structure of a log module (fields, kinds, files, mode – never values, ADR 0062; rebuilt on the next access);
@@ -296,6 +304,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
+- `query-history.json` in the data folder (0600, ADR 0079): statements run in the Query tab per database – never rows or
+  error texts; removed when the setting is switched off.
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks and their folders – never login values (those are `monitor <id>`
   entries in `secrets.bin`; certificate / CA choice per check in `settings.json` → `monitorChecks`, ADR 0070); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
@@ -309,8 +319,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate (file, Keychain or Windows store) / key / own CA per module – ADR 0060, 0070), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =
   ssh's own user name and default keys), database logins (`databaseLogins`,
-  `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataTabs` = the main window's Data tabs and `dataToolJumps`, names only – ADR 0075, `dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
-  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off;
+  `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataTabs` = the main window's Data tabs and `dataToolJumps`, names only – ADR 0075, `paletteRecent` = entries used last in the command palette, ids only, `dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
+  …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off; `queryHistory` (default on), `queryHistoryDays` (default 30, 1–365 – ADR 0079);
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in Connections; single modules

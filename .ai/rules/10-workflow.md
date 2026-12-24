@@ -55,7 +55,11 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `tests/regression.sh --update` and review the diff of `tests/golden/`. New pure logic → add cases to the crate's
   `self_test.rs` (same check names in `--self-test`) and unit tests.
 - Rust checks before "done": `cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked` (all via
-  `rust/cargo`), `npm run build` in `rust/ui` (vue-tsc strict).
+  `rust/cargo`), `npm run build` and `npm test` in `rust/ui` (vue-tsc strict; ADR 0081).
+- Frontend tests (ADR 0081, about 30 s): `npm test` in `rust/ui`, one part with `npx playwright test tests/unit`. The first time on a
+  computer `npx playwright install chromium` – not in cloud sessions, where the browser is installed: keep
+  `@playwright/test` on the version of the preinstalled Playwright there, another one looks for another browser. New
+  page → `tests/ui/pages.spec.ts` (it does not compile without it), new pure logic in `lib/` → `tests/unit`.
 - Every `--option` the CLI does not know exits with code 2 – an unknown option must never start anything else.
 - Prefer headless checks via the CLI:
   - `molecp-cli --print a,b --servers connections.yaml --user t [--app-internal]` → generated config

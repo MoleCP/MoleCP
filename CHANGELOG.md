@@ -7,6 +7,37 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-24
 
+- **Connections: go back to an earlier version** – MoleCP now keeps your connections as they were before every change:
+  an edit, an import, a change by an AI assistant. **Versions…** on the Connections page lists the newest 20 with what
+  each change did, shows what restoring one would change, and **Restore** brings it back. A restore can be undone the
+  same way. After an import, an AI change or a restore there is an **Undo…** link next to Save. Versions stay on this
+  computer; its own settings (Connect selection, identities, logins, favorites) are not part of them.
+- **Data: query history** – **History** in the Query tab lists the queries you ran on this database, newest first, with
+  time, rows and duration. Search in it (`a|b` finds either); a click puts a query into the editor – into the tab when it
+  is empty, otherwise into a new temporary tab. Nothing runs by itself and your text stays.
+- **The history stays on your computer** – never in exports, diagnostics or answers for AI assistants, and results are not
+  kept. Queries are forgotten 30 days after their last run. Change that or switch it off (which removes everything) in
+  Settings → General → Query history.
+- **Data: Explain** – the button next to **Run** shows how the database would run the query under the cursor, without
+  running it, and names full table scans with the database's row estimate. For MySQL, MariaDB, PostgreSQL, SQLite and
+  ClickHouse.
+- **Several tunnels lost at once: one clear message** – when a jump host or the network goes away, the notification says
+  "Connection through FinanceJump lost – 5 tunnels ended" and names the tunnels; a click reconnects all of them. It
+  only names a cause MoleCP knows (for example that the network just changed) and says so when it is unclear. The menu
+  bar panel shows one row with **Reconnect** instead of a list of failed connections.
+- **Connect** – modules of a connection that failed for the same reason share one line, and **Try Again** connects all of
+  them. The row says when other tunnels through the same jump host were lost too.
+- **Search (⌘K): tables and saved queries** – type part of a name and press Return: the table or query opens in a tab
+  of the Data page. A saved query is only opened, never run. Nothing connects while you search.
+- **Search (⌘K): what you used last comes first** – an empty search starts with **Recent**, and among equally good
+  matches the one you used last wins. Entries that disconnect, unmount or lock never appear under Recent. MoleCP remembers
+  the entries, not what you typed.
+- **Search (⌘K): better order** – an exact name stands on top. Start with `>` for actions only, `#` for tables and
+  queries, `/` for pages and settings.
+- **Windows and Linux: MoleCP runs only once** – starting it again (desktop icon, start menu) brings the open MoleCP to
+  the front. Before, a second one opened that could not log in or serve AI assistants. If the running one does not
+  answer, you are asked whether to end it and start again.
+- **Open at login** never opens a window when MoleCP is running already.
 - **Database logins: fix them where they fail** – when a database refuses access, the Data page now says in one sentence
   what is wrong and offers **Set Up Login…**, **Enter Password…** or **Edit Login…** right there. *Save and Retry* runs the
   query again. **Open in Connections** jumps to the login of that module.

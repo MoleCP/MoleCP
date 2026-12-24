@@ -10,7 +10,7 @@ Build a new version of MoleCP:
    this build and the builds of <dates> below." when several builds came since the last release – no "(was …)":
    the previous version is the next such line further down (user, 2026-12-16).
 3. Check first: `rust/cargo fmt --check`, `rust/cargo clippy --workspace --all-targets --locked -- -D warnings`,
-   `rust/cargo test --locked`, `cd rust/ui && npm run build`, `tests/regression.sh`.
+   `rust/cargo test --locked`, `cd rust/ui && npm run build && npm test`, `tests/regression.sh`.
 4. Docs: bring README and `docs/guide/user-guide.md` up to date; after UI changes take the screenshots in
    `docs/guide/img` again from the mock UI (`cd rust/ui && npm run dev`, test data only;
    `node docs/guide/shots.mjs docs/guide/img` takes all of them, dark mode; the README's animated Activity tab:

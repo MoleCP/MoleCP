@@ -42,6 +42,9 @@ jobs:
       - name: Frontend (vue-tsc + vite) – the app embeds rust/ui/dist
         working-directory: rust/ui
         run: npm ci --no-audit --no-fund && npm run build
+      - name: Frontend tests (pure logic, every page against the mocks in Chromium – ADR 0081)
+        working-directory: rust/ui
+        run: npx playwright install chromium && npm test
       - name: Rust toolchain (rust-toolchain.toml)
         working-directory: rust
         run: rustup show active-toolchain || rustup toolchain install
