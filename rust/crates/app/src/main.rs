@@ -8,6 +8,7 @@ mod core;
 mod dialogs;
 mod focus;
 mod hotkey;
+mod instance;
 mod tray;
 
 use tauri::Manager as _;
@@ -81,6 +82,8 @@ fn main() {
         }
         std::process::exit(1);
     }
+    // One app per user: a second start brings the running one to the front and ends here (ADR 0064).
+    let instance = instance::claim(&args);
     // Windows (ADR 0064): every child (ssh, curl, database clients) ends with the app – also after a crash, no
     // orphaned tunnels holding ports. A no-op elsewhere.
     if let Err(error) = molecp_platform::procs::end_children_with_app() {
@@ -196,8 +199,15 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|handle, event| {
+    app.run(move |handle, event| {
+        if let (tauri::RunEvent::Ready, Some(instance)) = (&event, &instance) {
+            instance::serve(instance, handle);
+        }
         if let tauri::RunEvent::Exit = event {
+            // from here on a new start waits for the end of this process (ending tunnels takes a moment)
+            if let Some(instance) = &instance {
+                instance.quitting();
+            }
             let reset = handle
                 .try_state::<core::AppCore>()
                 .is_some_and(|core| core.settings_frozen());

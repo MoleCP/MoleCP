@@ -4,6 +4,7 @@
 pub mod ffi;
 pub mod fs;
 pub mod ids;
+pub mod instance;
 pub mod memfile;
 pub mod paths;
 pub mod time;
