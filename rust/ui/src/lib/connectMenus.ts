@@ -23,6 +23,9 @@ export interface Action {
 
 export const portOff = (f: ForwardView) => !f.portText;
 export const address = (f: ForwardView) => `127.0.0.1:${f.portText}`;
+/** Short state of a denied database login (ADR 0077). */
+export const LOGIN_ISSUE = { missing: "Login missing", password: "Password missing", rejected: "No access" } as const;
+export const LOGIN_ACTION = { missing: "Set Up Login…", password: "Enter Password…", rejected: "Edit Login…" } as const;
 /** The database of a connected tunnel in a Data window of its own – like ⌥ Return in the menu bar panel. */
 export const canOpenData = (f: ForwardView) => f.source !== null && f.tunnel.state === "connected";
 export const openData = (f: ForwardView) => dataApi.openWindow({ serverId: f.source });
@@ -68,6 +71,15 @@ export function forwardItems(o: Store, s: ServerView, f: ForwardView, act: Conne
       : { label: "Connect", icon: "boltHorizontal", disabled: portOff(f) || !!o.blocker, action: () => void o.run(() => api.connect(f.key)) },
   );
   if (f.source) list.push({ label: "Open in Data", icon: "stack3d", disabled: !canOpenData(f), action: () => void o.run(() => openData(f)) });
+  if (f.source && f.engine !== "sqlite") {
+    list.push({
+      label: f.loginIssue ? LOGIN_ACTION[f.loginIssue] : "Database Login…",
+      icon: "key",
+      meta: f.loginIssue ? LOGIN_ISSUE[f.loginIssue] : undefined,
+      tip: "Only on this computer",
+      action: () => act.login(s.id, f.index),
+    });
+  }
   if (f.open) {
     list.push({
       label: "Open in Browser",

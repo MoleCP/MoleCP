@@ -16,6 +16,7 @@ import { hintLabel, hintTip, useIndexHints } from "./indexHints";
 import { menuIcon, openMenu } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
+import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 import DSplitter from "./DSplitter.vue";
@@ -241,7 +242,8 @@ function setDatabase(value: string) {
       <div class="d-overlay-msg">
         <div v-if="outcome?.error" class="d-error-card">
           <DIcon name="warning" :size="22" />
-          <span>{{ outcome.error.message }}</span>
+          <DatabaseLoginError v-if="outcome.error.databaseLogin" :problem="outcome.error.databaseLogin" />
+          <span v-else>{{ outcome.error.message }}</span>
           <button v-if="outcome.error.kind === 'tunnel' && outcome.error.tunnel === 'disconnected'" class="d-link" @click="browser.connect()">Connect</button>
           <McpLoginAction :error="outcome.error" />
         </div>

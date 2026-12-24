@@ -5,6 +5,22 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-24
+
+- **Database logins: fix them where they fail** – when a database refuses access, the Data page now says in one sentence
+  what is wrong and offers **Set Up Login…**, **Enter Password…** or **Edit Login…** right there. *Save and Retry* runs the
+  query again. **Open in Connections** jumps to the login of that module.
+- **Test Login** for databases – try user and password before you save them.
+- **Connect** – a database that refused access shows **Login missing**, **Password missing** or **No access**; a click
+  opens the login. *Database Login…* is also in the menu of every database.
+- **The login window says what stays private** – user and password stay on your computer; they are not saved in the
+  connection and never part of an export.
+- **Test of a Redis or MongoDB module** (Connections) – it always reported an error.
+- **Redis with only a password** – the user may stay empty now. The error message no longer names your SSH user, which
+  was never sent to Redis or MongoDB.
+- **A login added while disconnected** counts right after the next connect – the database stayed on "no access" for up
+  to a day.
+
 ### Build 2026-12-23 (after 0.17.0)
 
 - **Windows: logins work** – passwords, passphrases, one-time codes, pinned host keys and connections through a jump host

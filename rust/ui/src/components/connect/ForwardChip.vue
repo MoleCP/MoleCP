@@ -5,7 +5,7 @@
 import { computed } from "vue";
 import { api, type ForwardView, type ServerView } from "../../lib/api";
 import { useConnectActions } from "../../lib/connectActions";
-import { canOpenData, forwardItems, openData } from "../../lib/connectMenus";
+import { LOGIN_ACTION, LOGIN_ISSUE, canOpenData, forwardItems, openData } from "../../lib/connectMenus";
 import { showContextMenu } from "../../lib/contextMenu";
 import { dragFavorite } from "../../lib/favoriteDrag";
 import { favModules, forwardIcon, hasTunnel, inAnyGroup } from "../../lib/favorites";
@@ -56,6 +56,13 @@ const items = computed(() => forwardItems(o, props.server, f.value, act, () => e
       <button v-if="canOpenData(forward)" type="button" class="go" v-tip="`Open ${forward.label} in Data`" @click.stop="o.run(() => openData(forward))">
         <Icon name="stack3d" :size="11" />Data
       </button>
+      <button
+        v-if="forward.loginIssue"
+        type="button"
+        class="denied"
+        v-tip="`The database refused access – ${LOGIN_ACTION[forward.loginIssue]}`"
+        @click.stop="act.login(server.id, forward.index)"
+      ><Icon name="key" :size="11" />{{ LOGIN_ISSUE[forward.loginIssue] }}</button>
       <MenuButton :items="items" align="left" button-class="car" aria-label="Module menu" tip="Open, copy, local port, favorites, log">
         <Icon name="chevronRight" :size="9" />
       </MenuButton>
@@ -70,5 +77,6 @@ const items = computed(() => forwardItems(o, props.server, f.value, act, () => e
 </template>
 
 <style scoped>
+.mchip .denied { color: var(--orange); font-weight: 600; background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .open { display: inline-flex; align-items: center; gap: 3px; height: 20px; }
 </style>

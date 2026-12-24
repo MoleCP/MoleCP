@@ -40,6 +40,7 @@ const paths: Record<string, string> = {
   "arrow-up": "M12 20V4M6 10l6-6 6 6",
   "arrow-down": "M12 4v16M6 14l6 6 6-6",
   check: "M5 12l5 5 9-10",
+  external: "M14 4h6v6M20 4l-9 9M17 14v6H4V7h6",
   hand: "M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5A6.5 6.5 0 0 1 4 16l-1.6-3.4a1.5 1.5 0 0 1 2.6-1.5L8 15",
   lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
   tray: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5",

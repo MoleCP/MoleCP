@@ -1,6 +1,6 @@
 // Hash routes: one bundle for every window (Rust loads index.html#/<route> per window).
 //   #/                   main window (optional ?tab=<MainPage>, Sources: &section=remote|apis|files, Connections:
-//                        &connection=<id>&focus=hostKey|endpointHostKey&n=<nonce> – a host key pin, ADR 0050)
+//                        &connection=<id>&focus=hostKey|endpointHostKey&n=<nonce> – a host key pin, ADR 0050 – or &focus=login&module=<name>, ADR 0077)
 //   #/panel              menu bar panel (macOS)
 //   #/settings[/<tab>]   settings window (general|logins|network|tools – ADR 0061; older tab ids are mapped)
 //   #/browser/<id>[/sftp] file browser window
@@ -12,16 +12,19 @@
 import { ref } from "vue";
 import type { MainPage, SettingsTab, SourcesSection } from "./api";
 
-/** The Connections page opened at a host key pin (refused host key, known_hosts conflict – ADR 0050). */
-export interface HostKeyPinTarget {
+/** The Connections page opened at a host key pin (refused host key, known_hosts conflict – ADR 0050) or at the login of
+ *  a database module (ADR 0077). */
+export interface ConnectionTarget {
   connection: string;
-  field: "hostKey" | "endpointHostKey";
+  field: "hostKey" | "endpointHostKey" | "login";
+  /** field "login": the database module whose login is shown (ADR 0077). */
+  module: string | null;
   /** Changes with every request, so the same target twice still navigates. */
   nonce: string;
 }
 
 export type Route =
-  | { name: "main"; tab: MainPage | null; section: SourcesSection | null; pin: HostKeyPinTarget | null }
+  | { name: "main"; tab: MainPage | null; section: SourcesSection | null; pin: ConnectionTarget | null }
   | { name: "panel" }
   | { name: "settings"; tab: SettingsTab | null }
   | { name: "browser"; server: string; sftp: boolean }
@@ -99,12 +102,12 @@ export function parse(hash: string): Route {
       const s = params.get("section") as SourcesSection | null;
       const connection = params.get("connection");
       const focus = params.get("focus");
-      const field: HostKeyPinTarget["field"] | null = focus === "hostKey" || focus === "endpointHostKey" ? focus : null;
+      const field: ConnectionTarget["field"] | null = focus === "hostKey" || focus === "endpointHostKey" || focus === "login" ? focus : null;
       return {
         name: "main",
         tab,
         section: tab === "sources" && s && sourcesSections.includes(s) ? s : null,
-        pin: tab === "connections" && connection && field ? { connection, field, nonce: params.get("n") ?? "" } : null,
+        pin: tab === "connections" && connection && field ? { connection, field, module: params.get("module"), nonce: params.get("n") ?? "" } : null,
       };
     }
   }

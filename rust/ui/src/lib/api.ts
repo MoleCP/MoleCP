@@ -91,6 +91,8 @@
 //   login_test_result     { draftId }                → LoginTestResult
 //
 // Database logins (personal, password only in the secret store)
+//   database_login_test   { server, login: DatabaseLoginInput, password: string | null } → DatabaseLoginTest
+//   open_database_login   { source }                 → void   (main window, Connections → the module → Your settings)
 //   database_login_save   { login: DatabaseLoginInput, password: string | null, assignTo?: string } → DatabaseLogin
 //                         (password null = unchanged; sent to Rust once, never returned)
 //   database_login_delete { id }                     → void
@@ -401,6 +403,8 @@ export interface ForwardView {
   hasLog: boolean;
   /** Switched off on this device (ADR 0053): not in Connect / the menu bar, no tunnel. */
   off: boolean;
+  /** The database denied the login when its tables were read (ADR 0077). */
+  loginIssue: "missing" | "password" | "rejected" | null;
 }
 export interface SftpView {
   hostName: string;
@@ -1255,6 +1259,10 @@ export interface DatabaseLogin {
   user: string;
   database: string;
 }
+export interface DatabaseLoginTest {
+  outcome: "ok" | "rejected" | "failed";
+  text: string;
+}
 export interface DatabaseLoginInput {
   id: string | null;
   name: string;
@@ -1910,6 +1918,8 @@ export const api = {
   /** Settings → Network & Mounts: the mount folder in the Finder / file manager. */
   mountFolderOpen: () => call<void>("mount_folder_open"),
   /** Connections at the field that pins a host key: by the host ssh named, or a connection (+ endpoint). */
+  /** Connections at the login of a database (source id), its module opened (ADR 0077). */
+  openDatabaseLogin: (source: string) => call<void>("open_database_login", { source }),
   openHostKeyPin: (target: { host: string } | { server: string; sftp: boolean }) => call<void>("open_host_key_pin", target),
   openBrowser: (server: string, sftp: boolean) => call<void>("open_browser", { server, sftp }),
   quit: () => call<void>("quit_app"),
@@ -2124,6 +2134,9 @@ export const api = {
   // database logins
   databaseLoginSave: (login: DatabaseLoginInput, password: string | null, assignTo?: string) =>
     call<DatabaseLogin>("database_login_save", { login, password, assignTo }),
+  /** Tries login values without saving them; `password` null = the saved one of `login.id`. */
+  databaseLoginTest: (server: string, login: DatabaseLoginInput, password: string | null) =>
+    call<DatabaseLoginTest>("database_login_test", { server, login, password }),
   databaseLoginDelete: (id: string) => call<void>("database_login_delete", { id }),
   databaseLoginAssign: (server: string, login: string | null) => call<void>("database_login_assign", { server, login }),
 

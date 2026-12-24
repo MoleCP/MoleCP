@@ -7,6 +7,7 @@ import type { TableInfo } from "../../lib/api-data";
 import { useBrowser } from "./browserKey";
 import { byteSize, groupedNumber } from "./dataFormat";
 import { hideTip, showTip, tipPlain, vDtip } from "./tooltip";
+import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import { phraseQuery } from "../../lib/search";
 
@@ -244,7 +245,8 @@ function cutTip(event: MouseEvent, key: string, text: string) {
   </div>
   <div v-else-if="browser.loadingOverview" class="d-empty"><span class="d-spinner d-big" /></div>
   <div v-else class="d-empty">
-    <span v-if="browser.overviewError" class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.overviewError.message }}</span>
+    <DatabaseLoginError v-if="browser.overviewError?.databaseLogin" :problem="browser.overviewError.databaseLogin" />
+    <span v-else-if="browser.overviewError" class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.overviewError.message }}</span>
     <div class="d-row">
       <button v-if="browser.overviewError?.kind === 'tunnel' && browser.overviewError.tunnel === 'disconnected'" class="d-btn" @click="browser.connect()">Connect</button>
       <button v-dtip="'Read the overview again'" class="d-btn" @click="browser.loadOverview(true)">Reload</button>

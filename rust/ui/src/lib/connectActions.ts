@@ -7,6 +7,8 @@ export interface ConnectActions {
   log: (server: string, channel: LogChannel) => void;
   /** Sheet "Local port of …" (module index). */
   port: (server: string, index: number) => void;
+  /** The login window of a database module (index), ADR 0077. */
+  login: (server: string, index: number) => void;
   /** Sheet "User and Mount Point". */
   mountSettings: (server: string) => void;
   /** Shows the connection in the details pane (opens it). */

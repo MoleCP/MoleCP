@@ -164,7 +164,7 @@ impl From<&ServerSchema> for ServerSchemaDto {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogStateDto {
     pub catalog: Option<ServerSchemaDto>,
-    pub error: Option<String>,
+    pub error: Option<DataErrorDto>,
     pub collecting: bool,
 }
 
@@ -216,6 +216,22 @@ pub struct DataErrorDto {
     /// kind `mcpLogin`: `required` (offer "Log in…") or `locked` (saved login not readable now – offer "Try again").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login: Option<&'static str>,
+    /// kind `databaseLogin`: what is wrong and which database it is – the UI offers the matching action.
+    #[serde(rename = "databaseLogin", skip_serializing_if = "Option::is_none")]
+    pub database_login: Option<LoginProblemDto>,
+}
+
+/// A denied database login (ADR 0077).
+#[derive(Debug, Clone, Serialize)]
+pub struct LoginProblemDto {
+    /// `missing`, `password` or `rejected`
+    pub issue: &'static str,
+    /// Database source id (ADR 0031).
+    pub source: String,
+    pub title: String,
+    pub text: String,
+    /// The server's own words.
+    pub detail: String,
 }
 
 impl DataErrorDto {
@@ -225,6 +241,7 @@ impl DataErrorDto {
             message: message.into(),
             tunnel: None,
             login: None,
+            database_login: None,
         }
     }
 }
@@ -238,6 +255,7 @@ impl From<&DataError> for DataErrorDto {
                 message,
                 tunnel: None,
                 login: Some(if *locked { "locked" } else { "required" }),
+                database_login: None,
             };
         }
         let (kind, tunnel) = match error {
@@ -249,6 +267,7 @@ impl From<&DataError> for DataErrorDto {
             DataError::Refused(_) => ("refused", None),
             DataError::Connection(_) => ("login", None),
             DataError::Query(_) => ("server", None),
+            DataError::LoginDenied(_) => ("databaseLogin", None),
             DataError::Unavailable(_) | DataError::McpLogin { .. } => ("input", None),
         };
         Self {
@@ -256,6 +275,16 @@ impl From<&DataError> for DataErrorDto {
             message,
             tunnel,
             login: None,
+            database_login: match error {
+                DataError::LoginDenied(p) => Some(LoginProblemDto {
+                    issue: p.issue.as_str(),
+                    source: p.source.clone(),
+                    title: p.title.clone(),
+                    text: p.text.clone(),
+                    detail: p.detail.clone(),
+                }),
+                _ => None,
+            },
         }
     }
 }
@@ -999,6 +1028,18 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DataErrorDto::from(&missing)).unwrap()["tunnel"],
             "blocked"
+        );
+        let denied = DataError::LoginDenied(Box::new(molecp_data::db::LoginProblem {
+            issue: molecp_data::db::LoginIssue::Missing,
+            source: "s/db".into(),
+            title: "t".into(),
+            text: "x".into(),
+            detail: "NOAUTH".into(),
+        }));
+        assert_eq!(
+            serde_json::to_value(DataErrorDto::from(&denied)).unwrap(),
+            json!({"kind": "databaseLogin", "message": "x\n\nNOAUTH", "databaseLogin":
+                {"issue": "missing", "source": "s/db", "title": "t", "text": "x", "detail": "NOAUTH"}})
         );
         let refused = serde_json::to_value(DataErrorDto::from(&DataError::Refused("no".into()))).unwrap();
         assert_eq!(refused, json!({"kind": "refused", "message": "no"}));

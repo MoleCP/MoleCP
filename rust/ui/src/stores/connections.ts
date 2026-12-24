@@ -237,6 +237,9 @@ export const useConnections = defineStore("connections", () => {
     hostKeyMark.value = { connection, field };
   }
 
+  /** Database module whose login to show (a denied login led here – ADR 0077); cleared once a login is chosen. */
+  const loginMark = ref<{ connection: string; module: string } | null>(null);
+
   /** Connection to select once the drafts are loaded (opened from another tab before Connections). */
   let wantedName: string | null = null;
   /** Selects a saved connection by name – right away, or when the drafts load. */
@@ -500,7 +503,7 @@ export const useConnections = defineStore("connections", () => {
 
   return {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
-    hostKeyMark, markHostKey,
+    hostKeyMark, markHostKey, loginMark,
     jumpAliases, allGroups, allTeams, teamFilter,
     reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, pin,

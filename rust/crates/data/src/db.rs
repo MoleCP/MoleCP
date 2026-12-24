@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use molecp_catalog::catalog::RunOutput;
 use molecp_core::models::{DatabaseEngine, DatabaseSource, ServerEntry, source_server_id};
 use molecp_engine::servers::View;
-use molecp_engine::settings::Settings;
+use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_sql::client;
 use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
@@ -1013,8 +1013,101 @@ impl fmt::Display for DatabaseError {
 
 impl std::error::Error for DatabaseError {}
 
-/// Which login the denied connection used and where the user changes it (the colleague who saw "Access denied" for
-/// a password user had no idea a database login existed – 2026-11-24).
+/// What is wrong with the login of a database that denied the access (ADR 0077) – decides the action the UI offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginIssue {
+    /// No database login is assigned.
+    Missing,
+    /// The assigned login has no saved password.
+    NoPassword,
+    /// The database refused the assigned login (user, password or its rights).
+    Rejected,
+}
+
+impl LoginIssue {
+    /// `password`: whether the denied connection had one (`None` = unknown).
+    pub fn of(settings: &Settings, source: &str, password: Option<bool>) -> Self {
+        match (logins::login_for(settings, source), password) {
+            (None, _) => Self::Missing,
+            (Some(_), Some(false)) => Self::NoPassword,
+            (Some(_), _) => Self::Rejected,
+        }
+    }
+
+    /// Name in the UI contract (`LoginIssue` in api.ts).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::NoPassword => "password",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+/// A denied login as the Data tab shows it (ADR 0077): cause, short text and the place to fix it, the server's own
+/// words apart from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginProblem {
+    pub issue: LoginIssue,
+    /// Database source id (ADR 0031).
+    pub source: String,
+    pub title: String,
+    pub text: String,
+    /// The error of the server or client.
+    pub detail: String,
+}
+
+/// How a connection without a database login reached the server. `Redis` and `MongoDB` get no user at all then – the
+/// message named the SSH user, which was never sent (2026-12-24).
+fn without_login(engine: DatabaseEngine, user: &str) -> String {
+    match engine {
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => "MoleCP connected without a login".to_owned(),
+        _ => format!(
+            "MoleCP used the SSH user “{user}” without password{}",
+            if engine.is_mysql() { " (MySQL auth_socket)" } else { "" }
+        ),
+    }
+}
+
+/// The denied login in the UI's words.
+pub fn login_problem(
+    settings: &Settings,
+    source: &DatabaseSource,
+    user: &str,
+    password: Option<bool>,
+    detail: &str,
+) -> LoginProblem {
+    let issue = LoginIssue::of(settings, &source.id, password);
+    let login = logins::login_for(settings, &source.id).map_or_else(String::new, DatabaseLogin::title);
+    let (title, text) = match issue {
+        LoginIssue::Missing => (
+            format!("{} needs a login", source.engine.title()),
+            format!(
+                "No login is set for {} – {}.",
+                source.title(),
+                without_login(source.engine, user)
+            ),
+        ),
+        LoginIssue::NoPassword => (
+            "The password is missing".to_owned(),
+            format!("No password is saved for the login “{login}”."),
+        ),
+        LoginIssue::Rejected => (
+            "The database rejected the login".to_owned(),
+            format!("Check user, password and rights of “{login}”, or choose another login."),
+        ),
+    };
+    LoginProblem {
+        issue,
+        source: source.id.clone(),
+        title,
+        text,
+        detail: detail.to_owned(),
+    }
+}
+
+/// Which login the denied connection used and where the user changes it, for AI assistants (the colleague who saw
+/// "Access denied" for a password user had no idea a database login existed – 2026-11-24).
 pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &str, password: Option<bool>) -> String {
     // the login is set where the database is defined: its module (ADR 0035)
     let place = format!(
@@ -1025,15 +1118,9 @@ pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &s
     );
     match logins::login_for(settings, &source.id) {
         None => format!(
-            "No database login is set for {} – MoleCP used the SSH user “{}” without password{}. Choose or create a \
-             login in MoleCP: {place}.",
+            "No database login is set for {} – {}. Choose or create a login in MoleCP: {place}.",
             source.title(),
-            user,
-            if source.engine.is_mysql() {
-                " (MySQL auth_socket)"
-            } else {
-                ""
-            }
+            without_login(source.engine, user),
         ),
         Some(login) if password == Some(false) => format!(
             "No password is saved for the database login “{}” – set it in MoleCP: Settings → Logins & Keychain → Database logins → Edit.",
@@ -1041,7 +1128,7 @@ pub fn access_denied_hint(settings: &Settings, source: &DatabaseSource, user: &s
         ),
         Some(login) => format!(
             "The database rejected the login “{}” (user {}) – check user and password in MoleCP: Settings → \
-             Databases, or choose another login: {place}.",
+             Logins & Keychain → Database logins, or choose another login: {place}.",
             login.title(),
             login.user
         ),
@@ -1152,45 +1239,12 @@ pub fn database_connection(
     source: &DatabaseSource,
     interactive: bool,
 ) -> Result<DatabaseConnection, DatabaseError> {
-    let engine = source.engine;
     if let Some((path, file)) = &source.sqlite {
         return sqlite_connection(app, secrets, server, source, path, *file);
     }
-    let Some(port) = source_port(app, source) else {
-        return Err(DatabaseError::new(format!(
-            "{} has no active database forward (local port of “{}” turned off in the Connect tab?)",
-            source.title(),
-            source.label
-        )));
-    };
-    let settings = app.settings();
-    let wire = Wire::of(source);
-    let client = match wire {
-        Wire::Resp => PathBuf::new(),
-        Wire::Http => {
-            molecp_platform::tools::first_executable(&molecp_platform::tools::curl_candidates()).ok_or_else(|| {
-                DatabaseError::new("curl not found – ClickHouse over HTTP needs it (MoleCP → Requirements)")
-            })?
-        }
-        Wire::Client => client_path(engine, settings.client_setting(engine))
-            .ok_or_else(|| DatabaseError::new(missing_client_message(engine, source.tls)))?,
-    };
-    let postgres_default = (engine == DatabaseEngine::Postgresql).then(|| "postgres".to_owned());
-    let Some(login) = logins::login_for(&settings, &source.id).cloned() else {
-        let catalog = app.servers();
-        let view = View::new(&catalog, &settings);
-        return Ok(DatabaseConnection {
-            engine,
-            wire,
-            client,
-            port,
-            user: view.ssh_user(server),
-            password: None,
-            database: postgres_default,
-            tls: source_tls(source),
-            sqlite: None,
-            keep_open: (engine == DatabaseEngine::Mongodb).then(|| source.tunnel.clone()),
-        });
+    let base = connection_without_login(app, server, source)?;
+    let Some(login) = logins::login_for(&app.settings(), &source.id).cloned() else {
+        return Ok(base);
     };
     let password = match secrets.stored_secret(&login.secret_account(), interactive) {
         StoredSecret::Found(value) => Some(value),
@@ -1210,23 +1264,119 @@ pub fn database_connection(
             ));
         }
     };
-    let database = login.database.trim();
+    Ok(with_login(base, &login.user, password, &login.database))
+}
+
+/// Client and port of a source with the SSH user and no password – what a database without a login gets.
+fn connection_without_login(
+    app: &dyn TunnelInfo,
+    server: &ServerEntry,
+    source: &DatabaseSource,
+) -> Result<DatabaseConnection, DatabaseError> {
+    let engine = source.engine;
+    let Some(port) = source_port(app, source) else {
+        return Err(DatabaseError::new(format!(
+            "{} has no active database forward (local port of “{}” turned off in the Connect tab?)",
+            source.title(),
+            source.label
+        )));
+    };
+    let settings = app.settings();
+    let wire = Wire::of(source);
+    let client = match wire {
+        Wire::Resp => PathBuf::new(),
+        Wire::Http => {
+            molecp_platform::tools::first_executable(&molecp_platform::tools::curl_candidates()).ok_or_else(|| {
+                DatabaseError::new("curl not found – ClickHouse over HTTP needs it (MoleCP → Requirements)")
+            })?
+        }
+        Wire::Client => client_path(engine, settings.client_setting(engine))
+            .ok_or_else(|| DatabaseError::new(missing_client_message(engine, source.tls)))?,
+    };
+    let catalog = app.servers();
     Ok(DatabaseConnection {
         engine,
         wire,
         client,
         port,
-        user: login.user.clone(),
-        password,
-        database: if database.is_empty() {
-            postgres_default
-        } else {
-            Some(database.to_owned())
-        },
+        user: View::new(&catalog, &settings).ssh_user(server),
+        password: None,
+        database: (engine == DatabaseEngine::Postgresql).then(|| "postgres".to_owned()),
         tls: source_tls(source),
         sqlite: None,
         keep_open: (engine == DatabaseEngine::Mongodb).then(|| source.tunnel.clone()),
     })
+}
+
+/// `database` empty = the engine's default.
+fn with_login(base: DatabaseConnection, user: &str, password: Option<Secret>, database: &str) -> DatabaseConnection {
+    let database = database.trim();
+    DatabaseConnection {
+        user: user.to_owned(),
+        password,
+        database: if database.is_empty() {
+            base.database
+        } else {
+            Some(database.to_owned())
+        },
+        ..base
+    }
+}
+
+/// A harmless request that needs a login where the server demands one.
+pub fn probe_statement(engine: DatabaseEngine) -> &'static str {
+    match engine {
+        DatabaseEngine::Redis => "PING",
+        // `ping` answers everyone
+        DatabaseEngine::Mongodb => "show dbs",
+        _ => "SELECT 1",
+    }
+}
+
+/// Outcome of "Test Login" (ADR 0077).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginTest {
+    Works,
+    /// The server refused the login; its error text.
+    Rejected(String),
+    /// Nothing is known about the login: tunnel down, client missing, timeout, …
+    Failed(String),
+}
+
+/// Tries login values that need not be saved yet: one harmless request over the module's tunnel. Never repeated on
+/// its own – servers may lock an account after a few failures. Blocking.
+pub fn test_login(
+    app: &dyn TunnelInfo,
+    server: &ServerEntry,
+    source: &DatabaseSource,
+    user: &str,
+    password: Option<Secret>,
+    database: &str,
+) -> LoginTest {
+    if source.sqlite.is_some() {
+        return LoginTest::Failed("A SQLite file has no login".into());
+    }
+    if source_state(app, source) != TunnelStatus::Connected {
+        return LoginTest::Failed(format!(
+            "The tunnel of {} is not connected – connect it in Connect, then test again.",
+            source.title()
+        ));
+    }
+    let base = match connection_without_login(app, server, source) {
+        Ok(base) => base,
+        Err(error) => return LoginTest::Failed(error.message),
+    };
+    let password = password.filter(|p| !p.expose().is_empty());
+    let mut connection = with_login(base, user, password, database);
+    // a shell of its own: the kept mongosh of the tunnel belongs to the saved login
+    connection.keep_open = None;
+    match connection.run_table(probe_statement(source.engine), None, 1) {
+        Ok(_) => LoginTest::Works,
+        // the login succeeded, only PING is not among the ACL user's commands
+        Err(error) if source.engine == DatabaseEngine::Redis && error.contains("NOPERM") => LoginTest::Works,
+        Err(error) if connection.is_access_denied(&error) => LoginTest::Rejected(error),
+        Err(error) => LoginTest::Failed(error),
+    }
 }
 
 #[cfg(test)]
@@ -1284,8 +1434,18 @@ mod tests {
             hint.contains("rejected the login “ro (reader)” (user reader)"),
             "{hint}"
         );
+        assert!(hint.contains("Settings → Logins & Keychain"), "{hint}");
         // the other database of the server has no login of its own
         assert!(access_denied_hint(&settings, &sources[1], "pwuser", None).starts_with("No database login"));
+        let problem =
+            |source: &DatabaseSource, password| login_problem(&settings, source, "pwuser", password, "ERROR 1045");
+        assert_eq!(problem(&sources[0], Some(false)).issue, LoginIssue::NoPassword);
+        assert_eq!(problem(&sources[0], None).issue, LoginIssue::Rejected);
+        let missing = problem(&sources[1], Some(false));
+        assert_eq!(missing.issue, LoginIssue::Missing);
+        assert_eq!(missing.title, "MySQL needs a login");
+        assert_eq!(missing.detail, "ERROR 1045");
+        assert!(!missing.text.contains("Connections"), "{}", missing.text);
     }
 
     #[test]

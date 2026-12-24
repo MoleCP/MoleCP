@@ -574,10 +574,8 @@ pub async fn database_login_save(
     assign_to: Option<String>,
 ) -> CmdResult<DatabaseLogin> {
     blocking(app, move |core, _| {
-        let user = single_line(&login.user, "User")?;
-        if user.is_empty() || user.chars().any(char::is_whitespace) {
-            return Err("User is required and must not contain spaces".to_owned());
-        }
+        let redis = molecp_data::logins::only_redis(core.data.app.as_ref(), login.id.as_deref(), assign_to.as_deref());
+        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, redis)?;
         let name = single_line(&login.name, "Name")?;
         let database = single_line(&login.database, "Database")?;
         let settings = core.settings();
@@ -619,6 +617,73 @@ pub async fn database_login_save(
     .await
 }
 
+/// "Test Login" of the login window (ADR 0077): tries the typed values without saving them. `password` None = the
+/// saved one of `login.id`.
+#[derive(Debug, Clone, Serialize)]
+pub struct DatabaseLoginTest {
+    /// `ok`, `rejected` (the database refused the login) or `failed` (the login could not be tried)
+    pub outcome: &'static str,
+    pub text: String,
+}
+
+#[tauri::command]
+pub async fn database_login_test(
+    app: AppHandle,
+    server: String,
+    login: DatabaseLoginInput,
+    password: Option<String>,
+) -> CmdResult<DatabaseLoginTest> {
+    use molecp_data::db::{self, LoginTest};
+    use molecp_ssh::secrets::StoredSecret;
+    let password = password.map(Secret::new);
+    check_id(&server, "server")?;
+    blocking(app, move |core, _| {
+        let info = core.data.app.as_ref();
+        let (entry, source) =
+            db::find_source(info, &server).ok_or_else(|| format!("Unknown database server “{server}”"))?;
+        let redis = source.engine == molecp_core::models::DatabaseEngine::Redis;
+        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, redis)?;
+        let database = single_line(&login.database, "Database")?;
+        let password = match (password, &login.id) {
+            (Some(typed), _) => Some(typed),
+            (None, None) => None,
+            (None, Some(id)) => {
+                let settings = core.settings();
+                let saved = settings
+                    .database_logins
+                    .iter()
+                    .find(|l| &l.id == id)
+                    .ok_or_else(|| "This login no longer exists".to_owned())?;
+                match core.data.secrets.stored_secret(&saved.secret_account(), true) {
+                    StoredSecret::Found(value) => Some(value),
+                    StoredSecret::NotSaved => None,
+                    StoredSecret::Locked | StoredSecret::Unreadable => {
+                        return Err("The saved password could not be read – unlock MoleCP, then test again".to_owned());
+                    }
+                }
+            }
+        };
+        info.note_user(&source.tunnel);
+        Ok(
+            match db::test_login(info, &entry, &source, &user, password, &database) {
+                LoginTest::Works => DatabaseLoginTest {
+                    outcome: "ok",
+                    text: "The database accepted the login.".to_owned(),
+                },
+                LoginTest::Rejected(text) => DatabaseLoginTest {
+                    outcome: "rejected",
+                    text,
+                },
+                LoginTest::Failed(text) => DatabaseLoginTest {
+                    outcome: "failed",
+                    text,
+                },
+            },
+        )
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn database_login_delete(app: AppHandle, id: String) -> CmdResult<()> {
     check_id(&id, "login")?;
@@ -627,7 +692,11 @@ pub async fn database_login_delete(app: AppHandle, id: String) -> CmdResult<()> 
             app: core.data.app.as_ref(),
             secrets: core.data.secrets.as_ref(),
         };
+        let used_by = molecp_data::logins::servers_using(&core.settings(), &id);
         logins.delete(&id);
+        for source in used_by {
+            refresh_catalog(core, &source);
+        }
         Ok(())
     })
     .await
@@ -642,6 +711,7 @@ fn has_database(core: &AppCore, source: &str) -> bool {
 
 /// Collects a database's table list again after its login changed (the user acted – may unlock the secret store).
 fn refresh_catalog(core: &AppCore, source: &str) {
+    core.data.updater.login_changed(source);
     core.data
         .updater
         .update_source(core.data.app.as_ref(), core.data.secrets.as_ref(), source, true, true);

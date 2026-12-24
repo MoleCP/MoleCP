@@ -63,6 +63,7 @@ fn update_catalogs(state: &Arc<DataState>, servers: Vec<String>) {
     let worker = Arc::clone(state);
     std::thread::spawn(move || {
         for id in servers {
+            worker.data.updater.login_changed(&id);
             worker
                 .data
                 .updater
@@ -131,15 +132,11 @@ pub async fn db_login_save(
     let password = password.map(Secret::new);
     let state = Arc::clone(&data.0);
     let name = molecp_core::text::trim_blank(&login.name).to_owned();
-    let user = molecp_core::text::trim_blank(&login.user).to_owned();
+    let redis = logins::only_redis(state.tunnel_info(), login.id.as_deref(), assign_to.as_deref());
+    let user = logins::checked_user(&login.user, redis).map_err(CommandError::input)?;
     let database = molecp_core::text::trim_blank(&login.database).to_owned();
     for (what, value) in [("Name", &name), ("User", &user), ("Database", &database)] {
         validate::text(what, value, 256, false)?;
-    }
-    if user.is_empty() || user.chars().any(char::is_whitespace) {
-        return Err(CommandError::input(
-            "The database user is required and must not contain spaces",
-        ));
     }
     if let Some(secret) = &password {
         validate::text("Password", secret.expose(), 4096, false)?;

@@ -4,6 +4,8 @@
 import { computed } from "vue";
 import { isNoSql, type DataPaneKind } from "../../lib/api-data";
 import { useMcpTools } from "../../stores/mcpTools";
+import { useSettings } from "../../stores/settings";
+import DatabaseLoginModal from "../servers/DatabaseLoginModal.vue";
 import { useBrowser } from "./browserKey";
 import { vDtip } from "./tooltip";
 import DataPane from "./DataPane.vue";
@@ -21,9 +23,16 @@ import ValueViewer from "./ValueViewer.vue";
 /** Dialogs of a hidden tab stay out of the way – they are teleported to the page */
 defineProps<{ shown: boolean }>();
 const browser = useBrowser();
+const st = useSettings();
 const tools = useMcpTools(browser.windowId);
 const TITLES: Record<DataPaneKind, string> = { data: "Data", structure: "Structure", query: "Query", tools: "Tools" };
 const isMcp = computed(() => browser.server?.kind === "mcp");
+
+/** The login assigned to the denied database; undefined = the settings are still loading. */
+const assignedLogin = computed(() => {
+  const s = st.settings;
+  return s ? (s.databaseLogins.find((l) => l.id === s.databaseLoginAssignments[browser.loginEdit ?? ""]) ?? null) : undefined;
+});
 
 function openInQuery() {
   void browser.openDataInQuery();
@@ -100,6 +109,17 @@ function openInQuery() {
     </DModal>
     <ExportSheet v-if="shown && browser.exportRequest" :request="browser.exportRequest" @close="browser.exportRequest = null" />
     <ValueViewer v-if="shown && browser.valueView" :request="browser.valueView" @close="browser.valueView = null" />
+    <DatabaseLoginModal
+      v-if="shown && browser.loginEdit && (assignedLogin !== undefined)"
+      :login="assignedLogin"
+      :server="browser.loginEdit"
+      :engine="browser.engine"
+      choose
+      save-label="Save and Retry"
+      @saved="browser.loginChanged()"
+      @close="browser.loginEdit = null"
+    />
+    <div v-if="browser.notice && !browser.message" class="d-float d-toast d-toast-ok" role="status" @click="browser.notice = null"><DIcon name="check" :size="13" />{{ browser.notice }}</div>
     <div v-if="browser.message" class="d-float d-toast" @click="browser.message = null">{{ browser.message }}</div>
   </div>
 </template>

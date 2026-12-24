@@ -7,6 +7,7 @@ import { useSettings } from "../../stores/settings";
 import DatabaseLoginModal from "./DatabaseLoginModal.vue";
 
 const props = defineProps<{ server: string; engine: DatabaseEngine; sshUser: string }>();
+const emit = defineEmits<{ changed: [] }>();
 const o = useOverview();
 const st = useSettings();
 const editing = ref<{ login: DatabaseLogin | null } | null>(null);
@@ -25,6 +26,7 @@ function change(e: Event) {
   void o.run(async () => {
     await api.databaseLoginAssign(props.server, value || null);
     await st.load();
+    emit("changed");
   });
 }
 </script>
@@ -36,7 +38,7 @@ function change(e: Event) {
     <option value="new">New Login…</option>
   </select>
   <button v-if="current" class="link" @click="editing = { login: current }">Edit…</button>
-  <DatabaseLoginModal v-if="editing" :login="editing.login" :server="server" :engine="engine" @close="(editing = null), st.load()" />
+  <DatabaseLoginModal v-if="editing" :login="editing.login" :server="server" :engine="engine" @saved="emit('changed')" @close="(editing = null), st.load()" />
 </template>
 
 <style scoped>

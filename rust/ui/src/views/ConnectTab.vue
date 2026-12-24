@@ -23,6 +23,7 @@ import FavoriteEditRow from "../components/connect/FavoriteEditRow.vue";
 import FavoriteGhost from "../components/connect/FavoriteGhost.vue";
 import FavoriteStrip from "../components/connect/FavoriteStrip.vue";
 import ForwardPortField from "../components/connect/ForwardPortField.vue";
+import DatabaseLoginModal from "../components/servers/DatabaseLoginModal.vue";
 import MountSettingsModal from "../components/connect/MountSettingsModal.vue";
 import RecentChip from "../components/connect/RecentChip.vue";
 import RunningConnection from "../components/connect/RunningConnection.vue";
@@ -59,11 +60,21 @@ const portForward = computed(() => {
   const f = s?.forwards.find((x) => x.index === p?.index);
   return s && f ? { server: s, forward: f, active: f.tunnel.state === "connecting" || f.tunnel.state === "connected" } : null;
 });
+/** Login window of a database module (chip "Login missing", chip menu – ADR 0077). */
+const loginEdit = ref<{ server: string; index: number } | null>(null);
+const loginForward = computed(() => {
+  const e = loginEdit.value;
+  const f = e ? serverById(e.server)?.forwards.find((x) => x.index === e.index) : undefined;
+  if (!f?.source || !st.settings) return null;
+  const id = st.settings.databaseLoginAssignments[f.source];
+  return { source: f.source, engine: f.engine, login: st.settings.databaseLogins.find((l) => l.id === id) ?? null };
+});
 const mountServer = computed(() => (mountEdit.value ? serverById(mountEdit.value) : undefined));
 
 provide(connectActionsKey, {
   log: (server, channel) => (log.value = { server, channel }),
   port: (server, index) => (portEdit.value = { server, index }),
+  login: (server, index) => (loginEdit.value = { server, index }),
   mountSettings: (server) => (mountEdit.value = server),
   details: (server) => openDetails(server),
   toggleDetails: (server) => (selected.value === server ? closeDetails() : openDetails(server)),
@@ -435,6 +446,14 @@ onBeforeUnmount(() => unlisten?.());
     </div>
 
     <LogViewer v-if="log" :server="log.server" :channel="log.channel" @close="log = null" />
+    <DatabaseLoginModal
+      v-if="loginForward"
+      :login="loginForward.login"
+      :server="loginForward.source"
+      :engine="loginForward.engine"
+      choose
+      @close="loginEdit = null"
+    />
     <Modal v-if="portForward" :title="`Local port of ${portForward.forward.label}`" :width="420" escape @close="portEdit = null">
       <p class="muted small modal-intro">
         localhost:port → {{ portForward.forward.target }} – only on this computer. Empty = this module stays off.

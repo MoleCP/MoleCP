@@ -30,6 +30,12 @@ export function showRemoteMcpServer(key: string): void {
   goTo("sources", "remote");
 }
 
+/** Connections → the database's module → Your settings → Login (ADR 0077). `source` = database source id. The main
+ *  window does it itself; Data windows ask Rust, which opens the main window there. */
+export function showDatabaseLogin(source: string): void {
+  void api.openDatabaseLogin(source);
+}
+
 /** The Connections page with this saved connection selected. */
 export function showConnection(name: string): void {
   useConnections().show(name);

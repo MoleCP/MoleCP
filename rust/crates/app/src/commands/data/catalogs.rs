@@ -9,7 +9,9 @@ use molecp_engine::servers::View;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt as _;
 
-use super::dto::{CatalogOverviewDto, CatalogServerDto, CatalogStateDto, IndexedTableDto, ServerSchemaDto, TunnelDto};
+use super::dto::{
+    CatalogOverviewDto, CatalogServerDto, CatalogStateDto, DataErrorDto, IndexedTableDto, ServerSchemaDto, TunnelDto,
+};
 use super::{CmdResult, CommandError, Data, DataState, blocking, events, validate};
 
 /// `collectCatalog` of the Data tab / "Update" of AI Assistants → Access: interactive (the user clicked – a locked password may
@@ -64,7 +66,7 @@ pub async fn data_catalog(
     }
     Ok(CatalogStateDto {
         catalog: catalog.as_ref().map(ServerSchemaDto::from),
-        error,
+        error: error.as_ref().map(DataErrorDto::from),
         collecting: state.data.updater.is_running(&server_id),
     })
 }

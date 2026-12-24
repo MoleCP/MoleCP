@@ -1815,6 +1815,7 @@ mod tests {
     fn inputs() -> Inputs {
         Inputs {
             ai_grants: Vec::new(),
+            login_denied: std::collections::BTreeMap::new(),
             snapshot: snapshot(),
             has_saved_secrets: false,
             lock_remaining: None,

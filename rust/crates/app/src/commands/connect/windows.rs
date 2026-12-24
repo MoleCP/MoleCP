@@ -83,16 +83,35 @@ pub fn open_host_key_pin(app: &AppHandle, host: Option<&str>, server: Option<&st
     };
     let focus = if sftp { "endpointHostKey" } else { "hostKey" };
     // the id comes from the catalog (validated names); percent-encoded anyway, it ends up in a script string
-    // `n` changes every time, so the same target twice still changes the hash (and navigates)
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
     let query = format!(
-        "tab=connections&connection={}&focus={focus}&n={nonce}",
-        url_component(&id)
+        "tab=connections&connection={}&focus={focus}&n={}",
+        url_component(&id),
+        nonce()
     );
     crate::commands::open_main_query(app, &query);
     Ok(())
+}
+
+/// The Connections page of the main window at the login of a database (ADR 0077): its module opened, the login marked.
+pub fn open_database_login(app: &AppHandle, source: &str) -> Result<(), String> {
+    let core = app.try_state::<AppCore>().ok_or("The app is still starting")?;
+    let (server, found) = molecp_data::db::find_source(core.data.app.as_ref(), source)
+        .ok_or_else(|| format!("Unknown database “{}”", source.escape_debug()))?;
+    let query = format!(
+        "tab=connections&connection={}&focus=login&module={}&n={}",
+        url_component(&server.id),
+        url_component(&found.label),
+        nonce()
+    );
+    crate::commands::open_main_query(app, &query);
+    Ok(())
+}
+
+/// Changes every time, so the same target twice still changes the hash (and navigates).
+fn nonce() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
 }
 
 /// Everything but `[A-Za-z0-9._-]` as `%XX` – safe in a URL and inside a single-quoted script string.
