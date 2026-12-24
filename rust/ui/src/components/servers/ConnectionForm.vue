@@ -51,6 +51,16 @@ watch(
   },
   { immediate: true },
 );
+// "Open in Connections" of a denied database login: its module opens, `ModulePersonal` marks the login (ADR 0077)
+watch(
+  () => cs.loginMark,
+  (m) => {
+    if (!m || m.connection !== d.value.originalName) return;
+    const module = d.value.modules.find((x) => x.type === "database" && x.name === m.module);
+    if (module) editModule(module.id, true);
+  },
+  { immediate: true },
+);
 const hostKeyField = ref<HTMLInputElement | null>(null);
 function unmark() {
   cs.hostKeyMark = null;

@@ -2,7 +2,7 @@
 // dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
 // 7 host key mismatch, 8 overwrite, 9 passphrase, 17–19 configuration changes proposed by an AI assistant (ADR 0065).
-import { HELPDESK_KEY, MCP_KEY, helpdeskMock, mcpMock, mockEmit, reviewMcpMock } from "./mock-data";
+import { HELPDESK_KEY, MCP_KEY, helpdeskMock, mcpMock, mockLoginSources, mockEmit, reviewMcpMock } from "./mock-data";
 import { favoriteHandlers, favoriteRuns } from "./mock-favorites";
 import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
@@ -310,6 +310,7 @@ function forwardViews(s: MockServer): ForwardView[] {
       kind: engine ? ("database" as const) : ("forward" as const), open: web ? `http://127.0.0.1:${f.port}/` : null,
       key, tunnel: tunnels.get(key) ?? tunnels.get(s.id) ?? { state: "disconnected" as const }, hasLog: logs.has(`${s.id}/tunnel`),
       off: moduleOff(s.id, f.name),
+      loginIssue: source === "bi-dwh1/mysql-socket" && !login ? ("missing" as const) : null,
     };
   });
 }
@@ -1781,9 +1782,20 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const input = a["login"] as DatabaseLogin & { id: string | null };
     const login: DatabaseLogin = { ...input, id: input.id ?? `l${Date.now()}` };
     settings.databaseLogins = [...settings.databaseLogins.filter((l) => l.id !== login.id), login];
-    if (a["assignTo"]) settings.databaseLoginAssignments[str(a, "assignTo")] = login.id;
+    if (a["assignTo"]) {
+      settings.databaseLoginAssignments[str(a, "assignTo")] = login.id;
+      mockLoginSources.add(str(a, "assignTo"));
+    }
     changed();
     return login;
+  },
+  database_login_test: (a) =>
+    a["password"] === "wrong"
+      ? { outcome: "rejected", text: "ERROR 1045 (28000): Access denied for user 'reader'@'localhost' (using password: YES)" }
+      : { outcome: "ok", text: "The database accepted the login." },
+  open_database_login: (a) => {
+    const [connection = "", module = "mysql"] = str(a, "source").split("/");
+    window.location.hash = `#/?tab=connections&connection=${connection}&focus=login&module=${module}&n=${Date.now()}`;
   },
   database_login_delete: (a) => {
     settings.databaseLogins = settings.databaseLogins.filter((l) => l.id !== a["id"]);
@@ -1791,6 +1803,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     changed();
   },
   database_login_assign: (a) => {
+    if (a["login"]) mockLoginSources.add(str(a, "server"));
+    else mockLoginSources.delete(str(a, "server"));
     if (a["login"]) settings.databaseLoginAssignments[str(a, "server")] = str(a, "login");
     else delete settings.databaseLoginAssignments[str(a, "server")];
     changed();

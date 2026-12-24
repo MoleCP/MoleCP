@@ -711,3 +711,12 @@
   max-width: 560px;
   color: var(--d-error);
 }
+.d-toast-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--d-fg);
+}
+.d-toast-ok svg {
+  color: var(--d-ok);
+}

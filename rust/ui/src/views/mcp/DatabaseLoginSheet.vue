@@ -2,7 +2,7 @@
 // New / edit database login: name, user, password (sent to the engine once, kept in the Keychain / Secret Service –
 // never shown again), default database.
 import { computed } from "vue";
-import { storeName } from "../../lib/platform";
+import { storeName, thisDevice } from "../../lib/platform";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { vDtip } from "../../components/data/tooltip";
 import DModal from "../../components/data/DModal.vue";
@@ -11,7 +11,9 @@ import PasswordInput from "../../components/ui/PasswordInput.vue";
 const store = useMcpCatalog();
 const draft = computed(() => store.loginDraft);
 const user = computed(() => draft.value?.user.trim() ?? "");
-const valid = computed(() => !!user.value && !user.value.includes(" "));
+// Redis: a plain password belongs to the user "default" – Rust fills it in
+const redis = computed(() => draft.value?.engine === "redis");
+const valid = computed(() => (redis.value || !!user.value) && !user.value.includes(" "));
 
 function cancel() {
   if (draft.value) draft.value.password = "";
@@ -22,11 +24,12 @@ function cancel() {
 <template>
   <DModal v-if="draft" :width="440" @close="cancel">
     <h2>{{ draft.original ? "Edit Database Login" : "New Database Login" }}</h2>
+    <p class="d-muted" style="margin: 0 0 12px; line-height: 1.4"><b>Private</b> – user and password stay on {{ thisDevice() }}. They are not saved in the connection and never part of an export, so your team does not get them.</p>
     <div class="d-export-grid" style="align-items: center">
       <span>Name</span>
       <input v-model="draft.name" class="d-input" placeholder="e.g. Reporting readonly" />
       <span>User</span>
-      <input v-model="draft.user" class="d-input" placeholder="database user" autocomplete="off" />
+      <input v-model="draft.user" class="d-input" :placeholder="redis ? 'empty = password only' : 'database user'" autocomplete="off" />
       <span>Password</span>
       <div class="d-col" style="gap: 3px">
         <PasswordInput

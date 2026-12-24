@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { api, type ServerView } from "../../lib/api";
 import { aiKindLabel, aiSourceLabel } from "../../lib/aiRows";
 import { useConnectActions } from "../../lib/connectActions";
-import { address, aiEnd, aiItems, canOpenData, forwardItems, mountAction, mountEndpoint, mountItems, openData, portOff } from "../../lib/connectMenus";
+import { LOGIN_ACTION, LOGIN_ISSUE, address, aiEnd, aiItems, canOpenData, forwardItems, mountAction, mountEndpoint, mountItems, openData, portOff } from "../../lib/connectMenus";
 import { tunnelUp, type RunItem } from "../../lib/connectState";
 import { useSecondsUntil, withCountdown } from "../../lib/countdown";
 import { forwardIcon } from "../../lib/favorites";
@@ -92,10 +92,14 @@ const run = (action: () => Promise<unknown>) => void o.run(action);
         <span class="ellipsis">{{ copy }}</span><Icon name="copy" :size="11" />
       </button>
       <span v-else-if="stacked && forward" class="muted small">Off – no local port</span>
+      <span v-if="forward?.loginIssue && !item.busy" class="small orange">{{ LOGIN_ISSUE[forward.loginIssue] }}</span>
       <span v-if="text" class="muted small msg selectable">{{ text }}</span>
     </span>
     <span class="acts">
       <template v-if="forward">
+        <button v-if="forward.loginIssue" class="btn denied" v-tip="'The database refused access – the login stays only on this computer'" @click="act.login(server.id, forward.index)">
+          <Icon name="key" :size="12" />{{ LOGIN_ACTION[forward.loginIssue] }}
+        </button>
         <button v-if="canOpenData(forward)" class="btn next" @click="run(() => openData(forward!))"><Icon name="stack3d" :size="12" />Open in Data</button>
         <button v-if="forward.open && on" class="btn next" v-tip="forward.open" @click="run(() => api.forwardOpen(server.id, forward!.index))"><Icon name="openExternal" :size="12" />Open in Browser</button>
         <button v-if="logOf" class="btn" @click="logOf()"><Icon name="log" :size="12" />Show Log</button>
@@ -138,6 +142,7 @@ const run = (action: () => Promise<unknown>) => void o.run(action);
 .addr:hover { background: var(--line-strong); }
 .msg { min-width: 0; overflow-wrap: anywhere; }
 .next { color: var(--accent); }
+.denied { color: var(--orange); }
 .nomenu { width: 22px; }
 .stacked { padding: 7px 0; border-bottom: 0.5px solid var(--line); }
 .stacked:last-child { border-bottom: none; }

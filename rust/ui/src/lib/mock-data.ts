@@ -665,6 +665,16 @@ function catalogTable(def: TableDef): CatalogTable {
   };
 }
 
+/** This database refuses the SSH user (ADR 0077) until a login is saved – `mock.ts` adds the sources with a login. */
+const NEEDS_LOGIN = "bi-dwh1/mysql-socket";
+export const mockLoginSources = new Set<string>();
+function loginError(entry: MockServer): DataError | null {
+  if (entry.id !== NEEDS_LOGIN || entry.tunnel.state !== "connected" || mockLoginSources.has(entry.id)) return null;
+  const detail = "ERROR 1045 (28000): Access denied for user 'firstname.lastname'@'localhost' (using password: NO)";
+  const text = "No login is set for bi-dwh1 · mysql-socket – MoleCP used the SSH user “firstname.lastname” without password (MySQL auth_socket).";
+  return { kind: "databaseLogin", message: `${text}\n\n${detail}`, databaseLogin: { issue: "missing", source: entry.id, title: "MySQL needs a login", text, detail } };
+}
+
 function schemaOf(id: string): ServerSchema | null {
   const entry = server(id);
   if (!entry || !entry.catalog) return null;
@@ -1815,6 +1825,9 @@ function runQuery(serverId: string, sql: string, from: number, to: number, limit
   if (!entry) return base;
   const tunnel = tunnelError(entry);
   if (tunnel) return { ...base, error: tunnel };
+  const denied = loginError(entry);
+  if (denied) return { ...base, error: denied };
+  if (entry.id === NEEDS_LOGIN && /^select 1\b/i.test(sent)) return { ...base, result: { columns: ["1"], rows: [["1"]], kinds: ["integer"] }, elapsedMs: 12 };
   const m = /^select\s+(.+?)\s+from\s+([\w.`"]+)(?:\s+(?:as\s+)?(?!where\b|order\b|limit\b|group\b)(\w+))?(?:\s+where\s+(.+?))?(?:\s+group\s+by\s+(.+?))?(?:\s+order\s+by\s+(.+?))?(?:\s+limit\s+(\d+)(?:\s+offset\s+(\d+))?)?$/is.exec(sent);
   if (!m) return { ...base, error: { kind: "server", message: "mock: only SELECT … FROM table [WHERE …] [GROUP BY col] [ORDER BY …] [LIMIT n] is simulated – the real engine runs any SELECT." } };
   const [, list = "*", tableName = "", , where = "", groupBy = "", orderBy = "", lim, off] = m;
@@ -2050,7 +2063,7 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       const id = str(args, "serverId");
       const entry = server(id);
       const catalog = schemaOf(id);
-      const state: CatalogState = { catalog, error: entry && !entry.catalog ? (entry.engine ? null : "No MySQL/PostgreSQL forward – the table list cannot be read") : null, collecting: running.has(id) };
+      const state: CatalogState = { catalog, error: (entry && loginError(entry)) ?? (entry && !entry.catalog && !entry.engine ? { kind: "server", message: "No MySQL/PostgreSQL forward – the table list cannot be read" } : null), collecting: running.has(id) };
       return state;
     }
     case "data_sqlite_cache": {

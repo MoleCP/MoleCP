@@ -22,6 +22,9 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
 - When asked a pure question (the user writes e.g. "just a question", "do NOT implement" in German) answer only – do not implement.
 - UX preference: quick actions over detailed overviews – one click for common tasks (e.g. connect a favorite), flat
   menus without deep submenus, compact rows (favorites as one line with "n/m"). Ask before adding detail views.
+- A message about a missing or wrong setting offers the fix as a button right there, not only the path in words (user,
+  2026-12-24, ADR 0077). Windows where personal logins are typed say that they stay on this computer and are never
+  exported.
 - UI conventions: clickable text buttons in the accent color, informational text (version, counts) grey; settings
   apply immediately – the Settings "Close" button with "Changes are saved automatically." only closes the window
   (same as the red close button; no Return shortcut, it would close while typing).
@@ -214,7 +217,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy (`auto`: probe once per app run, copy as fallback), local files |
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
-| `data/src/logins.rs` | Personal database logins (ADR 0019) |
+| `data/src/logins.rs` | Personal database logins (ADR 0019); user check (Redis: empty = `default`) |
 | `data/src/task_hooks.rs` | End of a task reported by coding agents (ADR 0076): hook files per agent, the `--agent-hook` command, which session a hook belongs to (processes above hook and relay) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |

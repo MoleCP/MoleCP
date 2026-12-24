@@ -109,7 +109,12 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
     const serverId = ref<string | null>(null);
     const search = ref("");
     const catalog = ref<ServerSchema | null>(null);
-    const catalogError = ref<string | null>(null);
+    const catalogError = ref<DataError | null>(null);
+    /** The login window of a denied database (ADR 0077): its source id. Kept here, not in the error – a table list
+     *  arriving meanwhile replaces the error and would close the window while the user types. */
+    const loginEdit = ref<string | null>(null);
+    /** A short confirmation at the bottom ("Login saved"). */
+    const notice = ref<string | null>(null);
     const collecting = ref(false);
     const expanded = ref<string[]>([]);
     const tableId = ref<string | null>(null);
@@ -682,6 +687,27 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       }
     }
 
+    // MARK: Database login (ADR 0077) – set up where the denied login is shown
+
+    function editLogin(source: string) {
+      loginEdit.value = source;
+    }
+
+    /** Another login or password was saved: reads again what the old one was denied, the query too. */
+    function loginChanged() {
+      const text = "Login saved – only on this computer. Reading again…";
+      notice.value = text;
+      window.setTimeout(() => {
+        if (notice.value === text) notice.value = null;
+      }, 5000);
+      const query = currentOutcome.value?.error?.kind === "databaseLogin";
+      catalogError.value = null;
+      if (!catalog.value?.access) catalog.value = null;
+      else void loadCatalog(false);
+      reloadMissing();
+      if (query) void runQuery();
+    }
+
     // MARK: Catalog
 
     async function loadCatalog(collectIfMissing: boolean) {
@@ -692,7 +718,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
         const state = await dataApi.catalog(id, collectIfMissing);
         if (mine !== catalogRequest || id !== serverId.value) return;
         catalog.value = state.catalog;
-        catalogError.value = state.catalog && !state.catalog.access ? (state.catalog.error ?? "No database access") : state.error;
+        catalogError.value = state.error;
         collecting.value = state.collecting;
         // a table that is gone after an update: deselect it
         if (tableId.value && state.catalog && !state.catalog.tables.some((t) => t.qualifiedName === tableId.value)) selectTable(null);
@@ -703,7 +729,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
         }
       } catch (e) {
         if (mine === catalogRequest) {
-          catalogError.value = errorText(e);
+          catalogError.value = { kind: "input", message: errorText(e) };
           // an error must not stay hidden behind "Reading tables…"
           collecting.value = false;
         }
@@ -738,7 +764,7 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
         await dataApi.reloadCatalog(id);
       } catch (e) {
         collecting.value = false;
-        catalogError.value = errorText(e);
+        catalogError.value = { kind: "input", message: errorText(e) };
       }
     }
 
@@ -1280,6 +1306,10 @@ export function useDataBrowser(windowId: string, host: string = windowId) {
       search,
       catalog,
       catalogError,
+      loginEdit,
+      notice,
+      editLogin,
+      loginChanged,
       collecting,
       expanded,
       tableId,

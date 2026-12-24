@@ -370,6 +370,10 @@ setup, states and recent logs without secrets.
 
 ## Data tab / databases
 
+### Redis: `NOAUTH HELLO must be called with the client already authenticated…`
+- No database login is assigned to the module: **Set Up Login…** next to the message (ADR 0077). Only a password, no user:
+  leave the user empty (= `default`). Builds before 2026-12-24 named the SSH user here – it was never sent to Redis.
+
 ### `ERROR 1045 (28000): Access denied for user 'dev'@'localhost' (using password: NO)`
 - No database login is assigned: the app uses the SSH user without password (MySQL `auth_socket`). Connections tab →
   connection → database module → Your settings → Database login (one per database module, ADR 0031) → New Login…;

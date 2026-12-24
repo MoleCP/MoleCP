@@ -5,9 +5,10 @@
 // connections.yaml or exports, applied immediately (no Save). Shown for the saved module only – the settings are
 // keyed by the saved connection and module name. API modules and MCP servers take your login values and a login test
 // (ModuleLogin, ADR 0034 addendum 2026-12-15).
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { dataApi } from "../../lib/api-data";
 import { api, type ConnectionDraft, type FileModuleView, type ForwardView, type ModuleDraft } from "../../lib/api";
+import { reveal } from "../../lib/reveal";
 import { useConnections } from "../../stores/connections";
 import { useOverview } from "../../stores/overview";
 import { useSettings } from "../../stores/settings";
@@ -92,6 +93,18 @@ const forward = computed<ForwardView | null>(() => {
   const name = label(m);
   return server.value?.forwards.find((f) => f.kind === m.type && f.label === name) ?? null;
 });
+/** "Open in Connections" of a denied login led here (ADR 0077): the login row is marked and shown. */
+const loginMarked = computed(
+  () => !props.compact && !!cs.loginMark && cs.loginMark.connection === savedConnection.value && cs.loginMark.module === props.module.name,
+);
+const loginRow = ref<HTMLElement | null>(null);
+watch(
+  () => loginMarked.value && !!loginRow.value,
+  (ready) => {
+    if (ready) void nextTick(() => reveal(loginRow.value?.querySelector("select") ?? null));
+  },
+  { immediate: true },
+);
 const sftp = computed(() => (props.module.type === "mount" ? (server.value?.sftp ?? null) : null));
 const available = computed(() =>
   props.module.type === "mount" ? !!sftp.value : props.module.type === "files" ? !!fileModule.value : !!forward.value,
@@ -148,9 +161,11 @@ watch(
       <span class="muted small">only on this machine – not saved in the connection or exported; changes apply immediately</span>
     </div>
     <template v-if="server && available">
-      <FormRow v-if="forward?.engine && forward.source" label="Login" hint="Data tab, AI assistants, data catalog">
-        <DatabaseLoginPicker :server="forward.source" :engine="forward.engine" :ssh-user="server.sshUser" />
-      </FormRow>
+      <div v-if="forward?.engine && forward.source" ref="loginRow" class="login" :class="{ marked: loginMarked }">
+        <FormRow label="Login" hint="Data tab, AI assistants, data catalog">
+          <DatabaseLoginPicker :server="forward.source" :engine="forward.engine" :ssh-user="server.sshUser" @changed="cs.loginMark = null" />
+        </FormRow>
+      </div>
       <FormRow v-if="sqliteCopy" label="Cache" hint="the copy kept on this computer">
         <label class="row check">
           <input type="checkbox" :checked="cacheEncrypted" :disabled="module.cacheHours.trim() === '0'" @change="setCacheEncrypted(($event.target as HTMLInputElement).checked)" />
@@ -213,6 +228,7 @@ watch(
 </template>
 
 <style scoped>
+.login.marked { margin: 0 -6px; padding: 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .mine {
   margin: 6px -4px 2px;
   padding: 4px 8px 2px;

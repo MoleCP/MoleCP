@@ -12,6 +12,7 @@ import { openMenuBelow, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
 import { useDataShared } from "../../stores/dataShared";
 import ColumnsPopover from "./ColumnsPopover.vue";
+import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 import DPopover from "./DPopover.vue";
@@ -208,7 +209,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", key));
       <div class="d-overlay-msg">
         <div v-if="browser.error" class="d-error-card">
           <DIcon name="warning" :size="22" />
-          <span>{{ browser.error.message }}</span>
+          <DatabaseLoginError v-if="browser.error.databaseLogin" :problem="browser.error.databaseLogin" />
+          <span v-else>{{ browser.error.message }}</span>
           <button v-if="browser.error.kind === 'tunnel' && browser.error.tunnel === 'disconnected'" class="d-link" @click="browser.connect()">Connect</button>
           <McpLoginAction :error="browser.error" />
           <!-- SQLite copy (ADR 0052): the server was not reachable or the copy is gone – fetch the file again -->

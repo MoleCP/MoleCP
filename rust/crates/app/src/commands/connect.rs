@@ -46,6 +46,7 @@ pub const COMMANDS: &[&str] = &[
     "open_host_key_pin",
     "mount_folder_open",
     "database_test",
+    "open_database_login",
     "open_browser",
     "set_file_module_settings",
     "quit_app",
@@ -146,6 +147,7 @@ pub fn handler() -> Handler {
         open_host_key_pin,
         mount_folder_open,
         database_test,
+        open_database_login,
         open_browser,
         set_file_module_settings,
         quit_app,
@@ -513,6 +515,15 @@ async fn open_host_key_pin(
     .map_err(|e| e.to_string())?
 }
 
+/// "Open in Connections" of a denied database login (ADR 0077); `source` = database source id.
+#[tauri::command]
+async fn open_database_login(app: AppHandle, source: String) -> CmdResult<()> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || windows::open_database_login(&handle, &source))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// "Test" of a saved database module in Connections (ADR 0052, `SQLite` first): connects the way the Data
 /// tab does and counts the tables – the message names what is missing (sqlite3 on the server, the file, a login).
 #[tauri::command]
@@ -544,7 +555,7 @@ async fn database_test(app: AppHandle, server: String, module: String) -> CmdRes
             molecp_core::models::DatabaseEngine::Sqlite => {
                 "SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'view')"
             }
-            _ => "SELECT 1",
+            engine => molecp_data::db::probe_statement(engine),
         };
         let rows = connection.run_table(statement, None, 1)?;
         let count = rows
@@ -1781,6 +1792,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 93);
+        assert_eq!(COMMANDS.len(), 94);
     }
 }

@@ -8,7 +8,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { api, type MainPage, type SourcesSection } from "../lib/api";
 import { dataApi, onDataEvent } from "../lib/api-data";
 import { destroyCurrentWindow, guardWindowClose } from "../lib/backend";
-import { consumeMainQuery, mainPageOf, type HostKeyPinTarget } from "../lib/route";
+import { consumeMainQuery, mainPageOf, type ConnectionTarget } from "../lib/route";
 import { primaryMod } from "../lib/platform";
 import { useConnections } from "../stores/connections";
 import { useDataShared } from "../stores/dataShared";
@@ -24,7 +24,7 @@ import PageBody from "../components/nav/PageBody.vue";
 // The Data page loads on first use (CodeMirror), not with the window.
 const DataTab = defineAsyncComponent(() => import("./data/DataTab.vue"));
 
-const props = defineProps<{ tab: MainPage | null; section?: SourcesSection | null; pin?: HostKeyPinTarget | null }>();
+const props = defineProps<{ tab: MainPage | null; section?: SourcesSection | null; pin?: ConnectionTarget | null }>();
 const o = useOverview();
 const st = useSettings();
 const cs = useConnections();
@@ -96,7 +96,8 @@ onMounted(() => {
 // once the settings are loaded, then leaves the URL (consumeMainQuery) – a reload must not reset the user's choice.
 function applyRoute() {
   if (props.pin) {
-    cs.markHostKey(props.pin.connection, props.pin.field);
+    if (props.pin.field === "login") cs.loginMark = { connection: props.pin.connection, module: props.pin.module ?? "" };
+    else cs.markHostKey(props.pin.connection, props.pin.field);
     showConnection(props.pin.connection);
   } else if (props.tab) {
     goTo(props.tab, props.section ?? undefined);

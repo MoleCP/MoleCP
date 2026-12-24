@@ -8,6 +8,7 @@ import { menuIcon, openMenu, type MenuItem } from "./menu";
 import { vDtip } from "./tooltip";
 import { primaryMod } from "../../lib/platform";
 import { useDataTabs } from "../../stores/dataTabs";
+import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import LogSidebar from "./LogSidebar.vue";
 import McpLoginAction from "./McpLoginAction.vue";
@@ -219,7 +220,8 @@ function schemaMenu(event: MouseEvent, schema: string) {
       <div v-if="!browser.schemas.length" class="d-center d-caption">
         <template v-if="browser.collecting"><span class="d-spinner" /><span class="d-muted">Reading tables…</span></template>
         <template v-else-if="browser.catalogError">
-          <span class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.catalogError }}</span>
+          <DatabaseLoginError v-if="browser.catalogError.databaseLogin" :problem="browser.catalogError.databaseLogin" compact />
+          <span v-else class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.catalogError.message }}</span>
           <template v-if="browser.server?.kind === 'mcp'">
             <McpLoginAction v-if="browser.server.mcp?.oauth && !browser.server.mcp.loggedIn" :error="{ kind: 'mcpLogin', message: '', login: 'required' }" />
             <button v-else class="d-link" @click="browser.collectCatalog()">Try again</button>

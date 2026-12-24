@@ -3,7 +3,7 @@
 //! request goes through the own RESP client (addendum 2026-12-14); `MOLECP_TEST_REDIS_CLI` (optional) also checks the
 //! `redis-cli` arguments that TLS modules use. Data: `testenv/redis/start.sh` – the user may run every command on purpose, the allowlist must
 //! stop writes.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
@@ -228,5 +228,95 @@ fn redis_end_to_end() {
         "{}",
         output.text
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// ADR 0077: no login → "missing" (never naming the SSH user), a wrong password → "rejected", "Test Login" without saving,
+/// and after the login is saved the same query works. A password without a user name is the user `default`.
+#[test]
+fn denied_login_is_set_up() {
+    use molecp_data::browser::DataError;
+    use molecp_data::db::{LoginIssue, LoginTest};
+    let (Ok(port), Ok(password)) = (
+        std::env::var("MOLECP_TEST_REDIS_PORT"),
+        std::env::var("MOLECP_TEST_REDIS_PASSWORD"),
+    ) else {
+        eprintln!("skipped: MOLECP_TEST_REDIS_PORT / _PASSWORD not set");
+        return;
+    };
+    let dir = common::temp_dir("redis-login");
+    let app = FakeApp::new(SERVERS);
+    app.settings
+        .lock()
+        .unwrap()
+        .port_overrides
+        .insert("redissrv".into(), port.parse().unwrap());
+    app.set_state("redissrv", TunnelStatus::Connected);
+    let secrets = Arc::new(FakeSecrets::default());
+    let updater = CatalogUpdater::new(CatalogStore::new(dir.join("catalog")));
+    let ctx = DataContext {
+        app: app.clone(),
+        secrets: secrets.clone(),
+        updater: updater.clone(),
+        remote: Arc::new(molecp_data::remote::Remote::new(dir.join("catalog"), "test")),
+    };
+    let problem = |error: DataError| match error {
+        DataError::LoginDenied(p) => *p,
+        other => panic!("not a denied login: {other:?}"),
+    };
+    let server = app.catalog.server("redissrv").unwrap().clone();
+    let source = server.database_source("redissrv").unwrap();
+    let connect = || db::database_connection(app.as_ref(), secrets.as_ref(), &server, &source, false).unwrap();
+
+    let missing = problem(query(&ctx, "GET greeting").result.unwrap_err());
+    assert_eq!(missing.issue, LoginIssue::Missing);
+    assert_eq!(missing.title, "Redis needs a login");
+    assert!(missing.text.contains("connected without a login"), "{}", missing.text);
+    assert!(missing.detail.contains("NOAUTH"), "{}", missing.detail);
+
+    assert!(!updater.run_update("redissrv", &connect()).unwrap().access);
+    assert_eq!(updater.denied().get("redissrv"), Some(&Some(false)));
+    assert_eq!(problem(ctx.catalog("redissrv").1.unwrap()).issue, LoginIssue::Missing);
+
+    let test = |user: &str, password: &str| {
+        db::test_login(
+            app.as_ref(),
+            &server,
+            &source,
+            user,
+            Some(Secret::new(password.into())),
+            "",
+        )
+    };
+    assert!(matches!(test("dev", "wrong"), LoginTest::Rejected(e) if e.contains("WRONGPASS")));
+    assert_eq!(test("dev", &password), LoginTest::Works);
+    assert!(
+        app.settings.lock().unwrap().database_logins.is_empty(),
+        "a test saves nothing"
+    );
+
+    let logins = Logins {
+        app: app.as_ref(),
+        secrets: secrets.as_ref(),
+    };
+    let login = logins::new_login("", "dev", "");
+    logins.save(&login, Some(&Secret::new("wrong".into())));
+    logins.assign(Some(&login.id), "redissrv");
+    let rejected = problem(query(&ctx, "GET greeting").result.unwrap_err());
+    assert_eq!(rejected.issue, LoginIssue::Rejected);
+
+    logins.save(&login, Some(&Secret::new(password)));
+    // "Test" of the module in Connections
+    assert!(connect().run_table(db::probe_statement(source.engine), None, 1).is_ok());
+    updater.login_changed("redissrv");
+    assert!(updater.denied().is_empty());
+    assert!(ctx.catalog("redissrv").0.is_none(), "the stored \"no access\" is gone");
+    assert!(query(&ctx, "GET greeting").result.is_ok());
+    assert!(updater.run_update("redissrv", &connect()).unwrap().access);
+    app.set_state("redissrv", TunnelStatus::Disconnected);
+    assert!(matches!(
+        db::test_login(app.as_ref(), &server, &source, "dev", None, ""),
+        LoginTest::Failed(e) if e.contains("not connected")
+    ));
     std::fs::remove_dir_all(dir).unwrap();
 }

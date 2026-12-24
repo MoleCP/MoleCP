@@ -5,7 +5,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use tauri::Listener as _;
+use tauri::{Emitter as _, Listener as _};
 
 use super::dto::{Empty, ServerEvent, TunnelDto, TunnelEvent};
 use super::{DataState, locked};
@@ -124,6 +124,8 @@ pub fn catalog_changed(state: &DataState, server: &str) {
         },
     );
     state.emit("catalog-overview-changed", Empty {});
+    // Connect shows a denied login at the module (ADR 0077)
+    let _ = state.app.emit("engine", molecp_engine::events::Event::StateChanged);
 }
 
 /// After starting a catalog update: announce "running", wait until it ended (success, failure or not started) and

@@ -115,6 +115,8 @@ pub struct ForwardView {
     pub has_log: bool,
     /// Switched off on this device (ADR 0053): not in Connect / the menu bar, no tunnel.
     pub off: bool,
+    /// The database denied the login when its tables were read (ADR 0077): `missing`, `password`, `rejected`.
+    pub login_issue: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -542,6 +544,7 @@ fn forward_views(
     server: &ServerEntry,
     has_saved_secrets: bool,
     status: Option<&molecp_engine::ServerStatus>,
+    login_denied: &BTreeMap<String, Option<bool>>,
 ) -> Vec<ForwardView> {
     let settings = view.settings;
     // each database forward has its own login (ADR 0031)
@@ -599,6 +602,10 @@ fn forward_views(
                 },
                 has_log: status.and_then(|s| s.forwards.get(index)).is_some_and(|f| f.has_log),
                 off: f.name.as_deref().is_some_and(|n| view.module_off(server, n)),
+                login_issue: source_of(index).and_then(|s| {
+                    let password = login_denied.get(&s.id)?;
+                    Some(molecp_data::db::LoginIssue::of(settings, &s.id, *password).as_str())
+                }),
             }
         })
         .collect()
@@ -757,6 +764,8 @@ pub struct Inputs {
     pub favorite_runs: Vec<super::favorites::RunView>,
     /// `AiRequests::grants`
     pub ai_grants: Vec<GrantView>,
+    /// `CatalogUpdater::denied`
+    pub login_denied: BTreeMap<String, Option<bool>>,
 }
 
 pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overview {
@@ -782,7 +791,7 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
                 group: server.group.clone(),
                 host: server.host.clone(),
                 proxy: server.proxy.clone(),
-                forwards: forward_views(&view, server, inputs.has_saved_secrets, status),
+                forwards: forward_views(&view, server, inputs.has_saved_secrets, status, &inputs.login_denied),
                 file_modules: file_module_views(catalog, &view, server, status),
                 can_forward: server.can_forward()
                     && server
@@ -966,6 +975,7 @@ pub fn collect(core: &AppCore) -> Overview {
         declined_unlock: crate::tray::declined_unlock(),
         favorite_runs: core.favorite_runs.views(),
         ai_grants: core.access.requests.grants(),
+        login_denied: core.data.updater.denied(),
     };
     build(&catalog, &settings, &inputs)
 }
@@ -1125,6 +1135,7 @@ mod tests {
         };
         let inputs = Inputs {
             ai_grants: Vec::new(),
+            login_denied: BTreeMap::new(),
             snapshot,
             has_saved_secrets: false,
             lock_remaining: None,

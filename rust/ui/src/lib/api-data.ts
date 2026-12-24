@@ -272,8 +272,8 @@ export interface ServerSchema {
 
 export interface CatalogState {
   catalog: ServerSchema | null;
-  /** Last collect failure or "No database access" */
-  error: string | null;
+  /** Last collect failure or a denied login */
+  error: DataError | null;
   collecting: boolean;
 }
 
@@ -291,13 +291,26 @@ export interface TabularResult {
 }
 
 export interface DataError {
-  kind: "tunnel" | "refused" | "server" | "login" | "input" | "mcpLogin";
+  kind: "tunnel" | "refused" | "server" | "login" | "input" | "mcpLogin" | "databaseLogin";
   /** Ready to show, e.g. "Filter refused: …", "The tunnel of x is not connected." */
   message: string;
   /** kind "tunnel": connecting = runs once connected, disconnected = ask "Connect to …?", blocked = message says why */
   tunnel?: "connecting" | "disconnected" | "blocked";
   /** kind "mcpLogin": required = offer "Log in…", locked = the saved login could not be read now – offer "Try again" */
   login?: "required" | "locked";
+  /** kind "databaseLogin": the database denied the login (ADR 0077) – offer the matching action */
+  databaseLogin?: LoginProblem;
+}
+
+export interface LoginProblem {
+  /** missing = no login assigned, password = none saved for it, rejected = the database refused it */
+  issue: "missing" | "password" | "rejected";
+  /** Database source id (ADR 0031) */
+  source: string;
+  title: string;
+  text: string;
+  /** The server's own words */
+  detail: string;
 }
 
 export interface TablePage {

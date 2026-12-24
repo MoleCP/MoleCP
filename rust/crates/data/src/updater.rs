@@ -48,6 +48,9 @@ pub type ChangeHandler = Box<dyn Fn(&str) + Send + Sync>;
 struct UpdaterState {
     running: BTreeSet<String>,
     failures: BTreeMap<String, String>,
+    /// Databases whose last table list run was denied (ADR 0077) → whether a password was sent (`None` = unknown,
+    /// read from a stored list).
+    denied: BTreeMap<String, Option<bool>>,
     generation: u64,
 }
 
@@ -108,6 +111,22 @@ impl CatalogUpdater {
         locked(&self.state).failures.get(server).cloned()
     }
 
+    /// Databases that denied the login when their table list was read – Connect offers "Set Up Login…" there.
+    pub fn denied(&self) -> BTreeMap<String, Option<bool>> {
+        locked(&self.state).denied.clone()
+    }
+
+    /// Another login or password: the denial belonged to the old one. A stored "no access" list goes too – it counted
+    /// as fresh for a day, so a login set up while the tunnel was down stayed "no access" after connecting.
+    pub fn login_changed(&self, server: &str) {
+        let known = locked(&self.state).denied.remove(server).is_some();
+        if self.store.load(server).is_some_and(|c| !c.access) {
+            self.delete(server);
+        } else if known {
+            self.notify(server);
+        }
+    }
+
     /// The update could not start (e.g. locked password) – shown like a failed update.
     pub fn note_failure(&self, server: &str, error: &str) {
         locked(&self.state).failures.insert(server.to_owned(), error.to_owned());
@@ -116,7 +135,11 @@ impl CatalogUpdater {
 
     pub fn delete(&self, server: &str) {
         self.store.delete(server);
-        locked(&self.state).failures.remove(server);
+        {
+            let mut state = locked(&self.state);
+            state.failures.remove(server);
+            state.denied.remove(server);
+        }
         self.changed(server);
     }
 
@@ -171,7 +194,7 @@ impl CatalogUpdater {
         let this = Arc::clone(self);
         let server = server.to_owned();
         std::thread::spawn(move || {
-            let _ = this.finish_update(&server, collect()); // failures are kept in `failures`
+            let _ = this.finish_update(&server, collect(), None); // failures are kept in `failures`
         });
         true
     }
@@ -179,11 +202,17 @@ impl CatalogUpdater {
     /// The update on the calling thread (the background run and `--collect-catalog`).
     pub fn run_update(&self, server: &str, connection: &DatabaseConnection) -> Result<ServerSchema, String> {
         locked(&self.state).running.insert(server.to_owned());
-        self.finish_update(server, collect(server, connection))
+        self.finish_update(server, collect(server, connection), Some(connection.password.is_some()))
     }
 
-    /// Saves a collected catalog, records the outcome and tells the UI.
-    fn finish_update(&self, server: &str, collected: Result<ServerSchema, String>) -> Result<ServerSchema, String> {
+    /// Saves a collected catalog, records the outcome and tells the UI. `password`: whether the login had one.
+    fn finish_update(
+        &self,
+        server: &str,
+        collected: Result<ServerSchema, String>,
+        password: Option<bool>,
+    ) -> Result<ServerSchema, String> {
+        let access = collected.as_ref().ok().map(|schema| schema.access);
         let result = collected.and_then(|schema| {
             self.store
                 .save(&schema)
@@ -193,6 +222,16 @@ impl CatalogUpdater {
         {
             let mut state = locked(&self.state);
             state.running.remove(server);
+            match access {
+                Some(true) => {
+                    state.denied.remove(server);
+                }
+                Some(false) => {
+                    state.denied.insert(server.to_owned(), password);
+                }
+                // tunnel gone, timeout: says nothing about the login
+                None => {}
+            }
             match &result {
                 Ok(_) => state.failures.remove(server),
                 Err(e) => state.failures.insert(server.to_owned(), e.clone()),
@@ -272,6 +311,16 @@ impl CatalogUpdater {
         }
     }
 
+    /// A list read before this app run may say "no access": Connect shows it again without another login attempt
+    /// (a rejected password is never sent again on its own).
+    fn recall_denied(&self, server: &str) {
+        if locked(&self.state).denied.contains_key(server) || self.store.load(server).is_none_or(|c| c.access) {
+            return;
+        }
+        locked(&self.state).denied.insert(server.to_owned(), None);
+        self.notify(server);
+    }
+
     fn update_found(
         self: &Arc<Self>,
         app: &dyn TunnelInfo,
@@ -283,8 +332,11 @@ impl CatalogUpdater {
     ) {
         if crate::db::source_state(app, source) != TunnelStatus::Connected
             || (source.sqlite.is_none() && db::source_port(app, source).is_none())
-            || (!force && self.store.is_fresh(&source.id))
         {
+            return;
+        }
+        if !force && self.store.is_fresh(&source.id) {
+            self.recall_denied(&source.id);
             return;
         }
         match db::database_connection(app, secrets, server, source, interactive) {
@@ -300,5 +352,44 @@ impl CatalogUpdater {
         for (server, source) in db::all_sources(app) {
             self.update_found(app, secrets, &server, &source, true, true);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// A stored "no access" counted as fresh for a day – after a new login it must go, a readable list must stay.
+    #[test]
+    fn new_login_drops_no_access() {
+        let dir = std::env::temp_dir().join(format!("molecp-denied-{}", std::process::id()));
+        let updater = CatalogUpdater::new(CatalogStore::new(dir.join("catalog")));
+        let schema = |server: &str, access| ServerSchema {
+            server: server.into(),
+            updated: catalog_store::now(),
+            access,
+            error: None,
+            tables: Vec::new(),
+            engine: None,
+        };
+        updater.finish_update("a", Ok(schema("a", false)), Some(true)).unwrap();
+        updater.finish_update("b", Ok(schema("b", true)), Some(true)).unwrap();
+        assert_eq!(updater.denied(), BTreeMap::from([("a".to_owned(), Some(true))]));
+        // a lost tunnel says nothing about the login
+        updater
+            .finish_update("a", Err("timeout".into()), Some(true))
+            .unwrap_err();
+        assert!(updater.denied().contains_key("a"));
+        updater.login_changed("a");
+        updater.login_changed("b");
+        assert!(updater.denied().is_empty());
+        assert!(!updater.store.is_fresh("a"));
+        assert!(updater.store.is_fresh("b"));
+        // from before this app run: shown again without another login
+        updater.store.save(&schema("a", false)).unwrap();
+        updater.recall_denied("a");
+        assert_eq!(updater.denied().get("a"), Some(&None));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -79,6 +79,8 @@ pub enum DataError {
     Connection(String),
     /// The server or client reported an error.
     Query(String),
+    /// The database denied the login (ADR 0077) – the UI offers to set it up right there.
+    LoginDenied(Box<db::LoginProblem>),
     /// Server or table unknown / no database forward.
     Unavailable(String),
     /// Remote MCP server (ADR 0036): no login, or the saved one cannot be read now (`locked`) – the UI offers
@@ -115,6 +117,7 @@ impl fmt::Display for DataError {
                 connecting: true,
             } => write!(f, "Connecting to {server} – this runs as soon as it is connected."),
             Self::McpDisconnected { server, .. } => write!(f, "{server} is not connected."),
+            Self::LoginDenied(problem) => write!(f, "{}\n\n{}", problem.text, problem.detail),
             Self::Refused(text)
             | Self::Connection(text)
             | Self::Query(text)
@@ -300,26 +303,31 @@ impl DataContext {
         TableRef::new(source.db.engine, &table.schema, &table.name)
     }
 
-    /// The table list (= the data catalog) of a database and the last failed update. "No access" says which login
-    /// was used and where to change it.
-    pub fn catalog(&self, server: &str) -> (Option<ServerSchema>, Option<String>) {
+    /// The table list (= the data catalog) of a database and the last failed update. "No access" says what is wrong
+    /// with the login.
+    pub fn catalog(&self, server: &str) -> (Option<ServerSchema>, Option<DataError>) {
         let catalog = self.updater.store.load(server);
         let error = match &catalog {
-            Some(c) if c.access => c.error.clone(),
+            Some(c) if c.access => c.error.clone().map(DataError::Query),
             Some(c) => {
                 let text = c.error.clone().unwrap_or_else(|| "No database access".to_owned());
                 Some(match self.source(server) {
-                    Ok(source) => format!("{text}\n\n{}", self.denied_hint(&source, None)),
-                    Err(_) => text,
+                    Ok(source) => DataError::LoginDenied(Box::new(self.login_problem(&source, None, &text))),
+                    Err(_) => DataError::Query(text),
                 })
             }
-            None => self.updater.failure(server),
+            None => self.updater.failure(server).map(DataError::Query),
         };
         (catalog, error)
     }
 
-    /// Which login was used and where to change it (shown after "Access denied").
-    fn denied_hint(&self, source: &Source, connection: Option<&DatabaseConnection>) -> String {
+    /// What is wrong with the login (shown after "Access denied").
+    fn login_problem(
+        &self,
+        source: &Source,
+        connection: Option<&DatabaseConnection>,
+        detail: &str,
+    ) -> db::LoginProblem {
         let settings = self.app.settings();
         let user = if let Some(c) = connection {
             c.user.clone()
@@ -327,15 +335,17 @@ impl DataContext {
             let catalog = self.app.servers();
             molecp_engine::servers::View::new(&catalog, &settings).ssh_user(&source.server)
         };
-        let password = connection.map(|c| c.password.is_some());
-        db::access_denied_hint(&settings, &source.db, &user, password)
+        let password = match connection {
+            Some(c) => Some(c.password.is_some()),
+            None => self.updater.denied().get(&source.db.id).copied().flatten(),
+        };
+        db::login_problem(&settings, &source.db, &user, password, detail)
     }
 
-    /// The client's error; "Access denied" gets the login hint.
+    /// The client's error; "Access denied" says what is wrong with the login.
     fn query_error(&self, source: &Source, connection: &DatabaseConnection, error: String) -> DataError {
         if connection.is_access_denied(&error) {
-            let hint = self.denied_hint(source, Some(connection));
-            return DataError::Query(format!("{error}\n\n{hint}"));
+            return DataError::LoginDenied(Box::new(self.login_problem(source, Some(connection), &error)));
         }
         DataError::Query(error)
     }

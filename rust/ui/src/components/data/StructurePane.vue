@@ -9,6 +9,7 @@ import { useBrowser } from "./browserKey";
 import { byteSize, groupedNumber, isEnumLike, keyColor, kindClass, kindOfType, shortType } from "./dataFormat";
 import { hideTip, showTip, tipHeader, tipPlain, tipStructureColumn, vDtip } from "./tooltip";
 import { h } from "vue";
+import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 import DSplitter from "./DSplitter.vue";
@@ -221,7 +222,8 @@ function cutTip(event: MouseEvent, text: string, render: () => ReturnType<typeof
   </div>
   <div v-else-if="browser.loadingStructure" class="d-empty"><span class="d-spinner d-big" /></div>
   <div v-else class="d-empty">
-    <span v-if="browser.structureError" class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.structureError.message }}</span>
+    <DatabaseLoginError v-if="browser.structureError?.databaseLogin" :problem="browser.structureError.databaseLogin" />
+    <span v-else-if="browser.structureError" class="d-error-text" style="user-select: text; white-space: pre-wrap">{{ browser.structureError.message }}</span>
     <div class="d-row">
       <button v-if="browser.structureError?.kind === 'tunnel' && browser.structureError.tunnel === 'disconnected'" class="d-btn" @click="browser.connect()">Connect</button>
       <McpLoginAction :error="browser.structureError" button />
