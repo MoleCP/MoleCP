@@ -195,3 +195,31 @@ with it Win32-OpenSSH takes a refused address for connected and never tries the 
 addresses keep the 10 s, a timeout set in the connection stays as it is. **Claude Desktop** as a package keeps its
 `%APPDATA%` copy in `Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming` (`registration::claude_store_config`).
 **Unlock:** `Auth::open_unlocked` handles one request at a time on every OS; who waited takes the first answer.
+
+## Addendum 2026-12-24 – one running app, a login test in CI
+**One app per user.** Nothing prevented a second start on Windows – nor on Linux (seen there 2026-12-07); only macOS'
+`LaunchServices` does. A second app shared the settings file and had neither askpass nor MCP sockets. Now the first app
+serves the endpoint `instance` (`molecp_platform::instance`, same pipe / socket layer and same-user checks as askpass –
+no new dependency, not `tauri-plugin-single-instance`); a later start asks it to show its window and ends before it
+touches settings, sockets, tray or web view (`app/src/instance.rs`, called first in `main`).
+- **Who is first:** Windows `FILE_FLAG_FIRST_PIPE_INSTANCE` (atomic, gone with the process); Linux a lock file
+  `<socket>.lock` (released by the kernel, also after a crash) – probing and replacing a stale socket file is not atomic.
+- **Starting:** requests wait until the running app is up. **Quitting** (Reset, update, slow tunnels): it says so, the
+  new start waits for the end of that process and then runs itself. **Crashed:** the connection ends, the new start
+  takes over.
+- **Hanging:** "shown" is answered only after the main thread got to it. No answer within 20 s → a question (system
+  message box / GTK dialog, "No" preselected): end it and start again. Only the user decides, and only a process of
+  the same program is ended. The time limit decides nothing about security.
+- **Check impossible** (no private runtime folder, name taken by another user): the app starts as before, never refused.
+- **Open at login** starts with `--autostart`: beside a running app it does nothing – no window, no question. Entries
+  written before are updated once, only when they are exactly ours.
+- The foreground right of the click is passed on (`AllowSetForegroundWindow`). One app per *user*, not per session: a
+  second Windows session of the same user (Terminal Server) gets no app of its own – like the askpass pipe before.
+- A development build started beside the installed app hands over to it too: quit that one, or on Linux use an own
+  `XDG_RUNTIME_DIR`.
+
+**Login test in CI:** `askpass/tests/login_sshd.rs` (`MOLECP_TEST_SSHD=1`, Windows and Linux jobs) – engine → real `ssh`
+→ real `molecp-askpass` → pipe / socket with peer check → two real `sshd` run as the user: pinned host keys, wrong / right /
+remembered passphrase, jump host, tunnel, Test Login, wrong pin, cancelled dialog. `sshd -D` on a port instead of
+`sshd -i`: the engine renders no free `ProxyCommand`. The workflow fails when `sshd.exe` is missing. Not covered:
+server passwords, one-time codes, security keys, mounts, the app's dialog windows.
