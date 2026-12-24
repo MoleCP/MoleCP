@@ -292,9 +292,8 @@ Must:
 - [ ] Real use with a security key: PIN retries, cancel, key removed, mount login; network change, sleep / wake.
 - [ ] In the app: Data tab with MySQL / PostgreSQL / SQLite, OAuth logins, Monitor, access dialogs of AI assistants.
 - [ ] Windows 10 22H2 (built-in ssh 8.1 → Requirements, `OpenSSH.Preview`) – or name Windows 11 only.
-- [ ] An automated end-to-end login on the CI runner (own `sshd.exe`, askpass, pinned key): unit tests were green
-      while no login worked. Written 2026-12-24 (`askpass/tests/login_sshd.rs`), green on Linux – tick it after the first
-      green Windows job.
+- [x] An automated end-to-end login on the CI runner (own `sshd.exe`, askpass, pinned key): unit tests were green
+      while no login worked. `askpass/tests/login_sshd.rs`, green on the Windows runner since 2026-12-24.
 - [ ] Release workflow: `needs.windows.result == 'success'`, job and notes without "preview".
 Should (decide, can also be named as a limit):
 - [ ] Notifications (WinRT, `windows` crate as a direct dependency – needs the user's OK, ADR 0001).

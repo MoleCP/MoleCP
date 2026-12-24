@@ -293,11 +293,21 @@ enum Handover {
 }
 
 fn hand_over(path: &Path, request: Request, patience: Duration) -> Handover {
-    let mut stream = match peer::connect_own(path) {
-        Ok(stream) => stream,
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Handover::Refused(e.to_string()),
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => return Handover::NoAnswer(None),
-        Err(_) => return Handover::Gone,
+    let end = Instant::now() + patience;
+    let mut stream = loop {
+        match peer::connect_own(path) {
+            Ok(stream) => break stream,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Handover::Refused(e.to_string()),
+            // Windows: the pipe is busy while other starts take their turn – several at the same moment used up the
+            // tries of one connect within milliseconds (CI 2026-12-24). Only a pipe that stays busy is no answer.
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                if Instant::now() >= end {
+                    return Handover::NoAnswer(None);
+                }
+                std::thread::sleep(PAUSE);
+            }
+            Err(_) => return Handover::Gone,
+        }
     };
     let pid = peer::peer_pid(&stream);
     if let Some(pid) = pid {
