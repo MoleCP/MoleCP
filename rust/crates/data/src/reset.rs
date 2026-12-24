@@ -233,7 +233,7 @@ pub fn plan(level: Level, ctx: &Context) -> Plan {
                 });
             };
             folder(
-                "Connections, monitor checks, glossary and data catalog",
+                "Connections (with earlier versions), monitor checks, glossary and data catalog",
                 vec![p.data_dir.clone()],
             );
             if p.config_dir != p.data_dir {
@@ -580,6 +580,10 @@ mod tests {
     /// Every file the app writes, plus foreign files next to them that must stay.
     fn populate(h: &Path) {
         write(&h.join("data/molecp/connections.yaml"), "format: molecp-connections\n");
+        write(
+            &h.join("data/molecp/connection-versions/1766577600123-import.yaml"),
+            "format: molecp-connections\n",
+        );
         write(&h.join("data/molecp/catalog/db1.json"), "{}");
         write(&h.join("data/molecp/catalog/filecat-files@a.json"), "{}");
         write(&h.join("data/molecp/catalog/mcp-1@common.json"), "{}");
@@ -654,6 +658,11 @@ mod tests {
             "tool caches stay"
         );
         assert!(h.join("data/molecp/connections.yaml").exists() && h.join("config/molecp/settings.json").exists());
+        assert!(
+            h.join("data/molecp/connection-versions/1766577600123-import.yaml")
+                .exists(),
+            "versions cannot be rebuilt (ADR 0078)"
+        );
         assert_eq!(
             std::fs::metadata(h.join("state/molecp/log/tunnel-a.log"))
                 .unwrap()

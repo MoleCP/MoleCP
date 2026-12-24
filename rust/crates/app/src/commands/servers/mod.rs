@@ -32,12 +32,16 @@ pub mod secrets;
 pub mod settings;
 pub mod ssh_export;
 pub mod ssh_import;
+pub mod versions;
 
 /// Command names handled by this module (must match `tauri::generate_handler!` below).
 pub const COMMANDS: &[&str] = &[
     "connections_drafts",
     "connections_validate",
     "connections_save",
+    "connections_versions",
+    "connections_version_diff",
+    "connections_version_restore",
     "connections_import_pick",
     "connections_import_review",
     "connections_import_apply",
@@ -168,6 +172,9 @@ pub fn handler() -> Handler {
         editor::connections_drafts,
         editor::connections_validate,
         editor::connections_save,
+        versions::connections_versions,
+        versions::connections_version_diff,
+        versions::connections_version_restore,
         editor::connections_import_pick,
         editor::connections_import_review,
         editor::connections_import_apply,

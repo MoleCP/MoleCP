@@ -8,6 +8,7 @@ use molecp_core::connections::{self, ConnectionsFile, FileScope};
 use molecp_core::models::{ServerEntry, source_server_id};
 use molecp_core::sharing::{self, Decision, ImportAction};
 use molecp_core::text::{has_control_characters, trim_blank};
+use molecp_core::versions::Reason;
 use molecp_engine::login_test::LoginTestResult;
 use molecp_engine::servers::View;
 use molecp_engine::settings::{DatabaseLogin, Settings};
@@ -39,7 +40,7 @@ pub fn store_path() -> PathBuf {
     molecp_platform::paths::data_dir().join("connections.yaml")
 }
 
-fn payload(core: &AppCore) -> DraftsPayload {
+pub(super) fn payload(core: &AppCore) -> DraftsPayload {
     let catalog = core.catalog();
     let teams: BTreeSet<String> = catalog
         .file
@@ -122,13 +123,21 @@ pub async fn connections_validate(drafts: Vec<ConnectionDraft>) -> BTreeMap<Stri
     drafts::validate(&drafts)
 }
 
-/// Writes connections.yaml (atomically, 0600), applies renames and reloads.
+/// Writes connections.yaml (atomically, 0600, the former file stays as a version), applies renames and reloads.
+/// `imported`: the drafts hold an import – the version says so.
 #[tauri::command]
-pub async fn connections_save(app: AppHandle, drafts: Vec<ConnectionDraft>) -> CmdResult<DraftsPayload> {
+pub async fn connections_save(
+    app: AppHandle,
+    drafts: Vec<ConnectionDraft>,
+    imported: Option<bool>,
+) -> CmdResult<DraftsPayload> {
+    let reason = if imported.unwrap_or_default() {
+        Reason::Imported
+    } else {
+        Reason::Edited
+    };
     blocking(app, move |core, _| {
         let text = drafts::render_checked(&drafts, molecp_platform::ids::new_uuid)?;
-        let target = store_path();
-        molecp_platform::fs::write_private(&target, text.as_bytes()).map_err(|e| format!("{}: {e}", tilde(&target)))?;
         let before: Vec<String> = core
             .catalog()
             .file
@@ -137,8 +146,7 @@ pub async fn connections_save(app: AppHandle, drafts: Vec<ConnectionDraft>) -> C
             .map(|c| c.name().to_owned())
             .collect();
         let renames = drafts::renames(&drafts, &before);
-        core.update_settings(|s| apply_renames(s, &renames));
-        core.reload_servers();
+        core.access.store_connections(&text, &renames, reason)?;
         Ok(payload(core))
     })
     .await
