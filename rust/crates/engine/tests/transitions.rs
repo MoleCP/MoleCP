@@ -376,7 +376,7 @@ fn drops_behind_one_jump_host_are_one_message() {
     assert_eq!(first[0].title, "Connection through Jump lost – 2 tunnels ended");
     assert!(first[0].cause.starts_with("Cause unclear"), "{}", first[0].cause);
     let TunnelStatus::Failed { message, hint } = e.tunnel_state("s1") else {
-        panic!("{:?}", e.tunnel_state("s1"))
+        unreachable!()
     };
     assert_eq!(message, "Connection to s1+mysql closed by remote host.");
     assert_eq!(hint.as_deref(), Some("lost together with other tunnels through Jump"));
