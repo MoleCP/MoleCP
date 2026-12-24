@@ -89,3 +89,24 @@ differently", "don't lose per-module favorites or several file browser targets",
   panel); a detail view per connection.
 
 Superseded in part by ADR 0072 (2026-12-22): buttons always visible, details pane, filter bar, favorites as tiles.
+
+## Addendum 2026-12-24: palette with Recent, tables and saved queries
+Asked by the user from a list of proposals (backlog → Navigation).
+- **Recent:** an empty palette starts with the up to 6 entries used last in it. `ui.paletteRecent` holds up to 20 entry
+  ids, newest first – never a search text. Entries that end or lock something (`PaletteEntry.ends`: Disconnect,
+  Unmount, Lock Now, Lock and disconnect) are neither remembered nor listed there: Return runs the first row right after
+  ⌘K. An id whose connection, favorite, table or query is gone is not shown and leaves the list at the next use.
+- **Ranking** (`lib/paletteSearch.ts`): typed name = entry (or its connection, a table without its schema) → every word
+  starts a word of the title → all words in the title → only in host, group, port. "Used last" decides only inside
+  one of these levels. The group of the best match comes first; every group is capped ("12 of 340").
+- **Tables and saved queries** come from the search of the Data page's picker (`lib/dataSearch.ts`, `loadSearch`), only
+  for its sources (ticked for Connect or active). A connection's name alone does not list its tables. They are read
+  when a text is typed or Recent holds one – files of this computer, no login, no secret store, no connection. Tables
+  of remote MCP servers are not in that index. Rows that arrive while the user types never change the chosen entry.
+- **Opening** goes through `openTabRequest` (like `openRequest` / `openTableRequest`): the tab that shows the table or
+  query already, else a new one. A query is shown, never run; a table is read as if chosen in the picker – with its
+  tunnel down the page asks to connect.
+- **Prefixes** `>` actions, `#` tables and queries, `/` pages, named in the palette's foot. No `@` for connections: a
+  connection's name finds its actions first anyway.
+- Rejected: a new backend command for the search (the index of the picker is enough: 20,000 tables rank in ≤ 25 ms in
+  the web view); sharing the ranking with the menu bar panel, which lists connections as rows of their own.
