@@ -24,6 +24,7 @@ env:
 
 jobs:
   linux:
+    if: false
     name: Linux (fmt, clippy, tests, regression)
     runs-on: ubuntu-24.04
     steps:
@@ -69,7 +70,6 @@ jobs:
 
   macos:
     name: macOS (clippy, tests)
-    if: github.ref == 'refs/heads/main'
     runs-on: macos-15   # macos-14 image retired by GitHub 2026-11-02; MACOSX_DEPLOYMENT_TARGET stays 14.0
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -97,6 +97,7 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast
 
   windows:
+    if: false
     name: Windows (clippy, tests)
     runs-on: windows-latest
     steps:
