@@ -130,6 +130,40 @@ impl EngineAccess {
     }
 }
 
+impl EngineAccess {
+    /// Writes connections.yaml and applies it: the current file is kept as a version (ADR 0082), settings follow the
+    /// renamed connections, the servers are reloaded. Every save of the app ends here – the editor, an import, an
+    /// applied AI proposal, a restored version. `text`: rendered and checked by the caller.
+    pub fn store_connections(
+        &self,
+        text: &str,
+        renames: &std::collections::BTreeMap<String, String>,
+        reason: molecp_core::versions::Reason,
+    ) -> Result<(), String> {
+        if self.frozen.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("A reset is running – nothing is saved.".into());
+        }
+        let target = crate::commands::servers::editor::store_path();
+        molecp_engine::connection_store::write(&target, text, reason)?;
+        self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
+        let catalog = Catalog::load(&target);
+        self.auth.update_servers(&catalog.servers);
+        self.engine.set_catalog(catalog);
+        // set_catalog dropped selections of removed servers – save that right away
+        self.update(&mut |_| {});
+        Ok(())
+    }
+
+    /// Tells the windows that connections.yaml changed outside their editor: the Connections page reloads, or warns
+    /// while it has unsaved edits.
+    pub fn connections_changed(&self, reason: molecp_core::versions::Reason) {
+        let _ = self.app.emit(
+            "engine",
+            serde_json::json!({ "kind": "connectionsChanged", "reason": reason.as_str() }),
+        );
+    }
+}
+
 impl TunnelInfo for EngineAccess {
     fn servers(&self) -> Arc<Catalog> {
         Arc::new(self.engine.catalog())
@@ -172,32 +206,19 @@ impl TunnelInfo for EngineAccess {
         self.engine.connection_blocker()
     }
     /// A configuration change an AI assistant proposed and the user applied (ADR 0065): written like the editor's
-    /// Save – checked by reading the text back, renames followed, servers reloaded – then the windows are told
-    /// (`connectionsChanged`: the Connections page reloads, or warns while it has unsaved edits).
+    /// Save – checked by reading the text back, then [`EngineAccess::store_connections`] – and the windows are told.
     fn save_connections(
         &self,
         file: &molecp_core::connections::ConnectionsFile,
         renames: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {
-        if self.frozen.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err("A reset is running – nothing is saved.".into());
-        }
         let mut file = file.clone();
         file.fill_ids(molecp_platform::ids::new_uuid);
         let text = molecp_core::connections::render(&file);
         molecp_core::connections::load(&text).map_err(|e| format!("The connections could not be written: {e}"))?;
-        let target = crate::commands::servers::editor::store_path();
-        molecp_platform::fs::write_private(&target, text.as_bytes())
-            .map_err(|e| format!("{}: {e}", target.display()))?;
-        self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
-        let catalog = Catalog::load(&target);
-        self.auth.update_servers(&catalog.servers);
-        self.engine.set_catalog(catalog);
-        // set_catalog dropped selections of removed servers – save that right away (like `reload_servers`)
-        self.update(&mut |_| {});
-        let _ = self
-            .app
-            .emit("engine", serde_json::json!({ "kind": "connectionsChanged" }));
+        let reason = molecp_core::versions::Reason::AiProposal;
+        self.store_connections(&text, renames, reason)?;
+        self.connections_changed(reason);
         Ok(())
     }
 }
@@ -663,15 +684,6 @@ impl AppCore {
     /// Changes + saves the settings (applied immediately everywhere).
     pub fn update_settings(&self, mut change: impl FnMut(&mut Settings)) -> Settings {
         self.access.update(&mut change)
-    }
-
-    /// Reloads connections.yaml (after a save or import).
-    pub fn reload_servers(&self) {
-        let catalog = Catalog::load(&crate::commands::servers::editor::store_path());
-        self.auth.update_servers(&catalog.servers);
-        self.engine.set_catalog(catalog);
-        // set_catalog dropped selections of removed servers – save that right away
-        self.update_settings(|_| {});
     }
 
     /// Reset (ADR 0039) "Clear Cache & Config" began: settings are no longer saved.

@@ -3,6 +3,7 @@
 
 pub mod browser;
 pub mod config;
+pub mod connection_store;
 pub mod drops;
 mod engine;
 pub mod events;

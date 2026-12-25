@@ -349,7 +349,12 @@ fn read_line(stream: &mut LocalStream, limit: Duration) -> io::Result<Option<Str
         if left.is_zero() {
             return Err(timed_out());
         }
-        stream.set_read_timeout(Some(left))?;
+        match stream.set_read_timeout(Some(left)) {
+            // macOS refuses options of a socket whose other side closed already – its answer is still in the buffer,
+            // and reading it never blocks (macOS CI 2026-12-25: the answer was dropped and asked for again and again)
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput => {}
+            set => set?,
+        }
         match stream.read(&mut byte) {
             Ok(0) => return Ok(None),
             Ok(_) if byte[0] == b'\n' => return Ok(Some(String::from_utf8_lossy(&line).into_owned())),

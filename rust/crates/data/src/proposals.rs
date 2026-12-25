@@ -1048,6 +1048,20 @@ fn prepare_term(settings: &Settings, add: bool, item: &str, revision: Option<&st
     })
 }
 
+/// A line diff as the web view gets it (`DiffLine` in `ui/src/lib/api.ts`) – the proposal dialog and the versions of
+/// connections.yaml (ADR 0082).
+pub fn line_views(lines: &[Line]) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|l| match l {
+            Line::Same(t) => json!({"state": "same", "text": t}),
+            Line::Added(t) => json!({"state": "added", "text": t}),
+            Line::Removed(t) => json!({"state": "removed", "text": t}),
+            Line::Gap(n) => json!({"state": "gap", "count": n}),
+        })
+        .collect()
+}
+
 impl Prepared {
     fn target(&self) -> String {
         format!("{} · {}", self.area.title(), self.name)
@@ -1084,17 +1098,7 @@ impl Prepared {
                 })
             })
             .collect();
-        let lines: Vec<Value> = self
-            .diff
-            .lines
-            .iter()
-            .map(|l| match l {
-                Line::Same(t) => json!({"state": "same", "text": t}),
-                Line::Added(t) => json!({"state": "added", "text": t}),
-                Line::Removed(t) => json!({"state": "removed", "text": t}),
-                Line::Gap(n) => json!({"state": "gap", "count": n}),
-            })
-            .collect();
+        let lines = line_views(&self.diff.lines);
         let option = match (&self.apply, self.diff.kind) {
             (Apply::Connection { .. }, ChangeKind::Add) => {
                 json!({"label": "Use in Connect and the menu bar", "value": true})

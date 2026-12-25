@@ -2,7 +2,7 @@
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api, type ApiAuthKind, type ApiDraft, type LogDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft } from "../lib/api";
+import { api, type ApiAuthKind, type ApiDraft, type LogDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft, type VersionReason } from "../lib/api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { useOverview } from "./overview";
 import { useSettings } from "./settings";
@@ -248,12 +248,19 @@ export const useConnections = defineStore("connections", () => {
   const message = ref<{ title: string; text: string } | null>(null);
   const teamFilter = ref<string>("");
 
+  /** The drafts hold an import: the version kept by the next save says so (ADR 0082). */
+  let importPending = false;
+  /** A change worth an "Undo…" next to the Save button (the last import, AI proposal or restore) – cleared by the next edit
+   *  that is saved. */
+  const undoable = ref<VersionReason | null>(null);
+
   function applyPayload(p: { drafts: ConnectionDraft[]; savedNames: string[]; storePath: string; teams: string[] }) {
     drafts.value = p.drafts;
     savedNames.value = p.savedNames;
     storePath.value = p.storePath;
     teams.value = p.teams;
     dirty.value = false;
+    importPending = false;
     loaded.value = true;
   }
 
@@ -440,7 +447,9 @@ export const useConnections = defineStore("connections", () => {
         return identity && name ? [{ name, identity }] : [];
       });
       const before = drafts.value;
-      applyPayload(await api.connectionsSave(drafts.value));
+      const imported = importPending;
+      applyPayload(await api.connectionsSave(drafts.value, imported));
+      undoable.value = imported ? "import" : null;
       keepDraftIds(before);
       pendingIdentities.value = {};
       for (const a of assign) {
@@ -512,23 +521,45 @@ export const useConnections = defineStore("connections", () => {
     };
   }
 
-  /** connections.yaml changed outside the editor (an applied AI proposal, ADR 0065): reload – or warn while the user
-   *  has unsaved edits, which would undo that change when saved. */
-  function savedElsewhere() {
-    if (!loaded.value) return;
+  /** Restores an earlier version (ADR 0082): saved like an edit. Unsaved drafts are replaced – the dialog asks first. */
+  let restoring = false;
+  async function restoreVersion(id: string) {
+    restoring = true;
+    busy.value = true;
+    try {
+      const keep = selected.value?.originalName ?? null;
+      applyPayload(await api.connectionsVersionRestore(id));
+      pendingIdentities.value = {};
+      undoable.value = "restore";
+      selectedId.value = drafts.value.find((d) => d.originalName === keep)?.id ?? drafts.value[0]?.id ?? null;
+      await validate();
+      void useOverview().refresh();
+    } finally {
+      restoring = false;
+      busy.value = false;
+    }
+  }
+
+  /** connections.yaml changed outside the editor (an applied AI proposal, ADR 0065; a version restored in another
+   *  window, ADR 0082): reload – or warn while the user has unsaved edits, which would undo that change when saved. */
+  function savedElsewhere(reason: VersionReason) {
+    // the own restore: its answer brings the drafts
+    if (!loaded.value || restoring) return;
+    undoable.value = reason;
     if (!dirty.value) {
       void reset();
       return;
     }
     message.value = {
       title: "Connections changed",
-      text: "An AI assistant's proposal was applied while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.",
+      text: `${reason === "restore" ? "An earlier version of the connections was restored" : "An AI assistant's proposal was applied"} while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.`,
     };
   }
 
   /** Merged drafts from the import dialog – saved right away when valid. */
   async function applyImport(merged: ConnectionDraft[]) {
     drafts.value = merged;
+    importPending = true;
     selectedId.value = selected.value?.id ?? drafts.value.find((d) => !d.jumpHost)?.id ?? drafts.value[0]?.id ?? null;
     touch();
     await validate();
@@ -551,6 +582,6 @@ export const useConnections = defineStore("connections", () => {
     hostKeyMark, markHostKey, loginMark,
     jumpAliases, allGroups, allTeams, teamFilter, unassignedCount, renameTeam,
     reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
-    duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, pin,
+    duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, restoreVersion, undoable, pin,
   };
 });
