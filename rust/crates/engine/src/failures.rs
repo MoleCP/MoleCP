@@ -229,8 +229,9 @@ impl Engine {
                     .lock()
                     .drops
                     .notices
+                    .shown
                     .iter()
-                    .flat_map(|n| n.servers.clone())
+                    .flat_map(|n| n.notice.servers.clone())
                     .collect();
                 self.dismiss_drop_notices(&all);
             }

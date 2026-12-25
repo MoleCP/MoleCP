@@ -279,12 +279,14 @@ async function unlockWaiting() {
 const attention = computed(() => {
   const list: AttentionRow[] = [];
   const waiting = d.value?.waitingForUnlock ?? [];
+  // dropped together: what they share is the cause worth naming (ADR 0020 addendum 3)
+  const waitingGroup = d.value?.dropGroups.find((g) => waiting.every((k) => g.keys.includes(k)));
   if (waiting.length) {
     list.push({
       key: "unlock", icon: "lock", color: "var(--orange)", page: "connect",
       text: waiting.length === 1 ? `${waiting[0]?.replace("+", " · ")} waits for the unlock` : `${waiting.length} tunnels wait for the unlock`,
-      detail: "Dropped while the saved values are locked",
-      tip: `${waiting.join("\n")}\nOpens Connect`,
+      detail: waitingGroup && waiting.length > 1 ? waitingGroup.title : "Dropped while the saved values are locked",
+      tip: `${waitingGroup && waiting.length > 1 ? `${waitingGroup.cause}\n` : ""}${waiting.join("\n")}\nOpens Connect`,
       action: { label: "Unlock", tip: "Unlock the saved values and reconnect", disabled: unlocking.value, run: () => void unlockWaiting() },
     });
   }
@@ -296,6 +298,12 @@ const attention = computed(() => {
         action: { label: c.checking ? "Checking…" : "Check now", tip: "Run this check again right away", disabled: c.checking, run: () => void o.run(() => api.monitorCheckNow(c.id)) },
       });
     }
+  }
+  for (const g of dropGroups.value) {
+    list.push({
+      key: `drop:${g.keys.join()}`, text: g.title, detail: `${g.keys.length} tunnels · ${g.cause}`, tip: `${g.title}\n${g.cause}\n${g.keys.map((k) => k.replace("+", " · ")).join("\n")}\nOpens Connect`, color: "var(--red)", page: "connect",
+      action: { label: "Reconnect", tip: "Connect these tunnels again, one after another", disabled: !!o.blocker, run: () => void o.run(async () => { for (const k of g.keys) await api.connect(k); }) },
+    });
   }
   // ADR 0071: several failed rows – one click tries them all again (a single one has Retry in its row)
   if (failedRows.value.length > 1) {
@@ -314,8 +322,11 @@ const attention = computed(() => {
   return list;
 });
 
+/** Tunnels that dropped together – unless the row about the unlock already stands for one of them. */
+const dropGroups = computed(() => (d.value?.dropGroups ?? []).filter((g) => !g.keys.some((k) => d.value?.waitingForUnlock.includes(k))));
 /** Failed module tunnels that no other row stands for. */
-const failedForwards = (s: ServerView) => s.forwards.filter((f) => f.tunnel.state === "failed" && !d.value?.waitingForUnlock.includes(f.key));
+const failedForwards = (s: ServerView) =>
+  s.forwards.filter((f) => f.tunnel.state === "failed" && !d.value?.waitingForUnlock.includes(f.key) && !dropGroups.value.some((g) => g.keys.includes(f.key)));
 /** Rows with a failed tunnel or mount (`Retry all` – ADR 0071). */
 const failedRows = computed(() =>
   o.servers.filter((s) => (s.forwards.length ? failedForwards(s).length > 0 : s.tunnel.state === "failed") || s.mount.state === "failed"),
