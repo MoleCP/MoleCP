@@ -374,6 +374,31 @@ fn mcp_source_is_disconnected_until_connected() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The log lines without call id, time, process id and duration – everything else stays to be checked.
+fn without_run_numbers(lines: &str) -> String {
+    lines
+        .lines()
+        .map(|line| {
+            let mut entry: Value = serde_json::from_str(line).unwrap();
+            for key in ["id", "time", "session", "ms"] {
+                entry.as_object_mut().unwrap().remove(key);
+            }
+            entry.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn run_numbers_are_no_answer_content() {
+    // the entry of the failed run, and one that really names the port
+    let time =
+        r#"{"id":"1428-1798152403364","time":1798152403399,"session":3399,"tool":"query","ms":3399,"bytes":132}"#;
+    assert!(time.contains("3399") && !without_run_numbers(time).contains("3399"));
+    let leak = r#"{"id":"1-2","time":3,"session":4,"tool":"query","error":"127.0.0.1:3399","ms":5}"#;
+    assert!(without_run_numbers(leak).contains("3399"));
+}
+
 /// MCP activity log (ADR 0040): the stdio loop announces each call, the app attaches what it executed, the day file
 /// holds requests and outcome – never the answer text. Off = nothing written.
 #[test]
@@ -427,8 +452,10 @@ fn activity_log_records_requests_not_answers() {
     let days = log.days();
     assert_eq!(days.len(), 1);
     let text = std::fs::read_to_string(dir.join("log").join(format!("mcp-{}.jsonl", days[0].day))).unwrap();
+    // without the numbers that differ from run to run: a time ending in 3399 looked like the port (Windows CI, 2026-12-24)
+    let recorded = without_run_numbers(&text);
     assert!(
-        !text.contains("disconnected") && !text.contains("3399"),
+        !recorded.contains("disconnected") && !recorded.contains("3399"),
         "no answer content: {text}"
     );
     let mut entries = log.day(&days[0].day, None, 10);
