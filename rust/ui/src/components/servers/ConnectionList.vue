@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { useDragSort } from "../../lib/dragSort";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
 import { useOverview } from "../../stores/overview";
-import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleForTeam, moduleScope, moduleSummary, titleOf, useConnections } from "../../stores/connections";
+import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleForTeam, moduleScope, moduleSummary, titleOf, unassigned, useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
@@ -52,6 +52,7 @@ const rowIcon = (d: ConnectionDraft) =>
 function moduleTip(d: ConnectionDraft, m: ModuleDraft): string {
   const info = MODULE_INFO[m.type];
   const teams = m.ownTeams && moduleScope(d, m) === "team" ? [`Only for team${m.teams.length === 1 ? "" : "s"} ${m.teams.join(", ")}`] : [];
+  if (unassigned(d, m)) teams.push("No team yet – in no single team's export");
   return [m.name ? `${info.title} “${m.name}”` : info.title, ...moduleSummary(d, m), ...teams].join("\n");
 }
 /** Team filter (ADR 0063): modules of other teams – and personal ones – are dimmed, so the row keeps its shape. */
@@ -136,7 +137,7 @@ const chips = (d: ConnectionDraft) => d.modules;
               class="chip"
               :class="{ personal: moduleScope(d, m) === 'personal', off: moduleOff(d, m), other: otherTeam(d, m) }"
               v-tip="moduleOff(d, m) ? `${moduleTip(d, m)}\nSwitched off on this computer` : moduleTip(d, m)"
-            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'api' || m.type === 'folder' || m.type === 'logs'">{{ m.name }}</span><span v-if="m.ownTeams && moduleScope(d, m) === 'team' && m.teams.length" class="mteams">· {{ m.teams.join(", ") }}</span></span>
+            ><Icon :name="MODULE_INFO[m.type].icon" :size="11" /><span v-if="m.type === 'database' || m.type === 'forward' || m.type === 'mcp' || m.type === 'api' || m.type === 'folder' || m.type === 'logs'">{{ m.name }}</span><span v-if="m.ownTeams && moduleScope(d, m) === 'team' && m.teams.length" class="mteams">· {{ m.teams.join(", ") }}</span><span v-else-if="unassigned(d, m)" class="orange">· no team</span></span>
             <span v-for="t in d.teams" :key="`t-${t}`" class="chip team" v-tip="`Team ${t}`"><Icon name="tag" :size="11" />{{ t }}</span>
           </span>
         </div>

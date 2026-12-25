@@ -988,6 +988,7 @@ fn servers_file(c: &mut Checks) {
     connections_file(c);
     sharing_rules(c);
     module_teams(c);
+    unassigned_modules(c);
     tunnel_keys(c);
 }
 
@@ -1138,6 +1139,77 @@ fn module_teams(c: &mut Checks) {
     c.expect(
         connections::load(&text).is_ok_and(|f| connections::render(&f) == text && f == store),
         "module teams: round trip",
+    );
+}
+
+/// Modules nobody chose teams for yet (ADR 0078): never in one team's file, in a file without team filter still marked.
+fn unassigned_modules(c: &mut Checks) {
+    use crate::connections::FileScope;
+    use crate::sharing::{Decision, export, merge, review};
+    let file = |body: &str| format!("format: molecp-connections\nversion: 1\nconnections:\n{body}");
+    let head = "- id: A\n  name: a\n  teams:\n    - finance\n    - sales\n  host: a\n  modules:\n";
+    let new = "    - type: database\n      name: new\n      unassigned: yes\n      engine: mysql\n\
+               \x20     local-port: 33101\n      target: 127.0.0.1:3306\n";
+    let Ok(store) = connections::load(&file(&format!("{head}    - type: terminal\n{new}"))) else {
+        c.expect(false, "unassigned module: fixture loads");
+        return;
+    };
+    let all: std::collections::HashSet<String> = ["A".to_owned()].into();
+    let keys = |f: &connections::ConnectionsFile| -> Vec<String> {
+        f.connections
+            .iter()
+            .flat_map(|x| x.modules.iter().map(|m| m.kind.device_key()))
+            .collect()
+    };
+    let for_team = |t: &str| export(&store.connections, &all, FileScope::Team, Some(t.into()), Some(t));
+    c.expect(
+        keys(&for_team("finance")) == [":terminal"] && keys(&for_team("sales")) == [":terminal"],
+        "unassigned module: in no team's export",
+    );
+    let everything = export(&store.connections, &all, FileScope::Team, None, None);
+    c.expect(
+        keys(&everything) == [":terminal", "new"] && everything.connections[0].modules[1].unassigned,
+        "unassigned module: a file without team filter takes it, still unassigned",
+    );
+    let finance = for_team("finance");
+    let merged = merge(&store, &finance, &[Decision::Import]);
+    c.expect(
+        merged.connections[0].modules == store.connections[0].modules && merged.problem().is_none(),
+        "unassigned module: importing one team's file keeps it and assigns nothing",
+    );
+    c.expect(
+        review(&store, &finance)
+            .iter()
+            .any(|r| r.kept.iter().any(|k| k.contains("new") && k.contains("no team yet"))),
+        "unassigned module: the import review names it",
+    );
+    c.expect(
+        store.connections[0]
+            .module_teams_map()
+            .get("new")
+            .is_some_and(Vec::is_empty),
+        "unassigned module: hidden by the panel's team filter",
+    );
+    let only_new = connections::load(&file(&format!("{head}{new}")));
+    c.expect(
+        only_new.is_ok_and(|f| {
+            export(&f.connections, &all, FileScope::Team, None, Some("sales"))
+                .connections
+                .is_empty()
+        }),
+        "unassigned module: a connection with nothing else stays out of a team's export",
+    );
+    let rejected = |module: &str| connections::load(&file(&format!("{head}{module}"))).is_err();
+    c.expect(
+        rejected("    - type: terminal\n      unassigned: yes\n      teams:\n        - sales\n")
+            && rejected("    - type: terminal\n      unassigned: yes\n      scope: personal\n")
+            && rejected("    - type: terminal\n      unassigned: maybe\n"),
+        "unassigned module: not together with teams or personal, only yes / no",
+    );
+    let text = connections::render(&store);
+    c.expect(
+        connections::load(&text).is_ok_and(|f| connections::render(&f) == text && f == store),
+        "unassigned module: round trip",
     );
 }
 

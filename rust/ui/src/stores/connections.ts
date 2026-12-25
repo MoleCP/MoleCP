@@ -14,11 +14,35 @@ export const aliases = (d: ConnectionDraft) => d.aliasList.map((a) => a.trim()).
 export const titleOf = (d: ConnectionDraft) => aliases(d)[0] ?? "(unnamed)";
 export const keyList = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 export const moduleScope = (d: ConnectionDraft, m: ModuleDraft) => (m.scope === "inherit" ? d.scope : m.scope);
-/** Teams of a module after inheritance (ADR 0063): its own (`ownTeams`), else all of the connection's. */
-export const moduleTeams = (d: ConnectionDraft, m: ModuleDraft): string[] => (m.ownTeams ? m.teams : d.teams);
+/** Teams of a module after inheritance (ADR 0063): its own (`ownTeams`), else all of the connection's – none while nobody
+ *  chose them (`unassigned`, ADR 0078). */
+export const moduleTeams = (d: ConnectionDraft, m: ModuleDraft): string[] => (m.unassigned ? [] : m.ownTeams ? m.teams : d.teams);
 /** Is the module part of `team`'s export? Team modules whose (inherited) teams name it. */
 export const moduleForTeam = (d: ConnectionDraft, m: ModuleDraft, team: string) =>
   moduleScope(d, m) === "team" && moduleTeams(d, m).includes(team);
+/** A team module nobody chose teams for yet (ADR 0078) – in no single team's export. */
+export const unassigned = (d: ConnectionDraft, m: ModuleDraft) => m.unassigned && moduleScope(d, m) === "team";
+/** Teams side by side in the team matrix; further ones are picked from its team list. */
+export const MAX_TEAM_COLUMNS = 4;
+/** "All teams" on – or off: the same teams spelled out, so it no longer grows with the connection. */
+export function setAllTeams(d: ConnectionDraft, m: ModuleDraft, on: boolean) {
+  m.unassigned = !on && !d.teams.length;
+  m.ownTeams = !on && d.teams.length > 0;
+  m.teams = on ? [] : [...d.teams];
+}
+/** One team on or off. Without the last team the module is unassigned – never for all teams again (ADR 0063, 0078). */
+export function setModuleTeam(d: ConnectionDraft, m: ModuleDraft, team: string, on: boolean) {
+  const now = moduleTeams(d, m);
+  if (on === now.includes(team)) return;
+  const order = [...d.teams, ...now.filter((t) => !d.teams.includes(t))];
+  const next = order.filter((t) => (t === team ? on : now.includes(t)));
+  m.unassigned = next.length === 0;
+  m.ownTeams = next.length > 0;
+  m.teams = next;
+}
+export function copyTeams(from: ModuleDraft, to: ModuleDraft) {
+  Object.assign(to, { unassigned: from.unassigned, ownTeams: from.ownTeams, teams: [...from.teams] });
+}
 export const hasPersonal = (d: ConnectionDraft) => d.scope === "personal" || d.modules.some((m) => moduleScope(d, m) === "personal");
 
 /** One icon per module type – the same in the list, Connect, the panel and the Data tab (rules/00). */
@@ -128,7 +152,9 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
 
 export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft {
   const m: ModuleDraft = {
-    id: draftId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    id: draftId(), type, scope: "inherit", ownTeams: false, teams: [],
+    // several teams: the module waits for a choice instead of going to all of them (ADR 0078)
+    unassigned: d?.scope === "team" && d.teams.length > 1, name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
@@ -280,6 +306,7 @@ export const useConnections = defineStore("connections", () => {
   const selected = computed(() => drafts.value.find((d) => d.id === selectedId.value) ?? null);
   const jumpAliases = computed(() => drafts.value.filter((d) => d.jumpHost).flatMap(aliases));
   const allTeams = computed(() => [...new Set([...teams.value, ...drafts.value.flatMap((d) => d.teams)])].sort());
+  const unassignedCount = computed(() => drafts.value.reduce((n, d) => n + d.modules.filter((m) => unassigned(d, m)).length, 0));
   const problemList = computed(() =>
     drafts.value.filter((d) => (problems.value[d.id] ?? []).length > 0).map((d) => ({ draft: d, problems: problems.value[d.id] ?? [] })),
   );
@@ -321,6 +348,24 @@ export const useConnections = defineStore("connections", () => {
   function removeGroup(name: string) {
     if (connectionsIn(name).length) return;
     void settingsStore.patch({ extraCategories: extraGroups.value.filter((e) => e !== name) });
+  }
+
+  /** Renames a team on every connection and module (written on Save). Returns why not – `null` = done. An existing name is
+   *  refused: joining two teams would hand each one the other's modules. */
+  function renameTeam(old: string, name: string): string | null {
+    const t = name.trim();
+    if (!t || t === old) return null;
+    if (allTeams.value.includes(t)) return `Team “${t}” exists already.`;
+    if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(t)) return "Team names may only contain letters, digits, “.”, “_” and “-” (not at the start).";
+    const swap = (list: string[]) => list.map((x) => (x === old ? t : x));
+    for (const d of drafts.value) {
+      d.teams = swap(d.teams);
+      for (const m of d.modules) m.teams = swap(m.teams);
+    }
+    teams.value = swap(teams.value);
+    if (teamFilter.value === old) teamFilter.value = t;
+    touch();
+    return null;
   }
 
   // jump host usage
@@ -504,7 +549,7 @@ export const useConnections = defineStore("connections", () => {
   return {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
     hostKeyMark, markHostKey, loginMark,
-    jumpAliases, allGroups, allTeams, teamFilter,
+    jumpAliases, allGroups, allTeams, teamFilter, unassignedCount, renameTeam,
     reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, pin,
   };

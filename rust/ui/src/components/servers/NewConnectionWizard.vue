@@ -5,7 +5,7 @@
 // by Rust like any other draft; "Create" adds it to the list and saves when everything is valid.
 import { computed, ref, watch } from "vue";
 import { api, type ConnectionDraft, type ModuleType } from "../../lib/api";
-import { MODULE_INFO, PRESETS, emptyModule, fromPreset, useConnections, type Preset } from "../../stores/connections";
+import { MAX_TEAM_COLUMNS, MODULE_INFO, PRESETS, emptyModule, fromPreset, setAllTeams, useConnections, type Preset } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import FormSection from "../ui/FormSection.vue";
 import Icon from "../ui/Icon.vue";
@@ -13,6 +13,8 @@ import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Modal from "../ui/Modal.vue";
 import Segmented from "../ui/Segmented.vue";
 import LoginSection from "./LoginSection.vue";
+import TeamGrid from "./TeamGrid.vue";
+import TeamPicker from "./TeamPicker.vue";
 import LoginTestSection from "./LoginTestSection.vue";
 import ModuleEditor from "./ModuleEditor.vue";
 
@@ -119,6 +121,28 @@ function addTeam() {
   const t = newTeam.value.trim();
   if (t && d.value && !d.value.teams.includes(t)) d.value.teams.push(t);
   newTeam.value = "";
+}
+// ADR 0078: modules are added before the teams – with a second team they wait for a choice, with one they simply are its
+watch(
+  () => d.value?.scope === "team" && d.value.teams.length > 1,
+  (several) => {
+    for (const m of d.value?.modules ?? []) {
+      if (several && !m.ownTeams && m.scope !== "personal") m.unassigned = true;
+      if (!several && m.unassigned) m.unassigned = false;
+    }
+  },
+);
+const matrixTeams = computed(() => (d.value?.scope === "team" && d.value.teams.length > 1 ? d.value.teams : []));
+const picked = ref<string[]>([]);
+const columns = computed({
+  get: () => {
+    const kept = matrixTeams.value.filter((t) => picked.value.includes(t));
+    return matrixTeams.value.length > MAX_TEAM_COLUMNS && kept.length ? kept : matrixTeams.value.slice(0, MAX_TEAM_COLUMNS);
+  },
+  set: (v) => (picked.value = v),
+});
+function allForAll() {
+  if (d.value) for (const m of d.value.modules) if (m.scope !== "personal") setAllTeams(d.value, m, true);
 }
 async function create() {
   if (!d.value || !canNext.value) return;
@@ -231,6 +255,11 @@ async function create() {
           <FormRow v-if="ssh && preset !== 'jump'">
             <label class="check"><input v-model="d.jumpHost" type="checkbox" /> <Icon name="branch" :size="13" /> Offer as jump host</label>
           </FormRow>
+        </FormSection>
+        <FormSection v-if="matrixTeams.length && d.modules.length" title="Who gets which module?" footer="A module without a team is in no single team's export – you can choose later.">
+          <FormRow><button class="link" @click="allForAll">Every module for all teams</button></FormRow>
+          <TeamPicker v-if="matrixTeams.length > MAX_TEAM_COLUMNS" v-model="columns" :teams="matrixTeams.map((name) => ({ name }))" wide />
+          <TeamGrid :groups="[{ draft: d, modules: d.modules }]" :columns="columns" />
         </FormSection>
         <FormSection title="Summary">
           <FormRow>

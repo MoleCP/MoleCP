@@ -777,6 +777,8 @@ export interface ModuleDraft {
   /** Teams of the module (ADR 0063): false = all teams of the connection, true = only `teams`. */
   ownTeams: boolean;
   teams: string[];
+  /** Nobody chose its teams yet (ADR 0078): in no single team's export. */
+  unassigned: boolean;
   name: string;
   path: string;
   mount: string;
