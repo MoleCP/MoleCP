@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Connections → Versions… (ADR 0078): left the states of connections.yaml before each change (newest first) with what
+// Connections → Versions… (ADR 0082): left the states of connections.yaml before each change (newest first) with what
 // that change did; right what restoring the selected one would change now. Restore saves like an edit – the current
 // state becomes a version itself. Unsaved edits are never dropped without asking.
 import { computed, onMounted, ref } from "vue";

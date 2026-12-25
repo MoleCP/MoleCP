@@ -47,7 +47,7 @@ const paths = {
   sidebar: "M1.5 2.5h13v11h-13zM5.5 2.5v11",
   eject: "M8 3 13 9H3zM3 12h10",
   refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
-  /** clock with an arrow back – earlier versions (ADR 0078) */
+  /** clock with an arrow back – earlier versions (ADR 0082) */
   history: "M2.6 5.5A6 6 0 1 1 2 8M2.5 2v3.5H6M8 4.8V8l2.3 1.4",
   undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",
   eye: "M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",

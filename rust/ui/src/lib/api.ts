@@ -78,7 +78,7 @@
 //   connections_drafts                                       → DraftsPayload
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
 //   connections_save      { drafts: ConnectionDraft[], imported } → DraftsPayload  (writes connections.yaml, applies renames;
-//                         imported = the drafts hold an import – names the version kept, ADR 0078)
+//                         imported = the drafts hold an import – names the version kept, ADR 0082)
 //   connections_versions                                     → ConnectionVersions  (states before each change, newest first)
 //   connections_version_diff    { id }                       → VersionComparison  (what restoring it would change now)
 //   connections_version_restore { id }                       → DraftsPayload  (saved like an edit, undoable the same way)
@@ -793,6 +793,8 @@ export interface ModuleDraft {
   /** Teams of the module (ADR 0063): false = all teams of the connection, true = only `teams`. */
   ownTeams: boolean;
   teams: string[];
+  /** Nobody chose its teams yet (ADR 0078): in no single team's export. */
+  unassigned: boolean;
   name: string;
   path: string;
   mount: string;
@@ -929,7 +931,7 @@ export interface DraftsPayload {
   /** Team tags in use. */
   teams: string[];
 }
-/** The change that replaced a version of connections.yaml (ADR 0078). */
+/** The change that replaced a version of connections.yaml (ADR 0082). */
 export type VersionReason = "edited" | "import" | "ai" | "restore" | "ids";
 export interface VersionChange {
   name: string;
@@ -1753,7 +1755,7 @@ export interface DiffField {
   /** word diff of a changed value (empty when not useful) */
   words: { state: DiffState; text: string }[];
 }
-/** One line of a YAML line diff (ADR 0065, 0078). */
+/** One line of a YAML line diff (ADR 0065, 0082). */
 export type DiffLine = { state: "same" | "added" | "removed"; text: string } | { state: "gap"; count: number };
 export interface ConfigChange {
   requester: string | null;
@@ -1807,7 +1809,7 @@ export type EngineEvent =
   /** An open dialog has new content (ADR 0076: another request joined). */
   | { kind: "dialogChanged"; id: number }
   | { kind: "progress"; id: string; done: number; total: number }
-  /** connections.yaml changed outside the editor: an applied AI proposal (ADR 0065), a restored version (ADR 0078) */
+  /** connections.yaml changed outside the editor: an applied AI proposal (ADR 0065), a restored version (ADR 0082) */
   | { kind: "connectionsChanged"; reason: VersionReason }
   /** ADR 0065: a proposed connection waits for the editor (`connectionsProposalTake`) */
   | { kind: "connectionsProposal" };

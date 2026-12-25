@@ -181,7 +181,7 @@ const moduleItems = computed<MenuItem[]>(() =>
           m.name = "sqlite";
         }
         d.value.modules.push(m);
-        if (t !== "terminal") editModule(m.id, true);
+        if (t !== "terminal" || m.unassigned) editModule(m.id, true);
         cs.touch();
       },
     })),
@@ -214,6 +214,7 @@ function scope(v: "team" | "personal") {
       m.scope = "inherit";
       m.ownTeams = false; // a personal module is for no team (ADR 0063)
       m.teams = [];
+      m.unassigned = false;
     }
   cs.touch();
 }
@@ -378,13 +379,14 @@ function scope(v: "team" | "personal") {
               <Icon :name="MODULE_INFO[m.type].icon" :size="16" />
               <span class="ttitle grow ellipsis">{{ MODULE_INFO[m.type].title }}<span v-if="m.name" class="muted"> · {{ m.name }}</span></span>
               <Icon v-if="moduleScope(d, m) === 'personal'" name="person" :size="11" class="muted" v-tip="'Personal module'" />
+              <button v-else-if="m.unassigned" class="link small orange row noteam" v-tip="'In no single team\'s export – click to choose its teams'" @click="editModule(m.id, true)"><Icon name="warning" :size="11" />No team</button>
               <span
                 v-else-if="m.ownTeams"
                 class="row tteams"
                 :class="{ orange: m.teams.some((t) => !d.teams.includes(t)) || !m.teams.length }"
                 v-tip="m.teams.some((t) => !d.teams.includes(t)) || !m.teams.length ? 'Its teams are not all teams of this connection – edit the module' : `Only for team ${m.teams.join(', ')} – team exports for other teams leave it out`"
               ><Icon name="tag" :size="11" />{{ m.teams.join(", ") || "no team" }}</span>
-              <button v-if="m.type !== 'terminal' || d.teams.length > 1 || m.ownTeams" class="icon-btn" v-tip="'Edit module'" @click="editModule(m.id, true)"><Icon name="pencil" /></button>
+              <button v-if="m.type !== 'terminal' || d.teams.length > 1 || m.ownTeams || m.unassigned" class="icon-btn" v-tip="'Edit module'" @click="editModule(m.id, true)"><Icon name="pencil" /></button>
               <button class="icon-btn" v-tip="'Remove module'" @click="removeModule(m.id)"><Icon name="trash" /></button>
             </div>
             <span v-for="line in moduleSummary(d, m).filter((l) => !l.startsWith('Personal'))" :key="line" class="muted small ellipsis selectable">{{ line }}</span>
@@ -470,6 +472,7 @@ function scope(v: "team" | "personal") {
 .thead { gap: 6px; }
 .ttitle { font-weight: 600; }
 .tteams { gap: 2px; font-size: 11px; color: var(--accent); flex: none; }
+.noteam { gap: 3px; flex: none; color: var(--orange); }
 .tteams.orange { color: var(--orange); }
 .wide { grid-column: 1 / -1; }
 .tag { gap: 2px; padding: 0 2px 0 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; }

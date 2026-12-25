@@ -38,6 +38,16 @@ entries are sorted by build date, newest first.
   the front. Before, a second one opened that could not log in or serve AI assistants. If the running one does not
   answer, you are asked whether to end it and start again.
 - **Open at login** never opens a window when MoleCP is running already.
+- **Teams at a glance** – **Connections → Teams…** shows all modules as rows and your teams as columns: tick who gets
+  what, for one module or a whole connection. Up to four teams stand side by side; pick them in the list on the left.
+- **New modules wait for a team** – on a connection with several teams a new module belongs to nobody yet. No team's
+  export contains it until you choose; the export without a team filter does. Such modules are marked **No team**, and
+  **Export** names them with **Assign…**. Existing modules stay as they are.
+- **Teams while adding a module** – the module's editor has one checkbox per team, plus *All teams* and *Same as …*
+  (another module) in one click. The last step of the wizard shows the table for all new modules.
+- **Rename a team** everywhere at once (the pencil in Teams…). Send a new export afterwards – files with the old name
+  bring it back.
+- **Export: “all teams” is now “Everything (no team filter)”** – it takes the modules of every team.
 - **Database logins: fix them where they fail** – when a database refuses access, the Data page now says in one sentence
   what is wrong and offers **Set Up Login…**, **Enter Password…** or **Edit Login…** right there. *Save and Retry* runs the
   query again. **Open in Connections** jumps to the login of that module.

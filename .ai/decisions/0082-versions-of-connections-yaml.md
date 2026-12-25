@@ -1,4 +1,4 @@
-# 0078 Earlier versions of connections.yaml, with restore
+# 0082 Earlier versions of connections.yaml, with restore
 **Status:** accepted (2026-12-24, proposed to the user and chosen). Extends 0033 (connections store), 0039 (Reset), 0065 (AI
 proposals).
 

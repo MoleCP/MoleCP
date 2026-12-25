@@ -661,7 +661,7 @@ mod tests {
         assert!(
             h.join("data/molecp/connection-versions/1766577600123-import.yaml")
                 .exists(),
-            "versions cannot be rebuilt (ADR 0078)"
+            "versions cannot be rebuilt (ADR 0082)"
         );
         assert_eq!(
             std::fs::metadata(h.join("state/molecp/log/tunnel-a.log"))

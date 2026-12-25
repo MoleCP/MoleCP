@@ -260,14 +260,21 @@ The type only preselects modules – everything stays editable. A **jump host** 
 - **Team** connections are what your team shares; editing one is a team change.
 - **Personal**: a whole connection or single modules (e.g. your own forward to a web UI on a team server). The connection's choice is inherited by its modules and can be switched per module.
 - **Teams** are tags on connections (one connection can belong to several teams). **Groups** only arrange the list.
-- **Teams of a module**: on a connection with several teams, a module can be for some of them only – open the module and choose **Teams → Selected**, then tick the teams (e.g. the billing database for *finance*, the Grafana forward for *sales*). Its tile and its chip in the list show the teams. A module can only name teams of its connection: if you remove a team from the connection, MoleCP marks the modules that named it until you choose their teams again or make them personal.
+- **Teams of a module**: on a connection with several teams, each module can be for **all** of them or only for some (e.g. the billing database for *finance*, the Grafana forward for *sales*). Its tile and its chip in the list show the teams. A module can only name teams of its connection: if you remove a team from the connection, MoleCP marks the modules that named it until you choose their teams again or make them personal.
+- **No team yet**: a module you add to a connection with several teams belongs to nobody until you choose. It works for you as usual, but no team's export contains it – only an export without a team filter does. MoleCP marks it with **No team**.
 - Passwords, PINs and tokens are never part of a file – they stay in the Keychain (Linux: Secret Service).
+
+![Team matrix](img/teams.png)
+
+*Connections → Teams…: modules as rows, teams as columns. **All** = every team of the connection, also teams it gets later. The numbers in a connection's row switch all its modules at once.*
+
+**Teams…** shows who gets what over all connections. The list on the left chooses the columns, up to four teams; a click on a name shows only that team, and “+2” in a row means further teams that are not shown. **Without team** lists the modules nobody has chosen a team for. The pencil next to a team **renames** it everywhere – send a new export afterwards, because a file with the old name brings it back. **Done** saves. The last step of the wizard has the same table; the editor of a single module has one checkbox per team.
 
 ![Export dialog](img/export.png)
 
 *Export: pick connections (filter by team), then Personal, Team or Complete. The file name follows the suffix you type, e.g. `connections_team_sales.yaml`. Jump hosts the connections need travel along.*
 
-With a team chosen in **Export**, the team file contains only that team's modules – each row says how many (“3 of 5 modules”, or “no module for finance”, then the connection stays out). When a colleague imports it, the modules of other teams on their computer stay; the review lists them (“Keeps your modules of other teams …”).
+With a team chosen in **Export**, the team file contains only that team's modules – each row says how many (“3 of 5 modules”, or “no module for finance”, then the connection stays out). **Everything (no team filter)** takes the modules of all teams. If selected modules have no team yet, the dialog says so and **Assign…** opens them in the matrix. When a colleague imports it, the modules of other teams on their computer stay; the review lists them (“Keeps your modules of other teams …”).
 
 ## 8. Data page
 

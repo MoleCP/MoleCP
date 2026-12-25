@@ -94,7 +94,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Monitor folders (ADR 0058 addendum 2026-12-19): subfolders only if one level proves too flat.
 - Search fields: `|` alternatives work everywhere (2026-12-08); a hint in the placeholder or a tooltip could make it
   discoverable.
-- Versions of connections.yaml (ADR 0078), possible next steps: restore a single connection instead of the whole file;
+- Versions of connections.yaml (ADR 0082), possible next steps: restore a single connection instead of the whole file;
   a "Delete all versions" button (they hold former hosts – today only Reset removes them); versions for glossary.yaml
   and monitors.yaml with the same store.
 - Query history (ADR 0079): "keep" / star for single entries, a search over all databases. Saved query tabs
@@ -212,3 +212,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - AI access rows in Connect (ADR 0066) follow-ups: a "Live" button on a log row that opens the Data tab's live view of
   that log (needs a command that opens the Data window on a given source); local folder connections (no host) have
   no Connect row, so their AI access stays in AI Assistants → Sources.
+
+## Teams (2026-12-24, ADR 0078)
+- Adding a team to a connection gives it every module that is for "all teams" without asking – ask which modules it gets.
+- "My teams": one device setting that filters Connect, the menu bar panel and Connections alike, other teams' modules
+  folded as "+ 2 from other teams" (today panel and Connections have separate filters, Connect has none).

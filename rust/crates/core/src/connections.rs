@@ -288,6 +288,9 @@ pub struct Module {
     /// Teams this module is for (ADR 0063) – a subset of the connection's `teams`; empty = all of them. A team export
     /// for one team takes only the modules for it, and importing it keeps the modules of the other teams.
     pub teams: Vec<String>,
+    /// `unassigned: yes` – nobody chose the module's teams yet (ADR 0078): in no single team's export, only in a file
+    /// without team filter. Its own key and not an empty `teams` list, because that means every team of the connection.
+    pub unassigned: bool,
     pub kind: ModuleKind,
 }
 
@@ -676,20 +679,23 @@ impl Connection {
         module.scope.unwrap_or(self.scope)
     }
 
-    /// Teams of a module after inheritance (ADR 0063): its own, else all of the connection's.
+    /// Teams of a module after inheritance (ADR 0063): its own, else all of the connection's – none while it is
+    /// unassigned (ADR 0078).
     pub fn module_teams<'a>(&'a self, module: &'a Module) -> &'a [String] {
-        if module.teams.is_empty() {
+        if module.unassigned {
+            &[]
+        } else if module.teams.is_empty() {
             &self.teams
         } else {
             &module.teams
         }
     }
 
-    /// The modules with own teams, by device key – what the panel's team filter needs (`ServerEntry::module_teams`).
+    /// The modules with own teams or none yet (empty list), by device key – what the panel's team filter needs (`ServerEntry::module_teams`).
     pub fn module_teams_map(&self) -> std::collections::BTreeMap<String, Vec<String>> {
         self.modules
             .iter()
-            .filter(|m| !m.teams.is_empty() && self.module_scope(m) == Scope::Team)
+            .filter(|m| (m.unassigned || !m.teams.is_empty()) && self.module_scope(m) == Scope::Team)
             .map(|m| (m.kind.device_key(), m.teams.clone()))
             .collect()
     }
@@ -851,6 +857,14 @@ impl Connection {
             || module.kind.type_name().to_owned(),
             |name| format!("{} “{name}”", module.kind.type_name()),
         );
+        if module.unassigned && !module.teams.is_empty() {
+            return Some(format!(
+                "{which} is “unassigned” and names teams – only one of both is possible"
+            ));
+        }
+        if module.unassigned && self.module_scope(module) == Scope::Personal {
+            return Some(format!("{which} is personal and cannot be “unassigned”"));
+        }
         for team in &module.teams {
             if !is_valid_alias(team) {
                 return Some(format!(
@@ -2040,6 +2054,7 @@ fn module(item: &Value) -> Result<Module, String> {
     Ok(Module {
         scope,
         teams: string_list(item.get("teams")),
+        unassigned: bool_of(item, "unassigned")?.unwrap_or(false),
         kind,
     })
 }
@@ -2176,6 +2191,9 @@ fn render_connection(out: &mut String, c: &Connection) {
             let _ = writeln!(out, "        scope: {}", scope.as_str());
         }
         write_list(out, "teams", &m.teams);
+        if m.unassigned {
+            out.push_str("        unassigned: yes\n");
+        }
         match &m.kind {
             ModuleKind::Terminal => {}
             ModuleKind::Files {
