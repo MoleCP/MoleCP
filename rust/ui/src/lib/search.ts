@@ -8,6 +8,8 @@ type Field = string | null | undefined;
 export interface SearchQuery {
   /** No alternative left (empty text, only `|`): filters show everything, searches nothing. */
   readonly empty: boolean;
+  /** The terms (lower case) of every alternative – for ranking what `matches` found. */
+  readonly alternatives: readonly (readonly string[])[];
   /** One alternative has all its terms in the fields; each field on its own. An empty query matches everything. */
   matches(...fields: Field[]): boolean;
 }
@@ -21,6 +23,7 @@ function parse(text: string, terms: (alt: string) => string[]): SearchQuery {
     .map(terms);
   return {
     empty: alternatives.length === 0,
+    alternatives,
     matches(...fields: Field[]) {
       if (!alternatives.length) return true;
       const lower = fields.map((f) => (f ?? "").toLowerCase());

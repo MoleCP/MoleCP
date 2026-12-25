@@ -1418,6 +1418,8 @@ export interface UiState {
   dataToolJumps?: Record<string, string>;
   /** Page of the main window (the key kept its name from the tab bar before ADR 0061). */
   mainTab?: MainPage;
+  /** Command palette: entries used last, newest first – ids only, never search texts (`lib/paletteSearch.ts`). */
+  paletteRecent?: string[];
   /** Section of the Sources page (holds "general" in settings of builds before ADR 0061 – checked on read). */
   mcpSection?: SourcesSection;
   settingsTab?: SettingsTab;
