@@ -86,4 +86,5 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0078 | Team matrix (Connections → Teams…, wizard) with at most four teams side by side, a plain team list in the module editor; new modules of a connection with several teams start unassigned (`unassigned: yes`): in no single team's export, only in one without team filter; rename a team everywhere |
 | 0079 | Query history of the Query tab: statements the user ran with their outcome as numbers, own local file, default on with 30 days, switching off removes it, a click only fills the editor |
 | 0080 | "Explain" button: `check_select` → fixed prefix → `check`, never `ANALYZE`, plan as grid or text with the full scans it names |
+| 0081 | Frontend tests: `@playwright/test` for pure logic and every page against the mocks, a step of the Linux CI job; `cargo audit` / `npm audit` weekly and on lock file changes, not required |
 | 0082 | Earlier versions of connections.yaml: every write keeps the state before it (newest 20, reason, byte for byte), compare and Restore in Connections → Versions…; no copy = no save; device settings are not part of it |

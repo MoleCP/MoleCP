@@ -22,3 +22,7 @@ connections_complete*.yaml
 testenv/.env
 testenv/keys/
 testenv/dev-connections.yaml
+
+# Playwright (rust/ui, ADR 0081)
+test-results/
+playwright-report/

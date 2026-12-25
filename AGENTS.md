@@ -27,7 +27,7 @@ Further context:
 
 Golden rules (short version):
 - Build with `rust/cargo` / `rust/build.sh`; run `tests/regression.sh`, `cargo fmt --check`, clippy `-D warnings`,
-  `cargo test` and `npm run build` (rust/ui) before claiming done.
+  `cargo test`, `npm run build` and `npm test` (rust/ui) before claiming done.
 - Verify before claiming done; say clearly what could not be tested (key, PIN, network switch).
 - Never send a security-key PIN automatically more than once if it may be wrong; no time-based heuristics;
   `invalid format` is a key error, not a wrong PIN (ADR 0014).

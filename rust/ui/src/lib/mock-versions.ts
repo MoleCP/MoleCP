@@ -1,6 +1,6 @@
 // Browser mock of Connections → Versions… (ADR 0082): fixed examples plus the states saved in this page load. The
 // comparison only looks at names and YAML-like lines – the real one is `molecp_core::versions`.
-import type { ConnectionDraft, ConnectionVersion, DiffLine, VersionChange, VersionComparison, VersionReason } from "./api";
+import type { ConnectionDraft, ConnectionVersion, DiffLine, ModuleDraft, VersionChange, VersionComparison, VersionReason } from "./api";
 
 type State = ConnectionDraft[];
 interface Stored {
@@ -11,9 +11,12 @@ interface Stored {
 }
 const copy = (s: State): State => JSON.parse(JSON.stringify(s)) as State;
 const name = (d: ConnectionDraft) => d.aliasList[0] ?? "";
+const teamLines = (m: ModuleDraft): string[] =>
+  m.unassigned ? ["      unassigned: yes"] : m.ownTeams ? ["      teams:", ...m.teams.map((t) => `        - ${t}`)] : [];
+const same = (a: ModuleDraft, b: ModuleDraft) => a.type === b.type && a.name === b.name;
 const block = (d: ConnectionDraft): string[] => [
   `- id: ${d.uid || "…"}`, `  name: ${name(d)}`, `  group: ${d.group}`, `  host: ${d.host}`, "  modules:",
-  ...d.modules.flatMap((m) => [`    - type: ${m.type}`, ...(m.name ? [`      name: ${m.name}`] : []), ...(m.localPort ? [`      local-port: ${m.localPort}`] : [])]),
+  ...d.modules.flatMap((m) => [`    - type: ${m.type}`, ...teamLines(m), ...(m.name ? [`      name: ${m.name}`] : []), ...(m.localPort ? [`      local-port: ${m.localPort}`] : [])]),
 ];
 
 function compare(from: State, to: State, lines: boolean): VersionComparison {
@@ -28,8 +31,12 @@ function compare(from: State, to: State, lines: boolean): VersionComparison {
     const [a, z] = [block(o), block(n)];
     if (a.join("\n") === z.join("\n")) continue;
     const labels = [...(o.host !== n.host ? ["host"] : []), ...(o.group !== n.group ? ["group"] : [])];
-    for (const m of n.modules) if (!o.modules.some((x) => x.type === m.type && x.name === m.name)) labels.push(`adds ${m.type} “${m.name}”`);
-    for (const m of o.modules) if (!n.modules.some((x) => x.type === m.type && x.name === m.name)) labels.push(`removes ${m.type} “${m.name}”`);
+    for (const m of n.modules) if (!o.modules.some((x) => same(x, m))) labels.push(`adds ${m.type} “${m.name}”`);
+    for (const m of o.modules) if (!n.modules.some((x) => same(x, m))) labels.push(`removes ${m.type} “${m.name}”`);
+    for (const m of n.modules) {
+      const former = o.modules.find((x) => same(x, m));
+      if (former && teamLines(former).join() !== teamLines(m).join()) labels.push(`changes ${m.type} “${m.name}”`);
+    }
     const diff: DiffLine[] = [
       { state: "gap", count: 2 },
       ...a.filter((l) => !z.includes(l)).map((text): DiffLine => ({ state: "removed", text })),

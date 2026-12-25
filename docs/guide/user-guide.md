@@ -27,11 +27,11 @@ The main window has a **sidebar** with three groups. **Work**: Connect (⌘1), D
 
 **Sorting**: favorites (the tiles themselves), Monitor checks and connections within a group can be dragged into another order. Point at a row and grab the handle (⋮⋮) at its left; with the keyboard, focus the handle (Tab) and press ↑/↓. Sorting is off while a filter is active. A new order of connections is part of your unsaved changes – click **Save**.
 
-**Search and actions** (⌘K, or the search field at the top of the sidebar) finds pages, settings, favorites and connections and runs their actions directly: “shop term” opens a terminal on shop-db1, “grafana” opens its forward, “mount” lists every mount. ↑/↓ choose, Return runs, Esc closes.
+**Search and actions** (⌘K, or the search field at the top of the sidebar) finds pages, settings, favorites, connections, tables and saved queries and runs their actions directly: “shop term” opens a terminal on shop-db1, “grafana” opens its forward, “orders” opens the table in a tab of the Data page. A saved query is opened, not run. The empty search starts with what you used last. Start with `>` for actions only, `#` for tables and queries, `/` for pages and settings. ↑/↓ choose, Return runs, Esc closes.
 
 ![Search and actions](img/command-palette.png)
 
-*Search and actions: one field for pages, settings and the actions of your connections.*
+*Search and actions: one field for pages, settings, tables, saved queries and the actions of your connections.*
 
 **Settings** (⌘, or the gear at the bottom of the sidebar) keeps only how this computer behaves, in four tabs: **General**, **Logins & Keychain** (SSH identities, security key, saved secrets, database logins; called “Logins & Secrets” on Linux), **Network & Mounts** (network changes, dropped tunnels, lost mounts, the mount folder) and **Tools** (paths of sshfs and the database clients).
 
@@ -95,6 +95,8 @@ MoleCP asks GitHub for new versions at launch and once a day (**Settings → Gen
 Once per new version, shortly after MoleCP starts, a small **Update Available** window shows what changed in every version newer than yours, with **Download Update** and **Release Notes**. It does not take the keyboard – you can keep typing in the app you are in – and it does not come back for the same version. Tick **Don't show update notices in a popup** in it (or untick **Show new versions in a popup at app start** in Settings) to switch it off; the link in the panel and Settings stay. **What's new** in Settings opens the window any time.
 
 On a Mac the window and Settings also show the Terminal command that removes the quarantine flag from the new version (`xattr -dr com.apple.quarantine …`, with the path of your installed app) – copy it, click **Open Terminal** and paste it after you replaced the app. MoleCP never runs it itself.
+
+On Windows and Linux MoleCP runs once per user: starting it again shows the window of the running MoleCP.
 
 ### Reset and uninstall
 
@@ -170,6 +172,8 @@ Then tick **Connect** next to the connections you use – they appear in the Con
 - **Only problems** on the Monitor title shows just the checks with a warning or worse, a missing login or a broken dependency, under their folders – also for folders set to one line; nothing wrong = one “All OK” line. Checks listed in Attention are not repeated. Click it again for the folders as set in Monitor.
 - **Settings → General → Menu bar panel**: how many recent entries (off, 1–5), the copy icon, the lock / key line, running AI calls, the network banner, Monitor outages and a waiting unlock in the icon, and a **global shortcut** that opens the panel from any app (click **Record…** and press it – it needs ⌘/Ctrl or ⌥/Alt; on Linux only under X11).
 
+When several tunnels end at once, MoleCP shows one message that names what they share – for example "Connection through FinanceJump lost – 5 tunnels ended". Click it, or **Reconnect** in the menu bar panel under Attention, to connect all of them again. "Cause unclear" means that MoleCP cannot tell whether the jump host, the server or the network was the reason.
+
 **The menu bar / tray icon** is filled while something is connected and shows a hand while a login waits for your touch. **⚠︎** next to it means a connection failed; a pulse line with a number means that many Monitor checks fail; a **lock** means a tunnel dropped while your saved values are locked – click the icon to unlock and reconnect (decline, and the next click opens the panel as usual). On Linux and Windows the icon has colored badges instead – orange: something waits for you, red: a failure – and the tooltip says what it is.
 
 **Right-click the icon** for a menu without the panel: favorites, running connections with their actions, all groups, **Lock Now**, **Lock and Disconnect**, **End Everything**, Open Window, Activity, Settings and Quit.
@@ -219,6 +223,12 @@ A connection can have **several Files modules**: the first may stay unnamed, eve
 **SSH Options** (when editing a connection) set a few ssh settings for this connection only: **Address family** (*IPv4 only* helps when a `.local` name answers on IPv6 first and the login hangs), **Compression**, **Connect timeout**, **Keepalive** and older algorithms for servers that offer nothing newer. Algorithms are always added to ssh's defaults; the import review points them out.
 
 **Test Login** logs in once with the current values (also unsaved) and offers to **pin** the host key it saw.
+
+### Go back to an earlier version
+
+MoleCP keeps your connections as they were before each change – the newest 20. **Versions…** in the toolbar lists them with the reason (edit, import, AI assistant) and what that change did. Select one to see what restoring it changes, click a connection for the exact lines, then **Restore**. The state before the restore becomes a version too, so you can always go back. Right after an import, **Undo…** next to Save opens the version from before it.
+
+Settings of this computer – which connections are used in Connect, identities, logins, favorites – are not part of a version. A connection you deleted and restored must be ticked for Connect again.
 
 ### Cloud: AWS and Azure
 
@@ -278,6 +288,8 @@ Browse tables, filter, sort and run SELECT queries on the databases of your conn
 - **Query**: **Run** (⌘↩ / F9) frames what was sent in the editor – the query and the `SET @…` lines it used; the frame is red when the query failed or was refused.
 - **Query tabs** close with the × on the tab or a **middle click** on it – closing a saved tab deletes its query.
 - **Temporary queries** (clock icon, name in italics) are not saved and are gone when MoleCP quits. Create one with the clock button next to **+**; **Keep** in the query bar (or *Keep (Save Query)* in the tab's context menu) saves it like any other tab, *Make Temporary* does the opposite.
+- **History** lists the queries you ran on this database. Type to search, click to put one into the editor; ✕ removes one, **Clear all…** removes all of this database. MoleCP keeps queries for 30 days on your computer only – change it in Settings → General → Query history.
+- **Explain** shows the plan of the query under the cursor without running it. Full table scans are named above the plan with the database's estimate. On a small table they are normal; on a big one an index may help.
 - **Format** (⇧⌘F) lays out the selection or the whole tab: each clause keyword (`SELECT`, `FROM`, `WHERE`, …) on its own line with its content indented below, one column per line, `AND` / `OR` on their own lines, subqueries indented. Only line breaks, spaces and the case of reserved words change – undo (⌘Z) brings the old layout back.
 
 ### Tabs: several connections in one window
