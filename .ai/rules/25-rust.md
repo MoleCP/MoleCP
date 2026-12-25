@@ -259,6 +259,8 @@ general rules in `15-coding.md` apply as well.
 - Docker helper `rust/docker/linux.sh <cmd>` runs Linux builds/tests headless (Ubuntu 24.04);
   `rust/docker/secret-service-test.sh` runs the Secret Service round trip against a throwaway gnome-keyring. GUI,
   tray, FUSE, uevents and security keys still need a real Linux desktop.
+- "This number must not appear" (a port in a log) is checked without the times, ids and process ids of the text: a Unix
+  time that happened to end in the port failed the run (`control_mcp`, Windows CI 2026-12-24).
 - Every self-test case (`<crate>/src/self_test.rs`) also runs under `cargo test`; golden-file tests read `tests/fixtures` /
   `tests/golden`; `tests/regression.sh` runs `cargo test --locked` and the CLI checks.
 - Platform impls: integration tests per OS (Linux in the VM); end-to-end ssh tests against a local `sshd`.

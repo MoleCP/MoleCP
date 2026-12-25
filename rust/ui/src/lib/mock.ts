@@ -25,6 +25,7 @@ import type {
   ForwardView,
   LoginTestResult,
   MountStatus,
+  DropGroup,
   NetworkRun,
   Overview,
   RecentUse,
@@ -232,6 +233,12 @@ function noteRecent(entry: string) {
 let waitingForUnlock: string[] =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).has("locked") ? ["shop-replica1+mysql"] : [];
 for (const id of waitingForUnlock) tunnels.set(id, { state: "failed", message: "Connection closed by remote host" });
+/** `npm run dev` with `?dropped` in the URL: tunnels behind one jump host dropped together (Attention, Connect rows). */
+const droppedTogether: string[] =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("dropped") ? ["stats1", "webstats-db2", "bi-dwh1"] : [];
+for (const id of droppedTogether) {
+  tunnels.set(id, { state: "failed", message: `Connection to ${id}.example.com closed by remote host. – lost together with other tunnels through SalesJump` });
+}
 /** `npm run dev` with `?network` in the URL: a reconnect run after a network change (the panel's banner). */
 let networkRun: NetworkRun | null =
   typeof window !== "undefined" && new URLSearchParams(window.location.search).has("network")
@@ -529,11 +536,19 @@ function overview(): Overview {
     securityKey: { present: true },
     networkRun,
     waitingForUnlock: unlockedUntil === null ? [...waitingForUnlock] : [],
+    dropGroups: dropGroups(views),
     recent: structuredClone(recent),
     aiAskMode: settings.aiAskMode,
     aiGrants: settings.aiAskMode === "once" ? [] : structuredClone(aiGrants),
     aiBlocked: [...aiBlocked].map(([connection, since]) => ({ connection, since })),
   };
+}
+
+/** Like `drop_groups` of the app: only while every tunnel of the group is still down. */
+function dropGroups(views: ServerView[]): DropGroup[] {
+  const down = views.filter((v) => droppedTogether.includes(v.id)).flatMap((v) => v.forwards);
+  if (!down.length || down.some((f) => f.tunnel.state !== "failed")) return [];
+  return [{ title: "Connection through SalesJump lost", cause: "Cause unclear: jump host or network.", keys: down.map((f) => f.key) }];
 }
 
 // ---------------------------------------------------------------- actions
@@ -719,7 +734,7 @@ let draftSeq = 0;
 const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
-    id: newId(), type, scope: "inherit", ownTeams: false, teams: [], name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
+    id: newId(), type, scope: "inherit", ownTeams: false, teams: [], unassigned: false, name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
     dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
@@ -792,7 +807,7 @@ function drafts(): ConnectionDraft[] {
       }),
     ],
   });
-  // one server, two teams: billing is finance's, grafana is sales', crm-admin is personal (ADR 0063)
+  // one server, two teams: billing is finance's, grafana is sales', reporting has no team yet, crm-admin is personal (ADR 0063, 0078)
   rest.push({
     ...emptyDraft(), uid: "T1", originalName: "shop-app1", group: "shop", aliasList: ["shop-app1"], host: "app1.shop.example.com", teams: ["finance", "sales"],
     modules: [
@@ -800,6 +815,7 @@ function drafts(): ConnectionDraft[] {
       mod("files"),
       mod("database", { name: "billing", engine: "postgresql", localPort: "48320", target: "127.0.0.1:5432", ownTeams: true, teams: ["finance"] }),
       mod("forward", { name: "grafana", localPort: "48300", target: "127.0.0.1:3000", open: "http://127.0.0.1:48300/", ownTeams: true, teams: ["sales"] }),
+      mod("database", { name: "reporting", localPort: "33140", target: "127.0.0.1:3306", unassigned: true }),
       mod("forward", { name: "crm-admin", localPort: "48310", target: "127.0.0.1:8080", scope: "personal" }),
     ],
   });
@@ -852,7 +868,7 @@ function validate(list: ConnectionDraft[]): Record<string, string[]> {
     if (d.via.trim() && !jumpAliases.has(d.via.trim())) p.push(`Jump host “${d.via.trim()}” does not exist`);
     if (d.user.trim().includes(" ")) p.push("User must not contain spaces");
     d.modules.forEach((m) => {
-      if (!m.ownTeams || m.scope === "personal" || d.scope === "personal") return;
+      if (!m.ownTeams || m.unassigned || m.scope === "personal" || d.scope === "personal") return;
       const which = m.name ? `${m.type} “${m.name}”` : m.type;
       if (!m.teams.length) p.push(`${aliasesOf(d)[0]}: ${which}: choose at least one team, or “All teams” of the connection`);
       const stray = m.teams.find((t) => !d.teams.includes(t));

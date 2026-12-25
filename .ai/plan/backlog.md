@@ -200,3 +200,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - AI access rows in Connect (ADR 0066) follow-ups: a "Live" button on a log row that opens the Data tab's live view of
   that log (needs a command that opens the Data window on a given source); local folder connections (no host) have
   no Connect row, so their AI access stays in AI Assistants → Sources.
+
+## Teams (2026-12-24, ADR 0078)
+- Adding a team to a connection gives it every module that is for "all teams" without asking – ask which modules it gets.
+- "My teams": one device setting that filters Connect, the menu bar panel and Connections alike, other teams' modules
+  folded as "+ 2 from other teams" (today panel and Connections have separate filters, Connect has none).

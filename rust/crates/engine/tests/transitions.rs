@@ -299,6 +299,139 @@ fn dropped_tunnel_is_notified_when_secrets_are_locked() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Records what reaches the notification service.
+#[derive(Default)]
+struct Notified {
+    titles: std::sync::Mutex<Vec<String>>,
+    clicks: std::sync::Mutex<Vec<(Vec<String>, molecp_engine::drops::ReconnectHandler)>>,
+}
+
+impl molecp_engine::drops::DropNotify for Notified {
+    fn show(&self, notice: &molecp_engine::drops::DropNotice, on_click: molecp_engine::drops::ReconnectHandler) {
+        self.titles.lock().unwrap().push(notice.title.clone());
+        self.clicks.lock().unwrap().push((notice.servers.clone(), on_click));
+    }
+    fn clear(&self, _server: &str) {}
+}
+
+/// `yaml` with every server behind one jump host.
+fn behind_jump(ports: &[u16]) -> String {
+    let servers = yaml(ports).replace("  modules:", "  via: Jump\n  modules:");
+    format!("- name: Jump\n  host: jump.example\n  jump-host: yes\n  modules:\n    - type: terminal\n{servers}")
+}
+
+/// A fake ssh per server that stays until `<dir>/stop-<alias>` exists.
+fn droppable_each(dir: &Path) -> std::path::PathBuf {
+    script(
+        dir,
+        "ssh",
+        &format!(
+            "for a; do :; done\ntrap 'exit 143' TERM\nwhile [ ! -f '{}/stop-'\"$a\" ]; do sleep 0.1; done\n\
+             echo \"Connection to $a closed by remote host.\" >&2\nexit 255",
+            dir.display()
+        ),
+    )
+}
+
+fn connect_all(e: &molecp_engine::Engine, ports: &[u16]) {
+    let ids: Vec<String> = (1..=ports.len()).map(|n| format!("s{n}")).collect();
+    for id in &ids {
+        e.connect(id);
+    }
+    for (id, port) in ids.iter().zip(ports) {
+        assert!(wait_for(T, || connecting(&e.tunnel_state(id))));
+        let listener = TcpListener::bind(("127.0.0.1", *port)).unwrap();
+        assert!(wait_for(T, || e.tunnel_state(id) == TunnelStatus::Connected));
+        drop(listener);
+    }
+}
+
+/// One notice for `count` tunnels is on screen. Under load the drops may fall into two batches – the second joins.
+fn noticed(e: &molecp_engine::Engine, count: usize) -> bool {
+    wait_for(T, || {
+        let notices = e.snapshot().drop_notices;
+        notices.len() == 1 && notices[0].servers.len() == count
+    })
+}
+
+/// Tunnels behind one jump host that end together: one message naming it; a later one joins; a click reconnects all.
+#[test]
+fn drops_behind_one_jump_host_are_one_message() {
+    let dir = temp_dir("tr-jump");
+    let ports = [free_port(), free_port(), free_port()];
+    let e = engine(
+        EngineConfig::for_tests(&dir, droppable_each(&dir)),
+        settings("me"),
+        &behind_jump(&ports),
+        Arc::new(NoAuth { locked: true }),
+    );
+    let notified = Arc::new(Notified::default());
+    e.set_drop_notifier(notified.clone());
+    connect_all(&e, &ports);
+    std::fs::write(dir.join("stop-s1+mysql"), "").unwrap();
+    std::fs::write(dir.join("stop-s2+mysql"), "").unwrap();
+    assert!(noticed(&e, 2));
+    let first = e.snapshot().drop_notices;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].title, "Connection through Jump lost – 2 tunnels ended");
+    assert!(first[0].cause.starts_with("Cause unclear"), "{}", first[0].cause);
+    let TunnelStatus::Failed { message, hint } = e.tunnel_state("s1") else {
+        unreachable!()
+    };
+    assert_eq!(message, "Connection to s1+mysql closed by remote host.");
+    assert_eq!(hint.as_deref(), Some("lost together with other tunnels through Jump"));
+    assert_eq!(
+        e.snapshot().waiting_for_unlock.len(),
+        2,
+        "the hint does not end the wait for the unlock"
+    );
+    // a drop after the message was shown
+    std::fs::write(dir.join("stop-s3+mysql"), "").unwrap();
+    assert!(noticed(&e, 3));
+    assert!(wait_for(T, || notified
+        .titles
+        .lock()
+        .unwrap()
+        .last()
+        .is_some_and(|t| t.contains("3 tunnels"))));
+    let joined = e.snapshot().drop_notices;
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[0].title, "Connection through Jump lost – 3 tunnels ended");
+    let (servers, click) = notified.clicks.lock().unwrap().pop().unwrap();
+    assert_eq!(servers.len(), 3);
+    click(servers);
+    for id in ["s1+mysql", "s2+mysql", "s3+mysql"] {
+        assert!(wait_for(T, || runs(&dir, id) == 2), "{id} was not connected again");
+    }
+    assert!(e.snapshot().drop_notices.is_empty());
+    e.disconnect_all();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// "Reconnect on network change" off: nothing reconnects, but the message names the change.
+#[test]
+fn a_drop_after_a_network_change_names_it() {
+    let dir = temp_dir("tr-netdrop");
+    let ports = [free_port(), free_port()];
+    let mut s = settings("me");
+    s.reconnect_on_network_change = false;
+    let e = engine(
+        EngineConfig::for_tests(&dir, droppable_each(&dir)),
+        s,
+        &yaml(&ports),
+        Arc::new(NoAuth { locked: true }),
+    );
+    connect_all(&e, &ports);
+    e.network_changed();
+    std::fs::write(dir.join("stop-s1+mysql"), "").unwrap();
+    std::fs::write(dir.join("stop-s2+mysql"), "").unwrap();
+    assert!(noticed(&e, 2));
+    let notice = &e.snapshot().drop_notices[0];
+    assert_eq!(notice.title, "2 tunnels disconnected");
+    assert_eq!(notice.cause, "The network changed shortly before.");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// "Lock and Disconnect": ends tunnels whatever they log in with, and nothing comes back – neither a pending drop
 /// nor a tunnel that waited for the unlock.
 #[test]
