@@ -248,6 +248,9 @@ general rules in `15-coding.md` apply as well.
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.
+- macOS: `set_read_timeout` on a unix socket fails with `InvalidInput` (EINVAL) once the other side closed it, although
+  its answer still waits in the buffer (`platform/src/instance.rs`, macOS CI 2026-12-25) – set it once before the
+  request, or go on reading on that error. PRs have no macOS job: this shows only after the merge.
 - An "is the socket served?" probe leaves a connection in the listen backlog – the next `accept` returns that closed
   connection (peer pid unknown). Servers must tolerate it (skip, don't treat it as an attack or crash).
 - The Docker volumes (`molecp-linux-target`, cargo registry) are shared by **every worktree** – each mounts itself
