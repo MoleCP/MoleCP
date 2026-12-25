@@ -79,6 +79,22 @@ async function openWhatsNew() {
     updateError.value = String(e);
   }
 }
+/** Switching the query history off removes what is stored – asked once, right there (ADR 0079) */
+const historyOff = ref(false);
+const HISTORY_DAYS = [1, 7, 30, 90, 365];
+const historyDays = computed(() => {
+  const days = s.value?.queryHistoryDays ?? 30;
+  return HISTORY_DAYS.includes(days) ? HISTORY_DAYS : [...HISTORY_DAYS, days].sort((a, b) => a - b);
+});
+function toggleHistory(event: Event) {
+  if (!s.value?.queryHistory) return void st.patch({ queryHistory: true });
+  (event.target as HTMLInputElement).checked = true;
+  historyOff.value = true;
+}
+function switchHistoryOff() {
+  historyOff.value = false;
+  void st.patch({ queryHistory: false });
+}
 const projectError = ref<string | null>(null);
 /** Reset dialog (ADR 0039): null = closed */
 const reset = ref<"cache" | "all" | null>(null);
@@ -226,6 +242,20 @@ async function copyDiagnostics() {
         Watch web pages (Monitor page)
       </label>
       <span class="muted">Off: no tab, no requests. Checks through a tunnel run only while it is connected – Monitor never opens one.</span>
+    </SettingsRow>
+    <SettingsRow label="Query history">
+      <div class="row">
+        <label class="check"><input type="checkbox" :checked="s.queryHistory" @change="toggleHistory" /> Remember queries you run in Data for</label>
+        <select :value="s.queryHistoryDays" :disabled="!s.queryHistory" aria-label="Days the query history is kept" @change="st.patch({ queryHistoryDays: Number(($event.target as HTMLSelectElement).value) })">
+          <option v-for="d in historyDays" :key="d" :value="d">{{ d === 1 ? "1 day" : `${d} days` }}</option>
+        </select>
+      </div>
+      <div v-if="historyOff && s.queryHistory" class="row">
+        <span class="orange row"><Icon name="warning" />Removes every remembered query.</span>
+        <button class="btn" @click="switchHistoryOff">Switch Off and Remove</button>
+        <button class="btn" @click="historyOff = false">Cancel</button>
+      </div>
+      <span class="muted">Only on this computer – never in exports, diagnostics or answers for AI assistants. Queries can contain personal data; results are not kept.</span>
     </SettingsRow>
     <SettingsRow label="Support">
       <div class="row">

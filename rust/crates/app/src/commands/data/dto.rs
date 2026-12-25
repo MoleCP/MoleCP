@@ -629,6 +629,8 @@ pub struct QueryTabsDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryRunDto {
+    /// Explain (ADR 0080) only: the plan's text (empty = the grid shows it) and what is certain about it
+    pub plan: Option<PlanDto>,
     pub sql: String,
     /// Statements taken from the editor (UTF-16 `from`/`to`), outlined in the Query tab
     pub ranges: Vec<TextRangeDto>,
@@ -638,6 +640,34 @@ pub struct QueryRunDto {
     pub error: Option<DataErrorDto>,
     pub elapsed_ms: Option<u64>,
     pub result_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanDto {
+    pub lines: Vec<String>,
+    pub facts: Vec<PlanFactDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanFactDto {
+    pub text: String,
+    pub line: usize,
+}
+
+impl From<molecp_sql::explain::Plan> for PlanDto {
+    fn from(p: molecp_sql::explain::Plan) -> Self {
+        Self {
+            lines: p.lines,
+            facts: p
+                .facts
+                .into_iter()
+                .map(|f| PlanFactDto {
+                    text: f.text,
+                    line: f.line,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -293,6 +293,12 @@
   concatenate identifiers or values without `molecp_sql::quote`.
 - Query tab order: `molecp_sql::variables::prepare` (SET @var substitution) → `read_only::check_select` → server. The
   check is always the last step; never transform the statement after it.
+- Explain (ADR 0080) goes only through `molecp_sql::explain::statement`: `check_select` on the user's text, then a constant
+  prefix, then `read_only::check` on the result as the last step (it must come back unchanged). `EXPLAIN ANALYZE` runs
+  the statement – never build one, never put user text or an option between `EXPLAIN` and the checked SELECT; keep the
+  `explain:` self-test cases.
+- Query history (ADR 0079): only `molecp_data::query_history` reads or writes the file; it keeps statements the user ran,
+  never rows or error texts, and never reaches exports, diagnostics or MCP answers.
 - psql output for the Data tab: structured mode (NUL records, U+001F fields, U+001E NULL) – the plain `-A` output
   splits values with line breaks into rows. MCP keeps the tab format.
 - Reuse the `molecp_sql` building blocks for MCP instead of writing new SQL strings: `browse_table` is a

@@ -233,7 +233,7 @@ pub fn plan(level: Level, ctx: &Context) -> Plan {
                 });
             };
             folder(
-                "Connections (with earlier versions), monitor checks, glossary and data catalog",
+                "Connections (with earlier versions), monitor checks, glossary, query history and data catalog",
                 vec![p.data_dir.clone()],
             );
             if p.config_dir != p.data_dir {

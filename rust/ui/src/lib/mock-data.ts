@@ -32,6 +32,7 @@ import type {
   McpToolRun,
   McpRecent,
   McpTools,
+  QueryHistoryEntry,
   QueryRun,
   QueryTabs,
   SavedQuery,
@@ -1103,6 +1104,7 @@ function keepResult(result: TabularResult, name: string, engine: Engine, all: ()
 // MARK: Persisted shared state (query tabs, hidden columns, filter history, export options, row limit)
 
 interface Persisted {
+  history: Record<string, QueryHistoryEntry[]>;
   queries: Record<string, SavedQuery[]>;
   selected: Record<string, string>;
   hidden: Record<string, string[]>;
@@ -1119,6 +1121,13 @@ let store: Persisted = {
     "shop-db1": [
       { id: "q-1", temporary: false, name: "Revenue by product", sql: "-- conversions per product\nSELECT product_code, COUNT(*) AS orders, SUM(amount) AS revenue\nFROM shop.orders o\nWHERE o.is_test = 0 AND o.status <> 'cancelled'\nGROUP BY product_code;\n\nSET @PRODUCT = 'PRO';\nSELECT id, order_no, amount, created_at FROM shop.orders WHERE product_code = @PRODUCT ORDER BY created_at DESC LIMIT 50;", database: "shop" },
       { id: "q-2", temporary: false, name: "Open invoices", sql: "SELECT * FROM finance.invoices WHERE status = 'open' ORDER BY due_date", database: "finance" },
+    ],
+  },
+  history: {
+    "shop-db1": [
+      { id: "h-1", at: Date.now() - 4 * 60_000, sql: "SELECT id, order_no, amount\nFROM shop.orders\nWHERE status = 'paid'\nORDER BY created_at DESC", database: "shop", rows: 100, more: true, ms: 84 },
+      { id: "h-2", at: Date.now() - 95 * 60_000, sql: "SELECT statsu FROM shop.orders", database: "shop", ms: 12 },
+      { id: "h-3", at: Date.now() - 26 * 3_600_000, sql: "SELECT * FROM finance.invoices WHERE status = 'open' ORDER BY due_date", database: "finance", rows: 1, ms: 31 },
     ],
   },
   selected: {},
@@ -1169,7 +1178,7 @@ function newName(existing: SavedQuery[]): string {
   return `Query ${n}`;
 }
 
-function changed(what: "queries" | "hidden" | "filters", serverId: string): void {
+function changed(what: "queries" | "hidden" | "filters" | "history", serverId: string): void {
   persist();
   emit("data-store-changed", { what, serverId }, true);
 }
@@ -1772,7 +1781,7 @@ function indexHints(serverId: string, text: string, filter: boolean, contextTabl
 function runQuery(serverId: string, sql: string, from: number, to: number, limit: number): QueryRun {
   const entry = server(serverId);
   const engine = entry?.engine ?? "mysql";
-  const empty: QueryRun = { sql: "", variables: [], result: null, more: false, error: null, elapsedMs: null, resultId: null, ranges: [] };
+  const empty: QueryRun = { plan: null, sql: "", variables: [], result: null, more: false, error: null, elapsedMs: null, resultId: null, ranges: [] };
   const refuse = (message: string, statement = ""): QueryRun => ({ ...empty, sql: statement, error: { kind: "refused", message: `Query refused: ${message}` } });
   const range = from !== to ? ([Math.min(from, to), Math.max(from, to)] as [number, number]) : statementAt(sql, from, engine);
   if (!range) return refuse("nothing to run – write a SELECT query");
@@ -2301,7 +2310,50 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       return null;
     case "data_query_run": {
       await sleep(150 + Math.random() * 250);
-      return runQuery(str(args, "serverId"), str(args, "sql"), num(args, "selectionFrom"), num(args, "selectionTo"), Math.min(Math.max(num(args, "limit", 100), 1), 100_000));
+      const id = str(args, "serverId");
+      const run = runQuery(id, str(args, "sql"), num(args, "selectionFrom"), num(args, "selectionTo"), Math.min(Math.max(num(args, "limit", 100), 1), 100_000));
+      if (!run.error || run.error.kind === "server") {
+        const sql = run.ranges.map((r) => str(args, "sql").slice(r.from, r.to)).join(";\n").trim();
+        const database = optStr(args, "database");
+        const rest = (store.history[id] ?? []).filter((e) => e.sql !== sql || (e.database ?? null) !== database);
+        store.history[id] = [{ id: newId(), at: Date.now(), sql, database, rows: run.result?.rows.length ?? null, more: run.more, ms: run.elapsedMs ?? 9 }, ...rest].slice(0, 200);
+        changed("history", id);
+      }
+      return run;
+    }
+    case "data_query_explain": {
+      await sleep(150);
+      const run = runQuery(str(args, "serverId"), str(args, "sql"), num(args, "selectionFrom"), num(args, "selectionTo"), 1);
+      if (!run.result) return run;
+      const table = /\bfrom\s+([\w.`"]+)/i.exec(run.sql)?.[1] ?? "orders";
+      const engine = server(str(args, "serverId"))?.engine;
+      if (engine === "postgresql") {
+        const lines = ["Limit  (cost=0.00..12.40 rows=100 width=48)", `  ->  Seq Scan on ${table}  (cost=0.00..18450.00 rows=850000 width=48)`, "        Filter: (status = 'paid'::text)"];
+        return { ...run, sql: `EXPLAIN ${run.sql}`, more: false, result: { columns: ["QUERY PLAN"], rows: lines.map((l) => [l]), kinds: ["text"] }, plan: { lines, facts: [{ text: `Full table scan: ${table} – about 850,000 rows expected after the filter`, line: 1 }] } };
+      }
+      const columns = ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"];
+      return {
+        ...run,
+        sql: `EXPLAIN FORMAT=TRADITIONAL ${run.sql}`,
+        more: false,
+        result: { columns, rows: [["1", "SIMPLE", table, "ALL", null, null, null, null, "1234567", "Using where; Using filesort"]], kinds: columns.map((c) => (c === "id" || c === "rows" ? "integer" : "text")) },
+        plan: { lines: [], facts: [{ text: `Full table scan: ${table} – about 1,234,567 rows to read`, line: 0 }] },
+      };
+    }
+    case "data_query_history":
+      return { enabled: true, days: 30, entries: clone(store.history[str(args, "serverId")] ?? []) };
+    case "data_query_history_remove": {
+      const id = str(args, "serverId");
+      store.history[id] = (store.history[id] ?? []).filter((e) => e.id !== str(args, "id"));
+      changed("history", id);
+      return null;
+    }
+    case "data_query_history_clear": {
+      const id = optStr(args, "serverId");
+      if (id) delete store.history[id];
+      else store.history = {};
+      changed("history", id ?? "");
+      return null;
     }
     case "data_completions":
       return completions(str(args, "serverId"), str(args, "text"), num(args, "cursor"), args.manual === true, optStr(args, "database"), optStr(args, "contextTable"));

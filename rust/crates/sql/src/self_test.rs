@@ -10,10 +10,12 @@ use molecp_core::models::{DatabaseEngine, ForwardEntry, ForwardKind};
 use crate::binary;
 use crate::catalog::{CatalogColumn, CatalogTable};
 use crate::completion::{self, Context, ItemKind};
+use crate::explain;
 use crate::export::{self, ExportFormat, ExportOptions};
 use crate::format::{self, ValueFormat};
 use crate::functions;
 use crate::grid;
+use crate::history::{self, Entry, History};
 use crate::index_use;
 use crate::kind::ColumnKind;
 use crate::lexer::{self, TokenKind, Utf16Range};
@@ -39,6 +41,116 @@ pub fn run(c: &mut Checks) {
     mariadb_dialect(c);
     clickhouse_sqlite_dialects(c);
     mongodb_redis(c);
+    explain_statements(c);
+    query_history(c);
+}
+
+/// "Explain" (ADR 0080): a checked SELECT behind a fixed prefix – never ANALYZE, never an option from the user's text.
+fn explain_statements(c: &mut Checks) {
+    let engines = [
+        (MYSQL, "EXPLAIN FORMAT=TRADITIONAL SELECT 1"),
+        (DatabaseEngine::Mariadb, "EXPLAIN FORMAT=TRADITIONAL SELECT 1"),
+        (PG, "EXPLAIN SELECT 1"),
+        (DatabaseEngine::Sqlite, "EXPLAIN QUERY PLAN SELECT 1"),
+        (DatabaseEngine::Clickhouse, "EXPLAIN indexes = 1 SELECT 1"),
+    ];
+    c.expect(
+        engines
+            .iter()
+            .all(|(engine, sql)| explain::statement("/* a */ SELECT 1;", *engine).as_deref() == Ok(*sql)),
+        "explain: the checked SELECT behind the engine's fixed prefix",
+    );
+    let refused = [
+        "ANALYZE SELECT 1",
+        "ANALYSE SELECT 1",
+        "/**/ANALYZE SELECT 1",
+        "VERBOSE SELECT 1",
+        "(ANALYZE) SELECT 1",
+        "(ANALYZE, BUFFERS) SELECT 1",
+        "(SELECT 1)",
+        "EXPLAIN ANALYZE SELECT 1",
+        "EXPLAIN SELECT 1",
+        "FORMAT=JSON SELECT 1",
+        "extended SELECT 1",
+        "FOR CONNECTION 5",
+        "\"ANALYZE\" SELECT 1",
+        "TABLE t",
+        "VALUES (1)",
+        "SELECT 1; DELETE FROM t",
+        "SELECT 1; EXPLAIN ANALYZE SELECT 1",
+        "WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+        "SELECT * INTO t2 FROM t",
+        "DELETE FROM t",
+        "SHOW TABLES",
+        "",
+    ];
+    c.expect(
+        engines
+            .iter()
+            .all(|(engine, _)| refused.iter().all(|sql| explain::statement(sql, *engine).is_err())),
+        "explain: ANALYZE, options, parentheses, writes and further statements are refused on every engine",
+    );
+    c.expect(
+        explain::statement(
+            "SELECT 'ANALYZE' AS analyze_it, \"analyze\" FROM t WHERE a = 'x\ny'",
+            PG,
+        )
+        .as_deref()
+            == Ok("EXPLAIN SELECT 'ANALYZE' AS analyze_it, \"analyze\" FROM t WHERE a = 'x\ny'"),
+        "explain: the word inside the SELECT stays part of it, strings unchanged",
+    );
+    c.expect(
+        explain::statement("db.orders.find({})", DatabaseEngine::Mongodb).is_err()
+            && explain::statement("GET a", DatabaseEngine::Redis).is_err(),
+        "explain: not for MongoDB and Redis",
+    );
+}
+
+/// Query history (ADR 0079): the last run of a statement per database, no results, expiring.
+fn query_history(c: &mut Checks) {
+    let day = 24 * 60 * 60 * 1000;
+    let entry = |id: &str, at: i64, sql: &str, database: Option<&str>, rows| Entry {
+        id: id.into(),
+        at,
+        sql: sql.into(),
+        database: database.map(str::to_owned),
+        rows,
+        more: false,
+        ms: 3,
+    };
+    let mut h = History::new();
+    history::record(&mut h, "shop", entry("1", day, "SELECT 1", None, Some(1)));
+    history::record(&mut h, "shop", entry("2", 2 * day, "SELECT 2", None, Some(1)));
+    history::record(&mut h, "shop", entry("3", 3 * day, "\n SELECT 1 \n", None, None));
+    history::record(&mut h, "shop", entry("4", 4 * day, "SELECT 1", Some("b"), Some(1)));
+    let ids = |h: &History| {
+        h.get("shop")
+            .map(|l| l.iter().map(|e| e.id.clone()).collect::<Vec<_>>())
+    };
+    c.expect(
+        ids(&h) == Some(vec!["4".into(), "3".into(), "2".into()])
+            && !history::record(&mut h, "shop", entry("5", 5, " \n", None, None)),
+        "history: newest first, a repeated statement keeps only its last run (per database)",
+    );
+    let text = history::encode(&h).unwrap_or_default();
+    c.expect(
+        history::decode(&text) == Some(h.clone())
+            && history::decode("{}").is_none()
+            && history::decode(&text.replace("\"version\":1", "\"version\":2")).is_none(),
+        "history: file round trip, an unknown file is not taken for an empty history",
+    );
+    c.expect(
+        history::expire(&mut h, 33 * day, 30)
+            && ids(&h) == Some(vec!["4".into(), "3".into()])
+            && !history::expire(&mut h, 33 * day, 30)
+            && history::expire(&mut h, 99 * day, 0)
+            && h.is_empty(),
+        "history: statements expire after the chosen days",
+    );
+    c.expect(
+        !format!("{:?}", entry("1", 1, "SELECT 'max@example.com'", None, None)).contains("max"),
+        "history: a statement never appears in debug output",
+    );
 }
 
 /// `MongoDB` and `Redis` (ADR 0054): requests are parsed and checked, never evaluated – writes, server-side code and

@@ -24,7 +24,7 @@ use molecp_engine::servers::Catalog;
 use molecp_engine::settings::{self, Settings};
 use molecp_engine::tunnels::TunnelStatus;
 use molecp_ssh::secrets::{Secret, StoredSecret};
-use tauri::{AppHandle, Emitter as _};
+use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use crate::dialogs::Dialogs;
 
@@ -146,6 +146,10 @@ impl EngineAccess {
         let target = crate::commands::servers::editor::store_path();
         molecp_engine::connection_store::write(&target, text, reason)?;
         self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
+        // the query history is kept by the connection's name too (ADR 0079)
+        if let Some(core) = self.app.try_state::<AppCore>() {
+            core.query_history.rename(renames);
+        }
         let catalog = Catalog::load(&target);
         self.auth.update_servers(&catalog.servers);
         self.engine.set_catalog(catalog);
@@ -384,6 +388,8 @@ pub struct AppCore {
     pub favorite_runs: crate::commands::connect::favorites::Runs,
     /// MCP activity log (ADR 0040) – written by the control socket, read by AI Assistants → Access.
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
+    /// Statements run in the Query tab (ADR 0079).
+    pub query_history: Arc<molecp_data::query_history::QueryHistory>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
     pub app_update: Arc<molecp_data::app_update::AppUpdate>,
     /// Monitor (ADR 0058): web page checks – runs only while Settings → General → Monitor is on.
@@ -517,6 +523,11 @@ impl AppCore {
         ));
         mcp_log.rotate(settings.mcp_log_days);
         relay_mcp_log(app, &mcp_log);
+        let query_history = Arc::new(molecp_data::query_history::QueryHistory::new(
+            &molecp_platform::paths::data_dir(),
+        ));
+        // expired entries go at launch, also when nobody opens the Query tab; an unreadable file is shown there
+        let _ = query_history.apply(settings.query_history, settings.query_history_days);
 
         // update check (ADR 0057): at launch (after a short delay) and once a day while the setting is on
         let app_update = Arc::new(molecp_data::app_update::AppUpdate::new(env!("CARGO_PKG_VERSION")));
@@ -594,6 +605,7 @@ impl AppCore {
             ai_busy: Mutex::new(std::collections::HashMap::new()),
             favorite_runs: crate::commands::connect::favorites::Runs::default(),
             mcp_log,
+            query_history,
             app_update,
             monitor,
             secrets,
@@ -690,6 +702,7 @@ impl AppCore {
     pub fn freeze_settings(&self) {
         let _writing = self.access.writing.lock().unwrap_or_else(PoisonError::into_inner);
         self.access.frozen.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.query_history.close();
     }
 
     pub fn settings_frozen(&self) -> bool {

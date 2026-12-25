@@ -46,6 +46,12 @@
 //   data_query_select          { windowId, serverId, id }                      → void   (main window remembers it)
 //   data_query_run             { windowId, serverId, queryId, sql, selectionFrom, selectionTo, database, limit }
 //                                                                              → QueryRun
+//   data_query_explain         { …like data_query_run without limit }          → QueryRun with `plan` (ADR 0080 – EXPLAIN
+//                                                                                of the checked SELECT, it does not run)
+//   data_query_history         { serverId }                                    → QueryHistory (ADR 0079, newest first)
+//   data_query_history_remove  { serverId, id }                                → void
+//   data_query_history_clear   { serverId }                                    → void (null = every database)
+//                                                                                event data-store-changed "history"
 //   data_completions           { serverId, text, cursor, manual, database, contextTable } → Suggestions | null
 //   data_index_hints           { serverId, text, filter, load, database, contextTable } → IndexHint[]
 //   data_function_hint         { engine, text, cursor }                        → FunctionHint | null
@@ -487,7 +493,34 @@ export interface QueryTabs {
   selectedId: string | null;
 }
 
+/** Explain (ADR 0080): the plan as text (empty = the grid shows it) and what it says for certain, with the line */
+export interface QueryPlan {
+  lines: string[];
+  facts: { text: string; line: number }[];
+}
+
+/** A statement run in the Query tab (ADR 0079) – never its rows or error text */
+export interface QueryHistoryEntry {
+  id: string;
+  /** Last run, Unix ms */
+  at: number;
+  sql: string;
+  database?: string | null;
+  /** absent = the server reported an error */
+  rows?: number | null;
+  more?: boolean;
+  ms: number;
+}
+
+export interface QueryHistory {
+  enabled: boolean;
+  days: number;
+  entries: QueryHistoryEntry[];
+}
+
 export interface QueryRun {
+  /** Explain only */
+  plan: QueryPlan | null;
   /** As sent (one line, comments dropped), or the prepared statement when refused before sending */
   sql: string;
   /** "@name = value" put into the query (QueryVariables) */
@@ -777,7 +810,7 @@ export type DataEvent =
   | { name: "data-tunnel-status"; payload: { serverId: string; tunnel: TunnelStatus } }
   | { name: "data-servers-changed"; payload: Record<string, never> }
   | { name: "data-catalog-changed"; payload: { serverId: string } }
-  | { name: "data-store-changed"; payload: { what: "queries" | "hidden" | "filters"; serverId: string } }
+  | { name: "data-store-changed"; payload: { what: "queries" | "hidden" | "filters" | "history"; serverId: string } }
   | { name: "data-open-query"; payload: { serverId: string; query: SavedQuery } }
   | { name: "data-open-table"; payload: { serverId: string; table: string; filter: string } }
   | { name: "catalog-overview-changed"; payload: Record<string, never> }
@@ -903,6 +936,12 @@ export const dataApi = {
     database: string | null;
     limit: number;
   }) => call<QueryRun>("data_query_run", args),
+  explainQuery: (args: { windowId: string; serverId: string; queryId: string; sql: string; selectionFrom: number; selectionTo: number; database: string | null }) =>
+    call<QueryRun>("data_query_explain", args),
+  queryHistory: (serverId: string) => call<QueryHistory>("data_query_history", { serverId }),
+  removeQueryHistory: (serverId: string, id: string) => call<void>("data_query_history_remove", { serverId, id }),
+  /** null = every database */
+  clearQueryHistory: (serverId: string | null) => call<void>("data_query_history_clear", { serverId }),
   completions: (args: {
     serverId: string;
     text: string;

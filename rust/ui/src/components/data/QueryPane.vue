@@ -20,6 +20,8 @@ import DatabaseLoginError from "./DatabaseLoginError.vue";
 import DIcon from "./DIcon.vue";
 import McpLoginAction from "./McpLoginAction.vue";
 import DSplitter from "./DSplitter.vue";
+import PlanView from "./PlanView.vue";
+import QueryHistory from "./QueryHistory.vue";
 import FunctionHintBar from "./FunctionHintBar.vue";
 import ResultGrid from "./ResultGrid.vue";
 import SqlEditor from "./SqlEditor.vue";
@@ -53,10 +55,18 @@ const indexHints = useIndexHints(() =>
 watch(
   () => outcome.value?.loading,
   (loading, before) => {
-    if (before && !loading && outcome.value?.result) void indexHints.refresh(true);
+    if (before && !loading && outcome.value?.result && !outcome.value.plan) void indexHints.refresh(true);
   },
 );
 const hidden = computed(() => browser.hidden(browser.queryHiddenKey));
+/** Why there is no Explain here (null = there is) – ADR 0080 */
+const noExplain = computed(() =>
+  browser.server?.kind === "mcp"
+    ? "Explain is not available for MCP servers – their query tool runs SELECT only"
+    : isNoSql(browser.engine)
+      ? "Explain is not available for MongoDB and Redis"
+      : null,
+);
 /** MongoDB: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
 const queryPlaceholder = computed(() =>
   browser.engine === "mongodb"
@@ -161,6 +171,16 @@ function setDatabase(value: string) {
         <DIcon v-else name="play" :size="10" fill />
         Run
       </button>
+      <button
+        v-dtip="noExplain ?? 'Show how the database would run the statement under the cursor (EXPLAIN) – it does not run'"
+        class="d-btn"
+        :disabled="!!noExplain || outcome?.loading || !query"
+        @click="browser.explainQuery()"
+      >
+        <DIcon name="search" :size="11" />
+        Explain
+      </button>
+      <QueryHistory />
       <select
         v-if="query"
         v-dtip="'Unqualified table names resolve in this database'"
@@ -227,8 +247,18 @@ function setDatabase(value: string) {
     </div>
     <DSplitter v-model:size="editorHeight" axis="y" :min="70" :max="900" />
     <div class="d-grow" style="position: relative; display: flex; min-height: 120px">
+      <PlanView
+        v-if="outcome?.plan && outcome.result"
+        class="d-grow"
+        :plan="outcome.plan"
+        :result="outcome.result"
+        :version="outcome.version"
+        @sort="(column) => browser.sortQueryResult(column)"
+        @export="browser.exportQuery($event)"
+        @show-value="browser.showValue({ ...$event, context: `Plan – ${query?.name ?? 'Query'}` })"
+      />
       <ResultGrid
-        v-if="outcome?.result"
+        v-else-if="outcome?.result"
         class="d-grow"
         :result="outcome.result"
         :version="outcome.version"
@@ -259,7 +289,8 @@ function setDatabase(value: string) {
       </div>
     </div>
     <div class="d-bar d-foot d-caption">
-      <template v-if="outcome?.result">
+      <span v-if="outcome?.plan" class="d-muted">Plan – the query did not run</span>
+      <template v-else-if="outcome?.result">
         <span class="d-num">{{ outcome.result.rows.length === 1 ? "1 row" : `${outcome.result.rows.length.toLocaleString("en-US")} rows` }}</span>
         <span v-if="outcome.more" class="d-warn-text">– more rows exist (limit {{ browser.limit }})</span>
       </template>
@@ -267,7 +298,7 @@ function setDatabase(value: string) {
       <span v-if="outcome?.variables.length" v-dtip="'Substituted into the query before sending:\n' + outcome.variables.join('\n')" class="d-muted">
         {{ outcome.variables.length === 1 ? "1 variable" : `${outcome.variables.length} variables` }}
       </span>
-      <span v-if="hidden.length" class="d-row" style="gap: 4px">
+      <span v-if="hidden.length && !outcome?.plan" class="d-row" style="gap: 4px">
         <span v-dtip="[...hidden].sort().join(', ')" class="d-muted">{{ hidden.length === 1 ? "1 hidden column" : `${hidden.length} hidden columns` }}</span>
         <button class="d-link" @click="browser.setHidden(browser.queryHiddenKey, [])">Show All</button>
       </span>

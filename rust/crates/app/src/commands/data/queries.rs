@@ -29,6 +29,8 @@ use super::{CmdResult, CommandError, Data, DataState, blocking, locked, validate
 
 /// Longest query tab name (rename field).
 const MAX_TAB_NAME: usize = 60;
+/// Longest plan shown by Explain (lines).
+const MAX_PLAN_ROWS: i64 = 5000;
 
 fn queries_changed(state: &DataState, server: &str) {
     state.emit(
@@ -479,26 +481,96 @@ pub async fn data_query_run(
     database: Option<String>,
     limit: i64,
 ) -> CmdResult<QueryRunDto> {
-    validate::window_id(&window_id)?;
-    validate::text("Query id", &query_id, validate::MAX_NAME, false)?;
-    let state = Arc::clone(&data.0);
-    let engine = validate::data_source(&state.data, &server_id)?.engine();
+    let request = query_request(
+        &data,
+        &window_id,
+        server_id,
+        &query_id,
+        sql,
+        (selection_from, selection_to),
+        database,
+    )?;
+    run(
+        &data,
+        QueryRequest {
+            limit: limit.clamp(1, TableQuery::MAX_LIMIT),
+            ..request
+        },
+        false,
+    )
+    .await
+}
+
+/// "Explain" (ADR 0080): the plan of the statement – it does not run, and it is no entry of the query history.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // the command's arguments are the contract (api-data.ts)
+pub async fn data_query_explain(
+    data: State<'_, Data>,
+    window_id: String,
+    server_id: String,
+    query_id: String,
+    sql: String,
+    selection_from: usize,
+    selection_to: usize,
+    database: Option<String>,
+) -> CmdResult<QueryRunDto> {
+    let request = query_request(
+        &data,
+        &window_id,
+        server_id,
+        &query_id,
+        sql,
+        (selection_from, selection_to),
+        database,
+    )?;
+    run(&data, request, true).await
+}
+
+/// The validated request of a run or an Explain (`limit`: plan lines at most – a run sets its own).
+fn query_request(
+    data: &State<'_, Data>,
+    window_id: &str,
+    server_id: String,
+    query_id: &str,
+    sql: String,
+    (from, to): (usize, usize),
+    database: Option<String>,
+) -> CmdResult<QueryRequest> {
+    validate::window_id(window_id)?;
+    validate::text("Query id", query_id, validate::MAX_NAME, false)?;
+    validate::data_source(&data.0.data, &server_id)?;
     validate::text("SQL", &sql, validate::MAX_SQL, true)?;
-    let (selection, cursor) = validate::selection(&sql, selection_from, selection_to)?;
-    let database = database_arg(database)?;
-    let watched = server_id.clone();
+    let (selection, cursor) = validate::selection(&sql, from, to)?;
+    Ok(QueryRequest {
+        server: server_id,
+        script: sql,
+        selection,
+        cursor,
+        database: database_arg(database)?,
+        limit: MAX_PLAN_ROWS,
+    })
+}
+
+async fn run(data: &State<'_, Data>, request: QueryRequest, explain: bool) -> CmdResult<QueryRunDto> {
+    let state = Arc::clone(&data.0);
+    let engine = validate::data_source(&state.data, &request.server)?.engine();
+    let watched = request.server.clone();
     let worker = Arc::clone(&state);
     let run = blocking(move || {
-        let request = QueryRequest {
-            server: server_id.clone(),
-            script: sql,
-            selection,
-            cursor,
-            database: database.clone(),
-            limit: limit.clamp(1, TableQuery::MAX_LIMIT),
+        let outcome = if explain {
+            state.data.explain_query(&request)
+        } else {
+            state.data.run_query(&request)
         };
-        let outcome = state.data.run_query(&request);
+        let settings = state.tunnel_info().settings();
+        if !explain && settings.query_history && state.history.record(&request, &outcome, settings.query_history_days) {
+            super::history::changed(&state, &request.server);
+        }
         let mut run = QueryRunDto {
+            plan: match &outcome.result {
+                Ok(result) if explain => Some(molecp_sql::explain::plan(result, engine).into()),
+                _ => None,
+            },
             sql: outcome.sql.clone(),
             ranges: outcome.ranges.iter().copied().map(TextRangeDto::from).collect(),
             variables: outcome.variables,
@@ -513,14 +585,18 @@ pub async fn data_query_run(
                 let kinds = ColumnKind::kinds(&result.columns, &result.rows, &std::collections::HashMap::new());
                 run.result = Some(TabularDto::new(&result, &kinds));
                 let kept = KeptResult {
-                    server: server_id,
+                    server: request.server,
                     engine,
                     result,
                     kinds,
-                    // "export all rows" runs the statement as it was sent (checked again there)
-                    source: browser::ExportSource::Query {
-                        sql: outcome.sql,
-                        database,
+                    // "export all rows" runs the statement as it was sent (checked again there); a plan is shown whole
+                    source: if explain {
+                        browser::ExportSource::Shown
+                    } else {
+                        browser::ExportSource::Query {
+                            sql: outcome.sql,
+                            database: request.database,
+                        }
                     },
                 };
                 run.result_id = Some(locked(&state.results).insert(kept));

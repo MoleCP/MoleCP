@@ -92,6 +92,7 @@ pub fn merge_patch(current: &Settings, patch: &Value) -> CmdResult<Settings> {
         serde_json::from_value(Value::Object(merged)).map_err(|e| format!("Invalid settings: {e}"))?;
     settings.secret_lock_minutes = settings.secret_lock_minutes.clamp(1, 240);
     settings.mcp_log_days = molecp_catalog::mcp_log::retention_days(settings.mcp_log_days);
+    settings.query_history_days = molecp_sql::history::retention_days(settings.query_history_days);
     let parallel = settings.mcp_parallel.limits();
     settings.mcp_parallel = molecp_engine::settings::McpParallel {
         enabled: parallel.enabled,
@@ -300,6 +301,12 @@ pub async fn settings_patch(app: AppHandle, patch: Value) -> CmdResult<Settings>
         }
         if before.mcp_log_days != after.mcp_log_days {
             core.mcp_log.rotate(after.mcp_log_days);
+        }
+        if before.query_history != after.query_history || before.query_history_days != after.query_history_days {
+            // off removes the file (the setting says so); fewer days apply at once
+            if let Err(e) = core.query_history.apply(after.query_history, after.query_history_days) {
+                alert(core, "Query history", &e);
+            }
         }
         if before.mcp_enabled != after.mcp_enabled
             && let Err(e) = core.set_control(after.mcp_enabled)

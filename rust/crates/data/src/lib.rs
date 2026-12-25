@@ -35,6 +35,7 @@ pub mod mongo_session;
 pub mod monitor;
 pub mod nosql;
 pub mod proposals;
+pub mod query_history;
 pub mod redis_client;
 pub mod registration;
 pub mod remote;
