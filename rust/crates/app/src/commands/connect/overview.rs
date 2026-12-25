@@ -2,7 +2,7 @@
 //! the shape of `Overview` in ui/src/lib/api.ts. The mapping is pure ([`build`]); [`collect`] gathers the inputs.
 //! Never contains secrets – only whether something is saved (the `-p` of the mysql copy command).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use molecp_catalog::ai_access::{AskMode, GrantView};
@@ -234,7 +234,7 @@ pub struct ServerView {
     pub personal: bool,
     /// Team tags (panel team filter).
     pub teams: Vec<String>,
-    /// Modules with own teams (ADR 0063): device key → teams; the others are for every team of the connection.
+    /// Modules with own teams (ADR 0063): device key → teams, empty = no team yet (ADR 0078); the others are for every team of the connection.
     pub module_teams: std::collections::BTreeMap<String, Vec<String>>,
     /// What Connect and the menu bar show – modules switched off on this device are left out (ADR 0053).
     pub modules: ModuleFlags,
@@ -361,6 +361,9 @@ pub struct Overview {
     /// Dropped module tunnels that wait for the saved values to be unlocked – empty while they are unlocked (ADR 0071
     /// addendum 2026-12-22: the panel's Attention row, the lock in the menu bar icon).
     pub waiting_for_unlock: Vec<String>,
+    /// Tunnels that dropped together and are all still down (ADR 0020 addendum 3: one Attention row with what they
+    /// share instead of a count of failed connections).
+    pub drop_groups: Vec<DropGroupView>,
     /// Monitor checks with a failure – only for the icon and only while `panel.statusIcon` is on.
     #[serde(skip)]
     pub outages: usize,
@@ -876,6 +879,14 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
     } else {
         Vec::new()
     };
+    let failed: BTreeSet<&str> = snapshot
+        .servers
+        .iter()
+        .flat_map(|s| &s.forwards)
+        .filter(|f| matches!(f.tunnel, TunnelStatus::Failed { .. }))
+        .map(|f| f.key.as_str())
+        .collect();
+    let drop_groups = drop_groups(&snapshot.drop_notices, &failed);
     Overview {
         user: view.user(),
         identities: settings
@@ -943,7 +954,34 @@ pub fn build(catalog: &Catalog, settings: &Settings, inputs: &Inputs) -> Overvie
         offer_unlock: settings.panel.status_icon
             && waiting_for_unlock.iter().any(|id| !inputs.declined_unlock.contains(id)),
         waiting_for_unlock,
+        drop_groups,
     }
+}
+
+/// Several tunnels that dropped together (`molecp_engine::drops`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropGroupView {
+    /// "Connection through `FinanceJump` lost".
+    pub title: String,
+    /// The cause as far as it is known.
+    pub cause: String,
+    /// Tunnel keys `<server>+<module>`.
+    pub keys: Vec<String>,
+}
+
+/// Only groups whose title is still true: as soon as one tunnel is no failure any more (reconnecting, dismissed,
+/// faded to a note), the rows speak for themselves again.
+fn drop_groups(notices: &[molecp_engine::drops::DropNotice], failed: &BTreeSet<&str>) -> Vec<DropGroupView> {
+    notices
+        .iter()
+        .filter(|n| n.servers.len() > 1 && n.servers.iter().all(|k| failed.contains(k.as_str())))
+        .map(|n| DropGroupView {
+            title: n.headline.clone(),
+            cause: n.cause.clone(),
+            keys: n.servers.clone(),
+        })
+        .collect()
 }
 
 /// Name of the terminal app from the settings (or the default one).
@@ -1095,6 +1133,30 @@ mod tests {
         assert_eq!(
             upload_view(&UploadStatus::Failed { message: "x".into() }).state,
             "failed"
+        );
+    }
+
+    #[test]
+    fn a_drop_group_needs_every_tunnel_down() {
+        let drop = |key: &str| molecp_engine::drops::Drop {
+            key: key.into(),
+            via: Some("Jump".into()),
+            jump_connection_broke: false,
+        };
+        let notice = |keys: &[&str]| {
+            let drops: Vec<_> = keys.iter().map(|k| drop(k)).collect();
+            molecp_engine::drops::DropNotice::new(&drops, "reset", false).unwrap()
+        };
+        let both = [notice(&["a+db", "b+db"])];
+        let groups = drop_groups(&both, &BTreeSet::from(["a+db", "b+db", "c+db"]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].title, "Connection through Jump lost");
+        assert_eq!(groups[0].keys, ["a+db", "b+db"]);
+        assert!(drop_groups(&both, &BTreeSet::from(["a+db"])).is_empty(), "one is back");
+        let single = [notice(&["a+db"])];
+        assert!(
+            drop_groups(&single, &BTreeSet::from(["a+db"])).is_empty(),
+            "its row says it"
         );
     }
 

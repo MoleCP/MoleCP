@@ -9,6 +9,8 @@
 //! - Teams per module (ADR 0063): a team export for one team takes only the modules for that team; importing a file
 //!   of team T (`team: T`) keeps the local modules that are not for T – the file of one team never deletes another
 //!   team's modules.
+//! - Unassigned modules (ADR 0078, nobody chose their teams yet) are in no single team's export; a file without team
+//!   filter takes them, still marked. Importing one team's file keeps the local ones it does not contain.
 
 use std::collections::HashSet;
 
@@ -91,6 +93,7 @@ fn part_of(c: &Connection, scope: FileScope, for_team: Option<&str>) -> Option<C
                 .map(|m| Module {
                     scope: Some(Scope::Personal),
                     teams: Vec::new(),
+                    unassigned: false,
                     kind: m.kind.clone(),
                 })
                 .collect();
@@ -151,7 +154,14 @@ pub fn review(local: &ConnectionsFile, incoming: &ConnectionsFile) -> Vec<Review
                 Some(l) if !carries_personal_modules(c, incoming.scope) => {
                     kept_for_other_teams(l, c, incoming.scope, incoming.team.as_deref())
                         .into_iter()
-                        .map(|m| format!("{} ({})", module_label(m), l.module_teams(m).join(", ")))
+                        .map(|m| {
+                            let teams = if m.unassigned {
+                                "no team yet".to_owned()
+                            } else {
+                                l.module_teams(m).join(", ")
+                            };
+                            format!("{} ({teams})", module_label(m))
+                        })
                         .collect()
                 }
                 _ => Vec::new(),
@@ -415,6 +425,7 @@ fn merge_one(local: &Connection, incoming: &Connection, file: FileScope, team: O
             let module = Module {
                 scope: Some(Scope::Personal),
                 teams: Vec::new(),
+                unassigned: false,
                 kind: m.kind.clone(),
             };
             match result.modules.iter().position(|o| same_module(o, m)) {
@@ -440,13 +451,15 @@ fn merge_one(local: &Connection, incoming: &Connection, file: FileScope, team: O
                 modules.push(Module {
                     scope: Some(Scope::Personal),
                     teams: Vec::new(),
+                    unassigned: false,
                     kind: m.kind.clone(),
                 });
             } else if kept.iter().any(|k| std::ptr::eq(*k, m)) {
                 // A module that inherited its teams would now inherit the file's team too: spell its teams out, so it
                 // stays out of that team's exports; the connection keeps those teams (subset rule).
+                // An unassigned module inherits nothing (ADR 0078).
                 let inherits_file_team =
-                    m.teams.is_empty() && team.is_some_and(|t| result.teams.iter().any(|x| x == t));
+                    !m.unassigned && m.teams.is_empty() && team.is_some_and(|t| result.teams.iter().any(|x| x == t));
                 let teams = if inherits_file_team {
                     local.teams.clone()
                 } else {
@@ -460,6 +473,7 @@ fn merge_one(local: &Connection, incoming: &Connection, file: FileScope, team: O
                 modules.push(Module {
                     scope: m.scope,
                     teams,
+                    unassigned: m.unassigned,
                     kind: m.kind.clone(),
                 });
             }
@@ -510,6 +524,7 @@ pub fn merge(local: &ConnectionsFile, incoming: &ConnectionsFile, decisions: &[D
                 for m in &mut copy.modules {
                     m.scope = None;
                     m.teams.clear();
+                    m.unassigned = false;
                 }
                 if result.connections.iter().any(|x| x.id == copy.id) {
                     copy.id.clear();
@@ -591,6 +606,7 @@ mod tests {
         incoming.connections[1].modules.push(Module {
             scope: None,
             teams: Vec::new(),
+            unassigned: false,
             kind: ModuleKind::Forward(ForwardModule {
                 name: "api".into(),
                 local_port: Some(2),

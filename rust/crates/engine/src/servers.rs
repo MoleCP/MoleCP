@@ -33,7 +33,7 @@ pub struct Catalog {
 impl Catalog {
     /// Loads `path`; a missing file = no connections yet (created or imported in Connections). Connections
     /// without an id (hand-written file) get one, and the file is written back so the ids stay stable (its former
-    /// text, with the free comments a rewrite drops, stays as a version – ADR 0078).
+    /// text, with the free comments a rewrite drops, stays as a version – ADR 0082).
     pub fn load(path: &Path) -> Self {
         let mut catalog = Self {
             path: Some(path.to_owned()),

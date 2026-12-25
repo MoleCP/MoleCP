@@ -48,3 +48,23 @@ After the last attempt: "the server did not come back (n attempts)"; at most 3 r
 ends the run with that status. Unmount/Cancel (shown while it runs), a network change or key removal (generation)
 stop it. Rejected: retrying every failure (dialogs and touches in a
 loop – the incident this addendum's predecessor fixed); retrying without limit.
+
+**Addendum 3 (2026-12-24):** Tunnels that drop together get one message that names what they share (user's wish;
+seen 2026-11-12: a lost LAN adapter ended every tunnel behind the shared jump master with "closed by remote host",
+which blames the wrong machine). Still one notification per 6 s batch, only the text changes (`drops.rs`): several
+servers behind the same jump host → "Connection through FinanceJump lost – 5 tunnels ended"; several modules of one
+server → "Connection to shop-db1 lost – …"; nothing in common → "n tunnels disconnected" with the jump hosts counted.
+The cause is stated only from facts: "The network changed shortly before." (a `NetworkWatcher` event at most 60 s
+earlier – reaches this message only when "reconnect on network change" is off or the drop follows such a run), "The
+shared connection to the jump host ended." (ssh's last lines are a mux error, `is_jump_master_error`); everything else
+says "Cause unclear: …" with the candidates. A drop within 2 minutes with the same jump host or server (or after the same network change) joins the message
+on screen (the still failed tunnels of both, the former notification is replaced – macOS' `osascript` cannot remove it and
+shows a second one). The row of each tunnel gets "lost together with other tunnels through …" as hint
+(`Tunnels::explain_drop`, not `set`: "seen" marks and the wait for the unlock stay); modules of one connection with
+the same message share one line in Connect; the panel's Attention shows one row per group with "Reconnect" –
+also with drop notifications off. The times above are presentation only: reconnect limits, security key and unlock
+rules, mounts and the network-change path are unchanged.
+**Rejected:** asking the jump master (`ssh -O check`) to tell jump host and server apart – a master whose connection is
+dead answers "running" until its keepalive ends, so the message could acquit the jump host wrongly. One notification
+per jump host – a network loss with several jump hosts would show several again. Lost mounts in this message – they have
+their own remount run and row (addendum 2).

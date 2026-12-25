@@ -293,6 +293,8 @@ pub struct ModuleDraft {
     /// Teams of the module (ADR 0063): `false` = all teams of the connection; `true` = only `teams`.
     pub own_teams: bool,
     pub teams: Vec<String>,
+    /// No teams chosen yet (ADR 0078) – wins over `own_teams` / `teams`.
+    pub unassigned: bool,
     pub name: String,
     pub path: String,
     pub mount: String,
@@ -523,6 +525,7 @@ impl ModuleDraft {
             },
             own_teams: !m.teams.is_empty(),
             teams: m.teams.clone(),
+            unassigned: m.unassigned,
             data_tab: true,
             ..Self::default()
         };
@@ -945,7 +948,9 @@ impl ModuleDraft {
             ModuleScopeDraft::Personal => Some(Scope::Personal),
         };
         // ADR 0063: "Selected" with nothing ticked must not fall back to all teams; a personal module has none.
-        let teams: Vec<String> = if self.own_teams && scope != Some(Scope::Personal) {
+        let unassigned = self.unassigned && scope != Some(Scope::Personal);
+        let own_teams = self.own_teams && !unassigned && scope != Some(Scope::Personal);
+        let teams: Vec<String> = if own_teams {
             let mut seen = BTreeSet::new();
             self.teams
                 .iter()
@@ -955,12 +960,17 @@ impl ModuleDraft {
         } else {
             Vec::new()
         };
-        if self.own_teams && scope != Some(Scope::Personal) && teams.is_empty() {
+        if own_teams && teams.is_empty() {
             problems.push(format!(
                 "{label}: choose at least one team, or “All teams” of the connection"
             ));
         }
-        Module { scope, teams, kind }
+        Module {
+            scope,
+            teams,
+            unassigned,
+            kind,
+        }
     }
 }
 
@@ -1356,6 +1366,17 @@ mod tests {
         );
         d[1].modules[0].own_teams = false;
         assert_eq!(validate(&d).get(&d[1].id), None, "All teams again");
+        // ADR 0078: no team yet is allowed, survives the round trip and is not "all teams"
+        d[1].modules[0].unassigned = true;
+        assert_eq!(validate(&d).get(&d[1].id), None);
+        let (c, _) = d[1].to_connection();
+        assert!(c.modules[0].unassigned && !c.module_for_team(&c.modules[0], "finance"));
+        assert!(ConnectionDraft::from_connection(&c).modules[0].unassigned);
+        d[1].modules[0].scope = ModuleScopeDraft::Personal;
+        assert!(
+            !d[1].to_connection().0.modules[0].unassigned,
+            "a personal module needs no team"
+        );
     }
 
     #[test]

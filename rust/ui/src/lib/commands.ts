@@ -1,6 +1,7 @@
 // Entries of the command palette (⌘K, ADR 0061): pages of the main window, Settings tabs, favorite groups and the
 // actions of every connection's Connect row. Built from the overview the window has anyway; every action calls a
-// command the window already uses (no new backend surface). Filtering follows the shared search rule (`lib/search.ts`,
+// command the window already uses (no new backend surface). What the palette lists of them, with tables and saved
+// queries: `lib/paletteSearch.ts`. Filtering follows the shared search rule (`lib/search.ts`,
 // `|` separates alternatives – rule 00).
 import { memberRows } from "./favoriteProgress";
 import { memberEntry } from "./favorites";
@@ -10,7 +11,7 @@ import { wordsQuery } from "./search";
 
 export const LOCK_DISCONNECT_TIP = "Forgets the unlocked passwords, passphrases and PINs and ends every connection – like pulling the security key";
 
-export type EntryGroup = "Actions" | "Favorites" | "Go to" | "Settings";
+export type EntryGroup = "Actions" | "Favorites" | "Tables" | "Queries" | "Go to" | "Settings";
 
 export interface PaletteEntry {
   /** Stable key (list rendering). */
@@ -22,6 +23,10 @@ export interface PaletteEntry {
   icon: IconName;
   /** Further words the search looks at (host, group, module name). */
   words: string[];
+  /** Names that count as a full match when typed (the connection of an action, a table without its schema). */
+  exact?: string[];
+  /** Ends or locks something – never listed under Recent, where Return runs the first row right away. */
+  ends?: boolean;
   run: () => void;
 }
 
@@ -82,8 +87,9 @@ function serverEntries(s: ServerView, a: PaletteActions): PaletteEntry[] {
   const name = s.displayName || s.id;
   const words = [s.id, s.host, s.group, ...s.teams];
   const list: PaletteEntry[] = [];
+  const exact = [name, s.id];
   const add = (id: string, title: string, icon: IconName, run: () => void, extra: string[] = []) =>
-    list.push({ id: `${s.id}:${id}`, group: "Actions", title: `${title} – ${name}`, detail: s.host, icon, words: [...words, ...extra], run });
+    list.push({ id: `${s.id}:${id}`, group: "Actions", title: `${title} – ${name}`, detail: s.host, icon, words: [...words, ...extra], exact, ends: /^(disconnect|unmount)\b/.test(id), run });
 
   const forwards = s.forwards.filter((f) => !f.off && f.portText !== "");
   if (forwards.length > 1) {
@@ -110,6 +116,7 @@ function serverEntries(s: ServerView, a: PaletteActions): PaletteEntry[] {
     detail: s.host,
     icon: "pencil",
     words,
+    exact,
     run: () => a.editConnection(s.id),
   });
   return list;
@@ -140,7 +147,7 @@ export function paletteEntries(src: PaletteSource, a: PaletteActions): PaletteEn
     const anyActive = rows.some((r) => r.state === "done" || r.state === "busy");
     const members = g.serverIDs.map((e) => byId.get(memberEntry(e).id)).filter((s): s is ServerView => !!s);
     const words = ["favorite", ...members.map((s) => s.displayName)];
-    const entry = (what: string, title: string, icon: IconName, run: () => void): PaletteEntry => ({ id: `fav:${g.id}:${what}`, group: "Favorites", title, icon, words, run });
+    const entry = (what: string, title: string, icon: IconName, run: () => void): PaletteEntry => ({ id: `fav:${g.id}:${what}`, group: "Favorites", title, icon, words, exact: [g.name], ends: what === "off", run });
     const missing = rows.some((r) => r.state !== "done");
     const list: PaletteEntry[] = [];
     // like a click on its tile (ADR 0074): connects what is missing, else shows the windows
@@ -153,9 +160,8 @@ export function paletteEntries(src: PaletteSource, a: PaletteActions): PaletteEn
   return [...favorites, ...servers.flatMap((s) => serverEntries(s, a)), ...pages, ...settings];
 }
 
-/** Entries matching the search text (`|` alternatives, every word somewhere). Empty text: pages and favorites. */
+/** Entries matching the search text (`|` alternatives, every word somewhere) – the menu bar panel's search. */
 export function filterEntries(entries: PaletteEntry[], text: string, limit = 60): PaletteEntry[] {
   const q = wordsQuery(text);
-  if (q.empty) return entries.filter((e) => e.group === "Go to" || e.group === "Favorites").slice(0, limit);
   return entries.filter((e) => q.matches(e.title, e.detail, ...e.words)).slice(0, limit);
 }

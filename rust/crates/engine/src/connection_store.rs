@@ -1,4 +1,4 @@
-//! Writes connections.yaml and keeps its earlier versions (ADR 0078): every write of the app goes through [`write`],
+//! Writes connections.yaml and keeps its earlier versions (ADR 0082): every write of the app goes through [`write`],
 //! which first copies the current text into `connection-versions/` next to the file. The rules (names, order, what to
 //! remove) are in `molecp_core::versions`.
 //!

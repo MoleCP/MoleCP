@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Line diff of two YAML texts (computed in Rust, `molecp_core::proposal::line_diff`): an AI proposal (ADR 0065), a
-// version of the connections (ADR 0078).
+// version of the connections (ADR 0082).
 import type { DiffLine } from "../../lib/api";
 defineProps<{ lines: DiffLine[] }>();
 </script>

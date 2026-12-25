@@ -1,4 +1,4 @@
-//! Connections → Versions… (ADR 0078): the states of connections.yaml before each change – what the change did, what
+//! Connections → Versions… (ADR 0082): the states of connections.yaml before each change – what the change did, what
 //! restoring one would change now, and Restore, which saves like the editor (checked, renames followed, servers
 //! reloaded, the current file kept as a version itself).
 

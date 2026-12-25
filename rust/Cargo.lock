@@ -2722,6 +2722,8 @@ name = "molecp-askpass"
 version = "0.17.0"
 dependencies = [
  "molecp-auth",
+ "molecp-core",
+ "molecp-engine",
  "molecp-platform",
  "molecp-ssh",
 ]

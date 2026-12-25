@@ -35,16 +35,32 @@ export interface StatusLine {
   mount?: boolean;
 }
 
+/** Modules that failed (or faded) with the same text share one line: the connection dropped for all of them at once. */
+function sameFailure(tunnels: ForwardView[]): ForwardView[][] {
+  const groups: ForwardView[][] = [];
+  const says = (f: ForwardView) => (f.tunnel.state === "failed" ? `!${f.tunnel.message}` : f.tunnel.state === "disconnected" && f.tunnel.note ? f.tunnel.note : null);
+  for (const f of tunnels) {
+    const same = says(f) === null ? undefined : groups.find((g) => g[0] && says(g[0]) === says(f));
+    if (same) same.push(f);
+    else groups.push([f]);
+  }
+  return groups;
+}
+
 export function statusLines(s: ServerView): StatusLine[] {
   const out: StatusLine[] = [];
   const tunnels = tunnelsOf(s);
   const named = tunnels.length > 1 || !!s.sftp;
-  for (const f of tunnels) {
-    const pre = named ? `${f.label}: ` : "";
+  for (const group of sameFailure(tunnels)) {
+    const [f] = group;
+    if (!f) continue;
+    const pre = named ? `${group.map((x) => x.label).join(", ")}: ` : "";
+    const logged = group.find((x) => x.hasLog);
+    const usable = group.filter((x) => x.portText);
     const base = {
       key: f.key,
-      log: f.hasLog ? { server: f.key, channel: "tunnel" as const } : undefined,
-      retry: f.portText ? () => api.connect(f.key) : undefined,
+      log: logged ? { server: logged.key, channel: "tunnel" as const } : undefined,
+      retry: usable.length ? async () => { for (const x of usable) await api.connect(x.key); } : undefined,
     };
     const t = f.tunnel;
     if (t.state === "failed") out.push({ ...base, text: pre + (t.message ?? "Failed"), kind: "failed" });

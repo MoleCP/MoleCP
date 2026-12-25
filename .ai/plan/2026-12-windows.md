@@ -282,15 +282,18 @@ The preview label is ours: README (badge, "beta" paragraph, install section), gu
 notes table, and `release` does not wait for `windows`). Removing it means Windows blocks a release like macOS / Linux.
 Must:
 - [ ] The fixes of 2026-12-23 in a release – 0.17.0 cannot log in with any prompt, find a security key or mount.
-- [ ] One instance: starting MoleCP again (desktop icon, start menu) opens a second app without askpass / MCP sockets
-      that shares the settings file (2026-12-23) – it must show the window of the running one instead.
+- [ ] One instance: starting MoleCP again (desktop icon, start menu) opened a second app without askpass / MCP sockets
+      that shares the settings file (2026-12-23). Built 2026-12-24 (ADR 0064 addendum), tested with the app on Linux
+      only – on the PC: start it again with the window closed, open, minimized and behind another app (it must come to
+      the front); "Open at login" while it runs opens nothing; start it right after Quit, after Reset and after an
+      update; end `molecp.exe` in the Task Manager and start it; suspend it (Resource Monitor) and start it → question.
 - [ ] The installer itself (GNU cross-build) tested on the PC: the tests so far ran on an MSVC debug build. Install,
       update over a running app, uninstall, first start with the setup wizard, "Open at login", Reset.
 - [ ] Real use with a security key: PIN retries, cancel, key removed, mount login; network change, sleep / wake.
 - [ ] In the app: Data tab with MySQL / PostgreSQL / SQLite, OAuth logins, Monitor, access dialogs of AI assistants.
 - [ ] Windows 10 22H2 (built-in ssh 8.1 → Requirements, `OpenSSH.Preview`) – or name Windows 11 only.
-- [ ] An automated end-to-end login on the CI runner (own `sshd.exe -i`, askpass, pinned key): unit tests were green
-      while no login worked.
+- [x] An automated end-to-end login on the CI runner (own `sshd.exe`, askpass, pinned key): unit tests were green
+      while no login worked. `askpass/tests/login_sshd.rs`, green on the Windows runner since 2026-12-24.
 - [ ] Release workflow: `needs.windows.result == 'success'`, job and notes without "preview".
 Should (decide, can also be named as a limit):
 - [ ] Notifications (WinRT, `windows` crate as a direct dependency – needs the user's OK, ADR 0001).

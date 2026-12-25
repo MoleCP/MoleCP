@@ -47,7 +47,7 @@ const paths = {
   sidebar: "M1.5 2.5h13v11h-13zM5.5 2.5v11",
   eject: "M8 3 13 9H3zM3 12h10",
   refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
-  /** clock with an arrow back – earlier versions (ADR 0078) */
+  /** clock with an arrow back – earlier versions (ADR 0082) */
   history: "M2.6 5.5A6 6 0 1 1 2 8M2.5 2v3.5H6M8 4.8V8l2.3 1.4",
   undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",
   eye: "M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
@@ -71,6 +71,8 @@ const paths = {
   stack3d: "M8 1.5 14 4.5 8 7.5 2 4.5zM2 8l6 3 6-3M2 11.5l6 3 6-3",
   rack: "M2 1.5h12v13H2zM2 5.83h12M2 10.17h12M4.5 3.67h.01M4.5 8h.01M4.5 12.33h.01",
   network: "M8 3.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM3 15a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM13 15a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM7.3 3.3l-3.6 8.4M8.7 3.3l3.6 8.4M4.5 13.5h7",
+  /** Saved query – the text cursor of the Data page's Query tabs (`DIcon`). */
+  cursor: "M5.5 2.5h5M5.5 13.5h5M8 2.5v11",
   table: "M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.75h13M6 6v7.5",
   // API module (ADR 0060): curly braces
   braces: "M5.5 2.5c-1.4 0-2 .6-2 1.9v1.7c0 .9-.5 1.6-1.5 1.9 1 .3 1.5 1 1.5 1.9v1.7c0 1.3.6 1.9 2 1.9M10.5 2.5c1.4 0 2 .6 2 1.9v1.7c0 .9.5 1.6 1.5 1.9-1 .3-1.5 1-1.5 1.9v1.7c0 1.3-.6 1.9-2 1.9",

@@ -248,6 +248,9 @@ general rules in `15-coding.md` apply as well.
 - Tests that read a child's argv (`procs::arguments`) start `/bin/bash`, never `/bin/sh`: on macOS `/bin/sh` is a
   trampoline that execs the selected shell, and an argv read during that exec returns nothing (seen 2026-11-30 on
   macOS CI in `mcp_sessions`). Right after `spawn` the argv can also still be the parent's – poll until it is the child's.
+- macOS: `set_read_timeout` on a unix socket fails with `InvalidInput` (EINVAL) once the other side closed it, although
+  its answer still waits in the buffer (`platform/src/instance.rs`, macOS CI 2026-12-25) – set it once before the
+  request, or go on reading on that error. PRs have no macOS job: this shows only after the merge.
 - An "is the socket served?" probe leaves a connection in the listen backlog – the next `accept` returns that closed
   connection (peer pid unknown). Servers must tolerate it (skip, don't treat it as an attack or crash).
 - The Docker volumes (`molecp-linux-target`, cargo registry) are shared by **every worktree** – each mounts itself
@@ -259,6 +262,8 @@ general rules in `15-coding.md` apply as well.
 - Docker helper `rust/docker/linux.sh <cmd>` runs Linux builds/tests headless (Ubuntu 24.04);
   `rust/docker/secret-service-test.sh` runs the Secret Service round trip against a throwaway gnome-keyring. GUI,
   tray, FUSE, uevents and security keys still need a real Linux desktop.
+- "This number must not appear" (a port in a log) is checked without the times, ids and process ids of the text: a Unix
+  time that happened to end in the port failed the run (`control_mcp`, Windows CI 2026-12-24).
 - Every self-test case (`<crate>/src/self_test.rs`) also runs under `cargo test`; golden-file tests read `tests/fixtures` /
   `tests/golden`; `tests/regression.sh` runs `cargo test --locked` and the CLI checks.
 - Platform impls: integration tests per OS (Linux in the VM); end-to-end ssh tests against a local `sshd`.

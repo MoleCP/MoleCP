@@ -131,7 +131,7 @@ impl EngineAccess {
 }
 
 impl EngineAccess {
-    /// Writes connections.yaml and applies it: the current file is kept as a version (ADR 0078), settings follow the
+    /// Writes connections.yaml and applies it: the current file is kept as a version (ADR 0082), settings follow the
     /// renamed connections, the servers are reloaded. Every save of the app ends here – the editor, an import, an
     /// applied AI proposal, a restored version. `text`: rendered and checked by the caller.
     pub fn store_connections(
