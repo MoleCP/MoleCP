@@ -2,8 +2,8 @@
 // per server, hidden columns, filter history, settings. The engine persists it and announces changes from other
 // windows with `data-store-changed` – this store only caches.
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
-import { dataApi, errorText, onDataEvent, type DataServer, type DataSettings, type SavedQuery, type TunnelStatus } from "../lib/api-data";
+import { reactive, ref, shallowRef } from "vue";
+import { dataApi, errorText, mcpApi, onDataEvent, type DataServer, type DataSettings, type DataTabState, type IndexedTable, type SavedQuery, type TunnelStatus } from "../lib/api-data";
 
 export const useDataShared = defineStore("data-shared", () => {
   const servers = ref<DataServer[]>([]);
@@ -19,6 +19,11 @@ export const useDataShared = defineStore("data-shared", () => {
   /** A Redis key group the main window's Data tab is asked to show (MCP activity → "Open in Data", event
    *  data-open-table) – set by MainView, taken by the main browser once it runs */
   const openTableRequest = ref<{ serverId: string; table: string; filter: string } | null>(null);
+  /** A tab the main window's Data page is asked to open (command palette) – taken by its tabs once they run */
+  const openTabRequest = ref<DataTabState | null>(null);
+  /** Tables of the data catalogs on this computer (picker of the Data page, command palette) – thousands: shallow */
+  const tableIndex = shallowRef<IndexedTable[]>([]);
+  const tableIndexLoaded = ref(false);
   /** The active tab per Data window (ADR 0075) – only that tab reports its state to the engine (window title) */
   const activeTab = reactive<Record<string, string>>({});
   /** Query tabs whose SQL is typed right now (not yet saved) – a reload keeps the local text */
@@ -78,6 +83,20 @@ export const useDataShared = defineStore("data-shared", () => {
     } catch {
       return limit;
     }
+  }
+
+  /** What a search over tables and saved queries needs: the table index and the query tabs of connections no tab has
+   *  shown yet. Reads files of this computer only – never a server, a login or the secret store. */
+  async function loadSearch(windowId: string) {
+    const index = mcpApi
+      .catalogIndex()
+      .then((list) => {
+        tableIndex.value = list;
+        tableIndexLoaded.value = true;
+      })
+      .catch(() => undefined);
+    const missing = servers.value.filter((s) => s.kind !== "log" && !queries[s.id]);
+    await Promise.all([index, ...missing.map((s) => loadQueries(windowId, s.id).catch(() => undefined))]);
   }
 
   // MARK: Query tabs
@@ -231,6 +250,10 @@ export const useDataShared = defineStore("data-shared", () => {
     queries,
     openRequest,
     openTableRequest,
+    openTabRequest,
+    tableIndex,
+    tableIndexLoaded,
+    loadSearch,
     activeTab,
     start,
     loadServers,

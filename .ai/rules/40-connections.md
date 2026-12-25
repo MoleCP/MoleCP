@@ -129,6 +129,12 @@ connections:
   out connections without one (jump hosts still travel); importing a file with `team: T` keeps the local modules of
   other teams in their order (`sharing::merge_one`). Keep the `module teams:` self-test cases.
 
+- Modules without a team yet (ADR 0078): `unassigned: yes` on a team module = nobody chose its teams – in no single
+  team's export, only in a file without team filter (still marked). Never together with `teams` or `scope: personal`.
+  Absent `teams` keeps meaning "all teams of the connection". New modules start unassigned when the connection has two
+  or more teams (`emptyModule`). Change a module's teams in the UI only through `setModuleTeam` / `setAllTeams`
+  (`stores/connections.ts`): without the last team it is unassigned, never "all". Keep the `unassigned module:` cases.
+
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /
   excluded); `exclude` from the file cannot be undone on a device. Device settings (`apiModules`: review, write

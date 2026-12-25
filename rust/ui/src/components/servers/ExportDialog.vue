@@ -5,12 +5,12 @@
 // team export takes only that team's modules (ADR 0063) and names the team in the file – the rows say how many.
 import { computed, ref } from "vue";
 import type { ConnectionDraft, FileScope } from "../../lib/api";
-import { hasPersonal, hostlessIcon, moduleForTeam, moduleScope, titleOf, useConnections } from "../../stores/connections";
+import { hasPersonal, hostlessIcon, moduleForTeam, moduleScope, titleOf, unassigned, useConnections } from "../../stores/connections";
 import Icon, { type IconName } from "../ui/Icon.vue";
 import Modal from "../ui/Modal.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; assign: [] }>();
 const cs = useConnections();
 const team = ref(cs.teamFilter);
 const saved = computed(() => cs.drafts.filter((d) => d.uid && (!team.value || d.teams.includes(team.value))));
@@ -50,6 +50,8 @@ function partTip(d: ConnectionDraft): string {
   const other = d.modules.filter((m) => !moduleForTeam(d, m, team.value)).map((m) => (m.name ? `${m.type} “${m.name}”` : m.type));
   return other.length ? `Not in the team file for ${team.value}: ${other.join(", ")}` : `Every module goes into the team file for ${team.value}`;
 }
+/** Selected modules nobody chose teams for yet (ADR 0078) – named here, or a colleague misses one and nobody knows why. */
+const open = computed(() => selection.value.reduce((n, d) => n + d.modules.filter((m) => unassigned(d, m)).length, 0));
 const counts = computed(() => ({
   team: selection.value.filter((d) => d.scope === "team" && (teamPart(d)?.included ?? true)).length,
   personal: selection.value.filter(hasPersonal).length,
@@ -72,7 +74,7 @@ async function run(scope: FileScope) {
     <div class="row filter">
       <span class="muted">Team</span>
       <select :value="team" @change="setTeam(($event.target as HTMLSelectElement).value)">
-        <option value="">all teams</option>
+        <option value="">Everything (no team filter)</option>
         <option v-for="t in cs.allTeams" :key="t" :value="t">{{ t }}</option>
       </select>
       <span class="grow" />
@@ -93,6 +95,10 @@ async function run(scope: FileScope) {
       </label>
       <p v-if="!saved.length" class="muted">No saved connections{{ team ? ` with team ${team}` : "" }}.</p>
     </div>
+    <p v-if="open" class="orange row small open">
+      <Icon name="warning" /><span class="grow">{{ open }} module{{ open === 1 ? " has" : "s have" }} no team yet – {{ team ? `not in the team file for ${team}` : "without a team filter, everyone who gets the file gets them too" }}.</span>
+      <button class="link small" @click="emit('assign')">Assign…</button>
+    </p>
     <div class="row name">
       <span class="muted">File name</span>
       <input v-model="suffix" placeholder="suffix, e.g. sales" class="suffix" v-tip="'Usually the team – colleagues see it in the file name'" />
@@ -119,6 +125,7 @@ async function run(scope: FileScope) {
 .list { max-height: 300px; border: 0.5px solid var(--line-strong); border-radius: 6px; padding: 4px; }
 .item { gap: 8px; padding: 3px 6px; border-radius: 5px; }
 .item:hover { background: var(--row-hover); }
+.open { gap: 6px; margin: 8px 0 0; }
 .name { gap: 8px; margin-top: 10px; }
 .suffix { max-width: 180px; }
 .part { flex: none; }

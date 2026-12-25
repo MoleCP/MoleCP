@@ -789,6 +789,8 @@ export interface ModuleDraft {
   /** Teams of the module (ADR 0063): false = all teams of the connection, true = only `teams`. */
   ownTeams: boolean;
   teams: string[];
+  /** Nobody chose its teams yet (ADR 0078): in no single team's export. */
+  unassigned: boolean;
   name: string;
   path: string;
   mount: string;
@@ -1428,6 +1430,8 @@ export interface UiState {
   dataToolJumps?: Record<string, string>;
   /** Page of the main window (the key kept its name from the tab bar before ADR 0061). */
   mainTab?: MainPage;
+  /** Command palette: entries used last, newest first – ids only, never search texts (`lib/paletteSearch.ts`). */
+  paletteRecent?: string[];
   /** Section of the Sources page (holds "general" in settings of builds before ADR 0061 – checked on read). */
   mcpSection?: SourcesSection;
   settingsTab?: SettingsTab;

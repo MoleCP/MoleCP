@@ -73,6 +73,7 @@ export function useDataTabs(host: string) {
       watch(saveable, (text) => remember(text), { flush: "post" });
       watch(() => shared.openRequest, () => void takeQuery(), { immediate: true });
       watch(() => shared.openTableRequest, () => void takeTable(), { immediate: true });
+      watch(() => shared.openTabRequest, () => void takeTab(), { immediate: true });
     }
 
     // MARK: Over a restart (main window)
@@ -239,16 +240,20 @@ export function useDataTabs(host: string) {
 
     // MARK: MCP activity → "Open in Query" / "Open in Data" (main window)
 
+    /** Is it a source of the Data page? If not, the active tab says why. */
+    async function known(serverId: string, what: string): Promise<boolean> {
+      // the list may lag behind (server just connected) – read it again before giving up
+      if (!shared.server(serverId)) await shared.loadServers();
+      if (shared.server(serverId)) return true;
+      // never leave the user on another connection without a word (data_tab off, not selected for Connect)
+      browser(activeId.value).message = `“${serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open ${what}.`;
+      return false;
+    }
+
     /** The tab to show it in: the active one or another on that connection, else a new one – the tabs that are there
      *  keep their connection. `null`: not a source of the Data page. */
     async function tabFor(serverId: string, fresh: DataTabState, what: string): Promise<string | null> {
-      // the list may lag behind (server just connected) – read it again before giving up
-      if (!shared.server(serverId)) await shared.loadServers();
-      if (!shared.server(serverId)) {
-        // never leave the user on another connection without a word (data_tab off, not selected for Connect)
-        browser(activeId.value).message = `“${serverId}” is not in the Data tab – select it for Connect (or turn on its Data tab) to open ${what}.`;
-        return null;
-      }
+      if (!(await known(serverId, what))) return null;
       const on = (t: DataTab) => stateOf(t).serverId === serverId;
       const found = tabs.value.find((t) => t.id === activeId.value && on(t)) ?? tabs.value.find(on);
       if (!found) return open(fresh);
@@ -274,6 +279,24 @@ export function useDataTabs(host: string) {
       if (!id) return;
       await startOf(id);
       browser(id).showTable(request.table, request.filter);
+    }
+
+    /** A table or saved query from the command palette: the tab that shows it already, else a new one. */
+    async function takeTab() {
+      const request = shared.openTabRequest;
+      if (!request) return;
+      shared.openTabRequest = null;
+      const { serverId, table, pane, query } = request;
+      if (!serverId || !(await known(serverId, table ? "the table" : "the query"))) return;
+      const shows = (t: DataTab) => {
+        const s = stateOf(t);
+        // the index names PostgreSQL tables without their database (like the browser's start)
+        const same = pane === "query" ? s.query === query : s.table === table || !!s.table?.endsWith(`.${table}`);
+        return s.serverId === serverId && s.pane === pane && same;
+      };
+      const found = tabs.value.find((t) => t.id === activeId.value && shows(t)) ?? tabs.value.find(shows);
+      if (found) activate(found.id);
+      else open(request);
     }
 
     /** Runs the tab's browser (once) and waits until it shows its connection. */
