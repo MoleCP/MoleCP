@@ -1,4 +1,4 @@
-// Browser mock of Connections → Versions… (ADR 0078): fixed examples plus the states saved in this page load. The
+// Browser mock of Connections → Versions… (ADR 0082): fixed examples plus the states saved in this page load. The
 // comparison only looks at names and YAML-like lines – the real one is `molecp_core::versions`.
 import type { ConnectionDraft, ConnectionVersion, DiffLine, VersionChange, VersionComparison, VersionReason } from "./api";
 

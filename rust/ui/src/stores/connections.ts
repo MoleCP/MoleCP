@@ -222,7 +222,7 @@ export const useConnections = defineStore("connections", () => {
   const message = ref<{ title: string; text: string } | null>(null);
   const teamFilter = ref<string>("");
 
-  /** The drafts hold an import: the version kept by the next save says so (ADR 0078). */
+  /** The drafts hold an import: the version kept by the next save says so (ADR 0082). */
   let importPending = false;
   /** A change worth an "Undo…" next to the Save button (the last import, AI proposal or restore) – cleared by the next edit
    *  that is saved. */
@@ -476,7 +476,7 @@ export const useConnections = defineStore("connections", () => {
     };
   }
 
-  /** Restores an earlier version (ADR 0078): saved like an edit. Unsaved drafts are replaced – the dialog asks first. */
+  /** Restores an earlier version (ADR 0082): saved like an edit. Unsaved drafts are replaced – the dialog asks first. */
   let restoring = false;
   async function restoreVersion(id: string) {
     restoring = true;
@@ -496,7 +496,7 @@ export const useConnections = defineStore("connections", () => {
   }
 
   /** connections.yaml changed outside the editor (an applied AI proposal, ADR 0065; a version restored in another
-   *  window, ADR 0078): reload – or warn while the user has unsaved edits, which would undo that change when saved. */
+   *  window, ADR 0082): reload – or warn while the user has unsaved edits, which would undo that change when saved. */
   function savedElsewhere(reason: VersionReason) {
     // the own restore: its answer brings the drafts
     if (!loaded.value || restoring) return;

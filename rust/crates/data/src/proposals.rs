@@ -1049,7 +1049,7 @@ fn prepare_term(settings: &Settings, add: bool, item: &str, revision: Option<&st
 }
 
 /// A line diff as the web view gets it (`DiffLine` in `ui/src/lib/api.ts`) – the proposal dialog and the versions of
-/// connections.yaml (ADR 0078).
+/// connections.yaml (ADR 0082).
 pub fn line_views(lines: &[Line]) -> Vec<Value> {
     lines
         .iter()

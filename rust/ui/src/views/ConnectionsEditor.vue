@@ -27,7 +27,7 @@ const showSshImport = ref(false);
 /** Blocks from the ~/.ssh/config import, reviewed by the import dialog. */
 const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(undefined);
 const showExport = ref(false);
-/** Versions… (ADR 0078); "newest" = opened by the Undo… link, the state before the last change is selected. */
+/** Versions… (ADR 0082); "newest" = opened by the Undo… link, the state before the last change is selected. */
 const showVersions = ref<"list" | "newest" | null>(null);
 const UNDO = { import: "Imported", ai: "Changed by an AI assistant", restore: "Restored" } as const;
 const undoText = computed(() => (cs.undoable && cs.undoable in UNDO && !cs.dirty ? UNDO[cs.undoable as keyof typeof UNDO] : null));

@@ -29,7 +29,7 @@ pub fn run(c: &mut Checks) {
     connection_versions(c);
 }
 
-/// Earlier versions of connections.yaml (ADR 0078): the web view names a version by its file name – nothing else may
+/// Earlier versions of connections.yaml (ADR 0082): the web view names a version by its file name – nothing else may
 /// pass; a version is never lost to a clock set back, never written twice, and survives Clear Cache.
 fn connection_versions(c: &mut Checks) {
     use crate::reset::{is_early_leftover, is_rebuilt_catalog};

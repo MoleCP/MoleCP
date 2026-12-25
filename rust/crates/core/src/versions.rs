@@ -1,4 +1,4 @@
-//! Earlier versions of connections.yaml (ADR 0078), pure: file names, which versions go, and what differs between two
+//! Earlier versions of connections.yaml (ADR 0082), pure: file names, which versions go, and what differs between two
 //! states. The files are in `molecp_engine::connection_store`; the differences reuse the rules of
 //! [`crate::proposal`] (one implementation of "what changed").
 //!
