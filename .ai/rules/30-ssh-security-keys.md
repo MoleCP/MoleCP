@@ -180,6 +180,9 @@
   (network change wins) reconnect automatically only without security key and with unlocked secrets (max 3/10 min,
   `molecp_engine::drops`), else notification (click = reconnect). With a security key every reconnect needs a touch,
   also behind a living jump master.
+  Drops of one batch are one message naming the shared jump host / server and the cause only as far as facts show it
+  (`drops::cause`, ADR 0020 addendum 3): "closed by remote host" behind a jump host does **not** mean the server closed
+  the connection – never phrase it that way.
 - `fido2-token -I` (PIN retries) opens the device: only while no login is in progress (`pin_retries::blocker` in the
   app's Settings commands).
 

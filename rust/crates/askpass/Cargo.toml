@@ -28,3 +28,6 @@ workspace = true
 # End-to-end tests: the real helper binary against the real askpass server on a temp socket
 molecp-auth = { path = "../auth" }
 molecp-platform = { path = "../platform" }
+# The login test (tests/login_sshd.rs): the engine's tunnels with that askpass server against a real sshd
+molecp-engine = { path = "../engine" }
+molecp-core = { path = "../core" }

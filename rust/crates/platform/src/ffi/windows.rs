@@ -186,6 +186,36 @@ pub fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// Lets the process `pid` bring a window to the front once (`AllowSetForegroundWindow`) – only works while this process
+/// has that right itself, i.e. was just started by the user.
+pub fn allow_foreground(pid: i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    if let Ok(pid) = u32::try_from(pid) {
+        // SAFETY: only a process id is passed.
+        unsafe {
+            AllowSetForegroundWindow(pid);
+        }
+    }
+}
+
+/// A plain Yes / No system message box, "No" preselected – for questions before the app has any window.
+pub fn ask_yes_no(title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    };
+    let (title, text) = (wide(title.as_ref()), wide(text.as_ref()));
+    // SAFETY: both texts are NUL-terminated and live for the call; no owner window.
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )
+    };
+    answer == IDYES
+}
+
 /// The 8.3 short form of an existing path (`GetShortPathNameW`), None when the volume keeps no short names.
 pub fn short_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;

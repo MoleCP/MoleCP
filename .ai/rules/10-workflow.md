@@ -12,8 +12,8 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   ```
 - Linux dev machine (AppImage in `~/Applications/MoleCP.AppImage`): `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --linux`,
   quit the app by sending SIGTERM to the **`molecp` process** (`ps -eo pid,args | grep -x '.* molecp'`) – the process
-  whose argv is the AppImage path is only the AppImage runtime; killing it left the app running (seen 2026-12-07: the
-  new start was a second instance without sockets). Replace the file atomically (copy to a temp name in the same
+  whose argv is the AppImage path is only the AppImage runtime; killing it left the app running (seen 2026-12-07; a new
+  start then only shows the window of the old one – ADR 0064 addendum 2026-12-24). Replace the file atomically (copy to a temp name in the same
   folder + `mv`; running `--mcp` processes keep the old inode), start it detached (`setsid … &`) and check with
   `ss -xlp | grep molecp-` that the new pid serves both sockets.
 - Release builds for sharing: `rust/build.sh` = full build of every platform this machine can build (Mac: macOS
@@ -82,6 +82,11 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   host key prompt over the askpass helper. Socket paths must be short (≤ 103 chars) – not in the scratchpad.
   End-to-end ssh tests: own `sshd` as user on 127.0.0.1 (`/opt/homebrew/sbin/sshd -f <config>`), pre-filled
   `UserKnownHostsFile`, an isolated app ssh dir (never the app's runtime/log folders – `EnginePaths::at`).
+- Login test on Linux and Windows (ADR 0064 addendum 2026-12-24): `MOLECP_TEST_SSHD=1 rust/cargo test -p molecp-askpass
+  --test login_sshd` – real ssh, askpass helper and `sshd` as the user; adds and removes entries of 127.0.0.1 in
+  `~/.ssh/known_hosts`. As root (cloud session) `mkdir -p /run/sshd` first.
+- A second start of the app only shows the running one (Windows, Linux): for a separate test instance on Linux set an
+  own `XDG_RUNTIME_DIR` (and `HOME` / `XDG_*` folders).
 - Windows mounts (ADR 0064 addendum 2026-12-23): `crates/engine/tests/windows_mount.rs` with
   `MOLECP_TEST_MOUNT_KEY=<repo>/testenv/keys/id_ed25519_dev` against `testenv`'s `sftp-only` (host key already known).
 - MySQL tests: Homebrew `mysqld` is installed – `mysqld --no-defaults --initialize-insecure --datadir=<scratch>`, run

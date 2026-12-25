@@ -288,4 +288,26 @@ mod tests {
         let states: Vec<_> = taken.changes.iter().map(|x| (x.name.as_str(), x.state)).collect();
         assert_eq!(states, [("old", State::Changed), ("alpha", State::Added)]);
     }
+
+    /// Teams chosen in the matrix are a change like any other, and a restored module without a team stays without one –
+    /// never "all teams" (ADR 0078).
+    #[test]
+    fn a_module_without_a_team_survives() {
+        let with = |module: &str| {
+            file(&format!(
+                "  - id: 1\n    name: alpha\n    teams:\n      - finance\n      - sales\n    host: a.example.com\n    \
+                 modules:\n      - type: terminal\n{module}"
+            ))
+        };
+        let unassigned = with("        unassigned: yes\n");
+        for later in [with(""), with("        teams:\n          - sales\n")] {
+            let c = compare(&unassigned, &later).unwrap();
+            assert_eq!(c.changes.len(), 1);
+            assert_eq!(c.changes[0].labels, ["changes Terminal"]);
+            assert!(!c.reordered);
+        }
+        let restored = connections::load(&connections::render(&unassigned)).unwrap();
+        assert!(restored.connections[0].modules[0].unassigned);
+        assert_eq!(compare(&unassigned, &restored).unwrap(), Comparison::default());
+    }
 }

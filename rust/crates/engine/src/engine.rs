@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::browser::{Browsers, OverwriteDecision, OverwritePrompt};
 use crate::config::{EngineConfig, SessionStrategy, Tools};
-use crate::drops::{DropNotice, DropNotify, PendingDrops, ReconnectLimiter};
+use crate::drops::{Drop, DropNotice, DropNotify, Notices, PendingDrops, ReconnectLimiter};
 use crate::events::{Event, EventSink};
 use crate::hooks::AuthHooks;
 use crate::hub::EventHub;
@@ -84,7 +84,10 @@ pub(crate) struct Drops {
     pub pending: PendingDrops,
     pub limiter: ReconnectLimiter,
     /// Shown in the UI until reconnected / dismissed (the macOS notification fallback has no click).
-    pub notices: Vec<DropNotice>,
+    pub notices: Notices,
+    /// The last network change – only named in the message of drops that follow it (with "reconnect on network
+    /// change" off nothing else handles them).
+    pub network_changed_at: Option<Instant>,
 }
 
 /// Called with the server id when a tunnel is up.
@@ -339,9 +342,10 @@ impl Engine {
             n.clear(id);
         }
         let removed = self.update(|st, _| {
-            let before = st.drops.notices.len();
-            st.drops.notices.retain(|n| !n.servers.iter().any(|s| s == id));
-            before != st.drops.notices.len()
+            let shown = &mut st.drops.notices.shown;
+            let before = shown.len();
+            shown.retain(|n| !n.notice.servers.iter().any(|s| s == id));
+            before != shown.len()
         });
         if removed {
             self.emit(Event::StateChanged);
@@ -557,6 +561,7 @@ impl Engine {
     /// down), tear mounts down and rebuild active tunnels, then the mounts one after another. A newer change (or key
     /// removal) stops an older run (generation counter).
     pub fn network_changed(&self) {
+        self.lock().drops.network_changed_at = Some(Instant::now());
         self.browsers_disconnect_all("Network changed", &|_| true);
         self.files_close_all(&|_| true);
         let (jumps, reconnect) = {
@@ -728,8 +733,8 @@ impl Engine {
     /// `generation`: the network generation when the tunnel's end was noted. Reading it here would be too late – this
     /// runs after the status became visible, and a network change handled in between (it reconnects the tunnels
     /// itself) would be taken for older than the drop (seen 2026-11-27 as a test that failed under load).
-    pub(crate) fn tunnel_dropped(&self, id: &str, generation: u64) {
-        let first = self.lock().drops.pending.add(id);
+    pub(crate) fn tunnel_dropped(&self, drop: Drop, generation: u64) {
+        let first = self.lock().drops.pending.add(drop);
         if !first {
             return;
         }
@@ -742,49 +747,53 @@ impl Engine {
     }
 
     fn handle_drops(&self, generation: u64) {
-        let ids = self.lock().drops.pending.take();
+        let drops = self.lock().drops.pending.take();
         if generation != self.generation.load(Ordering::SeqCst) {
             return; // the network-change reconnect takes over
         }
         let unlocked = self.hooks.secrets_unlocked();
-        let (reconnect, notify) = self.update(|st, fx| {
+        let (reconnect, added, notify) = self.update(|st, fx| {
             let mut reconnect = Vec::new();
-            let mut notify = Vec::new();
+            let mut down = Vec::new();
+            let mut reason = String::new();
             let blocked = self.blocker(st).is_some();
-            for id in ids {
-                if st.tunnels.is_active(&id) || st.server(molecp_core::models::server_of(&id)).is_none() {
+            for drop in drops {
+                let id = drop.key.as_str();
+                if st.tunnels.is_active(id) || st.server(molecp_core::models::server_of(id)).is_none() {
                     continue;
                 }
-                let TunnelStatus::Failed { message, hint } = st.tunnels.status(&id) else {
+                let TunnelStatus::Failed { message, hint } = st.tunnels.status(id) else {
                     continue;
                 };
-                let alone = st.settings.auto_reconnect_tunnels && !self.uses_security_key(st, &id) && !blocked;
+                let alone = st.settings.auto_reconnect_tunnels && !self.uses_security_key(st, id) && !blocked;
                 if alone && !unlocked {
-                    st.tunnels.wait_for_unlock(&id);
+                    st.tunnels.wait_for_unlock(id);
                     fx.events.push(Event::StateChanged);
                 }
-                if alone && unlocked && st.drops.limiter.allow(&id, Instant::now()) {
-                    reconnect.push(id);
-                } else if st.settings.notify_tunnel_drop {
-                    let reason = hint.map_or(message.clone(), |h| format!("{message} – {h}"));
-                    notify.push((id, reason));
+                if alone && unlocked && st.drops.limiter.allow(id, Instant::now()) {
+                    reconnect.push(drop.key);
+                } else {
+                    reason = hint.map_or(message.clone(), |h| format!("{message} – {h}"));
+                    down.push(drop);
                 }
             }
-            (reconnect, notify)
+            (
+                reconnect,
+                Self::note_drops(st, fx, down, &reason),
+                st.settings.notify_tunnel_drop,
+            )
         });
         for id in &reconnect {
             self.connect(id);
         }
-        let Some(notice) = DropNotice::new(&notify) else { return };
-        self.update(|st, fx| {
-            st.drops.notices.retain(|n| n.tag != notice.tag);
-            st.drops.notices.push(notice.clone());
-            fx.events.push(Event::StateChanged);
-        });
+        let Some(added) = added.filter(|_| notify) else { return };
         if let Some(n) = lock(&self.notifier).clone() {
+            for id in &added.replaced {
+                n.clear(id);
+            }
             let weak = self.weak();
             n.show(
-                &notice,
+                &added.notice,
                 Arc::new(move |ids| {
                     if let Some(e) = weak.upgrade() {
                         e.reconnect(&ids);
@@ -792,6 +801,25 @@ impl Engine {
                 }),
             );
         }
+    }
+
+    /// Records the tunnels that stay down as one notice and names what they share in their rows.
+    fn note_drops(st: &mut State, fx: &mut Fx, down: Vec<Drop>, reason: &str) -> Option<crate::drops::Added> {
+        let now = Instant::now();
+        let State { drops, tunnels, .. } = st;
+        let network_changed = drops
+            .network_changed_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= crate::drops::NETWORK_CHANGE_NEARBY);
+        let added = drops.notices.add(down, reason, network_changed, now, |id| {
+            matches!(tunnels.status(id), TunnelStatus::Failed { .. })
+        })?;
+        if let Some(hint) = &added.row_hint {
+            for id in &added.notice.servers {
+                tunnels.explain_drop(fx, id, hint);
+            }
+        }
+        fx.events.push(Event::StateChanged);
+        Some(added)
     }
 
     /// Click on a drop notice: reconnect these servers (the ones not active again).
@@ -806,7 +834,10 @@ impl Engine {
 
     pub fn dismiss_drop_notices(&self, ids: &[String]) {
         self.update(|st, fx| {
-            st.drops.notices.retain(|n| !n.servers.iter().any(|s| ids.contains(s)));
+            st.drops
+                .notices
+                .shown
+                .retain(|n| !n.notice.servers.iter().any(|s| ids.contains(s)));
             fx.events.push(Event::StateChanged);
         });
     }
@@ -903,7 +934,7 @@ impl Engine {
             touch_notices,
             connection_blocker: self.blocker(&st),
             mount_blocker: self.mount_blocker(&st),
-            drop_notices: st.drops.notices.clone(),
+            drop_notices: st.drops.notices.shown.iter().map(|n| n.notice.clone()).collect(),
             waiting_for_unlock: st.tunnels.waiting_for_unlock(),
             security_key_present: self.key_present.load(Ordering::Relaxed),
             security_key_used: st

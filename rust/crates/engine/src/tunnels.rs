@@ -241,6 +241,15 @@ impl Tunnels {
         self.waiting_unlock.iter().cloned().collect()
     }
 
+    /// Adds what dropped tunnels share to a failure without a hint. Not over [`Self::set`]: it is still the same
+    /// failure (its time, "seen" mark and wait for the unlock stay).
+    pub(crate) fn explain_drop(&mut self, fx: &mut Fx, id: &str, text: &str) {
+        if let Some(TunnelStatus::Failed { hint: hint @ None, .. }) = self.statuses.get_mut(id) {
+            *hint = Some(text.to_owned());
+            fx.status(id);
+        }
+    }
+
     pub(crate) fn set(&mut self, fx: &mut Fx, id: &str, status: TunnelStatus) {
         if self.statuses.get(id) != Some(&status) {
             if status == TunnelStatus::Connected && models::split_tunnel_key(id).is_some() {
@@ -558,7 +567,7 @@ impl Engine {
                 let (message, hint) = split_hint(&raw, &explained.message);
                 st.tunnels.set(fx, id, TunnelStatus::Failed { message, hint });
                 // the shared jump-host connection is broken (jump host restarted): end it, next attempt starts fresh
-                if let Some(proxy) = running.proxy
+                if let Some(proxy) = running.proxy.clone()
                     && ssh_output::lines(&output)
                         .iter()
                         .any(|l| ssh_output::is_jump_master_error(l))
@@ -566,11 +575,18 @@ impl Engine {
                     fx.later(move |e| e.sessions_exit_master(&proxy));
                 }
                 if was_connected && !terminating {
-                    let id = id.to_owned();
+                    let output = ssh_output::lines(&output);
+                    let drop = crate::drops::Drop {
+                        key: id.to_owned(),
+                        jump_connection_broke: running.proxy.is_some()
+                            // only ssh's last words – a line from the login says nothing about the end
+                            && output.iter().rev().take(6).any(|l| ssh_output::is_jump_master_error(l)),
+                        via: running.proxy,
+                    };
                     // the generation of the moment the drop shows (same lock as the status): the drop is handled
                     // after the lock is released, and a network change in between must still win
                     let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
-                    fx.later(move |e| e.tunnel_dropped(&id, generation));
+                    fx.later(move |e| e.tunnel_dropped(drop, generation));
                 }
             }
             self.tunnels_start_next(st, fx);
