@@ -169,13 +169,20 @@ pub fn validate_identities(settings: &Settings) -> CmdResult<()> {
     Ok(())
 }
 
-/// What to start at login: the `.app` bundle on macOS, the AppImage or the binary on Linux.
+/// What to start at login: the `.app` bundle on macOS, the AppImage or the binary elsewhere – there with
+/// `--autostart`, so a start at login never brings up the window of an app that runs already (ADR 0064 addendum
+/// 2026-12-24).
 pub fn launch_target() -> Option<LaunchTarget> {
+    launch_target_with(&[crate::instance::AUTOSTART_ARGUMENT])
+}
+
+fn launch_target_with(arguments: &[&str]) -> Option<LaunchTarget> {
+    let program = |path: PathBuf| LaunchTarget::Program {
+        path,
+        args: arguments.iter().map(|a| (*a).to_owned()).collect(),
+    };
     if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
-        return Some(LaunchTarget::Program {
-            path: PathBuf::from(appimage),
-            args: Vec::new(),
-        });
+        return Some(program(PathBuf::from(appimage)));
     }
     let exe = std::env::current_exe().ok()?;
     if let Some(bundle) = exe
@@ -185,10 +192,21 @@ pub fn launch_target() -> Option<LaunchTarget> {
     {
         return Some(LaunchTarget::AppBundle(bundle.to_owned()));
     }
-    Some(LaunchTarget::Program {
-        path: exe,
-        args: Vec::new(),
-    })
+    Some(program(exe))
+}
+
+/// Login items written before 2026-12-24 have no `--autostart`: rewritten once, and only when the entry is exactly the
+/// one this app wrote – anything else (removed, changed, another location) stays as it is.
+fn upgrade_login_item() {
+    let (Some(former), Some(target)) = (launch_target_with(&[]), launch_target()) else {
+        return;
+    };
+    if former != target
+        && matches!(autostart::status(&former), Ok(AutostartStatus::Enabled))
+        && let Err(e) = autostart::apply(true, &target)
+    {
+        eprintln!("the login item could not be updated: {e}");
+    }
 }
 
 /// First start: writes the login item of the default "Open at login" (on) once – before, it was written only when the
@@ -196,7 +214,11 @@ pub fn launch_target() -> Option<LaunchTarget> {
 /// (`launchAtLoginApplied`): a login item removed outside the app stays removed. A failure is retried at the next
 /// start. Debug builds skip it – they would register the build folder's binary as the login item.
 pub fn apply_login_item_default(core: &AppCore) {
-    if cfg!(debug_assertions) || !core.settings().login_item_pending() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if !core.settings().login_item_pending() {
+        upgrade_login_item();
         return;
     }
     let Some(target) = launch_target() else {
