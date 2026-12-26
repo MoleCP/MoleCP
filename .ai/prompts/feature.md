@@ -8,4 +8,4 @@ Feature: <description>
 4. Implement, check (`rust/cargo test`, clippy, `npm run build`, `tests/regression.sh`), build (`rust/build.sh`),
    verify (CLI / `ssh -G` / screenshot without stealing the focus).
 5. Update README + CHANGELOG; write new findings into rules/decisions/troubleshooting; set the plan status to done.
-6. Summary for the user (in their language, German) incl. what could not be tested.
+6. Summary for the user (in their language) incl. what could not be tested.

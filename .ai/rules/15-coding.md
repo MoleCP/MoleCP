@@ -4,7 +4,7 @@ These apply to every language in this repo (Rust, TypeScript/Vue, zsh scripts �
 distilled from the existing code and from bugs that happened.
 
 ## Principles
-- **Security first.** The app handles PINs, passphrases, passwords, Keychain items and database access of colleagues.
+- **Security first.** The app handles PINs, passphrases, passwords, Keychain items and database access of its users.
   When convenience and safety conflict, safety wins and the trade-off is written into an ADR.
 - **Untrusted input** – validate before it reaches a config, a shell, a file name or a SQL statement:
   `connections.yaml` / `glossary.yaml` (passed around in chats), remote file names (SFTP), server output (ssh `-v`,
@@ -28,8 +28,7 @@ distilled from the existing code and from bugs that happened.
   or overwrite user data/secrets on a guess (Keychain read failure, PIN rejection by a key error).
 
 ## Style
-- Identifiers, comments, UI texts, logs, docs, `.ai/` files, changelog in **English** (repository language);
-  talk to the user in German.
+- Identifiers, comments, UI texts, logs, docs, `.ai/` files, changelog in **English** (repository language).
 - Doc comments (`///`) explain **why** and the edge case that forced the code ("seen 2026-11-12", "froze after
   LAN ↔ WLAN"), not what the next line does. Reference ADRs by number (`ADR 0026`). Keep them when refactoring.
 - Line length ≈120 columns (soft), 4 spaces, no tabs. Match the surrounding file instead of reformatting it.
@@ -82,8 +81,8 @@ distilled from the existing code and from bugs that happened.
   (CI only while the commit is main's head; Release too) – re-run it by hand if it is cancelled again. Only the user merges – never merge a PR, never push to `main`,
   never force-push. The branch ruleset on `main` enforces PR + status checks and blocks deletion / force pushes.
   Release tags (`v<version>[-<suffix>]`) go on a commit of `main` after its PR was merged.
-- Everything in the repo, its history, PR texts and commit messages is public: no hints at the employer or real
-  systems (`50-user-files-and-release.md`). Commit identity (author and committer) is the maintainer's GitHub noreply
+- Everything in the repo, its history, PR texts and commit messages is public: only neutral
+  example data (`50-user-files-and-release.md`). Commit identity (author and committer) is the maintainer's GitHub noreply
   address, never a personal mail address. It is not written into the repo: locally it comes from the user's git
   config, in cloud sessions from the environment variables `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
   `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` (user, 2026-12-01) – they win over the container's own git config. If
@@ -95,5 +94,3 @@ distilled from the existing code and from bugs that happened.
   (`feat/activity-log-calls`) – not a generated session name.
   Cloud sessions: push to a `fix/…` / `feat/…` branch instead of the generated `claude/…` branch – this is the
   user's standing permission (user, 2026-12-20).
-- Older states: dated copies in `../_OLD/MoleCP_<YYYYMMDD-HHMM>/` (older ones may carry a former folder name) – never
-  edit them, and exclude them from searches (`grep -r` in `..` finds old code).

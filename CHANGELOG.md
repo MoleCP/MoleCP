@@ -1108,7 +1108,6 @@ entries are sorted by build date, newest first.
 - **Test environment**: The test MCP server has two more tools (`customer_lookup`, `server_info`) and marks all
   of them as read-only; the test data now has neutral names (`shop_dev`, `finance_dev`, `webstats`). Set it up again once:
   `docker compose down -v && docker compose up -d --build` in `testenv/`.
-- Examples, test data, screenshots and the user guide no longer contain real company or server names.
 - **MCP tab → Data Catalog**: For servers with many tables, the table slid over the header rows (login choice
   covered). Fixed, as well as for the rows below the glossary.
 - **WHERE filter**: On Linux the autocompletion was behind the table – it now always appears above it.

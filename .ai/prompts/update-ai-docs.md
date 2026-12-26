@@ -1,7 +1,8 @@
 # Update the AI docs
 
 Go through this session and update:
-- `.ai/rules/*` – new rules, pitfalls, user preferences (in the matching file, briefly)
+- `.ai/rules/*` – new rules, pitfalls, project conventions (in the matching file, briefly); personal preferences go to
+  `CLAUDE.local.md`
 - `.ai/decisions/` – new or changed decisions as a new file (mark old ones as superseded)
 - `.ai/troubleshooting.md` – new error messages with cause and fix
 - `.ai/plan/backlog.md` – new ideas / known limits; remove what is done

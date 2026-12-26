@@ -169,7 +169,7 @@ Proposed decision record: ADR 0060 (`.ai/decisions/0060-api-modules.md`).
 - `crates/data/tests/api_e2e.rs` against it (`MOLECP_TEST_API_URL`, secrets from `testenv/.env`), self-test cases,
   `tests/regression.sh` (fixture round trip), the usual fmt / clippy / tests / vue-tsc, UI against the mocks, then
   the installed app with a real public API (e.g. a read-only public API without login and one with a personal token).
-- What only the user can test: OAuth logins of their real providers, NTLM / Kerberos in the company network.
+- What only the user can test: OAuth logins of their real providers, NTLM / Kerberos in a domain.
 
 ## Open points
 - Uploaded descriptions in a team export: embed the JSON in a separate export file, or share only `spec` URLs?

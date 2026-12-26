@@ -111,7 +111,7 @@ general rules in `15-coding.md` apply as well.
     (helpers `molecp-askpass`, `molecp-cli` in `Contents/MacOS`, ad-hoc + hardened runtime via Tauri's signer).
     Tauri's externalBin needs the helpers under `crates/app/binaries/<name>-<triple>` for **each** slice plus
     `-universal-apple-darwin` (the script copies them).
-  - `rust/build.sh --native` – for installing on the dev Mac: this Mac's architecture, thin LTO / 16 codegen units
+  - `rust/build.sh --native` – for installing on this Mac: its architecture, thin LTO / 16 codegen units
     (env overrides of the release profile), own target dir `~/Library/Caches/molecp-cargo-native`, no DMG. The full
     build spends ≈2 min per architecture in fat LTO – use it only for disk images that are shared.
   - `--clean` (with a macOS build) empties that variant's cargo cache first; never the default (every crate compiles again).
@@ -140,7 +140,6 @@ general rules in `15-coding.md` apply as well.
   only MariaDB's client exists (`mariadb-clients`) – it reads MySQL 8.4 with the app's arguments; invoked as `mysql`
   it prints a deprecation line to stderr, so `/usr/bin/mariadb` comes first in the client candidates. pacman in an
   emulated container needs `--disable-sandbox`, and an old image needs `-Syu` (partial upgrades break).
-- The app is installed on the dev Mac as `~/Applications/MoleCP.app` (install steps: `10-workflow.md`).
 - MCP clients run `…/Contents/MacOS/molecp-cli --mcp` (registered from AI Assistants → Access, server name `MoleCP` –
   `molecp_data::registration::NAME`; an entry pointing to another app location counts as outdated and is replaced
   when setting up).

@@ -9,18 +9,16 @@
 - Logs are capped (log janitor in `molecp_engine::logs`: >1 MB → last 512 KB; files untouched 7 days are deleted).
   New log files only via `EnginePaths::log_file` (→ the log folder, ADR 0041), never next to the config.
 - Do not print secrets; when inspecting the Keychain only check metadata (`security find-generic-password` without `-g`).
-- The team data (`connections.yaml`, `servers.yaml`, `glossary.yaml`, `user.yaml`) contains internal hostnames and
-  personal data → it lives in `../MoleCP-team/`, never in this repo (`00-project.md` → Team data).
-- **No hints at the employer or real systems** (user, 2026-11-25) anywhere in the repo (the team data above is outside it): code,
-  comments, tests, fixtures, `testenv/`, mocks, screenshots, docs, plans, ADRs, changelog. Use neutral fictional names
-  – a subscription shop (`shop`, `finance`, `sales`; plans basic/plus/pro/…), hosts under `example.com` / `.test`,
-  SSH port 2222, IPs from 192.0.2.0/24, people like "Max Mustermann". No company names, product/department names,
-  real ports, host patterns or schema names of the team's infrastructure – also not "anonymized" copies of them.
+- Real `connections.yaml` / `glossary.yaml` files contain hostnames and personal data – they never go into this repo.
+- **Only neutral example data** anywhere in the repo: code, comments, tests, fixtures, `testenv/`, mocks, screenshots,
+  docs, plans, ADRs, changelog. Use fictional names – a subscription shop (`shop`, `finance`, `sales`; plans
+  basic/plus/pro/…), hosts under `example.com` / `.test`, SSH port 2222, IPs from 192.0.2.0/24, people like "Max
+  Mustermann". No names, ports, host patterns or schema names of real systems – also not "anonymized" copies of them.
 
 ## Release / distribution
 - `rust/build.sh` (full build) → `rust/release/`: `MoleCP.dmg` (macOS disk image, universal arm64 + x86_64, ad-hoc signed
   with hardened runtime, `ditto` keeps the signature; no ZIP since 2026-12-08 – ADR 0057), `.deb` + AppImage per Linux architecture and
-  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Connections → Export → Team); the colleague imports it in Connections (an empty Connect tab offers
+  `SHA256SUMS` (details in `25-rust.md`). Send it **plus** the team export (`connections_team[_<team>].yaml`, Connections → Export → Team); the recipient imports it in Connections (an empty Connect tab offers
   "Open Connections…"; the first import is saved automatically).
 - GitHub Releases (ADR 0038): tag `v<version>` → the release workflow builds a draft release with the same files
   (macOS disk image named `MoleCP_<version>_macos_universal.dmg`; the app's update check (ADR 0057) links the
@@ -29,7 +27,7 @@
 - The macOS app is ad-hoc signed, not notarized: Gatekeeper says "cannot verify … free of malware". Fix:
   `xattr -dr com.apple.quarantine "/Applications/MoleCP.app"` or System Settings → Privacy &
   Security → Open Anyway (right-click → Open no longer works since macOS 15).
-- Real fix would be a Developer ID certificate + notarization (company Apple developer account) – not available yet.
+- Real fix would be a Developer ID certificate + notarization (needs an Apple developer account) – not available yet.
 - User guide: `docs/guide/user-guide.md` (English Markdown, screenshots in `docs/guide/img` from the mock UI – never
   real hosts; no PDF since 2026-12-13, ADR 0038 addendum). The release notes link it; update text and
   screenshots when the UI changes.
@@ -38,9 +36,9 @@
   feature needs a new tool (the app never runs `brew` or another package manager itself).
   A tool is listed only while an **active** module needs it (connection ticked for Connect, module not switched off –
   `requirements::Usage`, user 2026-12-01); a new tool gets its own `Usage` flag, never an always-shown row.
-- Requirements for colleagues: macOS 14+ or a Linux desktop (see `25-rust.md`); on macOS Homebrew `openssh`
+- Requirements for users: macOS 14+ or a Linux desktop (see `25-rust.md`); on macOS Homebrew `openssh`
   (security keys), sshfs via macFUSE or FUSE-T for mounts (Homebrew sshfs needs `glib` – was missing once). Parallel
-  ssh sessions outside the app (old Terminal setup) can collide with the app on the security key → ask colleagues to
-  close them.
+  ssh sessions outside the app (old Terminal setup) can collide with the app on the security key → ask them to
+  close these.
   FUSE-T / newer macFUSE print "fuse: daemonize requested after mount started; continuing in foreground" –
   therefore sshfs always runs with `-f` and mounts are detected via the mount table.
