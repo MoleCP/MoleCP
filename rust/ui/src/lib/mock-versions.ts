@@ -25,7 +25,7 @@ function compare(from: State, to: State, lines: boolean): VersionComparison {
   for (const n of to) {
     const o = from.find((x) => name(x) === name(n));
     if (!o) {
-      changes.push({ name: name(n), renamedFrom: null, state: "added", labels: [], lines: all(n, "added") });
+      changes.push({ name: name(n), renamedFrom: null, risks: [], state: "added", labels: [], lines: all(n, "added") });
       continue;
     }
     const [a, z] = [block(o), block(n)];
@@ -42,9 +42,9 @@ function compare(from: State, to: State, lines: boolean): VersionComparison {
       ...a.filter((l) => !z.includes(l)).map((text): DiffLine => ({ state: "removed", text })),
       ...z.filter((l) => !a.includes(l)).map((text): DiffLine => ({ state: "added", text })),
     ];
-    changes.push({ name: name(n), renamedFrom: null, state: "changed", labels, lines: lines ? diff : [] });
+    changes.push({ name: name(n), renamedFrom: null, risks: [], state: "changed", labels, lines: lines ? diff : [] });
   }
-  for (const o of from) if (!to.some((x) => name(x) === name(o))) changes.push({ name: name(o), renamedFrom: null, state: "removed", labels: [], lines: all(o, "removed") });
+  for (const o of from) if (!to.some((x) => name(x) === name(o))) changes.push({ name: name(o), renamedFrom: null, risks: [], state: "removed", labels: [], lines: all(o, "removed") });
   return { changes, reordered: false };
 }
 

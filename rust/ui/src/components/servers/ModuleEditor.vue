@@ -22,6 +22,8 @@ const emit = defineEmits<{ remove: []; close: [] }>();
 const cs = useConnections();
 const m = computed(() => props.module);
 const info = computed(() => MODULE_INFO[m.value.type]);
+/** Engines the statement check knows (`DataRules::supported`, ADR 0083) */
+const hasDataRules = computed(() => ["mysql", "mariadb", "postgresql"].includes(m.value.engine));
 /** A refused host key of the mount endpoint led here (ADR 0050). */
 const marked = computed(
   () => m.value.type === "mount" && cs.hostKeyMark?.field === "endpointHostKey" && cs.hostKeyMark.connection === props.draft.originalName,
@@ -351,6 +353,15 @@ const tlsTip =
         </select>
         <Icon name="info" class="info" v-tip="dbAiHelp" />
       </FormRow>
+      <template v-if="hasDataRules || module.dataRules.trim() || module.reviewNewColumns">
+        <FormRow label="Excluded for AI">
+          <textarea v-model="module.dataRules" rows="3" placeholder="one per line: shop.payment_data, shop.customers.phone, *.*.email" v-tip="'Tables and columns AI assistants never read – *.*.email is the column in every table. Easier to pick in AI Assistants → Data Catalog. The Data tab shows you everything'" @input="cs.touch()" />
+        </FormRow>
+        <FormRow label="">
+          <label class="check" v-tip="'Strict: AI assistants see no new table or column until you allowed it. Without it, new ones wait only after an excluded one has disappeared'"><input v-model="module.reviewNewColumns" type="checkbox" @change="cs.touch()" /> New tables and columns wait for my review</label>
+        </FormRow>
+        <span v-if="module.dataRules.trim() || module.reviewNewColumns" class="muted small hint">This prevents accidental access. The safest protection is a database user that may read only what it should – AI Assistants → Data Catalog → ⋯ → Copy GRANT Statements.</span>
+      </template>
       <FormRow v-if="cs.savedId(draft)" label="Test">
         <button class="btn" :disabled="testing" v-tip="'Connects like the Data tab and counts the tables – save your changes first'" @click="test">
           <Icon name="checkCircle" />Test
@@ -459,6 +470,9 @@ const tlsTip =
       </FormRow>
       <FormRow label="Exclude">
         <textarea v-model="module.api.exclude" rows="3" placeholder="one rule per line: operationId, DELETE /**, /users/*/password, tag:admin" v-tip="'Excluded for everyone who imports this connection: AI assistants never see these operations, and requests to them are refused'" @input="cs.touch()" />
+      </FormRow>
+      <FormRow label="Hide fields">
+        <textarea v-model="module.api.excludeFields" rows="2" placeholder="one per line: iban or customer.email" v-tip="'Fields AI assistants never read: taken out of every answer at any depth. Requests that filter or sort by them are refused, and so are answers that are not JSON'" @input="cs.touch()" />
       </FormRow>
       <FormRow label="Only include">
         <textarea v-model="module.api.include" rows="2" placeholder="optional allowlist – same rules; empty = everything not excluded" @input="cs.touch()" />

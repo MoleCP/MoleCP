@@ -6,6 +6,7 @@
 //! Fetching descriptions, logins and curl are `molecp_data::api`.
 
 pub mod client_cert;
+pub mod fields;
 pub mod request;
 pub mod rules;
 pub mod self_test;

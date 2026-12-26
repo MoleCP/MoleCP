@@ -2,7 +2,7 @@
 
 ```yaml
 format: molecp-connections        # first key – files are recognized by content, never by name
-version: 1                        # newer versions are rejected (update the app)
+version: 1                        # newer versions are rejected (update the app); written as 2 when a module has data rules (ADR 0083)
 scope: complete                   # store / "Complete" export; shared files: team | personal
 team: sales                       # optional, suffix of a shared file
 connections:
@@ -67,6 +67,10 @@ connections:
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
         data-tab: yes             # default yes
         ai: auto                  # auto | named (former `mcp: explicit`) | off
+        exclude:                  # optional (ADR 0083, MySQL / MariaDB / PostgreSQL): AI assistants never read these
+          - finance.payment_data
+          - '*.*.email'           # schema.table or schema.table.column, * = any
+        new-columns: review       # optional: new tables / columns wait for the user's review
         tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port)
         protocol: http            # optional, ClickHouse only (ADR 0052 addendum): native (default) | http – curl to the HTTP port (host:8123)
       - type: forward
@@ -112,6 +116,8 @@ connections:
           - DELETE /**
         include:                  # exceptions to exclude
           - getInvoice
+        exclude-fields:           # optional (ADR 0083): fields taken out of every answer for AI assistants
+          - iban                  # a name at any depth, or the end of a path (customer.email)
 ```
 
 - Log modules (ADR 0062): every value reaches the server only as a quoted positional parameter of a fixed script

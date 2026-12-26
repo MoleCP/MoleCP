@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use molecp_catalog::glossary::{self, GlossaryEntry, GlossaryFile};
 use molecp_core::connections::{self, Connection, ConnectionsFile};
+use molecp_core::data_rule;
 use molecp_core::monitor::{self as pure_monitor, Check, MonitorFile};
 use molecp_core::proposal::{self, ChangeKind, Diff, Line, State};
 use molecp_core::text::{has_control_characters, trim_blank};
@@ -586,8 +587,9 @@ fn read_connections(ctx: &Context<'_>, name: Option<&str>) -> Result<String, Str
             .iter()
             .find(|c| c.names.iter().any(|n| same_name(n, name)))
             .ok_or_else(|| format!("No connection “{name}” – call read_config without a name for the list"))?;
+        // the data rules are the user's business (ADR 0083) – an assistant neither sees nor changes them
         return Ok(item_answer(
-            &connections::render_block(c),
+            &connections::render_block(&data_rule::hidden_in(c)),
             "Keep the `id` when you propose a change.",
         ));
     }
@@ -841,10 +843,12 @@ fn prepare_connection(ctx: &Context<'_>, add: bool, item: &str, revision: Option
         new.id.clone_from(&found.id);
         Some(found.clone())
     };
-    let old_block = existing.as_ref().map(connections::render_block);
-    if let Some(old) = &old_block {
-        check_revision(old, revision, existing.as_ref().map_or(&name, |c| c.name()))?;
+    if let Some(old) = &existing {
+        let seen = connections::render_block(&data_rule::hidden_in(old));
+        check_revision(&seen, revision, old.name())?;
     }
+    data_rule::keep(existing.as_ref(), &mut new).map_err(refuse)?;
+    let old_block = existing.as_ref().map(connections::render_block);
     let mut candidate = store.clone();
     match existing
         .as_ref()

@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::data_rule::DataRules;
 use crate::text::{has_control_characters, last_path_component, lower};
 use crate::yaml;
 
@@ -518,6 +519,8 @@ pub struct ForwardEntry {
     pub sqlite: Option<SqliteFile>,
     /// Database: native client or HTTP (`ClickHouse` only).
     pub protocol: DatabaseProtocol,
+    /// Database: tables and columns AI assistants never read (ADR 0083).
+    pub rules: DataRules,
 }
 
 impl ForwardEntry {
@@ -575,11 +578,18 @@ pub struct DatabaseSource {
     pub sqlite: Option<(String, SqliteFile)>,
     /// `protocol: http` of a `ClickHouse` module.
     pub protocol: DatabaseProtocol,
+    /// The connection's data rules for AI assistants (ADR 0083); the user's own ones are in the settings.
+    pub rules: DataRules,
 }
 
 impl DatabaseSource {
     /// Separator between server id and forward in a source id.
     pub const SEPARATOR: char = '/';
+
+    /// Key of the user's own data rules and the confirmed structure (ADR 0083).
+    pub fn rules_key(&self) -> String {
+        crate::data_rule::key(&self.server, &self.label)
+    }
 
     /// "dev-password1 · postgres" for further databases, the server id for the first one.
     pub fn title(&self) -> String {
@@ -804,6 +814,7 @@ impl ServerEntry {
                 tls_name: target_host(&forward.target).unwrap_or_default().to_owned(),
                 sqlite: forward.sqlite.map(|f| (forward.target.clone(), f)),
                 protocol: forward.protocol,
+                rules: forward.rules.clone(),
             });
         }
         sources

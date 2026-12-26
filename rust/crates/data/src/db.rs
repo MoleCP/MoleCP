@@ -16,6 +16,7 @@ use molecp_core::models::{DatabaseEngine, DatabaseSource, ServerEntry, source_se
 use molecp_engine::servers::View;
 use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_sql::client;
+use molecp_sql::data_rules::AiStatement;
 use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
 use molecp_ssh::secrets::{Secret, StoredSecret};
@@ -851,6 +852,11 @@ impl DatabaseConnection {
             Ok(text) => RunOutput { text, failed: false },
             Err(text) => RunOutput { text, failed: true },
         }
+    }
+
+    /// [`Self::run`] for an AI assistant: only a statement that went through the data rules (ADR 0083).
+    pub fn run_for_assistant(&self, statement: &AiStatement, database: Option<&str>, max_rows: i64) -> RunOutput {
+        self.run(statement.as_str(), database, max_rows, Some(client::MAX_OUTPUT))
     }
 
     /// Rows as a table (Data tab): MySQL batch output (escaped), PostgreSQL structured output (line breaks and tabs in

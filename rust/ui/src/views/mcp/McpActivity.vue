@@ -12,6 +12,8 @@ import { copyText, dataApi, errorText } from "../../lib/api-data";
 import { vDtip } from "../../components/data/tooltip";
 import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
 import { useSettings } from "../../stores/settings";
+import { useMcpCatalog } from "../../stores/mcpCatalog";
+import { goTo } from "../../stores/navigation";
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import Icon from "../../components/ui/Icon.vue";
@@ -86,6 +88,10 @@ const durationText = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms
 const sizeText = bytesText;
 const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 /** Remote tools by their own name (the gateway name `<connection>__<module>__<tool>` is in the tooltip). */
+function openCatalog(e: McpLogEntry) {
+  void useMcpCatalog().select(e.target ?? null);
+  goTo("catalog");
+}
 const toolText = (e: McpLogEntry) => (e.kind === "remote" ? (e.details?.tool ?? e.tool.split("__").pop() ?? e.tool) : e.tool);
 const targetText = (e: McpLogEntry) => (e.kind === "catalog" ? (e.target ?? "") : targetTitle(e.kind, e.target ?? ""));
 const DETAIL_LABEL: Record<string, string> = {
@@ -360,6 +366,10 @@ async function doDelete() {
             </div>
             <div v-else-if="hasKeyGroup(e)" class="d-row" style="gap: 8px">
               <button class="d-btn" v-dtip="OPEN_DATA_TIP" @click="openInData(e)"><DIcon name="open-query" :size="12" />Open in Data</button>
+            </div>
+            <div v-if="e.status === 'excluded' && e.kind === 'database'" class="d-row" style="gap: 8px">
+              <span>Refused by a data rule – the assistant was only told that it is not available.</span>
+              <button class="d-btn" @click="openCatalog(e)"><DIcon name="table" :size="12" />Show in Data Catalog</button>
             </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">

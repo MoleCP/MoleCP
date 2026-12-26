@@ -21,6 +21,7 @@ pub struct ConnectionChangeView {
     /// `added`, `removed`, `changed`.
     pub state: &'static str,
     pub labels: Vec<String>,
+    pub risks: Vec<String>,
     /// `DiffLine[]` (empty in the list of versions).
     pub lines: Vec<serde_json::Value>,
 }
@@ -43,6 +44,7 @@ impl ComparisonView {
                     renamed_from: x.renamed_from.clone(),
                     state: x.state.as_str(),
                     labels: x.labels.clone(),
+                    risks: x.risks.clone(),
                     lines: if with_lines {
                         molecp_data::proposals::line_views(&x.lines)
                     } else {

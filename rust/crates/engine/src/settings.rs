@@ -619,6 +619,10 @@ pub struct Settings {
     /// Server id → database login id.
     #[serde(default)]
     pub database_login_assignments: BTreeMap<String, String>,
+    /// Own data rules per database, `<connection>/<module>` (ADR 0083): tables / columns AI assistants never read, on this computer
+    /// only – they add to the connection's rules and never undo one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data_rules: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub glossary_path: Option<String>,
     /// Further glossary files next to the main one (`glossaryPath` / own copy) – e.g. one dedicated to a database
@@ -796,6 +800,7 @@ fn unreachable_defaults() -> Settings {
         extra_categories: Vec::new(),
         database_logins: Vec::new(),
         database_login_assignments: BTreeMap::new(),
+        data_rules: BTreeMap::new(),
         glossary_path: None,
         glossary_extra_paths: Vec::new(),
         askpass_auto_fill: true,

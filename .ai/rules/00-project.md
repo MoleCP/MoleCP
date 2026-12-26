@@ -70,6 +70,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks and folders as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
+| `core/src/data_rule.rs` | Data rules for AI assistants (ADR 0083): grammar of `exclude` (`schema.table[.column]`, `*`) and `exclude-fields`, what a change loosens, rules kept in AI proposals, keys that follow renamed modules |
 | `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
@@ -99,6 +100,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/table.rs` | `TableRef`, `SortKey`, `TableQuery` (filter/order/limit/offset, `checked`) |
 | `sql/src/tabular.rs` | Parser for `mysql --batch` / `psql` output (structured mode for the Data tab) |
 | `sql/src/structure.rs` | Columns (with collation), keys, foreign keys of one table; table metadata line |
+| `sql/src/data_rules.rs` | Data rules (ADR 0083): the live structure, closed tables / columns / views, the one check of an assistant's statement (`AiStatement`), GRANT text |
+| `sql/src/structure_state.rs` | Known tables and columns by name, what is new or gone since the user confirmed them, name hints and suggestions (ADR 0083) |
 | `sql/src/overview.rs` | Schema overview: tables with engine/rows/sizes/collation/times, columns with another collation |
 | `sql/src/lexer.rs` | SQL tokens (colors), statement under the cursor, SELECT-only check |
 | `sql/src/completion.rs` | Autocompletion of the Query editor and WHERE filter from the catalog |
@@ -144,6 +147,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `api/src/yaml.rs` | YAML → JSON value over `saphyr-parser` with limits (size, depth, nodes, aliases) – descriptions are untrusted |
 | `api/src/spec.rs` | OpenAPI 3.0 / 3.1 and Swagger 2.0 → one normalized model (operations, parameters, bodies, `$ref` with cycle guard, size caps) |
 | `api/src/rules.rs` | Team rules + the user's review → each operation's state (read / write / excluded, pending), what an assistant is offered |
+| `api/src/fields.rs` | Field rules (`exclude-fields`, ADR 0083): fields taken out of answers and descriptions, requests that name one refused |
 | `api/src/request.rs` | Building a call from the assistant's arguments (path/query/header/cookie, body), denied headers, method overrides, `excluded_by` on the built request |
 | `api/src/tools.rs` | `api_list` / `api_describe` / `api_call` definitions and texts, the neutral "not available" answer, the wrapped API answer |
 | `api/src/client_cert.rs` | Client certificates (ADR 0070), pure: file kind by content, PKCS#12 (legacy too) read and rewritten under a random passphrase, PEM / DER, certificate details + validity, TLS error → next step |
@@ -220,6 +224,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/app_update.rs` | Update check (ADR 0057): GitHub release list over the system curl at launch + daily, state for Settings → General / panel – only suggests, never downloads |
 | `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, ClickHouse over HTTP with curl, mongosh script, redis-cli for TLS), the `Wire` a module uses |
 | `data/src/redis_client.rs` | Own Redis client (ADR 0054 addendum 2026-12-14): TCP to the tunnel port, `HELLO 3` / `AUTH` login, `SELECT`, deadline and byte cap – the password only on the socket |
+| `data/src/data_rules.rs` | Data rules with I/O (ADR 0083): rules of a database (connection + device), structure read before a statement, confirmed state in `data-rules/`, catalog / keys / glossary without excluded names |
 | `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy (`auto`: probe once per app run, copy as fallback), local files |
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
 | `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
@@ -259,7 +264,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/instance.rs` | What a second start does (Windows, Linux): show the running app's window, the question when it does not answer, `--autostart` |
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0074), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
-| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055), `versions` (Connections → Versions…: list, compare, restore – ADR 0082) |
+| `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055), `versions` (Connections → Versions…: list, compare, restore – ADR 0082), `data_rules` (rules in the Data Catalog, waiting columns, GRANT text – ADR 0083) |
 | `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075), `history` (query history, ADR 0079) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
@@ -305,6 +310,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   (removed at quit); AI file sessions log to `<log folder>/files-<server>.log`. MCP activity log (opt-in, ADR 0040):
   `<log folder>/mcp-YYYY-MM-DD.jsonl` (0600, one line per finished tool call, ≤ 20 MB per day, deleted after
   `mcpLogDays`; the ssh log janitor leaves `*.jsonl` alone).
+- `data-rules/<connection>%2f<module>.json` in the data folder (0600, folder 0700, ADR 0083): tables and columns the user confirmed last, PostgreSQL one
+  file per database (`…#<database>.json`) – names only. Clear Cache keeps them: without them a disappeared column goes unnoticed.
 - `query-history.json` in the data folder (0600, ADR 0079): statements run in the Query tab per database – never rows or
   error texts; removed when the setting is switched off.
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks and their folders – never login values (those are `monitor <id>`
@@ -315,7 +322,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   `lib/theme.ts`), remote MCP review, write access and Data tab roles (`mcpRemote` – ADR 0034, 0075), AI file access
   (`fileCatalogMaxAgeHours` default 24, `fileReadMaxMb` default 10 (1–100), `fileSummaries` absent = ask once – ADR 0037;
   modules may override all three), MCP
-  how often AI assistants ask (`aiAskMode` once / task / close, default once) and connections blocked for them (`aiBlocked`, connection id → unix time – ADR 0076),
+  how often AI assistants ask (`aiAskMode` once / task / close, default once) and connections blocked for them (`aiBlocked`, connection id → unix time – ADR 0076), own data rules (`dataRules`, `<connection>/<module>` → entries – ADR 0083),
   activity log (`mcpLogEnabled` default off, `mcpLogDays` default 1 = today only, choices 1/3/7/14/30 – ADR 0040 addendum 2026-12-03), parallel MCP calls (`mcpParallel { enabled, overall 4, perServer 2, maxCalls 16, waitSeconds 60 }` – ADR 0068), your settings of files / mount modules
   (`fileModuleSettings`: identity, path, AI access – ADR 0048), SQLite copies cached without encryption (`sqliteCachePlain`, source ids – ADR 0052), log modules (`logMaxTransferMb` 200, `logMaxSeconds` 300, `logMaxRows` 200, `logMaxAnswerKb` 256, `logMaxGridRows` 50000 – ADR 0062; a module's `max-*` keys override the first three), API modules (`apiModules`: write
   access, operation review, client certificate (file, Keychain or Windows store) / key / own CA per module – ADR 0060, 0070), SSH identities (`sshIdentities`, `defaultIdentity`, `identityAssignments` – ADR 0030; empty =

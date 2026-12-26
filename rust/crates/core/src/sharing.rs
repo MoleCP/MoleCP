@@ -219,6 +219,9 @@ pub fn risks(c: &Connection, existing: Option<&Connection>) -> Vec<String> {
             l.name()
         ));
     }
+    if let Some(l) = existing {
+        list.extend(crate::data_rule::loosened(l, c));
+    }
     if c.has_ssh() && c.host_keys.is_empty() {
         list.push("No host key pinned – the first login trusts the key the server shows".to_owned());
     }

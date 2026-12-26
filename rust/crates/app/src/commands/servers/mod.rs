@@ -15,6 +15,7 @@ use crate::core::AppCore;
 
 pub mod api;
 pub mod certificates;
+pub mod data_rules;
 pub mod drafts;
 pub mod editor;
 pub mod export;
@@ -47,6 +48,12 @@ pub const COMMANDS: &[&str] = &[
     "connections_import_apply",
     "connections_proposal_take",
     "connections_export",
+    "data_rules",
+    "data_rules_waiting",
+    "data_rules_change",
+    "data_rules_confirm",
+    "data_rules_discard",
+    "data_rules_grants",
     "api_modules",
     "api_load",
     "api_upload",
@@ -180,6 +187,12 @@ pub fn handler() -> Handler {
         editor::connections_import_apply,
         editor::connections_proposal_take,
         editor::connections_export,
+        data_rules::data_rules,
+        data_rules::data_rules_waiting,
+        data_rules::data_rules_change,
+        data_rules::data_rules_confirm,
+        data_rules::data_rules_discard,
+        data_rules::data_rules_grants,
         api::api_modules,
         api::api_load,
         api::api_upload,

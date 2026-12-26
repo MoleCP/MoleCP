@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
+use crate::fields::Fields;
 use crate::rules::Access;
 use crate::spec::{ApiSpec, Operation};
 use molecp_core::search::SearchQuery;
@@ -186,8 +187,9 @@ fn expand(value: &Value, spec: &ApiSpec, depth: usize, seen: &mut HashSet<String
     }
 }
 
-fn schema_text(value: &Value, spec: &ApiSpec) -> String {
-    let expanded = expand(value, spec, 0, &mut HashSet::new());
+fn schema_text(value: &Value, spec: &ApiSpec, fields: &Fields) -> String {
+    let mut expanded = expand(value, spec, 0, &mut HashSet::new());
+    fields.strip_schema(&mut expanded);
     let text = serde_json::to_string_pretty(&expanded).unwrap_or_default();
     if text.chars().count() > SCHEMA_CHARS {
         text.chars().take(SCHEMA_CHARS).collect::<String>() + "\n… (shortened)"
@@ -196,8 +198,11 @@ fn schema_text(value: &Value, spec: &ApiSpec) -> String {
     }
 }
 
-/// The `api_describe` answer for a visible operation.
-pub fn describe_text(api_id: &str, spec: &ApiSpec, op: &Operation, access: Access) -> String {
+/// Line under an answer or description that lost fields – so the assistant does not call it complete.
+pub const FIELDS_NOTE: &str = "Some fields are not available to AI assistants.";
+
+/// The `api_describe` answer for a visible operation, without the module's excluded fields (ADR 0083).
+pub fn describe_text(api_id: &str, spec: &ApiSpec, op: &Operation, access: Access, fields: &Fields) -> String {
     let mut out = format!("{} {}  ({api_id}, operationId {})\n", op.method, op.path, op.id);
     let _ = writeln!(
         out,
@@ -219,7 +224,7 @@ pub fn describe_text(api_id: &str, spec: &ApiSpec, op: &Operation, access: Acces
     }
     if !op.parameters.is_empty() {
         out.push_str("\nParameters (send them in `params` by name):\n");
-        for p in &op.parameters {
+        for p in op.parameters.iter().filter(|p| !fields.names(&p.name)) {
             let _ = writeln!(
                 out,
                 "  {} ({}{}) {}{}",
@@ -251,7 +256,7 @@ pub fn describe_text(api_id: &str, spec: &ApiSpec, op: &Operation, access: Acces
                 format!(" – {}", b.description)
             }
         );
-        out.push_str(&schema_text(&b.schema, spec));
+        out.push_str(&schema_text(&b.schema, spec, fields));
         out.push('\n');
     }
     let mut answers: BTreeMap<&str, &crate::spec::Response> = BTreeMap::new();
@@ -265,9 +270,12 @@ pub fn describe_text(api_id: &str, spec: &ApiSpec, op: &Operation, access: Acces
         }
         out.push('\n');
         if !r.schema.is_null() && status.starts_with('2') {
-            out.push_str(&schema_text(&r.schema, spec));
+            out.push_str(&schema_text(&r.schema, spec, fields));
             out.push('\n');
         }
+    }
+    if !fields.is_empty() {
+        let _ = writeln!(out, "\n{FIELDS_NOTE}");
     }
     out
 }
@@ -341,7 +349,7 @@ mod tests {
         let text = list_text(&apis, "invoice");
         assert!(text.contains("listInvoices") && !text.contains("deleteInvoice") && !text.contains("createKey"));
         let create = spec.operation("createInvoice").unwrap();
-        let d = describe_text("shop/api", &spec, create, Access::Write);
+        let d = describe_text("shop/api", &spec, create, Access::Write, &Fields::default());
         // the recursive Invoice ↔ Line schema stays finite
         assert!(d.contains("\"lines\"") && d.contains("\"$ref\": \"Invoice\""));
     }

@@ -43,6 +43,90 @@ pub fn run(c: &mut Checks) {
     mongodb_redis(c);
     explain_statements(c);
     query_history(c);
+    data_rules(c);
+}
+
+/// Data rules for AI assistants (ADR 0083). The long lists of statements are in `tests/data_rules/`.
+fn data_rules(c: &mut Checks) {
+    use crate::data_rules::{DbStructure, DbTable, Guard, statement};
+    use crate::structure_state::{Names, compare, looks_personal};
+    use molecp_core::data_rule::DataRule;
+    let table = |schema: &str, name: &str, columns: &[&str]| DbTable {
+        schema: schema.into(),
+        name: name.into(),
+        columns: columns.iter().map(|c| ((*c).to_owned(), "text".to_owned())).collect(),
+        ..DbTable::default()
+    };
+    let structure = |tables: Vec<DbTable>| DbStructure {
+        tables,
+        ..DbStructure::default()
+    };
+    let rules = |list: &[&str]| -> Vec<DataRule> { list.iter().filter_map(|r| DataRule::parse(r).ok()).collect() };
+    let before = structure(vec![
+        table("shop", "customers", &["id", "country", "email"]),
+        table("shop", "orders", &["id", "customer_id"]),
+    ]);
+    let own = rules(&["shop.customers.email"]);
+    for engine in [MYSQL, PG] {
+        let guard = Guard::new(engine, &before, &own, &Names::default());
+        let ok = |sql: &str| statement(sql, engine, Some(&guard)).is_ok();
+        c.expect(
+            ok("SELECT country, COUNT(*) FROM shop.customers GROUP BY country")
+                && !ok("SELECT * FROM shop.orders o JOIN shop.customers c ON c.id = o.customer_id")
+                && ok("SELECT o.*, c.country FROM shop.orders o JOIN shop.customers c ON c.id = o.customer_id"),
+            "data rules: other columns stay usable, SELECT * is refused",
+        );
+        c.expect(
+            [
+                "SELECT email FROM shop.customers",
+                "SELECT COUNT(*) FROM shop.customers WHERE email LIKE 'a%'",
+                "SELECT id FROM shop.customers ORDER BY `email`",
+                "SELECT x.c FROM (SELECT 1 a, 2 b, 3 c UNION ALL SELECT * FROM shop.customers) x",
+                "SELECT row_to_json(c) FROM shop.customers c",
+                "SELECT * FROM shop.customers NATURAL JOIN shop.orders",
+                "SELECT most_common_vals FROM pg_stats",
+                "TABLE shop.customers",
+            ]
+            .iter()
+            .all(|sql| !ok(sql)),
+            "data rules: excluded columns, whole rows and ways around the names are refused",
+        );
+    }
+    // the column moves to another table under another name
+    let after = structure(vec![
+        table("shop", "customers", &["id", "country"]),
+        table("shop", "contacts", &["customer_id", "address"]),
+        table("shop", "orders", &["id", "customer_id"]),
+    ]);
+    let change = compare(&before.names(), &after.names(), &own, false);
+    let guard = Guard::new(MYSQL, &after, &own, &change.waiting);
+    let ok = |sql: &str| statement(sql, MYSQL, Some(&guard)).is_ok();
+    c.expect(
+        change.lost.len() == 1 && !ok("SELECT address FROM shop.contacts") && ok("SELECT id FROM shop.orders"),
+        "data rules: when an excluded column disappears, new ones wait",
+    );
+    let everywhere = rules(&["*.*.email"]);
+    let same_name = structure(vec![
+        table("shop", "customers", &["id", "country"]),
+        table("shop", "contacts", &["customer_id", "Email"]),
+    ]);
+    let moved = compare(&before.names(), &same_name.names(), &everywhere, false);
+    let guard = Guard::new(MYSQL, &same_name, &everywhere, &moved.waiting);
+    c.expect(
+        moved.lost.is_empty()
+            && moved.waiting.is_empty()
+            && statement("SELECT email FROM shop.contacts", MYSQL, Some(&guard)).is_err(),
+        "data rules: a rule for every table follows a moved column",
+    );
+    c.expect(
+        ["email", "billingEmail", "e_mail", "first_name", "IBAN"]
+            .iter()
+            .all(|n| looks_personal(n))
+            && !["id", "status", "shipping_method", "tokenizer_id", "zipper"]
+                .iter()
+                .any(|n| looks_personal(n)),
+        "data rules: suggestions by column name",
+    );
 }
 
 /// "Explain" (ADR 0080): a checked SELECT behind a fixed prefix – never ANALYZE, never an option from the user's text.

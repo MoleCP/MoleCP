@@ -1045,8 +1045,15 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
         Some(list) => list.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
         None => env.default_glossaries.clone(),
     };
-    let glossary = glossary_store::load_for_mcp(&glossary_paths);
-    let load = |id: &str| env.catalog.load(id);
+    let mut glossary = glossary_store::load_for_mcp(&glossary_paths);
+    // excluded tables and columns are left out (ADR 0083)
+    if let Link::App { handler, .. } = &env.link {
+        handler.glossary_for_assistants(&mut glossary.entries);
+    }
+    let load = |id: &str| match &env.link {
+        Link::App { handler, .. } => handler.catalog_for_assistants(id),
+        Link::Socket(_) => env.catalog.load(id),
+    };
     let ctx = CallContext {
         info: &info,
         glossary: &glossary,

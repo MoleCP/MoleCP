@@ -44,4 +44,5 @@ Files:
 - `2026-12-ai-connect-requests.md` – connection requests of AI assistants collected in one dialog with a switch per connection, block for AI, three modes for how often assistants ask (once / every task / every task, then disconnect) (implemented 2026-12-23, ADR 0076; mockup `mockups/ai-connect-requests.html`).
 - `2026-12-data-tabs.md` – Data page with tabs: several connections in one window, side by side, MCP tools in the sidebar, recent arguments (ADR 0075; mockup: design canvas "MoleCP – Data tabs").
 - `2026-12-team-matrix.md` – team matrix over all connections and in the wizard, a plain team list in the module editor; modules without a team yet; rename a team (done in code 2026-12-24, ADR 0078).
+- `2026-12-ai-data-rules.md` – tables, columns and API fields excluded for AI assistants, checked before every statement; new columns wait for a review when an excluded one has disappeared (done in code 2026-12-26, ADR 0083; mockup `mockups/ai-data-rules.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

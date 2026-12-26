@@ -82,6 +82,7 @@ export function emptyApi(): ApiDraft {
   return {
     spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "",
     discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "",
+    excludeFields: "",
   };
 }
 
@@ -117,6 +118,8 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   if (m.type === "database") {
     lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : m.engine === "mariadb" ? "MariaDB" : m.engine === "clickhouse" ? "ClickHouse" : m.engine === "mongodb" ? "MongoDB" : m.engine === "redis" ? "Redis" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
     lines.push(`Data tab: ${m.dataTab ? "yes" : "no"} · AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}`);
+    const rules = m.dataRules.split("\n").filter((l) => l.trim()).length;
+    if (rules || m.reviewNewColumns) lines.push(`AI assistants: ${rules} table(s) / column(s) excluded${m.reviewNewColumns ? ", new ones wait" : ""}`);
     if (m.tls !== "prefer") lines.push(m.tls === "verify" ? "TLS required, certificate checked" : "TLS required");
   }
   if (m.type === "forward") {
@@ -132,6 +135,8 @@ export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
     lines.push(`${m.tunnel ? `through the tunnel, local ${m.localPort || "–"}` : "direct"} · login: ${API_AUTH.find((a) => a.value === (m.api.auth || "none"))?.label ?? m.api.auth}${m.api.mtls ? " + client certificate" : ""}`);
     const rules = m.api.exclude.split("\n").filter((l) => l.trim()).length;
     if (rules) lines.push(`${rules} excluded by the team`);
+    const fields = m.api.excludeFields.split("\n").filter((l) => l.trim()).length;
+    if (fields) lines.push(`${fields} field(s) left out of answers`);
   }
   if (m.type === "logs") {
     lines.push(m.logs.format === "table" ? `table ${m.logs.database ? `${m.logs.database}/` : ""}${m.logs.table || "–"}` : `${m.logs.format || "json"} · ${m.path || "–"}${m.logs.rotated ? " + rotated" : ""}`);
@@ -155,7 +160,7 @@ export function emptyModule(type: ModuleType, d?: ConnectionDraft): ModuleDraft 
     id: draftId(), type, scope: "inherit", ownTeams: false, teams: [],
     // several teams: the module waits for a choice instead of going to all of them (ADR 0078)
     unassigned: d?.scope === "team" && d.teams.length > 1, name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
+    dataTab: true, dataRules: "", reviewNewColumns: false, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", protocol: "sftp", hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "",
     api: emptyApi(),
     logs: emptyLogs(),

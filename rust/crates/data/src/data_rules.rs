@@ -1,0 +1,752 @@
+//! Data rules for AI assistants (ADR 0083), the part with I/O: which rules a database has (connection + this device),
+//! a look at its structure right before every statement of an assistant, and the structure the user confirmed last
+//! (`<data dir>/data-rules/<source>.json`, names only, 0600). The check itself is `molecp_sql::data_rules`.
+//!
+//! Nothing here falls back to "no rules": a structure that cannot be read, a state file that cannot be read or a rule
+//! that cannot be parsed refuses the statement.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use molecp_catalog::catalog::ServerSchema;
+use molecp_catalog::glossary::{GlossaryEntry, GlossaryTable};
+use molecp_core::data_rule::DataRule;
+use molecp_core::models::{DatabaseEngine, DatabaseSource};
+use molecp_engine::settings::Settings;
+use molecp_sql::data_rules::{DbStructure, Guard, structure_query};
+use molecp_sql::structure::TableStructure;
+use molecp_sql::structure_state::{self, Change, Item, Names};
+use molecp_sql::tabular::TabularResult;
+use serde::{Deserialize, Serialize};
+
+use crate::db::DatabaseConnection;
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The rules of one database: the connection's and the user's own (they only add).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rules {
+    pub rules: Vec<DataRule>,
+    pub review_new: bool,
+}
+
+impl Rules {
+    /// `Ok(None)` = the database has no rules and behaves as always.
+    pub fn of(settings: &Settings, source: &DatabaseSource) -> Result<Option<Self>, String> {
+        let own = settings
+            .data_rules
+            .get(&source.rules_key())
+            .map_or(&[][..], Vec::as_slice);
+        if source.rules.is_empty() && own.is_empty() {
+            return Ok(None);
+        }
+        let rules = source
+            .rules
+            .exclude
+            .iter()
+            .chain(own)
+            .map(|r| DataRule::parse(r))
+            .collect::<Result<Vec<_>, _>>()?;
+        if structure_query(source.engine).is_none() {
+            return Err(format!("data rules are not possible for {}", source.engine.title()));
+        }
+        Ok(Some(Self {
+            rules,
+            review_new: source.rules.review_new,
+        }))
+    }
+}
+
+/// State file of one database.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct State {
+    version: u32,
+    /// What the user (or the first look) confirmed – `None`: a rule names something this database never had.
+    confirmed: Option<Names>,
+    /// Unix time of the last look that found nothing to ask.
+    confirmed_at: i64,
+    /// The structure seen last, only while something waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current: Option<Names>,
+    /// Views that read excluded data – the stored catalog leaves them out.
+    closed_views: Vec<(String, String)>,
+}
+
+/// Something the user has to look at (Data Catalog, Sources → To Review).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub source: String,
+    /// `PostgreSQL`: the database.
+    pub database: Option<String>,
+    /// Excluded tables / columns that disappeared.
+    pub lost: Vec<Item>,
+    /// New since then – closed for assistants.
+    pub new: Vec<Item>,
+    /// First look, and these rules name something that is not there: the whole database waits.
+    pub unmatched: Vec<String>,
+    pub confirmed_at: i64,
+    /// Identifies what the user saw ([`DataRuleStore::confirm`]).
+    pub revision: String,
+}
+
+/// What a state file says about the stored catalog: waiting items and closed views; `None` = unreadable.
+type Known = Option<(Names, Vec<(String, String)>)>;
+
+struct Cached {
+    rows: TabularResult,
+    rules: Rules,
+    waiting: Names,
+    guard: Arc<Guard>,
+}
+
+/// Called when something starts or stops waiting (rules key).
+pub type ChangeHandler = Box<dyn Fn(&str) + Send + Sync>;
+
+pub struct DataRuleStore {
+    dir: PathBuf,
+    /// Also the lock around reading, comparing and writing a state file.
+    guards: Mutex<HashMap<String, Cached>>,
+    on_change: Mutex<Option<ChangeHandler>>,
+}
+
+impl std::fmt::Debug for DataRuleStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DataRuleStore")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+const STATE_VERSION: u32 = 1;
+const MAX_ROWS: i64 = 5_000_000;
+
+fn file_part(name: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02x}");
+        }
+    }
+    out
+}
+
+/// Rules that name a table this structure does not have (a rule for a column in every table may match nothing).
+fn unmatched(names: &Names, rules: &[DataRule]) -> Vec<String> {
+    names
+        .unmatched(rules)
+        .into_iter()
+        .filter(|r| r.names_table())
+        .map(|r| r.text().to_owned())
+        .collect()
+}
+
+/// What waits: everything at an unconfirmed first look, else what the comparison says.
+fn change(state: &State, current: &Names, rules: &Rules) -> Change {
+    match &state.confirmed {
+        Some(confirmed) => structure_state::compare(confirmed, current, &rules.rules, rules.review_new),
+        None if unmatched(current, &rules.rules).is_empty() => Change::default(),
+        None => Change {
+            lost: Vec::new(),
+            waiting: current.since(&Names::default()),
+        },
+    }
+}
+
+impl DataRuleStore {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            guards: Mutex::default(),
+            on_change: Mutex::default(),
+        }
+    }
+
+    pub fn set_on_change(&self, handler: ChangeHandler) {
+        *locked(&self.on_change) = Some(handler);
+    }
+
+    fn notify(&self, source: &str) {
+        if let Some(handler) = locked(&self.on_change).as_ref() {
+            handler(source);
+        }
+    }
+
+    fn key(source: &str, database: Option<&str>) -> String {
+        match database {
+            Some(d) => format!("{}#{}", file_part(source), file_part(d)),
+            None => file_part(source),
+        }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.json"))
+    }
+
+    fn read(path: &Path) -> Result<State, String> {
+        let unreadable = |why: String| format!("the state of the data rules is unreadable ({why})");
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+            Err(e) => Err(unreadable(e.to_string())),
+            Ok(text) => {
+                let state: State = serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+                if state.version > STATE_VERSION {
+                    return Err(unreadable("written by a newer MoleCP".into()));
+                }
+                Ok(state)
+            }
+        }
+    }
+
+    fn write(&self, key: &str, state: &State) -> Result<(), String> {
+        let text = serde_json::to_string(&State {
+            version: STATE_VERSION,
+            ..state.clone()
+        })
+        .map_err(|e| e.to_string())?;
+        molecp_platform::fs::create_private_dir(&self.dir)
+            .and_then(|()| molecp_platform::fs::write_private(&self.path(key), text.as_bytes()))
+            .map_err(|e| format!("the state of the data rules cannot be saved: {e}"))
+    }
+
+    /// Reads the structure through `connection` and returns the rules applied to it. `source`:
+    /// `DatabaseSource::rules_key`. Blocking (one client run).
+    pub fn guard(
+        &self,
+        source: &str,
+        rules: &Rules,
+        connection: &DatabaseConnection,
+        database: Option<&str>,
+    ) -> Result<Arc<Guard>, String> {
+        let query = structure_query(connection.engine)
+            .ok_or_else(|| format!("data rules are not possible for {}", connection.engine.title()))?;
+        // PostgreSQL: every database has its own tables, MySQL shows all at once
+        let database = (connection.engine == DatabaseEngine::Postgresql).then(|| {
+            database
+                .filter(|d| !d.is_empty())
+                .or(connection.database.as_deref())
+                .unwrap_or("postgres")
+                .to_owned()
+        });
+        let rows = connection.run_table(&query, database.as_deref(), MAX_ROWS)?;
+        self.apply(source, rules, connection.engine, database.as_deref(), rows)
+    }
+
+    /// The structure `rows` against the confirmed one.
+    fn apply(
+        &self,
+        source: &str,
+        rules: &Rules,
+        engine: DatabaseEngine,
+        database: Option<&str>,
+        rows: TabularResult,
+    ) -> Result<Arc<Guard>, String> {
+        let key = Self::key(source, database);
+        let (guard, changed) = {
+            let mut guards = locked(&self.guards);
+            let old = Self::read(&self.path(&key))?;
+            let structure = DbStructure::parse(&rows)?;
+            let names = structure.names();
+            let change = change(&old, &names, rules);
+            let guard = match guards.get(&key) {
+                Some(c) if c.rows == rows && c.rules == *rules && c.waiting == change.waiting => Arc::clone(&c.guard),
+                _ => Arc::new(Guard::new(engine, &structure, &rules.rules, &change.waiting)),
+            };
+            // nothing to ask: what is there now is the new known state
+            let settled = change.lost.is_empty() && change.waiting.is_empty();
+            let mut new = State {
+                closed_views: guard.closed_views(),
+                ..old.clone()
+            };
+            if settled {
+                if new.confirmed.as_ref() != Some(&names) || new.current.is_some() {
+                    new.confirmed_at = molecp_platform::time::unix_now();
+                }
+                new.confirmed = Some(names);
+                new.current = None;
+            } else {
+                new.current = Some(names);
+            }
+            if new != old {
+                self.write(&key, &new)?;
+            }
+            guards.insert(
+                key,
+                Cached {
+                    rows,
+                    rules: rules.clone(),
+                    waiting: change.waiting,
+                    guard: Arc::clone(&guard),
+                },
+            );
+            (guard, new.current != old.current)
+        };
+        if changed {
+            self.notify(source);
+        }
+        Ok(guard)
+    }
+
+    /// State files of a source with their `PostgreSQL` database.
+    fn files(&self, source: &str) -> Vec<(Option<String>, String)> {
+        let own = file_part(source);
+        let mut list: Vec<(Option<String>, String)> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(str::to_owned))
+            .filter_map(|key| match key.split_once('#') {
+                Some((s, d)) if s == own => Some((Some(decoded(d)), key.clone())),
+                None if key == own => Some((None, key)),
+                _ => None,
+            })
+            .collect();
+        list.sort();
+        list
+    }
+
+    /// What waits for the user. An unreadable state file is an `Err` – its database is refused until it is confirmed.
+    pub fn pending(&self, source: &str, rules: &Rules) -> Vec<Result<Pending, String>> {
+        let _guards = locked(&self.guards);
+        self.files(source)
+            .into_iter()
+            .filter_map(|(database, key)| {
+                let state = match Self::read(&self.path(&key)) {
+                    Ok(s) => s,
+                    Err(e) => return Some(Err(e)),
+                };
+                let current = state.current.as_ref()?;
+                let change = change(&state, current, rules);
+                let unmatched = if state.confirmed.is_none() {
+                    unmatched(current, &rules.rules)
+                } else {
+                    Vec::new()
+                };
+                if change.lost.is_empty() && change.waiting.is_empty() {
+                    return None; // settled by changed rules – the next look writes it
+                }
+                Some(Ok(Pending {
+                    source: source.to_owned(),
+                    database,
+                    lost: change.lost,
+                    // the list of a whole database says nothing – the rules without a match do
+                    new: if unmatched.is_empty() {
+                        change.waiting.items()
+                    } else {
+                        Vec::new()
+                    },
+                    unmatched,
+                    confirmed_at: state.confirmed_at,
+                    revision: revision(current),
+                }))
+            })
+            .collect()
+    }
+
+    /// The user looked at what waits: the structure they saw is the known one now. Refused when it changed meanwhile –
+    /// they would confirm something they never saw.
+    pub fn confirm(&self, source: &str, database: Option<&str>, seen: &str) -> Result<(), String> {
+        {
+            let mut guards = locked(&self.guards);
+            let key = Self::key(source, database);
+            let mut state = Self::read(&self.path(&key))?;
+            let Some(current) = state.current.take() else {
+                return Ok(());
+            };
+            if revision(&current) != seen {
+                return Err("The database changed again meanwhile – look at the list once more.".into());
+            }
+            state.confirmed = Some(current);
+            state.confirmed_at = molecp_platform::time::unix_now();
+            self.write(&key, &state)?;
+            guards.remove(&key);
+        }
+        self.notify(source);
+        Ok(())
+    }
+
+    /// Forgets an unreadable state (the user's click): the next look starts from the beginning.
+    pub fn discard(&self, source: &str) {
+        {
+            let mut guards = locked(&self.guards);
+            for (_, key) in self.files(source) {
+                if Self::read(&self.path(&key)).is_err() {
+                    let _ = std::fs::remove_file(self.path(&key));
+                    guards.remove(&key);
+                }
+            }
+        }
+        self.notify(source);
+    }
+
+    /// Changes whenever a state file of the source does (cached counts).
+    pub fn stamp(&self, source: &str) -> String {
+        self.files(source)
+            .into_iter()
+            .filter_map(|(_, key)| {
+                let m = std::fs::metadata(self.path(&key)).ok()?;
+                Some(format!("{key} {:?} {}", m.modified().ok(), m.len()))
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    /// Renamed connections and modules take their state along (`renames`: old → new key).
+    pub fn rename(&self, renames: &[(String, String)]) {
+        let mut guards = locked(&self.guards);
+        guards.clear();
+        // two steps: names may be swapped
+        let mut moves = Vec::new();
+        for (old, new) in renames {
+            for (database, key) in self.files(old) {
+                let aside = self.dir.join(format!("{key}.moving"));
+                if std::fs::rename(self.path(&key), &aside).is_ok() {
+                    moves.push((aside, self.path(&Self::key(new, database.as_deref()))));
+                }
+            }
+        }
+        for (aside, target) in moves {
+            let _ = std::fs::rename(aside, target);
+        }
+    }
+
+    /// The stored catalog as an assistant sees it: without excluded and waiting tables and columns, and without views
+    /// that read them. `rules` = the result of [`Rules::of`].
+    pub fn visible(
+        &self,
+        source: &DatabaseSource,
+        rules: &Result<Option<Rules>, String>,
+        mut schema: ServerSchema,
+    ) -> ServerSchema {
+        let rules = match rules {
+            Ok(None) => return schema,
+            Ok(Some(rules)) => rules,
+            Err(_) => {
+                schema.tables.clear();
+                return schema;
+            }
+        };
+        let postgres = source.engine == DatabaseEngine::Postgresql;
+        let mut states: HashMap<Option<String>, Known> = HashMap::new();
+        {
+            let _guards = locked(&self.guards);
+            for (database, key) in self.files(&source.rules_key()) {
+                let state = Self::read(&self.path(&key)).ok().map(|state| {
+                    let waiting = state
+                        .current
+                        .as_ref()
+                        .map(|current| change(&state, current, rules).waiting)
+                        .unwrap_or_default();
+                    (waiting, state.closed_views)
+                });
+                states.insert(database, state);
+            }
+        }
+        schema.tables.retain_mut(|table| {
+            let (database, name) = match table.schema.split_once('.') {
+                Some((d, s)) if postgres => (Some(d.to_owned()), s.to_owned()),
+                _ => (None, table.schema.clone()),
+            };
+            let (waiting, views) = match states.get(&database) {
+                Some(Some((waiting, views))) => (Some(waiting), views.as_slice()),
+                Some(None) => return false, // unreadable
+                // never looked at yet: which views read excluded data is unknown
+                None if table.is_view() => return false,
+                None => (None, &[][..]),
+            };
+            if rules.rules.iter().any(|r| r.matches_table(&name, &table.name))
+                || waiting.is_some_and(|w| w.table_is_new(&name, &table.name))
+                || views.iter().any(|(s, t)| *s == name && *t == table.name)
+            {
+                return false;
+            }
+            let all = table.columns.len();
+            table.columns.retain(|c| {
+                !rules
+                    .rules
+                    .iter()
+                    .any(|r| r.matches_column(&name, &table.name, &c.name))
+                    && !waiting.is_some_and(|w| w.has_column(&name, &table.name, &c.name))
+            });
+            if table.columns.len() < all {
+                // so the assistant does not call the list complete
+                let note = "some columns are not available to AI assistants";
+                table.comment = Some(match table.note() {
+                    Some(comment) if !comment.is_empty() => format!("{comment} ({note})"),
+                    _ => note.to_owned(),
+                });
+            }
+            true
+        });
+        schema
+    }
+}
+
+/// Takes excluded names out of the tables and columns glossary terms list. `rules`: source id and rule; a term's table
+/// that is bound to another source keeps its name.
+pub fn visible_glossary(entries: &mut [GlossaryEntry], rules: &[(String, DataRule)]) {
+    // `schema.table`, PostgreSQL `database.schema.table`
+    let split = |name: &str| -> Option<(String, String)> {
+        let mut parts = name.rsplitn(3, '.');
+        let table = parts.next()?.to_owned();
+        Some((parts.next()?.to_owned(), table))
+    };
+    let meant = |table: &GlossaryTable| -> Vec<&DataRule> {
+        let bound = table.bound();
+        rules
+            .iter()
+            .filter(|(id, _)| {
+                bound.as_ref().is_none_or(|b| match id.split_once('/') {
+                    Some((server, module)) => b.matches(server, Some(module)),
+                    None => b.same_connection(id),
+                })
+            })
+            .map(|(_, r)| r)
+            .collect()
+    };
+    for entry in entries {
+        let hidden = |column: &str| {
+            let name = column.rsplit('.').next().unwrap_or(column);
+            entry
+                .tables
+                .iter()
+                .any(|t| split(&t.name).is_some_and(|(s, n)| meant(t).iter().any(|r| r.matches_column(&s, &n, name))))
+        };
+        let columns = entry.columns.iter().filter(|c| !hidden(&c.name)).cloned().collect();
+        let tables = entry
+            .tables
+            .iter()
+            .filter(|t| !split(&t.name).is_some_and(|(s, n)| meant(t).iter().any(|r| r.matches_table(&s, &n))))
+            .cloned()
+            .collect();
+        entry.columns = columns;
+        entry.tables = tables;
+    }
+}
+
+fn decoded(part: &str) -> String {
+    let mut bytes = Vec::new();
+    let raw = part.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = (raw[i] == b'%')
+            .then(|| part.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        if let Some(b) = hex {
+            bytes.push(b);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn revision(names: &Names) -> String {
+    molecp_core::proposal::revision(&serde_json::to_string(names).unwrap_or_default())
+}
+
+/// Keys and foreign keys without excluded names (`describe_table`).
+pub fn visible_keys(mut structure: TableStructure, guard: &Guard, schema: &str, table: &str) -> TableStructure {
+    let Some(open) = guard.open_columns(schema, table) else {
+        structure
+            .foreign_keys
+            .retain(|f| target_open(guard, schema, &f.referenced_table, &f.referenced_columns));
+        return structure;
+    };
+    let shown = |c: &String| open.iter().any(|o| o.eq_ignore_ascii_case(c));
+    structure.keys.retain(|k| k.columns.iter().all(shown));
+    structure.foreign_keys.retain(|f| {
+        f.columns.iter().all(shown) && target_open(guard, schema, &f.referenced_table, &f.referenced_columns)
+    });
+    structure
+}
+
+fn target_open(guard: &Guard, schema: &str, target: &str, columns: &[String]) -> bool {
+    let (s, t) = target.rsplit_once('.').unwrap_or((schema, target));
+    guard.table_closed(s, t).is_none() && !columns.iter().any(|c| guard.column_hidden(s, t, c))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use molecp_catalog::catalog::{CatalogColumn, CatalogTable, Timestamp};
+    use molecp_sql::data_rules::statement;
+
+    const E: DatabaseEngine = DatabaseEngine::Mysql;
+
+    fn rows(columns: &[&str]) -> TabularResult {
+        TabularResult {
+            rows: columns
+                .iter()
+                .map(|c| {
+                    let p: Vec<&str> = c.split('.').collect();
+                    ["c", p[0], p[1], p[2], "varchar(40)", "1"]
+                        .iter()
+                        .map(|v| Some((*v).to_owned()))
+                        .collect()
+                })
+                .collect(),
+            ..TabularResult::default()
+        }
+    }
+
+    fn rules(list: &[&str], review_new: bool) -> Rules {
+        Rules {
+            rules: list.iter().map(|r| DataRule::parse(r).unwrap()).collect(),
+            review_new,
+        }
+    }
+
+    fn store(name: &str) -> (DataRuleStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("molecp-data-rules-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (DataRuleStore::new(&dir), dir)
+    }
+
+    /// The refactoring of the user's question: the excluded column moves to another table under another name.
+    #[test]
+    fn a_moved_column_holds_new_ones_back() {
+        let (store, dir) = store("moved");
+        let r = rules(&["shop.customers.phone"], false);
+        let before = ["shop.customers.id", "shop.customers.phone", "shop.orders.id"];
+        let look = |c: &[&str]| store.apply("db", &r, E, None, rows(c)).unwrap();
+        let ok = |g: &Guard, sql: &str| statement(sql, E, Some(g)).is_ok();
+        let g = look(&before);
+        assert!(ok(&g, "SELECT id FROM shop.customers") && store.pending("db", &r).is_empty());
+
+        let after = [
+            "shop.customers.id",
+            "shop.contacts.id",
+            "shop.contacts.phone_number",
+            "shop.orders.id",
+            "shop.orders.channel",
+        ];
+        let g = look(&after);
+        assert!(!ok(&g, "SELECT phone_number FROM shop.contacts"));
+        assert!(!ok(&g, "SELECT channel FROM shop.orders"));
+        assert!(ok(&g, "SELECT id FROM shop.orders"), "known names stay usable");
+        let pending = store.pending("db", &r).remove(0).unwrap();
+        assert_eq!(pending.lost[0].text(), "shop.customers.phone");
+        assert_eq!(pending.new.len(), 3);
+
+        // more arrives before the click: not what the user saw
+        let mut more = after.to_vec();
+        more.push("shop.orders.note");
+        look(&more);
+        assert!(store.confirm("db", None, &pending.revision).is_err());
+        let pending = store.pending("db", &r).remove(0).unwrap();
+        store.confirm("db", None, &pending.revision).unwrap();
+        assert!(store.pending("db", &r).is_empty());
+        let r2 = rules(&["shop.customers.phone", "shop.contacts.phone_number"], false);
+        let g = store.apply("db", &r2, E, None, rows(&more)).unwrap();
+        assert!(ok(&g, "SELECT channel, note FROM shop.orders") && !ok(&g, "SELECT phone_number FROM shop.contacts"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn first_look_strict_mode_and_unreadable_state() {
+        let (store, dir) = store("first");
+        // the rule names a table that is not there: the file may be older than the database
+        let old = rules(&["shop.clients.email", "*.*.iban"], false);
+        let now = ["shop.customers.id", "shop.customers.email"];
+        let g = store.apply("a", &old, E, None, rows(&now)).unwrap();
+        assert!(statement("SELECT id FROM shop.customers", E, Some(&g)).is_err());
+        let p = store.pending("a", &old).remove(0).unwrap();
+        assert_eq!(p.unmatched, ["shop.clients.email"]);
+        // a rule that fits settles it without a click
+        let fits = rules(&["shop.customers.email", "*.*.iban"], false);
+        let g = store.apply("a", &fits, E, None, rows(&now)).unwrap();
+        assert!(statement("SELECT id FROM shop.customers", E, Some(&g)).is_ok());
+
+        let strict = rules(&[], true);
+        store.apply("b", &strict, E, None, rows(&now)).unwrap();
+        let g = store
+            .apply(
+                "b",
+                &strict,
+                E,
+                None,
+                rows(&["shop.customers.id", "shop.customers.email", "shop.customers.new"]),
+            )
+            .unwrap();
+        assert!(statement("SELECT new FROM shop.customers", E, Some(&g)).is_err());
+        assert!(statement("SELECT email FROM shop.customers", E, Some(&g)).is_ok());
+
+        std::fs::write(dir.join("b.json"), "{broken").unwrap();
+        assert!(
+            store.apply("b", &strict, E, None, rows(&now)).is_err(),
+            "never overwritten on a guess"
+        );
+        assert!(store.pending("b", &strict)[0].is_err());
+        store.discard("b");
+        assert!(store.apply("b", &strict, E, None, rows(&now)).is_ok());
+
+        store.rename(&[("a".into(), "z/pg".into())]);
+        assert!(dir.join("z%2fpg.json").exists() && !dir.join("a.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_catalog_leaves_excluded_names_out() {
+        let (store, dir) = store("catalog");
+        let mut server = molecp_core::connections::servers_of(
+            "- name: s\n  host: h\n  modules:\n    - type: database\n      name: pg\n      engine: postgresql\n      \
+             target: 127.0.0.1:5432\n      local-port: 40001\n      exclude:\n        - shop.secret\n        - '*.*.email'\n",
+        )
+        .unwrap()
+        .remove(0);
+        let source = server.database_sources().remove(0);
+        server.names.clear();
+        let table = |name: &str, columns: &[&str]| CatalogTable {
+            schema: "app.shop".into(),
+            name: name.into(),
+            comment: None,
+            rows: None,
+            view: None,
+            columns: columns
+                .iter()
+                .map(|c| CatalogColumn {
+                    name: (*c).into(),
+                    kind: "text".into(),
+                    comment: None,
+                })
+                .collect(),
+        };
+        let schema = ServerSchema {
+            server: "s".into(),
+            updated: Timestamp(0),
+            access: true,
+            error: None,
+            tables: vec![
+                table("secret", &["id"]),
+                table("customers", &["id", "Email"]),
+                table("orders", &["id"]),
+            ],
+            engine: None,
+        };
+        let rules = Rules::of(&Settings::default(), &source);
+        let seen = store.visible(&source, &rules, schema.clone());
+        let names: Vec<String> = seen.tables.iter().map(CatalogTable::qualified_name).collect();
+        assert_eq!(names, ["app.shop.customers", "app.shop.orders"]);
+        assert_eq!(seen.tables[0].columns.len(), 1);
+        assert!(seen.tables[0].comment.is_some() && seen.tables[1].comment.is_none());
+        assert!(store.visible(&source, &Err("broken".into()), schema).tables.is_empty());
+        let mut settings = Settings::default();
+        settings.data_rules.insert("s/pg".into(), vec!["orders".into()]);
+        assert!(
+            Rules::of(&settings, &source).is_err(),
+            "a broken own rule is no missing rule"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

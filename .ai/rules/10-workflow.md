@@ -99,6 +99,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   (dummy values for the other `.env` variables), copy the client out (`docker cp <container>:/usr/bin/clickhouse`) and
   forward the port with `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork TCP:<container ip>:9000` (no `ulimits` in compose
   – the sandbox refuses `nofile`).
+- Data rules (ADR 0083): `crates/data/tests/data_rules_e2e.rs` with `MOLECP_TEST_RULES_ENGINE` (`mysql` | `mariadb` | `postgresql`), `_PORT`, `_USER`
+  (an administrator without password) against a **throwaway** server – it drops the schemas `shop` and `finance`. Runs every
+  usual statement twice with other excluded values in between: a different answer is a leak.
 - MongoDB / Redis (ADR 0054): `crates/data/tests/mongo_e2e.rs` (`MOLECP_TEST_MONGO_PORT` / `_PASSWORD`,
   `MOLECP_TEST_MONGOSH`) and `redis_e2e.rs` (`MOLECP_TEST_REDIS_PORT` / `_PASSWORD` / `_CLI`) against `testenv`'s
   `db-mongo` / `db-redis` (user `dev`, `DEV_DB_PASSWORD`). Cloud session: `docker compose up -d --wait db-mongo db-redis`

@@ -5,6 +5,24 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-26
+
+- **AI assistants: exclude tables and columns** – in **AI Assistants → Data Catalog**, click **Allowed** next to a table or column
+  and exclude it. Assistants no longer see it, and queries that use it are refused – also in filters, with `SELECT *` or
+  through a view. Everything else in the database stays usable. For MySQL, MariaDB and PostgreSQL. The Data page still shows
+  you everything.
+- **A column in every table** – excluding `email` covers every column of that name, also in a table that is added later. A rule
+  can be for the team (saved in the connection, part of exports) or only for your computer.
+- **When an excluded column disappears** – for example because it was moved or renamed – all new tables and columns stay closed for
+  assistants until you looked at them. MoleCP shows what is new and marks similar names. With **New tables and columns wait
+  for my review** (Connections → the database module) that is always so.
+- **Suggestions** – the Data Catalog points out columns that look like personal data. It goes by the name only and reads no values.
+- **APIs: hide fields** – fields listed under **Hide fields** (Connections → the API module) are taken out of every answer for
+  assistants.
+- **Update MoleCP everywhere before you share such a connection** – a file with these rules cannot be imported by older versions,
+  which would ignore them. This prevents accidental access; a database user with limited rights is still the safest way
+  (**Copy GRANT Statements** in the Data Catalog helps to set one up).
+
 ### Build 2026-12-24
 
 - **Connections: go back to an earlier version** – MoleCP now keeps your connections as they were before every change:

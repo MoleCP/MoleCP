@@ -72,6 +72,7 @@ use molecp_core::models::{AiAccess, DatabaseEngine, DatabaseSource, ServerEntry}
 use molecp_core::text::trim_blank;
 use molecp_engine::servers::View;
 use molecp_platform::peer::{self, BindError, LocalStream, SocketIdentity};
+use molecp_sql::data_rules::{self, Guard, Refusal, Refused};
 use molecp_sql::structure::TableStructure;
 use molecp_sql::table::{self, TableQuery, TableRef};
 use molecp_sql::{client, read_only, variables};
@@ -79,6 +80,7 @@ use serde_json::{Map, Value, json};
 
 use crate::access::{Approver, SecretAccess, TunnelInfo, TunnelStatus};
 use crate::ai_requests::{AiRequests, Asker, Caller};
+use crate::data_rules::Rules;
 use crate::db;
 use crate::glossary_store;
 use crate::logins;
@@ -850,6 +852,10 @@ impl ControlHandler {
             }
             other => other,
         };
+        let removed = prepared.removed.load(Ordering::Relaxed);
+        if removed > 0 {
+            self.log_update(request, |e| e.detail("fields removed", &removed.to_string()));
+        }
         match result {
             Ok(text) => json!({"ok": true, "text": text, "isError": false}),
             Err(e) => failed(e.text(ep)),
@@ -1325,9 +1331,77 @@ impl ControlHandler {
             Err(e) => return error(e.message),
         };
         match self.updater.run_update(id, &connection) {
-            Ok(schema) => json!({"ok": true, "text": molecp_catalog::mcp::refresh_text(id, &schema)}),
+            Ok(schema) => {
+                let schema = self.visible_catalog(source, schema);
+                json!({"ok": true, "text": molecp_catalog::mcp::refresh_text(id, &schema)})
+            }
             Err(e) => error(format!("{id}: the catalog could not be collected – {e}")),
         }
+    }
+
+    /// A stored catalog as an assistant sees it (`find_data`, `describe_table`, `list_servers`).
+    pub fn catalog_for_assistants(&self, id: &str) -> Option<molecp_catalog::catalog::ServerSchema> {
+        let schema = self.updater.store.load(id)?;
+        match db::find_source(self.app.as_ref(), id) {
+            Some((_, source)) => Some(self.visible_catalog(&source, schema)),
+            // not a database module of a connection (a table list of a remote MCP server)
+            None => Some(schema),
+        }
+    }
+
+    /// Glossary terms without the names of excluded tables and columns; the term itself stays.
+    pub fn glossary_for_assistants(&self, entries: &mut [molecp_catalog::glossary::GlossaryEntry]) {
+        let settings = self.app.settings();
+        let rules: Vec<(String, molecp_core::data_rule::DataRule)> = db::all_sources(self.app.as_ref())
+            .into_iter()
+            .filter_map(|(_, source)| Some((source.id.clone(), Rules::of(&settings, &source).ok()??)))
+            .flat_map(|(id, r)| r.rules.into_iter().map(move |rule| (id.clone(), rule)))
+            .collect();
+        if !rules.is_empty() {
+            crate::data_rules::visible_glossary(entries, &rules);
+        }
+    }
+
+    fn visible_catalog(
+        &self,
+        source: &DatabaseSource,
+        schema: molecp_catalog::catalog::ServerSchema,
+    ) -> molecp_catalog::catalog::ServerSchema {
+        let rules = Rules::of(&self.app.settings(), source);
+        self.updater.rules.visible(source, &rules, schema)
+    }
+
+    /// The data rules of a database applied to its structure as it is now (ADR 0083). `Ok(None)` = no rules. `Err` = the
+    /// answer: without a look at the structure nothing is sent.
+    fn guard(
+        &self,
+        source: &DatabaseSource,
+        connection: &db::DatabaseConnection,
+        database: Option<&str>,
+    ) -> Result<Option<Arc<Guard>>, Value> {
+        let failed = |why: String| {
+            error(format!(
+                "The data rules of {} could not be checked – nothing was sent: {why}",
+                source.id
+            ))
+        };
+        let Some(rules) = Rules::of(&self.app.settings(), source).map_err(failed)? else {
+            return Ok(None);
+        };
+        let guard = self
+            .updater
+            .rules
+            .guard(&source.rules_key(), &rules, connection, database);
+        guard.map(Some).map_err(failed)
+    }
+
+    /// The answer to a statement the data rules refuse: neutral for the assistant, the rule only in the activity log.
+    fn excluded(&self, request: &Value, refusal: &Refusal) -> Value {
+        self.log_update(request, |e| {
+            e.set_status(molecp_catalog::mcp_log::Status::Excluded);
+            e.detail("excluded", &refusal.reason.text());
+        });
+        error(format!("Refused: {}", refusal.text))
     }
 
     /// Checks the statement again (any local process can use the socket), resolves the login – a locked saved
@@ -1363,14 +1437,31 @@ impl ControlHandler {
             Ok(c) => c,
             Err(e) => return error(e.message),
         };
-        // Again with the connection's engine – the statement that is sent is always the checked one.
-        let statement = match prepare(connection.engine) {
-            Ok(normalized) => normalized,
-            Err(rejection) => return rejected(rejection.to_string()),
-        };
         let database = request.get("database").and_then(Value::as_str);
+        let guard = match self.guard(source, &connection, database) {
+            Ok(guard) => guard,
+            Err(answer) => return answer,
+        };
+        // Again with the connection's engine and the data rules – the statement that is sent is always the checked one.
+        let checked = variables::prepare_script(sql, connection.engine)
+            .map_err(|r| Refused::ReadOnly(r.message))
+            .and_then(|s| {
+                if let Some(guard) = &guard {
+                    let database = database.or(connection.database.as_deref());
+                    guard.check_database(database).map_err(Refused::Rules)?;
+                }
+                data_rules::statement(&s, connection.engine, guard.as_deref())
+            });
+        let statement = match checked {
+            Ok(statement) => statement,
+            Err(Refused::ReadOnly(rejection)) => return rejected(rejection),
+            Err(Refused::Rules(refusal)) => {
+                self.log_update(request, |e| e.set_request(sql));
+                return self.excluded(request, &refusal);
+            }
+        };
         self.log_update(request, |e| {
-            e.set_request(&statement);
+            e.set_request(statement.as_str());
             e.detail("engine", connection.engine.as_str());
             if let Some(database) = database.or(connection.database.as_deref()).filter(|d| !d.is_empty()) {
                 e.detail("database", database);
@@ -1378,7 +1469,7 @@ impl ControlHandler {
             e.detail("user", &connection.user);
         });
         let max_rows = client::clamp_max_rows(json_int(request.get("max_rows")));
-        let output = connection.run(&statement, database, max_rows, Some(client::MAX_OUTPUT));
+        let output = connection.run_for_assistant(&statement, database, max_rows);
         self.answer(source, &connection, &output)
     }
 
@@ -1447,18 +1538,46 @@ impl ControlHandler {
             Ok(c) => c,
             Err(e) => return error(e.message),
         };
-        let (query, statement) = match build(connection.engine, requested_database.or(connection.database.as_deref())) {
+        let (mut query, _) = match build(connection.engine, requested_database.or(connection.database.as_deref())) {
             Ok(built) => built,
             Err(text) => return rejected(text),
         };
         let database = query.table.connection_database().to_owned();
+        let guard = match self.guard(source, &connection, Some(&database)) {
+            Ok(guard) => guard,
+            Err(answer) => return answer,
+        };
+        // `SELECT *` would be refused – the page shows the columns that are left
+        if let Some(open) = guard
+            .as_ref()
+            .and_then(|g| g.open_columns(&query.table.schema, &query.table.table))
+        {
+            if open.is_empty() {
+                return error(format!("{} has no columns that are available here", query.table.table));
+            }
+            query.columns = Some(open);
+        }
+        let checked = guard
+            .as_ref()
+            .map_or(Ok(()), |g| {
+                g.check_database(Some(&query.table.schema)).map_err(Refused::Rules)
+            })
+            .and_then(|()| data_rules::statement(&query.select(), connection.engine, guard.as_deref()));
+        let statement = match checked {
+            Ok(statement) => statement,
+            Err(Refused::ReadOnly(rejection)) => return rejected(format!("Rejected: {rejection}")),
+            Err(Refused::Rules(refusal)) => {
+                self.log_update(request, |e| e.set_request(&query.select()));
+                return self.excluded(request, &refusal);
+            }
+        };
         self.log_update(request, |e| {
-            e.set_request(&statement);
+            e.set_request(statement.as_str());
             e.detail("engine", connection.engine.as_str());
             e.detail("database", &database);
             e.detail("user", &connection.user);
         });
-        let output = connection.run(&statement, Some(&database), query.limit, Some(client::MAX_OUTPUT));
+        let output = connection.run_for_assistant(&statement, Some(&database), query.limit);
         self.answer(source, &connection, &output)
     }
 
@@ -1600,6 +1719,22 @@ impl ControlHandler {
         ) else {
             return error("unsupported characters in the table name");
         };
+        let guard = match self.guard(source, &connection, reference.database.as_deref()) {
+            Ok(guard) => guard,
+            Err(answer) => return answer,
+        };
+        if let Some(reason) = guard
+            .as_ref()
+            .and_then(|g| g.table_closed(&reference.schema, &reference.table))
+        {
+            return self.excluded(
+                request,
+                &Refusal {
+                    text: format!("{name} is not available."),
+                    reason: reason.clone(),
+                },
+            );
+        }
         self.log_update(request, |e| {
             e.detail("keys", id);
             e.detail("user", &connection.user);
@@ -1608,7 +1743,13 @@ impl ControlHandler {
             Ok(structure) if structure.columns.is_empty() => error(format!(
                 "{name} was not found on {id} (call refresh_catalog if it moved)"
             )),
-            Ok(structure) => json!({"ok": true, "text": structure.keys_text()}),
+            Ok(structure) => {
+                let shown = match &guard {
+                    Some(g) => crate::data_rules::visible_keys(structure, g, &reference.schema, &reference.table),
+                    None => structure,
+                };
+                json!({"ok": true, "text": shown.keys_text()})
+            }
             Err(e) => error(e.to_string()),
         }
     }

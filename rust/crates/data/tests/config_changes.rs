@@ -289,3 +289,66 @@ fn proposals_need_the_users_ok() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Data rules (ADR 0083): an assistant neither sees them nor gets rid of them by a proposal.
+#[test]
+fn proposals_never_touch_data_rules() {
+    let dir = common::temp_dir("cfgr");
+    let file = "format: molecp-connections\nversion: 2\nconnections:\n- id: 33333333-3333-4333-8333-333333333333\n  \
+                name: db1\n  group: shop\n  host: db1.shop.example.com\n  modules:\n    - type: database\n      \
+                name: main\n      engine: mysql\n      local-port: 33238\n      target: 127.0.0.1:3306\n      \
+                exclude:\n        - shop.customers.secret_note\n      new-columns: review\n";
+    let mut settings = Settings::default();
+    settings.mcp_enabled = true;
+    settings.ai_changes.connections = true;
+    let app = Arc::new(ConfigApp {
+        catalog: Mutex::new(catalog(molecp_core::connections::load(file).unwrap())),
+        settings: Mutex::new(settings),
+        saves: Mutex::new(0),
+    });
+    let approver = Arc::new(Scripted::default());
+    let handler = Arc::new(ControlHandler::new(
+        app.clone(),
+        Arc::new(FakeSecrets::default()),
+        approver.clone(),
+        CatalogUpdater::new(CatalogStore::new(dir.join("catalog"))),
+        Arc::new(molecp_data::remote::Remote::new(dir.join("remote"), "test")),
+    ));
+    let path = common::socket_path("cfgr");
+    let _server = ControlServer::start(&path, handler).unwrap();
+    let (text, error) = call(&path, "read_config", &json!({"area": "connections", "name": "db1"}));
+    assert!(
+        !error && !text.contains("secret_note") && !text.contains("new-columns"),
+        "{text}"
+    );
+    let rev = revision(&text);
+    let propose = |module: &str, extra: &str| {
+        let yaml = format!(
+            "id: 33333333-3333-4333-8333-333333333333\nname: db1\ngroup: reports\nhost: db1.shop.example.com\nmodules:\n  \
+             - type: database\n    name: {module}\n    engine: mysql\n    local-port: 33238\n    \
+             target: 127.0.0.1:3306\n{extra}"
+        );
+        call(
+            &path,
+            "propose_config_change",
+            &json!({"area": "connections", "action": "change", "yaml": yaml, "revision": rev}),
+        )
+    };
+    let (text, error) = propose("other", "");
+    assert!(error && text.contains("main"), "renaming drops the rules: {text}");
+    let (text, error) = propose("main", "    exclude:\n      - shop.x\n");
+    assert!(error, "{text}");
+    assert!(approver.shown.lock().unwrap().is_empty(), "refused without a dialog");
+    approver
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(answer(ProposalDecision::Apply, None, false));
+    let (text, error) = propose("main", "");
+    assert!(!error && text.starts_with("Applied"), "{text}");
+    let saved = molecp_core::connections::render(&app.servers().file);
+    assert!(
+        saved.contains("group: reports") && saved.contains("secret_note") && saved.contains("new-columns: review"),
+        "{saved}"
+    );
+}

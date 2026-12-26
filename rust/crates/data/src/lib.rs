@@ -19,6 +19,7 @@ pub mod cancel;
 pub mod catalog_store;
 pub mod client_cert;
 pub mod control;
+pub mod data_rules;
 pub mod db;
 pub mod files;
 pub mod glossary_store;
