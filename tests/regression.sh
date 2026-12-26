@@ -9,8 +9,8 @@
 #   tests/regression.sh            build (rust/cargo) and test the debug CLI
 #   tests/regression.sh --update   rewrite the golden files after an intended change (check the diff!)
 #   MOLECP_BIN=<path> tests/regression.sh   test another binary (e.g. the one in the app bundle)
-#   MOLECP_TEAM_CONNECTIONS=<file>          the team's connections.yaml for its round trip (default
-#                                           ../MoleCP-team/connections.yaml – outside the repo, skipped when missing)
+#   MOLECP_TEAM_CONNECTIONS=<file>          a real connections.yaml for its round trip (outside the
+#                                           repo, skipped when not set)
 set -uo pipefail
 cd "${0:A:h}/.."
 
@@ -97,16 +97,16 @@ else
     echo "skip     dev-connections.yaml round trip (run testenv/setup.sh --no-start first)"
 fi
 
-# The team's current connections.yaml lives outside the repo (real hostnames – 50-user-files-and-release.md): only the
-# round trip, and only where the file exists (MOLECP_TEAM_CONNECTIONS, default ../MoleCP-team/connections.yaml)
-TEAM_FILE="${MOLECP_TEAM_CONNECTIONS:-../MoleCP-team/connections.yaml}"
-if [[ -f "$TEAM_FILE" ]]; then
+# A real connections.yaml stays outside the repo (50-user-files-and-release.md): only the round trip, and only when
+# MOLECP_TEAM_CONNECTIONS names one. A name without a file fails – it would otherwise look checked.
+TEAM_FILE="${MOLECP_TEAM_CONNECTIONS:-}"
+if [[ -n "$TEAM_FILE" ]]; then
     "$BIN" --render-yaml "$TEAM_FILE" > "$OUT/live1.yaml" && cmp -s "$TEAM_FILE" "$OUT/live1.yaml" \
         && "$BIN" --render-yaml "$OUT/live1.yaml" > "$OUT/live2.yaml" && cmp -s "$OUT/live1.yaml" "$OUT/live2.yaml" \
         && echo "ok       team connections.yaml round trip" \
         || { echo "FAIL     team connections.yaml round trip ($TEAM_FILE)"; FAILED=1; }
 else
-    echo "skip     team connections.yaml round trip (no $TEAM_FILE)"
+    echo "skip     team connections.yaml round trip (MOLECP_TEAM_CONNECTIONS not set)"
 fi
 
 if (( ! UPDATE )); then

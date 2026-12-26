@@ -17,17 +17,18 @@ building the app (toolchain, SSH/security-key pitfalls, verification workflow, f
   see `testenv/README.md`. Use it instead of production servers for end-to-end tests.
 - `.ai/decisions/` – why things are built the way they are (ADRs). Read the matching record before changing a
   decided topic; supersede instead of rewriting.
-- `.ai/prompts/` – reusable tasks (release, add server, check hostnames, analyze log, feature, update AI docs).
+- `.ai/prompts/` – reusable tasks (release, analyze log, feature, update AI docs).
   If the user asks to run `.ai/prompts/<name>.md` (in any language), follow that file.
 - `.ai/plan/` – plans: template (`README.md`), history (`2026-10-molecp.md`), ideas (`backlog.md` –
   check before proposing new features).
 - `CHANGELOG.md` – user-facing changes (English); add an entry for every release.
 - `docs/guide/user-guide.md` – English user guide (Markdown + mock-UI screenshots in `docs/guide/img`); update it
   with user-visible changes.
+- `CLAUDE.local.md` – personal preferences and machine-specific steps, not in git (may be missing).
 - `AGENTS.md` – the same pointers for other AI tools; keep both files in sync.
 
 ## Keeping this up to date
 When you learn something non-obvious, write it down instead of only mentioning it in the chat:
-pitfall / preference → `.ai/rules/`, decision → `.ai/decisions/`, error message → `.ai/troubleshooting.md`,
+pitfall / project convention → `.ai/rules/`, personal preference → `CLAUDE.local.md`, decision → `.ai/decisions/`, error message → `.ai/troubleshooting.md`,
 idea / limitation → `.ai/plan/backlog.md`, user-visible change → `CHANGELOG.md`
 (see `.ai/prompts/update-ai-docs.md`).

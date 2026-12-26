@@ -76,7 +76,7 @@ setup, states and recent logs without secrets.
 ### `Stdio forwarding request failed: Session open refused by peer` / `channel N: open failed: connect failed: Name or service not known`
 - **Cause:** the jump host cannot resolve or is not allowed to reach the target hostname → wrong `host:` in
   connections.yaml (e.g. `db1.example.com` instead of `db1.dc1.example.com`).
-- **Fix:** take the canonical hostname from the team's infrastructure repos (ask the user which one). Close a stale jump
+- **Fix:** use the canonical hostname (ask the user for its source). Close a stale jump
   master: `ssh -O exit <JumpAlias>`.
 
 ### Import refused: `host "…" is not a valid hostname (letters, digits, ".", "-", "_", ":" and "%" only)`

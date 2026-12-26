@@ -22,7 +22,7 @@ Build a new version of MoleCP:
    "Beta" + build time (Settings → Version), `codesign --verify --strict --deep`, `codesign -dv` shows
    `flags=0x10002(adhoc,runtime)`, `lipo -archs` (x86_64 arm64) for the app and the helpers, the DMG contains no
    `servers.yaml` / `connections.yaml`, the app starts without a window (`lsappinfo` → UIElement), CPU low.
-7. Install on my Mac only when I ask for it (quit the app, replace it, `open -g`).
+7. Install the build only when I ask for it (`.ai/rules/10-workflow.md` → Build & install).
 8. GitHub release (only when I ask): `CHANGELOG.md` section final (drop "not yet released"), user guide committed,
    then tag `v<version>` (further builds of the same version: `v<version>-beta.<n>`, a pre-release) and push the
    tag. `.github/workflows/release.yml` builds macOS + Linux amd64/arm64 and creates a **draft** release (ADR 0038)

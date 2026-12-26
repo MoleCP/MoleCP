@@ -5,7 +5,7 @@ which imports the same files.
 
 Before working on this repository, read these files – they are the project rules:
 
-1. `.ai/rules/00-project.md` – what the app is, layout, communication (German with the user, everything in the repo English)
+1. `.ai/rules/00-project.md` – what the app is, layout, communication (everything in the repo English)
 2. `.ai/rules/10-workflow.md` – build, verify (CLI mode, ssh -G, background screenshots), deliver
 3. `.ai/rules/15-coding.md` – language-independent coding rules: untrusted input, secrets, pure core, style, scripts
 4. `.ai/rules/25-rust.md` – Rust + Tauri for macOS + Linux (ADR 0001, 0028): crate layout, platform traits, Secret Service,
@@ -19,8 +19,9 @@ Further context:
 - `.ai/troubleshooting.md` – known error messages, causes and fixes
 - `testenv/` – Docker test servers with dummy data and `dev-connections.yaml` (see `testenv/README.md`)
 - `.ai/decisions/` – why things are built the way they are (read before changing a decided topic)
-- `.ai/prompts/` – reusable task descriptions (release, add server, …)
+- `.ai/prompts/` – reusable task descriptions (release, analyze log, …)
 - `.ai/plan/` – plans (template, history, backlog)
+- `CLAUDE.local.md` – personal preferences and machine-specific steps, not in git (may be missing)
 - `CHANGELOG.md` – user-facing changes (Alpha / Beta, one section per build); add an entry for every release
 - `docs/guide/user-guide.md` – English user guide (Markdown + mock-UI screenshots in `docs/guide/img`); update it
   with user-visible changes.

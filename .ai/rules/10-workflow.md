@@ -3,14 +3,9 @@
 Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This file is about the order of work.
 
 ## Build & install
-- The dev Mac runs the installed app `~/Applications/MoleCP.app`. Install a new build only when the user asks or
-  agrees, and never while they have tunnels up (quitting the app drops them):
-  ```bash
-  rust/build.sh --native
-  osascript -e 'with timeout of 10 seconds' -e 'quit app "MoleCP"' -e 'end timeout'
-  rm -rf ~/Applications/MoleCP.app && ditto rust/dist/MoleCP.app ~/Applications/MoleCP.app && open -g ~/Applications/MoleCP.app
-  ```
-- Linux dev machine (AppImage in `~/Applications/MoleCP.AppImage`): `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --linux`,
+- Install a new build only when the user asks or agrees, and never while they have tunnels up (quitting the app drops
+  them). macOS: `rust/build.sh --native`, quit the app, replace the bundle with `ditto`, start it with `open -g`.
+- Linux AppImage: `MOLECP_LINUX_PLATFORM=amd64 rust/build.sh --linux`,
   quit the app by sending SIGTERM to the **`molecp` process** (`ps -eo pid,args | grep -x '.* molecp'`) – the process
   whose argv is the AppImage path is only the AppImage runtime; killing it left the app running (seen 2026-12-07; a new
   start then only shows the window of the old one – ADR 0064 addendum 2026-12-24). Replace the file atomically (copy to a temp name in the same
@@ -29,16 +24,15 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   generated notes ("What's Changed … by @…"; ADR 0038 addendum 2026-12-16): create the release by pushing the tag, not
   in GitHub's release form. Tag or push only when the user asks; publishing the draft is the user's click.
   Keep the workflow a thin caller of `build.sh` – build steps belong in the script, not in YAML.
-- `rust/build.sh` removes `rust/ui/node_modules` after a successful run (the project lives in a synced folder); while
+- `rust/build.sh` removes `rust/ui/node_modules` after a successful run (it must not end up in a synced project folder); while
   iterating use `--keep-build`. Cargo's target dir lives outside the project (`~/Library/Caches/molecp-cargo`).
 - Version: the app shows the release stage **Beta** plus the build time `MOLECP_BUILD_TIME` in UTC, shown with "UTC" (Settings → Version, panel, diagnostics);
   the semver package version (`0.12.0`) lives in `rust/Cargo.toml`, `rust/crates/app/tauri.conf.json`,
   `rust/ui/package.json` (`25-rust.md` → Toolchain). Change it only when the user asks.
 - Every release / user-visible change gets an entry in `CHANGELOG.md` (English, user-oriented) – under the current
   stage (`## Beta`), one `### Build <date>` section per build.
-- The team's `connections.yaml` lives outside the repo (`../MoleCP-team/`, `00-project.md` → Team data) and is
-  **not** bundled into the app; it is sent separately (team export) and imported. The app keeps its own store –
-  update that file by exporting the team from the app (ADR 0033). `tests/regression.sh` round-trips it when present.
+- A `connections.yaml` is **never** bundled into the app; it is shared separately (team export) and imported – the app
+  keeps its own store (ADR 0033). `tests/regression.sh` round-trips a real file when `MOLECP_TEAM_CONNECTIONS` names one.
 - Icons: `rust/crates/app/icons/render.sh` renders everything (needs Google Chrome + ImageMagick): `app-icon.svg` →
   app icons (bigger mole, no name – readable at Dock size), `logo.svg` (full artwork) → copy in
   `rust/ui/src/assets/` (Settings → General), the app icon + the state badges of `tray-linux.svg` → colored Linux tray pixmaps `tray-linux/*.png`.
@@ -121,8 +115,8 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   New use case → container + generated connection in `setup.sh` + a check in `check_all` + a README row. Automated end-to-end checks: own ssh config in
   the scratchpad with `UserKnownHostsFile=<scratch>/kh` (never the user's known_hosts) and `IdentityAgent none`;
   passwords/passphrases via an `SSH_ASKPASS` script reading the value from an env var (never argv). The user's app
-  store gets the dev connections by importing `testenv/dev-connections.yaml` (team tag `dev`) – export the real team
-  with the team filter so dev connections never reach colleagues or the repo file. Remote MCP gateway without Docker:
+  store gets the dev connections by importing `testenv/dev-connections.yaml` (team tag `dev`) – export other teams
+  with the team filter so dev connections never end up in a shared file. Remote MCP gateway without Docker:
   `rust/crates/data/tests/remote_e2e.rs` against `testenv/mcp/server.py` run locally on 127.0.0.1 (pymysql stubbed,
   `MOLECP_TEST_MCP_URL` / `MOLECP_TEST_MCP_PASSWORD`). PyMySQL needs `cryptography` for caching_sha2_password over TCP – the MCP
   container uses the MySQL socket instead (shared volume `mysql-run`).
@@ -149,13 +143,13 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   state instead of forcing the edit.
 
 ## Delivering
-- Summaries to the user in German (chat only, never into the repo): what changed, what was verified (and how), what could not be verified.
+- Summaries to the user (chat only, never into the repo): what changed, what was verified (and how), what could not be verified.
 - Mention side effects (e.g. "your key has only 5 of 8 PIN attempts left") prominently.
 - Release check after `rust/build.sh`: `tests/regression.sh` (also with
   `MOLECP_BIN="rust/dist/MoleCP.app/Contents/MacOS/molecp-cli"`), version + build time in Info.plist,
   `codesign --verify --strict --deep`, `codesign -dv` shows `flags=0x10002(adhoc,runtime)`, `lipo -archs`
   (x86_64 arm64) for `molecp`, `molecp-cli`, `molecp-askpass`, the DMG contains no `servers.yaml` / `connections.yaml` (build.sh checks it), app starts
   (`lsappinfo` → UIElement in menu bar mode), CPU low. Changelog section `### Build <date>` under `## Beta`.
-- When diagnosing a colleague's problem without logs: name the competing hypotheses and what would distinguish them
+- When diagnosing someone else's problem without logs: name the competing hypotheses and what would distinguish them
   (log lines, `pin retries`), fix what is wrong regardless, and say what stays unconfirmed (no confirmation bias).
 - Do not restart/activate the user's app while they are typing; use `open -g`.

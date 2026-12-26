@@ -108,19 +108,17 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Fewer touches: mounts now share the session master (ADR 0020), tunnels still log in on their own – a tunnel on
   the master would need `ssh -O cancel` on disconnect (forwards stay in the master); worth it only if colleagues still
   complain about touches.
-- PostgreSQL: test against a real production server (e.g. a BI server's repository); maybe `--csv` output for values with tabs/newlines.
-- Silent network loss is not detected (seen 2026-11-12): LAN adapter `en7` vanished without user action, VPN `utun4`
-  carries the jump host, `NWPathMonitor` only listed `en0` – `NetworkWatcher` did not fire, all tunnels via the shared
-  jump master dropped together 43 s later (ServerAlive 15 × 3). The message is clear since 2026-12-24 (ADR 0020
-  addendum 3), the detection is open. To observe on the Mac: unplug the LAN with the VPN up and note (1) whether
-  `network_changed` runs (do tunnels reconnect after about 3 s?), (2) interfaces and gateways before / after
-  (`scutil --nwi`, `netstat -rn -f inet`), (3) whether `utun4` keeps its address and route – then the signature in
-  `platform/src/net.rs` cannot change and needs the VPN's underlying interface.
+- PostgreSQL: test against a real production server; maybe `--csv` output for values with tabs/newlines.
+- Silent network loss is not always detected: a LAN adapter can vanish while a VPN interface carries the jump host – then
+  `NetworkWatcher` did not fire, and all tunnels via the shared jump master dropped together after the keepalive
+  timeout (15 s × 3). The message is clear since 2026-12-24 (ADR 0020 addendum 3), the detection is open. To observe
+  on macOS: unplug the LAN with a VPN up and note (1) whether `network_changed` runs, (2) interfaces and gateways
+  before / after (`scutil --nwi`, `netstat -rn -f inet`), (3) whether the VPN interface keeps its address and route –
+  then the signature in `platform/src/net.rs` cannot change and needs the VPN's underlying interface.
 - Drop message (ADR 0020 addendum 3): name mounts lost with the same master; on macOS a joined drop shows a second
   notification (`osascript` cannot replace one).
 - SFTP file browser: done (`2026-11-sftp-browser.md`); open: row upload on the own SFTP client.
 - Embedded terminal instead of opening Terminal/iTerm.
-- Validate the team's `connections.yaml` against the host lists of its sources automatically (hostname check).
 - Data tab: function help for user-defined functions / the server's own list (`information_schema.ROUTINES`);
   remember open Data windows across restarts (the main window's tabs are remembered – ADR 0075); sort Data tabs by dragging;
   Activity → Open in Query as a new tab instead of an extra window.

@@ -36,7 +36,7 @@ identities with the same user on one host share it.
 user chose personal assignment); the default identity before the servers.yaml login (would break external accounts);
 keeping the user required.
 
-**Update 2026-11-28:** a `user.yaml` next to the connections file is no longer read (it came from a former team repo
+**Update 2026-11-28:** a `user.yaml` next to the connections file is no longer read (a former
 layout). The synthesized identity has no key file by default – ssh then tries its own default keys; security-key
 users pick their key in Settings → SSH. Later the same day the synthesized identity was removed: `lastUser` /
 `identityFile` / `useIdentityFile` are no longer settings fields. `Settings::load` turns non-empty values into one

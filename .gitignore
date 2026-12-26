@@ -6,13 +6,14 @@
 
 # Claude Code: personal settings (launch.json is shared)
 .claude/settings.local.json
+CLAUDE.local.md
 
 # Build output (more in rust/.gitignore)
 .build/
 dist/
 node_modules/
 
-# Personal settings / team data – team files live outside the repo (../MoleCP-team/, .ai/rules/00-project.md)
+# Personal settings / exported connections
 user.yaml
 connections_team*.yaml
 connections_personal*.yaml

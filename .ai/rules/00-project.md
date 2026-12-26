@@ -11,15 +11,16 @@ Names: product **MoleCP**, bundle id `local.molecp`, binaries `molecp` (app; mac
 `molecp-askpass` (SSH_ASKPASS helper); folders/sockets `molecp` / `molecp-*`, env vars `MOLECP_*`.
 
 ## Communication
-- Talk to the user in **German** (chat only).
+- Talk to the user in their language (chat only). Personal preferences and machine-specific steps live in
+  `CLAUDE.local.md` (not in git) – read it when it exists, never copy its content into the repo.
 - **Repository language is English** (user, 2026-11-27): everything written into the repo – code, comments, UI texts,
   logs, README, docs, CHANGELOG, `.ai/` rules/decisions/plans/prompts, test names, scripts – is English. Quotes of
-  the user's German wishes in plans/ADRs are translated (marked "translated"). German is allowed only as test or
+  the user's wishes in plans/ADRs are translated (marked "translated"). German is allowed only as test or
   dummy data where it is the point: non-ASCII handling (umlauts, "Straße"), German search words (glossary aliases,
   `find_data` stop words), German-style dummy names/addresses.
-- The user tests with colleagues. Bugs often come as chat quotes or pasted logs from *their* machines – setups differ
+- Bugs often come as chat quotes or pasted logs from other people's machines – setups differ
   (FUSE-T vs macFUSE, 1Password agent, no Touch ID, Linux desktops, …).
-- When asked a pure question (the user writes e.g. "just a question", "do NOT implement" in German) answer only – do not implement.
+- When asked a pure question (the user writes e.g. "just a question", "do NOT implement") answer only – do not implement.
 - UX preference: quick actions over detailed overviews – one click for common tasks (e.g. connect a favorite), flat
   menus without deep submenus, compact rows (favorites as one line with "n/m"). Ask before adding detail views.
 - A message about a missing or wrong setting offers the fix as a button right there, not only the path in words (user,
@@ -342,10 +343,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   "secrets") is migrated into the file and removed on the first read. With an unlock password (ADR 0059) the file is
   version 2 and holds the key wrapped by the password; in "password only" the store has no `master-key` item.
 
-## Team data (outside the repo)
-The user's team data – `connections.yaml` (team export, converted from the former `servers.yaml` on 2026-11-24,
-ADR 0033), the old `servers.yaml`, the team `glossary.yaml` and `user.yaml` – lives **outside the project** in
-`../MoleCP-team/` since 2026-11-25 (the repo must not show the employer's systems – `50-user-files-and-release.md`).
-It is not app code: hostnames come from the team's infrastructure repos – ask the user for the source of truth before
-adding or correcting hosts, and only add servers the user asked for. Never copy it (or parts of it) back into the
-repo; examples, fixtures and test data use neutral names.
+## Real connection files
+Real `connections.yaml` / `glossary.yaml` files are user data, not app code: they stay outside the repo, and nothing is
+copied from them into it – examples, fixtures and test data use neutral names (`50-user-files-and-release.md`). Ask for
+the source of a hostname before adding or correcting one, and only add servers the user asked for.
