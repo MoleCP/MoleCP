@@ -40,3 +40,14 @@ test("Sources → To Review lists the database", async ({ page }) => {
   await page.getByRole("radio", { name: /To Review/ }).or(page.getByRole("button", { name: /To Review/ })).first().click();
   await expect(page.getByText("dwh.customers.phone")).toBeVisible();
 });
+
+test("Redis: key groups and hash fields", async ({ page }) => {
+  await openCatalog(page, "redis");
+  await expect(page.getByRole("button", { name: "AI access of db0.session:*" })).toContainText("Excluded");
+  await page.getByRole("cell", { name: "db0.user:*" }).first().click();
+  await expect(page.getByRole("button", { name: "AI access of password" })).toContainText("Excluded");
+  await expect(page.getByRole("button", { name: "AI access of ttl" })).toHaveCount(0);
+  await page.getByRole("button", { name: "AI access of email" }).click();
+  await page.getByText("Exclude “email” in Every Key").first().click();
+  await expect(page.getByRole("button", { name: "AI access of email" })).toContainText("Excluded");
+});

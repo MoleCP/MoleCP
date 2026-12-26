@@ -20,6 +20,7 @@ pub mod functions;
 pub mod grid;
 pub mod history;
 pub mod index_use;
+pub mod key_rules;
 pub mod kind;
 pub mod lexer;
 pub mod mongo;

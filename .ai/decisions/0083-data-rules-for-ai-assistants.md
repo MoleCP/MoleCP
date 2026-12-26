@@ -35,8 +35,37 @@ Plan with the prototype's numbers: `../plan/2026-12-ai-data-rules.md`.
 user with limited rights (Data Catalog → ⋯ → Copy GRANT Statements, never run by MoleCP).
 
 **Not covered:** values copied into a JSON or text column (without strict mode), SQL dumps in file sources, logs, databases
-behind remote MCP servers, own operators of PostgreSQL. ClickHouse, SQLite, MongoDB and Redis refuse the keys.
+behind remote MCP servers, own operators of PostgreSQL. MongoDB refuses the keys. The order of
+rows a query does not sort can depend on an index of an excluded column.
 
 **Rejected:** `sqlparser` (new dependency with a C / assembler build step, for one refusal less in about 60 queries; it stays the
 option if the check turns out too strict); masking in the result (aliases and filters already used the value); rules per glossary
 term; a warning only when a rule loses its match (the data would be open until somebody reads it).
+
+## Addendum 2026-12-26: ClickHouse, SQLite and Redis
+**Fixed first:** words after a table that a server accepts as an alias without AS (`FROM customers full` on MySQL, `… set` on
+PostgreSQL) were read as the next clause, so `full.email` passed. The list of such words is now per engine (`after_table`), after AS
+every word is the alias, and such a word used as `word.` refuses the statement.
+
+**For every SQL engine:** `x IN table` introduces a table; a column the server computes from an excluded one is excluded too (by
+the text of its expression).
+
+**ClickHouse** – the same check with a structure of its own: Distributed / Buffer tables share the rules of the table behind them,
+Merge and Dictionary tables are closed (what they read cannot be told), a materialized view closes its target table, `.inner` tables
+are always closed. Table functions only from a fixed list (`numbers`, `values`, …); `COLUMNS('…')`, `merge`, `dictGet`, `SETTINGS` and
+`system` tables beyond names are refused. A nested column `contact.email` goes by `contact` and by `email`.
+
+**SQLite** – schema `main`; strings in the place of a name are names (`c.'email'`). A full-text table that names a table with excluded
+data is closed, its shadow tables always. The structure is read with the first statement, not on connect (a copied file is not
+fetched for it). No GRANTs: the rules are the only limit.
+
+**Redis** – no tables, so an own check (`molecp_sql::key_rules`) with own rules: key patterns (`*`, `?`; no case, every database) and hash
+fields (`user:*->password`). Every command of the read allowlist says which of its words are keys; commands that show a whole
+value are refused when a field rule fits its key. `SCAN` and `HKEYS` are the only answers that are changed: key names are often
+the secret (`session:<token>`), and refusing `SCAN` would make Redis useless. The answer carries the same sentence whether
+something was left out or not, otherwise `MATCH session:a*` finds names letter by letter. No `new-columns`: keys have no structure
+that could be confirmed. A rule for the keys of one database only was left out – a number says nothing about its content.
+
+**Checked** against ClickHouse 25.3, SQLite 3.45 and Redis 7.0: every statement of the lists and about 6500 random changes of them per
+SQL engine, each run on two databases that differ only in excluded values. One difference: the row order of an unsorted
+`LIMIT 1` (see Not covered).

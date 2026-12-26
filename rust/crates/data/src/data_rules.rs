@@ -9,12 +9,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use molecp_catalog::catalog::ServerSchema;
+use molecp_catalog::catalog::{CatalogTable, ServerSchema};
 use molecp_catalog::glossary::{GlossaryEntry, GlossaryTable};
-use molecp_core::data_rule::DataRule;
+use molecp_core::data_rule::{DataRule, KeyRule};
 use molecp_core::models::{DatabaseEngine, DatabaseSource};
 use molecp_engine::settings::Settings;
 use molecp_sql::data_rules::{DbStructure, Guard, structure_query};
+use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::structure::TableStructure;
 use molecp_sql::structure_state::{self, Change, Item, Names};
 use molecp_sql::tabular::TabularResult;
@@ -30,6 +31,8 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rules {
     pub rules: Vec<DataRule>,
+    /// `Redis`: key patterns instead of tables and columns.
+    pub keys: Vec<KeyRule>,
     pub review_new: bool,
 }
 
@@ -43,20 +46,47 @@ impl Rules {
         if source.rules.is_empty() && own.is_empty() {
             return Ok(None);
         }
-        let rules = source
-            .rules
-            .exclude
-            .iter()
-            .chain(own)
-            .map(|r| DataRule::parse(r))
-            .collect::<Result<Vec<_>, _>>()?;
+        let texts = source.rules.exclude.iter().chain(own);
+        if source.engine == DatabaseEngine::Redis {
+            return Ok(Some(Self {
+                keys: texts.map(|r| KeyRule::parse(r)).collect::<Result<_, _>>()?,
+                ..Self::default()
+            }));
+        }
+        let rules = texts.map(|r| DataRule::parse(r)).collect::<Result<Vec<_>, _>>()?;
         if structure_query(source.engine).is_none() {
             return Err(format!("data rules are not possible for {}", source.engine.title()));
         }
         Ok(Some(Self {
             rules,
+            keys: Vec::new(),
             review_new: source.rules.review_new,
         }))
+    }
+}
+
+/// The rules as the statements of one database are checked against them.
+#[derive(Debug, Clone)]
+pub enum AiGuard {
+    /// Tables and columns, applied to the live structure.
+    Sql(Arc<Guard>),
+    /// Keys and hash fields (`Redis`).
+    Keys(KeyGuard),
+}
+
+impl AiGuard {
+    pub fn sql(&self) -> Option<&Guard> {
+        match self {
+            Self::Sql(guard) => Some(guard),
+            Self::Keys(_) => None,
+        }
+    }
+
+    pub fn keys(&self) -> Option<&KeyGuard> {
+        match self {
+            Self::Sql(_) => None,
+            Self::Keys(guard) => Some(guard),
+        }
     }
 }
 
@@ -432,6 +462,21 @@ impl DataRuleStore {
                 return schema;
             }
         };
+        if source.engine == DatabaseEngine::Redis {
+            let guard = KeyGuard::new(rules.keys.clone());
+            schema.tables.retain_mut(|group| {
+                if guard.group_closed(&group.name).is_some() {
+                    return false;
+                }
+                let all = group.columns.len();
+                group.columns.retain(|c| !guard.field_hidden(&group.name, &c.name));
+                if group.columns.len() < all {
+                    note_hidden(group, "some fields are not available to AI assistants");
+                }
+                true
+            });
+            return schema;
+        }
         let postgres = source.engine == DatabaseEngine::Postgresql;
         let mut states: HashMap<Option<String>, Known> = HashMap::new();
         {
@@ -475,17 +520,20 @@ impl DataRuleStore {
                     && !waiting.is_some_and(|w| w.has_column(&name, &table.name, &c.name))
             });
             if table.columns.len() < all {
-                // so the assistant does not call the list complete
-                let note = "some columns are not available to AI assistants";
-                table.comment = Some(match table.note() {
-                    Some(comment) if !comment.is_empty() => format!("{comment} ({note})"),
-                    _ => note.to_owned(),
-                });
+                note_hidden(table, "some columns are not available to AI assistants");
             }
             true
         });
         schema
     }
+}
+
+/// Said with the table, so the assistant does not call the list complete.
+fn note_hidden(table: &mut CatalogTable, note: &str) {
+    table.comment = Some(match table.note() {
+        Some(comment) if !comment.is_empty() => format!("{comment} ({note})"),
+        _ => note.to_owned(),
+    });
 }
 
 /// Takes excluded names out of the tables and columns glossary terms list. `rules`: source id and rule; a term's table
@@ -579,7 +627,7 @@ fn target_open(guard: &Guard, schema: &str, target: &str, columns: &[String]) ->
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use molecp_catalog::catalog::{CatalogColumn, CatalogTable, Timestamp};
+    use molecp_catalog::catalog::{CatalogColumn, Timestamp};
     use molecp_sql::data_rules::statement;
 
     const E: DatabaseEngine = DatabaseEngine::Mysql;
@@ -603,6 +651,7 @@ mod tests {
     fn rules(list: &[&str], review_new: bool) -> Rules {
         Rules {
             rules: list.iter().map(|r| DataRule::parse(r).unwrap()).collect(),
+            keys: Vec::new(),
             review_new,
         }
     }

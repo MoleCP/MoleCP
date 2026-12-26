@@ -63,12 +63,22 @@ fn data_rules(c: &mut Checks) {
         ("      exclude:\n        - 'shop.cust*'\n", "mysql"),
         ("      exclude:\n        - '*.*'\n", "mysql"),
         ("      new-columns: revew\n", "mysql"),
-        ("      exclude:\n        - a.b\n", "redis"),
-        ("      exclude:\n        - a.b\n", "clickhouse"),
+        ("      new-columns: review\n", "redis"),
+        ("      exclude:\n        - '*'\n", "redis"),
+        ("      exclude:\n        - a.b\n", "mongodb"),
+        ("      exclude:\n        - session:*\n", "clickhouse"),
     ];
     c.expect(
         refused.iter().all(|(r, e)| connections::load(&file(r, e)).is_err()),
         "data rules: typos and engines without the check are refused",
+    );
+    let keys = file(
+        "      exclude:\n        - session:*\n        - 'user:*->password'\n",
+        "redis",
+    );
+    c.expect(
+        connections::load(&keys).is_ok_and(|f| connections::render(&f).contains("version: 2")),
+        "data rules: Redis takes key patterns and hash fields",
     );
     let (old, new) = (&with.connections[0], &without.connections[0]);
     c.expect(

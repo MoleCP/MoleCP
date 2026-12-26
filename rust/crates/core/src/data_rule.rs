@@ -3,6 +3,8 @@
 //! from chat, so the grammar is checked when a file is read (`Connection::problem`); what a rule means for a statement
 //! is `molecp_sql::data_rules`, for an API answer `molecp_api::fields` – both use these parsers.
 //!
+//! Redis has no tables: an entry is a key pattern (`session:*`), or a hash field of such keys (`user:*->password`).
+//!
 //! Names are compared without case on every engine: stricter than a server that tells `Email` from `email`.
 
 use crate::connections::{Connection, ConnectionsFile, Module, ModuleKind};
@@ -25,10 +27,7 @@ impl DataRules {
     /// The engines the statement check knows. A rule on another engine is refused – never one that looks active and
     /// does nothing.
     pub fn supported(engine: DatabaseEngine) -> bool {
-        matches!(
-            engine,
-            DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Postgresql
-        )
+        engine != DatabaseEngine::Mongodb
     }
 
     pub fn problem(&self, engine: DatabaseEngine) -> Option<String> {
@@ -37,14 +36,26 @@ impl DataRules {
         }
         if !Self::supported(engine) {
             return Some(format!(
-                "“exclude” / “new-columns” work only for MySQL, MariaDB and PostgreSQL, not for {}",
+                "“exclude” / “new-columns” are not possible for {}",
                 engine.title()
             ));
+        }
+        if engine == DatabaseEngine::Redis && self.review_new {
+            return Some("“new-columns” is not possible for Redis – keys have no fixed structure".to_owned());
         }
         if self.exclude.len() > MAX_RULES {
             return Some(format!("more than {MAX_RULES} “exclude” entries"));
         }
-        self.exclude.iter().find_map(|r| DataRule::parse(r).err())
+        self.exclude.iter().find_map(|r| Self::check(r, engine).err())
+    }
+
+    /// Is this a valid entry for the engine?
+    pub fn check(rule: &str, engine: DatabaseEngine) -> Result<(), String> {
+        if engine == DatabaseEngine::Redis {
+            KeyRule::parse(rule).map(|_| ())
+        } else {
+            DataRule::parse(rule).map(|_| ())
+        }
     }
 }
 
@@ -125,7 +136,111 @@ impl DataRule {
 
     /// Does the rule exclude this column (a rule for the whole table does not count)?
     pub fn matches_column(&self, schema: &str, table: &str, column: &str) -> bool {
-        self.column.as_ref().is_some_and(|c| *c == column.to_lowercase()) && self.covers(schema, table)
+        let column = column.to_lowercase();
+        // ClickHouse stores nested columns as `contact.email`: a rule for `contact` or for `email` means them too
+        let named = |c: &String| {
+            *c == column
+                || column.contains('.') && (column.split('.').next() == Some(c) || column.rsplit('.').next() == Some(c))
+        };
+        self.column.as_ref().is_some_and(named) && self.covers(schema, table)
+    }
+}
+
+/// One parsed `exclude` entry of a Redis module: keys by pattern (`*` = any text, `?` = one character), or one field of
+/// the hashes with such keys. Counts in every database of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeyRule {
+    text: String,
+    pattern: Vec<char>,
+    field: Option<String>,
+}
+
+/// Stands for "more text" at the end of a key group – only `*` covers it, `?` does not.
+const REST: char = '\0';
+
+fn glob(pattern: &[char], text: &[char]) -> bool {
+    // the last `*` and how much of the text it has taken – no recursion, a pattern comes from a shared file
+    let (mut p, mut t, mut star) = (0, 0, None);
+    while t < text.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some('?') if text[t] != REST => {
+                p += 1;
+                t += 1;
+            }
+            Some(c) if *c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((at, taken)) => {
+                    star = Some((at, taken + 1));
+                    p = at + 1;
+                    t = taken + 1;
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
+}
+
+impl KeyRule {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let t = text.trim();
+        let bad = |why: &str| Err(format!("invalid key rule “{t}” – {why}"));
+        let (pattern, field) = match t.split_once("->") {
+            Some((p, f)) => (p, Some(f)),
+            None => (t, None),
+        };
+        if t.chars().count() > 300 || t.chars().any(char::is_control) {
+            return bad("too long or with control characters");
+        }
+        if pattern.is_empty() || field.is_some_and(|f| f.is_empty() || f.contains('*')) {
+            return bad("use a key pattern like session:* or a hash field like user:*->password");
+        }
+        if pattern.contains(['[', ']', '\\']) {
+            return bad("only * and ? are possible in a key pattern");
+        }
+        if field.is_none() && pattern.chars().all(|c| c == '*') {
+            return bad("to close the whole database use ai: off");
+        }
+        Ok(Self {
+            text: t.to_owned(),
+            pattern: pattern.to_lowercase().chars().collect(),
+            field: field.map(str::to_lowercase),
+        })
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The hash field the rule names; `None` = the whole key.
+    pub fn field(&self) -> Option<&str> {
+        self.field.as_deref()
+    }
+
+    pub fn matches_key(&self, key: &str) -> bool {
+        glob(&self.pattern, &key.to_lowercase().chars().collect::<Vec<_>>())
+    }
+
+    /// Does the pattern cover every key of a group of the catalog (`user:*`, special characters escaped)?
+    pub fn covers_group(&self, group: &str) -> bool {
+        let (head, rest) = group.strip_suffix('*').map_or((group, false), |h| (h, true));
+        let mut text = Vec::new();
+        let mut chars = head.chars();
+        while let Some(c) = chars.next() {
+            let c = if c == '\\' { chars.next().unwrap_or(c) } else { c };
+            text.extend(c.to_lowercase());
+        }
+        if rest {
+            text.push(REST);
+        }
+        glob(&self.pattern, &text)
     }
 }
 
@@ -332,6 +447,42 @@ mod tests {
         assert!(r("shop.*").matches_table("Shop", "x"));
         assert!(!r("shop.customers").matches_column("shop", "customers", "email"));
         assert!(!r("shop.customers.email").matches_column("crm", "customers", "email"));
+    }
+
+    #[test]
+    fn keys() {
+        let r = |t: &str| KeyRule::parse(t).unwrap();
+        assert!(r("session:*").matches_key("Session:1") && !r("session:*").matches_key("sess:1"));
+        assert!(r("user:*:token").matches_key("user:1:2:token") && !r("user:*:token").matches_key("user:1:name"));
+        assert!(r("*a*b?").matches_key("xaaybz") && !r("*a*b?").matches_key("xaayb"));
+        assert_eq!(r("user:*->Password").field(), Some("password"));
+        assert!(r("sess*").covers_group("session:*") && r("session:*").covers_group("session:*"));
+        assert!(!r("session:?").covers_group("session:*") && !r("session:1*").covers_group("session:*"));
+        assert!(!r("session:*").covers_group("*") && r("a?b:*").covers_group("a\\*b:*"));
+        for bad in [
+            "",
+            "*",
+            "**",
+            "a[b]",
+            "a\\b",
+            "->x",
+            "user:*->",
+            "user:*->p*",
+            "a\u{7}b",
+        ] {
+            assert!(KeyRule::parse(bad).is_err(), "{bad:?}");
+        }
+        // a pattern made to be slow stays fast
+        let slow = format!("{}b", "*a".repeat(100));
+        assert!(!r(&slow).matches_key(&"a".repeat(5000)));
+    }
+
+    #[test]
+    fn nested_columns() {
+        let r = |t: &str| DataRule::parse(t).unwrap();
+        assert!(r("*.*.contact").matches_column("shop", "c", "contact.email"));
+        assert!(r("*.*.email").matches_column("shop", "c", "contact.Email"));
+        assert!(!r("*.*.mail").matches_column("shop", "c", "contact.email"));
     }
 
     #[test]

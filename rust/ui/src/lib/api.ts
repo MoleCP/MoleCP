@@ -943,8 +943,9 @@ export type VersionReason = "edited" | "import" | "ai" | "restore" | "ids";
 export interface DataRulesView {
   source: string;
   title: string;
-  /** MySQL, MariaDB, PostgreSQL */
+  /** Every engine but MongoDB */
   supported: boolean;
+  engine: string;
   /** The connection's `new-columns: review` */
   reviewNew: boolean;
   rules: DataRuleView[];

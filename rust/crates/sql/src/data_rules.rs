@@ -31,8 +31,19 @@ pub struct DbTable {
     pub columns: Vec<(String, String)>,
     /// A view's SELECT; empty = the login may not read it.
     pub view: Option<String>,
-    /// `PostgreSQL`: the tables it inherits from (partitions) – their rules apply to it as well.
+    /// Tables it reads or that hold a part of it (`PostgreSQL` partitions, `ClickHouse` Distributed / Buffer): the rules
+    /// of one count for the other. Without a schema = any table of that name.
     pub parents: Vec<(String, String)>,
+    /// Columns computed from others and their expression.
+    pub generated: Vec<(String, String)>,
+    /// Storage behind another object (`SQLite` shadow tables of a full-text index, a `ClickHouse` view's `.inner` table).
+    pub internal: bool,
+    /// Its text names the tables it reads (`SQLite` virtual tables): closed when one of them has excluded data.
+    pub definition: Option<String>,
+    /// Reads other tables in a way that cannot be told (`ClickHouse` Merge, Dictionary).
+    pub opaque: bool,
+    /// `ClickHouse`: the table a materialized view writes its rows to.
+    pub target: Option<(String, String)>,
 }
 
 /// What the check needs to know about a database, read right before a statement.
@@ -49,7 +60,9 @@ const HARMLESS_EXTENSIONS: &str = "'postgis', 'postgis_topology', 'postgis_raste
     'btree_gin', 'btree_gist', 'h3', 'seg'";
 
 /// Rows of (kind, a, b, c, d) – one statement, so one client run: `c` schema, table, column, type · `v` schema, view,
-/// definition · `i` schema, table, parent schema, parent table · `f` –, function.
+/// definition · `i` schema, table, parent schema, parent table · `f` –, function · `g` schema, table, column, expression ·
+/// `s` schema, internal table · `x` schema, virtual table, definition · `e` schema, table, engine, its arguments ·
+/// `m` schema, materialized view, definition.
 pub fn structure_query(engine: DatabaseEngine) -> Option<String> {
     match engine {
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
@@ -59,6 +72,8 @@ pub fn structure_query(engine: DatabaseEngine) -> Option<String> {
                  ORDINAL_POSITION AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA {own} \
                  UNION ALL SELECT 'v', TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION, '', 0 FROM information_schema.VIEWS \
                  WHERE TABLE_SCHEMA {own} \
+                 UNION ALL SELECT 'g', TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, GENERATION_EXPRESSION, 0 \
+                 FROM information_schema.COLUMNS WHERE GENERATION_EXPRESSION <> '' AND TABLE_SCHEMA {own} \
                  UNION ALL SELECT 'f', '', ROUTINE_NAME, '', '', 0 FROM information_schema.ROUTINES \
                  WHERE ROUTINE_TYPE = 'FUNCTION' AND ROUTINE_SCHEMA {own} ORDER BY 1, 2, 3, 6"
             ))
@@ -74,6 +89,11 @@ pub fn structure_query(engine: DatabaseEngine) -> Option<String> {
                  WHERE c.relkind IN ('r', 'v', 'm', 'p', 'f') AND {own} \
                  UNION ALL SELECT 'v', n.nspname::text, c.relname::text, pg_get_viewdef(c.oid), '', 0 FROM pg_class c \
                  JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v', 'm') AND {own} \
+                 UNION ALL SELECT 'g', n.nspname::text, c.relname::text, a.attname::text, \
+                 pg_get_expr(ad.adbin, ad.adrelid), 0 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum \
+                 WHERE a.attgenerated <> '' AND NOT a.attisdropped AND {own} \
                  UNION ALL SELECT 'i', n.nspname::text, c.relname::text, pn.nspname::text, p.relname::text, 0 \
                  FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
                  JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace \
@@ -84,7 +104,88 @@ pub fn structure_query(engine: DatabaseEngine) -> Option<String> {
                  AND d.deptype = 'e' AND e.extname IN ({HARMLESS_EXTENSIONS})) ORDER BY 1, 2, 3, 6"
             ))
         }
+        DatabaseEngine::Clickhouse => {
+            let own = "NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')";
+            Some(format!(
+                "SELECT * FROM (\
+                 SELECT 'c' AS k, toString(database) AS a, toString(table) AS b, toString(name) AS c, toString(type) AS d, \
+                 toInt64(position) AS n FROM system.columns WHERE database {own} \
+                 UNION ALL SELECT 'g', toString(database), toString(table), toString(name), \
+                 toString(default_expression), toInt64(0) FROM system.columns \
+                 WHERE default_kind <> '' AND default_expression <> '' AND database {own} \
+                 UNION ALL SELECT 'v', toString(database), toString(name), toString(as_select), '', toInt64(0) \
+                 FROM system.tables WHERE engine LIKE '%View' AND database {own} \
+                 UNION ALL SELECT 'm', toString(database), toString(name), toString(create_table_query), '', toInt64(0) \
+                 FROM system.tables WHERE engine = 'MaterializedView' AND database {own} \
+                 UNION ALL SELECT 'e', toString(database), toString(name), toString(engine), toString(engine_full), \
+                 toInt64(0) FROM system.tables WHERE engine IN ('Distributed', 'Buffer', 'Merge', 'Dictionary') \
+                 AND database {own} \
+                 UNION ALL SELECT 's', toString(database), toString(name), '', '', toInt64(0) FROM system.tables \
+                 WHERE startsWith(name, '.inner') AND database {own} \
+                 UNION ALL SELECT 'f', '', toString(name), '', '', toInt64(0) FROM system.functions \
+                 WHERE origin <> 'System') ORDER BY k, a, b, n"
+            ))
+        }
+        DatabaseEngine::Sqlite => Some(
+            "SELECT * FROM (\
+             SELECT 'c' AS k, 'main' AS a, m.name AS b, p.name AS c, p.type AS d, p.cid AS n \
+             FROM sqlite_master m JOIN pragma_table_xinfo(m.name) p \
+             WHERE m.type IN ('table', 'view') AND substr(m.name, 1, 7) <> 'sqlite_' AND p.hidden <> 1 \
+             UNION ALL SELECT 'g', 'main', m.name, p.name, m.sql, 0 FROM sqlite_master m \
+             JOIN pragma_table_xinfo(m.name) p WHERE m.type = 'table' AND p.hidden IN (2, 3) \
+             UNION ALL SELECT 'v', 'main', name, sql, '', 0 FROM sqlite_master WHERE type = 'view' \
+             UNION ALL SELECT 'x', 'main', name, sql, '', 0 FROM sqlite_master \
+             WHERE type = 'table' AND sql LIKE 'create virtual table%' \
+             UNION ALL SELECT 's', 'main', t.name, '', '', 0 FROM sqlite_master t JOIN sqlite_master v \
+             ON v.type = 'table' AND v.sql LIKE 'create virtual table%' \
+             AND substr(t.name, 1, length(v.name) + 1) = v.name || '_' WHERE t.type = 'table') ORDER BY k, a, b, n"
+                .to_owned(),
+        ),
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis => None,
+    }
+}
+
+/// `Distributed('cluster', 'shop', 'customers', …)` / `Buffer('shop', 'customers', …)` → schema and table; an expression
+/// (`currentDatabase()`) as schema = any.
+fn engine_table(engine: &str, arguments: &str) -> Option<(String, String)> {
+    let t = tokens(arguments, DatabaseEngine::Clickhouse);
+    let open = t.iter().position(|x| x.kind == K::Punct && x.text == "(")?;
+    let mut list: Vec<Vec<&Tok>> = vec![Vec::new()];
+    let mut depth = 0;
+    for x in &t[open + 1..] {
+        match x.text.as_str() {
+            "," if x.kind == K::Punct && depth == 0 => list.push(Vec::new()),
+            c => {
+                depth += i32::from(x.kind == K::Punct && c == "(") - i32::from(x.kind == K::Punct && c == ")");
+                if depth < 0 {
+                    break;
+                }
+                if let Some(last) = list.last_mut() {
+                    last.push(x);
+                }
+            }
+        }
+    }
+    let first = usize::from(engine == "Distributed");
+    let plain = |i: usize| match list.get(i).map(Vec::as_slice) {
+        Some([one]) => Some(unquoted(&one.text, '\'')),
         _ => None,
+    };
+    Some((plain(first).unwrap_or_default(), plain(first + 1)?))
+}
+
+/// `CREATE MATERIALIZED VIEW shop.mv TO shop.target …` → the target.
+fn view_target(sql: &str) -> Option<(String, String)> {
+    let t = tokens(sql, DatabaseEngine::Clickhouse);
+    let end = t
+        .iter()
+        .position(|x| x.kind == K::Word && matches!(x.text.as_str(), "as" | "select"))?;
+    let to = t[..end].iter().position(|x| x.kind == K::Word && x.text == "to")?;
+    let name = |i: usize| t.get(i).filter(|x| x.name()).map(|x| x.text.clone());
+    if t.get(to + 2).is_some_and(|x| x.text == ".") {
+        Some((name(to + 1)?, name(to + 3)?))
+    } else {
+        Some((String::new(), name(to + 1)?))
     }
 }
 
@@ -110,6 +211,17 @@ impl DbStructure {
                 "c" => table(&mut tables, &|t| t.columns.push((text(3), text(4)))),
                 "v" => table(&mut tables, &|t| t.view = Some(text(3))),
                 "i" => table(&mut tables, &|t| t.parents.push((text(3), text(4)))),
+                "g" => table(&mut tables, &|t| t.generated.push((text(3), text(4)))),
+                "s" => table(&mut tables, &|t| t.internal = true),
+                "x" => table(&mut tables, &|t| t.definition = Some(text(3))),
+                "m" => table(&mut tables, &|t| t.target = view_target(&text(3))),
+                "e" => table(&mut tables, &|t| match text(3).as_str() {
+                    engine @ ("Distributed" | "Buffer") => match engine_table(engine, &text(4)) {
+                        Some(read) => t.parents.push(read),
+                        None => t.opaque = true,
+                    },
+                    _ => t.opaque = true,
+                }),
                 "f" => {
                     functions.insert(b.to_lowercase());
                 }
@@ -124,7 +236,7 @@ impl DbStructure {
 
     pub fn names(&self) -> Names {
         let mut names = Names::default();
-        for t in &self.tables {
+        for t in self.tables.iter().filter(|t| !t.internal) {
             names.insert_table(&t.schema, &t.name, &t.columns);
         }
         names
@@ -168,6 +280,11 @@ pub struct Refusal {
 pub struct AiStatement(String);
 
 impl AiStatement {
+    /// Only for the checks of this crate (`key_rules`).
+    pub(crate) fn checked(text: String) -> Self {
+        Self(text)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -236,29 +353,16 @@ impl Guard {
             functions: structure.functions.clone(),
             all_columns: BTreeSet::new(),
         };
-        let index: BTreeMap<(&str, &str), &DbTable> = structure
-            .tables
-            .iter()
-            .map(|t| ((t.schema.as_str(), t.name.as_str()), t))
-            .collect();
         for t in &structure.tables {
-            // a partition is read on its own as well: the rules of every table above it count
-            let mut line = vec![t];
-            let mut i = 0;
-            while i < line.len() {
-                for (s, n) in &line[i].parents {
-                    if let Some(p) = index.get(&(s.as_str(), n.as_str()))
-                        && !line.iter().any(|x| std::ptr::eq(*x, *p))
-                    {
-                        line.push(p);
-                    }
-                }
-                i += 1;
-            }
+            let line = relatives(structure, t);
             let closed = line
                 .iter()
                 .find_map(|x| rules.iter().find(|r| r.matches_table(&x.schema, &x.name)))
                 .map(|r| Reason::Rule(r.text().to_owned()))
+                .or_else(|| {
+                    let name = format!("{}.{}", t.schema, t.name);
+                    (t.internal || t.opaque).then_some(Reason::View(name))
+                })
                 .or_else(|| {
                     waiting
                         .table_is_new(&t.schema, &t.name)
@@ -277,9 +381,14 @@ impl Guard {
                             .then(|| Reason::Waiting(format!("{}.{}.{c}", t.schema, t.name)))
                     });
                 if let Some(reason) = reason {
+                    // a nested column (`contact.email`) is also written by its first part
+                    if let Some((head, _)) = c.split_once('.') {
+                        hidden.insert(head.to_lowercase(), reason.clone());
+                    }
                     hidden.insert(c.to_lowercase(), reason);
                 }
             }
+            hide_generated(t, &mut hidden);
             guard.entries.entry(t.name.to_lowercase()).or_default().push(Entry {
                 schema: t.schema.clone(),
                 name: t.name.clone(),
@@ -288,8 +397,35 @@ impl Guard {
                 columns: t.columns.iter().map(|(c, _)| c.clone()).collect(),
             });
         }
+        guard.close_virtual(structure);
         guard.close_views(structure);
         guard
+    }
+
+    /// A virtual table (full-text index, terms of one) that names a table with excluded data serves its content.
+    fn close_virtual(&mut self, structure: &DbStructure) {
+        for t in &structure.tables {
+            let Some(text) = &t.definition else { continue };
+            let reads = tokens(text, self.engine).iter().any(|x| {
+                let name = unquoted(&x.text, '\'').to_lowercase();
+                name != t.name.to_lowercase()
+                    && self
+                        .entries
+                        .get(&name)
+                        .is_some_and(|e| e.iter().any(|e| e.closed.is_some() || e.guarded()))
+            });
+            if reads {
+                self.close(&t.schema, &t.name);
+            }
+        }
+    }
+
+    fn close(&mut self, schema: &str, name: &str) {
+        for e in self.entries.get_mut(&name.to_lowercase()).into_iter().flatten() {
+            if (schema.is_empty() || e.is(schema, name)) && e.closed.is_none() {
+                e.closed = Some(Reason::View(format!("{}.{}", e.schema, e.name)));
+            }
+        }
     }
 
     /// A view passes excluded data on under any name: it is closed when its own SELECT would be refused – also through
@@ -306,12 +442,10 @@ impl Guard {
                 if !open {
                     continue;
                 }
-                let sql = v.view.as_deref().unwrap_or_default().trim();
-                if sql.is_empty() || self.check(sql).is_err() {
-                    for e in self.entries.get_mut(&v.name.to_lowercase()).into_iter().flatten() {
-                        if e.is(&v.schema, &v.name) {
-                            e.closed = Some(Reason::View(format!("{}.{}", v.schema, v.name)));
-                        }
+                if !self.view_open(v.view.as_deref().unwrap_or_default()) {
+                    self.close(&v.schema, &v.name);
+                    if let Some((schema, table)) = &v.target {
+                        self.close(schema, table);
                     }
                     changed = true;
                 }
@@ -320,6 +454,18 @@ impl Guard {
                 return;
             }
         }
+    }
+
+    /// Would the view's own SELECT pass?
+    fn view_open(&self, text: &str) -> bool {
+        // text our lexer may read differently: quotes escaped by the server's own output, `[name]` of SQLite
+        if text.contains("\\'") || self.engine == DatabaseEngine::Sqlite && text.contains('[') {
+            return false;
+        }
+        // SQLite keeps the whole `CREATE VIEW v (a, b) AS SELECT …`
+        let t = tokens(text, self.engine);
+        let start = (0..t.len()).find(|i| starts_select(&t, *i));
+        start.is_some_and(|start| self.check_tokens(&t[start..]).is_ok())
     }
 
     fn entry(&self, schema: &str, table: &str) -> Option<&Entry> {
@@ -358,11 +504,68 @@ impl Guard {
     /// The default database of a request: unqualified names would reach the server's own tables.
     pub fn check_database(&self, database: Option<&str>) -> Result<(), Refusal> {
         match database {
-            Some(d) if self.engine.is_mysql() && DENIED_SCHEMAS.contains(&d.to_lowercase().as_str()) => {
+            Some(d)
+                if self.engine.is_mysql() && DENIED_SCHEMAS.contains(&d.to_lowercase().as_str())
+                    || self.engine == DatabaseEngine::Clickhouse && d == "system" =>
+            {
                 Err(unchecked(d, &format!("the server's own database {d}")))
             }
             _ => Ok(()),
         }
+    }
+}
+
+/// The table itself, everything it reads and everything that reads it. Not its siblings: a rule for one partition says
+/// nothing about the others.
+fn relatives<'s>(structure: &'s DbStructure, table: &'s DbTable) -> Vec<&'s DbTable> {
+    let reads = |a: &DbTable, b: &DbTable| {
+        a.parents
+            .iter()
+            .any(|(s, n)| (s.is_empty() || b.schema.eq_ignore_ascii_case(s)) && b.name.eq_ignore_ascii_case(n))
+    };
+    let linked: Vec<&DbTable> = structure.tables.iter().filter(|t| !t.parents.is_empty()).collect();
+    let mut all = vec![table];
+    for down in [true, false] {
+        let mut found = vec![table];
+        let mut i = 0;
+        while i < found.len() {
+            let from = found[i];
+            let next: Vec<&DbTable> = if down {
+                if from.parents.is_empty() {
+                    Vec::new()
+                } else {
+                    structure.tables.iter().filter(|t| reads(from, t)).collect()
+                }
+            } else {
+                linked.iter().copied().filter(|t| reads(t, from)).collect()
+            };
+            for t in next {
+                if !found.iter().any(|x| std::ptr::eq(*x, t)) {
+                    found.push(t);
+                }
+            }
+            i += 1;
+        }
+        all.extend(found.into_iter().skip(1));
+    }
+    all
+}
+
+/// A column computed from an excluded one holds the same data (`email_lower`), also over several steps.
+fn hide_generated(table: &DbTable, hidden: &mut BTreeMap<String, Reason>) {
+    loop {
+        let found = table.generated.iter().find_map(|(column, expression)| {
+            let column = column.to_lowercase();
+            if hidden.contains_key(&column) {
+                return None;
+            }
+            let expression = expression.to_lowercase();
+            // by text, not by tokens: the servers print these expressions with quoting of their own
+            let from = hidden.iter().find(|(name, _)| expression.contains(name.as_str()))?;
+            Some((column, from.1.clone()))
+        });
+        let Some((column, reason)) = found else { return };
+        hidden.insert(column, reason);
     }
 }
 
@@ -484,36 +687,114 @@ const DENIED_NAMES: [&str; 19] = [
     "user_statistics",
 ];
 const DENIED_SCHEMAS: [&str; 3] = ["mysql", "performance_schema", "sys"];
-
-/// What may follow a table (and its alias).
-const AFTER_TABLE: [&str; 26] = [
-    "where",
-    "join",
-    "inner",
-    "left",
-    "right",
-    "full",
-    "cross",
-    "on",
-    "using",
-    "group",
-    "order",
-    "limit",
-    "having",
-    "union",
-    "except",
-    "intersect",
-    "offset",
-    "fetch",
-    "window",
-    "natural",
-    "straight_join",
-    "for",
-    "lock",
-    "set",
-    "minus",
-    "procedure",
+/// `ClickHouse`: other tables by text or name in a function, index and partition values.
+const CLICKHOUSE_PREFIXES: [&str; 11] = [
+    "dict",
+    "joinget",
+    "mergetree",
+    "cluster",
+    "fuzz",
+    "timeseries",
+    "viewexplain",
+    "_part",
+    "_minmax",
+    "loop",
+    "hascolumn",
 ];
+/// Tables of `system` that tell names and settings only – the others hold other queries, logs or values.
+const CLICKHOUSE_SYSTEM: [&str; 12] = [
+    "columns",
+    "tables",
+    "databases",
+    "functions",
+    "one",
+    "numbers",
+    "settings",
+    "data_type_families",
+    "table_engines",
+    "clusters",
+    "time_zones",
+    "formats",
+];
+/// Table functions that make rows from their arguments. Every other one is refused after FROM / JOIN.
+const TABLE_FUNCTIONS: [&str; 11] = [
+    "numbers",
+    "numbers_mt",
+    "zeros",
+    "zeros_mt",
+    "generateseries",
+    "generate_series",
+    "values",
+    "json_each",
+    "json_tree",
+    "jsonb_each",
+    "jsonb_tree",
+];
+/// `SQLite`: raw pages, statistics with sample values, files, SQL as text.
+const SQLITE_PREFIXES: [&str; 3] = ["sqlite_db", "sqlite_stat", "sha3_query"];
+const SQLITE_NAMES: [&str; 12] = [
+    "dbstat",
+    "fsdir",
+    "zipfile",
+    "readfile",
+    "writefile",
+    "edit",
+    "load_extension",
+    "fts3_tokenizer",
+    "eval",
+    "bytecode",
+    "tables_used",
+    "sqlar",
+];
+
+/// What may follow a table (and its alias). A server may accept some of these words as an alias without AS (`FROM t set`,
+/// `FROM t full`): used as `word.` anywhere, the statement is refused. `PostgreSQL` also reads an alias alone as the whole
+/// row, so there only words count that it reserves.
+fn after_table(word: &str, engine: DatabaseEngine) -> bool {
+    const ALL: [&str; 17] = [
+        "where",
+        "join",
+        "inner",
+        "left",
+        "right",
+        "full",
+        "cross",
+        "on",
+        "using",
+        "group",
+        "order",
+        "limit",
+        "having",
+        "union",
+        "except",
+        "intersect",
+        "natural",
+    ];
+    ALL.contains(&word)
+        || match engine {
+            DatabaseEngine::Postgresql => matches!(word, "offset" | "fetch" | "window" | "for"),
+            DatabaseEngine::Clickhouse => matches!(
+                word,
+                "prewhere"
+                    | "array"
+                    | "final"
+                    | "sample"
+                    | "any"
+                    | "all"
+                    | "asof"
+                    | "semi"
+                    | "anti"
+                    | "paste"
+                    | "global"
+                    | "window"
+                    | "qualify"
+                    | "offset"
+                    | "format"
+            ),
+            DatabaseEngine::Sqlite => word == "window",
+            _ => matches!(word, "window" | "straight_join" | "for" | "lock"),
+        }
+}
 /// Second word of a SHOW that only tells names and settings.
 const HARMLESS_SHOW: [&str; 21] = [
     "tables",
@@ -607,17 +888,47 @@ fn tokens(sql: &str, engine: DatabaseEngine) -> Vec<Tok> {
             TokenKind::Semicolon => (K::Punct, text),
             TokenKind::Number => (K::Num, text),
             // the server's sql_mode (ANSI_QUOTES) decides whether MySQL reads "x" as a string or a name – count it as a name
-            TokenKind::String if text.starts_with('"') => (K::Quoted, unquoted(&text, '"')),
+            TokenKind::String | TokenKind::QuotedIdentifier if text.starts_with('"') => {
+                (K::Quoted, unquoted(&text, '"'))
+            }
             TokenKind::String => (K::Str, text),
             TokenKind::QuotedIdentifier if text.starts_with('`') => (K::Quoted, unquoted(&text, '`')),
-            TokenKind::QuotedIdentifier => (K::Quoted, unquoted(&text, '"')),
+            TokenKind::QuotedIdentifier => (K::Quoted, text.to_lowercase()),
             TokenKind::Keyword | TokenKind::Function | TokenKind::Identifier => (K::Word, text.to_lowercase()),
         };
         let keyword = kind == K::Word && lexer::is_keyword(&text);
         out.push(Tok { kind, text, keyword });
     }
     between(&mut out, at, u.len());
+    if engine == DatabaseEngine::Sqlite {
+        strings_as_names(&mut out);
+    }
     out
+}
+
+/// `SQLite` takes '…' as a name where a string makes no sense: `FROM 'customers'`, `c.'email'`, `USING ('email')`, an
+/// alias.
+fn strings_as_names(t: &mut [Tok]) {
+    for i in 0..t.len() {
+        if t[i].kind != K::Str {
+            continue;
+        }
+        let place = i.checked_sub(1).map(|k| &t[k]).is_some_and(|p| {
+            p.name() && !p.keyword
+                || matches!(
+                    p.text.as_str(),
+                    "." | "," | "(" | ")" | "from" | "join" | "as" | "in" | "table"
+                )
+        });
+        if place || t.get(i + 1).is_some_and(|n| n.text == ".") {
+            let text = unquoted(&t[i].text, '\'');
+            t[i] = Tok {
+                kind: K::Quoted,
+                text,
+                keyword: false,
+            };
+        }
+    }
 }
 
 fn refusal(name: &str, reason: Reason) -> Refusal {
@@ -704,17 +1015,20 @@ struct Pass<'a> {
 
 impl Guard {
     fn check(&self, sql: &str) -> Result<(), Refusal> {
-        let t = tokens(sql, self.engine);
-        self.ways_around(&t)?;
+        self.check_tokens(&tokens(sql, self.engine))
+    }
+
+    fn check_tokens(&self, t: &[Tok]) -> Result<(), Refusal> {
+        self.ways_around(t)?;
         let first = t.first().map_or("", |x| x.text.as_str());
         let selects = t.iter().any(|x| x.kind == K::Word && x.text == "select");
         if !(matches!(first, "select" | "with" | "(") || first == "explain" && selects) {
-            return self.other_statement(&t);
+            return self.other_statement(t);
         }
         let mut pass = Pass {
             guard: self,
-            t: &t,
-            levels: Levels::of(&t),
+            t,
+            levels: Levels::of(t),
             join_parens: BTreeSet::new(),
             used: Vec::new(),
             rows: BTreeSet::new(),
@@ -732,6 +1046,19 @@ impl Guard {
         }
         if pass.used.is_empty() {
             return Ok(());
+        }
+        // a word after the table that the server took as its alias after all
+        for (i, x) in t.iter().enumerate() {
+            if x.kind == K::Word
+                && after_table(&x.text, self.engine)
+                && pass.text(i + 1) == "."
+                && pass.before(i, 1) != "."
+            {
+                return Err(unclear(format!(
+                    "“{}” as an alias cannot be checked – use another name.",
+                    x.text
+                )));
+            }
         }
         for i in 0..t.len() {
             pass.star(i)?;
@@ -762,6 +1089,7 @@ impl Guard {
             if DENIED_PREFIXES.iter().any(|p| x.text.starts_with(p)) || DENIED_NAMES.contains(&x.text.as_str()) {
                 return Err(unchecked(&x.text, &x.text));
             }
+            self.engine_ways(t, i)?;
             if next == "." && !after_dot && DENIED_SCHEMAS.contains(&x.text.as_str()) {
                 return Err(unchecked(&x.text, &format!("the server's own schema {}", x.text)));
             }
@@ -778,6 +1106,44 @@ impl Guard {
             if postgres && x.text == "u" && next == "&" && t.get(i + 2).is_some_and(|n| n.kind == K::Quoted) {
                 return Err(unclear("Names written as U&\"…\" are not available.".into()));
             }
+        }
+        Ok(())
+    }
+
+    /// The ways around of one engine at token `i`.
+    fn engine_ways(&self, t: &[Tok], i: usize) -> Result<(), Refusal> {
+        let name = t[i].text.as_str();
+        let at = |k: usize| t.get(k).map_or("", |x| x.text.as_str());
+        let before = i.checked_sub(1).map_or("", at);
+        let call = at(i + 1) == "(";
+        let refuse = || Err(unchecked(name, name));
+        match self.engine {
+            DatabaseEngine::Clickhouse => {
+                if CLICKHOUSE_PREFIXES.iter().any(|p| name.starts_with(p)) && (call || name.starts_with('_')) {
+                    return refuse();
+                }
+                // `merge('shop', 'cust.*')`, `COLUMNS('e.*')`, `dictionary('d')`, `view(…)`
+                if call && matches!(name, "merge" | "columns" | "view") {
+                    return refuse();
+                }
+                if name == "system" && before != "." && at(i + 1) == "." && !CLICKHOUSE_SYSTEM.contains(&at(i + 2)) {
+                    return Err(unchecked(&format!("system.{}", at(i + 2)), "the server's own tables"));
+                }
+                // filters and expressions as text (`additional_table_filters`)
+                if name == "settings" && t[i].kind == K::Word && !matches!(before, "." | "from" | "join") {
+                    return Err(unclear("SETTINGS is not available here.".into()));
+                }
+            }
+            DatabaseEngine::Sqlite => {
+                if SQLITE_PREFIXES.iter().any(|p| name.starts_with(p)) || SQLITE_NAMES.contains(&name) {
+                    return refuse();
+                }
+            }
+            _ => return Ok(()),
+        }
+        if call && matches!(before, "from" | "join") && !name.starts_with("pragma_") && !TABLE_FUNCTIONS.contains(&name)
+        {
+            return refuse();
         }
         Ok(())
     }
@@ -834,6 +1200,35 @@ impl<'a> Pass<'a> {
         !distinct_from && inside
     }
 
+    /// Does a comma separate tables (`FROM a, b`) – not columns or arguments? The nearest clause word before it on the
+    /// same level says so.
+    fn separates_tables(&self, comma: usize) -> bool {
+        let around = self.levels.around[comma];
+        let clause = (0..comma).rev().find_map(|k| {
+            let x = &self.t[k];
+            let word = x.kind == K::Word && self.levels.around[k] == around && self.before(k, 1) != ".";
+            match x.text.as_str() {
+                "from" | "join" | "straight_join" | "on" | "using" if word => Some(true),
+                // MySQL `USE INDEX FOR ORDER BY (x), b`
+                "by" if word => (self.before(k, 2) != "for").then_some(false),
+                "select" | "where" | "prewhere" | "having" | "limit" if word => Some(false),
+                _ => None,
+            }
+        });
+        // unknown = a table: then it has to look like one
+        clause.unwrap_or(true) && self.in_from_clause(comma)
+    }
+
+    /// Can a table stand here? `prev` is the token before its name (and schema).
+    fn table_place(&self, start: usize, prev: &str) -> bool {
+        match prev {
+            "from" | "join" | "straight_join" | "only" | "table" | "in" => true,
+            "," => self.separates_tables(start - 1),
+            "(" => self.join_parens.contains(&(start - 1)) || matches!(self.before(start, 2), "only" | "table"),
+            _ => false,
+        }
+    }
+
     fn find_join_parens(&mut self) {
         for i in 1..self.t.len() {
             if self.t[i].kind != K::Punct || self.text(i) != "(" || starts_select(self.t, i + 1) {
@@ -886,14 +1281,19 @@ impl<'a> Pass<'a> {
         };
         let name = self.text(i).to_owned();
         let qualified = self.before(i, 1) == "." && i >= 2 && self.is_name(i - 2);
-        if qualified && !guard.schemas.contains(self.before(i, 2)) {
+        if qualified && !guard.schemas.contains(self.before(i, 2)) && !self.table_place(i - 2, self.before(i, 3)) {
             return Ok(()); // `o.customers` – a column
         }
         let schema = qualified.then(|| self.before(i, 2).to_owned());
         let start = if qualified { i - 2 } else { i };
         let meant: Vec<&'a Entry> = all
             .iter()
-            .filter(|e| schema.as_ref().is_none_or(|s| e.schema.to_lowercase() == *s))
+            // a schema that is not in the structure at a table's place: every table of that name could be meant
+            .filter(|e| {
+                schema
+                    .as_ref()
+                    .is_none_or(|s| e.schema.to_lowercase() == *s || !guard.schemas.contains(s))
+            })
             .collect();
         if meant.iter().all(|e| e.closed.is_none() && !e.guarded()) {
             return Ok(());
@@ -904,10 +1304,7 @@ impl<'a> Pass<'a> {
         if prev == "as" && !qualified && next != "." && next != "(" {
             return Ok(());
         }
-        let introduces = matches!(
-            prev.as_str(),
-            "from" | "join" | "straight_join" | "only" | "table" | "," | "("
-        );
+        let introduces = self.table_place(start, &prev);
         if let Some(e) = meant.iter().find(|e| e.closed.is_some()) {
             // a column that is named like the closed table
             if !qualified && !introduces && next != "." && guard.all_columns.contains(&name) {
@@ -927,19 +1324,11 @@ impl<'a> Pass<'a> {
                 self.used.push(e);
             }
         }
-        self.introduced(i, start, &name, &prev, &next, qualified)
+        self.introduced(i, start, &name, &prev, &next)
     }
 
     /// A table with excluded columns: where it stands, its alias, and what follows.
-    fn introduced(
-        &mut self,
-        i: usize,
-        start: usize,
-        name: &str,
-        prev: &str,
-        next: &str,
-        qualified: bool,
-    ) -> Result<(), Refusal> {
+    fn introduced(&mut self, i: usize, start: usize, name: &str, prev: &str, next: &str) -> Result<(), Refusal> {
         if next == "." {
             self.rows.insert(name.to_owned()); // `customers.id`
             return Ok(());
@@ -949,15 +1338,13 @@ impl<'a> Pass<'a> {
             && match prev {
                 "from" | "join" | "straight_join" => self.in_from_clause(start - 1),
                 "only" => matches!(self.before(start, 2), "from" | "join") && self.in_from_clause(start - 2),
-                // `SELECT a, customers FROM customers` is the whole row on PostgreSQL
-                "," => (qualified || mysql) && self.in_from_clause(start - 1),
+                "," => self.separates_tables(start - 1),
                 "(" => self.join_parens.contains(&(start - 1)),
                 _ => false,
             };
         if !source {
             // a result or a column of that name; when it is a row after all, `loose` finds it
-            let column = !matches!(prev, "from" | "join" | "straight_join" | "only" | "table" | "," | "(")
-                && self.guard.all_columns.contains(name);
+            let column = !self.table_place(start, prev) && self.guard.all_columns.contains(name);
             if prev == "by" || column {
                 self.loose.push(name.to_owned());
                 return Ok(());
@@ -969,14 +1356,17 @@ impl<'a> Pass<'a> {
         self.placed.insert(i);
         self.guarded_levels.insert(self.levels.level[i]);
         let mut n = i + 1;
-        if self.text(n) == "as" {
+        // after AS any word is the alias
+        let named = self.text(n) == "as";
+        if named {
             n += 1;
         }
         let index_hint = |s: &Self, n: usize| {
             mysql && matches!(s.text(n), "use" | "force" | "ignore") && matches!(s.text(n + 1), "index" | "key")
         };
         let alias = self.t.get(n).is_some_and(|x| {
-            x.kind == K::Quoted || x.kind == K::Word && !x.keyword && !AFTER_TABLE.contains(&x.text.as_str())
+            x.kind == K::Quoted
+                || x.kind == K::Word && (named || !x.keyword && !after_table(&x.text, self.guard.engine))
         }) && !index_hint(self, n);
         if alias {
             let alias = self.text(n).to_owned();
@@ -989,7 +1379,7 @@ impl<'a> Pass<'a> {
         }
         let follows = self.t.get(n).is_none_or(|x| {
             x.kind == K::Punct && matches!(x.text.as_str(), ")" | "," | ";")
-                || x.kind == K::Word && AFTER_TABLE.contains(&x.text.as_str())
+                || x.kind == K::Word && after_table(&x.text, self.guard.engine)
         });
         if !follows && !index_hint(self, n) {
             return Err(unclear(format!(
@@ -1002,7 +1392,7 @@ impl<'a> Pass<'a> {
         while let Some(open) = around.filter(|o| self.join_parens.contains(o)) {
             let after = self.levels.close.get(&open).map_or(self.t.len(), |c| c + 1);
             let named = self.t.get(after).is_some_and(|x| {
-                x.text == "as" || x.kind == K::Quoted || x.kind == K::Word && !AFTER_TABLE.contains(&x.text.as_str())
+                x.text == "as" || x.kind == K::Quoted || x.kind == K::Word && !after_table(&x.text, self.guard.engine)
             });
             if named {
                 return Err(unclear("A name for a join in parentheses is not available.".into()));

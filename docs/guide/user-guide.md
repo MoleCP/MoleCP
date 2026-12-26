@@ -391,7 +391,7 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 
 ### Exclude tables and columns
 
-Some data is none of an assistant's business. **AI Assistants → Data Catalog** shows for every table and column of a MySQL, MariaDB or PostgreSQL database whether assistants may read it – click **Allowed** to exclude it:
+Some data is none of an assistant's business. **AI Assistants → Data Catalog** shows for every table and column of a MySQL, MariaDB, PostgreSQL, ClickHouse or SQLite database whether assistants may read it – click **Allowed** to exclude it:
 
 - **In Every Table** excludes each column of that name, also in tables that are added later. **Only in …** is meant for common names like `name`.
 - **For the team** saves the rule in the connection, so it is part of exports. **Only on this computer** adds a rule for you. You can also edit the team's list in Connections → the database module → **Excluded for AI**, one `schema.table` or `schema.table.column` per line (`*` = any).
@@ -399,6 +399,8 @@ Some data is none of an assistant's business. **AI Assistants → Data Catalog**
 - **An excluded column has disappeared**: when it was moved or renamed, no rule fits the new place. Until you clicked **Review…** and decided, assistants cannot read any table or column that is new since then. The notice is in the Data Catalog and in **Sources → To Review**. **New tables and columns wait for my review** in the module makes this the rule for everything new.
 - **n columns look like personal data** suggests rules by column name. No values are read.
 - This prevents accidental access. The safest way is a database user that may read only what it should: **⋯ → Copy GRANT Statements** prepares the statements for your administrator.
+- **Redis** has keys instead of tables: exclude a key group (`session:*`) or one field of its hashes (`user:*->password`). In Connections, write one pattern per line – `*` is any text, `?` one character – and it counts in every database of the server. Excluded keys are missing from lists, and commands that show a whole hash with an excluded field are refused; the assistant reads the other fields one by one. **⋯ → Copy ACL Command** prepares a Redis user with the same limits (Redis 7). There is no review of new keys, because Redis has no fixed structure.
+- **SQLite** has no users: the rules are the only limit there. MongoDB has no data rules yet – set **AI** to off for a database with sensitive data.
 - Not covered: copies of the data in text or JSON columns, in files and logs you share, or behind remote MCP servers.
 
 For APIs, list field names under **Hide fields** in the API module (`iban`, or `customer.email`): they are taken out of every answer, and requests that filter or sort by them are refused.

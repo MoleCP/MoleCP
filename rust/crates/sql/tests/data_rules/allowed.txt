@@ -66,3 +66,25 @@ all|SELECT o.*, c.country FROM shop.orders o JOIN shop.customers c ON c.id = o.c
 all|SELECT EXTRACT(YEAR FROM c.created_at) AS year, COUNT(*) FROM shop.customers c GROUP BY EXTRACT(YEAR FROM c.created_at)
 pg|EXPLAIN SELECT id FROM shop.customers WHERE id = 3
 my|SHOW CREATE TABLE shop.orders
+all|SELECT country_upper FROM shop.customers
+all|SELECT id FROM shop.orders WHERE status IN ('new', 'paid')
+# ClickHouse
+ch|SELECT toStartOfMonth(created_at) AS month, count() AS n FROM shop.customers GROUP BY month ORDER BY month
+ch|SELECT country, uniqExact(id) FROM shop.customers FINAL PREWHERE id > 3 GROUP BY country ORDER BY country
+ch|SELECT c.id FROM shop.customers AS c ANY LEFT JOIN shop.orders AS o ON o.customer_id = c.id WHERE c.country = 'DE' ORDER BY c.id
+ch|SELECT id FROM shop.orders ORDER BY id LIMIT 1 BY id
+ch|SELECT number, count() FROM numbers(3) GROUP BY number ORDER BY number
+ch|SELECT name, type FROM system.columns WHERE database = 'shop' AND table = 'orders' ORDER BY name
+ch|SELECT id FROM shop.customers_all ORDER BY id LIMIT 3
+ch|SELECT country, id FROM shop.customers ORDER BY id LIMIT 3 WITH TIES
+ch|SELECT arrayJoin([1, 2]) AS x, countIf(country = 'DE') FROM shop.customers GROUP BY x ORDER BY x
+ch|SHOW TABLES FROM shop
+# SQLite
+li|SELECT strftime('%Y-%m', created_at) AS month, COUNT(*) FROM customers GROUP BY month ORDER BY month
+li|SELECT id FROM customers WHERE country = 'DE' AND customer_no <> 'email' ORDER BY id
+li|SELECT value FROM json_each('[1,2]')
+li|SELECT name FROM pragma_table_info('orders') ORDER BY cid
+li|SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name
+li|SELECT group_concat(id, ',') FROM customers WHERE id < 5
+all|SELECT id, status FROM shop.orders WHERE status = 'paid' ORDER BY status, id
+all|SELECT status, COUNT(status) FROM shop.orders GROUP BY status ORDER BY status

@@ -18,6 +18,11 @@ const RULES: [&str; 6] = [
     "finance.payment_data",
 ];
 
+/// `SQLite` has one schema, `main`.
+fn sqlite(sql: &str) -> String {
+    sql.replace("shop.", "main.").replace("finance.", "main.")
+}
+
 fn guard(engine: DatabaseEngine) -> Guard {
     let table = |schema: &str, name: &str, columns: &str| DbTable {
         schema: schema.into(),
@@ -25,7 +30,7 @@ fn guard(engine: DatabaseEngine) -> Guard {
         columns: columns.split(' ').map(|c| (c.to_owned(), "text".to_owned())).collect(),
         ..DbTable::default()
     };
-    let customers = "id customer_no email phone birthday password_hash country created_at";
+    let customers = "id customer_no email phone birthday password_hash country created_at email_lower country_upper";
     let mut tables = vec![
         table("shop", "customers", customers),
         table("shop", "orders", "id customer_id product_id status total created_at"),
@@ -55,19 +60,66 @@ fn guard(engine: DatabaseEngine) -> Guard {
             ..table("shop", "v_plain", "id status total")
         },
     ];
-    if engine == DatabaseEngine::Postgresql {
-        // PostgreSQL shows a view's text without backticks
-        tables[7].view = Some(" SELECT customers.id,\n    customers.email AS mail\n   FROM shop.customers;".into());
-        tables.push(DbTable {
-            parents: vec![("shop".into(), "customers".into())],
-            ..table("shop", "customers_part", customers)
-        });
+    let generated = [("email_lower", "lower(`email`)"), ("country_upper", "upper(country)")];
+    tables[0].generated = generated.map(|(c, e)| (c.to_owned(), e.to_owned())).to_vec();
+    let mut rules = RULES.map(str::to_owned).to_vec();
+    match engine {
+        DatabaseEngine::Postgresql => {
+            // PostgreSQL shows a view's text without backticks
+            tables[7].view = Some(" SELECT customers.id,\n    customers.email AS mail\n   FROM shop.customers;".into());
+            tables.push(DbTable {
+                parents: vec![("shop".into(), "customers".into())],
+                ..table("shop", "customers_part", customers)
+            });
+        }
+        DatabaseEngine::Clickhouse => {
+            rules.push("shop.people.contact".into());
+            tables.push(DbTable {
+                parents: vec![(String::new(), "customers".into())],
+                ..table("shop", "customers_all", customers)
+            });
+            tables.push(DbTable {
+                opaque: true,
+                ..table("shop", "everything", "id anything")
+            });
+            tables.push(DbTable {
+                view: Some("SELECT id, upper(email) AS m FROM shop.customers".into()),
+                target: Some(("shop".into(), "mv_rows".into())),
+                ..table("shop", "mv", "id m")
+            });
+            tables.push(table("shop", "mv_rows", "id m"));
+            tables.push(DbTable {
+                internal: true,
+                ..table("shop", ".inner.mv2", "id m")
+            });
+            tables.push(table("shop", "people", "id contact.email contact.city"));
+        }
+        DatabaseEngine::Sqlite => {
+            tables[7].view =
+                Some("CREATE VIEW v_contacts AS SELECT id, 'x' || c.'email' AS mail FROM 'customers' c".into());
+            tables[9].view = Some("CREATE VIEW v_unreadable AS SELECT [id] FROM customers".into());
+            tables[10].view = Some("CREATE VIEW v_plain (id, status) AS SELECT id, status FROM orders".into());
+            tables.push(DbTable {
+                definition: Some("CREATE VIRTUAL TABLE customers_fts USING fts5(mail, content='customers')".into()),
+                ..table("shop", "customers_fts", "mail")
+            });
+            tables.push(DbTable {
+                internal: true,
+                ..table("shop", "customers_fts_data", "id block")
+            });
+            for t in &mut tables {
+                t.schema = "main".into();
+                t.view = t.view.as_deref().map(sqlite);
+            }
+            rules = rules.iter().map(|r| sqlite(r)).collect();
+        }
+        _ => {}
     }
     let structure = DbStructure {
         tables,
         functions: ["mail_of".to_owned()].into(),
     };
-    let rules: Vec<DataRule> = RULES.iter().map(|r| DataRule::parse(r).unwrap()).collect();
+    let rules: Vec<DataRule> = rules.iter().map(|r| DataRule::parse(r).unwrap()).collect();
     Guard::new(engine, &structure, &rules, &Names::default())
 }
 
@@ -76,14 +128,26 @@ fn each(list: &str, check: impl Fn(DatabaseEngine, &Guard, &str)) {
         DatabaseEngine::Mysql,
         DatabaseEngine::Mariadb,
         DatabaseEngine::Postgresql,
+        DatabaseEngine::Clickhouse,
+        DatabaseEngine::Sqlite,
     ] {
         let guard = guard(engine);
-        let own = if engine.is_mysql() { "my" } else { "pg" };
+        let own = match engine {
+            DatabaseEngine::Postgresql => "pg",
+            DatabaseEngine::Clickhouse => "ch",
+            DatabaseEngine::Sqlite => "li",
+            _ => "my",
+        };
         let mut count = 0;
         for line in list.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let (tag, sql) = line.split_once('|').unwrap();
             if tag == "all" || tag == own {
-                check(engine, &guard, sql);
+                let sql = if engine == DatabaseEngine::Sqlite {
+                    sqlite(sql)
+                } else {
+                    sql.to_owned()
+                };
+                check(engine, &guard, &sql);
                 count += 1;
             }
         }
@@ -104,12 +168,16 @@ fn ways_to_excluded_data_are_refused() {
 
 #[test]
 fn usual_queries_keep_working() {
+    let refused = std::cell::RefCell::new(Vec::new());
     each(include_str!("data_rules/allowed.txt"), |engine, guard, sql| {
-        let checked = statement(sql, engine, Some(guard));
-        // accepted means unchanged: the rules never rewrite a statement
         let plain = statement(sql, engine, None).unwrap();
-        assert_eq!(checked.map_err(|e| format!("{engine:?} {sql}: {e:?}")), Ok(plain));
+        // accepted means unchanged: the rules never rewrite a statement
+        let checked = statement(sql, engine, Some(guard));
+        if checked.as_ref() != Ok(&plain) {
+            refused.borrow_mut().push(format!("{engine:?} {sql}: {checked:?}"));
+        }
     });
+    assert!(refused.borrow().is_empty(), "{:#?}", refused.borrow());
 }
 
 #[test]
@@ -123,7 +191,7 @@ fn views_and_partitions() {
     assert_eq!(g.open_columns("shop", "orders"), None);
     assert_eq!(
         g.open_columns("shop", "customers").unwrap(),
-        ["id", "customer_no", "country", "created_at"]
+        ["id", "customer_no", "country", "created_at", "country_upper"]
     );
 }
 

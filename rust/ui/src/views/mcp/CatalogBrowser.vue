@@ -17,7 +17,7 @@ import DSplitter from "../../components/data/DSplitter.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
 import DModal from "../../components/data/DModal.vue";
 import { api, onEngineEvent, type ApiModuleView, type DataRulesPending, type DataRulesView, type LogSourceView } from "../../lib/api";
-import { columnOf, inEveryTable, ruleTable, suggestedRule } from "../../lib/dataRules";
+import { canExcludeColumn, canExcludeTable, columnOf, inEveryTable, onlyHere, ruleTable, suggestedRule } from "../../lib/dataRules";
 import { useSettings } from "../../stores/settings";
 import DataRulesReview from "../../components/mcp/DataRulesReview.vue";
 import DataRuleSuggestions from "../../components/mcp/DataRuleSuggestions.vue";
@@ -76,6 +76,10 @@ const ruleOf = (name: string) => {
   const i = shownRules.value?.excluded[name];
   return i === undefined ? null : (shownRules.value?.rules[i] ?? null);
 };
+const engineOf = computed(() => store.server?.engine ?? "");
+/** No rule possible here (Redis: keys without a prefix, columns that are no hash fields)? */
+const tableRules = (name: string) => canExcludeTable(ruleTable(name, engineOf.value), engineOf.value) || ruleOf(name) !== null;
+const grantLabel = computed(() => (engineOf.value === "redis" ? "ACL Command" : "GRANT Statements"));
 const excludedColumns = (table: string, columns: { name: string }[]) => columns.filter((c) => ruleOf(`${table}.${c.name}`)).length;
 async function changeRules(team: boolean, add: string[], remove: string[]) {
   removing.value = null;
@@ -96,13 +100,14 @@ function ruleMenu(event: MouseEvent, qualifiedName: string, column?: string) {
     ]);
     return;
   }
-  const table = ruleTable(qualifiedName, store.server?.engine ?? "");
-  const offers = column === undefined ? [{ text: table, label: "Exclude Table" }] : [
-    { text: inEveryTable(column), label: `Exclude “${column}” in Every Table` },
-    { text: `${table}.${column}`, label: `Exclude Only in ${table}` },
+  const engine = store.server?.engine ?? "";
+  const table = ruleTable(qualifiedName, engine);
+  const offers = column === undefined ? [{ text: table, label: engine === "redis" ? "Exclude These Keys" : "Exclude Table" }] : [
+    { text: inEveryTable(column, engine), label: `Exclude “${column}” in Every ${engine === "redis" ? "Key" : "Table"}` },
+    { text: onlyHere(table, column, engine), label: `Exclude Only in ${table}` },
   ];
   // the better one first: a column that moves to another table takes the rule along
-  if (column !== undefined && suggestedRule(table, column) !== offers[0]?.text) offers.reverse();
+  if (column !== undefined && suggestedRule(table, column, engine) !== offers[0]?.text) offers.reverse();
   const items = (team: boolean): MenuItem[] => offers.map((o) => ({ label: o.label, icon: () => h(DIcon, { name: "lock", size: 12 }), tip: o.text, action: () => void changeRules(team, [o.text], []) }));
   openMenuBelow(event.currentTarget as HTMLElement, [
     { header: "For the team (saved in the connection)" },
@@ -192,10 +197,10 @@ function statusText(server: CatalogServer): string {
 }
 function more(event: MouseEvent, server: CatalogServer) {
   openMenuBelow(event.currentTarget as HTMLElement, [
-    ...(shownRules.value
+    ...(shownRules.value && server.engine !== "sqlite"
       ? [
           {
-            label: "Copy GRANT Statements",
+            label: `Copy ${grantLabel.value}`,
             tip: "For a database user that may read only what the data rules leave open – the safest protection. MoleCP never runs them",
             action: server.overview?.access ? () => void copyGrants(server.id) : undefined,
           },
@@ -344,10 +349,10 @@ function addToGlossary(table: string) {
         </div>
         <div v-if="suggestions.length" class="d-row">
           <span class="d-warn-text"><DIcon name="lock" :size="13" /></span>
-          <span class="d-grow">{{ suggestions.length }} column{{ suggestions.length === 1 ? " looks" : "s look" }} like personal data and {{ suggestions.length === 1 ? "is" : "are" }} open to AI assistants.</span>
+          <span class="d-grow">{{ suggestions.length }} {{ engineOf === "redis" ? "field" : "column" }}{{ suggestions.length === 1 ? " looks" : "s look" }} like personal data and {{ suggestions.length === 1 ? "is" : "are" }} open to AI assistants.</span>
           <button class="d-btn" @click="suggesting = true">Review…</button>
         </div>
-        <div v-if="copied" class="d-row d-muted"><DIcon name="check" :size="13" />GRANT statements copied.</div>
+        <div v-if="copied" class="d-row d-muted"><DIcon name="check" :size="13" />{{ grantLabel }} copied.</div>
       </div>
       <template v-if="store.schema && store.schema.server === store.server.id">
         <template v-if="store.schema.access">
@@ -376,7 +381,7 @@ function addToGlossary(table: string) {
                   <td class="d-num" style="text-align: right">{{ t.view || t.rows === null ? "" : t.rows.toLocaleString("en-US") }}</td>
                   <td class="d-num" style="text-align: right">{{ t.columns.length }}</td>
                   <td v-if="shownRules">
-                    <button class="rule-cell" :class="{ off: ruleOf(t.qualifiedName) }" :aria-label="`AI access of ${t.qualifiedName}`" @click.stop="ruleMenu($event, t.qualifiedName)">
+                    <button v-if="tableRules(t.qualifiedName)" class="rule-cell" :class="{ off: ruleOf(t.qualifiedName) }" :aria-label="`AI access of ${t.qualifiedName}`" @click.stop="ruleMenu($event, t.qualifiedName)">
                       <DIcon :name="ruleOf(t.qualifiedName) ? 'lock' : 'eye'" :size="12" />{{ ruleOf(t.qualifiedName) ? "Excluded" : "Allowed" }}
                       <span v-if="!ruleOf(t.qualifiedName) && excludedColumns(t.qualifiedName, t.columns)" class="d-caption">{{ excludedColumns(t.qualifiedName, t.columns) }} excluded</span>
                       <DIcon name="chevron-down" :size="9" />
@@ -411,7 +416,7 @@ function addToGlossary(table: string) {
                       <td>{{ c.name }}</td>
                       <td class="d-muted d-mono">{{ c.type }}</td>
                       <td v-if="shownRules">
-                        <button class="rule-cell" :class="{ off: ruleOf(`${store.table.qualifiedName}.${c.name}`) || ruleOf(store.table.qualifiedName) }" :aria-label="`AI access of ${c.name}`" @click="ruleMenu($event, store.table.qualifiedName, c.name)">
+                        <button v-if="canExcludeColumn(c.type, engineOf)" class="rule-cell" :class="{ off: ruleOf(`${store.table.qualifiedName}.${c.name}`) || ruleOf(store.table.qualifiedName) }" :aria-label="`AI access of ${c.name}`" @click="ruleMenu($event, store.table.qualifiedName, c.name)">
                           <template v-if="ruleOf(`${store.table.qualifiedName}.${c.name}`)"><DIcon name="lock" :size="12" />Excluded <span class="d-caption">{{ ruleOf(`${store.table.qualifiedName}.${c.name}`)?.team ? "team" : "this computer" }}</span></template>
                           <template v-else-if="ruleOf(store.table.qualifiedName)"><DIcon name="lock" :size="12" />Excluded <span class="d-caption">whole table</span></template>
                           <template v-else><DIcon name="eye" :size="12" />Allowed</template>

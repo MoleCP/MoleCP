@@ -58,7 +58,9 @@ impl Server {
         self.admin(
             "CREATE SCHEMA shop; CREATE SCHEMA finance;
              CREATE TABLE shop.customers (id int PRIMARY KEY, customer_no varchar(32), email varchar(190), phone varchar(40),
-               birthday date, password_hash char(40), country char(2), created_at timestamp NULL);
+               birthday date, password_hash char(40), country varchar(2), created_at timestamp NULL,
+               email_lower varchar(190) GENERATED ALWAYS AS (lower(email)) STORED,
+               country_upper varchar(8) GENERATED ALWAYS AS (upper(country)) STORED);
              CREATE TABLE shop.orders (id int PRIMARY KEY, customer_id int, product_id int, status varchar(20),
                total numeric(10,2), created_at timestamp NULL);
              CREATE TABLE shop.products (id int PRIMARY KEY, name varchar(80), price numeric(10,2));
@@ -80,7 +82,7 @@ impl Server {
             let country = ["DE", "AT", "CH"][i % 3];
             let status = ["new", "paid", "shipped"][i % 3];
             rows += &format!(
-                "INSERT INTO shop.customers VALUES ({i}, 'C-{i}', 'x', 'x', '1980-01-01', 'x', '{country}', '2026-01-{:02} 10:00:00');
+                "INSERT INTO shop.customers (id, customer_no, email, phone, birthday, password_hash, country, created_at) VALUES ({i}, 'C-{i}', 'x', 'x', '1980-01-01', 'x', '{country}', '2026-01-{:02} 10:00:00');
                  INSERT INTO shop.orders VALUES ({i}, {}, {}, '{status}', {i}.5, '2026-02-{:02} 10:00:00');
                  INSERT INTO shop.newsletter VALUES ({i}, 'n{i}@example.com', 'a');
                  INSERT INTO finance.invoices VALUES ({i}, {i}, 'x', {i}, NULL);
@@ -108,6 +110,10 @@ impl Server {
              UPDATE finance.invoices SET iban = MD5(CONCAT('i{salt}', id));
              UPDATE finance.payment_data SET card = SUBSTRING(MD5(CONCAT('c{salt}', id)), 1, 16);"
         ));
+        if self.engine == "postgresql" {
+            // the plan of an EXPLAIN depends on the size of the table, which grows with every UPDATE
+            self.admin("VACUUM FULL ANALYZE");
+        }
     }
 }
 
@@ -225,7 +231,7 @@ fn data_rules_end_to_end() {
     };
     let page = ask(json!({"op": "browse", "server": "dbsrv", "table": table, "limit": 2, "order": "id"}));
     assert!(
-        text(&page).starts_with("id\tcustomer_no\tcountry\tcreated_at\n"),
+        text(&page).starts_with("id\tcustomer_no\tcountry\tcreated_at\tcountry_upper\n"),
         "{}",
         text(&page)
     );

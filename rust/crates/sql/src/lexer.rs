@@ -270,6 +270,7 @@ pub fn tokens(text: &str, engine: DatabaseEngine) -> Vec<SqlToken> {
 /// `tokens` on UTF-16 code units.
 pub fn tokens_utf16(u: &[u16], engine: DatabaseEngine) -> Vec<SqlToken> {
     let mysql = engine.is_mysql();
+    let backticks = mysql || matches!(engine, DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite);
     let n = u.len();
     let mut tokens: Vec<SqlToken> = Vec::new();
     let mut i = 0;
@@ -324,7 +325,7 @@ pub fn tokens_utf16(u: &[u16], engine: DatabaseEngine) -> Vec<SqlToken> {
                 continue;
             }
         }
-        if c == QUOTE || c == DQUOTE || (mysql && c == BACKTICK) {
+        if c == QUOTE || c == DQUOTE || (backticks && c == BACKTICK) {
             let start = i;
             i += 1;
             while i < n {

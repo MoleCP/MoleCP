@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use molecp_catalog::catalog::{CatalogColumn, CatalogTable, ServerSchema, Timestamp};
 use molecp_core::models::DatabaseEngine;
+use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::mongo;
 use molecp_sql::redis::{self, Command, Reply};
 use molecp_sql::structure::{Column, Key, TableStructure};
@@ -93,7 +94,7 @@ fn redis_catalog(connection: &DatabaseConnection) -> Result<(Vec<CatalogTable>, 
     let mut notes = Vec::new();
     for db in databases.iter().take(16) {
         let schema = format!("db{db}");
-        let (keys, complete) = scan_keys(connection, &schema, "*", redis::BROWSE_MAX_KEYS)?;
+        let (keys, complete) = scan_keys(connection, &schema, "*", redis::BROWSE_MAX_KEYS, None)?;
         if !complete {
             notes.push(format!(
                 "{schema}: only the first {} keys were grouped – counts are a sample",
@@ -182,12 +183,14 @@ fn redis_databases(connection: &DatabaseConnection) -> Result<Vec<u32>, String> 
     Ok(databases)
 }
 
-/// `SCAN` rounds until `want` distinct keys or the end; `true` = the whole key space was scanned.
+/// `SCAN` rounds until `want` distinct keys or the end; `true` = the whole key space was scanned. `guard`: keys an AI
+/// assistant may not see are passed over (ADR 0083).
 fn scan_keys(
     connection: &DatabaseConnection,
     schema: &str,
     pattern: &str,
     want: usize,
+    guard: Option<&KeyGuard>,
 ) -> Result<(Vec<Vec<u8>>, bool), String> {
     let mut cursor = "0".to_owned();
     let mut keys: Vec<Vec<u8>> = Vec::new();
@@ -201,7 +204,7 @@ fn scan_keys(
         let (next, shown) = redis::scan_reply(reply).ok_or("unexpected SCAN reply")?;
         for key in shown {
             let bytes = redis::key_bytes(&key);
-            if seen.insert(bytes.clone()) {
+            if guard.is_none_or(|g| g.key_open(&bytes)) && seen.insert(bytes.clone()) {
                 keys.push(bytes);
             }
         }
@@ -217,7 +220,8 @@ fn scan_keys(
 }
 
 /// One page of the key browser: keys matching the pattern (the filter, if any, replaces the group's pattern),
-/// sorted by key, with type, TTL, size, memory and a preview of the value. `true` = there may be more.
+/// sorted by key, with type, TTL, size, memory and a preview of the value. `true` = there may be more. `guard`: for an AI
+/// assistant – without excluded keys, and without the preview of a value with excluded fields.
 pub fn redis_page(
     connection: &DatabaseConnection,
     schema: &str,
@@ -225,9 +229,10 @@ pub fn redis_page(
     descending: bool,
     offset: usize,
     limit: usize,
+    guard: Option<&KeyGuard>,
 ) -> Result<(TabularResult, bool), String> {
     let want = offset.saturating_add(limit).saturating_add(1);
-    let (mut keys, complete) = scan_keys(connection, schema, pattern, want.min(redis::BROWSE_MAX_KEYS))?;
+    let (mut keys, complete) = scan_keys(connection, schema, pattern, want.min(redis::BROWSE_MAX_KEYS), guard)?;
     keys.sort();
     if descending {
         keys.reverse();
@@ -247,7 +252,8 @@ pub fn redis_page(
             second.push(c);
             second.len() - 1
         });
-        let preview = redis::preview_command(key, kind).map(|c| {
+        let shown = guard.is_none_or(|g| !g.has_hidden_fields(key));
+        let preview = redis::preview_command(key, kind).filter(|_| shown).map(|c| {
             second.push(c);
             second.len() - 1
         });
@@ -289,7 +295,7 @@ pub fn redis_count(connection: &DatabaseConnection, schema: &str, pattern: &str)
             .ok_or_else(|| "DBSIZE failed".into());
     }
     let max = redis::SCAN_MAX_ROUNDS * redis::SCAN_COUNT;
-    let (keys, complete) = scan_keys(connection, schema, pattern, max)?;
+    let (keys, complete) = scan_keys(connection, schema, pattern, max, None)?;
     Ok(if complete {
         keys.len().to_string()
     } else {
