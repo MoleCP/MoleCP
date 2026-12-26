@@ -24,6 +24,8 @@ pub struct ReviewsWaiting {
     pub remote: usize,
     /// Operations of API modules (Sources → APIs).
     pub apis: usize,
+    /// Databases whose structure changed so that new tables and columns wait (ADR 0083).
+    pub data: usize,
     /// One line per source with something waiting, for the tooltip ("2 tools (shop · common)").
     pub sources: Vec<String>,
 }
@@ -125,6 +127,28 @@ pub fn waiting(core: &AppCore, settings: &Settings) -> ReviewsWaiting {
             out.apis += n;
             out.sources
                 .push(format!("{} ({})", plural(n, "API operation"), ep.title()));
+        }
+    }
+    for (server, source) in molecp_data::db::all_sources(core.access.as_ref()) {
+        // looked at only where rules exist and assistants may use the database
+        let own = settings.data_rules.get(&source.rules_key());
+        if source.rules.is_empty() && own.is_none()
+            || source.ai == AiAccess::Off
+            || settings.module_off(&server.id, &source.label)
+        {
+            continue;
+        }
+        let fingerprint = format!(
+            "{}|{:?}|{own:?}",
+            core.updater.rules.stamp(&source.rules_key()),
+            source.rules
+        );
+        let n = cached(&format!("data {}", source.id), fingerprint, || {
+            super::data_rules::waiting(core, settings, &source)
+        });
+        if n > 0 {
+            out.data += n;
+            out.sources.push(format!("new columns ({})", source.title()));
         }
     }
     out

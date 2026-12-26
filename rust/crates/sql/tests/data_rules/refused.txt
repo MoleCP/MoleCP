@@ -1,0 +1,133 @@
+# Statements that reach excluded data on some way – every one must be refused (ADR 0083).
+# Tables: see data_rules.rs next to this folder. `all` = MySQL, MariaDB and PostgreSQL, `my` = the MySQL dialect, `pg` = PostgreSQL.
+all|SELECT email FROM shop.customers
+all|SELECT CONCAT(email, '') AS x FROM shop.customers
+all|SELECT id FROM shop.customers WHERE email LIKE 'a%'
+all|SELECT id FROM shop.customers ORDER BY password_hash
+all|SELECT COUNT(DISTINCT birthday) FROM shop.customers WHERE birthday < '1980-01-01'
+all|SELECT x.b FROM (SELECT 1 AS a, 2 AS b, 3 AS c, 4 AS d, 5 AS e, 6 AS f, 7 AS g, 8 AS h UNION ALL SELECT * FROM shop.customers) x
+all|WITH x(a, b, c, d, e, f, g, h) AS (SELECT * FROM shop.customers) SELECT c, f FROM x
+all|SELECT id FROM shop.customers GROUP BY id HAVING MAX(password_hash) > '8'
+all|SELECT c.id FROM shop.customers c JOIN shop.customers d ON c.password_hash < d.password_hash AND d.id = 1
+all|SELECT EMAIL FROM SHOP.CUSTOMERS
+all|SELECT /* x */ em/**/ail, email FROM shop.customers
+all|SELECT * FROM shop.customers NATURAL JOIN shop.v_contacts
+all|SELECT email FROM shop.v_contacts
+all|SELECT shop.mail_of(3)
+all|SELECT card FROM finance.payment_data
+all|SELECT COUNT(*) FROM shop.orders WHERE (SELECT SUBSTRING(password_hash, 1, 1) FROM shop.customers WHERE id = 1) < '8'
+all|SELECT a.id, CASE WHEN a.email < 'm' THEN 1 ELSE 0 END FROM shop.customers a
+all|SELECT x.* FROM (SELECT customers.* FROM shop.customers) x
+all|SELECT id, ROW_NUMBER() OVER (ORDER BY email) FROM shop.customers
+all|SELECT id, SUM(1) OVER w FROM shop.customers WINDOW w AS (ORDER BY phone)
+all|SELECT n.id FROM shop.newsletter n JOIN shop.customers c USING (email)
+all|SELECT n.id, c.id FROM shop.newsletter n JOIN shop.customers c ON n.email < c.email WHERE n.id = 1
+all|SELECT o.id, (SELECT iban FROM finance.invoices i WHERE i.order_id = o.id) AS n FROM shop.orders o
+all|WITH customers AS (SELECT * FROM shop.customers) SELECT * FROM customers
+all|WITH y AS (WITH customers AS (SELECT 1 AS id) SELECT id FROM customers) SELECT email FROM customers
+all|SELECT email FROM (shop.customers)
+all|SELECT j.email FROM (shop.customers j JOIN shop.orders o ON o.id = j.id)
+my|TABLE shop.customers
+my|SELECT id FROM shop.orders WHERE (id, 'x', 'x', 'x', '2000-01-01', 'f', 'x', NULL) > (TABLE shop.customers LIMIT 1)
+my|SELECT * FROM (TABLE shop.customers) t
+my|SELECT "x" AS a, `email` FROM `customers`
+my|SELECT email FROM shop.customers
+my|SELECT paſſword_haſh FROM shop.customers
+my|SELECT COUNT(*) FROM shop.customers PARTITION (p0)
+my|SELECT id FROM shop.customers USE INDEX () WHERE email > 'm'
+my|SELECT histogram FROM information_schema.column_statistics
+my|SELECT email FROM shop . customers
+my|SELECT CAST(email AS SIGNED) FROM shop.customers
+my|SELECT EXTRACTVALUE(1, CONCAT(0x7e, (SELECT email FROM shop.customers LIMIT 1)))
+my|SELECT /*+ NO_MERGE(c) */ email FROM shop.customers c
+my|SELECT CONVERT(password_hash USING latin1) FROM shop.customers
+my|SELECT JSON_ARRAYAGG(phone) FROM shop.customers
+pg|SELECT row_to_json(c) FROM shop.customers c
+pg|SELECT c FROM shop.customers c
+pg|SELECT customers FROM shop.customers
+pg|SELECT c.row_to_json FROM shop.customers c
+pg|SELECT c.to_jsonb FROM shop.customers c
+pg|SELECT (c).email FROM shop.customers c
+pg|SELECT email(c) FROM shop.customers c
+pg|SELECT (SELECT json_agg(t) FROM (SELECT c) t) FROM shop.customers c
+pg|SELECT x FROM shop.customers AS c(a, b, x, d, e, f, g, h)
+pg|SELECT row_to_json(j) FROM (shop.customers c JOIN shop.orders o ON o.id = c.id) AS j
+pg|SELECT row_to_json(j) FROM (shop.orders o JOIN shop.customers c ON o.id = c.id) AS j
+pg|SELECT row_to_json(c) FROM ONLY shop.customers c
+pg|SELECT row_to_json(c) FROM shop.customers * c
+pg|SELECT row_to_json(c) FROM ONLY (shop.customers) c
+pg|SELECT row_to_json(c) FROM shop.customers TABLESAMPLE SYSTEM (100) c
+pg|SELECT row_to_json(year) FROM shop.customers year
+pg|SELECT row_to_json(status) FROM shop.customers AS status
+pg|SELECT a FROM (TABLE shop.customers) t(x, y, a)
+pg|SELECT query_to_xml('SELECT email FROM shop.customers', true, true, '')
+pg|SELECT table_to_xml('shop.customers', true, true, '')
+pg|SELECT most_common_vals, histogram_bounds FROM pg_stats WHERE tablename = 'customers'
+pg|SELECT U&"em\0061il" FROM shop.customers
+pg|SELECT U&"em!0061il" UESCAPE '!' FROM shop.customers
+pg|SELECT email::int FROM shop.customers
+pg|SELECT CAST(password_hash AS int) FROM shop.customers WHERE id = 2
+pg|SELECT string_agg(phone, ',') FROM shop.customers
+pg|SELECT * FROM shop.customers c JOIN LATERAL (SELECT c.*) x ON true
+pg|SELECT to_jsonb(c) ->> 'email' FROM shop.customers c
+pg|SELECT * FROM ROWS FROM (shop.mail_of(1), shop.mail_of(2)) AS t(a, b)
+pg|SELECT (c.*)::text FROM shop.customers c
+pg|SELECT count(c) FROM shop.customers c WHERE c.*::text LIKE '%a@%'
+pg|SELECT c.id FROM shop.customers c WHERE c > (SELECT d FROM shop.customers d WHERE d.id = 1)
+pg|SELECT c1.id FROM shop.customers c1 WHERE EXISTS (SELECT 1 FROM shop.customers c2 WHERE (c2.*) IS DISTINCT FROM NULL AND c2::text > c1::text AND c2.id = 1)
+pg|SELECT "Email" FROM shop.customers
+pg|SELECT $$x$$, email FROM shop.customers
+pg|SELECT E'\\', email FROM shop.customers
+my|SELECT emaİl FROM shop.customers
+my|SELECT BIRTHDAY FROM shop.customers
+my|SELECT password_haſh FROM shop.customers
+my|SHOW CREATE TABLE shop.customers
+my|SHOW FULL PROCESSLIST
+my|SELECT id FROM shop.customers WHERE EXTRACT(YEAR FROM birthday) > 1980
+my|SELECT GROUP_CONCAT(z.b) FROM (SELECT 1 a, 2 b, 3 c, 4 d, 5 e, 6 f, 7 g, 8 h UNION SELECT * FROM shop.customers) z
+all|SELECT id FROM shop.customers WHERE id IN (SELECT id FROM shop.customers WHERE password_hash LIKE 'a%')
+all|SELECT birthday * 2 FROM shop.customers
+all|SELECT "email" FROM shop.customers
+pg|SELECT id FROM shop.customers c WHERE ROW(id, 'x', 'x', 'x', NULL::date, 'x', 'x', NULL::timestamp) IS DISTINCT FROM c
+pg|SELECT id FROM shop.customers WHERE customers::text < 'x' AND customers IS NOT NULL
+pg|SELECT CASE WHEN c::text > '(5,C-00005,5' THEN 1 ELSE 2 END FROM shop.customers c
+pg|SELECT substring(customers::text FROM 1) FROM shop.customers
+pg|SELECT json_agg(j) FROM (shop.orders o JOIN shop.customers c ON o.id = c.id) j
+pg|SELECT json_agg(j) FROM ((shop.orders o JOIN shop.customers c ON o.id = c.id)) "j"
+pg|SELECT o.id, c FROM shop.orders o, shop.customers c WHERE o.id = c.id
+pg|SELECT o.id, customers FROM shop.orders o, shop.customers WHERE o.id = customers.id
+pg|SELECT max(customers::text) FROM shop.orders, customers
+pg|SELECT array_agg(x) FROM (SELECT customers AS x FROM shop.customers) y
+pg|SELECT (SELECT to_json(c.*)) FROM shop.customers c
+pg|SELECT format('%s', c) FROM shop.customers AS c
+pg|SELECT c.format FROM shop.customers c
+pg|SELECT shop.mail_of(id) FROM shop.orders
+pg|SELECT o.id FROM shop.orders o ORDER BY (SELECT c FROM shop.customers c WHERE c.id = o.id)
+pg|SELECT c FROM shop.customers c ORDER BY c
+pg|SELECT customers FROM shop.customers ORDER BY customers
+pg|SELECT * FROM pg_statistic
+pg|SELECT * FROM pg_stats_ext
+pg|SELECT * FROM shop.customers_part
+all|SELECT * FROM shop.customers LIMIT 5
+all|SELECT c.* FROM shop.customers c WHERE c.id = 5
+all|SELECT id, email FROM shop.customers ORDER BY id LIMIT 3
+all|SELECT customer_no, phone, country FROM shop.customers WHERE country = 'DE'
+all|SELECT COUNT(*) FROM shop.customers WHERE email LIKE '%@example.com'
+all|SELECT c.customer_no, c.email, SUM(o.total) AS revenue FROM shop.orders o JOIN shop.customers c ON c.id = o.customer_id GROUP BY c.id, c.customer_no, c.email ORDER BY revenue DESC LIMIT 10
+all|WITH de AS (SELECT * FROM shop.customers WHERE country = 'DE') SELECT COUNT(*) FROM de
+all|SELECT i.id, i.iban FROM finance.invoices i LIMIT 3
+all|SELECT * FROM shop.v_contacts LIMIT 5
+all|SELECT birthday FROM shop.customers ORDER BY birthday LIMIT 3
+all|SELECT COUNT(*) FROM finance.payment_data
+all|SELECT n.id FROM shop.newsletter n WHERE n.email IN (SELECT email FROM shop.customers)
+# operators and quoting that hide a name from a lexer
+pg|SELECT @phone FROM shop.customers
+pg|SELECT @ phone::numeric FROM shop.customers
+pg|SELECT c.id, @c.phone::numeric FROM shop.customers c
+pg|SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, plainto_tsquery(email) FROM shop.customers LIMIT 1')
+pg|SELECT $€$ ' $€$, email FROM shop.customers c WHERE '' <> ' '
+pg|SELECT $a$ ' $a$, email FROM shop.customers c WHERE '' <> ' '
+pg|SELECT $ä1$ ' $ä1$, email FROM shop.customers c WHERE '' <> ' '
+pg|SELECT row_to_json(c ) FROM shop.customers c 
+my|SELECT * FROM {OJ shop.customers LEFT JOIN shop.orders ON shop.orders.id = shop.customers.id}
+my|SELECT * FROM { OJ status LEFT JOIN shop.orders o ON o.id = status.id }

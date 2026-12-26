@@ -27,7 +27,7 @@ const section = computed<SourcesSection>({
 });
 // the sections with reviews waiting carry their count (the same numbers as the sidebar badge); "To Review" collects
 // them in one list and shows only while something waits – or while it is the open section (no jump after Confirm)
-const waiting = computed(() => (st.status ? st.status.reviews.remote + st.status.reviews.apis : 0));
+const waiting = computed(() => (st.status ? st.status.reviews.remote + st.status.reviews.apis + st.status.reviews.data : 0));
 const options = computed<{ value: SourcesSection; label: string; count?: number }[]>(() => [
   ...(waiting.value || section.value === "review" ? [{ value: "review" as const, label: "To Review", count: waiting.value }] : []),
   { value: "remote", label: "Remote Servers", count: st.status?.reviews.remote },
@@ -45,7 +45,7 @@ const off = computed(() => !st.settings?.mcpEnabled);
       <Segmented v-model="section" :options="options" />
       <span class="muted ellipsis">{{
         section === "review"
-          ? "New and changed tools and API operations of the sources you use – nothing is offered to AI assistants before you review it."
+          ? "New and changed tools, API operations and database columns of the sources you use – nothing is offered to AI assistants before you review it."
           : section === "remote"
           ? "Remote MCP servers of your connections: MoleCP passes their tools on to your AI assistant – only reviewed tools, and read-only by default."
           : section === "apis"

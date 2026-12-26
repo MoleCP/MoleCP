@@ -389,6 +389,20 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
   - Editors run all chats in one program: a new message or a finished answer in one chat ends the access of the others too, and they ask again.
   - The hooks are entries in the assistant's own hook or settings file (a backup is kept); **Reset** removes them.
 
+### Exclude tables and columns
+
+Some data is none of an assistant's business. **AI Assistants → Data Catalog** shows for every table and column of a MySQL, MariaDB or PostgreSQL database whether assistants may read it – click **Allowed** to exclude it:
+
+- **In Every Table** excludes each column of that name, also in tables that are added later. **Only in …** is meant for common names like `name`.
+- **For the team** saves the rule in the connection, so it is part of exports. **Only on this computer** adds a rule for you. You can also edit the team's list in Connections → the database module → **Excluded for AI**, one `schema.table` or `schema.table.column` per line (`*` = any).
+- Assistants do not see excluded names in the catalog; they are only told that some columns are not available. A query that uses one is refused, also in a filter, with `SELECT *`, through a view or through a function of your own. MoleCP never sends masked values, because a filter on them would give wrong numbers. The Activity page shows such a query as **Excluded**, with the rule.
+- **An excluded column has disappeared**: when it was moved or renamed, no rule fits the new place. Until you clicked **Review…** and decided, assistants cannot read any table or column that is new since then. The notice is in the Data Catalog and in **Sources → To Review**. **New tables and columns wait for my review** in the module makes this the rule for everything new.
+- **n columns look like personal data** suggests rules by column name. No values are read.
+- This prevents accidental access. The safest way is a database user that may read only what it should: **⋯ → Copy GRANT Statements** prepares the statements for your administrator.
+- Not covered: copies of the data in text or JSON columns, in files and logs you share, or behind remote MCP servers.
+
+For APIs, list field names under **Hide fields** in the API module (`iban`, or `customer.email`): they are taken out of every answer, and requests that filter or sort by them are refused.
+
 ### Glossary
 
 **AI Assistants → Glossary** (shown while AI assistants are allowed) explains the words your team uses in questions: what a term means, which tables hold the data and instructions for the assistant (with **Apply to every question** they become team rules). The servers that have a table are found in your data catalog, so a moved table needs no change.

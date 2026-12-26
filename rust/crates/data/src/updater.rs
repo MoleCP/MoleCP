@@ -12,6 +12,7 @@ use molecp_core::models::{DatabaseSource, ServerEntry};
 
 use crate::access::{SecretAccess, TunnelInfo, TunnelStatus};
 use crate::catalog_store::{self, CatalogStore};
+use crate::data_rules::{DataRuleStore, Rules};
 use crate::db::{self, DatabaseConnection};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -57,6 +58,8 @@ struct UpdaterState {
 /// Shared by the Data tab, the MCP control socket and the tunnel connect hook.
 pub struct CatalogUpdater {
     pub store: CatalogStore,
+    /// Data rules for AI assistants (ADR 0083): the confirmed structures, next to the catalogs.
+    pub rules: DataRuleStore,
     state: Mutex<UpdaterState>,
     on_change: Mutex<Option<ChangeHandler>>,
 }
@@ -72,6 +75,7 @@ impl std::fmt::Debug for CatalogUpdater {
 impl CatalogUpdater {
     pub fn new(store: CatalogStore) -> Arc<Self> {
         Arc::new(Self {
+            rules: DataRuleStore::new(store.dir.with_file_name("data-rules")),
             store,
             state: Mutex::new(UpdaterState::default()),
             on_change: Mutex::new(None),
@@ -341,6 +345,13 @@ impl CatalogUpdater {
         }
         match db::database_connection(app, secrets, server, source, interactive) {
             Ok(connection) => {
+                // a disappeared column shows up right after connecting, not at an assistant's next statement
+                if let Ok(Some(rules)) = Rules::of(&app.settings(), source) {
+                    let (this, id, look) = (Arc::clone(self), source.rules_key(), connection.clone());
+                    std::thread::spawn(move || {
+                        let _ = this.rules.guard(&id, &rules, &look, None); // a failure refuses the statement itself
+                    });
+                }
                 self.update(&source.id, connection, force);
             }
             Err(error) => self.note_failure(&source.id, &error.message),

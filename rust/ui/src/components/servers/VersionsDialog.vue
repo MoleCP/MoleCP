@@ -139,6 +139,7 @@ async function restore() {
                 <span class="small" :class="STATE[c.state].cls">{{ STATE[c.state].text }}</span>
                 <span class="muted small ellipsis grow">{{ labels(c) }}</span>
               </button>
+              <span v-for="r in c.risks" :key="r" class="orange small row"><Icon name="shield" :size="12" />{{ r }}</span>
               <YamlDiff v-if="open.has(`${c.state} ${c.name}`)" :lines="c.lines" />
             </div>
             <p v-if="comparison.reordered" class="muted small">The order of the connections changes.</p>

@@ -88,3 +88,4 @@ Format: `NNNN-title.md` with **Status**, **Context**, **Decision**, **Consequenc
 | 0080 | "Explain" button: `check_select` → fixed prefix → `check`, never `ANALYZE`, plan as grid or text with the full scans it names |
 | 0081 | Frontend tests: `@playwright/test` for pure logic and every page against the mocks, a step of the Linux CI job; `cargo audit` / `npm audit` weekly and on lock file changes, not required |
 | 0082 | Earlier versions of connections.yaml: every write keeps the state before it (newest 20, reason, byte for byte), compare and Restore in Connections → Versions…; no copy = no save; device settings are not part of it |
+| 0083 | Data rules: `exclude` on MySQL / MariaDB / PostgreSQL modules and `exclude-fields` on API modules – tables, columns and fields AI assistants never read; token check without a parser, refuse never mask, structure read before every statement, new items wait when an excluded one disappears, file version 2 |

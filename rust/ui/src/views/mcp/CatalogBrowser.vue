@@ -3,20 +3,24 @@
 // estimates, columns; Connect, Update Now, delete, show the file, database login, "Add to Glossary". Remote MCP
 // servers too (their tables come from the reviewed tools – no database login).
 // "Connect" right here: before, Update Now was only disabled while the tunnel was down (2026-11-26).
-import { computed, onMounted, ref } from "vue";
-import { openMenuBelow } from "../../components/data/menu";
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { openMenuBelow, type MenuItem } from "../../components/data/menu";
 import { dateText, engineTitle } from "../../components/data/dataFormat";
 import { vDtip } from "../../components/data/tooltip";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { goTo } from "../../stores/navigation";
 import { titleOf, useGlossary } from "../../stores/mcpGlossary";
-import type { CatalogServer } from "../../lib/api-data";
+import { copyText, type CatalogServer } from "../../lib/api-data";
 import { isMac } from "../../lib/platform";
 import DIcon from "../../components/data/DIcon.vue";
 import DSplitter from "../../components/data/DSplitter.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
 import DModal from "../../components/data/DModal.vue";
-import { api, type ApiModuleView, type LogSourceView } from "../../lib/api";
+import { api, onEngineEvent, type ApiModuleView, type DataRulesPending, type DataRulesView, type LogSourceView } from "../../lib/api";
+import { columnOf, inEveryTable, ruleTable, suggestedRule } from "../../lib/dataRules";
+import { useSettings } from "../../stores/settings";
+import DataRulesReview from "../../components/mcp/DataRulesReview.vue";
+import DataRuleSuggestions from "../../components/mcp/DataRuleSuggestions.vue";
 import ApiCatalog from "./ApiCatalog.vue";
 import LogCatalogView from "./LogCatalogView.vue";
 
@@ -31,6 +35,92 @@ onMounted(() => {
   void loadApis();
   void loadLogs();
 });
+
+// Data rules (ADR 0083): which tables and columns AI assistants never read – set right where they are listed.
+const st = useSettings();
+const rules = ref<DataRulesView | null>(null);
+const review = ref<DataRulesPending | null>(null);
+const suggesting = ref(false);
+const copied = ref(false);
+const removing = ref<{ text: string; team: boolean; matches: number } | null>(null);
+const shownRules = computed(() => (rules.value?.supported && rules.value.source === store.serverId ? rules.value : null));
+async function loadRules() {
+  const server = store.server;
+  if (!server || server.kind === "mcp") {
+    rules.value = null;
+    return;
+  }
+  try {
+    const view = await api.dataRules(server.id);
+    if (store.serverId === server.id) rules.value = view;
+  } catch {
+    rules.value = null; // a catalog whose connection is gone has no rules
+  }
+}
+watch([() => store.serverId, () => store.schema, () => st.status?.reviews.data], () => void loadRules(), { immediate: true });
+const stopEvents = onEngineEvent((e) => {
+  if (e.kind === "connectionsChanged") void loadRules();
+});
+onBeforeUnmount(stopEvents);
+const suggestions = computed(() => {
+  const ignored = st.ui("dataRulesIgnored")?.[store.serverId ?? ""] ?? [];
+  return (shownRules.value?.suggestions ?? []).filter((c) => !ignored.includes(columnOf(c.name).toLowerCase()));
+});
+function dismissSuggestions() {
+  const id = store.serverId ?? "";
+  const all = st.ui("dataRulesIgnored") ?? {};
+  st.setUi("dataRulesIgnored", { ...all, [id]: [...(all[id] ?? []), ...suggestions.value.map((c) => columnOf(c.name).toLowerCase())] });
+  suggesting.value = false;
+}
+const ruleOf = (name: string) => {
+  const i = shownRules.value?.excluded[name];
+  return i === undefined ? null : (shownRules.value?.rules[i] ?? null);
+};
+const excludedColumns = (table: string, columns: { name: string }[]) => columns.filter((c) => ruleOf(`${table}.${c.name}`)).length;
+async function changeRules(team: boolean, add: string[], remove: string[]) {
+  removing.value = null;
+  try {
+    rules.value = await api.dataRulesChange(store.serverId ?? "", team, add, remove);
+  } catch (e) {
+    store.error = String(e);
+  }
+}
+/** The menu of a table's or column's AI access. */
+function ruleMenu(event: MouseEvent, qualifiedName: string, column?: string) {
+  const name = column === undefined ? qualifiedName : `${qualifiedName}.${column}`;
+  const rule = ruleOf(name) ?? (column === undefined ? null : ruleOf(qualifiedName));
+  if (rule) {
+    openMenuBelow(event.currentTarget as HTMLElement, [
+      { header: `Excluded by ${rule.text} – ${rule.team ? "team rule" : "only on this computer"}` },
+      { label: "Allow Again…", icon: () => h(DIcon, { name: "eye", size: 12 }), action: () => (removing.value = rule) },
+    ]);
+    return;
+  }
+  const table = ruleTable(qualifiedName, store.server?.engine ?? "");
+  const offers = column === undefined ? [{ text: table, label: "Exclude Table" }] : [
+    { text: inEveryTable(column), label: `Exclude “${column}” in Every Table` },
+    { text: `${table}.${column}`, label: `Exclude Only in ${table}` },
+  ];
+  // the better one first: a column that moves to another table takes the rule along
+  if (column !== undefined && suggestedRule(table, column) !== offers[0]?.text) offers.reverse();
+  const items = (team: boolean): MenuItem[] => offers.map((o) => ({ label: o.label, icon: () => h(DIcon, { name: "lock", size: 12 }), tip: o.text, action: () => void changeRules(team, [o.text], []) }));
+  openMenuBelow(event.currentTarget as HTMLElement, [
+    { header: "For the team (saved in the connection)" },
+    ...items(true),
+    { separator: true },
+    { header: "Only on this computer" },
+    ...items(false),
+  ]);
+}
+async function copyGrants(id: string) {
+  try {
+    await copyText(await api.dataRulesGrants(id));
+    copied.value = true;
+    window.setTimeout(() => (copied.value = false), 4000);
+  } catch (e) {
+    store.error = String(e);
+  }
+}
 
 // Log modules (ADR 0062): their structure (fields, files) is part of the catalog – a selected log replaces the
 // server view.
@@ -102,6 +192,15 @@ function statusText(server: CatalogServer): string {
 }
 function more(event: MouseEvent, server: CatalogServer) {
   openMenuBelow(event.currentTarget as HTMLElement, [
+    ...(shownRules.value
+      ? [
+          {
+            label: "Copy GRANT Statements",
+            tip: "For a database user that may read only what the data rules leave open – the safest protection. MoleCP never runs them",
+            action: server.overview?.access ? () => void copyGrants(server.id) : undefined,
+          },
+        ]
+      : []),
     { label: isMac() ? "Show in Finder" : "Show in File Manager", action: server.overview ? () => void store.reveal(server.id) : undefined },
     {
       label: "Delete Catalog",
@@ -230,6 +329,26 @@ function addToGlossary(table: string) {
           <DIcon name="warning" :size="12" /> Last update failed (the previous catalog is kept): {{ store.server.failure }}
         </span>
       </div>
+      <div v-if="shownRules && (shownRules.problem || shownRules.pending.length || suggestions.length || copied)" class="d-col rule-notes">
+        <div v-if="shownRules.problem" class="d-row d-warn-text">
+          <DIcon name="warning" :size="13" /><span class="d-grow">AI assistants cannot read this database: {{ shownRules.problem }}</span>
+          <button class="d-btn" v-dtip="'Forget the stored structure – the next look at the database starts anew'" @click="api.dataRulesDiscard(shownRules.source).then((v) => (rules = v), (e) => (store.error = String(e)))">Start Anew</button>
+        </div>
+        <div v-for="p in shownRules.pending" :key="p.database ?? ''" class="d-row">
+          <span class="d-warn-text"><DIcon name="warning" :size="13" /></span>
+          <span class="d-grow">
+            <b>{{ p.unmatched.length ? "A data rule names something this database does not have." : p.lost.length ? "Excluded data has disappeared." : "New tables or columns." }}</b>
+            {{ p.unmatched.length ? "AI assistants cannot read it until you checked the rule." : p.waiting.length ? `${p.waiting.length} new column${p.waiting.length === 1 ? " waits" : "s wait"} for your review – AI assistants cannot read ${p.waiting.length === 1 ? "it" : "them"} until then.` : "New columns will wait for your review." }}
+          </span>
+          <button class="d-btn d-primary" @click="review = p">Review…</button>
+        </div>
+        <div v-if="suggestions.length" class="d-row">
+          <span class="d-warn-text"><DIcon name="lock" :size="13" /></span>
+          <span class="d-grow">{{ suggestions.length }} column{{ suggestions.length === 1 ? " looks" : "s look" }} like personal data and {{ suggestions.length === 1 ? "is" : "are" }} open to AI assistants.</span>
+          <button class="d-btn" @click="suggesting = true">Review…</button>
+        </div>
+        <div v-if="copied" class="d-row d-muted"><DIcon name="check" :size="13" />GRANT statements copied.</div>
+      </div>
       <template v-if="store.schema && store.schema.server === store.server.id">
         <template v-if="store.schema.access">
           <div class="d-row" style="flex: none; padding: 8px">
@@ -241,7 +360,7 @@ function addToGlossary(table: string) {
           <div class="d-grow d-struct-table">
             <table>
               <thead>
-                <tr><th>Table</th><th style="width: 100px; text-align: right">Rows ≈</th><th style="width: 70px; text-align: right">Columns</th><th>Comment</th></tr>
+                <tr><th>Table</th><th style="width: 100px; text-align: right; white-space: nowrap">Rows ≈</th><th style="width: 70px; text-align: right">Columns</th><th v-if="shownRules" style="width: 170px">AI assistants</th><th>Comment</th></tr>
               </thead>
               <tbody>
                 <tr
@@ -256,6 +375,13 @@ function addToGlossary(table: string) {
                   </td>
                   <td class="d-num" style="text-align: right">{{ t.view || t.rows === null ? "" : t.rows.toLocaleString("en-US") }}</td>
                   <td class="d-num" style="text-align: right">{{ t.columns.length }}</td>
+                  <td v-if="shownRules">
+                    <button class="rule-cell" :class="{ off: ruleOf(t.qualifiedName) }" :aria-label="`AI access of ${t.qualifiedName}`" @click.stop="ruleMenu($event, t.qualifiedName)">
+                      <DIcon :name="ruleOf(t.qualifiedName) ? 'lock' : 'eye'" :size="12" />{{ ruleOf(t.qualifiedName) ? "Excluded" : "Allowed" }}
+                      <span v-if="!ruleOf(t.qualifiedName) && excludedColumns(t.qualifiedName, t.columns)" class="d-caption">{{ excludedColumns(t.qualifiedName, t.columns) }} excluded</span>
+                      <DIcon name="chevron-down" :size="9" />
+                    </button>
+                  </td>
                   <td class="d-muted">{{ t.note ?? "" }}</td>
                 </tr>
               </tbody>
@@ -278,12 +404,20 @@ function addToGlossary(table: string) {
               <div class="d-grow d-struct-table">
                 <table>
                   <thead>
-                    <tr><th style="width: 34%">Column</th><th style="width: 22%">Type</th><th>Comment</th></tr>
+                    <tr><th style="width: 34%">Column</th><th style="width: 22%">Type</th><th v-if="shownRules" style="width: 210px">AI assistants</th><th>Comment</th></tr>
                   </thead>
                   <tbody>
                     <tr v-for="c in store.table.columns" :key="c.name">
                       <td>{{ c.name }}</td>
                       <td class="d-muted d-mono">{{ c.type }}</td>
+                      <td v-if="shownRules">
+                        <button class="rule-cell" :class="{ off: ruleOf(`${store.table.qualifiedName}.${c.name}`) || ruleOf(store.table.qualifiedName) }" :aria-label="`AI access of ${c.name}`" @click="ruleMenu($event, store.table.qualifiedName, c.name)">
+                          <template v-if="ruleOf(`${store.table.qualifiedName}.${c.name}`)"><DIcon name="lock" :size="12" />Excluded <span class="d-caption">{{ ruleOf(`${store.table.qualifiedName}.${c.name}`)?.team ? "team" : "this computer" }}</span></template>
+                          <template v-else-if="ruleOf(store.table.qualifiedName)"><DIcon name="lock" :size="12" />Excluded <span class="d-caption">whole table</span></template>
+                          <template v-else><DIcon name="eye" :size="12" />Allowed</template>
+                          <DIcon name="chevron-down" :size="9" />
+                        </button>
+                      </td>
                       <td class="d-muted">{{ c.comment ?? "" }}</td>
                     </tr>
                   </tbody>
@@ -311,6 +445,19 @@ function addToGlossary(table: string) {
       <h3>No server with a database</h3>
       <p>The data catalog is collected for servers with a MySQL or PostgreSQL forward.</p>
     </div>
+    <DataRulesReview v-if="review && shownRules" :view="shownRules" :pending="review" @close="review = null" @done="(v) => ((rules = v), (review = null))" />
+    <DataRuleSuggestions v-if="suggesting && shownRules" :view="shownRules" :columns="suggestions" @close="suggesting = false" @dismiss="dismissSuggestions" @done="(v) => ((rules = v), (suggesting = false))" />
+    <DModal v-if="removing" :width="440" @close="removing = null">
+      <div class="d-col" style="gap: 10px">
+        <strong>Let AI assistants read it again?</strong>
+        <span>Removes the rule <span class="d-mono">{{ removing.text }}</span>{{ removing.team ? " from the connection – for everyone who gets its next export" : " on this computer" }}.</span>
+        <span v-if="removing.matches > 1" class="d-warn-text">It excludes {{ removing.matches }} {{ removing.text.split(".").length > 2 ? "columns" : "tables" }} at the moment – all of them become readable.</span>
+        <div class="d-row" style="gap: 8px; justify-content: flex-end">
+          <button class="d-btn" @click="removing = null">Cancel</button>
+          <button class="d-btn d-primary" @click="changeRules(removing.team, [], [removing.text])"><DIcon name="eye" :size="12" />Remove Rule</button>
+        </div>
+      </div>
+    </DModal>
     <DModal v-if="confirmClearAll" :width="420" @close="confirmClearAll = false">
       <div class="d-col" style="gap: 10px">
         <strong>Clear the whole data catalog?</strong>
@@ -325,6 +472,10 @@ function addToGlossary(table: string) {
 </template>
 
 <style>
+.rule-notes { flex: none; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--d-line); }
+.rule-cell { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: none; background: none; color: var(--d-muted, var(--muted)); font: inherit; white-space: nowrap; cursor: pointer; }
+.rule-cell.off { color: var(--red); }
+.d-struct-table tbody tr.g-row-on .rule-cell { color: #fff; }
 .d-struct-table tbody tr.g-row-on {
   background: var(--d-accent) !important;
   color: #fff;

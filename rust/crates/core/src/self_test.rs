@@ -27,6 +27,77 @@ pub fn run(c: &mut Checks) {
     log_modules(c);
     proposals(c);
     connection_versions(c);
+    data_rules(c);
+}
+
+/// Data rules in connections.yaml (ADR 0083): checked like every untrusted value, and an older app must not read a file
+/// whose protection it would ignore.
+fn data_rules(c: &mut Checks) {
+    use crate::connections::ModuleKind;
+    use crate::data_rule::{hidden_in, keep, loosened, renamed_keys};
+    let file = |rules: &str, engine: &str| {
+        format!(
+            "format: molecp-connections\nversion: 1\nconnections:\n- id: A\n  name: a\n  host: a\n  modules:\n    - type: database\n\
+             \x20     name: db\n      engine: {engine}\n      local-port: 33238\n      target: 127.0.0.1:3306\n{rules}"
+        )
+    };
+    let rules = "      exclude:\n        - shop.customers.email\n        - '*.*.iban'\n      new-columns: review\n";
+    let (Ok(with), Ok(without)) = (
+        connections::load(&file(rules, "mysql")),
+        connections::load(&file("", "mysql")),
+    ) else {
+        c.expect(false, "data rules: fixture loads");
+        return;
+    };
+    let text = connections::render(&with);
+    c.expect(
+        text.contains("version: 2") && connections::load(&text).is_ok_and(|f| connections::render(&f) == text),
+        "data rules: a file with rules is version 2 and round-trips",
+    );
+    c.expect(
+        connections::render(&without).contains("version: 1"),
+        "data rules: a file without rules stays readable for older versions",
+    );
+    let refused = [
+        ("      exclude:\n        - customers\n", "mysql"),
+        ("      exclude:\n        - 'shop.cust*'\n", "mysql"),
+        ("      exclude:\n        - '*.*'\n", "mysql"),
+        ("      new-columns: revew\n", "mysql"),
+        ("      exclude:\n        - a.b\n", "redis"),
+        ("      exclude:\n        - a.b\n", "clickhouse"),
+    ];
+    c.expect(
+        refused.iter().all(|(r, e)| connections::load(&file(r, e)).is_err()),
+        "data rules: typos and engines without the check are refused",
+    );
+    let (old, new) = (&with.connections[0], &without.connections[0]);
+    c.expect(
+        loosened(old, new).len() == 3 && loosened(new, old).is_empty(),
+        "data rules: a dropped rule is a risk, a new one is not",
+    );
+    let mut renamed = new.clone();
+    if let ModuleKind::Database(d) = &mut renamed.modules[0].kind {
+        d.name = "other".into();
+    }
+    c.expect(
+        loosened(old, &renamed).len() == 3,
+        "data rules: a renamed module without its rules is a risk",
+    );
+    let mut to = without.clone();
+    to.connections[0] = renamed.clone();
+    c.expect(
+        renamed_keys(&with, &to) == [("a/db".to_owned(), "a/other".to_owned())],
+        "data rules: own rules follow a renamed module",
+    );
+    let mut proposed = hidden_in(old);
+    c.expect(
+        proposed.data_rules().is_empty() && keep(Some(old), &mut proposed).is_ok() && proposed == *old,
+        "data rules: an AI proposal neither shows nor changes them",
+    );
+    c.expect(
+        keep(Some(old), &mut renamed).is_err() && keep(None, &mut old.clone()).is_err(),
+        "data rules: an AI proposal cannot rename the module or bring own rules",
+    );
 }
 
 /// Earlier versions of connections.yaml (ADR 0082): the web view names a version by its file name – nothing else may

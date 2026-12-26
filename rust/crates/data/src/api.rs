@@ -9,9 +9,11 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use molecp_api::fields::Fields;
 use molecp_api::request::{self, BaseUrl, Built, CallError};
 use molecp_api::rules::{self as api_rules, Access, OpState, Reviewed, TeamRules};
 use molecp_api::spec::{self as api_spec, ApiSpec, Operation};
@@ -201,6 +203,8 @@ pub struct Prepared {
     pub operation: Operation,
     pub access: Access,
     pub built: Built,
+    /// Fields the data rules took out of the answer (ADR 0083) – for the activity log.
+    pub removed: Arc<AtomicUsize>,
 }
 
 /// Why an `api_call` stops before anything is sent.
@@ -493,7 +497,10 @@ impl Apis {
                 };
                 let (visible, excluded) = Self::visible(&stored.spec, ep, settings);
                 if let Some((op, access)) = visible.iter().find(|(o, _)| o.id == operation) {
-                    return text(tools::describe_text(&ep.id, &stored.spec, op, *access), false);
+                    return match Fields::parse(&ep.module.exclude_fields) {
+                        Ok(fields) => text(tools::describe_text(&ep.id, &stored.spec, op, *access, &fields), false),
+                        Err(e) => text(e, true),
+                    };
                 }
                 ToolAnswer {
                     text: tools::not_available(&operation),
@@ -550,6 +557,15 @@ impl Apis {
         if let Some(why) = request::excluded_by(&built, &op, &team.exclude, &excluded) {
             return Err(Refused::Excluded(tools::not_available(&operation), why, op.label()));
         }
+        // a parameter, filter or sort on a hidden field would reveal its values (ADR 0083)
+        let fields = Fields::parse(&ep.module.exclude_fields).map_err(Refused::Error)?;
+        if let Some(field) = fields.in_request(params, arguments.get("body")) {
+            return Err(Refused::Excluded(
+                format!("Refused: {field} is not available."),
+                format!("field rule for {field}"),
+                op.label(),
+            ));
+        }
         if !self.within_rate(&ep.key) {
             return Err(Refused::Error(format!(
                 "{}: more than {RATE_PER_MINUTE} calls in a minute – wait a moment",
@@ -561,6 +577,7 @@ impl Apis {
             operation: op,
             access,
             built,
+            removed: Arc::default(),
         })
     }
 
@@ -633,12 +650,16 @@ impl Apis {
         if response.status == 401 && ep.module.login.auth.needs_browser() {
             return Err(ApiError::NeedsLogin);
         }
-        Ok(tools::answer_text(
-            response.status,
-            &response.headers,
-            &response.body,
-            MAX_ANSWER,
-        ))
+        let (body, removed) = Fields::parse(&ep.module.exclude_fields)
+            .and_then(|f| f.strip(&response.body))
+            .map_err(|e| ApiError::Failed(format!("HTTP {} – {e}", response.status)))?;
+        prepared.removed.store(removed, Ordering::Relaxed);
+        let mut text = tools::answer_text(response.status, &response.headers, &body, MAX_ANSWER);
+        if removed > 0 {
+            text.push_str(tools::FIELDS_NOTE);
+            text.push('\n');
+        }
+        Ok(text)
     }
 
     /// "Test Login" (the user's click): one `GET` with the login – the description when it lies on the API, else the

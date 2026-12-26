@@ -118,6 +118,7 @@ pub async fn mcp_catalog_servers(data: State<'_, Data>) -> CmdResult<Vec<Catalog
                         tls: molecp_core::models::DatabaseTls::Prefer,
                         tls_name: String::new(),
                         protocol: molecp_core::models::DatabaseProtocol::Native,
+                        rules: molecp_core::data_rule::DataRules::default(),
                     });
                 }
             }

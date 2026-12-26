@@ -107,6 +107,8 @@ pub struct ConnectionChange {
     pub renamed_from: Option<String>,
     /// `Added`, `Removed` or `Changed`.
     pub state: State,
+    /// What AI assistants could read after it (data rules, ADR 0083).
+    pub risks: Vec<String>,
     /// Short labels of what changes ("host", "adds Forward “grafana”"); empty = only the order of its modules.
     pub labels: Vec<String>,
     /// Line diff of its YAML.
@@ -144,6 +146,7 @@ pub fn compare(from: &ConnectionsFile, to: &ConnectionsFile) -> Result<Compariso
             changes.push(ConnectionChange {
                 name: new.name().to_owned(),
                 renamed_from: None,
+                risks: Vec::new(),
                 state: State::Added,
                 labels: Vec::new(),
                 lines: proposal::line_diff("", &text, 0),
@@ -158,6 +161,7 @@ pub fn compare(from: &ConnectionsFile, to: &ConnectionsFile) -> Result<Compariso
         changes.push(ConnectionChange {
             name: new.name().to_owned(),
             renamed_from: (old.name() != new.name()).then(|| old.name().to_owned()),
+            risks: crate::data_rule::loosened(old, new),
             state: State::Changed,
             labels: diff.labels(),
             lines: diff.lines,
@@ -168,6 +172,7 @@ pub fn compare(from: &ConnectionsFile, to: &ConnectionsFile) -> Result<Compariso
             changes.push(ConnectionChange {
                 name: old.name().to_owned(),
                 renamed_from: None,
+                risks: Vec::new(),
                 state: State::Removed,
                 labels: Vec::new(),
                 lines: proposal::line_diff(&render_block(old), "", 0),

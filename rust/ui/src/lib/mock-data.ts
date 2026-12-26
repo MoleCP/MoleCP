@@ -676,7 +676,7 @@ function loginError(entry: MockServer): DataError | null {
   return { kind: "databaseLogin", message: `${text}\n\n${detail}`, databaseLogin: { issue: "missing", source: entry.id, title: "MySQL needs a login", text, detail } };
 }
 
-function schemaOf(id: string): ServerSchema | null {
+export function schemaOf(id: string): ServerSchema | null {
   const entry = server(id);
   if (!entry || !entry.catalog) return null;
   return {

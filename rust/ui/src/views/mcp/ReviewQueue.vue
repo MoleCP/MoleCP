@@ -5,7 +5,7 @@
 // sidebar badge counts (`counted`: in use); waiting items of other sources are only mentioned. Confirm sends one review
 // per source through the same commands as the cards.
 import { computed, onMounted, ref, watch } from "vue";
-import { api, type ApiAccess, type ApiModuleView, type ApiOperationView, type RemoteServerView, type RemoteToolView, type ToolAccess } from "../../lib/api";
+import { api, type ApiAccess, type ApiModuleView, type ApiOperationView, type DataRulesPending, type DataRulesView, type RemoteServerView, type RemoteToolView, type ToolAccess } from "../../lib/api";
 import { operationChoice, operationDecisions, toolChoice, toolDecisions } from "../../lib/review";
 import { thisDevice } from "../../lib/platform";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
@@ -14,11 +14,15 @@ import { useSettings } from "../../stores/settings";
 import Empty from "../../components/ui/Empty.vue";
 import Icon from "../../components/ui/Icon.vue";
 import Spinner from "../../components/ui/Spinner.vue";
+import DataRulesReview from "../../components/mcp/DataRulesReview.vue";
 
 const st = useSettings();
 const mcp = useMcpCatalog();
 const remote = ref<RemoteServerView[]>([]);
 const apis = ref<ApiModuleView[]>([]);
+/** Databases with new columns waiting (ADR 0083) – decided in a dialog of their own. */
+const data = ref<DataRulesView[]>([]);
+const dataReview = ref<{ view: DataRulesView; pending: DataRulesPending } | null>(null);
 const loaded = ref(false);
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -28,7 +32,8 @@ const opChoices = ref<Record<string, Record<string, ApiAccess>>>({});
 
 async function load() {
   try {
-    const [r, a] = await Promise.all([api.remoteMcpList(), api.apiModules()]);
+    const [r, a, d] = await Promise.all([api.remoteMcpList(), api.apiModules(), api.dataRulesWaiting()]);
+    data.value = d;
     remote.value = r;
     apis.value = a;
     error.value = null;
@@ -41,7 +46,7 @@ async function load() {
 onMounted(load);
 // reviewed elsewhere meanwhile (a card, the Data tab's tool review): the badge's numbers change – load again
 watch(
-  () => (st.status ? st.status.reviews.remote + st.status.reviews.apis : 0),
+  () => (st.status ? st.status.reviews.remote + st.status.reviews.apis + st.status.reviews.data : 0),
   () => {
     if (!busy.value) void load();
   },
@@ -113,6 +118,10 @@ async function confirmAll() {
   }
 }
 
+function openCatalog(id: string) {
+  void mcp.select(id);
+  goTo("catalog");
+}
 /** The source's own card (login, write access, every tool) in its section. */
 function openSource(kind: "remote" | "api", key: string) {
   mcp.remoteFocus = key;
@@ -139,12 +148,31 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
     <template v-else>
       <p v-if="error" class="red selectable row"><Icon name="xOctagon" />{{ error }}</p>
       <Empty
-        v-if="!total"
+        v-if="!total && !data.length"
         icon="check"
         title="Nothing to review"
         description="New or changed tools of remote MCP servers and operations of APIs show up here until you review them."
       />
       <template v-else>
+        <section v-for="v in data" :key="v.source" class="source">
+          <div class="row head">
+            <Icon name="database" />
+            <span class="title">{{ v.title }}</span>
+            <span class="muted small">database</span>
+            <span class="spacer" />
+            <button class="link small row" @click="openCatalog(v.source)"><Icon name="table" :size="11" />Open Data Catalog</button>
+          </div>
+          <p v-if="v.problem" class="orange small row"><Icon name="warning" :size="12" />AI assistants cannot read this database: {{ v.problem }}</p>
+          <div v-for="p in v.pending" :key="p.database ?? ''" class="row">
+            <span class="grow small">
+              <template v-if="p.unmatched.length">Data rules without a match: <span class="mono">{{ p.unmatched.join(", ") }}</span> – all of it waits.</template>
+              <template v-else>
+                <template v-if="p.lost.length">Excluded data disappeared: <span class="mono">{{ p.lost.join(", ") }}</span>. </template>{{ p.waiting.length }} new column{{ p.waiting.length === 1 ? " waits" : "s wait" }}.
+              </template>
+            </span>
+            <button class="btn" @click="dataReview = { view: v, pending: p }">Review…</button>
+          </div>
+        </section>
         <section v-for="s in shownRemote" :key="s.key" class="source">
           <div class="row head">
             <Icon name="sparkles" />
@@ -211,7 +239,7 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
             <Icon name="warning" :size="12" />Write access is switched off for this API on {{ thisDevice() }} – operations set to Write are not offered until you allow it (Open API).
           </p>
         </section>
-        <div class="row foot">
+        <div v-if="total" class="row foot">
           <span class="muted small grow">
             {{ undecided ? `${undecided} tool${undecided === 1 ? " needs" : "s need"} your choice – the server does not say whether ${undecided === 1 ? "it writes" : "they write"}. ` : "" }}Suggestions follow the server's hints; nothing is offered to AI assistants before you confirm.
           </span>
@@ -224,6 +252,7 @@ const ACCESS: { value: ToolAccess; label: string }[] = [
         {{ elsewhere }} more waiting in sources you don't use right now (connection not ticked for Connect, module switched off
         or AI access off) – they are in Remote Servers and APIs.
       </p>
+      <DataRulesReview v-if="dataReview" :view="dataReview.view" :pending="dataReview.pending" @close="dataReview = null" @done="(dataReview = null), load()" />
     </template>
   </div>
 </template>

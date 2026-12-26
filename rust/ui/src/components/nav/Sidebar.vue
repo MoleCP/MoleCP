@@ -110,10 +110,10 @@ const monitorBadge = computed<Badge | null>(() => {
   return { kind: "count", text: String(failing), color: look.color, tip: `${s.ok}/${s.total} OK – worst: ${look.title.toLowerCase()}` };
 });
 
-// Sources: tools / API operations not offered until reviewed – orange like other "waiting for you" states
+// Sources: tools / API operations / new database columns not offered until reviewed – orange like other "waiting for you" states
 const sourcesBadge = computed<Badge | null>(() => {
   const r = st.status?.reviews;
-  const n = r ? r.remote + r.apis : 0;
+  const n = r ? r.remote + r.apis + r.data : 0;
   if (!r || !n) return null;
   return { kind: "count", text: n > 99 ? "99+" : String(n), color: "var(--orange)", tip: `${n} waiting for your review: ${r.sources.join(", ")}` };
 });

@@ -10,6 +10,7 @@ use molecp_core::connections::{
     FileScope, FolderModule, ForwardModule, HttpAuth, HttpLogin, LogModule, McpModule, Module, ModuleKind,
     MountEndpoint, Scope, SummaryPolicy,
 };
+use molecp_core::data_rule::DataRules;
 use molecp_core::log_format::{CsvDelimiter, LogFormat};
 use molecp_core::models::{
     AddressFamily, AiAccess, CloudProxy, DatabaseEngine, DatabaseProtocol, DatabaseTls, LoginAuth, ServerEntry,
@@ -189,6 +190,8 @@ pub struct ApiDraft {
     /// Team rules, one per line.
     pub exclude: String,
     pub include: String,
+    /// Fields removed from answers for AI assistants (ADR 0083), one per line.
+    pub exclude_fields: String,
 }
 
 impl ApiDraft {
@@ -302,6 +305,9 @@ pub struct ModuleDraft {
     pub local_port: String,
     pub target: String,
     pub data_tab: bool,
+    /// Database: `exclude` entries, one per line (ADR 0083), and `new-columns: review`.
+    pub data_rules: String,
+    pub review_new_columns: bool,
     /// Database: TLS of the client connection (ADR 0047).
     pub tls: TlsDraft,
     /// `SQLite` (ADR 0052): where the file is read – automatically (default), on the server, or as a copy here.
@@ -481,6 +487,15 @@ pub fn new_id() -> String {
     format!("draft-r{:x}-{n}", molecp_platform::time::unix_now())
 }
 
+/// The non-empty lines of a text field.
+fn lines(v: &str) -> Vec<String> {
+    v.lines()
+        .map(trim_blank)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 fn text(s: &str) -> Option<String> {
     let t = trim_blank(s);
     (!t.is_empty()).then(|| t.to_owned())
@@ -527,6 +542,8 @@ impl ModuleDraft {
             teams: m.teams.clone(),
             unassigned: m.unassigned,
             data_tab: true,
+            data_rules: String::new(),
+            review_new_columns: false,
             ..Self::default()
         };
         match &m.kind {
@@ -586,6 +603,8 @@ impl ModuleDraft {
                 d.local_port = port_text(db.local_port);
                 d.target.clone_from(&db.target);
                 d.data_tab = db.data_tab;
+                d.data_rules = db.rules.exclude.join("\n");
+                d.review_new_columns = db.rules.review_new;
                 d.ai = AiDraft::from(db.ai);
                 d.tls = match db.tls {
                     DatabaseTls::Prefer => TlsDraft::Prefer,
@@ -634,6 +653,7 @@ impl ModuleDraft {
                     spec: a.spec.clone().unwrap_or_default(),
                     exclude: a.exclude.join("\n"),
                     include: a.include.join("\n"),
+                    exclude_fields: a.exclude_fields.join("\n"),
                     ..ApiDraft::default()
                 };
                 d.api.set_login(&a.login);
@@ -737,13 +757,6 @@ impl ModuleDraft {
     /// The API module of this draft (ADR 0060).
     fn api_module(&self, name: String, label: &str, problems: &mut Vec<String>) -> ApiModule {
         let a = &self.api;
-        let lines = |v: &str| -> Vec<String> {
-            v.lines()
-                .map(trim_blank)
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
         ApiModule {
             name,
             base_url: trim_blank(&self.url).to_owned(),
@@ -753,6 +766,7 @@ impl ModuleDraft {
             ai: self.ai.into(),
             exclude: lines(&a.exclude),
             include: lines(&a.include),
+            exclude_fields: lines(&a.exclude_fields),
         }
     }
 
@@ -895,6 +909,10 @@ impl ModuleDraft {
                     local_port: port(&self.local_port, &format!("{label}: local port"), problems),
                     target: trim_blank(&self.target).to_owned(),
                     data_tab: self.data_tab,
+                    rules: DataRules {
+                        exclude: lines(&self.data_rules),
+                        review_new: self.review_new_columns,
+                    },
                     ai: self.ai.into(),
                     tls: match self.tls {
                         TlsDraft::Prefer => DatabaseTls::Prefer,

@@ -12,6 +12,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use crate::data_rule::{DataRules, FieldRule};
 use crate::log_format::{CsvDelimiter, LogFormat, LogPattern, is_field_name, is_table_name, path_problem};
 use crate::models::{
     AddressFamily, AiAccess, CatalogError, CloudProxy, DatabaseEngine, DatabaseProtocol, DatabaseTls, FileModuleEntry,
@@ -29,7 +30,14 @@ pub const MAX_CACHE_HOURS: u32 = 720;
 /// First key of every connections file – recognizes the file by content, never by its name ("… (1).yaml").
 pub const FORMAT: &str = "molecp-connections";
 /// Format version written by this build; files with a higher version are rejected (fail visibly).
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
+
+/// The version a file is written with: 2 only when it holds data rules (ADR 0083). An older app would ignore those keys
+/// and with them the protection – version 2 makes it refuse the file; every other file stays readable for it.
+fn version_of(connections: &[Connection]) -> i64 {
+    let rules = connections.iter().any(|c| !c.data_rules().is_empty());
+    if rules { 2 } else { 1 }
+}
 
 /// Team or personal – of a connection (inherited by its modules) or a module (override).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -271,6 +279,8 @@ pub struct ApiModule {
     pub exclude: Vec<String>,
     /// Optional allowlist: only matching operations exist for AI assistants.
     pub include: Vec<String>,
+    /// Fields removed from every answer for AI assistants (`molecp_core::data_rule::FieldRule`, ADR 0083).
+    pub exclude_fields: Vec<String>,
 }
 
 impl ApiModule {
@@ -564,6 +574,8 @@ pub struct DatabaseModule {
     pub sqlite: Option<SqliteFile>,
     /// `protocol: http` (`ClickHouse` only, ADR 0052 addendum 2026-12-14): the target is the HTTP port.
     pub protocol: DatabaseProtocol,
+    /// `exclude` / `new-columns` (ADR 0083): tables and columns AI assistants never read.
+    pub rules: DataRules,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -666,6 +678,20 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// Modules with data rules (ADR 0083): the excluded entries and "new columns wait" – database and API modules.
+    pub fn data_rules(&self) -> Vec<(&Module, &[String], bool)> {
+        self.modules
+            .iter()
+            .filter_map(|m| match &m.kind {
+                ModuleKind::Database(d) if !d.rules.is_empty() => {
+                    Some((m, d.rules.exclude.as_slice(), d.rules.review_new))
+                }
+                ModuleKind::Api(a) if !a.exclude_fields.is_empty() => Some((m, a.exclude_fields.as_slice(), false)),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn name(&self) -> &str {
         self.names.first().map_or("", String::as_str)
     }
@@ -759,6 +785,7 @@ impl Connection {
                 ModuleKind::Database(d) => {
                     values.push(("database name", Some(&d.name)));
                     values.push(("database target", Some(&d.target)));
+                    values.extend(d.rules.exclude.iter().map(|v| ("data rule", Some(v.as_str()))));
                 }
                 ModuleKind::Forward(f) => {
                     values.push(("forward name", Some(&f.name)));
@@ -783,6 +810,7 @@ impl Connection {
                         a.exclude
                             .iter()
                             .chain(&a.include)
+                            .chain(&a.exclude_fields)
                             .map(|v| ("API rule", Some(v.as_str()))),
                     );
                 }
@@ -962,6 +990,11 @@ impl Connection {
                         return Some(format!("{label}: module name “{name}” is used twice"));
                     }
                 }
+            }
+            if let ModuleKind::Database(d) = &module.kind
+                && let Some(problem) = d.rules.problem(d.engine)
+            {
+                return Some(format!("{label}: database “{}”: {problem}", d.name));
             }
             match &module.kind {
                 ModuleKind::Mount { path, mount, .. } if path.is_empty() || mount.is_empty() => {
@@ -1164,6 +1197,7 @@ impl Connection {
                     tls: d.tls,
                     sqlite: d.sqlite,
                     protocol: d.protocol,
+                    rules: d.rules.clone(),
                 }),
                 _ => None,
             })
@@ -1228,6 +1262,7 @@ impl Connection {
                     tls: d.tls,
                     sqlite: d.sqlite,
                     protocol: d.protocol,
+                    rules: d.rules.clone(),
                 }),
                 ModuleKind::Forward(f) => forwards.push(ForwardEntry {
                     name: Some(f.name.clone()),
@@ -1240,6 +1275,7 @@ impl Connection {
                     tls: DatabaseTls::Prefer,
                     sqlite: None,
                     protocol: DatabaseProtocol::Native,
+                    rules: DataRules::default(),
                 }),
                 ModuleKind::Folder(_) | ModuleKind::Logs(_) => {}
                 ModuleKind::Api(a) => {
@@ -1255,6 +1291,7 @@ impl Connection {
                             tls: DatabaseTls::Prefer,
                             sqlite: None,
                             protocol: DatabaseProtocol::Native,
+                            rules: DataRules::default(),
                         });
                     }
                 }
@@ -1271,6 +1308,7 @@ impl Connection {
                             tls: DatabaseTls::Prefer,
                             sqlite: None,
                             protocol: DatabaseProtocol::Native,
+                            rules: DataRules::default(),
                         });
                     }
                 }
@@ -1791,6 +1829,7 @@ fn api_module(item: &Value, name: String) -> Result<ApiModule, String> {
         },
         exclude: string_list(item.get("exclude")),
         include: string_list(item.get("include")),
+        exclude_fields: string_list(item.get("exclude-fields")),
     })
 }
 
@@ -1873,7 +1912,10 @@ fn api_problem(a: &ApiModule) -> Option<String> {
             return Some(e);
         }
     }
-    None
+    if a.exclude_fields.len() > crate::data_rule::MAX_RULES {
+        return Some("too many “exclude-fields” entries".into());
+    }
+    a.exclude_fields.iter().find_map(|r| FieldRule::parse(r).err())
 }
 
 /// Why the login keys of an API module, MCP server or Monitor check must not be used.
@@ -2018,6 +2060,15 @@ fn module(item: &Value) -> Result<Module, String> {
                     Some(p) => DatabaseProtocol::parse(&p)
                         .ok_or_else(|| format!("unknown database protocol “{p}” (native, http)"))?,
                 },
+                rules: DataRules {
+                    exclude: string_list(item.get("exclude")),
+                    review_new: match str_of(item, "new-columns") {
+                        None => false,
+                        Some(v) if lower(&v) == "review" => true,
+                        // never read a typo as "off"
+                        Some(v) => return Err(format!("unknown new-columns “{v}” (review)")),
+                    },
+                },
                 sqlite: if engine == DatabaseEngine::Sqlite {
                     Some(SqliteFile {
                         process: match str_of(item, "process") {
@@ -2062,7 +2113,11 @@ fn module(item: &Value) -> Result<Module, String> {
 /// Writes a connections file. Connections keep their order, grouped by `group` (jump host groups first); a
 /// `# <group>` line per group. Round trip: `render(load(render(x)))` = `render(x)`.
 pub fn render(file: &ConnectionsFile) -> String {
-    let mut out = format!("format: {FORMAT}\nversion: {VERSION}\nscope: {}\n", file.scope.as_str());
+    let mut out = format!(
+        "format: {FORMAT}\nversion: {}\nscope: {}\n",
+        version_of(&file.connections),
+        file.scope.as_str()
+    );
     if let Some(team) = &file.team {
         let _ = writeln!(out, "team: {}", quote(team));
     }
@@ -2281,6 +2336,10 @@ fn render_connection(out: &mut String, c: &Connection) {
                         let _ = writeln!(out, "        cache-hours: {}", s.cache_hours);
                     }
                 }
+                write_list(out, "exclude", &d.rules.exclude);
+                if d.rules.review_new {
+                    out.push_str("        new-columns: review\n");
+                }
             }
             ModuleKind::Forward(f) => {
                 let _ = writeln!(out, "        name: {}", quote(&f.name));
@@ -2416,6 +2475,7 @@ fn render_api(out: &mut String, a: &ApiModule) {
     }
     write_list(out, "exclude", &a.exclude);
     write_list(out, "include", &a.include);
+    write_list(out, "exclude-fields", &a.exclude_fields);
 }
 
 fn render_login(out: &mut String, a: &HttpLogin) {

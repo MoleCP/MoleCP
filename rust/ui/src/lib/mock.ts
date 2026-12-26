@@ -9,6 +9,7 @@ import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
 import { keepVersion, versionHandlers } from "./mock-versions";
+import { mockRulesWaiting, rulesCommands } from "./mock-rules";
 import { resetHandlers } from "./mock-reset";
 import type {
   ModuleLoginTest,
@@ -738,10 +739,10 @@ const newId = () => `d${++draftSeq}`;
 function mod(type: ModuleDraft["type"], extra: Partial<ModuleDraft> = {}): ModuleDraft {
   return {
     id: newId(), type, scope: "inherit", ownTeams: false, teams: [], unassigned: false, name: "", path: "", mount: "", engine: "mysql", localPort: "", target: "",
-    dataTab: true, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
+    dataTab: true, dataRules: "", reviewNewColumns: false, tls: "prefer", sqliteProcess: "auto", cacheHours: "", clickhouseHttp: false, ai: "auto", open: "", url: "", tunnel: false, endpoint: false, endpointHost: "",
     endpointPort: "", endpointVia: "", endpointUser: "", endpointKey: "", endpointAuth: "inherit", endpointHostKey: "", protocol: "sftp",
     hiddenFiles: false, summaries: "general", maxAge: "", maxFileSize: "",
-    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "" },
+    api: { spec: "", auth: "none", keyIn: "", keyName: "", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "", include: "", excludeFields: "" },
     logs: { format: "json", rotated: true, pattern: "", columns: "", delimiter: "", database: "", table: "", timeField: "", maskIps: false, maxTransfer: "", maxTime: "", maxRows: "" },
     ...(type === "files" || type === "mount" ? { ai: "off" as const } : {}), ...extra,
   };
@@ -792,7 +793,7 @@ function drafts(): ConnectionDraft[] {
     ...emptyDraft(), uid: "API1", originalName: "billing-api", group: "finance", aliasList: ["billing-api"], host: "", port: "", teams: ["finance"],
     modules: [mod("api", {
       name: "billing", url: "https://api.example.com/v2",
-      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "" },
+      api: { spec: "https://api.example.com/v2/openapi.yaml", auth: "api-key", keyIn: "header", keyName: "X-Api-Key", user: "", tokenUrl: "", authorizationUrl: "", deviceUrl: "", discoveryUrl: "", clientId: "", callbackPort: "", scopes: "", region: "", service: "", mtls: false, exclude: "DELETE /**\ntag:admin", include: "", excludeFields: "" },
     })],
   });
   // Log modules (ADR 0062): an nginx access log (Combined Log Format) and its error log
@@ -1322,6 +1323,7 @@ function mockReviews(): ReviewsWaiting {
   return {
     remote: remote.reduce((n, r) => n + r.pending, 0),
     apis: apis.reduce((n, m) => n + m.pending, 0),
+    data: mockRulesWaiting(),
     sources: [
       ...remote.map((r) => `${r.pending} tool${r.pending === 1 ? "" : "s"} (${r.title})`),
       ...apis.map((m) => `${m.pending} API operation${m.pending === 1 ? "" : "s"} (${m.title})`),
@@ -1697,6 +1699,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     return added;
   },
   // copies, like the app's JSON answers – views must not share objects the mock changes later
+  ...rulesCommands,
   api_modules: () => structuredClone(apiModules),
   api_operation_text: (a) =>
     `Operation ${str(a, "operation")} of billing-api/billing\n\nParameters:\n- id (path, string, required) – invoice number\n\nAnswer 200 (application/json):\n{ "id": string, "customer": string, "amount": number, "status": "open" | "paid" | "refunded" }`,

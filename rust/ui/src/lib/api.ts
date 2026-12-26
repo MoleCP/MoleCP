@@ -657,6 +657,8 @@ export interface ApiDraft {
   /** Team rules, one per line. */
   exclude: string;
   include: string;
+  /** Fields left out of answers for AI assistants (ADR 0083), one per line. */
+  excludeFields: string;
 }
 /** Log module fields (ADR 0062); name, file path and AI access are the draft's `name`, `path`, `ai`. Empty = not set. */
 export interface LogDraft {
@@ -802,6 +804,10 @@ export interface ModuleDraft {
   localPort: string;
   target: string;
   dataTab: boolean;
+  /** Tables / columns AI assistants never read (ADR 0083), one `schema.table[.column]` per line. */
+  dataRules: string;
+  /** `new-columns: review` */
+  reviewNewColumns: boolean;
   /** database, SQLite (ADR 0052): read a copy on this computer instead of sqlite3 on the server. */
   sqliteProcess: "auto" | "server" | "local";
   /** SQLite: cache hours of the local copy, whole number ("" = 24). */
@@ -933,9 +939,54 @@ export interface DraftsPayload {
 }
 /** The change that replaced a version of connections.yaml (ADR 0082). */
 export type VersionReason = "edited" | "import" | "ai" | "restore" | "ids";
+/** Data rules for AI assistants of one database (ADR 0083, `data_rules`). */
+export interface DataRulesView {
+  source: string;
+  title: string;
+  /** MySQL, MariaDB, PostgreSQL */
+  supported: boolean;
+  /** The connection's `new-columns: review` */
+  reviewNew: boolean;
+  rules: DataRuleView[];
+  /** `schema.table` / `schema.table.column` as in the catalog → index in `rules` */
+  excluded: Record<string, number>;
+  pending: DataRulesPending[];
+  /** Open columns whose name looks like personal data */
+  suggestions: WaitingColumn[];
+  /** Rules or state unreadable: assistants get nothing from this database */
+  problem: string | null;
+}
+export interface DataRuleView {
+  text: string;
+  /** In the connection; false = only on this computer */
+  team: boolean;
+  matches: number;
+  column: boolean;
+}
+export interface WaitingColumn {
+  /** schema.table.column */
+  name: string;
+  kind: string;
+  /** Resembles what disappeared */
+  similar: boolean;
+}
+export interface DataRulesPending {
+  /** PostgreSQL: the database */
+  database: string | null;
+  lost: string[];
+  waiting: WaitingColumn[];
+  /** Rules that name nothing in this database – all of it waits */
+  unmatched: string[];
+  /** Unix seconds */
+  lastSeen: number;
+  revision: string;
+}
+
 export interface VersionChange {
   name: string;
   renamedFrom: string | null;
+  /** What AI assistants could read after it */
+  risks: string[];
   state: "added" | "removed" | "changed";
   /** "host", "adds Forward “grafana”"; empty for a changed one = only the order of its modules */
   labels: string[];
@@ -1470,6 +1521,8 @@ export interface UiState {
   dataToolJumps?: Record<string, string>;
   /** Page of the main window (the key kept its name from the tab bar before ADR 0061). */
   mainTab?: MainPage;
+  /** Data rules (ADR 0083): column names not suggested again, per database. */
+  dataRulesIgnored?: Record<string, string[]>;
   /** Command palette: entries used last, newest first – ids only, never search texts (`lib/paletteSearch.ts`). */
   paletteRecent?: string[];
   /** Section of the Sources page (holds "general" in settings of builds before ADR 0061 – checked on read). */
@@ -1589,6 +1642,8 @@ export interface ReviewsWaiting {
   remote: number;
   /** Operations of API modules */
   apis: number;
+  /** Databases with new tables / columns waiting (data rules, ADR 0083) */
+  data: number;
   /** One line per source for the tooltip ("2 tools (shop · common)") */
   sources: string[];
 }
@@ -2110,6 +2165,14 @@ export const api = {
     call<{ drafts: ConnectionDraft[]; selected: string; name: string } | null>("connections_proposal_take", { drafts }),
   connectionsExport: (ids: string[], scope: FileScope, suffix: string, team: string | null) =>
     call<string | null>("connections_export", { ids, scope, suffix, team }),
+  dataRules: (sourceId: string) => call<DataRulesView>("data_rules", { sourceId }),
+  dataRulesWaiting: () => call<DataRulesView[]>("data_rules_waiting"),
+  dataRulesChange: (sourceId: string, team: boolean, add: string[], remove: string[]) =>
+    call<DataRulesView>("data_rules_change", { sourceId, team, add, remove }),
+  dataRulesConfirm: (sourceId: string, database: string | null, revision: string) =>
+    call<DataRulesView>("data_rules_confirm", { sourceId, database, revision }),
+  dataRulesDiscard: (sourceId: string) => call<DataRulesView>("data_rules_discard", { sourceId }),
+  dataRulesGrants: (sourceId: string) => call<string>("data_rules_grants", { sourceId }),
   apiModules: () => call<ApiModuleView[]>("api_modules"),
   apiOperationText: (key: string, operation: string) => call<string>("api_operation_text", { key, operation }),
   apiLoad: (key: string) => call<ApiModuleView>("api_load", { key }),

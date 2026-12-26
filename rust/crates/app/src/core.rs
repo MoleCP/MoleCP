@@ -146,6 +146,7 @@ impl EngineAccess {
         let target = crate::commands::servers::editor::store_path();
         molecp_engine::connection_store::write(&target, text, reason)?;
         self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
+        self.move_data_rules(text);
         // the query history is kept by the connection's name too (ADR 0079)
         if let Some(core) = self.app.try_state::<AppCore>() {
             core.query_history.rename(renames);
@@ -158,8 +159,47 @@ impl EngineAccess {
         Ok(())
     }
 
+    /// Writes a changed connections file from outside the editor (an applied proposal, a data rule set in the Data
+    /// Catalog) and tells the windows.
+    pub fn save_file(
+        &self,
+        file: &molecp_core::connections::ConnectionsFile,
+        renames: &std::collections::BTreeMap<String, String>,
+        reason: molecp_core::versions::Reason,
+    ) -> Result<(), String> {
+        let mut file = file.clone();
+        file.fill_ids(molecp_platform::ids::new_uuid);
+        let text = molecp_core::connections::render(&file);
+        molecp_core::connections::load(&text).map_err(|e| format!("The connections could not be written: {e}"))?;
+        self.store_connections(&text, renames, reason)?;
+        self.connections_changed(reason);
+        Ok(())
+    }
+
     /// Tells the windows that connections.yaml changed outside their editor: the Connections page reloads, or warns
     /// while it has unsaved edits.
+    /// The user's own data rules and the confirmed structures follow a renamed connection or module (ADR 0083) – a rule
+    /// that stayed under the old name would be lost without a word.
+    fn move_data_rules(&self, text: &str) {
+        let Ok(new) = molecp_core::connections::load(text) else {
+            return;
+        };
+        let moved = molecp_core::data_rule::renamed_keys(&self.engine.catalog().file, &new);
+        if moved.is_empty() {
+            return;
+        }
+        self.update(&mut |s| {
+            let taken: Vec<(String, Vec<String>)> = moved
+                .iter()
+                .filter_map(|(old, new)| Some((new.clone(), s.data_rules.remove(old)?)))
+                .collect();
+            s.data_rules.extend(taken);
+        });
+        if let Some(core) = self.app.try_state::<AppCore>() {
+            core.updater.rules.rename(&moved);
+        }
+    }
+
     pub fn connections_changed(&self, reason: molecp_core::versions::Reason) {
         let _ = self.app.emit(
             "engine",
@@ -216,14 +256,7 @@ impl TunnelInfo for EngineAccess {
         file: &molecp_core::connections::ConnectionsFile,
         renames: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {
-        let mut file = file.clone();
-        file.fill_ids(molecp_platform::ids::new_uuid);
-        let text = molecp_core::connections::render(&file);
-        molecp_core::connections::load(&text).map_err(|e| format!("The connections could not be written: {e}"))?;
-        let reason = molecp_core::versions::Reason::AiProposal;
-        self.store_connections(&text, renames, reason)?;
-        self.connections_changed(reason);
-        Ok(())
+        self.save_file(file, renames, molecp_core::versions::Reason::AiProposal)
     }
 }
 
@@ -562,6 +595,10 @@ impl AppCore {
 
         let monitor = start_monitor(app, &access, &secrets);
 
+        let rule_events = app.clone();
+        updater.rules.set_on_change(Box::new(move |_| {
+            let _ = rule_events.emit("engine", molecp_engine::events::Event::StateChanged);
+        }));
         let mut control_handler = ControlHandler::new(
             access.clone(),
             secrets.clone(),

@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-os="macos">
+<head>
+<meta charset="utf-8">
+<title>Data Rules for AI Assistants – Mockup</title>
+<!-- Mockup only (not app code), see ../2026-12-ai-data-rules.md: tables, columns and API fields excluded for AI assistants.
+     Styling copies the tokens of rust/ui/src/style.css and the icon paths of components/ui/Icon.vue. Open in a browser. -->
+<style>
+:root {
+  --bg: #ececec;
+  --pane: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --accent: #0a66d9;
+  --accent-soft: rgba(10, 102, 217, 0.12);
+  --line: #dcdcde;
+  --line-strong: #c7c7cc;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-select: #d3e3fb;
+  --field: #ffffff;
+  --field-line: #c9c9cd;
+  --button: #ffffff;
+  --button-line: #c9c9cd;
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #d70015;
+  --yellow: #f5b800;
+  --grey-dot: #b8b8bd;
+  /* Monitor levels (ADR 0058) – each also has its own icon */
+  --lvl-notice: #2f7fd8;
+  --lvl-warning: #d98a00;
+  --lvl-failure: #d70015;
+  --lvl-blocker: #8e3fbf;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  /* Linux: `monospace` / `system-ui` = the desktop's fonts (fontconfig, GTK font setting). Cantarell came before them
+     and was used on KDE, where it is installed but not the desktop font (2026-11-28). */
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --pane: #262626;
+  --fg: #ececec;
+  --muted: #9a9a9f;
+  --faint: #6a6a6f;
+  --accent: #3d8bff;
+  --accent-soft: rgba(61, 139, 255, 0.18);
+  --line: #383838;
+  --line-strong: #4a4a4c;
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --row-select: #1f3f6e;
+  --field: #1c1c1e;
+  --field-line: #4a4a4c;
+  --button: #3a3a3c;
+  --button-line: #4a4a4c;
+  --green: #32d74b;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --grey-dot: #636366;
+  --lvl-notice: #5aa2ff;
+  --lvl-warning: #ffb340;
+  --lvl-failure: #ff453a;
+  --lvl-blocker: #c77dff;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; cursor: default; }
+::selection { background: var(--accent-soft); }
+
+/* text */
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.small { font-size: 11px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.orange { color: var(--orange); }
+.green { color: var(--green); }
+.selectable { user-select: text; -webkit-user-select: text; cursor: text; }
+.ellipsis { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); letter-spacing: 0.02em; }
+
+/* buttons */
+button { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 5px;
+  border: 0.5px solid var(--button-line); background: var(--button); color: var(--fg); cursor: default; white-space: nowrap;
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+}
+.btn:active:not(:disabled) { filter: brightness(0.94); }
+.btn:disabled { opacity: 0.45; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.small { height: 19px; padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--red); }
+.link {
+  background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap;
+}
+.link:disabled { opacity: 0.4; cursor: default; }
+.link.small { font-size: 11.5px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: none; border-radius: 5px; color: var(--accent); cursor: pointer; flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--row-hover); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn.grey { color: var(--muted); }
+.icon-btn.on { color: var(--green); }
+.icon-btn.invisible { visibility: hidden; }
+
+/* fields */
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input:not([type]), select, textarea {
+  font: inherit; color: var(--fg); background: var(--field); border: 0.5px solid var(--field-line); border-radius: 5px;
+  height: 22px; padding: 0 6px; outline: none; min-width: 0; user-select: text; -webkit-user-select: text;
+}
+textarea { height: auto; padding: 4px 6px; resize: vertical; }
+select { padding: 0 4px; }
+/* Linux (WebKitGTK): a native select takes the GTK theme's minimum height and clips its text in the 22 px fields –
+   the value sat too low (2026-11-28). Drawn by the app there, with a CSS-only arrow (no image under the CSP). */
+html[data-os="linux"] select {
+  appearance: none; -webkit-appearance: none; padding-top: 0; padding-bottom: 0; padding-right: 20px; line-height: normal;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.55; }
+input.invalid { border-color: var(--red); }
+input.attention { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 25%, transparent); }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px; flex: none; }
+label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check.disabled { opacity: 0.5; }
+
+/* layout helpers */
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.spacer { flex: 1; }
+.divider { height: 0.5px; background: var(--line-strong); flex: none; }
+.vdivider { width: 0.5px; background: var(--line-strong); align-self: stretch; flex: none; }
+.scroll { overflow: auto; min-height: 0; }
+
+/* status dots */
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey-dot); flex: none; }
+.dot.green { background: var(--green); }
+.dot.orange { background: var(--orange); }
+.dot.red { background: var(--red); }
+
+/* tooltip (v-tip) */
+.rich-tip {
+  position: fixed; z-index: 10000; display: none; max-width: 380px; padding: 5px 8px; border-radius: 6px;
+  background: var(--pane); color: var(--fg); box-shadow: var(--shadow); font-size: 11.5px; white-space: pre-line;
+  pointer-events: none; line-height: 1.4;
+}
+
+/* scrollbars on Linux (WebKitGTK) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+</style>
+<style>
+  body { overflow: visible; background: #d9dbe0; padding: 28px; }
+  .board { display: flex; flex-direction: column; gap: 34px; width: max-content; }
+  .shot { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #f4f5f7; border-radius: 14px; }
+  .cap { font-size: 15px; font-weight: 600; color: #1d1d1f; }
+  .cap small { display: block; font-weight: 400; font-size: 12.5px; color: #555; margin-top: 3px; max-width: 980px; line-height: 1.45; }
+  .stage { display: flex; gap: 26px; align-items: flex-start; }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
+  .win { background: var(--bg); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; position: relative; flex: none; width: 1000px; }
+  .tbar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: linear-gradient(#ececec, #e3e3e3); border-bottom: 0.5px solid var(--line-strong); }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tbar .t { flex: 1; text-align: center; font-weight: 600; color: #4a4a4a; margin-right: 52px; }
+  .new { background: color-mix(in srgb, var(--accent) 6%, transparent); outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 6px; }
+  /* sidebar */
+  .app { display: grid; grid-template-columns: 172px 1fr; }
+  .nav { border-right: 0.5px solid var(--line-strong); padding: 8px; display: flex; flex-direction: column; gap: 1px; }
+  .nav .h { font-size: 11px; font-weight: 600; color: var(--muted); padding: 10px 8px 3px; }
+  .nav .i { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 6px; }
+  .nav .i svg { color: var(--accent); }
+  .nav .i.on { background: var(--accent); color: #fff; }
+  .nav .i.on svg { color: #fff; }
+  .main { background: var(--pane); display: flex; flex-direction: column; min-width: 0; }
+  .ph { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 0.5px solid var(--line-strong); white-space: nowrap; }
+  .ph b { font-size: 14px; }
+  .cat { display: grid; grid-template-columns: 180px 1fr; flex: 1; }
+  .srcs { border-right: 0.5px solid var(--line-strong); padding: 6px; background: var(--bg); }
+  .src { padding: 5px 9px; border-radius: 6px; }
+  .src.on { background: var(--accent); color: #fff; }
+  .src.on .muted { color: rgba(255,255,255,.85); }
+  .body { padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-weight: 500; font-size: 11.5px; background: var(--bg); padding: 4px 8px; white-space: nowrap; }
+  td { padding: 3px 8px; border-bottom: 0.5px solid var(--line); height: 26px; white-space: nowrap; }
+  td.r, th.r { text-align: right; }
+  tr.sel td { background: var(--row-select); }
+  .banner { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; }
+  /* state of a table / column for AI assistants – icon + word, never the color alone */
+  .st { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+  .st.allowed { color: var(--muted); }
+  .st.waiting { color: #a86200; }
+  .st.excluded { color: var(--red); }
+  .st .car { color: var(--faint); }
+  .seg { display: inline-flex; border: 0.5px solid var(--button-line); border-radius: 5px; overflow: hidden; height: 20px; }
+  .seg span { padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; background: var(--button); border-right: 0.5px solid var(--button-line); }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .menu { position: absolute; width: 292px; background: var(--pane); border-radius: 8px; box-shadow: var(--shadow); padding: 5px; z-index: 3; }
+  .mi { display: flex; gap: 8px; padding: 5px 8px; border-radius: 5px; align-items: flex-start; }
+  .mi.on { background: var(--accent-soft); }
+  .mi svg { margin-top: 1px; }
+  .modal { width: 640px; background: var(--pane); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; flex: none; }
+  .modal .mh { padding: 12px 16px 6px; font-weight: 600; font-size: 13.5px; }
+  .modal .mb { padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .modal .mf { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 16px; border-top: 0.5px solid var(--line-strong); }
+  .box { border: 0.5px solid var(--line-strong); border-radius: 7px; padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; }
+  .frow { display: grid; grid-template-columns: 110px 1fr; column-gap: 10px; align-items: center; min-height: 24px; }
+  .frow > .l { text-align: right; color: var(--muted); }
+  .frow > .c { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .card { border: 0.5px solid var(--line-strong); border-radius: 7px; background: var(--pane); }
+  .card .hd { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-bottom: 0.5px solid var(--line); }
+  .card .bd { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .origin { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
+  /* assistant answers + files */
+  pre { margin: 0; background: #1e1f24; color: #d6d6dc; border-radius: 10px; padding: 12px 14px; font: 12px/1.5 var(--mono); box-shadow: var(--shadow); width: 640px; white-space: pre-wrap; }
+  pre .k { color: #8ab4f8; } pre .c { color: #8b949e; } pre .bad { color: #ff8a80; } pre .m { color: #ffb74d; } pre .ok { color: #81c995; }
+  pre .n { background: rgba(61,139,255,.22); border-radius: 3px; outline: 1px dashed rgba(61,139,255,.7); }
+  .side { display: flex; flex-direction: column; gap: 10px; width: 300px; font-size: 12.5px; line-height: 1.45; color: #333; }
+  .side .n { background: #fff7d6; border: 1px solid #e9cf6a; border-radius: 8px; padding: 8px 10px; }
+  .side .n.q { background: #eaf2ff; border-color: #a9c6f5; }
+  .num { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: #8a6500; color: #fff; font-weight: 700; font-size: 11px; align-items: center; justify-content: center; margin-right: 5px; }
+  .q .num { background: #2f68c4; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+// icon paths from rust/ui/src/components/ui/Icon.vue
+const P = {
+  database: "M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",
+  sparkles: "M6 1.5 7.3 5.2 11 6.5 7.3 7.8 6 11.5 4.7 7.8 1 6.5 4.7 5.2zM12 9.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  people: "M5.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1 14c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M11 7.5a2 2 0 1 0 0-4M12 10c1.8.3 3 1.6 3 3.5",
+  person: "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14.5c.5-3 2.7-4.5 5.5-4.5s5 1.5 5.5 4.5",
+  server: "M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.01M4.5 11.25h.01",
+  trash: "M2.5 4h11M6 4V2.5h4V4M4 4l.7 10h6.6L12 4M6.5 6.5v5M9.5 6.5v5",
+  check: "M3 8.5 6.5 12 13 4.5",
+  checkCircle: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM5 8.3 7 10.3 11 6",
+  warning: "M8 1.8 15 14H1zM8 6v4M8 12h.01",
+  info: "M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",
+  download: "M8 2.5V11M4.5 7.5 8 11l3.5-3.5M2.5 11v3h11v-3",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.5H10",
+  shield: "M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",
+  stack3d: "M8 1.5 14 4.5 8 7.5 2 4.5zM2 8l6 3 6-3M2 11.5l6 3 6-3",
+  plus: "M8 3v10M3 8h10",
+  skip: "M3 3l6 5-6 5zM11 3v10",
+  lock: "M3.5 7h9v7.5h-9zM5.5 7V4.5a2.5 2.5 0 0 1 5 0V7",
+  book: "M1.5 3h4.5A2 2 0 0 1 8 5v8.5A1.5 1.5 0 0 0 6.5 12h-5zM14.5 3H10a2 2 0 0 0-2 2v8.5A1.5 1.5 0 0 1 9.5 12h5z",
+  plug: "M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5",
+  eye: "M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  eyeOff: "M2 2l12 12M6.6 3.2A6.5 6.5 0 0 1 8 3c4.5 0 7 5 7 5a12 12 0 0 1-2 2.6M10.2 10.6A2.9 2.9 0 0 1 8 11c-4.5 0-7-3-7-3a12.5 12.5 0 0 1 3.2-3.7",
+  copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
+  table: "M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.75h13M6 6v7.5",
+  pulse: "M1 8.5h3l2-5 4 9 2-4h3",
+  bolt: "M1.5 7 9 12.5V8.5l5.5.5L7 3.5v4z",
+  down: "M4 6.5 8 10.5 12 6.5",
+};
+const I = (n, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="${P[n]}"/></svg>`;
+const chrome = (t) => `<div class="tbar"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span><span class="t">${t}</span></div>`;
+const side = (notes) => `<div class="side">${notes.map(([n, t, q]) => `<div class="n ${q ? "q" : ""}"><span class="num">${n}</span>${t}</div>`).join("")}</div>`;
+const STATE = { allowed: ["eye", "Allowed"], excluded: ["lock", "Excluded"], waiting: ["warning", "Waiting"] };
+const st = (s, extra = "", pick = true) => `<span class="st ${s}">${I(STATE[s][0], 13)}${STATE[s][1]}${extra ? ` <span class="muted small">${extra}</span>` : ""}${pick ? `<span class="car">${I("down", 10)}</span>` : ""}</span>`;
+const pick = (opts, on) => `<span class="seg">${opts.map(([i, l]) => `<span class="${l === on ? "on" : ""}">${i ? I(i, 11) : ""}${l}</span>`).join("")}</span>`;
+const seg = (on) => pick([STATE.allowed, STATE.excluded], STATE[on][1]);
+const team = `<span class="origin">${I("people", 12)}team</span>`;
+const mine = `<span class="origin">${I("person", 12)}this computer</span>`;
+
+const nav = (on) => `<div class="nav"><div class="h">Work</div>
+  ${[["bolt", "Connect"], ["stack3d", "Data"]].map(([i, l]) => `<div class="i">${I(i)}${l}</div>`).join("")}<div class="h">AI Assistants</div>
+  ${[["pulse", "Activity"], ["book", "Glossary"], ["table", "Data Catalog"], ["plug", "Sources"], ["shield", "Access"]].map(([i, l]) => `<div class="i ${l === on ? "on" : ""}">${I(i)}${l}</div>`).join("")}<div class="h">Setup</div>
+  <div class="i ${on === "Connections" ? "on" : ""}">${I("server")}Connections</div></div>`;
+
+function catalog() {
+  const tables = [["shop.orders", "5,000", 38, "allowed", ""], ["shop.customers", "1,200", 8, "allowed", "3 columns excluded", 1],
+    ["shop.newsletter", "900", 4, "allowed", "1 column excluded"], ["shop.products", "42", 6, "allowed", ""], ["finance.payment_data", "4,000", 5, "excluded", ""]];
+  const cols = [["id", "int(10) unsigned", "allowed", ""], ["customer_no", "varchar(32)", "allowed", ""], ["email", "varchar(190)", "excluded", team],
+    ["phone", "varchar(40)", "excluded", mine], ["birthday", "date", "allowed", ""], ["password_hash", "char(60)", "excluded", team], ["country", "char(2)", "allowed", ""], ["created_at", "datetime", "allowed", ""]];
+  return `<div class="win">${chrome("MoleCP")}<div class="app">${nav("Data Catalog")}<div class="main">
+    <div class="ph"><b>Data Catalog</b><span class="muted ellipsis">Names, types, comments and row estimates – never table contents.</span></div>
+    <div class="cat"><div class="srcs"><div class="src on"><div>shop-db1</div><div class="small muted">5 tables</div></div><div class="src"><div>bi-dwh1</div><div class="small muted">3 tables</div></div>
+      <div class="section-title" style="padding:10px 9px 3px">APIs</div><div class="src"><div>billing-api · billing</div><div class="small muted">7 operations</div></div></div>
+    <div class="body">
+      <div class="row"><b style="font-size:14px">shop-db1</b><span class="spacer"></span><button class="btn">Update Now</button></div>
+      <div class="banner new"><span class="orange">${I("shield", 15)}</span><span class="grow">2 columns look like personal data and are open to AI assistants.</span><button class="btn small">Review…</button></div>
+      <div class="row"><input type="search" class="grow" placeholder="Filter tables, e.g. customers email"><select class="new"><option>AI: all</option></select></div>
+      <table><tr><th>Table</th><th class="r">Rows ≈</th><th class="r">Columns</th><th style="width:240px">AI assistants</th></tr>
+        ${tables.map(([n, r, c, s, x, sel]) => `<tr class="${sel ? "sel" : ""}"><td>${n}</td><td class="r">${r}</td><td class="r">${c}</td><td>${st(s, x)}</td></tr>`).join("")}</table>
+      <div class="row" style="margin-top:4px"><b>shop.customers</b><span class="spacer"></span><button class="btn small">Add to Glossary…</button></div>
+      <table><tr><th>Column</th><th>Type</th><th style="width:130px">AI assistants</th><th style="width:110px">Rule</th></tr>
+        ${cols.map(([n, t, s, o]) => `<tr class="${n === "email" ? "sel" : ""}"><td>${n}</td><td class="mono muted">${t}</td><td>${st(s)}</td><td>${o}</td></tr>`).join("")}</table>
+      <div class="small muted">Rules apply to AI assistants only. The Data page shows you everything.</div>
+    </div></div></div></div>
+    <div class="menu" style="left:484px;top:426px">
+      <div class="mi">${I("eye")}<div>Allowed</div></div>
+      <div class="mi on">${I("lock")}<div><div>Excluded in every table</div><div class="small muted">Each column named “email”, also in new tables</div></div></div>
+      <div class="mi">${I("lock")}<div><div>Excluded only in shop.customers</div><div class="small muted">For common names like “name”</div></div></div>
+      <div class="divider" style="margin:4px 0"></div>
+      <div class="mi on">${I("people")}<div><div>Rule for the team</div><div class="small muted">Saved in the connection, part of exports</div></div></div>
+      <div class="mi">${I("person")}<div><div>Only on this computer</div><div class="small muted">Never exported</div></div></div>
+    </div></div>`;
+}
+
+function review() {
+  const rows = [["shop.customers", "birthday", "date", "every"], ["finance.invoices", "iban", "varchar(34)", "every"]];
+  return `<div class="modal"><div class="mh">Columns that look like personal data</div><div class="mb">
+    <div class="muted">Found by column name only – MoleCP did not read any values. Nothing changes before you apply.</div>
+    <table><tr><th>Column</th><th>Type</th><th>AI assistants</th><th>Where</th></tr>${rows.map(([t, c, ty]) => `<tr><td><span class="muted">${t}.</span>${c}</td><td class="mono muted">${ty}</td><td>${seg("excluded")}</td><td><select><option>Every table</option></select></td></tr>`).join("")}</table>
+    <div class="row"><span class="muted">Save as</span>${pick([["people", "Rule for the team"], ["person", "Only on this computer"]], "Rule for the team")}</div>
+  </div><div class="mf"><button class="link">Don't suggest these again</button><span class="spacer"></span><button class="btn">Cancel</button><button class="btn primary">${I("check", 12)}Apply 2 Rules</button></div></div>`;
+}
+
+function editor() {
+  const rule = (r, hits, o) => `<tr><td class="mono">${r}</td><td class="muted small">${hits}</td><td>${o}</td><td class="r"><button class="icon-btn grey" aria-label="Remove rule">${I("trash", 13)}</button></td></tr>`;
+  return `<div class="win">${chrome("MoleCP")}<div class="app">${nav("Connections")}<div class="main">
+    <div class="ph">${I("server")}<b>shop-db1</b><span class="muted small">db1.shop.example.com</span></div>
+    <div class="body"><div class="card"><div class="hd">${I("database")}<b>Database</b><span class="mono">mysql</span></div><div class="bd">
+      <div class="frow"><span class="l">Target</span><span class="c"><input value="127.0.0.1:3306" style="width:200px"></span></div>
+      <div class="frow"><span class="l">AI assistants</span><span class="c"><select style="width:140px"><option>Automatic</option></select></span></div>
+      <div class="frow new" style="align-items:start;padding:7px 0"><span class="l">Excluded for AI</span><span class="c" style="padding-right:10px">
+        <table><tr><th>Table or column</th><th>Matches now</th><th>Rule</th><th></th></tr>
+          ${rule("finance.payment_data", "1 table", team)}${rule("shop.customers.password_hash", "1 column", team)}
+          ${rule("*.*.email", "2 columns in 2 tables", team)}${rule("shop.customers.phone", "1 column", mine)}</table>
+        <input placeholder="database.table or database.table.column, * allowed" style="width:330px"><button class="btn">${I("plus", 12)}Add Rule</button><button class="link">Choose from Data Catalog…</button></span></div>
+      <div class="frow new" style="padding:6px 0"><span class="l">New columns</span><span class="c"><label class="check"><input type="checkbox">New tables and columns wait for my review</label>
+        <span class="muted small" style="flex-basis:100%">Strict: AI assistants see nothing new until you allow it. Without it, new columns wait only after an excluded one has disappeared.</span></span></div>
+      <div class="frow"><span class="l"></span><span class="c muted small" style="display:block">This prevents accidental access. The safest protection is a database user that may read only what it should. <button class="link small">${I("copy", 11)} Copy GRANT Statements</button></span></div>
+    </div></div></div></div></div></div>`;
+}
+
+function lost() {
+  const row = (c, t, why, s) => `<tr><td>${c}</td><td class="mono muted">${t}</td><td class="small ${why ? "orange" : "muted"}">${why || "–"}</td><td>${seg(s)}</td></tr>`;
+  return `<div class="stack">
+  <div class="card" style="width:640px;box-shadow:var(--shadow)"><div class="banner"><span class="orange">${I("warning", 15)}</span><span class="grow"><b>An excluded column has disappeared.</b><br><span class="muted">3 new columns wait for your review. AI assistants cannot read them until then.</span></span><button class="btn small primary">Review…</button></div></div>
+  <div class="modal"><div class="mh">shop-db1 – where did the excluded column go?</div><div class="mb">
+    <div class="box"><div class="row"><span class="red">${I("lock")}</span><span class="mono">shop.customers.phone</span><span class="spacer"></span><span class="muted small">last seen 2026-12-20 08:14</span></div></div>
+    <div class="section-title">New since then</div>
+    <table><tr><th>Column</th><th>Type</th><th>Hint</th><th>AI assistants</th></tr>
+      ${row(`<span class="muted">shop.contacts.</span>phone_number`, "varchar(40)", "similar name", "excluded")}
+      ${row(`<span class="muted">shop.contacts.</span>customer_id`, "int(10)", "", "allowed")}
+      ${row(`<span class="muted">shop.orders.</span>channel`, "varchar(20)", "", "allowed")}</table>
+    <label class="check"><input type="checkbox" checked>Remove the old rule for shop.customers.phone</label>
+    <div class="muted small">Hints compare names and types only. MoleCP did not read any values.</div>
+  </div><div class="mf"><button class="btn">Later</button><button class="btn primary">${I("check", 12)}Apply</button></div></div></div>`;
+}
+
+function answers() {
+  return `<div class="stack">
+<pre><span class="c">● MoleCP – describe_table</span> shop.customers
+  id            int unsigned
+  customer_no   varchar(32)
+  birthday      date
+  country       char(2)
+  created_at    datetime
+  <span class="c">Some columns are not available to AI assistants.</span></pre>
+<pre><span class="c">● MoleCP – query</span>
+  <span class="k">SELECT</span> country, <span class="k">COUNT</span>(*) <span class="k">FROM</span> shop.customers <span class="k">GROUP BY</span> country
+  DE  812
+  AT  240</pre>
+<pre><span class="c">● MoleCP – query</span>
+  <span class="k">SELECT</span> * <span class="k">FROM</span> shop.customers
+  <span class="bad">Refused: SELECT * is not available for shop.customers.</span>
+  Name the columns: id, customer_no, birthday, country, created_at</pre>
+<pre><span class="c">● MoleCP – query</span>
+  <span class="k">SELECT COUNT</span>(*) <span class="k">FROM</span> shop.customers <span class="k">WHERE</span> email <span class="k">LIKE</span> '%@example.com'
+  <span class="bad">Refused: email is not available.</span></pre></div>`;
+}
+
+function activity() {
+  const rows = [["12:27:31", "query", "SELECT country, COUNT(*) FROM shop.customers…", `<span class="green">OK</span>`],
+    ["12:27:28", "query", "SELECT password_hash FROM shop.customers", `<span class="st excluded">${I("lock", 13)}Excluded</span>`, 1],
+    ["12:27:22", "api_call", "GET /customers/4711", `<span class="green">OK</span> <span class="muted small">2 fields removed</span>`],
+    ["12:27:17", "describe_table", "shop.orders", `<span class="green">OK</span>`]];
+  return `<div class="win">${chrome("MoleCP")}<div class="app">${nav("Activity")}<div class="main"><div class="ph"><span class="dot green"></span><b>Live</b><span class="spacer"></span><button class="btn">Pause</button></div>
+    <div class="body"><table><tr><th>Time</th><th>Tool</th><th>Request</th><th>Result</th></tr>
+    ${rows.map(([t, n, r, o, sel]) => `<tr class="${sel ? "sel" : ""}"><td class="muted">${t}</td><td>${n}</td><td class="mono">${r}</td><td>${o}</td></tr>`).join("")}</table>
+    <div class="box new"><div class="row"><span class="red">${I("lock")}</span><b>Refused by a data rule</b></div>
+      <div>Rule <span class="mono">shop.customers.password_hash</span> · ${team} · shop-db1</div>
+      <div class="muted small">The assistant was only told “password_hash is not available”.</div>
+      <div class="row"><button class="btn small">${I("table", 12)}Show in Data Catalog</button></div></div>
+    </div></div></div></div>`;
+}
+
+function api() {
+  const rows = [["id", "integer", "allowed", ""], ["name", "string", "excluded", team], ["address", "object", "excluded", team], ["plan", "string", "allowed", ""], ["invoices[].total", "number", "allowed", ""]];
+  return `<div class="stack"><div class="modal"><div class="mh">GET /customers/{id} <span class="muted" style="font-weight:400">– fields of the answer</span></div><div class="mb">
+    <table><tr><th>Field</th><th>Type</th><th style="width:130px">AI assistants</th><th style="width:90px">Rule</th></tr>${rows.map(([f, t, s, o]) => `<tr><td class="mono">${f}</td><td class="muted">${t}</td><td>${st(s)}</td><td>${o}</td></tr>`).join("")}</table>
+    <div class="muted small">A rule applies to every field with this name in all operations of the API.</div></div></div>
+  <pre>{
+  <span class="k">"id"</span>: 4711,
+  <span class="k">"plan"</span>: "plus",
+  <span class="k">"invoices"</span>: [{ <span class="k">"total"</span>: 19.90 }]
+}
+<span class="c">Some fields are not available to AI assistants.</span></pre></div>`;
+}
+
+function importReview() {
+  return `<div class="modal"><div class="mh">Review connections_team_sales.yaml</div><div class="mb"><div class="box">
+    <div class="row"><span style="color:var(--accent)" class="row">${I("refresh")}changes</span><b>shop-db1</b><span class="spacer"></span><button class="btn">${I("skip", 12)}Skip</button><button class="btn primary">${I("download", 12)}Import</button></div>
+    <div><span class="muted">Changes:</span> database “mysql”</div>
+    <div class="new" style="padding:5px 7px;display:flex;flex-direction:column;gap:5px">
+      <div class="row orange">${I("warning", 13)}<span>AI assistants can read more: finance.payment_data is no longer excluded</span></div>
+      <div class="row green">${I("checkCircle", 13)}<span>Excludes more: *.*.email</span></div>
+      <div class="row green">${I("checkCircle", 13)}<span>Keeps your own rule: shop.customers.phone</span></div></div>
+  </div></div><div class="mf"><button class="btn">Cancel</button><button class="btn primary">${I("download", 12)}Import 1</button></div></div>`;
+}
+
+const yaml = () => `<pre>format: molecp-connections
+<span class="n">version: 2</span>                      <span class="c"># only in files with data rules</span>
+…
+- type: database
+  name: mysql
+  engine: mysql
+  target: 127.0.0.1:3306
+  ai: auto
+<span class="n">  <span class="k">exclude</span>:                      <span class="c"># not available to AI assistants</span>
+    - finance.payment_data
+    - shop.customers.password_hash
+    - '*.*.email'
+  <span class="k">new-columns</span>: review           <span class="c"># optional, strict</span></span>
+- type: api
+  name: billing
+  exclude:                      <span class="c"># operations, as today</span>
+    - DELETE /**
+<span class="n">  <span class="k">exclude-fields</span>:
+    - name
+    - address</span></pre>`;
+
+const shots = [
+  ["s1", "1 · Data Catalog: exclude a table or column", "The new column “AI assistants”. The open menu belongs to the column “email”.", catalog(), [
+    [1, "“Every table” is the default for a column. When a refactoring moves <b>email</b> to another table, or a backup copy appears, the rule still applies."],
+    [2, "Very common names (id, name, status, …) start with “only in this table”."],
+    [3, "The rule is saved in the connection (team) or only on this computer – not in the glossary. Your own rules can only exclude more, never undo a team rule."]]],
+  ["s2", "2 · Review suggestions", "Opened by “Review…” in picture 1.", review(), [
+    [1, "Suggestions come from column names in the catalog. No table contents are read."]]],
+  ["s3", "3 · Connections → database module: all rules in one list", "For wildcards and for the strict mode.", editor(), [
+    [1, "“Matches now” shows whether a rule works."],
+    [2, "The strict mode also covers what picture 4 cannot notice: a column that was <b>copied</b> under another name while the old one stays."],
+    [3, "The limits are stated here, with the stronger way as a button. MoleCP never runs the GRANT statements."]]],
+  ["s4", "4 · An excluded column has disappeared", "Top: the notice in Data Catalog and Sources → To Review. Below: the dialog it opens.", lost(), [
+    [1, "<b>phone</b> was excluded only in this table and moved to <b>contacts.phone_number</b>. No rule fits any more – so everything new is held back until you decide."],
+    [2, "Known tables and columns stay usable. Only new ones wait."],
+    [3, "“Later” keeps them closed. A column that was simply deleted: allow the new ones and remove the rule."]]],
+  ["s5", "5 · What the AI assistant gets", "", answers(), [
+    [1, "The assistant learns that something is missing, but not what. So it does not report the list as complete."],
+    [2, "SELECT * is refused with the columns it may use. The next try works."],
+    [3, "A filter on an excluded column is refused, never answered with a wrong number. That is why there is no masking."]]],
+  ["s6", "6 · Activity: which rule applied", "", activity(), [
+    [1, "Uses the existing result “Excluded”. You see the rule, the assistant only the neutral text."]]],
+  ["s7", "7 · APIs: fields of an answer", "Second step. Below: what the assistant gets.", api(), [
+    [1, "The rule is applied to the real answer, also for undocumented fields with that name."],
+    [2, "An answer that is not JSON is refused while field rules exist – MoleCP cannot check it."]]],
+  ["s8", "8 · Import: loosened rules are a risk", "", importReview(), [
+    [1, "A file from a chat must not open data quietly."],
+    [2, "AI assistants cannot propose changes to these rules at all, and do not get to see them."]]],
+  ["s9", "9 · The file", "Dashed = new.", yaml(), [
+    [1, "Older app versions would ignore the new keys and with them the protection. With version 2 they refuse the file and ask for an update. Files without rules stay version 1."]]],
+];
+document.getElementById("board").innerHTML = shots.map(([id, t, s, html, notes]) =>
+  `<div class="shot" id="${id}"><div class="cap">${t}${s ? `<small>${s}</small>` : ""}</div><div class="stage">${html}${side(notes)}</div></div>`).join("");
+</script>
+</body>
+</html>

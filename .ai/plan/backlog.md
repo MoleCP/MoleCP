@@ -211,6 +211,12 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   that log (needs a command that opens the Data window on a given source); local folder connections (no host) have
   no Connect row, so their AI access stays in AI Assistants → Sources.
 
+## Data rules (ADR 0083)
+- ClickHouse and SQLite (same check, own structure query and way-around list), MongoDB fields, Redis key patterns, log fields.
+- `SELECT *` in a CTE over a table with excluded columns is refused; `sqlparser` could put the open columns in.
+- A list of allowed own functions (today every function that is not built in is refused).
+- The server's hint in an error text can name an excluded column (`Perhaps you meant …`).
+
 ## Teams (2026-12-24, ADR 0078)
 - Adding a team to a connection gives it every module that is for "all teams" without asking – ask which modules it gets.
 - "My teams": one device setting that filters Connect, the menu bar panel and Connections alike, other teams' modules

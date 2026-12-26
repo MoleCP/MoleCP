@@ -196,7 +196,13 @@ pub async fn api_operation_text(app: AppHandle, key: String, operation: String) 
             .zip(&states)
             .find(|(o, _)| o.id == op.id)
             .map_or(Access::Excluded, |(_, s)| s.choice);
-        Ok(molecp_api::tools::describe_text(&ep.id, &stored.spec, op, access))
+        Ok(molecp_api::tools::describe_text(
+            &ep.id,
+            &stored.spec,
+            op,
+            access,
+            &molecp_api::fields::Fields::default(),
+        ))
     })
     .await
 }
