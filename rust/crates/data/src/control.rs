@@ -1396,7 +1396,7 @@ impl ControlHandler {
             .updater
             .rules
             .guard(&source.rules_key(), &rules, connection, database);
-        guard.map(|g| Some(AiGuard::Sql(g))).map_err(failed)
+        guard.map(Some).map_err(failed)
     }
 
     /// The answer to a statement the data rules refuse: neutral for the assistant, the rule only in the activity log.
@@ -1453,6 +1453,9 @@ impl ControlHandler {
                 if let Some(guard) = guard.as_ref().and_then(AiGuard::keys) {
                     return guard.statement(&s);
                 }
+                if let Some(guard) = guard.as_ref().and_then(AiGuard::docs) {
+                    return guard.statement(&s, database.or(connection.database.as_deref()));
+                }
                 let guard = guard.as_ref().and_then(AiGuard::sql);
                 if let Some(guard) = guard {
                     let database = database.or(connection.database.as_deref());
@@ -1490,7 +1493,10 @@ impl ControlHandler {
                 }
                 output
             }
-            None => connection.run_for_assistant(&statement, database, max_rows),
+            None => match guard.as_ref().and_then(AiGuard::docs) {
+                Some(docs) => connection.run_documents_for_assistant(&statement, docs, database, max_rows),
+                None => connection.run_for_assistant(&statement, database, max_rows),
+            },
         };
         self.answer(source, &connection, &output)
     }
@@ -1657,6 +1663,17 @@ impl ControlHandler {
             Ok(guard) => guard,
             Err(answer) => return answer,
         };
+        let documents = match guard.as_ref().and_then(AiGuard::docs) {
+            Some(docs) => match docs.statement(&statement, Some(schema)) {
+                Ok(checked) => Some((docs, checked)),
+                Err(Refused::ReadOnly(r)) => return rejected(format!("Rejected: {r}")),
+                Err(Refused::Rules(refusal)) => {
+                    self.log_update(request, |e| e.set_request(&statement));
+                    return self.excluded(request, &refusal);
+                }
+            },
+            None => None,
+        };
         let guard = guard.as_ref().and_then(AiGuard::keys);
         if let Some(reason) = guard.and_then(|g| g.group_closed(table)) {
             return self.excluded(
@@ -1680,7 +1697,9 @@ impl ControlHandler {
             }
             e.detail("user", &connection.user);
         });
-        let output = if mongo {
+        let output = if let Some((docs, checked)) = &documents {
+            connection.run_documents_for_assistant(checked, docs, Some(schema), limit)
+        } else if mongo {
             connection.run(&statement, Some(schema), limit, Some(client::MAX_OUTPUT))
         } else {
             let pattern = if filter.trim().is_empty() { table } else { filter.trim() };
@@ -1729,8 +1748,30 @@ impl ControlHandler {
                     Ok(c) => c,
                     Err(e) => return error(e.message),
                 };
+            let guard = match self.guard(source, &connection, None) {
+                Ok(guard) => guard,
+                Err(answer) => return answer,
+            };
+            let guard = guard.as_ref().and_then(AiGuard::docs);
+            // the same check as a request for all documents: closed, unknown or the server's own
+            if let Some(guard) = guard {
+                let all = match molecp_sql::mongo::page_request(collection, "", &[], 0, None) {
+                    Ok(r) => r.shell(),
+                    Err(r) => return error(format!("Rejected: {r}")),
+                };
+                if let Err(Refused::Rules(refusal)) = guard.statement(&all, Some(database)) {
+                    return self.excluded(request, &refusal);
+                }
+            }
             return match crate::nosql::mongo_structure(&connection, database, collection) {
-                Ok(structure) => json!({"ok": true, "text": structure.keys_text()}),
+                Ok(structure) => {
+                    let structure = match guard {
+                        Some(g) => crate::data_rules::visible_fields(structure, g, database, collection),
+                        None => structure,
+                    };
+                    json!({"ok": true, "text": structure.keys_text()})
+                }
+                Err(e) if guard.is_some() => error(e.split(['{', '[']).next().unwrap_or_default()),
                 Err(e) => error(e),
             };
         }

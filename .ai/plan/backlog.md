@@ -212,7 +212,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   no Connect row, so their AI access stays in AI Assistants → Sources.
 
 ## Data rules (ADR 0083)
-- MongoDB fields, log fields. Elements of a ClickHouse `Tuple` / `JSON` column by name (today only the whole column or `Nested`).
+- Log fields. MongoDB: a rule for a field of one collection with a dot in its name (`fs.files`; today only in every collection),
+  attributes kept as name and value. Elements of a ClickHouse `Tuple` / `JSON` column by name (today only the whole column or `Nested`).
 - Redis: rules per database (`db1`), paths inside JSON values (today a field rule closes the whole value).
 - `SELECT *` in a CTE over a table with excluded columns is refused; `sqlparser` could put the open columns in.
 - A list of allowed own functions (today every function that is not built in is refused).

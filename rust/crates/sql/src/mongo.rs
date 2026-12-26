@@ -72,6 +72,22 @@ const run = (r) => {
     case 'collections': colls(base).slice(0, max).forEach((i) => out({ name: i.name, type: i.type })); break;
     case 'databases': dbs().slice(0, max).forEach((n) => out({ name: n })); break;
     case 'sample': each(c.aggregate([{ $sample: { size: r.size } }], { maxTimeMS: ms }), r.size); break;
+    case 'structure': {
+      for (const name of dbs()) {
+        if (name === 'admin' || name === 'config' || name === 'local') continue;
+        const d = client.getDB(name);
+        let infos = [];
+        try { infos = d.getCollectionInfos(); } catch (e) { infos = colls(d); }
+        for (const i of infos) {
+          if (i.name.startsWith('system.')) continue;
+          const o = i.options || {};
+          const line = { db: name, collection: i.name, type: i.type };
+          if (i.type === 'view' && o.viewOn) { line.viewOn = o.viewOn; line.pipeline = o.pipeline || []; }
+          out(line);
+        }
+      }
+      break;
+    }
     case 'catalog': {
       let left = r.maxCollections;
       for (const name of dbs()) {
@@ -315,6 +331,8 @@ pub enum Operation {
     },
     /// Every database's collections with a few sampled documents – the data catalog (internal, never typed).
     Catalog,
+    /// Every database's collections, views with their definition – the data rules (internal, never typed).
+    Structure,
 }
 
 impl Operation {
@@ -329,11 +347,15 @@ impl Operation {
             Self::Databases => "databases",
             Self::Sample { .. } => "sample",
             Self::Catalog => "catalog",
+            Self::Structure => "structure",
         }
     }
 
     fn needs_collection(&self) -> bool {
-        !matches!(self, Self::Collections | Self::Databases | Self::Catalog)
+        !matches!(
+            self,
+            Self::Collections | Self::Databases | Self::Catalog | Self::Structure
+        )
     }
 }
 
@@ -409,6 +431,7 @@ impl Request {
                 let _ = write!(out, "{}.aggregate([{{\"$sample\":{{\"size\":{size}}}}}])", collection());
             }
             Operation::Catalog => "db.molecpCatalog()".clone_into(&mut out),
+            Operation::Structure => "db.molecpStructure()".clone_into(&mut out),
         }
         out
     }
@@ -474,7 +497,7 @@ impl Request {
                 object.push(("size".into(), Doc::int(CATALOG_SAMPLE)));
                 object.push(("maxCollections".into(), Doc::int(CATALOG_MAX_COLLECTIONS)));
             }
-            Operation::Indexes | Operation::Collections | Operation::Databases => {}
+            Operation::Indexes | Operation::Collections | Operation::Databases | Operation::Structure => {}
         }
         // checked again as a whole – the one place every request passes right before the client
         check_value(&Doc::Object(object.clone()), 0)?;
@@ -656,6 +679,7 @@ const SHELL_METHODS: &[&str] = &[
     "getCollectionNames",
     "getCollectionInfos",
     "molecpCatalog",
+    "molecpStructure",
 ];
 
 // MARK: Parser
@@ -783,13 +807,17 @@ impl Parser {
                         op: Operation::Collections,
                     });
                 }
-                "molecpCatalog" => {
+                "molecpCatalog" | "molecpStructure" => {
                     self.expect('(')?;
                     self.expect(')')?;
                     return Ok(Request {
                         database,
                         collection: None,
-                        op: Operation::Catalog,
+                        op: if name == "molecpCatalog" {
+                            Operation::Catalog
+                        } else {
+                            Operation::Structure
+                        },
                     });
                 }
                 "" => return Err(self.error("expected a collection name")),
@@ -1387,6 +1415,25 @@ pub fn catalog(lines: &[Fields]) -> Vec<CatalogCollection> {
                     .and_then(|t| t.parse().ok()),
                 fields: fields(&sample),
                 error: field(line, "error").and_then(Doc::as_str).map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// The structure operation's lines. `Err` = a line that is not understood: it would be a collection without rules.
+pub fn structure(lines: &[Fields]) -> Result<Vec<crate::doc_rules::Collection>, String> {
+    lines
+        .iter()
+        .map(|line| {
+            let text = |key: &str| field(line, key).and_then(Doc::as_str).map(str::to_owned);
+            let (Some(database), Some(name)) = (text("db"), text("collection")) else {
+                return Err("the list of collections could not be read".to_owned());
+            };
+            Ok(crate::doc_rules::Collection {
+                database,
+                name,
+                view: text("type").as_deref() == Some("view"),
+                definition: text("viewOn").zip(field(line, "pipeline").map(Doc::to_string)),
             })
         })
         .collect()

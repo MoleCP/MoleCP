@@ -17,6 +17,7 @@ use molecp_engine::servers::View;
 use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_sql::client;
 use molecp_sql::data_rules::AiStatement;
+use molecp_sql::doc_rules::DocGuard;
 use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
@@ -890,6 +891,35 @@ impl DatabaseConnection {
             Err(text) => RunOutput { text, failed: true },
         };
         (output, removed)
+    }
+
+    /// A `MongoDB` request of an assistant whose module has data rules: the excluded fields are taken out of the documents
+    /// before they become text, server errors lose the documents they print.
+    pub fn run_documents_for_assistant(
+        &self,
+        statement: &AiStatement,
+        guard: &DocGuard,
+        database: Option<&str>,
+        max_rows: i64,
+    ) -> RunOutput {
+        let database = non_empty(database).or(self.database.as_deref());
+        let read = || -> Result<String, String> {
+            let mut docs = self
+                .mongo_documents(statement.as_str(), database, max_rows)
+                .map_err(|e| guard.error_text(statement, database, &e))?;
+            let limited = guard.strip(statement, database, &mut docs)?;
+            let text = molecp_sql::sqlite::batch_text(&molecp_sql::mongo::table(&docs));
+            let mut text = client::finish_output(&text, max_rows, Some(client::MAX_OUTPUT), true);
+            if limited {
+                // always, not only when something was left out
+                text.push_str("\n(Excluded fields of this collection are left out.)");
+            }
+            Ok(text)
+        };
+        match read() {
+            Ok(text) => RunOutput { text, failed: false },
+            Err(text) => RunOutput { text, failed: true },
+        }
     }
 
     /// Rows as a table (Data tab): MySQL batch output (escaped), PostgreSQL structured output (line breaks and tabs in

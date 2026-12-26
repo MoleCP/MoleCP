@@ -280,7 +280,7 @@ pub struct Refusal {
 pub struct AiStatement(String);
 
 impl AiStatement {
-    /// Only for the checks of this crate (`key_rules`).
+    /// Only for the checks of this crate (`key_rules`, `doc_rules`).
     pub(crate) fn checked(text: String) -> Self {
         Self(text)
     }
@@ -931,19 +931,19 @@ fn strings_as_names(t: &mut [Tok]) {
     }
 }
 
-fn refusal(name: &str, reason: Reason) -> Refusal {
+pub(crate) fn refusal(name: &str, reason: Reason) -> Refusal {
     Refusal {
         text: format!("{name} is not available."),
         reason,
     }
 }
 
-fn unchecked(name: &str, why: &str) -> Refusal {
+pub(crate) fn unchecked(name: &str, why: &str) -> Refusal {
     refusal(name, Reason::Unchecked(why.to_owned()))
 }
 
 /// A form the check does not follow: says what to write instead.
-fn unclear(text: String) -> Refusal {
+pub(crate) fn unclear(text: String) -> Refusal {
     Refusal {
         reason: Reason::Unchecked(text.clone()),
         text,

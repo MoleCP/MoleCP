@@ -57,8 +57,6 @@ pub struct PendingView {
 pub struct DataRulesView {
     pub source: String,
     pub title: String,
-    /// Every engine but `MongoDB`.
-    pub supported: bool,
     pub engine: &'static str,
     pub review_new: bool,
     pub rules: Vec<DataRuleView>,
@@ -163,14 +161,10 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
     let mut out = DataRulesView {
         source: source.id.clone(),
         title: source.title(),
-        supported: DataRules::supported(source.engine),
         engine: source.engine.as_str(),
         review_new: source.rules.review_new,
         ..DataRulesView::default()
     };
-    if !out.supported {
-        return out;
-    }
     let catalog = core.updater.store.load(&source.id);
     if source.engine == DatabaseEngine::Redis {
         key_view(&mut out, source, &own, catalog.map(|c| c.tables).unwrap_or_default());
@@ -286,9 +280,6 @@ pub async fn data_rules_change(
 ) -> CmdResult<DataRulesView> {
     blocking(app, move |core, _| {
         let found = source(core, &source_id)?;
-        if !DataRules::supported(found.engine) {
-            return Err(format!("Data rules are not possible for {}", found.engine.title()));
-        }
         for rule in &add {
             DataRules::check(rule, found.engine)?;
         }
@@ -373,6 +364,7 @@ pub async fn data_rules_grants(app: AppHandle, source_id: String) -> CmdResult<S
             groups.dedup();
             return Ok(molecp_sql::key_rules::acl(&groups, &rules.keys));
         }
+        let mongo = found.engine == DatabaseEngine::Mongodb;
         let postgres = found.engine == DatabaseEngine::Postgresql;
         // PostgreSQL grants run inside one database
         let mut databases: BTreeMap<String, Vec<GrantTable>> = BTreeMap::new();
@@ -388,6 +380,10 @@ pub async fn data_rules_grants(app: AppHandle, source_id: String) -> CmdResult<S
                 view: t.is_view(),
                 columns: t.columns.iter().map(|c| c.name.clone()).collect(),
             });
+        }
+        if mongo {
+            let tables = databases.into_values().flatten().collect::<Vec<_>>();
+            return Ok(molecp_sql::doc_rules::role(&tables, &rules.rules));
         }
         Ok(databases
             .iter()

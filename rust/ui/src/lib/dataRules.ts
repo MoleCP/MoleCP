@@ -19,7 +19,7 @@ export function ruleTable(qualifiedName: string, engine: string): string {
  * hash field `user:*->password` the field. */
 export const columnOf = (name: string) => (name.includes("->") ? name.slice(name.indexOf("->") + 2) : (name.split(".").pop() ?? name));
 export const inEveryTable = (column: string, engine = "") => (engine === "redis" ? `*->${column}` : `*.*.${columnOf(column)}`);
-/** The rule for a column of this table alone. */
+/** The rule for a column of this table alone. Not possible for a collection with a dot in its name (`fs.files`). */
 export const onlyHere = (table: string, column: string, engine = "") => (engine === "redis" ? `${table}->${column}` : `${table}.${columnOf(column)}`);
 
 /** The rule offered first for a column: it follows the column into other tables, unless the name is too common. */
@@ -33,6 +33,13 @@ export const canExcludeTable = (table: string, engine: string) => engine !== "re
 /** Which columns can have a rule: in Redis only the fields of hashes, not key, type or value. */
 export const canExcludeColumn = (type: string, engine: string) => engine !== "redis" || type === "hash field";
 
+/** What the pages call a table and a column of this engine. */
+export function ruleWords(engine: string): { table: string; column: string; access: string } {
+  if (engine === "redis") return { table: "Key", column: "Field", access: "ACL Command" };
+  if (engine === "mongodb") return { table: "Collection", column: "Field", access: "Role Command" };
+  return { table: "Table", column: "Column", access: "GRANT Statements" };
+}
+
 /** Placeholder and tip of the rule list in Connections. */
 export function ruleHints(engine: string): { placeholder: string; tip: string } {
   const where = "Easier to pick in AI Assistants → Data Catalog. The Data tab shows you everything";
@@ -41,9 +48,17 @@ export function ruleHints(engine: string): { placeholder: string; tip: string } 
       placeholder: "one per line: session:*, user:*:token, user:*->password",
       tip: `Keys AI assistants never read (* = any text, ? = one character) – user:*->password is one field of the hashes with such keys. ${where}`,
     };
+  if (engine === "mongodb")
+    return {
+      placeholder: "one per line: shop.payment_data, shop.customers.phone, *.*.email",
+      tip: `Collections and fields AI assistants never read – *.*.email is the field in every collection, at any depth of a document. ${where}`,
+    };
   const table = engine === "sqlite" ? "main" : "shop";
   return {
     placeholder: `one per line: ${table}.payment_data, ${table}.customers.phone, *.*.email`,
     tip: `Tables and columns AI assistants never read – *.*.email is the column in every table. ${where}`,
   };
 }
+
+/** `schema.table.column` has three parts – no rule for a field of `fs.files` alone, or for a collection with two dots. */
+export const isRule = (rule: string, engine: string) => engine === "redis" || rule.split(".").length <= 3;

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { canExcludeColumn, canExcludeTable, columnOf, inEveryTable, onlyHere, ruleTable, suggestedRule } from "../../src/lib/dataRules";
+import { canExcludeColumn, canExcludeTable, columnOf, inEveryTable, isRule, onlyHere, ruleTable, suggestedRule } from "../../src/lib/dataRules";
 
 test("PostgreSQL catalogs put the database first, rules do not", () => {
   expect(ruleTable("app.shop.customers", "postgresql")).toBe("shop.customers");
@@ -29,4 +29,11 @@ test("Redis: key patterns without the database, hash fields with an arrow", () =
 test("a nested column of ClickHouse goes by its own name", () => {
   expect(suggestedRule("shop.people", "contact.email", "clickhouse")).toBe("*.*.email");
   expect(onlyHere("shop.people", "contact.email", "clickhouse")).toBe("shop.people.email");
+});
+
+test("MongoDB: a nested field goes by its name, a rule has at most three parts", () => {
+  expect(suggestedRule("shop.reviews", "author.email", "mongodb")).toBe("*.*.email");
+  expect(isRule("shop.fs.files", "mongodb")).toBe(true);
+  expect(isRule(onlyHere("shop.fs.files", "filename", "mongodb"), "mongodb")).toBe(false);
+  expect(isRule("a.b.c.d", "redis")).toBe(true);
 });

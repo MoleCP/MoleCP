@@ -198,7 +198,9 @@
   `run_for_assistant`); never call `run` with an assistant's text. Everything fails closed: unreadable structure, state or rule
   → nothing is sent. The check never rewrites; a new way around it gets a line in `crates/sql/tests/data_rules/refused.txt`
   first (tags: `my`, `pg`, `ch`, `li`). Redis: `key_rules::KeyGuard::statement`; a new entry in `redis::READ_COMMANDS` needs its shape
-  there (which words are keys, does it show hash fields) – a test fails without. How many names were taken out of an answer is
+  there (which words are keys, does it show hash fields) – a test fails without. MongoDB: `doc_rules::DocGuard`,
+  requests in `tests/data_rules/mongo.txt`; an operator joins `OPERATORS` only when it cannot turn a document into text, a number
+  or name/value pairs, and an answer or error text reaches the assistant only through `run_documents_for_assistant`. How many names were taken out of an answer is
   never told to the assistant. New places that tell an assistant names go through `catalog_for_assistants` / `visible_keys` / `visible_glossary`.
 - `molecp_sql::read_only::check` is the second line of defense (read-only transaction first): the normalized
   statement keeps string contents verbatim, so the scanner must end every string where the server does. Backslash

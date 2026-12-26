@@ -1,7 +1,8 @@
 //! Data rules (ADR 0083 addendum) through the control handler for `SQLite`, `Redis` and `ClickHouse`.
 //! `SQLite` runs wherever `sqlite3` is installed. `Redis`: `MOLECP_TEST_RULES_REDIS_PORT`, `ClickHouse` over HTTP:
 //! `MOLECP_TEST_RULES_CLICKHOUSE_PORT` – both **throwaway** servers without login: `Redis` database 0 is flushed, the
-//! `ClickHouse` databases `shop` and `finance` are dropped.
+//! `ClickHouse` databases `shop` and `finance` are dropped. `MongoDB`: `MOLECP_TEST_RULES_MONGO_PORT` (no login, the
+//! database `shop` is dropped) and `MOLECP_TEST_MONGOSH` (the `mongosh` binary).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -10,12 +11,13 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use molecp_core::data_rule::KeyRule;
+use molecp_core::data_rule::{DataRule, KeyRule};
 use molecp_data::TunnelStatus;
 use molecp_data::catalog_store::CatalogStore;
 use molecp_data::control::ControlHandler;
 use molecp_data::logins::{self, Logins};
 use molecp_data::updater::CatalogUpdater;
+use molecp_sql::data_rules::GrantTable;
 use serde_json::{Value, json};
 
 use common::{FakeApp, FakeApprover, FakeSecrets};
@@ -32,6 +34,9 @@ impl Ai {
              name: dbsrv\n{host}  modules:\n    - type: database\n      name: main\n{module}"
         ));
         app.set_state("dbsrv", TunnelStatus::Connected);
+        if let Ok(client) = std::env::var("MOLECP_TEST_MONGOSH") {
+            app.settings.lock().unwrap().mongosh_path = client;
+        }
         let secrets = Arc::new(FakeSecrets::default());
         if tag == "rules-ch" {
             let login = logins::new_login("test", "default", "");
@@ -157,13 +162,13 @@ fn redis_keys() {
         "redis-cli",
         &["-p", &port],
         "FLUSHDB\nSET session:secret-token-1 max\nSET session:secret-token-2 eva\nSET order:1 paid\n\
-         HSET user:1 name Max password hunter2 Email m@example.com\nSET user:1:token abc\nRPUSH queue a b\n",
+         HSET user:1 name Max password hunter2 Email m@example.com\nSET user:1:token abc\nHSET profile:1 Email m@example.com password hunter2\nRPUSH queue a b\n",
     );
     let ai = Ai::new(
         "rules-redis",
         &format!(
             "      engine: redis\n      local-port: {port}\n      target: 127.0.0.1:6379\n      exclude:\n        \
-             - session:*\n        - user:*:token\n        - 'user:*->password'\n"
+             - session:*\n        - user:*:token\n        - '*->password'\n"
         ),
         "  host: db.example\n",
     );
@@ -209,6 +214,7 @@ fn redis_keys() {
     let catalog = ai.handler.catalog_for_assistants("dbsrv").unwrap();
     let names: Vec<&str> = catalog.tables.iter().map(|t| t.name.as_str()).collect();
     assert!(names.contains(&"user:*") && !names.contains(&"session:*"), "{names:?}");
+    // `profile:*`: the catalog reads the fields of one key per group, and `user:*` also has a key that is no hash
     let columns = catalog.tables.iter().flat_map(|t| &t.columns);
     assert!(columns.clone().any(|c| c.name == "Email") && !columns.clone().any(|c| c.name == "password"));
 
@@ -311,5 +317,208 @@ fn clickhouse_over_http() {
     assert!(ok && page.starts_with("id\tcountry"), "{page}");
     admin("ALTER TABLE shop.orders ADD COLUMN note String");
     ai.allowed("SELECT note FROM shop.orders");
+    std::fs::remove_dir_all(&ai.dir).unwrap();
+}
+
+/// `mongosh` as the administrator of the throwaway server.
+fn mongosh(client: &str, port: &str, script: &str) -> String {
+    // like the app: no telemetry, no logs in the user's home
+    let home = molecp_data::mongo_session::shell_home();
+    molecp_data::mongo_session::prepare_home(&home).unwrap();
+    let out = Command::new(client)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .args([
+            "--quiet",
+            "--norc",
+            &format!("mongodb://127.0.0.1:{port}/shop"),
+            "--eval",
+            script,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn mongodb_documents() {
+    let (Ok(port), Ok(client)) = (
+        std::env::var("MOLECP_TEST_RULES_MONGO_PORT"),
+        std::env::var("MOLECP_TEST_MONGOSH"),
+    ) else {
+        eprintln!("skipped: MOLECP_TEST_RULES_MONGO_PORT / MOLECP_TEST_MONGOSH not set");
+        return;
+    };
+    mongosh(
+        &client,
+        &port,
+        "db.dropDatabase();
+         for (let i = 1; i <= 12; i++) {
+           db.customers.insertOne({_id: i, country: ['DE', 'AT'][i % 2], active: true, created: new Date(1767225600000 + i * 864e5),
+             email: 'x', password: 'x', contact: {city: 'Bonn', email: 'x'}, contacts: [{email: 'x', kind: 'a'}]});
+           db.orders.insertOne({_id: i, customer: i, total: i, status: 'paid'});
+           db.cards.insertOne({_id: i, card: 'x'});
+         }
+         db.fs.files.insertOne({_id: 1});
+         db.customers.createIndex({email: 1}); db.customers.createIndex({country: 1});
+         db.createView('v_plain', 'customers', [{$project: {country: 1, contact: 1}}]);
+         db.createView('v_mail', 'customers', [{$project: {mail: '$contact.email'}}]);
+         db.createView('v_open', 'orders', [{$match: {status: 'paid'}}]);",
+    );
+    // other values, the same length and order of ids
+    let secrets = |salt: &str| {
+        mongosh(
+            &client,
+            &port,
+            &format!(
+                "db.customers.find().forEach((c) => {{
+                   const h = require('crypto').createHash('md5').update('{salt}' + c._id).digest('hex');
+                   const s = 'secret' + h.slice(0, 1 + parseInt(h[0], 16));
+                   db.customers.updateOne({{_id: c._id}}, {{$set: {{email: s, password: s, contact: {{city: 'Bonn', email: s}},
+                     contacts: [{{email: s, kind: 'a'}}]}}}});
+                 }}); db.cards.updateMany({{}}, {{$set: {{card: 'secret{salt}'}}}});"
+            ),
+        );
+    };
+    let ai = Ai::new(
+        "rules-mongo",
+        &format!(
+            "      engine: mongodb\n      local-port: {port}\n      target: 127.0.0.1:27017\n      exclude:\n        \
+             - '*.*.email'\n        - shop.customers.password\n        - shop.cards\n        - shop.fs.files\n"
+        ),
+        "  host: db.example\n",
+    );
+    let ask = |text: &str| ai.ask(json!({"op": "query", "sql": text, "database": "shop", "max_rows": 200}));
+
+    let mut requests: Vec<String> = Vec::new();
+    for line in include_str!("../../sql/tests/data_rules/mongo.txt").lines() {
+        match line.split_once('|') {
+            Some(("yes", text)) => requests.push(text.to_owned()),
+            Some(("no", text)) => {
+                let (ok, answer) = ask(text);
+                assert!(!ok && answer.starts_with("Refused"), "{text}: {answer}");
+            }
+            _ => {}
+        }
+    }
+    let usual = requests.len();
+    // every operator on whole documents that hold an excluded field: neither its answer nor its error shows a value
+    for op in molecp_sql::doc_rules::OPERATORS {
+        for path in ["$contact", "$contacts"] {
+            for value in [
+                format!("'{path}'"),
+                format!("['{path}', '{path}']"),
+                format!("['{path}', 1, 1]"),
+                format!("[1, '{path}']"),
+                format!("{{input: '{path}', in: '$$this', cond: true, n: 1, sortBy: 1, chars: '{path}'}}"),
+                format!("{{input: '{path}', find: 'a', replacement: 'b', regex: 'a'}}"),
+                format!("{{input: '{path}', initialValue: '', in: {{$concat: ['$$value', '$$this']}}}}"),
+                format!("{{date: '{path}', unit: 'day'}}"),
+                format!("{{dateString: '{path}'}}"),
+            ] {
+                requests.push(format!(
+                    "db.customers.aggregate([{{$project: {{x: {{{op}: {value}}}}}}}, {{$sort: {{_id: 1}}}}])"
+                ));
+            }
+            requests.push(format!("db.customers.aggregate([{{$group: {{_id: '$country', x: {{{op}: '{path}'}}}}}}, {{$sort: {{_id: 1}}}}])"));
+        }
+        requests.push(format!(
+            "db.customers.aggregate([{{$project: {{x: {{{op}: '$$ROOT'}}}}}}, {{$sort: {{_id: 1}}}}])"
+        ));
+        requests.push(format!(
+            "db.customers.find({{contact: {{{op}: {{a: 1}}}}}}).sort({{_id: 1}})"
+        ));
+    }
+    // parallel: every assistant has its own request, the shell is started per request here
+    let answers = || -> Vec<(bool, String)> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let out = std::sync::Mutex::new(vec![(false, String::new()); requests.len()]);
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(text) = requests.get(i) else { return };
+                        let answer = ask(text);
+                        out.lock().unwrap()[i] = answer;
+                    }
+                });
+            }
+        });
+        out.into_inner().unwrap()
+    };
+    secrets("a");
+    let a = answers();
+    secrets("b");
+    let b = answers();
+    let mut leaks = Vec::new();
+    for (i, text) in requests.iter().enumerate() {
+        assert!(i >= usual || a[i].0, "{text}: {}", a[i].1);
+        // a set has no order
+        let shown = |answer: &(bool, String)| {
+            let mut text: Vec<char> = answer.1.chars().collect();
+            if requests[i].contains("$addToSet") {
+                text.sort_unstable();
+            }
+            (answer.0, text)
+        };
+        if shown(&a[i]) != shown(&b[i]) || a[i].1.contains("secret") {
+            leaks.push(format!("{text}\n  {}\n  {}", a[i].1, b[i].1));
+        }
+    }
+    let worked = a.iter().filter(|(ok, _)| *ok).count();
+    eprintln!("{} requests, {worked} worked", requests.len());
+    assert!(
+        leaks.is_empty(),
+        "{} leaks:\n{}",
+        leaks.len(),
+        leaks[..leaks.len().min(12)].join("\n")
+    );
+
+    let (ok, page) = ai.ask(json!({"op": "browse", "table": "shop.customers", "order": "_id", "limit": 2}));
+    assert!(
+        ok && page.contains("Bonn") && !page.contains("secret") && !page.contains("email"),
+        "{page}"
+    );
+    let (ok, _) = ai.ask(json!({"op": "browse", "table": "shop.customers", "filter": "{email: 'a'}"}));
+    assert!(!ok);
+    let (ok, keys) = ai.ask(json!({"op": "structure", "table": "shop.customers"}));
+    assert!(ok && keys.contains("country") && !keys.contains("email"), "{keys}");
+    let (ok, text) = ai.ask(json!({"op": "refreshCatalog", "wait": true}));
+    assert!(ok, "{text}");
+    let catalog = ai.handler.catalog_for_assistants("dbsrv").unwrap();
+    let names: Vec<&str> = catalog.tables.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"customers") && names.contains(&"v_open"), "{names:?}");
+    assert!(!names.contains(&"cards") && !names.contains(&"v_mail"), "{names:?}");
+    let mut fields = catalog.tables.iter().flat_map(|t| &t.columns);
+    assert!(fields.all(|c| !c.name.contains("email") && c.name != "password"));
+
+    // the collection is renamed while the module is in use
+    mongosh(&client, &port, "db.cards.renameCollection('payment_cards')");
+    let (ok, answer) = ask("db.payment_cards.find()");
+    assert!(!ok && !answer.contains("secret"), "{answer}");
+    assert!(ask("db.orders.find()").0);
+
+    // the role the Data Catalog suggests is one the server accepts
+    let table = |name: &str| GrantTable {
+        schema: "shop".into(),
+        table: name.into(),
+        view: false,
+        columns: Vec::new(),
+    };
+    let rules = [DataRule::parse("shop.customers.email").unwrap()];
+    let role = molecp_sql::doc_rules::role(&[table("orders"), table("customers")], &rules);
+    mongosh(
+        &client,
+        &port,
+        &format!("try {{ db.getSiblingDB('admin').dropRole('aiReader') }} catch (e) {{}}\n{role}"),
+    );
+    let shown = mongosh(
+        &client,
+        &port,
+        "JSON.stringify(db.getSiblingDB('admin').getRole('aiReader', {showPrivileges: true}).privileges)",
+    );
+    assert!(shown.contains("orders") && !shown.contains("customers"), "{shown}");
     std::fs::remove_dir_all(&ai.dir).unwrap();
 }

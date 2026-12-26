@@ -136,25 +136,29 @@ impl Names {
     pub fn matches(&self, rule: &DataRule) -> usize {
         self.tables()
             .map(|(s, t, names)| {
-                if rule.is_column() {
-                    names.columns.keys().filter(|c| rule.matches_column(s, t, c)).count()
-                } else {
-                    usize::from(rule.matches_table(s, t))
-                }
+                // both for a rule like `shop.fs.files`: a collection of that name, or the field of another one
+                usize::from(rule.matches_table(s, t))
+                    + names.columns.keys().filter(|c| rule.matches_column(s, t, c)).count()
             })
             .sum()
     }
 
-    /// The items as a list – a new table with its columns.
+    /// The items as a list – a new table with its columns, or alone when none are known (`MongoDB` collections).
     pub fn items(&self) -> Vec<Item> {
         self.tables()
             .flat_map(|(s, t, names)| {
-                names.columns.iter().map(move |(c, kind)| Item {
+                let alone = names.columns.is_empty().then(|| Item {
+                    schema: s.clone(),
+                    table: t.clone(),
+                    column: None,
+                    kind: "collection".to_owned(),
+                });
+                alone.into_iter().chain(names.columns.iter().map(move |(c, kind)| Item {
                     schema: s.clone(),
                     table: t.clone(),
                     column: Some(c.clone()),
                     kind: kind.clone(),
-                })
+                }))
             })
             .collect()
     }
