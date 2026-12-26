@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use molecp_catalog::catalog::CatalogTable;
 use molecp_core::connections::ModuleKind;
-use molecp_core::data_rule::{DataRule, DataRules};
+use molecp_core::data_rule::{DataRule, DataRules, KeyRule};
 use molecp_core::models::{DatabaseEngine, DatabaseSource};
 use molecp_core::versions::Reason;
 use molecp_data::data_rules::{Pending, Rules};
@@ -56,8 +57,9 @@ pub struct PendingView {
 pub struct DataRulesView {
     pub source: String,
     pub title: String,
-    /// MySQL, MariaDB, PostgreSQL.
+    /// Every engine but `MongoDB`.
     pub supported: bool,
+    pub engine: &'static str,
     pub review_new: bool,
     pub rules: Vec<DataRuleView>,
     /// Catalog name (`schema.table`, `schema.table.column` – PostgreSQL with the database first) → index in `rules`.
@@ -102,6 +104,58 @@ fn pending_view(p: Pending) -> PendingView {
     }
 }
 
+/// The rules of a `Redis` module: the catalog's key groups and the fields of its hashes.
+fn key_view(out: &mut DataRulesView, source: &DatabaseSource, own: &[String], groups: Vec<CatalogTable>) {
+    let mut parsed: Vec<KeyRule> = Vec::new();
+    for (text, team) in source
+        .rules
+        .exclude
+        .iter()
+        .map(|r| (r, true))
+        .chain(own.iter().map(|r| (r, false)))
+    {
+        match KeyRule::parse(text) {
+            Ok(rule) => {
+                out.rules.push(DataRuleView {
+                    text: text.clone(),
+                    team,
+                    matches: 0,
+                    column: rule.field().is_some(),
+                });
+                parsed.push(rule);
+            }
+            Err(e) => out.problem = Some(e),
+        }
+    }
+    for g in groups {
+        let name = g.qualified_name();
+        if let Some(i) = parsed
+            .iter()
+            .position(|r| r.field().is_none() && r.covers_group(&g.name))
+        {
+            out.excluded.insert(name, i);
+            out.rules[i].matches += 1;
+            continue;
+        }
+        for c in g.columns.iter().filter(|c| c.kind == "hash field") {
+            let field = c.name.to_lowercase();
+            let rule = parsed
+                .iter()
+                .position(|r| r.field() == Some(field.as_str()) && r.covers_group(&g.name));
+            if let Some(i) = rule {
+                out.excluded.insert(format!("{name}.{}", c.name), i);
+                out.rules[i].matches += 1;
+            } else if looks_personal(&c.name) {
+                out.suggestions.push(WaitingItem {
+                    name: format!("{}->{}", g.name, c.name),
+                    kind: c.kind.clone(),
+                    similar: false,
+                });
+            }
+        }
+    }
+}
+
 fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
     let settings = core.settings();
     let key = source.rules_key();
@@ -110,6 +164,7 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
         source: source.id.clone(),
         title: source.title(),
         supported: DataRules::supported(source.engine),
+        engine: source.engine.as_str(),
         review_new: source.rules.review_new,
         ..DataRulesView::default()
     };
@@ -117,6 +172,10 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
         return out;
     }
     let catalog = core.updater.store.load(&source.id);
+    if source.engine == DatabaseEngine::Redis {
+        key_view(&mut out, source, &own, catalog.map(|c| c.tables).unwrap_or_default());
+        return out;
+    }
     let mut names = Names::default();
     for t in catalog.iter().flat_map(|c| &c.tables) {
         let columns: Vec<(String, String)> = t.columns.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
@@ -231,7 +290,7 @@ pub async fn data_rules_change(
             return Err(format!("Data rules are not possible for {}", found.engine.title()));
         }
         for rule in &add {
-            DataRule::parse(rule)?;
+            DataRules::check(rule, found.engine)?;
         }
         if team {
             let mut file = core.catalog().file.clone();
@@ -305,6 +364,15 @@ pub async fn data_rules_grants(app: AppHandle, source_id: String) -> CmdResult<S
             .load(&found.id)
             .filter(|c| c.access && !c.tables.is_empty())
             .ok_or("The Data Catalog has no tables of this database yet – connect it once.")?;
+        if found.engine == DatabaseEngine::Sqlite {
+            return Err("SQLite has no database users.".into());
+        }
+        if found.engine == DatabaseEngine::Redis {
+            let mut groups: Vec<String> = catalog.tables.iter().map(|t| t.name.clone()).collect();
+            groups.sort();
+            groups.dedup();
+            return Ok(molecp_sql::key_rules::acl(&groups, &rules.keys));
+        }
         let postgres = found.engine == DatabaseEngine::Postgresql;
         // PostgreSQL grants run inside one database
         let mut databases: BTreeMap<String, Vec<GrantTable>> = BTreeMap::new();

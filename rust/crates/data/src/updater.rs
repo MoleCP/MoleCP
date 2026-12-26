@@ -346,7 +346,11 @@ impl CatalogUpdater {
         match db::database_connection(app, secrets, server, source, interactive) {
             Ok(connection) => {
                 // a disappeared column shows up right after connecting, not at an assistant's next statement
-                if let Ok(Some(rules)) = Rules::of(&app.settings(), source) {
+                // (SQL only; a SQLite file is not fetched a second time for it)
+                if source.sqlite.is_none()
+                    && let Ok(Some(rules)) = Rules::of(&app.settings(), source)
+                    && rules.keys.is_empty()
+                {
                     let (this, id, look) = (Arc::clone(self), source.rules_key(), connection.clone());
                     std::thread::spawn(move || {
                         let _ = this.rules.guard(&id, &rules, &look, None); // a failure refuses the statement itself

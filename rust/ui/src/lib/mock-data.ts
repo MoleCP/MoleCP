@@ -234,7 +234,22 @@ function ordersTable(): TableDef {
   };
 }
 
+/** A key group of a Redis catalog: the fixed columns and the fields of its hashes. */
+const keyGroup = (name: string, rows: number, fields: string[] = []): TableDef => ({
+  schema: "db0",
+  name,
+  rows,
+  columns: [
+    { name: "key", type: "string", gen: (i) => name.replace("*", String(i + 1)) },
+    { name: "ttl", type: "integer", gen: () => "3600" },
+    ...fields.map((f) => ({ name: f, type: "hash field", gen: () => "" })),
+  ],
+  keys: [],
+  foreignKeys: [],
+});
+
 const TABLES: Record<string, TableDef[]> = {
+  "shop-db1/redis": [keyGroup("session:*", 420), keyGroup("user:*", 80, ["name", "email", "password"])],
   // the mock MCP server (ADR 0036) reads the shop schema of shop-db1 – filled in below
   "shop-db1": [
     ordersTable(),
@@ -434,6 +449,7 @@ interface MockServer {
 
 const servers: MockServer[] = [
   { id: "shop-db1", engine: "mysql", tunnel: { state: "connected" }, aiNamed: false, catalog: true, updated: "2026-11-21T08:14:00Z" },
+  { id: "shop-db1/redis", server: "shop-db1", engine: "redis", tunnel: { state: "connected" }, aiNamed: false, catalog: true, updated: "2026-11-21T08:14:00Z" },
   { id: "bi-dwh1", engine: "postgresql", tunnel: { state: "disconnected", blocker: null }, aiNamed: false, catalog: true, updated: "2026-11-20T16:02:00Z" },
   { id: "bi-dwh1/mysql-socket", server: "bi-dwh1", engine: "mysql", tunnel: { state: "disconnected", blocker: null }, aiNamed: false, catalog: false, updated: "" },
   { id: "reports-sftp1", engine: "mysql", tunnel: { state: "failed", message: "Permission denied (publickey)" }, aiNamed: true, catalog: true, updated: "2026-11-12T10:30:00Z" },

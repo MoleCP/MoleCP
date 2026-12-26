@@ -70,7 +70,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks and folders as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
-| `core/src/data_rule.rs` | Data rules for AI assistants (ADR 0083): grammar of `exclude` (`schema.table[.column]`, `*`) and `exclude-fields`, what a change loosens, rules kept in AI proposals, keys that follow renamed modules |
+| `core/src/data_rule.rs` | Data rules for AI assistants (ADR 0083): grammar of `exclude` (`schema.table[.column]`, `*`; Redis `KeyRule`: `session:*`, `user:*->field`) and `exclude-fields`, what a change loosens, rules kept in AI proposals, keys that follow renamed modules |
 | `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
@@ -101,6 +101,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/tabular.rs` | Parser for `mysql --batch` / `psql` output (structured mode for the Data tab) |
 | `sql/src/structure.rs` | Columns (with collation), keys, foreign keys of one table; table metadata line |
 | `sql/src/data_rules.rs` | Data rules (ADR 0083): the live structure, closed tables / columns / views, the one check of an assistant's statement (`AiStatement`), GRANT text |
+| `sql/src/key_rules.rs` | Data rules of Redis (ADR 0083 addendum): which words of every read command are keys, whether it shows hash fields, excluded names taken out of `SCAN` / `HKEYS`, ACL text |
 | `sql/src/structure_state.rs` | Known tables and columns by name, what is new or gone since the user confirmed them, name hints and suggestions (ADR 0083) |
 | `sql/src/overview.rs` | Schema overview: tables with engine/rows/sizes/collation/times, columns with another collation |
 | `sql/src/lexer.rs` | SQL tokens (colors), statement under the cursor, SELECT-only check |

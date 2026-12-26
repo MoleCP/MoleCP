@@ -17,6 +17,7 @@ use molecp_engine::servers::View;
 use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_sql::client;
 use molecp_sql::data_rules::AiStatement;
+use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
 use molecp_ssh::secrets::{Secret, StoredSecret};
@@ -857,6 +858,38 @@ impl DatabaseConnection {
     /// [`Self::run`] for an AI assistant: only a statement that went through the data rules (ADR 0083).
     pub fn run_for_assistant(&self, statement: &AiStatement, database: Option<&str>, max_rows: i64) -> RunOutput {
         self.run(statement.as_str(), database, max_rows, Some(client::MAX_OUTPUT))
+    }
+
+    /// One `Redis` command of an assistant whose module has data rules: excluded names are taken out of the answer
+    /// (`SCAN`, `HKEYS`) before the row limit. Returns how many – for the activity log only.
+    pub fn run_keys_for_assistant(
+        &self,
+        statement: &AiStatement,
+        guard: &KeyGuard,
+        database: Option<&str>,
+        max_rows: i64,
+    ) -> (RunOutput, usize) {
+        let mut removed = 0;
+        let mut read = || -> Result<TabularResult, String> {
+            let command = molecp_sql::redis::parse(statement.as_str()).map_err(|r| format!("Refused: {r}"))?;
+            let mut table = self.nosql_table(statement.as_str(), non_empty(database), i64::MAX)?;
+            removed = guard.strip(&command, &mut table);
+            table.rows.truncate(usize::try_from(max_rows).unwrap_or(usize::MAX));
+            Ok(table)
+        };
+        let output = match read() {
+            Ok(table) => RunOutput {
+                text: client::finish_output(
+                    &molecp_sql::sqlite::batch_text(&table),
+                    max_rows,
+                    Some(client::MAX_OUTPUT),
+                    true,
+                ),
+                failed: false,
+            },
+            Err(text) => RunOutput { text, failed: true },
+        };
+        (output, removed)
     }
 
     /// Rows as a table (Data tab): MySQL batch output (escaped), PostgreSQL structured output (line breaks and tabs in

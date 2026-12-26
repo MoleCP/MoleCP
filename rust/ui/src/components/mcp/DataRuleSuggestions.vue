@@ -11,6 +11,8 @@ import "../data/data.css";
 const props = defineProps<{ view: DataRulesView; columns: DataRulesView["suggestions"] }>();
 const emit = defineEmits<{ close: []; done: [view: DataRulesView]; dismiss: [] }>();
 
+const redis = props.view.engine === "redis";
+const tableOf = (name: string) => name.slice(0, name.lastIndexOf(redis ? "->" : "."));
 /** allow = leave open, every = the column in every table, here = only these tables */
 type Choice = "allow" | "every" | "here";
 const groups = computed(() => {
@@ -26,7 +28,7 @@ const groups = computed(() => {
 const choice = reactive<Record<string, Choice>>({});
 for (const g of groups.value) choice[g.column] = "every";
 const rules = computed(() =>
-  groups.value.flatMap((g) => (choice[g.column] === "every" ? [inEveryTable(g.column)] : choice[g.column] === "here" ? g.names : [])),
+  groups.value.flatMap((g) => (choice[g.column] === "every" ? [inEveryTable(g.column, props.view.engine)] : choice[g.column] === "here" ? g.names : [])),
 );
 const team = ref(true);
 const busy = ref(false);
@@ -46,18 +48,18 @@ async function apply() {
 <template>
   <DModal :width="660" @close="emit('close')">
     <div class="d-col" style="gap: 10px">
-      <strong>Columns that look like personal data</strong>
-      <span class="d-muted">Found by column name only – MoleCP did not read any values. Nothing changes before you apply.</span>
+      <strong>{{ redis ? "Fields" : "Columns" }} that look like personal data</strong>
+      <span class="d-muted">Found by name only – MoleCP did not read any values. Nothing changes before you apply.</span>
       <div class="d-struct-table" style="max-height: 340px; overflow: auto">
         <table>
-          <thead><tr><th style="width: 24%">Column</th><th>In</th><th style="width: 180px">AI assistants</th></tr></thead>
+          <thead><tr><th style="width: 24%">{{ redis ? "Field" : "Column" }}</th><th>In</th><th style="width: 180px">AI assistants</th></tr></thead>
           <tbody>
             <tr v-for="g in groups" :key="g.column">
               <td>{{ g.column }}</td>
-              <td class="d-muted">{{ g.names.map((n) => n.slice(0, n.lastIndexOf("."))).join(", ") }}</td>
+              <td class="d-muted">{{ g.names.map((n) => tableOf(n)).join(", ") }}</td>
               <td>
                 <select v-model="choice[g.column]" class="d-select" :aria-label="`AI access of ${g.column}`">
-                  <option value="every">Excluded in every table</option>
+                  <option value="every">{{ redis ? "Excluded in every key" : "Excluded in every table" }}</option>
                   <option value="here">Excluded only here</option>
                   <option value="allow">Allowed</option>
                 </select>

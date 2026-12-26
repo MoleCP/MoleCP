@@ -10,6 +10,7 @@ interface State {
 }
 const states: Record<string, State> = {
   "shop-db1": { team: ["*.*.email", "finance.payments"], own: [], pending: [] },
+  "shop-db1/redis": { team: ["session:*", "user:*->password"], own: [], pending: [] },
   "bi-dwh1": {
     team: ["dwh.customers.phone"],
     own: [],
@@ -33,6 +34,10 @@ const stateOf = (id: string) => (states[id] ??= { team: [], own: [], pending: []
 const PERSONAL = /mail|phone|birth|iban|address|street/i;
 
 function covers(rule: string, table: string, column?: string): boolean {
+  if (/^db\d+\./.test(table)) {
+    const [key, field] = rule.split("->");
+    return (key === "*" || key === table.replace(/^db\d+\./, "")) && field === column?.toLowerCase();
+  }
   const [s, t, c] = rule.toLowerCase().split(".");
   const [schema, name] = table.toLowerCase().split(".");
   if (!(s === "*" || s === schema) || !(t === "*" || t === name)) return false;
@@ -42,7 +47,9 @@ function covers(rule: string, table: string, column?: string): boolean {
 function view(id: string): DataRulesView {
   const state = stateOf(id);
   const texts = [...state.team.map((text) => ({ text, team: true })), ...state.own.map((text) => ({ text, team: false }))];
-  const tables = schemaOf(id)?.tables ?? [];
+  const schema = schemaOf(id);
+  const engine = schema?.engine ?? "mysql";
+  const tables = schema?.tables ?? [];
   const excluded: Record<string, number> = {};
   const suggestions: WaitingColumn[] = [];
   for (const t of tables) {
@@ -55,15 +62,16 @@ function view(id: string): DataRulesView {
       const i = texts.findIndex((r) => covers(r.text, t.qualifiedName, c.name));
       const name = `${t.qualifiedName}.${c.name}`;
       if (i >= 0) excluded[name] = i;
-      else if (!t.view && PERSONAL.test(c.name)) suggestions.push({ name, kind: c.type, similar: false });
+      else if (!t.view && PERSONAL.test(c.name)) suggestions.push({ name: engine === "redis" ? `${t.name}->${c.name}` : name, kind: c.type, similar: false });
     }
   }
   return {
     source: id,
     title: id,
     supported: !id.startsWith("mcp:"),
+    engine,
     reviewNew: false,
-    rules: texts.map((r, i) => ({ ...r, column: r.text.split(".").length > 2, matches: Object.values(excluded).filter((x) => x === i).length })),
+    rules: texts.map((r, i) => ({ ...r, column: r.text.includes("->") || r.text.split(".").length > 2, matches: Object.values(excluded).filter((x) => x === i).length })),
     excluded,
     pending: structuredClone(state.pending),
     suggestions,

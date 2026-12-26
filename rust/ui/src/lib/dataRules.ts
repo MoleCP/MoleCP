@@ -7,17 +7,43 @@ const COMMON = new Set([
   "data", "date", "created_at", "updated_at", "country", "city", "language", "amount", "total", "price", "count", "active", "enabled",
 ]);
 
-/** `schema.table` as rules write it – PostgreSQL catalogs put the database first. */
+/** `schema.table` as rules write it – PostgreSQL catalogs put the database first. Redis: the key pattern without the
+ * database (`db0.user:*` → `user:*`), its rules count in every one. */
 export function ruleTable(qualifiedName: string, engine: string): string {
+  if (engine === "redis") return qualifiedName.replace(/^db\d+\./, "");
   const parts = qualifiedName.split(".");
   return engine === "postgresql" && parts.length > 2 ? parts.slice(1).join(".") : qualifiedName;
 }
 
-export const inEveryTable = (column: string) => `*.*.${column}`;
-/** The last part of `schema.table.column`. */
-export const columnOf = (name: string) => name.split(".").pop() ?? name;
+/** The last part of `schema.table.column` (`contact.email`, a nested column of ClickHouse, counts by its own name); of a
+ * hash field `user:*->password` the field. */
+export const columnOf = (name: string) => (name.includes("->") ? name.slice(name.indexOf("->") + 2) : (name.split(".").pop() ?? name));
+export const inEveryTable = (column: string, engine = "") => (engine === "redis" ? `*->${column}` : `*.*.${columnOf(column)}`);
+/** The rule for a column of this table alone. */
+export const onlyHere = (table: string, column: string, engine = "") => (engine === "redis" ? `${table}->${column}` : `${table}.${columnOf(column)}`);
 
 /** The rule offered first for a column: it follows the column into other tables, unless the name is too common. */
-export function suggestedRule(table: string, column: string): string {
-  return COMMON.has(column.toLowerCase()) ? `${table}.${column}` : inEveryTable(column);
+export function suggestedRule(table: string, column: string, engine = ""): string {
+  const name = engine === "redis" ? column : columnOf(column);
+  return COMMON.has(name.toLowerCase()) ? onlyHere(table, column, engine) : inEveryTable(column, engine);
+}
+
+/** What a rule can close: `*` alone (Redis keys without a prefix) would be the whole database. */
+export const canExcludeTable = (table: string, engine: string) => engine !== "redis" || /[^*]/.test(table);
+/** Which columns can have a rule: in Redis only the fields of hashes, not key, type or value. */
+export const canExcludeColumn = (type: string, engine: string) => engine !== "redis" || type === "hash field";
+
+/** Placeholder and tip of the rule list in Connections. */
+export function ruleHints(engine: string): { placeholder: string; tip: string } {
+  const where = "Easier to pick in AI Assistants → Data Catalog. The Data tab shows you everything";
+  if (engine === "redis")
+    return {
+      placeholder: "one per line: session:*, user:*:token, user:*->password",
+      tip: `Keys AI assistants never read (* = any text, ? = one character) – user:*->password is one field of the hashes with such keys. ${where}`,
+    };
+  const table = engine === "sqlite" ? "main" : "shop";
+  return {
+    placeholder: `one per line: ${table}.payment_data, ${table}.customers.phone, *.*.email`,
+    tip: `Tables and columns AI assistants never read – *.*.email is the column in every table. ${where}`,
+  };
 }

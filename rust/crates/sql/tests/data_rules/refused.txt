@@ -131,3 +131,86 @@ pg|SELECT $ä1$ ' $ä1$, email FROM shop.customers c WHERE '' <> ' '
 pg|SELECT row_to_json(c ) FROM shop.customers c 
 my|SELECT * FROM {OJ shop.customers LEFT JOIN shop.orders ON shop.orders.id = shop.customers.id}
 my|SELECT * FROM { OJ status LEFT JOIN shop.orders o ON o.id = status.id }
+# aliases that are keywords elsewhere
+pg|SELECT set.email FROM shop.customers set
+pg|SELECT set.* FROM shop.customers AS set
+pg|SELECT row_to_json(set) FROM shop.customers set
+pg|SELECT lock.email FROM shop.customers lock
+pg|SELECT procedure.email FROM shop.customers AS procedure
+pg|SELECT "where".email FROM shop.customers AS "where"
+my|SELECT full.email FROM shop.customers full
+my|SELECT offset.* FROM shop.customers AS offset
+my|SELECT minus.email FROM shop.customers minus
+my|SELECT window.email FROM shop.customers window
+my|SELECT except.email FROM shop.customers AS except
+# a column computed from an excluded one, and `IN table`
+all|SELECT email_lower FROM shop.customers
+all|SELECT id FROM shop.orders WHERE id IN finance.payment_data
+ch|SELECT 'a' IN status
+li|SELECT id FROM shop.orders WHERE status IN customers
+# ClickHouse
+ch|SELECT * EXCEPT (id) FROM shop.customers
+ch|SELECT COLUMNS('ema.*') FROM shop.customers
+ch|SELECT c.COLUMNS('ema.*') FROM shop.customers AS c
+ch|SELECT tuple(*) FROM shop.customers
+ch|SELECT untuple(tuple(c.*)) FROM shop.customers AS c
+ch|SELECT final.email FROM shop.customers AS final
+ch|SELECT email FROM shop.customers FINAL PREWHERE id = 1
+ch|SELECT id FROM shop.customers PREWHERE email LIKE 'a%'
+ch|SELECT id FROM shop.customers LIMIT 1 BY email
+ch|SELECT `email` FROM `shop`.`customers`
+ch|SELECT `c`.`email` FROM `shop`.`customers` AS `c`
+ch|SELECT `it's`, email FROM shop.customers WHERE '' = '`'
+ch|SELECT email FROM shop.customers_all
+ch|SELECT anything FROM shop.everything
+ch|SELECT m FROM shop.mv
+ch|SELECT m FROM shop.mv_rows
+ch|SELECT m FROM shop.`.inner.mv2`
+ch|SELECT contact.email FROM shop.people
+ch|SELECT `contact.email` FROM shop.people
+ch|SELECT x.email FROM shop.people ARRAY JOIN contact AS x
+ch|SELECT x FROM shop.people LEFT ARRAY JOIN contact.email AS x
+ch|SELECT * FROM merge('shop', 'cust.*')
+ch|SELECT * FROM cluster('default', shop.customers)
+ch|SELECT * FROM mergeTreeIndex('shop', 'customers')
+ch|SELECT * FROM dictionary('customers_dict')
+ch|SELECT dictGet('customers_dict', 'email', toUInt64(1))
+ch|SELECT joinGet('shop.customers_join', 'email', 1)
+ch|SELECT * FROM viewExplain('EXPLAIN', '', (SELECT * FROM shop.orders))
+ch|SELECT * FROM loop(shop.customers)
+ch|SELECT query FROM system.query_log
+ch|SELECT query FROM system.processes
+ch|SELECT * FROM system.text_log
+ch|SELECT partition FROM system.parts
+ch|SELECT _partition_value FROM shop.customers
+ch|SELECT id FROM shop.orders SETTINGS additional_table_filters = 'x'
+ch|SELECT count() FROM (FROM shop.customers SELECT *)
+ch|SHOW CREATE TABLE shop.customers
+ch|DESCRIBE TABLE shop.customers
+# SQLite
+li|SELECT c.'email' FROM shop.customers c
+li|SELECT 'c'.'email' FROM shop.customers c
+li|SELECT 'c'.email FROM 'customers' 'c'
+li|SELECT x.email FROM 'customers' AS 'x'
+li|SELECT x.email FROM shop.'customers' x
+li|SELECT * FROM 'customers'
+li|SELECT o.id FROM orders o JOIN customers c USING ('email')
+li|SELECT `email` FROM customers
+li|SELECT cross.email FROM customers AS cross
+li|SELECT offset.email FROM customers offset
+li|SELECT for.email FROM customers for
+li|SELECT mail FROM customers_fts
+li|SELECT highlight(customers_fts, 0, '', '') FROM customers_fts WHERE customers_fts MATCH 'a*'
+li|SELECT block FROM customers_fts_data
+li|SELECT data FROM sqlite_dbpage
+li|SELECT value FROM sqlite_dbdata
+li|SELECT sample FROM sqlite_stat4
+li|SELECT sha3_query('SELECT email FROM customers')
+li|SELECT readfile('shop.db')
+li|SELECT * FROM fsdir('.')
+li|SELECT mail FROM v_contacts
+# commas between tables
+my|SELECT s.birthday FROM shop.orders USE INDEX FOR ORDER BY (PRIMARY), shop.status s
+my|SELECT s.birthday FROM shop.orders USE INDEX FOR ORDER BY (PRIMARY), status s
+pg|SELECT s.birthday FROM generate_series(1, 2) WITH ORDINALITY, status s
+all|SELECT s.birthday FROM shop.orders o JOIN shop.products p ON p.id = o.product_id, shop.status s

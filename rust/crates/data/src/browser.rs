@@ -760,7 +760,8 @@ impl DataContext {
             };
             let limit = usize::try_from(limit).unwrap_or(100).min(REDIS_PAGE_MAX);
             let offset = usize::try_from(offset).unwrap_or(0);
-            return match crate::nosql::redis_page(&connection, &table.schema, &pattern, descending, offset, limit) {
+            return match crate::nosql::redis_page(&connection, &table.schema, &pattern, descending, offset, limit, None)
+            {
                 Ok((mut rows, more)) => {
                     // other columns sort the page only (SCAN has no order)
                     if let Some(key) = request.order.first().filter(|k| k.column != "key")
@@ -856,6 +857,7 @@ impl DataContext {
                 descending,
                 0,
                 max,
+                None,
             )
             .map_err(|e| self.query_error(source, connection, e))?;
             return Ok((rows, more));

@@ -72,7 +72,8 @@ use molecp_core::models::{AiAccess, DatabaseEngine, DatabaseSource, ServerEntry}
 use molecp_core::text::trim_blank;
 use molecp_engine::servers::View;
 use molecp_platform::peer::{self, BindError, LocalStream, SocketIdentity};
-use molecp_sql::data_rules::{self, Guard, Refusal, Refused};
+use molecp_sql::data_rules::{self, Refusal, Refused};
+use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::structure::TableStructure;
 use molecp_sql::table::{self, TableQuery, TableRef};
 use molecp_sql::{client, read_only, variables};
@@ -80,7 +81,7 @@ use serde_json::{Map, Value, json};
 
 use crate::access::{Approver, SecretAccess, TunnelInfo, TunnelStatus};
 use crate::ai_requests::{AiRequests, Asker, Caller};
-use crate::data_rules::Rules;
+use crate::data_rules::{AiGuard, Rules};
 use crate::db;
 use crate::glossary_store;
 use crate::logins;
@@ -1378,7 +1379,7 @@ impl ControlHandler {
         source: &DatabaseSource,
         connection: &db::DatabaseConnection,
         database: Option<&str>,
-    ) -> Result<Option<Arc<Guard>>, Value> {
+    ) -> Result<Option<AiGuard>, Value> {
         let failed = |why: String| {
             error(format!(
                 "The data rules of {} could not be checked – nothing was sent: {why}",
@@ -1388,11 +1389,14 @@ impl ControlHandler {
         let Some(rules) = Rules::of(&self.app.settings(), source).map_err(failed)? else {
             return Ok(None);
         };
+        if connection.engine == DatabaseEngine::Redis {
+            return Ok(Some(AiGuard::Keys(KeyGuard::new(rules.keys))));
+        }
         let guard = self
             .updater
             .rules
             .guard(&source.rules_key(), &rules, connection, database);
-        guard.map(Some).map_err(failed)
+        guard.map(|g| Some(AiGuard::Sql(g))).map_err(failed)
     }
 
     /// The answer to a statement the data rules refuse: neutral for the assistant, the rule only in the activity log.
@@ -1446,11 +1450,15 @@ impl ControlHandler {
         let checked = variables::prepare_script(sql, connection.engine)
             .map_err(|r| Refused::ReadOnly(r.message))
             .and_then(|s| {
-                if let Some(guard) = &guard {
+                if let Some(guard) = guard.as_ref().and_then(AiGuard::keys) {
+                    return guard.statement(&s);
+                }
+                let guard = guard.as_ref().and_then(AiGuard::sql);
+                if let Some(guard) = guard {
                     let database = database.or(connection.database.as_deref());
                     guard.check_database(database).map_err(Refused::Rules)?;
                 }
-                data_rules::statement(&s, connection.engine, guard.as_deref())
+                data_rules::statement(&s, connection.engine, guard)
             });
         let statement = match checked {
             Ok(statement) => statement,
@@ -1469,7 +1477,21 @@ impl ControlHandler {
             e.detail("user", &connection.user);
         });
         let max_rows = client::clamp_max_rows(json_int(request.get("max_rows")));
-        let output = connection.run_for_assistant(&statement, database, max_rows);
+        let output = match guard.as_ref().and_then(AiGuard::keys) {
+            Some(keys) => {
+                let (mut output, removed) = connection.run_keys_for_assistant(&statement, keys, database, max_rows);
+                if removed > 0 {
+                    self.log_update(request, |e| e.detail("names removed", &removed.to_string()));
+                }
+                // always the same sentence: whether something was removed would tell that a key exists
+                let name = molecp_sql::redis::parse(statement.as_str()).map(|c| c.name());
+                if !output.failed && name.is_ok_and(|n| n == "SCAN" || n == "HKEYS") {
+                    output.text.push_str("\n(Excluded keys and fields are not listed.)");
+                }
+                output
+            }
+            None => connection.run_for_assistant(&statement, database, max_rows),
+        };
         self.answer(source, &connection, &output)
     }
 
@@ -1547,22 +1569,19 @@ impl ControlHandler {
             Ok(guard) => guard,
             Err(answer) => return answer,
         };
+        let guard = guard.as_ref().and_then(AiGuard::sql);
         // `SELECT *` would be refused – the page shows the columns that are left
-        if let Some(open) = guard
-            .as_ref()
-            .and_then(|g| g.open_columns(&query.table.schema, &query.table.table))
-        {
+        if let Some(open) = guard.and_then(|g| g.open_columns(&query.table.schema, &query.table.table)) {
             if open.is_empty() {
                 return error(format!("{} has no columns that are available here", query.table.table));
             }
             query.columns = Some(open);
         }
         let checked = guard
-            .as_ref()
             .map_or(Ok(()), |g| {
                 g.check_database(Some(&query.table.schema)).map_err(Refused::Rules)
             })
-            .and_then(|()| data_rules::statement(&query.select(), connection.engine, guard.as_deref()));
+            .and_then(|()| data_rules::statement(&query.select(), connection.engine, guard));
         let statement = match checked {
             Ok(statement) => statement,
             Err(Refused::ReadOnly(rejection)) => return rejected(format!("Rejected: {rejection}")),
@@ -1634,6 +1653,20 @@ impl ControlHandler {
             Ok(c) => c,
             Err(e) => return error(e.message),
         };
+        let guard = match self.guard(source, &connection, None) {
+            Ok(guard) => guard,
+            Err(answer) => return answer,
+        };
+        let guard = guard.as_ref().and_then(AiGuard::keys);
+        if let Some(reason) = guard.and_then(|g| g.group_closed(table)) {
+            return self.excluded(
+                request,
+                &Refusal {
+                    text: format!("{name} is not available."),
+                    reason,
+                },
+            );
+        }
         // Redis: the request is the key browser's `SCAN … MATCH` (many rounds) – table and pattern let the activity
         // open the key group in the Data tab ("Open in Data", ADR 0054 addendum 2026-12-02); Redis has no Query pane
         self.log_update(request, |e| {
@@ -1654,7 +1687,7 @@ impl ControlHandler {
             let descending = order.first().is_some_and(|k| k.column == "key" && k.descending);
             let limit = usize::try_from(limit).unwrap_or(100).min(1000);
             let offset = usize::try_from(offset).unwrap_or(0);
-            match crate::nosql::redis_page(&connection, schema, pattern, descending, offset, limit) {
+            match crate::nosql::redis_page(&connection, schema, pattern, descending, offset, limit, guard) {
                 Ok((rows, _)) => molecp_catalog::catalog::RunOutput {
                     text: client::finish_output(
                         &molecp_sql::sqlite::batch_text(&rows),
@@ -1723,10 +1756,8 @@ impl ControlHandler {
             Ok(guard) => guard,
             Err(answer) => return answer,
         };
-        if let Some(reason) = guard
-            .as_ref()
-            .and_then(|g| g.table_closed(&reference.schema, &reference.table))
-        {
+        let guard = guard.as_ref().and_then(AiGuard::sql);
+        if let Some(reason) = guard.and_then(|g| g.table_closed(&reference.schema, &reference.table)) {
             return self.excluded(
                 request,
                 &Refusal {
@@ -1744,7 +1775,7 @@ impl ControlHandler {
                 "{name} was not found on {id} (call refresh_catalog if it moved)"
             )),
             Ok(structure) => {
-                let shown = match &guard {
+                let shown = match guard {
                     Some(g) => crate::data_rules::visible_keys(structure, g, &reference.schema, &reference.table),
                     None => structure,
                 };
