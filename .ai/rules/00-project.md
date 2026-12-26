@@ -102,6 +102,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/structure.rs` | Columns (with collation), keys, foreign keys of one table; table metadata line |
 | `sql/src/data_rules.rs` | Data rules (ADR 0083): the live structure, closed tables / columns / views, the one check of an assistant's statement (`AiStatement`), GRANT text |
 | `sql/src/key_rules.rs` | Data rules of Redis (ADR 0083 addendum): which words of every read command are keys, whether it shows hash fields, excluded names taken out of `SCAN` / `HKEYS`, ACL text |
+| `sql/src/doc_rules.rs` | Data rules of MongoDB (ADR 0083 addendum): operators and stages a request may use, collections it reads, views, excluded fields taken out of the documents, role text |
 | `sql/src/structure_state.rs` | Known tables and columns by name, what is new or gone since the user confirmed them, name hints and suggestions (ADR 0083) |
 | `sql/src/overview.rs` | Schema overview: tables with engine/rows/sizes/collation/times, columns with another collation |
 | `sql/src/lexer.rs` | SQL tokens (colors), statement under the cursor, SELECT-only check |

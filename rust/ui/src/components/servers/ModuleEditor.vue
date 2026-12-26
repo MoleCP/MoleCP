@@ -2,7 +2,7 @@
 // One module of a connection: the fields of its type, team/personal switch (only on team connections – a personal
 // connection cannot contain team modules), remove, and below "Your settings" (login, own port, mount point – only on
 // this machine, ADR 0035).
-import { ruleHints } from "../../lib/dataRules";
+import { ruleHints, ruleWords } from "../../lib/dataRules";
 import { computed, nextTick, ref, watch } from "vue";
 import { reveal } from "../../lib/reveal";
 import { api, type ConnectionDraft, type DraftEngine, type ModuleDraft } from "../../lib/api";
@@ -23,8 +23,7 @@ const emit = defineEmits<{ remove: []; close: [] }>();
 const cs = useConnections();
 const m = computed(() => props.module);
 const info = computed(() => MODULE_INFO[m.value.type]);
-/** Engines the statement check knows (`DataRules::supported`, ADR 0083) */
-const hasDataRules = computed(() => m.value.engine !== "mongodb");
+/** Data rules (ADR 0083) */
 const hints = computed(() => ruleHints(m.value.engine));
 /** A refused host key of the mount endpoint led here (ADR 0050). */
 const marked = computed(
@@ -355,14 +354,14 @@ const tlsTip =
         </select>
         <Icon name="info" class="info" v-tip="dbAiHelp" />
       </FormRow>
-      <template v-if="hasDataRules || module.dataRules.trim() || module.reviewNewColumns">
+      <template v-if="module.type === 'database'">
         <FormRow label="Excluded for AI">
           <textarea v-model="module.dataRules" rows="3" :placeholder="hints.placeholder" v-tip="hints.tip" @input="cs.touch()" />
         </FormRow>
         <FormRow v-if="module.engine !== 'redis' || module.reviewNewColumns" label="">
-          <label class="check" v-tip="'Strict: AI assistants see no new table or column until you allowed it. Without it, new ones wait only after an excluded one has disappeared'"><input v-model="module.reviewNewColumns" type="checkbox" @change="cs.touch()" /> New tables and columns wait for my review</label>
+          <label class="check" v-tip="'Strict: AI assistants see no new table or column until you allowed it. Without it, new ones wait only after an excluded one has disappeared'"><input v-model="module.reviewNewColumns" type="checkbox" @change="cs.touch()" /> New {{ module.engine === "mongodb" ? "collections" : "tables and columns" }} wait for my review</label>
         </FormRow>
-        <span v-if="module.dataRules.trim() || module.reviewNewColumns" class="muted small hint">This prevents accidental access.<template v-if="module.engine !== 'sqlite'"> The safest protection is a database user that may read only what it should – AI Assistants → Data Catalog → ⋯ → Copy {{ module.engine === "redis" ? "ACL Command" : "GRANT Statements" }}.</template></span>
+        <span v-if="module.dataRules.trim() || module.reviewNewColumns" class="muted small hint">This prevents accidental access.<template v-if="module.engine !== 'sqlite'"> The safest protection is a database user that may read only what it should – AI Assistants → Data Catalog → ⋯ → Copy {{ ruleWords(module.engine).access }}.</template></span>
       </template>
       <FormRow v-if="cs.savedId(draft)" label="Test">
         <button class="btn" :disabled="testing" v-tip="'Connects like the Data tab and counts the tables – save your changes first'" @click="test">

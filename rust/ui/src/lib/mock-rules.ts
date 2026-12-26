@@ -10,6 +10,7 @@ interface State {
 }
 const states: Record<string, State> = {
   "shop-db1": { team: ["*.*.email", "finance.payments"], own: [], pending: [] },
+  "shop-db1/mongodb": { team: ["*.*.email"], own: [], pending: [] },
   "shop-db1/redis": { team: ["session:*", "user:*->password"], own: [], pending: [] },
   "bi-dwh1": {
     team: ["dwh.customers.phone"],
@@ -39,9 +40,12 @@ function covers(rule: string, table: string, column?: string): boolean {
     return (key === "*" || key === table.replace(/^db\d+\./, "")) && field === column?.toLowerCase();
   }
   const [s, t, c] = rule.toLowerCase().split(".");
-  const [schema, name] = table.toLowerCase().split(".");
+  const [schema, ...rest] = table.toLowerCase().split(".");
+  const name = rest.join(".");
+  // a MongoDB collection with a dot in its name
+  if (column === undefined && s === schema && `${t}.${c}` === name) return true;
   if (!(s === "*" || s === schema) || !(t === "*" || t === name)) return false;
-  return column === undefined ? c === undefined : c === column.toLowerCase();
+  return column === undefined ? c === undefined : column.toLowerCase().split(".").includes(c ?? "");
 }
 
 function view(id: string): DataRulesView {
@@ -68,7 +72,6 @@ function view(id: string): DataRulesView {
   return {
     source: id,
     title: id,
-    supported: !id.startsWith("mcp:"),
     engine,
     reviewNew: false,
     rules: texts.map((r, i) => ({ ...r, column: r.text.includes("->") || r.text.split(".").length > 2, matches: Object.values(excluded).filter((x) => x === i).length })),

@@ -17,7 +17,7 @@ import DSplitter from "../../components/data/DSplitter.vue";
 import DatabaseLoginPicker from "./DatabaseLoginPicker.vue";
 import DModal from "../../components/data/DModal.vue";
 import { api, onEngineEvent, type ApiModuleView, type DataRulesPending, type DataRulesView, type LogSourceView } from "../../lib/api";
-import { canExcludeColumn, canExcludeTable, columnOf, inEveryTable, onlyHere, ruleTable, suggestedRule } from "../../lib/dataRules";
+import { canExcludeColumn, canExcludeTable, columnOf, inEveryTable, onlyHere, ruleTable, suggestedRule, isRule, ruleWords } from "../../lib/dataRules";
 import { useSettings } from "../../stores/settings";
 import DataRulesReview from "../../components/mcp/DataRulesReview.vue";
 import DataRuleSuggestions from "../../components/mcp/DataRuleSuggestions.vue";
@@ -43,7 +43,7 @@ const review = ref<DataRulesPending | null>(null);
 const suggesting = ref(false);
 const copied = ref(false);
 const removing = ref<{ text: string; team: boolean; matches: number } | null>(null);
-const shownRules = computed(() => (rules.value?.supported && rules.value.source === store.serverId ? rules.value : null));
+const shownRules = computed(() => (rules.value?.source === store.serverId ? rules.value : null));
 async function loadRules() {
   const server = store.server;
   if (!server || server.kind === "mcp") {
@@ -78,8 +78,8 @@ const ruleOf = (name: string) => {
 };
 const engineOf = computed(() => store.server?.engine ?? "");
 /** No rule possible here (Redis: keys without a prefix, columns that are no hash fields)? */
-const tableRules = (name: string) => canExcludeTable(ruleTable(name, engineOf.value), engineOf.value) || ruleOf(name) !== null;
-const grantLabel = computed(() => (engineOf.value === "redis" ? "ACL Command" : "GRANT Statements"));
+const tableRules = (name: string) => canExcludeTable(ruleTable(name, engineOf.value), engineOf.value) && isRule(ruleTable(name, engineOf.value), engineOf.value) || ruleOf(name) !== null;
+const words = computed(() => ruleWords(engineOf.value));
 const excludedColumns = (table: string, columns: { name: string }[]) => columns.filter((c) => ruleOf(`${table}.${c.name}`)).length;
 async function changeRules(team: boolean, add: string[], remove: string[]) {
   removing.value = null;
@@ -102,13 +102,14 @@ function ruleMenu(event: MouseEvent, qualifiedName: string, column?: string) {
   }
   const engine = store.server?.engine ?? "";
   const table = ruleTable(qualifiedName, engine);
-  const offers = column === undefined ? [{ text: table, label: engine === "redis" ? "Exclude These Keys" : "Exclude Table" }] : [
-    { text: inEveryTable(column, engine), label: `Exclude “${column}” in Every ${engine === "redis" ? "Key" : "Table"}` },
+  const offers = column === undefined ? [{ text: table, label: engine === "redis" ? "Exclude These Keys" : `Exclude ${words.value.table}` }] : [
+    { text: inEveryTable(column, engine), label: `Exclude “${column}” in Every ${words.value.table}` },
     { text: onlyHere(table, column, engine), label: `Exclude Only in ${table}` },
   ];
+  const possible = offers.filter((o) => isRule(o.text, engine));
   // the better one first: a column that moves to another table takes the rule along
-  if (column !== undefined && suggestedRule(table, column, engine) !== offers[0]?.text) offers.reverse();
-  const items = (team: boolean): MenuItem[] => offers.map((o) => ({ label: o.label, icon: () => h(DIcon, { name: "lock", size: 12 }), tip: o.text, action: () => void changeRules(team, [o.text], []) }));
+  if (column !== undefined && suggestedRule(table, column, engine) !== possible[0]?.text) possible.reverse();
+  const items = (team: boolean): MenuItem[] => possible.map((o) => ({ label: o.label, icon: () => h(DIcon, { name: "lock", size: 12 }), tip: o.text, action: () => void changeRules(team, [o.text], []) }));
   openMenuBelow(event.currentTarget as HTMLElement, [
     { header: "For the team (saved in the connection)" },
     ...items(true),
@@ -200,7 +201,7 @@ function more(event: MouseEvent, server: CatalogServer) {
     ...(shownRules.value && server.engine !== "sqlite"
       ? [
           {
-            label: `Copy ${grantLabel.value}`,
+            label: `Copy ${words.value.access}`,
             tip: "For a database user that may read only what the data rules leave open – the safest protection. MoleCP never runs them",
             action: server.overview?.access ? () => void copyGrants(server.id) : undefined,
           },
@@ -349,10 +350,10 @@ function addToGlossary(table: string) {
         </div>
         <div v-if="suggestions.length" class="d-row">
           <span class="d-warn-text"><DIcon name="lock" :size="13" /></span>
-          <span class="d-grow">{{ suggestions.length }} {{ engineOf === "redis" ? "field" : "column" }}{{ suggestions.length === 1 ? " looks" : "s look" }} like personal data and {{ suggestions.length === 1 ? "is" : "are" }} open to AI assistants.</span>
+          <span class="d-grow">{{ suggestions.length }} {{ words.column.toLowerCase() }}{{ suggestions.length === 1 ? " looks" : "s look" }} like personal data and {{ suggestions.length === 1 ? "is" : "are" }} open to AI assistants.</span>
           <button class="d-btn" @click="suggesting = true">Review…</button>
         </div>
-        <div v-if="copied" class="d-row d-muted"><DIcon name="check" :size="13" />{{ grantLabel }} copied.</div>
+        <div v-if="copied" class="d-row d-muted"><DIcon name="check" :size="13" />{{ words.access }} copied.</div>
       </div>
       <template v-if="store.schema && store.schema.server === store.server.id">
         <template v-if="store.schema.access">

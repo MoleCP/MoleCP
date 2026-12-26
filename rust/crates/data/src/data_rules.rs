@@ -15,6 +15,7 @@ use molecp_core::data_rule::{DataRule, KeyRule};
 use molecp_core::models::{DatabaseEngine, DatabaseSource};
 use molecp_engine::settings::Settings;
 use molecp_sql::data_rules::{DbStructure, Guard, structure_query};
+use molecp_sql::doc_rules::{self, Collection, DocGuard};
 use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::structure::TableStructure;
 use molecp_sql::structure_state::{self, Change, Item, Names};
@@ -54,9 +55,6 @@ impl Rules {
             }));
         }
         let rules = texts.map(|r| DataRule::parse(r)).collect::<Result<Vec<_>, _>>()?;
-        if structure_query(source.engine).is_none() {
-            return Err(format!("data rules are not possible for {}", source.engine.title()));
-        }
         Ok(Some(Self {
             rules,
             keys: Vec::new(),
@@ -72,20 +70,37 @@ pub enum AiGuard {
     Sql(Arc<Guard>),
     /// Keys and hash fields (`Redis`).
     Keys(KeyGuard),
+    /// Collections and document fields (`MongoDB`).
+    Docs(Arc<DocGuard>),
 }
 
 impl AiGuard {
     pub fn sql(&self) -> Option<&Guard> {
         match self {
             Self::Sql(guard) => Some(guard),
-            Self::Keys(_) => None,
+            Self::Keys(_) | Self::Docs(_) => None,
         }
     }
 
     pub fn keys(&self) -> Option<&KeyGuard> {
         match self {
-            Self::Sql(_) => None,
+            Self::Sql(_) | Self::Docs(_) => None,
             Self::Keys(guard) => Some(guard),
+        }
+    }
+
+    pub fn docs(&self) -> Option<&DocGuard> {
+        match self {
+            Self::Sql(_) | Self::Keys(_) => None,
+            Self::Docs(guard) => Some(guard),
+        }
+    }
+
+    fn closed_views(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Sql(guard) => guard.closed_views(),
+            Self::Docs(guard) => guard.closed_views(),
+            Self::Keys(_) => Vec::new(),
         }
     }
 }
@@ -126,11 +141,18 @@ pub struct Pending {
 /// What a state file says about the stored catalog: waiting items and closed views; `None` = unreadable.
 type Known = Option<(Names, Vec<(String, String)>)>;
 
+/// What a look at the database returned.
+#[derive(Debug, Clone, PartialEq)]
+enum Look {
+    Sql(TabularResult),
+    Docs(Vec<Collection>),
+}
+
 struct Cached {
-    rows: TabularResult,
+    look: Look,
     rules: Rules,
     waiting: Names,
-    guard: Arc<Guard>,
+    guard: AiGuard,
 }
 
 /// Called when something starts or stops waiting (rules key).
@@ -253,7 +275,12 @@ impl DataRuleStore {
         rules: &Rules,
         connection: &DatabaseConnection,
         database: Option<&str>,
-    ) -> Result<Arc<Guard>, String> {
+    ) -> Result<AiGuard, String> {
+        if connection.engine == DatabaseEngine::Mongodb {
+            let lines = connection.mongo_documents("db.molecpStructure()", None, MAX_ROWS)?;
+            let look = Look::Docs(molecp_sql::mongo::structure(&lines)?);
+            return self.apply(source, rules, connection.engine, None, look);
+        }
         let query = structure_query(connection.engine)
             .ok_or_else(|| format!("data rules are not possible for {}", connection.engine.title()))?;
         // PostgreSQL: every database has its own tables, MySQL shows all at once
@@ -265,28 +292,39 @@ impl DataRuleStore {
                 .to_owned()
         });
         let rows = connection.run_table(&query, database.as_deref(), MAX_ROWS)?;
-        self.apply(source, rules, connection.engine, database.as_deref(), rows)
+        self.apply(source, rules, connection.engine, database.as_deref(), Look::Sql(rows))
     }
 
-    /// The structure `rows` against the confirmed one.
+    /// The structure seen now against the confirmed one.
     fn apply(
         &self,
         source: &str,
         rules: &Rules,
         engine: DatabaseEngine,
         database: Option<&str>,
-        rows: TabularResult,
-    ) -> Result<Arc<Guard>, String> {
+        look: Look,
+    ) -> Result<AiGuard, String> {
         let key = Self::key(source, database);
         let (guard, changed) = {
             let mut guards = locked(&self.guards);
             let old = Self::read(&self.path(&key))?;
-            let structure = DbStructure::parse(&rows)?;
-            let names = structure.names();
+            let structure = match &look {
+                Look::Sql(rows) => DbStructure::parse(rows)?,
+                Look::Docs(_) => DbStructure::default(),
+            };
+            let names = match &look {
+                Look::Sql(_) => structure.names(),
+                Look::Docs(collections) => doc_rules::names(collections, &rules.rules),
+            };
             let change = change(&old, &names, rules);
-            let guard = match guards.get(&key) {
-                Some(c) if c.rows == rows && c.rules == *rules && c.waiting == change.waiting => Arc::clone(&c.guard),
-                _ => Arc::new(Guard::new(engine, &structure, &rules.rules, &change.waiting)),
+            let guard = match (guards.get(&key), &look) {
+                (Some(c), _) if c.look == look && c.rules == *rules && c.waiting == change.waiting => c.guard.clone(),
+                (_, Look::Sql(_)) => {
+                    AiGuard::Sql(Arc::new(Guard::new(engine, &structure, &rules.rules, &change.waiting)))
+                }
+                (_, Look::Docs(collections)) => {
+                    AiGuard::Docs(Arc::new(DocGuard::new(collections, &rules.rules, &change.waiting)))
+                }
             };
             // nothing to ask: what is there now is the new known state
             let settled = change.lost.is_empty() && change.waiting.is_empty();
@@ -309,10 +347,10 @@ impl DataRuleStore {
             guards.insert(
                 key,
                 Cached {
-                    rows,
+                    look,
                     rules: rules.clone(),
                     waiting: change.waiting,
-                    guard: Arc::clone(&guard),
+                    guard: guard.clone(),
                 },
             );
             (guard, new.current != old.current)
@@ -520,7 +558,12 @@ impl DataRuleStore {
                     && !waiting.is_some_and(|w| w.has_column(&name, &table.name, &c.name))
             });
             if table.columns.len() < all {
-                note_hidden(table, "some columns are not available to AI assistants");
+                let what = if source.engine == DatabaseEngine::Mongodb {
+                    "some fields are not available to AI assistants"
+                } else {
+                    "some columns are not available to AI assistants"
+                };
+                note_hidden(table, what);
             }
             true
         });
@@ -602,6 +645,14 @@ fn revision(names: &Names) -> String {
     molecp_core::proposal::revision(&serde_json::to_string(names).unwrap_or_default())
 }
 
+/// Fields and indexes of a collection without excluded names (`describe_table`).
+pub fn visible_fields(mut structure: TableStructure, guard: &DocGuard, database: &str, name: &str) -> TableStructure {
+    let open = |field: &str| !guard.field_hidden(database, name, field);
+    structure.columns.retain(|c| open(&c.name));
+    structure.keys.retain(|k| k.columns.iter().all(|c| open(c)));
+    structure
+}
+
 /// Keys and foreign keys without excluded names (`describe_table`).
 pub fn visible_keys(mut structure: TableStructure, guard: &Guard, schema: &str, table: &str) -> TableStructure {
     let Some(open) = guard.open_columns(schema, table) else {
@@ -668,8 +719,8 @@ mod tests {
         let (store, dir) = store("moved");
         let r = rules(&["shop.customers.phone"], false);
         let before = ["shop.customers.id", "shop.customers.phone", "shop.orders.id"];
-        let look = |c: &[&str]| store.apply("db", &r, E, None, rows(c)).unwrap();
-        let ok = |g: &Guard, sql: &str| statement(sql, E, Some(g)).is_ok();
+        let look = |c: &[&str]| store.apply("db", &r, E, None, Look::Sql(rows(c))).unwrap();
+        let ok = |g: &AiGuard, sql: &str| statement(sql, E, g.sql()).is_ok();
         let g = look(&before);
         assert!(ok(&g, "SELECT id FROM shop.customers") && store.pending("db", &r).is_empty());
 
@@ -697,7 +748,7 @@ mod tests {
         store.confirm("db", None, &pending.revision).unwrap();
         assert!(store.pending("db", &r).is_empty());
         let r2 = rules(&["shop.customers.phone", "shop.contacts.phone_number"], false);
-        let g = store.apply("db", &r2, E, None, rows(&more)).unwrap();
+        let g = store.apply("db", &r2, E, None, Look::Sql(rows(&more))).unwrap();
         assert!(ok(&g, "SELECT channel, note FROM shop.orders") && !ok(&g, "SELECT phone_number FROM shop.contacts"));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -708,37 +759,41 @@ mod tests {
         // the rule names a table that is not there: the file may be older than the database
         let old = rules(&["shop.clients.email", "*.*.iban"], false);
         let now = ["shop.customers.id", "shop.customers.email"];
-        let g = store.apply("a", &old, E, None, rows(&now)).unwrap();
-        assert!(statement("SELECT id FROM shop.customers", E, Some(&g)).is_err());
+        let g = store.apply("a", &old, E, None, Look::Sql(rows(&now))).unwrap();
+        assert!(statement("SELECT id FROM shop.customers", E, g.sql()).is_err());
         let p = store.pending("a", &old).remove(0).unwrap();
         assert_eq!(p.unmatched, ["shop.clients.email"]);
         // a rule that fits settles it without a click
         let fits = rules(&["shop.customers.email", "*.*.iban"], false);
-        let g = store.apply("a", &fits, E, None, rows(&now)).unwrap();
-        assert!(statement("SELECT id FROM shop.customers", E, Some(&g)).is_ok());
+        let g = store.apply("a", &fits, E, None, Look::Sql(rows(&now))).unwrap();
+        assert!(statement("SELECT id FROM shop.customers", E, g.sql()).is_ok());
 
         let strict = rules(&[], true);
-        store.apply("b", &strict, E, None, rows(&now)).unwrap();
+        store.apply("b", &strict, E, None, Look::Sql(rows(&now))).unwrap();
         let g = store
             .apply(
                 "b",
                 &strict,
                 E,
                 None,
-                rows(&["shop.customers.id", "shop.customers.email", "shop.customers.new"]),
+                Look::Sql(rows(&[
+                    "shop.customers.id",
+                    "shop.customers.email",
+                    "shop.customers.new",
+                ])),
             )
             .unwrap();
-        assert!(statement("SELECT new FROM shop.customers", E, Some(&g)).is_err());
-        assert!(statement("SELECT email FROM shop.customers", E, Some(&g)).is_ok());
+        assert!(statement("SELECT new FROM shop.customers", E, g.sql()).is_err());
+        assert!(statement("SELECT email FROM shop.customers", E, g.sql()).is_ok());
 
         std::fs::write(dir.join("b.json"), "{broken").unwrap();
         assert!(
-            store.apply("b", &strict, E, None, rows(&now)).is_err(),
+            store.apply("b", &strict, E, None, Look::Sql(rows(&now))).is_err(),
             "never overwritten on a guess"
         );
         assert!(store.pending("b", &strict)[0].is_err());
         store.discard("b");
-        assert!(store.apply("b", &strict, E, None, rows(&now)).is_ok());
+        assert!(store.apply("b", &strict, E, None, Look::Sql(rows(&now))).is_ok());
 
         store.rename(&[("a".into(), "z/pg".into())]);
         assert!(dir.join("z%2fpg.json").exists() && !dir.join("a.json").exists());
@@ -797,5 +852,53 @@ mod tests {
             "a broken own rule is no missing rule"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A renamed collection takes the rule for its field away – the new name waits, although nobody knows its fields.
+    #[test]
+    fn a_renamed_collection_waits() {
+        let (store, dir) = store("mongo");
+        let look = |names: &[&str], r: &Rules| {
+            let list = names.iter().map(|n| Collection {
+                database: "shop".into(),
+                name: (*n).into(),
+                ..Collection::default()
+            });
+            store
+                .apply("m", r, DatabaseEngine::Mongodb, None, Look::Docs(list.collect()))
+                .unwrap()
+        };
+        let ok = |g: &AiGuard, text: &str| g.docs().unwrap().statement(text, Some("shop")).is_ok();
+        let r = rules(&["shop.customers.email", "*.*.iban"], false);
+        assert!(ok(&look(&["customers", "orders", "old"], &r), "db.customers.find()"));
+        // one without a rule of its own may go
+        assert!(ok(&look(&["customers", "orders", "news"], &r), "db.news.find()"));
+        let g = look(&["clients", "orders", "news"], &r);
+        assert!(!ok(&g, "db.clients.find()") && ok(&g, "db.orders.find()"));
+        let pending = store.pending("m", &r).remove(0).unwrap();
+        assert_eq!(pending.lost[0].text(), "shop.customers.email");
+        assert_eq!(pending.new.iter().map(Item::text).collect::<Vec<_>>(), ["shop.clients"]);
+        store.confirm("m", None, &pending.revision).unwrap();
+        assert!(ok(&look(&["clients", "orders", "news"], &r), "db.clients.find()"));
+        // a rule for a collection that never was there: the whole database waits
+        let wrong = rules(&["shop.nowhere.email"], false);
+        let (other, other_dir) = super::tests::store("mongo2");
+        let g = other
+            .apply(
+                "m",
+                &wrong,
+                DatabaseEngine::Mongodb,
+                None,
+                Look::Docs(vec![Collection {
+                    database: "shop".into(),
+                    name: "orders".into(),
+                    ..Collection::default()
+                }]),
+            )
+            .unwrap();
+        assert!(!ok(&g, "db.orders.find()"));
+        for d in [dir, other_dir] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

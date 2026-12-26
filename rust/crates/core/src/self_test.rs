@@ -65,7 +65,7 @@ fn data_rules(c: &mut Checks) {
         ("      new-columns: revew\n", "mysql"),
         ("      new-columns: review\n", "redis"),
         ("      exclude:\n        - '*'\n", "redis"),
-        ("      exclude:\n        - a.b\n", "mongodb"),
+        ("      exclude:\n        - a.b.c.d\n", "mongodb"),
         ("      exclude:\n        - session:*\n", "clickhouse"),
     ];
     c.expect(

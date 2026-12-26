@@ -3,7 +3,7 @@
 // Nothing changes before Apply.
 import { computed, reactive, ref } from "vue";
 import { api, type DataRulesView } from "../../lib/api";
-import { columnOf, inEveryTable } from "../../lib/dataRules";
+import { columnOf, inEveryTable, isRule, ruleWords } from "../../lib/dataRules";
 import DIcon from "../data/DIcon.vue";
 import DModal from "../data/DModal.vue";
 import "../data/data.css";
@@ -12,6 +12,7 @@ const props = defineProps<{ view: DataRulesView; columns: DataRulesView["suggest
 const emit = defineEmits<{ close: []; done: [view: DataRulesView]; dismiss: [] }>();
 
 const redis = props.view.engine === "redis";
+const words = ruleWords(props.view.engine);
 const tableOf = (name: string) => name.slice(0, name.lastIndexOf(redis ? "->" : "."));
 /** allow = leave open, every = the column in every table, here = only these tables */
 type Choice = "allow" | "every" | "here";
@@ -48,19 +49,19 @@ async function apply() {
 <template>
   <DModal :width="660" @close="emit('close')">
     <div class="d-col" style="gap: 10px">
-      <strong>{{ redis ? "Fields" : "Columns" }} that look like personal data</strong>
+      <strong>{{ words.column }}s that look like personal data</strong>
       <span class="d-muted">Found by name only – MoleCP did not read any values. Nothing changes before you apply.</span>
       <div class="d-struct-table" style="max-height: 340px; overflow: auto">
         <table>
-          <thead><tr><th style="width: 24%">{{ redis ? "Field" : "Column" }}</th><th>In</th><th style="width: 180px">AI assistants</th></tr></thead>
+          <thead><tr><th style="width: 24%">{{ words.column }}</th><th>In</th><th style="width: 180px">AI assistants</th></tr></thead>
           <tbody>
             <tr v-for="g in groups" :key="g.column">
               <td>{{ g.column }}</td>
               <td class="d-muted">{{ g.names.map((n) => tableOf(n)).join(", ") }}</td>
               <td>
                 <select v-model="choice[g.column]" class="d-select" :aria-label="`AI access of ${g.column}`">
-                  <option value="every">{{ redis ? "Excluded in every key" : "Excluded in every table" }}</option>
-                  <option value="here">Excluded only here</option>
+                  <option value="every">Excluded in every {{ words.table.toLowerCase() }}</option>
+                  <option v-if="g.names.every((n) => isRule(n, view.engine))" value="here">Excluded only here</option>
                   <option value="allow">Allowed</option>
                 </select>
               </td>

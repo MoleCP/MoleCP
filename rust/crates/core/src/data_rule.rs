@@ -24,21 +24,9 @@ impl DataRules {
         self.exclude.is_empty() && !self.review_new
     }
 
-    /// The engines the statement check knows. A rule on another engine is refused – never one that looks active and
-    /// does nothing.
-    pub fn supported(engine: DatabaseEngine) -> bool {
-        engine != DatabaseEngine::Mongodb
-    }
-
     pub fn problem(&self, engine: DatabaseEngine) -> Option<String> {
         if self.is_empty() {
             return None;
-        }
-        if !Self::supported(engine) {
-            return Some(format!(
-                "“exclude” / “new-columns” are not possible for {}",
-                engine.title()
-            ));
         }
         if engine == DatabaseEngine::Redis && self.review_new {
             return Some("“new-columns” is not possible for Redis – keys have no fixed structure".to_owned());
@@ -129,19 +117,32 @@ impl DataRule {
         same(&self.schema, schema) && same(&self.table, table)
     }
 
-    /// Does the rule exclude the whole table?
+    /// Does the rule exclude the whole table? Names of `MongoDB` collections may contain a dot: `shop.fs.files` is the
+    /// collection `fs.files` as well as the field `files` of `fs`.
     pub fn matches_table(&self, schema: &str, table: &str) -> bool {
-        self.column.is_none() && self.covers(schema, table)
+        match (&self.table, &self.column) {
+            (_, None) => self.covers(schema, table),
+            (Some(first), Some(rest)) => {
+                self.schema.as_ref().is_none_or(|s| *s == schema.to_lowercase())
+                    && table
+                        .to_lowercase()
+                        .split_once('.')
+                        .is_some_and(|(a, b)| a == first && b == rest)
+            }
+            (None, Some(_)) => false,
+        }
+    }
+
+    /// The column (or document field) the rule excludes in this table, in lower case.
+    pub fn column_in(&self, schema: &str, table: &str) -> Option<&str> {
+        self.column.as_deref().filter(|_| self.covers(schema, table))
     }
 
     /// Does the rule exclude this column (a rule for the whole table does not count)?
     pub fn matches_column(&self, schema: &str, table: &str, column: &str) -> bool {
         let column = column.to_lowercase();
-        // ClickHouse stores nested columns as `contact.email`: a rule for `contact` or for `email` means them too
-        let named = |c: &String| {
-            *c == column
-                || column.contains('.') && (column.split('.').next() == Some(c) || column.rsplit('.').next() == Some(c))
-        };
+        // nested columns of ClickHouse and fields of MongoDB documents are `contact.email`: a rule for one part means them too
+        let named = |c: &String| *c == column || column.split('.').any(|part| part == c);
         self.column.as_ref().is_some_and(named) && self.covers(schema, table)
     }
 }
@@ -483,6 +484,12 @@ mod tests {
         assert!(r("*.*.contact").matches_column("shop", "c", "contact.email"));
         assert!(r("*.*.email").matches_column("shop", "c", "contact.Email"));
         assert!(!r("*.*.mail").matches_column("shop", "c", "contact.email"));
+        assert!(
+            r("shop.fs.files").matches_table("shop", "fs.files") && !r("*.*.files").matches_table("shop", "fs.files")
+        );
+        assert!(
+            !r("shop.fs.files").matches_table("shop", "fs") && r("shop.fs.files").column_in("shop", "fs").is_some()
+        );
     }
 
     #[test]

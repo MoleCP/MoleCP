@@ -51,3 +51,15 @@ test("Redis: key groups and hash fields", async ({ page }) => {
   await page.getByText("Exclude “email” in Every Key").first().click();
   await expect(page.getByRole("button", { name: "AI access of email" })).toContainText("Excluded");
 });
+
+test("MongoDB: nested fields and a collection with a dot in its name", async ({ page }) => {
+  await openCatalog(page, "mongodb");
+  await page.getByRole("cell", { name: "shop.reviews" }).first().click();
+  await expect(page.getByRole("button", { name: "AI access of author.email" })).toContainText("Excluded");
+  await page.getByRole("button", { name: "AI access of author.phone" }).click();
+  await page.getByText("in Every Collection").first().click();
+  await expect(page.getByRole("button", { name: "AI access of author.phone" })).toContainText("Excluded");
+  await page.getByRole("button", { name: "AI access of shop.fs.files" }).click();
+  await page.getByText("Exclude Collection").first().click();
+  await expect(page.getByRole("button", { name: "AI access of shop.fs.files" })).toContainText("Excluded");
+});

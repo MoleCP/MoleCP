@@ -13,6 +13,8 @@ entries are sorted by build date, newest first.
   Data page still shows you everything.
 - **AI assistants: exclude Redis keys and hash fields** – `session:*` closes all keys with that beginning, `user:*->password` one
   field of the hashes. Assistants do not see such keys in lists either.
+- **AI assistants: exclude MongoDB collections and fields** – a field is excluded at any depth of a document. Assistants still get
+  the documents, without that field; requests that filter, sort or calculate with it are refused.
 - **A column in every table** – excluding `email` covers every column of that name, also in a table that is added later. A rule
   can be for the team (saved in the connection, part of exports) or only for your computer.
 - **When an excluded column disappears** – for example because it was moved or renamed – all new tables and columns stay closed for
@@ -25,7 +27,8 @@ entries are sorted by build date, newest first.
   assistants.
 - **Update MoleCP everywhere before you share such a connection** – a file with these rules cannot be imported by older versions,
   which would ignore them. This prevents accidental access; a database user with limited rights is still the safest way
-  (**Copy GRANT Statements**, for Redis **Copy ACL Command**, in the Data Catalog helps to set one up).
+  (**Copy GRANT Statements** in the Data Catalog helps to set one up, for Redis **Copy ACL Command**, for MongoDB **Copy Role
+  Command**).
 
 ### Build 2026-12-24
 

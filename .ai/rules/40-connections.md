@@ -67,11 +67,12 @@ connections:
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
         data-tab: yes             # default yes
         ai: auto                  # auto | named (former `mcp: explicit`) | off
-        exclude:                  # optional (ADR 0083, every engine but mongodb): AI assistants never read these
+        exclude:                  # optional (ADR 0083): AI assistants never read these
           - finance.payment_data
           - '*.*.email'           # schema.table or schema.table.column, * = any (sqlite: schema main)
+                                  # mongodb: the field at any depth; `shop.fs.files` is also the collection fs.files
                                   # redis: key patterns `session:*` and hash fields `user:*->password` instead
-        new-columns: review       # optional: new tables / columns wait for the user's review (not redis)
+        new-columns: review       # optional: new tables / columns wait for the user's review (not redis; mongodb: collections)
         tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port)
         protocol: http            # optional, ClickHouse only (ADR 0052 addendum): native (default) | http – curl to the HTTP port (host:8123)
       - type: forward

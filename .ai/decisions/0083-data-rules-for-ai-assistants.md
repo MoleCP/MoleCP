@@ -35,7 +35,7 @@ Plan with the prototype's numbers: `../plan/2026-12-ai-data-rules.md`.
 user with limited rights (Data Catalog → ⋯ → Copy GRANT Statements, never run by MoleCP).
 
 **Not covered:** values copied into a JSON or text column (without strict mode), SQL dumps in file sources, logs, databases
-behind remote MCP servers, own operators of PostgreSQL. MongoDB refuses the keys. The order of
+behind remote MCP servers, own operators of PostgreSQL. The order of
 rows a query does not sort can depend on an index of an excluded column.
 
 **Rejected:** `sqlparser` (new dependency with a C / assembler build step, for one refusal less in about 60 queries; it stays the
@@ -69,3 +69,29 @@ that could be confirmed. A rule for the keys of one database only was left out �
 **Checked** against ClickHouse 25.3, SQLite 3.45 and Redis 7.0: every statement of the lists and about 6500 random changes of them per
 SQL engine, each run on two databases that differ only in excluded values. One difference: the row order of an unsorted
 `LIMIT 1` (see Not covered).
+
+## Addendum 2026-12-26: MongoDB
+**Decision:** rules as for SQL (`shop.cards`, `shop.customers.password`, `*.*.email`), a field counts at any depth of a document. An own
+check (`molecp_sql::doc_rules`) in two parts, neither is enough alone:
+- **The request** is refused when it names an excluded field anywhere (filter, sort, `$path`, `localField`, …; `{email: 0}` in a
+  projection is fine). In collections with excluded fields only listed operators pass – none that turns a document into text, a
+  number or name/value pairs (`$objectToArray`, `$getField`, `$toString`, `$bsonSize`, `$meta`, `$jsonSchema`, …). So a value never
+  leaves its name.
+- **The answer** loses the excluded fields at every depth, before it becomes text. SQL refuses `SELECT *` instead: there the
+  columns are known and can be named. Documents have no fixed fields, and refusing `find({})` would close the collection.
+  This is no masking – the field is missing, and a filter on it is an error, never a wrong number.
+
+**Server errors** end before the first bracket where fields are excluded: `$trim`, `$reduce` and others print the document they could
+not work with.
+
+**Collections** are read before every request, with the definitions of views. An open view takes over the rules of what it reads; one
+that renames an excluded field, uses an unknown stage or is not readable is closed. `$lookup`, `$graphLookup` and `$unionWith` count for
+all collections they read, with one common set of excluded fields. `admin`, `config`, `local` (the replication log) and `system.*` are
+refused.
+
+**Disappeared data:** the collections are the structure. A dropped or renamed collection that a rule names holds new ones back, like a
+table. A renamed field cannot be noticed – documents are only sampled, and a field missing in a sample means nothing.
+
+**Not covered:** data kept as name and value; the order of whole documents that contain an excluded field (`sort({contact: 1})`).
+**Checked** against MongoDB 8.0: every listed operator on documents with excluded fields in several argument forms (about 3500
+requests), twice with other excluded values – same answers and errors, no value in either.
