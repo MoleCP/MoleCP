@@ -199,6 +199,8 @@ every assistant alike.
 
 - **You approve.** No tunnel opens and no file or log is read for an assistant before you allow it – once or for every
   task, as you choose. Connections can be blocked for assistants for good.
+- **What an assistant reads goes to its AI provider** – unless the model runs on your computer. Read-only does not change
+  that: [limit what it can reach](docs/guide/user-guide.md#what-leaves-your-computer).
 - **Databases are read-only, twice.** The database gets a read-only transaction or mode, and MoleCP checks every
   statement itself. Use a read-only database user anyway: a `SELECT` can still call a function with side effects.
 - **Writing is the exception.** Only API operations and tools of remote MCP servers can write – after you reviewed them,
