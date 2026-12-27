@@ -387,6 +387,19 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 - *query* accepts `SET @name = value;` lines before the statement on MySQL, like the Query tab: MoleCP puts the values in and sends only the one checked statement.
 - Turning MCP access on or off in AI Assistants → Access applies at once – no restart. Only processes of your own user account can talk to the app.
 
+### What leaves your computer
+
+An assistant is usually a program on your computer with a model at a provider (Anthropic, OpenAI, Google, …). **Everything it reads through MoleCP – rows, log lines, files, API answers – goes to that provider.** Read-only access protects your data from changes, not from being passed on, and MoleCP cannot take back what was read. AI Assistants → Access and the setup wizard say so too.
+
+Decide what an assistant can reach before you allow it – strongest first:
+
+- **Limit the rights on the server.** What a user may not read, no assistant can pass on. Give the database module a user that may read only uncritical tables or views (**⋯ → Copy GRANT Statements** in the Data Catalog prepares the statements), and use an SSH user with few rights. Tunnels need only port forwarding; files need SFTP or SCP, logs a shell with the usual tools for all functions.
+- **Switch AI access off** for a module that is none of an assistant's business (its AI setting in Connections), or block a whole connection.
+- **Exclude tables and columns** with personal data ([below](#exclude-tables-and-columns)), hide fields of APIs, and mask IP addresses in logs.
+- **Use a model on your own computer** for sensitive data ([Other assistants](#other-assistants)) – then the data goes to no AI provider, as long as the assistant itself sends nothing.
+
+Whether a provider may keep your data or train with it depends on your plan and contract with it, not on MoleCP. In a company, ask your data protection officer first. MoleCP also works without any AI: leave **Allow AI assistants** off.
+
 ### What assistants ask for, and how often
 
 ![Several access requests in one dialog](img/mcp-approval.png)
@@ -433,6 +446,7 @@ For APIs, list field names under **Hide fields** in the API module (`iban`, or `
 - The button next to a table binds it to one database (**Any server** = found automatically). The assistant is pointed to that database first; when the table is no longer there (moved), it is still found on the others and the assistant is told so.
 - In `glossary.yaml` this is `scope:` (a connection or `connection/module`, one value or a list) and a table entry `table:` + `source:`.
 - **Several glossaries** – the file button at the top lists your glossary files: **New Glossary File…** or **Add Existing Glossary File…** (e.g. one kept by the team that owns a database). **Used for** next to it dedicates the whole file to connections or databases – its terms count only there; a term can still narrow it to one database of them. The assistant reads all glossaries.
+- **Asked, but not explained** – the entry above the terms lists words your assistants searched for that no term explains. It is off until you press **Switch On**; the page says what is kept (search texts, time, assistant, names of tables read next – only on your computer, 30 days by default) and what never is (answers, SQL, rows). **Add as Alias…** adds the word to a term, **Add Term** starts a new one with the questions above and the tables the assistant read after them. Both count after **Save**. The eye button ignores a word; words asked only once are folded. **Switch Off…** removes the list.
 - Tables mostly move inside one server: when a table is no longer on its database, another database of the same server is named first.
 
 ### Other assistants
@@ -566,6 +580,7 @@ MoleCP's MCP server runs inside the app, so an update reaches assistants that ar
   A wrong password changes nothing – just try again. If both the password and the master key are lost, the saved values cannot be recovered.
 - Pinned host keys: a matching key is trusted without asking, a different one is refused. **Show Pinned Key…** in that warning (and next to a `known_hosts` conflict in Connect) opens the connection in Settings with the pinned key marked – change it only if you know the server's key really changed.
 - Files from colleagues are checked on import: no shell commands, only http/https addresses, names without special characters. Review foreign files before importing them.
+- **What an AI assistant reads goes to its provider** – unless the model runs on your computer. Section 10, [What leaves your computer](#what-leaves-your-computer), says how to limit it.
 - Databases are read-only for the Data page and AI assistants. Still use a read-only database user where you can.
 - AI assistants use a connection only after you allowed it – once or for every task, as you choose – and never one you blocked for them (section 10, *What assistants ask for, and how often*).
 - Files: AI assistants read only after you allowed access, and never change files. Paths cannot leave the shared folder; local folders on network mounts are refused.

@@ -121,7 +121,7 @@ function engine(v: DraftEngine) {
   if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : v;
   // the MySQL / MariaDB clients cannot check the certificate through the tunnel (ADR 0047)
   if (v !== "postgresql" && m.value.tls === "verify") m.value.tls = "require";
-  // a new Elasticsearch 8 speaks HTTPS only (ADR 0084)
+  // a new Elasticsearch 8 speaks HTTPS only (ADR 0085)
   if (v === "elasticsearch") m.value.tls = "require";
   else if (old === "elasticsearch") m.value.tls = "prefer";
   cs.touch();

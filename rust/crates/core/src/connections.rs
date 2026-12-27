@@ -2855,7 +2855,7 @@ mod tests {
             )
             .contains("verify works only for PostgreSQL")
         );
-        // ADR 0084: the same for Elasticsearch, with index patterns as data rules
+        // ADR 0085: the same for Elasticsearch, with index patterns as data rules
         let elastic = |rest: &str| {
             format!(
                 "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: elasticsearch\n\

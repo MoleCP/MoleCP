@@ -24,6 +24,8 @@ import type {
   FormattedValue,
   FunctionHint,
   GlossaryEntry,
+  GlossaryGap,
+  GlossaryGaps,
   GlossaryState,
   IndexedTable,
   MainPending,
@@ -2032,6 +2034,31 @@ const glossaryFiles: { path: string; scopes: string[]; entries: GlossaryEntry[] 
 ];
 let glossaryIndex = 0;
 
+const HOUR = 3_600_000;
+const gap = (word: string, count: number, hours: number, client: string, texts: string[], more: Partial<GlossaryGap> = {}): GlossaryGap => ({
+  word, count, at: Date.now() - hours * HOUR, client, texts, namedTables: 0, tables: [], guess: null, ...more,
+});
+/** Words no glossary term explains (ADR 0084) */
+const glossaryGaps: GlossaryGaps = {
+  enabled: true,
+  days: 30,
+  words: [
+    gap("churn", 9, 1, "Claude Code", ["churn per month by plan", "why did churn go up in november"], { tables: [{ name: "shop.subscriptions", count: 6 }, { name: "shop.orders", count: 4 }] }),
+    gap("Mahnung", 6, 5, "Claude Desktop", ["offene Mahnungen pro Kunde"], { namedTables: 1, tables: [{ name: "finance.invoices", count: 3 }], guess: "Open invoice" }),
+    gap("trial", 4, 50, "Claude Code", ["trial signups per week"], { namedTables: 2 }),
+    gap("refund", 3, 74, "Codex", ["refund rate december"]),
+    gap("winback", 1, 100, "Codex", ["winback campaign"]),
+    gap("upsell", 1, 120, "Claude Code", ["upsell per plan"]),
+  ],
+  ignored: ["foobar"],
+};
+/** The settings of the other mock (`settings_patch`): switching off removes everything like the app */
+export function mockGapSettings(enabled: boolean, days: number): void {
+  if (!enabled) Object.assign(glossaryGaps, { words: [], ignored: [] });
+  Object.assign(glossaryGaps, { enabled, days });
+  emit("glossary-gaps-changed", {});
+}
+
 function glossaryState(): GlossaryState {
   const file = glossaryFiles[glossaryIndex] ?? glossaryFiles[0]!;
   const entries = glossaryIndex === 0 ? glossaryEntries : file.entries;
@@ -2593,6 +2620,22 @@ export async function mockInvoke(command: string, args: Args): Promise<unknown> 
       if (glossaryIndex > 0) glossaryFiles.splice(glossaryIndex, 1);
       glossaryIndex = 0;
       return glossaryState();
+    case "glossary_gaps": {
+      const names = glossaryEntries.map((e) => `${e.term}\n${e.aliases}`.toLowerCase());
+      const hidden = (w: string) => glossaryGaps.ignored.includes(w) || names.some((n) => n.includes(w));
+      return clone({ ...glossaryGaps, words: glossaryGaps.words.filter((w) => !hidden(w.word.toLowerCase())) });
+    }
+    case "glossary_gap_ignore": {
+      const word = str(args, "word").toLowerCase();
+      glossaryGaps.ignored = glossaryGaps.ignored.filter((w) => w !== word);
+      if (args.ignored === true) glossaryGaps.ignored.push(word);
+      emit("glossary-gaps-changed", {});
+      return null;
+    }
+    case "glossary_gaps_clear":
+      glossaryGaps.words = [];
+      emit("glossary-gaps-changed", {});
+      return null;
     case "glossary_export":
       return true;
     case "glossary_import":

@@ -1,4 +1,4 @@
-# 0084 Elasticsearch as a database engine
+# 0085 Elasticsearch as a database engine
 **Status:** accepted (2026-12-27) – extends 0027, 0031, 0054, 0083
 **Context:** The user asked for the real integration of Elasticsearch (translated: "business data, Elasticsearch 8 … the plan
 with an ADR draft for the real integration … do not forget the Docker containers for testing … then the complete

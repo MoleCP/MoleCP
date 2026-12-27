@@ -131,6 +131,10 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   **personal** (device only, `settings.json` – user 2026-12-17: never in connections.yaml or team exports); C (MCP
   servers without a table tool) is done (ADR 0075); the log mode (jq / grep /
   SFTP) as a sidebar line; tree reload per schema (needs a per-schema catalog update).
+- Glossary ideas (user, 2026-12-27; to be discussed again): `find_data` matches other word forms ("Bestellungen" / "Bestellung" – today only
+  the alias guess of ADR 0084 does); a review dialog for "Import Terms…" (new / changed / same, team rules marked); warnings for an alias
+  or term used twice, also across glossary files; a "Needs attention" filter (missing tables, unknown columns, example queries the
+  read-only check refuses).
 - AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms, Undo + "Changes"
   filter on the Activity page – `2026-12-ai-config-changes.md` → Not done yet.
 - Glossary scopes for remote MCP modules (ADR 0042): a `scope: <connection>/<mcp module>` is valid but matches
@@ -224,7 +228,7 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - "My teams": one device setting that filters Connect, the menu bar panel and Connections alike, other teams' modules
   folded as "+ 2 from other teams" (today panel and Connections have separate filters, Connect has none).
 
-## Elasticsearch (ADR 0084 – built 2026-12-27)
+## Elasticsearch (ADR 0085 – built 2026-12-27)
 - ES|QL as a second language of the Query tab and `query` (needs its own check, also for data rules).
 - Exports beyond 10,000 documents: `search_after` with a point in time – that keeps state on the server and needs its own cleanup.
 - OpenSearch: the search API is close, `_security/_authenticate` and the license parts differ – untested, no engine name of its own.

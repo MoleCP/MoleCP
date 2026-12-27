@@ -423,6 +423,8 @@ pub struct AppCore {
     pub mcp_log: Arc<molecp_data::mcp_log::McpLog>,
     /// Statements run in the Query tab (ADR 0079).
     pub query_history: Arc<molecp_data::query_history::QueryHistory>,
+    /// Words no glossary term explains (ADR 0084).
+    pub glossary_gaps: Arc<molecp_data::glossary_gaps::GlossaryGaps>,
     /// Update check (ADR 0057): newer GitHub release for Settings → General and the panel.
     pub app_update: Arc<molecp_data::app_update::AppUpdate>,
     /// Monitor (ADR 0058): web page checks – runs only while Settings → General → Monitor is on.
@@ -561,6 +563,14 @@ impl AppCore {
         ));
         // expired entries go at launch, also when nobody opens the Query tab; an unreadable file is shown there
         let _ = query_history.apply(settings.query_history, settings.query_history_days);
+        let glossary_gaps = Arc::new(molecp_data::glossary_gaps::GlossaryGaps::new(
+            &molecp_platform::paths::data_dir(),
+        ));
+        let _ = glossary_gaps.apply(settings.glossary_gaps, settings.glossary_gap_days);
+        let gap_events = app.clone();
+        glossary_gaps.set_on_change(Box::new(move || {
+            let _ = gap_events.emit("glossary-gaps-changed", serde_json::json!({}));
+        }));
 
         // update check (ADR 0057): at launch (after a short delay) and once a day while the setting is on
         let app_update = Arc::new(molecp_data::app_update::AppUpdate::new(env!("CARGO_PKG_VERSION")));
@@ -625,6 +635,7 @@ impl AppCore {
         control_handler.set_monitor(monitor.clone());
         control_handler.set_apis(apis.clone());
         control_handler.set_logs(logs.clone());
+        control_handler.set_gaps(glossary_gaps.clone());
 
         let core = Self {
             app: app.clone(),
@@ -643,6 +654,7 @@ impl AppCore {
             favorite_runs: crate::commands::connect::favorites::Runs::default(),
             mcp_log,
             query_history,
+            glossary_gaps,
             app_update,
             monitor,
             secrets,
@@ -740,6 +752,7 @@ impl AppCore {
         let _writing = self.access.writing.lock().unwrap_or_else(PoisonError::into_inner);
         self.access.frozen.store(true, std::sync::atomic::Ordering::SeqCst);
         self.query_history.close();
+        self.glossary_gaps.close();
     }
 
     pub fn settings_frozen(&self) -> bool {

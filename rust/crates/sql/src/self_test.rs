@@ -302,7 +302,7 @@ fn mongodb_redis(c: &mut Checks) {
     );
 }
 
-/// `Elasticsearch` (ADR 0084): requests of a closed list are parsed and built anew, scripts refused; data rules follow the
+/// `Elasticsearch` (ADR 0085): requests of a closed list are parsed and built anew, scripts refused; data rules follow the
 /// mapping.
 fn elasticsearch(c: &mut Checks) {
     use crate::elastic::{self, Cluster};

@@ -17,7 +17,7 @@ setup, states and recent logs without secrets.
   2026-11-29 had moved the key out of the Keychain into the password manager – same fix, the key is in the password
   manager.
 
-## Elasticsearch (ADR 0084)
+## Elasticsearch (ADR 0085)
 
 ### "Empty reply from server – the server probably expects HTTPS" / "wrong version number"
 - **Cause:** the module's `tls` does not fit the port: Elasticsearch 8 speaks HTTPS by default, older or changed setups plain HTTP.

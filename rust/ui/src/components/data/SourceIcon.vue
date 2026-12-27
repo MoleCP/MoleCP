@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Tunnel status dot + data source badge (SourceIcon): green connected, orange connecting, red failed, grey ring off;
-// MY = MySQL / MariaDB, PG = PostgreSQL, CH = ClickHouse, SQ = SQLite, MG = MongoDB, RD = Redis (ADR 0054), ES = Elasticsearch (ADR 0084), SQL = not recognized, MCP = remote MCP server (ADR 0036), LOG = a server log (ADR 0062). Letter badges, no vendor
+// MY = MySQL / MariaDB, PG = PostgreSQL, CH = ClickHouse, SQ = SQLite, MG = MongoDB, RD = Redis (ADR 0054), ES = Elasticsearch (ADR 0085), SQL = not recognized, MCP = remote MCP server (ADR 0036), LOG = a server log (ADR 0062). Letter badges, no vendor
 // logos (ADR 0027).
 import { computed } from "vue";
 import type { SourceKind, TunnelStatus } from "../../lib/api-data";

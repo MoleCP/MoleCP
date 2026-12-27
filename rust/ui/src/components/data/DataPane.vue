@@ -27,7 +27,7 @@ const shared = useDataShared();
 const hidden = computed(() => browser.hidden(browser.tableHiddenKey));
 const shownColumns = computed(() => browser.allColumns.filter((c) => !hidden.value.includes(c)).length);
 const history = computed(() => shared.filtersOf(browser.tableHiddenKey));
-/** MongoDB / Redis / Elasticsearch (ADR 0054, 0084): the filter is a document / a key pattern / a query – no SQL completion, quick filters or "Open in
+/** MongoDB / Redis / Elasticsearch (ADR 0054, 0085): the filter is a document / a key pattern / a query – no SQL completion, quick filters or "Open in
  *  Query" (they build SQL). */
 const noSql = computed(() => isNoSql(browser.engine));
 const filterLabel = computed(() => (browser.engine === "mongodb" ? "{ }" : browser.engine === "redis" ? "MATCH" : browser.engine === "elasticsearch" ? "QUERY" : "WHERE"));

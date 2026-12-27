@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 use crate::catalog::{ServerSchema, Timestamp};
+use crate::gaps;
 use crate::glossary::GlossaryEntry;
 use crate::search::{self, Answer, GlossaryLoad, json_bool, json_str};
 use molecp_core::text::trim_blank;
@@ -347,6 +348,8 @@ pub struct CallContext<'a> {
     pub load_catalog: &'a dyn Fn(&str) -> Option<ServerSchema>,
     /// Local `yyyy-MM-dd HH:mm` (see `search::minute_text`).
     pub date_text: &'a dyn Fn(Timestamp) -> String,
+    /// Gets the words of a `find_data` search that nothing explains (ADR 0084); `None` = the user did not switch it on.
+    pub on_missing: Option<&'a dyn Fn(Vec<gaps::Missing>)>,
 }
 
 impl std::fmt::Debug for CallContext<'_> {
@@ -384,11 +387,16 @@ pub fn dispatch(name: &str, arguments: &Value, ctx: &CallContext<'_>) -> ToolCal
         }
         "find_data" => {
             let keywords = json_str(arguments, "keywords").unwrap_or_default();
-            ToolCall::Answer(search::find(
-                keywords,
-                ctx.glossary,
-                &search::sources(&selected, ctx.load_catalog),
-            ))
+            let sources = search::sources(&selected, ctx.load_catalog);
+            let answer = search::find(keywords, ctx.glossary, &sources);
+            // an unreadable glossary would make every word look unexplained
+            if let Some(note) = ctx.on_missing
+                && !answer.is_error
+                && ctx.glossary.error.is_none()
+            {
+                note(gaps::missing(keywords, &ctx.glossary.entries, &sources));
+            }
+            ToolCall::Answer(answer)
         }
         "describe_table" => {
             let mut server: Option<String> = None;
@@ -704,6 +712,7 @@ mod tests {
             glossary: &glossary,
             load_catalog: &|_| None,
             date_text: &|_| String::new(),
+            on_missing: None,
         };
         let ToolCall::Answer(list) = dispatch("list_servers", &json!({}), &ctx) else {
             panic!()
@@ -803,6 +812,7 @@ mod tests {
             glossary: &glossary,
             load_catalog: &|_| None,
             date_text: &|_| String::new(),
+            on_missing: None,
         };
         let ToolCall::Browse { server, .. } = dispatch("browse_table", &json!({"server": "a"}), &ctx) else {
             panic!()
@@ -871,6 +881,7 @@ mod tests {
             glossary: &glossary,
             load_catalog: &|_| None,
             date_text: &|_| String::new(),
+            on_missing: None,
         };
         assert!(matches!(
             dispatch("refresh_catalog", &json!({"server": "a"}), &ctx),

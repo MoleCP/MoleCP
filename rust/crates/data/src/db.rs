@@ -200,7 +200,7 @@ pub const CLICKHOUSE_TIMEOUT: Duration = Duration::from_secs(130);
 /// `mongosh` (ADR 0054): `maxTimeMS` 110 s on the server, plus the shell's start.
 pub const MONGOSH_TIMEOUT: Duration = Duration::from_secs(130);
 /// `redis-cli` (ADR 0054): commands of the allowlist are quick – a stuck server is not waited for long.
-/// `Elasticsearch` (ADR 0084): a search ends on the server when curl hangs up.
+/// `Elasticsearch` (ADR 0085): a search ends on the server when curl hangs up.
 pub const ELASTIC_TIMEOUT: Duration = Duration::from_secs(120);
 pub const REDIS_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -380,7 +380,7 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
 pub enum Wire {
     /// The engine's client program (`client`).
     Client,
-    /// `ClickHouse`'s HTTP interface (`protocol: http`) and `Elasticsearch` (ADR 0084): `client` is curl.
+    /// `ClickHouse`'s HTTP interface (`protocol: http`) and `Elasticsearch` (ADR 0085): `client` is curl.
     Http,
     /// The own RESP client (`redis_client`) – `Redis` without TLS; `client` is not used.
     Resp,
@@ -754,7 +754,7 @@ impl DatabaseConnection {
         Ok(replies)
     }
 
-    /// `Elasticsearch` run (ADR 0084): one curl run, URL, login and body as config on stdin – never argv. The path is the one
+    /// `Elasticsearch` run (ADR 0085): one curl run, URL, login and body as config on stdin – never argv. The path is the one
     /// `elastic::Request::http` built. A redirect is not followed: the login would go along.
     fn elastic_command(&self, request: &molecp_sql::elastic::Http) -> CommandSpec {
         use crate::remote::config_value;
@@ -858,7 +858,7 @@ impl DatabaseConnection {
         }
     }
 
-    /// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0084) as a grid: documents → columns, a reply → rows.
+    /// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0085) as a grid: documents → columns, a reply → rows.
     fn nosql_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
         if self.engine == DatabaseEngine::Mongodb {
             let docs = self.mongo_documents(statement, database, max_rows)?;

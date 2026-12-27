@@ -63,7 +63,7 @@ const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not
                                       settings) – double the quote instead, e.g. 'it''s'";
 
 /// Returns the statement as one line without comments (newlines inside strings stay).
-/// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0084): their own check – a request of the read operations / one
+/// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0085): their own check – a request of the read operations / one
 /// command of the allowlist – returns the canonical text.
 pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     match engine {

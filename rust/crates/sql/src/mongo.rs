@@ -259,7 +259,7 @@ impl Doc {
     }
 
     /// JSON with bare keys, '…' strings and `//` comments, but without the shell's literals (`ObjectId(…)`, `/regex/`) –
-    /// request bodies and answers of `Elasticsearch` (ADR 0084).
+    /// request bodies and answers of `Elasticsearch` (ADR 0085).
     pub fn parse_plain(text: &str) -> Result<Self, Rejection> {
         let mut p = Parser::new(text);
         p.plain = true;

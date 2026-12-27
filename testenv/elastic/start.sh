@@ -1,5 +1,5 @@
 #!/bin/bash
-# Elasticsearch 8 for the dev environment (ADR 0084): security and HTTPS with the self-signed certificate the image makes
+# Elasticsearch 8 for the dev environment (ADR 0085): security and HTTPS with the self-signed certificate the image makes
 # on its own first start – the default of every new Elasticsearch 8. `dev` (password DEV_DB_PASSWORD) may write on
 # purpose – MoleCP's request check must stop writes. Dummy data of the subscription shop is loaded once.
 set -eu

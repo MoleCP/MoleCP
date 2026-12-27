@@ -22,6 +22,11 @@ and the decision records in [`.ai/decisions/`](.ai/decisions/) – e.g. the askp
 (`ReadOnlySQL` + read-only transaction), shared connection files as untrusted input (ADR 0033), AI file access
 (ADR 0037) and the 2026-12-22 security-check hardening (ADR 0073). A way around one of them is a vulnerability.
 
+**Data that AI assistants read leaves the computer:** rows, log lines, files and API answers go to the provider of the
+assistant's model, unless that model runs locally. MoleCP decides what an assistant can read (your approval, AI access per
+module, data rules – ADR 0083), not what happens to it afterwards. The hard limit is on the server: database and SSH users
+with few rights. See [What leaves your computer](docs/guide/user-guide.md#what-leaves-your-computer).
+
 Known limits (not vulnerabilities): the builds are ad-hoc signed and not notarized; on Linux every process of the
 desktop session can read the Secret Service item; side-effect functions inside a `SELECT` are not caught by the SQL
 check – use a read-only database user (for ClickHouse also one without the `SOURCES` privileges such as `URL`,

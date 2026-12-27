@@ -356,7 +356,7 @@ services:
       backend:
         aliases: [db-redis.molecp.test]
 
-  # Elasticsearch 8 (ADR 0084): HTTPS with a self-signed certificate and logins, like a new installation – reached through
+  # Elasticsearch 8 (ADR 0085): HTTPS with a self-signed certificate and logins, like a new installation – reached through
   # dev-postgres-key's elasticsearch module (tunnel, local port 48906, tls: require)
   db-elastic:
     image: elasticsearch:8.19.0

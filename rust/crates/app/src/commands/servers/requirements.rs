@@ -292,7 +292,7 @@ struct Usage {
     clickhouse: bool,
     /// `ClickHouse` modules with `protocol: http` – curl (ADR 0052 addendum 2026-12-14).
     clickhouse_http: bool,
-    /// `Elasticsearch` modules (ADR 0084) – curl.
+    /// `Elasticsearch` modules (ADR 0085) – curl.
     elasticsearch: bool,
     /// `MongoDB` / `Redis` modules (ADR 0054): `mongosh`; `redis-cli` only for `Redis` with TLS – the app speaks RESP
     /// itself otherwise (addendum 2026-12-14).

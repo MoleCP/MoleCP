@@ -1,4 +1,4 @@
-//! `Elasticsearch` requests (ADR 0084): what the Data tab, the Query tab and AI assistants send to an `Elasticsearch`
+//! `Elasticsearch` requests (ADR 0085): what the Data tab, the Query tab and AI assistants send to an `Elasticsearch`
 //! module.
 //!
 //! SECURITY-CRITICAL – one implementation for the Data tab, the Query tab and MCP (`15-coding.md`). `Elasticsearch` has

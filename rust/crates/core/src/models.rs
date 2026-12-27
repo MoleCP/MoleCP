@@ -161,7 +161,7 @@ pub enum DatabaseEngine {
     Mongodb,
     /// `Redis` (ADR 0054): through a tunnel, `redis-cli` runs read commands of an allowlist (`molecp_sql::redis`).
     Redis,
-    /// `Elasticsearch` (ADR 0084): through a tunnel, curl sends requests of a closed list (`molecp_sql::elastic`).
+    /// `Elasticsearch` (ADR 0085): through a tunnel, curl sends requests of a closed list (`molecp_sql::elastic`).
     Elasticsearch,
 }
 
@@ -252,7 +252,7 @@ impl DatabaseEngine {
         matches!(self, Self::Mysql | Self::Mariadb)
     }
 
-    /// Not SQL (ADR 0054, 0084): `MongoDB` requests, `Redis` commands and `Elasticsearch` requests – the SQL lexer,
+    /// Not SQL (ADR 0054, 0085): `MongoDB` requests, `Redis` commands and `Elasticsearch` requests – the SQL lexer,
     /// completion, `TableQuery` WHERE filters and the SQL read-only scanner do not apply; `molecp_sql::mongo`, `redis` and
     /// `elastic` check instead.
     pub fn is_nosql(self) -> bool {

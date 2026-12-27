@@ -348,6 +348,9 @@ fn default_mcp_log_days() -> u32 {
 fn default_query_history_days() -> u32 {
     30
 }
+fn default_glossary_gap_days() -> u32 {
+    molecp_catalog::gaps::DEFAULT_DAYS
+}
 fn default_file_age() -> u32 {
     24
 }
@@ -735,6 +738,13 @@ pub struct Settings {
     /// Days without another run after which a statement is forgotten (1–365).
     #[serde(default = "default_query_history_days")]
     pub query_history_days: u32,
+    /// Words AI assistants searched for that no glossary term explains are noted (ADR 0084). Off by default – search words
+    /// may contain personal data; switching it off removes the file.
+    #[serde(default)]
+    pub glossary_gaps: bool,
+    /// Days such a search is kept (1–365).
+    #[serde(default = "default_glossary_gap_days")]
+    pub glossary_gap_days: u32,
     /// Parallel calls of AI assistants (ADR 0068).
     #[serde(default)]
     pub mcp_parallel: McpParallel,
@@ -839,6 +849,8 @@ fn unreachable_defaults() -> Settings {
         mcp_log_days: default_mcp_log_days(),
         query_history: true,
         query_history_days: default_query_history_days(),
+        glossary_gaps: false,
+        glossary_gap_days: default_glossary_gap_days(),
         mcp_parallel: McpParallel::default(),
         log_max_transfer_mb: default_log_transfer_mb(),
         log_max_seconds: default_log_seconds(),
@@ -1018,7 +1030,7 @@ impl Settings {
             E::Sqlite => &self.sqlite_path,
             E::Mongodb => &self.mongosh_path,
             E::Redis => &self.redis_cli_path,
-            // the system's curl – no path to set (ADR 0084)
+            // the system's curl – no path to set (ADR 0085)
             E::Elasticsearch => "",
         }
     }

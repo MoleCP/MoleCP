@@ -31,6 +31,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use molecp_catalog::ai_access;
+use molecp_catalog::gaps::Missing;
 use molecp_catalog::mcp::{self, CallContext, ToolCall};
 use molecp_catalog::parallel;
 use molecp_catalog::search::Answer;
@@ -39,6 +40,7 @@ use serde_json::{Value, json};
 
 use crate::catalog_store::CatalogStore;
 use crate::control;
+use crate::glossary_gaps::{self, GlossaryGaps};
 use crate::glossary_store;
 use crate::updater::date_text;
 
@@ -1054,13 +1056,58 @@ fn call_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&st
         Link::App { handler, .. } => handler.catalog_for_assistants(id),
         Link::Socket(_) => env.catalog.load(id),
     };
+    let gaps = match &env.link {
+        Link::App {
+            handler,
+            requester,
+            connection,
+            ..
+        } => handler.gaps().map(|g| (g, requester.as_deref(), *connection)),
+        Link::Socket(_) => None,
+    };
+    let note = |words: Vec<Missing>| {
+        if let Some(((gaps, days), client, session)) = &gaps {
+            let keywords = arguments.get("keywords").and_then(Value::as_str).unwrap_or_default();
+            gaps.search(*session, *client, keywords, words, *days);
+        }
+    };
     let ctx = CallContext {
         info: &info,
         glossary: &glossary,
         load_catalog: &load,
         date_text: &date_text,
+        on_missing: gaps.is_some().then_some(&note as &dyn Fn(Vec<Missing>)),
     };
-    match mcp::dispatch(name, arguments, &ctx) {
+    let answer = answer_tagged(name, arguments, env, log_call, &ctx);
+    if let (Some(((gaps, _), _, session)), false) = (&gaps, answer.is_error) {
+        note_tables(name, arguments, gaps, *session, &ctx);
+    }
+    answer
+}
+
+/// Tables read after a search with unexplained words are what the glossary page suggests for them (ADR 0084).
+fn note_tables(name: &str, arguments: &Value, gaps: &GlossaryGaps, session: u64, ctx: &CallContext<'_>) {
+    if !matches!(name, "describe_table" | "browse_table" | "query") || !gaps.wants_tables(session) {
+        return;
+    }
+    let servers = ctx.info.get("servers").and_then(Value::as_array);
+    let servers: Vec<Value> = match mcp::find_server(arguments.get("server"), servers.map_or(&[], Vec::as_slice)) {
+        Some(server) => vec![server.clone()],
+        // describe_table without a server looked at the ones selected for Connect
+        None => mcp::in_connect(servers.map_or(&[], Vec::as_slice)),
+    };
+    let tables = servers
+        .iter()
+        .filter_map(|s| (ctx.load_catalog)(s.get("id")?.as_str()?))
+        .map(|catalog| glossary_gaps::tables_read(name, arguments, &catalog))
+        .find(|tables| !tables.is_empty());
+    if let Some(tables) = tables {
+        gaps.tables(session, &tables);
+    }
+}
+
+fn answer_tagged(name: &str, arguments: &Value, env: &McpEnv, log_call: Option<&str>, ctx: &CallContext<'_>) -> Answer {
+    match mcp::dispatch(name, arguments, ctx) {
         ToolCall::Answer(answer) => answer,
         ToolCall::Connect(targets) => connect(&targets, env, log_call),
         ToolCall::Refresh { server } => {

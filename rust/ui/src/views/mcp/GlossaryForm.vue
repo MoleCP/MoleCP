@@ -7,6 +7,7 @@ import type { GlossaryEntry, GlossaryTable } from "../../lib/api-data";
 import { openMenu, openMenuBelow, type MenuItem } from "../../components/data/menu";
 import { vDtip } from "../../components/data/tooltip";
 import { problemsOf, scopeList, tableList, useGlossary } from "../../stores/mcpGlossary";
+import { useGlossaryGaps } from "../../stores/glossaryGaps";
 import DIcon from "../../components/data/DIcon.vue";
 import DPopover from "../../components/data/DPopover.vue";
 
@@ -14,6 +15,10 @@ const props = defineProps<{ entry: GlossaryEntry }>();
 const store = useGlossary();
 const problems = computed(() => problemsOf(props.entry, store.drafts, store.draftScopes));
 const fileScopes = computed(() => store.draftScopes.filter((s) => s.trim()));
+const gaps = useGlossaryGaps();
+/** Made from an unexplained word (ADR 0084): how it was asked, and tables the assistants read next */
+const origin = computed(() => (store.dirty ? gaps.origins[props.entry.id] : undefined));
+const originTables = computed(() => (origin.value?.tables ?? []).filter((t) => !tableList(props.entry).some((n) => n.toLowerCase() === t.name.toLowerCase())));
 const typed = computed(() => store.tablePickerFilter.trim());
 let columnCounter = 0;
 
@@ -78,6 +83,10 @@ function columnMenu(event: MouseEvent) {
 
 <template>
   <div class="g-form">
+    <section v-if="origin" class="g-section">
+      <div class="g-header"><span class="d-grow">How it was asked ({{ origin.count }}×)</span><button class="d-link" style="font-weight: 400" @click="gaps.open = true">Back to the List</button></div>
+      <span v-for="text in origin.texts" :key="text">“{{ text }}”</span>
+    </section>
     <section class="g-section">
       <label class="g-field">
         <span>Term</span>
@@ -152,6 +161,13 @@ function columnMenu(event: MouseEvent) {
         </button>
         <button v-dtip="'Remove table'" class="d-icon-btn" @click="removeTable(table)"><DIcon name="trash" /></button>
       </div>
+      <template v-if="originTables.length">
+        <div class="d-muted d-caption">Read by AI assistants after these searches:</div>
+        <div v-for="table in originTables" :key="table.name" class="d-row g-table-row">
+          <span>{{ table.name }}</span><span class="d-muted d-caption">{{ table.count }}×</span>
+          <button class="d-btn d-row" style="gap: 4px" :aria-label="`Add ${table.name}`" @click="pick(table.name)"><DIcon name="plus" :size="11" /> Add</button>
+        </div>
+      </template>
       <DPopover :open="store.tablePickerOpen" :width="520" @close="store.tablePickerOpen = false">
         <template #trigger>
           <button class="d-link d-row" style="gap: 4px" @click="openPicker"><DIcon name="plus" :size="11" /> Add Table…</button>

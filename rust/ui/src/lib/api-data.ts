@@ -103,6 +103,9 @@
 //   glossary_remove_file       {}                                              → GlossaryState (edited further file off the list)
 //   glossary_export            { entries, scopes }                             → boolean (false = cancelled)
 //   glossary_import            {}                                              → GlossaryEntry[] | null
+//   glossary_gaps              {}                                              → GlossaryGaps (ADR 0084)
+//   glossary_gap_ignore        { word, ignored }                               → void
+//   glossary_gaps_clear        {}                                              → void (ignored words stay)
 //   db_logins                  {}                                              → DatabaseLogins
 //   db_login_assign            { serverId, loginId }                           → void   (loginId null = SSH user)
 //   db_login_save              { login, password, assignTo? }                  → DatabaseLogin
@@ -118,6 +121,7 @@
 //   data-open-table            { serverId, table, filter }          main window's Data tab shows this key group with the
 //                                                                   pattern in the filter field (data_table_open)
 //   catalog-overview-changed   {}                                   MCP catalog list (updated, running, failures)
+//   glossary-gaps-changed      {}                                   a search was noted, ignored words or the switch changed
 //   glossary-file-changed      {}                                   glossary.yaml changed on disk (git pull, sync)
 //   db-logins-changed          {}
 
@@ -747,6 +751,32 @@ export interface GlossaryState {
   fileIndex: number;
 }
 
+/** A word AI assistants searched for that no glossary term explains (ADR 0084) */
+export interface GlossaryGap {
+  word: string;
+  /** Searches with it in the kept days */
+  count: number;
+  /** Last search (Unix ms) and the assistant */
+  at: number;
+  client: string | null;
+  /** Search texts, newest first (at most 3) */
+  texts: string[];
+  /** Tables of the data catalog with the word in their name */
+  namedTables: number;
+  /** Tables read after these searches, most often first */
+  tables: { name: string; count: number }[];
+  /** Term the word probably belongs to as an alias */
+  guess: string | null;
+}
+
+export interface GlossaryGaps {
+  enabled: boolean;
+  days: number;
+  /** Most asked first */
+  words: GlossaryGap[];
+  ignored: string[];
+}
+
 export interface GlossaryFileInfo {
   displayPath: string;
   name: string;
@@ -814,6 +844,7 @@ export type DataEvent =
   | { name: "data-open-query"; payload: { serverId: string; query: SavedQuery } }
   | { name: "data-open-table"; payload: { serverId: string; table: string; filter: string } }
   | { name: "catalog-overview-changed"; payload: Record<string, never> }
+  | { name: "glossary-gaps-changed"; payload: Record<string, never> }
   | { name: "glossary-file-changed"; payload: Record<string, never> }
   | { name: "db-logins-changed"; payload: Record<string, never> }
   /** File sources (ADR 0037): access, metadata walk, summaries changed */
@@ -995,6 +1026,9 @@ export const mcpApi = {
   glossaryRemoveFile: () => call<GlossaryState>("glossary_remove_file"),
   glossaryExport: (entries: GlossaryEntry[], scopes: string[]) => call<boolean>("glossary_export", { entries, scopes }),
   glossaryImport: () => call<GlossaryEntry[] | null>("glossary_import"),
+  glossaryGaps: () => call<GlossaryGaps>("glossary_gaps"),
+  glossaryGapIgnore: (word: string, ignored: boolean) => call<void>("glossary_gap_ignore", { word, ignored }),
+  glossaryGapsClear: () => call<void>("glossary_gaps_clear"),
   logins: () => call<DatabaseLogins>("db_logins"),
   assignLogin: (serverId: string, loginId: string | null) => call<void>("db_login_assign", { serverId, loginId }),
   saveLogin: (login: DatabaseLoginInput, password: string | null, assignTo: string | null) =>

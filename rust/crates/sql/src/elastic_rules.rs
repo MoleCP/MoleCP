@@ -1,4 +1,4 @@
-//! Data rules of `Elasticsearch` modules (ADR 0083, 0084): indexes and fields AI assistants never read.
+//! Data rules of `Elasticsearch` modules (ADR 0083, 0085): indexes and fields AI assistants never read.
 //! SECURITY-CRITICAL, the counterpart of `doc_rules` for search requests.
 //!
 //! Two parts, neither is enough alone:

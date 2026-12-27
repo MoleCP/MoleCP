@@ -1,4 +1,4 @@
-//! End to end against `Elasticsearch` (ADR 0084).
+//! End to end against `Elasticsearch` (ADR 0085).
 //! - `MOLECP_TEST_ELASTIC_PORT` (a local port that reaches the server, like the tunnel) and `MOLECP_TEST_ELASTIC_PASSWORD`:
 //!   `testenv`'s `db-elastic` (HTTPS, users `dev` and `reader`). `dev` may write on purpose – the request check must stop it.
 //! - `MOLECP_TEST_RULES_ELASTIC_PORT`: data rules (ADR 0083) against a **throwaway** server over plain HTTP without login

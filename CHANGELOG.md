@@ -16,6 +16,15 @@ entries are sorted by build date, newest first.
   Catalog – also copies of a field through an alias or `copy_to` are closed then.
 - **Fixed: leaving the Data Catalog** could draw the next page above it instead of replacing it.
 - **Connections: the engine of a database** is chosen from a list; the row of buttons had become wider than the window.
+- **AI assistants: a clear notice where your data goes** – AI Assistants → Access and the setup wizard now say that what an
+  assistant reads goes to its AI provider, unless the model runs on your computer – before you switch access on. The user
+  guide explains how to limit it (section 10, *What leaves your computer*).
+- **Glossary: Asked, but not explained** – see which words your AI assistants search for that no glossary term explains, how often
+  and in which questions. One click adds a word as an alias of a term or starts a new term. For a new term MoleCP
+  suggests the tables the assistant read after such searches. Nothing changes in the glossary before you save.
+- **Off until you switch it on** – AI Assistants → Glossary says what is kept before you do: search texts, time, assistant and names of
+  tables, only on your computer, for 30 days (or as long as you choose). Answers, SQL and rows are never kept. Searches with
+  an e-mail address, phone number, IBAN, card number or password are left out. Switching it off removes the list.
 
 ### Build 2026-12-26
 

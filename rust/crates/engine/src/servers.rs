@@ -710,7 +710,7 @@ impl<'a> View<'a> {
                     ("Connection URL".into(), format!("redis://127.0.0.1:{port}/{database}")),
                 ]
             }
-            // ADR 0084: `--insecure` like the app – the certificate never names 127.0.0.1; curl asks for the password
+            // ADR 0085: `--insecure` like the app – the certificate never names 127.0.0.1; curl asks for the password
             DatabaseEngine::Elasticsearch => {
                 let tls = server
                     .database_sources()

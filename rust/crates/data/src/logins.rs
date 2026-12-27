@@ -29,7 +29,7 @@ pub fn servers_using(settings: &Settings, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// User of a login whose password is an API key (`Elasticsearch`, ADR 0084).
+/// User of a login whose password is an API key (`Elasticsearch`, ADR 0085).
 pub const API_KEY_USER: &str = "(api-key)";
 
 /// What an empty user means for an engine: `Redis` – a plain password belongs to the user `default`; `Elasticsearch` – the

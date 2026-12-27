@@ -4,7 +4,7 @@ Status: done in code 2026-12-27
 Business data in Elasticsearch 8 in the Data tab and for AI assistants, read-only, with data rules (user, translated: "the plan with an ADR
 draft for the real integration … do not forget the Docker containers for testing … then the complete implementation with the README").
 ## Decisions
-ADR 0084. In short: own engine over curl, Dev Tools syntax parsed and rebuilt, closed list of endpoints, structure from the mapping, own data
+ADR 0085. In short: own engine over curl, Dev Tools syntax parsed and rebuilt, closed list of endpoints, structure from the mapping, own data
 rule check with the grammar of Redis.
 ## Steps
 - [x] `testenv`: `db-elastic` (8.19, HTTPS + logins like a new installation), dummy data, module `elasticsearch` (48906), check in `setup.sh`

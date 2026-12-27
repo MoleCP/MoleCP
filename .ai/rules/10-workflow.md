@@ -105,7 +105,7 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   `data_rules_engines.rs` with `MOLECP_TEST_RULES_CLICKHOUSE_PORT` (HTTP port, user `default` without password) and
   `MOLECP_TEST_RULES_REDIS_PORT`, MongoDB with `MOLECP_TEST_RULES_MONGO_PORT` (no login) + `MOLECP_TEST_MONGOSH` (about 2 min: every
   allowed operator on whole documents, twice with other excluded values) – throwaway servers too; the SQLite part runs wherever `sqlite3` is installed.
-- Elasticsearch (ADR 0084): `crates/data/tests/elastic_e2e.rs` with `MOLECP_TEST_ELASTIC_PORT` / `_PASSWORD` against `testenv`'s `db-elastic`
+- Elasticsearch (ADR 0085): `crates/data/tests/elastic_e2e.rs` with `MOLECP_TEST_ELASTIC_PORT` / `_PASSWORD` against `testenv`'s `db-elastic`
   (`docker compose up -d --wait db-elastic`, about 30 s; port 9200 forwarded with `socat` like ClickHouse), data rules with
   `MOLECP_TEST_RULES_ELASTIC_PORT` against a **throwaway** `elasticsearch:8.19.0` with `discovery.type=single-node` and
   `xpack.security.enabled=false` (about 20 s: every field in every kind of request, twice with other excluded values).

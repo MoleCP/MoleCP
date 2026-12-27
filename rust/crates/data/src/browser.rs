@@ -728,7 +728,7 @@ impl DataContext {
     }
 }
 
-// MARK: MongoDB / Redis / Elasticsearch (ADR 0054, 0084)
+// MARK: MongoDB / Redis / Elasticsearch (ADR 0054, 0085)
 
 impl DataContext {
     fn order_pairs(order: &[SortKey]) -> Vec<(String, bool)> {
