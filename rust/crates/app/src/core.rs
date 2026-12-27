@@ -572,8 +572,12 @@ impl AppCore {
             let _ = gap_events.emit("glossary-gaps-changed", serde_json::json!({}));
         }));
 
-        // update check (ADR 0057): at launch (after a short delay) and once a day while the setting is on
-        let app_update = Arc::new(molecp_data::app_update::AppUpdate::new(env!("CARGO_PKG_VERSION")));
+        // update check (ADR 0057): at launch (after a short delay) and once a day while the setting is on –
+        // never in a build without it (`MOLECP_UPDATE_CHECK=off`)
+        let app_update = Arc::new(molecp_data::app_update::AppUpdate::new(
+            env!("CARGO_PKG_VERSION"),
+            crate::commands::update_check_in_build(),
+        ));
         let update_events = app.clone();
         app_update.set_on_change(Box::new(move |view| {
             let _ = update_events.emit("app-update", view);

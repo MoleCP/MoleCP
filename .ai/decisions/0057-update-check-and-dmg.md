@@ -76,3 +76,24 @@ version out of quarantine (`xattr -dr com.apple.quarantine <bundle>`, copy butto
 translated: "show the command to get the new version out of quarantine via the console"). The path is the bundle the
 running app was started from (`update::app_bundle` of the executable), else `/Applications/MoleCP.app`; it is quoted
 for the shell (`shell_word`) because the user pastes it. The app never runs the command itself – it only shows it.
+
+## Addendum 2026-12-27: builds without the update check
+**Context:** Companies that build MoleCP themselves do not want an updater to suggest a version they have not reviewed
+(user, 2026-12-27, translated). The user setting is not enough: it is per person, on by default, and "Check Now" works
+with it off.
+
+**Decision:**
+- `MOLECP_UPDATE_CHECK=off` at build time (`rust/build.sh`, every platform; also a plain `cargo build`) leaves the check
+  out. Default `on`; any other value stops the build (`build.sh` and `crates/app/build.rs`) – a typo must not ship a
+  build that still suggests the public releases.
+- Enforced in Rust, not only in the UI: `AppUpdate` starts no worker and ignores requests, so nothing is sent to GitHub
+  and no What's new window opens. The stored `updateCheck` setting is neither used nor changed.
+- Settings → General → Updates shows one sentence instead of the switches (`UpdateView.offInBuild`), diagnostics name it,
+  Requirements does not list curl for it.
+- The release workflow does not set the variable: published releases keep the check.
+
+**Consequences:** users of such a build do not hear about security fixes from the app – whoever builds it follows the
+releases (README → Builds for your organization). It prevents the suggestion, not the installation of a public release.
+
+**Rejected:** an own update source per build (user, 2026-12-27): too many kinds of hosting, and companies often
+distribute software with their own tools anyway.

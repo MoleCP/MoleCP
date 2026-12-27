@@ -1393,6 +1393,8 @@ const MOCK_UPDATE: UpdateAvailable = {
 };
 // the What's new window (#/update) of the mock opens with the newer release – its own page has no "Check Now"
 let updateView: UpdateView = {
+  // `/?noupdates#/settings`: a build made with MOLECP_UPDATE_CHECK=off
+  offInBuild: typeof window !== "undefined" && new URLSearchParams(window.location.search).has("noupdates"),
   current: "0.13.0",
   checking: false,
   checkedAt: "2026-12-08 09:12:00",

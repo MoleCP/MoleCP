@@ -24,6 +24,9 @@ Commands, toolchain and build variants: `25-rust.md` → Toolchain & build. This
   generated notes ("What's Changed … by @…"; ADR 0038 addendum 2026-12-16): create the release by pushing the tag, not
   in GitHub's release form. Tag or push only when the user asks; publishing the draft is the user's click.
   Keep the workflow a thin caller of `build.sh` – build steps belong in the script, not in YAML.
+- `MOLECP_UPDATE_CHECK=off rust/build.sh` = the app without the update check, for organizations with their own builds
+  (ADR 0057 addendum 2026-12-27; `commands::update_check_in_build`). Never set it in the release workflow. UI in the browser:
+  `/?noupdates#/settings`.
 - `rust/build.sh` removes `rust/ui/node_modules` after a successful run (it must not end up in a synced project folder); while
   iterating use `--keep-build`. Cargo's target dir lives outside the project (`~/Library/Caches/molecp-cargo`).
 - Version: the app shows the release stage **Beta** plus the build time `MOLECP_BUILD_TIME` in UTC, shown with "UTC" (Settings → Version, panel, diagnostics);
