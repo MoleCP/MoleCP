@@ -28,6 +28,7 @@ mod catalogs;
 mod dto;
 mod events;
 mod export;
+mod gaps;
 mod glossary;
 mod history;
 mod logins;
@@ -109,6 +110,9 @@ pub const COMMANDS: &[&str] = &[
     "glossary_import",
     "glossary_add_file",
     "glossary_remove_file",
+    "glossary_gaps",
+    "glossary_gap_ignore",
+    "glossary_gaps_clear",
     "db_logins",
     "db_login_assign",
     "db_login_save",
@@ -184,6 +188,9 @@ pub fn handler() -> Handler {
         glossary::glossary_import,
         glossary::glossary_add_file,
         glossary::glossary_remove_file,
+        gaps::glossary_gaps,
+        gaps::glossary_gap_ignore,
+        gaps::glossary_gaps_clear,
         logins::db_logins,
         logins::db_login_assign,
         logins::db_login_save,
@@ -265,6 +272,8 @@ pub struct DataState {
     pub structures: Mutex<HashMap<(String, String), TableStructure>>,
     /// Statements run in the Query tab (ADR 0079).
     pub history: Arc<molecp_data::query_history::QueryHistory>,
+    /// Words no glossary term explains (ADR 0084).
+    pub gaps: Arc<molecp_data::glossary_gaps::GlossaryGaps>,
     /// Earlier arguments per tool of the MCP servers – in memory only (ADR 0075).
     pub recent: Mutex<recent::RecentArguments>,
     /// Extra Data windows: what they show (in memory – they do not survive a restart).
@@ -365,6 +374,7 @@ pub fn init(app: &AppHandle) {
         results: Mutex::new(ResultCache::default()),
         structures: Mutex::new(HashMap::new()),
         history: Arc::clone(&core.query_history),
+        gaps: Arc::clone(&core.glossary_gaps),
         recent: Mutex::new(recent::RecentArguments::default()),
         windows: Mutex::new(HashMap::new()),
         main_pending: Mutex::new(dto::MainPending::default()),

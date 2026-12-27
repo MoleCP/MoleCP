@@ -22,6 +22,7 @@ pub mod control;
 pub mod data_rules;
 pub mod db;
 pub mod files;
+pub mod glossary_gaps;
 pub mod glossary_store;
 pub mod http_login;
 pub mod log_live;

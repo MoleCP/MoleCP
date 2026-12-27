@@ -12,6 +12,7 @@ import { showContextMenu } from "../../lib/contextMenu";
 import { keys, shortcut } from "../../lib/platform";
 import { STATE_LOOK } from "../../lib/monitorLevels";
 import { useConnections } from "../../stores/connections";
+import { useGlossaryGaps } from "../../stores/glossaryGaps";
 import { useMcpActivity } from "../../stores/mcpActivity";
 import { useMonitor } from "../../stores/monitor";
 import { useOverview } from "../../stores/overview";
@@ -47,10 +48,17 @@ watch(monitorOn, (on) => on && mon.start(), { immediate: true });
 
 // Activity: the badge follows the live event while MCP is on (the store is shared with the Activity page)
 const act = useMcpActivity();
+// words no glossary term explains (ADR 0084)
+const gaps = useGlossaryGaps();
+const glossaryBadge = computed<Badge | null>(() => {
+  const n = gaps.repeated.length;
+  return n ? { kind: "text", text: n > 99 ? "99+" : String(n), tip: `${n} word(s) asked, but not explained` } : null;
+});
 let following = false;
 watch(
   mcpOn,
   (on) => {
+    if (on) gaps.start();
     if (on && !following) act.attach();
     if (!on && following) act.detach();
     following = on;
@@ -128,7 +136,7 @@ const groups = computed<{ title: string; items: Item[] }[]>(() => {
   const ai: Item[] = mcpOn.value
     ? [
         { id: "activity", title: "Activity", icon: "pulse", key: "4", badge: activityBadge.value },
-        { id: "glossary", title: "Glossary", icon: "book" },
+        { id: "glossary", title: "Glossary", icon: "book", badge: glossaryBadge.value },
         { id: "catalog", title: "Data Catalog", icon: "table" },
         { id: "sources", title: "Sources", icon: "plug", badge: sourcesBadge.value },
         { id: "access", title: "Access", icon: "shield" },

@@ -5,6 +5,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { errorText, mcpApi, onDataEvent, type CatalogServer, type GlossaryEntry, type GlossaryState, type IndexedTable } from "../lib/api-data";
+import { useGlossaryGaps } from "./glossaryGaps";
 import { phraseQuery, wordsQuery } from "../lib/search";
 
 /** Deep copy that also works on Vue proxies (structuredClone throws on them) */
@@ -197,11 +198,18 @@ export const useGlossary = defineStore("mcp-glossary", () => {
   }
   const termsFor = (table: string) => drafts.value.filter((d) => tableList(d).some((t) => t.toLowerCase() === table.toLowerCase()));
 
+  /** Shows a new term, also while "Asked, but not explained" is open – not a watcher on `selectedId`: loading selects the
+   *  first term and closed the list the user had just opened. */
+  function show(id: string) {
+    selectedId.value = id;
+    useGlossaryGaps().open = false;
+  }
+
   function add() {
     const entry = emptyEntry();
     entry.topic = selected.value?.topic ?? "";
     drafts.value.push(entry);
-    selectedId.value = entry.id;
+    show(entry.id);
     filter.value = "";
   }
 
@@ -211,8 +219,18 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     entry.term = table.split(".").pop() ?? table;
     entry.tables = [{ name: table, source: "" }];
     drafts.value.push(entry);
-    selectedId.value = entry.id;
+    show(entry.id);
     filter.value = "";
+  }
+
+  /** "Asked, but not explained" → Add Term (ADR 0084); returns the id of the new draft */
+  function addWord(word: string): string {
+    const entry = emptyEntry();
+    entry.term = word;
+    drafts.value.push(entry);
+    show(entry.id);
+    filter.value = "";
+    return entry.id;
   }
 
   function duplicate() {
@@ -221,7 +239,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     const copy: GlossaryEntry = { ...clone(current), id: newId(), term: current.term + " copy" };
     copy.columns = copy.columns.map((c) => ({ ...c, id: newId() }));
     drafts.value.push(copy);
-    selectedId.value = copy.id;
+    show(copy.id);
   }
 
   function remove() {
@@ -258,6 +276,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     if (blocked.value) return;
     try {
       apply(await mcpApi.glossarySave(drafts.value, draftScopes.value));
+      void useGlossaryGaps().load(); // the badge: saved terms explain words
     } catch (e) {
       alert.value = { title: "Could not save the glossary", message: errorText(e) };
     }
@@ -352,6 +371,7 @@ export const useGlossary = defineStore("mcp-glossary", () => {
     termsFor,
     add,
     addTable,
+    addWord,
     duplicate,
     remove,
     save,

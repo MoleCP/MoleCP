@@ -1494,6 +1494,9 @@ export interface Settings {
   /** Statements run in the Query tab are remembered on this computer (ADR 0079), days without another run (1–365) */
   queryHistory: boolean;
   queryHistoryDays: number;
+  /** Words AI assistants searched for that no glossary term explains are noted (ADR 0084) – off by default, days (1–365) */
+  glossaryGaps: boolean;
+  glossaryGapDays: number;
   /** Parallel calls of AI assistants (ADR 0068): calls at once overall / per server, calls per run_parallel batch,
    *  its default wait in seconds. Off = one call at a time. */
   mcpParallel: { enabled: boolean; overall: number; perServer: number; maxCalls: number; waitSeconds: number };

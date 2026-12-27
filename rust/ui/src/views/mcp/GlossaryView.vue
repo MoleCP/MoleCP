@@ -11,16 +11,27 @@ import { aliasList, problemsOf, scopeList, titleOf, useGlossary } from "../../st
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import DSplitter from "../../components/data/DSplitter.vue";
+import { openGaps } from "../../lib/glossaryGaps";
+import { useGlossaryGaps } from "../../stores/glossaryGaps";
 import GlossaryForm from "./GlossaryForm.vue";
+import GlossaryGaps from "./GlossaryGaps.vue";
 
 const store = useGlossary();
+const gaps = useGlossaryGaps();
 const listWidth = ref(290);
+/** Badge of "Asked, but not explained" – without the words unsaved terms explain already */
+const gapCount = computed(() => openGaps(gaps.repeated, store.drafts).length);
+function select(id: string) {
+  store.selectedId = id;
+  gaps.open = false;
+}
 const fileScopes = computed(() => store.draftScopes.filter((s) => s.trim()));
 const isMain = computed(() => (store.state?.fileIndex ?? 0) === 0);
 const scopeText = (scopes: string[]) => (scopes.length ? scopes.map(store.scopeLabel).join(", ") : "everywhere");
 
 onMounted(() => {
   void store.start();
+  gaps.start();
   window.addEventListener("keydown", key);
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", key));
@@ -96,10 +107,15 @@ function fileScopeMenu(event: MouseEvent) {
     <div class="d-row d-grow" style="align-items: stretch">
       <div class="d-col" :style="{ width: `${listWidth}px`, flex: 'none', background: 'var(--d-side)' }">
         <div style="padding: 8px"><input v-model="store.filter" class="d-input" style="width: 100%" placeholder="Search terms" /></div>
+        <button class="g-list-row g-gaps" :class="{ 'g-on': gaps.open }" :aria-pressed="gaps.open" @click="gaps.open = true">
+          <DIcon name="search" :size="13" /> <span class="d-grow">Asked, but not explained</span>
+          <span v-if="gapCount" v-dtip="'Words asked more than once'" class="d-num">{{ gapCount }}</span>
+          <span v-else-if="gaps.state && !gaps.state.enabled" class="d-caption g-sub">Off</span>
+        </button>
         <div class="d-grow g-list">
           <template v-for="section in store.sections" :key="section.name">
             <div class="g-list-section">{{ section.name }}</div>
-            <div v-for="entry in section.entries" :key="entry.id" class="g-list-row" :class="{ 'g-on': entry.id === store.selectedId }" @click="store.selectedId = entry.id">
+            <div v-for="entry in section.entries" :key="entry.id" class="g-list-row" :class="{ 'g-on': !gaps.open && entry.id === store.selectedId }" @click="select(entry.id)">
               <div class="d-col d-grow">
                 <span class="d-ellipsis">{{ titleOf(entry) }}</span>
                 <span v-if="aliasList(entry).length" class="d-caption d-ellipsis g-sub">{{ aliasList(entry).join(", ") }}</span>
@@ -116,13 +132,14 @@ function fileScopeMenu(event: MouseEvent) {
         </div>
         <div class="d-row" style="flex: none; padding: 5px 6px; border-top: 1px solid var(--d-line); gap: 2px">
           <button v-dtip="'Add a term'" class="d-icon-btn" @click="store.add()"><DIcon name="plus" /></button>
-          <button v-dtip="'Delete the selected term'" class="d-icon-btn" :disabled="!store.selectedId" @click="store.remove()"><DIcon name="minus" /></button>
+          <button v-dtip="'Delete the selected term'" class="d-icon-btn" :disabled="!store.selectedId || gaps.open" @click="store.remove()"><DIcon name="minus" /></button>
           <button class="d-icon-btn" @click="moreMenu"><DIcon name="ellipsis" /></button>
         </div>
       </div>
       <DSplitter v-model:size="listWidth" axis="x" :min="220" :max="420" />
       <div class="d-col d-grow">
-        <div v-if="!store.drafts.length" class="d-empty">
+        <GlossaryGaps v-if="gaps.open" />
+        <div v-else-if="!store.drafts.length" class="d-empty">
           <DIcon name="book" :size="34" />
           <h3>No terms yet</h3>
           <p>Explain the words your team uses in questions, e.g. which table holds the orders and how to count them. Claude reads this before it picks a server or table.</p>
@@ -165,3 +182,8 @@ function fileScopeMenu(event: MouseEvent) {
     </DModal>
   </div>
 </template>
+
+<style scoped>
+.g-gaps { flex: none; margin: 0 6px 2px; border: 1px solid var(--d-line); font: inherit; text-align: left; }
+.g-gaps:not(.g-on) { background: var(--d-control); color: var(--d-fg); }
+</style>
