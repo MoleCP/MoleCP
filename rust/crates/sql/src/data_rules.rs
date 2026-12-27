@@ -141,7 +141,7 @@ pub fn structure_query(engine: DatabaseEngine) -> Option<String> {
              AND substr(t.name, 1, length(v.name) + 1) = v.name || '_' WHERE t.type = 'table') ORDER BY k, a, b, n"
                 .to_owned(),
         ),
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => None,
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => None,
     }
 }
 
@@ -280,7 +280,7 @@ pub struct Refusal {
 pub struct AiStatement(String);
 
 impl AiStatement {
-    /// Only for the checks of this crate (`key_rules`, `doc_rules`).
+    /// Only for the checks of this crate (`key_rules`, `doc_rules`, `elastic_rules`).
     pub(crate) fn checked(text: String) -> Self {
         Self(text)
     }

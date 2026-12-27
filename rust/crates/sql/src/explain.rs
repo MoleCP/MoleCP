@@ -21,7 +21,7 @@ fn prefix(engine: DatabaseEngine) -> Option<&'static str> {
         DatabaseEngine::Sqlite => Some("EXPLAIN QUERY PLAN "),
         // `indexes`: parts / granules read, the only certain hint at a full scan
         DatabaseEngine::Clickhouse => Some("EXPLAIN indexes = 1 "),
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => None,
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => None,
     }
 }
 
@@ -75,7 +75,7 @@ pub fn plan(result: &TabularResult, engine: DatabaseEngine) -> Plan {
             let facts = facts_of(&lines, sqlite_fact);
             Plan { lines, facts }
         }
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => Plan::default(),
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => Plan::default(),
     }
 }
 

@@ -34,7 +34,7 @@ pub const NOT_RUNNING: &str = "MoleCP is not running (or MCP access is turned of
 pub const DISABLED: &str = "MCP access is turned off in MoleCP → AI Assistants → Access.";
 
 pub const INSTRUCTIONS: &str = "Read-only access to the databases of the servers in MoleCP (MySQL, MariaDB, \
-    PostgreSQL, ClickHouse, SQLite, MongoDB, Redis). \
+    PostgreSQL, ClickHouse, SQLite, MongoDB, Redis, Elasticsearch). \
     If the user does not name the server, call find_data with keywords from the question \
     (business terms, product codes, table or column words) – it searches the team's \
     glossary and the user's data catalog and says which server has the tables. Glossary entries take precedence over \
@@ -59,6 +59,10 @@ pub const INSTRUCTIONS: &str = "Read-only access to the databases of the servers
     $out or $merge. Redis servers: sql is one read command (GET, MGET, HGETALL, HSCAN, LRANGE, SMEMBERS, ZRANGE, \
     XRANGE, SCAN 0 MATCH prefix:* COUNT 1000, TYPE, TTL, INFO …) – never KEYS or scripts; the catalog groups keys \
     by prefix (db0.user:*), browse_table lists the keys of such a group with type, TTL and a value preview. \
+    Elasticsearch servers: sql is one request as in Kibana's Dev Tools, the JSON body on the next line – \
+    GET orders/_search {\"query\": {\"term\": {\"status\": \"paid\"}}, \"size\": 20}, GET orders/_count {…}, \
+    GET orders/_doc/<id>; aggregations (aggs) become rows; no scripts, no writes; the catalog names an index \
+    indices.orders, a field of type text (.keyword) is grouped, sorted and compared by <field>.keyword. \
     Files the user shares (SFTP/SCP folders of the connections, local folders): list_file_sources and find_files \
     work on stored metadata; access_files asks the user before anything is listed or read – never ask for access \
     the user did not ask for. Server logs (access, error, event, audit or job logs of a connection) are log \
@@ -135,12 +139,12 @@ pub fn tools() -> Value {
         },
         {
             "name": "query",
-            "description": "Runs one read-only SQL statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH … SELECT; PostgreSQL: no DESCRIBE) on a connected server, inside a read-only transaction. Result as tab-separated text with a header line. Example: SHOW DATABASES (MySQL), SELECT datname FROM pg_database (PostgreSQL). MySQL: SET @name = value; statements may come before the statement – MoleCP puts their values in place of @name (only the one statement is sent). MongoDB servers: one shell request instead of SQL, e.g. db.orders.find({status: \"paid\"}).limit(20) or db.orders.aggregate([{$group: {_id: \"$status\", n: {$sum: 1}}}]) (documents become rows, nested values JSON). Redis servers: one read command, e.g. HGETALL user:1 or SCAN 0 MATCH user:* COUNT 1000.",
+            "description": "Runs one read-only SQL statement (SELECT, SHOW, DESCRIBE, EXPLAIN, WITH … SELECT; PostgreSQL: no DESCRIBE) on a connected server, inside a read-only transaction. Result as tab-separated text with a header line. Example: SHOW DATABASES (MySQL), SELECT datname FROM pg_database (PostgreSQL). MySQL: SET @name = value; statements may come before the statement – MoleCP puts their values in place of @name (only the one statement is sent). MongoDB servers: one shell request instead of SQL, e.g. db.orders.find({status: \"paid\"}).limit(20) or db.orders.aggregate([{$group: {_id: \"$status\", n: {$sum: 1}}}]) (documents become rows, nested values JSON). Redis servers: one read command, e.g. HGETALL user:1 or SCAN 0 MATCH user:* COUNT 1000. Elasticsearch servers: one request in Dev Tools syntax, e.g. GET orders/_search {\"size\": 0, \"aggs\": {\"by_status\": {\"terms\": {\"field\": \"status\"}}}}.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "server": {"type": "string", "description": "Server id or alias from list_servers"},
-                    "sql": {"type": "string", "description": "One read-only SQL statement (MySQL: optionally preceded by SET @name = value; lines); MongoDB: one shell request like db.orders.find({…}); Redis: one read command like HGETALL user:1"},
+                    "sql": {"type": "string", "description": "One read-only SQL statement (MySQL: optionally preceded by SET @name = value; lines); MongoDB: one shell request like db.orders.find({…}); Redis: one read command like HGETALL user:1; Elasticsearch: one request like GET orders/_search {…}"},
                     "database": {"type": "string", "description": "Default database (optional; PostgreSQL: the database to connect to, default from list_servers)"},
                     "max_rows": {"type": "integer", "description": "Row limit for SELECTs without LIMIT (default 1000, max 10000)"},
                 },
@@ -155,8 +159,8 @@ pub fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "server": {"type": "string", "description": "Server id or alias from list_servers"},
-                    "table": {"type": "string", "description": "schema.table as in the catalog, e.g. shop.orders (PostgreSQL: database.schema.table or schema.table; MongoDB: database.collection; Redis: db0.user:*)"},
-                    "filter": {"type": "string", "description": "WHERE condition without the keyword (optional), e.g. status = 'paid' AND created_at >= '2026-01-01' (MongoDB: a filter document like {status: \"paid\"}; Redis: a key pattern like user:1*)"},
+                    "table": {"type": "string", "description": "schema.table as in the catalog, e.g. shop.orders (PostgreSQL: database.schema.table or schema.table; MongoDB: database.collection; Redis: db0.user:*; Elasticsearch: indices.orders)"},
+                    "filter": {"type": "string", "description": "WHERE condition without the keyword (optional), e.g. status = 'paid' AND created_at >= '2026-01-01' (MongoDB: a filter document like {status: \"paid\"}; Redis: a key pattern like user:1*; Elasticsearch: a query clause like {\"term\": {\"status\": \"paid\"}}, or Lucene text like status:paid)"},
                     "order": {"type": "string", "description": "Sort columns (optional), e.g. created_at DESC, id"},
                     "limit": {"type": "integer", "description": "Rows (default 100, max 10000)"},
                     "offset": {"type": "integer", "description": "Rows to skip (optional, for paging)"},

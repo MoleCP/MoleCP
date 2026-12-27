@@ -27,15 +27,17 @@ const shared = useDataShared();
 const hidden = computed(() => browser.hidden(browser.tableHiddenKey));
 const shownColumns = computed(() => browser.allColumns.filter((c) => !hidden.value.includes(c)).length);
 const history = computed(() => shared.filtersOf(browser.tableHiddenKey));
-/** MongoDB / Redis (ADR 0054): the filter is a document / a key pattern – no SQL completion, quick filters or "Open in
+/** MongoDB / Redis / Elasticsearch (ADR 0054, 0085): the filter is a document / a key pattern / a query – no SQL completion, quick filters or "Open in
  *  Query" (they build SQL). */
 const noSql = computed(() => isNoSql(browser.engine));
-const filterLabel = computed(() => (browser.engine === "mongodb" ? "{ }" : browser.engine === "redis" ? "MATCH" : "WHERE"));
+const filterLabel = computed(() => (browser.engine === "mongodb" ? "{ }" : browser.engine === "redis" ? "MATCH" : browser.engine === "elasticsearch" ? "QUERY" : "WHERE"));
 const filterTip = computed(() =>
   browser.engine === "mongodb"
     ? "Filter document like in find() – e.g. {status: \"paid\", total: {$gt: 10}}"
     : browser.engine === "redis"
       ? "Key pattern (glob) instead of the group's – e.g. user:1* or session:*:token"
+      : browser.engine === "elasticsearch"
+        ? "Lucene text – status:paid AND total:>10 – or a query clause like {\"range\": {\"total\": {\"gt\": 10}}}"
       : "WHERE condition – completes columns and tables while typing (Esc shows all, ↑↓ choose, Return/Tab insert)",
 );
 const filterPlaceholder = computed(() =>
@@ -43,6 +45,8 @@ const filterPlaceholder = computed(() =>
     ? "e.g. {status: \"paid\", created: {$gte: ISODate(\"2026-11-01\")}}"
     : browser.engine === "redis"
       ? "e.g. user:1* – a key pattern"
+      : browser.engine === "elasticsearch"
+        ? "e.g. status:paid AND total:>10 – or {\"term\": {\"status\": \"paid\"}}"
       : "e.g. id IN (10, 20, 33, 45) AND created_at > '2026-11-01' – Esc lists columns",
 );
 const sqlComplete = browser.completer(

@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use molecp_catalog::gaps::{self, Gaps, Missing, Search};
 use molecp_core::models::DatabaseEngine;
-use molecp_sql::{completion, lexer, mongo};
+use molecp_sql::{completion, elastic, lexer, mongo};
 
 const UNREADABLE: &str = "The list of unexplained words cannot be read – “Clear List” starts a new one.";
 /// Sessions whose last search is remembered.
@@ -253,10 +253,24 @@ pub fn tables_read(
             _ => Vec::new(),
         }
     };
+    // index names contain dots: always with the catalog's schema, or `orders` would also mean `archive.orders`
+    let index = |name: &str| {
+        let name = name.trim();
+        let schema = elastic::SCHEMA;
+        by_name(&format!("{schema}.{}", name.strip_prefix("indices.").unwrap_or(name)))
+    };
     match tool {
+        "describe_table" | "browse_table" if catalog.database_engine() == DatabaseEngine::Elasticsearch => {
+            index(text("table"))
+        }
         "describe_table" | "browse_table" => by_name(text("table")),
         "query" => match catalog.database_engine() {
             DatabaseEngine::Redis => Vec::new(),
+            DatabaseEngine::Elasticsearch => elastic::parse(text("sql"))
+                .ok()
+                .and_then(|r| r.target)
+                .map(|t| t.split(',').flat_map(index).collect())
+                .unwrap_or_default(),
             DatabaseEngine::Mongodb => mongo::parse(text("sql"))
                 .ok()
                 .and_then(|r| r.collection)
@@ -407,6 +421,28 @@ mod tests {
             tables_read("query", &json!({"sql": "SELECT * FROM tracking.sessions"}), &pg),
             ["web.tracking.sessions"]
         );
+        let names = [
+            ("indices", "orders"),
+            ("indices", "archive.orders"),
+            ("indices", "logs-*"),
+        ];
+        let es = catalog("Elasticsearch", &names);
+        for (tool, arguments, tables) in [
+            (
+                "query",
+                json!({"sql": "GET orders,logs-*/_search {\"size\": 1}"}),
+                vec!["indices.orders", "indices.logs-*"],
+            ),
+            ("query", json!({"sql": "GET _cat/indices"}), vec![]),
+            ("browse_table", json!({"table": "orders"}), vec!["indices.orders"]),
+            (
+                "describe_table",
+                json!({"table": "indices.archive.orders"}),
+                vec!["indices.archive.orders"],
+            ),
+        ] {
+            assert_eq!(tables_read(tool, &arguments, &es), tables, "{arguments}");
+        }
         let mongo = catalog("MongoDB", &[("shop", "events")]);
         assert_eq!(
             tables_read(

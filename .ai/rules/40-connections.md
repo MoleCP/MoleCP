@@ -61,7 +61,7 @@ connections:
           hostkey: SHA256:…
       - type: database
         name: mysql               # unique per connection; further databases are `<connection>/<name>` (ADR 0031)
-        engine: mysql             # explicit: mysql | mariadb | postgresql | clickhouse | sqlite | mongodb | redis – never guessed (ADR 0051, 0052, 0054)
+        engine: mysql             # explicit: mysql | mariadb | postgresql | clickhouse | sqlite | mongodb | redis | elasticsearch – never guessed (ADR 0051, 0052, 0054, 0085)
                                   # sqlite: target = file path, process: auto (default: server if sqlite3 ≥ 3.37 there, else a copy) | server | local, cache-hours (no local-port/tls)
         local-port: 33238
         target: /var/run/mysqld/mysqld.sock   # socket or host:port
@@ -72,8 +72,10 @@ connections:
           - '*.*.email'           # schema.table or schema.table.column, * = any (sqlite: schema main)
                                   # mongodb: the field at any depth; `shop.fs.files` is also the collection fs.files
                                   # redis: key patterns `session:*` and hash fields `user:*->password` instead
+                                  # elasticsearch: index patterns `customers-*` and fields `customers->email`, `*->email`
         new-columns: review       # optional: new tables / columns wait for the user's review (not redis; mongodb: collections)
-        tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port)
+        tls: require              # optional (ADR 0047): prefer (default) | require | verify (PostgreSQL, host:port);
+                                  # elasticsearch: prefer = http, require = https (what version 8 speaks)
         protocol: http            # optional, ClickHouse only (ADR 0052 addendum): native (default) | http – curl to the HTTP port (host:8123)
       - type: forward
         name: grafana

@@ -1470,6 +1470,9 @@ impl ControlHandler {
                 if let Some(guard) = guard.as_ref().and_then(AiGuard::docs) {
                     return guard.statement(&s, database.or(connection.database.as_deref()));
                 }
+                if let Some(guard) = guard.as_ref().and_then(AiGuard::search) {
+                    return guard.statement(&s);
+                }
                 let guard = guard.as_ref().and_then(AiGuard::sql);
                 if let Some(guard) = guard {
                     let database = database.or(connection.database.as_deref());
@@ -1507,9 +1510,13 @@ impl ControlHandler {
                 }
                 output
             }
-            None => match guard.as_ref().and_then(AiGuard::docs) {
-                Some(docs) => connection.run_documents_for_assistant(&statement, docs, database, max_rows),
-                None => connection.run_for_assistant(&statement, database, max_rows),
+            None => match (
+                guard.as_ref().and_then(AiGuard::docs),
+                guard.as_ref().and_then(AiGuard::search),
+            ) {
+                (Some(docs), _) => connection.run_documents_for_assistant(&statement, docs, database, max_rows),
+                (_, Some(search)) => connection.run_search_for_assistant(&statement, search, max_rows),
+                _ => connection.run_for_assistant(&statement, database, max_rows),
             },
         };
         self.answer(source, &connection, &output)
@@ -1548,6 +1555,9 @@ impl ControlHandler {
     fn browse(&self, server: &ServerEntry, source: &DatabaseSource, request: &Value, caller: Caller<'_>) -> Value {
         let id = &source.id;
         self.log_update(request, |e| e.set_target(id));
+        if source.engine == DatabaseEngine::Elasticsearch {
+            return self.elastic_browse(server, source, request, caller);
+        }
         if source.engine.is_nosql() {
             return self.nosql_browse(server, source, request, caller);
         }
@@ -1736,6 +1746,94 @@ impl ControlHandler {
         self.answer(source, &connection, &output)
     }
 
+    /// `browse_table` of an `Elasticsearch` index (ADR 0085): a search with the filter, sort and page. The same order as
+    /// SQL: build and check first, then tunnel, permission and login.
+    fn elastic_browse(
+        &self,
+        server: &ServerEntry,
+        source: &DatabaseSource,
+        request: &Value,
+        caller: Caller<'_>,
+    ) -> Value {
+        let id = &source.id;
+        let rejected = |rejection: String| {
+            self.log_update(request, |e| e.set_status(molecp_catalog::mcp_log::Status::Rejected));
+            error(format!("Rejected: {rejection}"))
+        };
+        let index = Self::index_name(request.get("table").and_then(Value::as_str).unwrap_or_default());
+        let filter = request.get("filter").and_then(Value::as_str).unwrap_or_default();
+        let order = match table::parse_order(request.get("order").and_then(Value::as_str).unwrap_or_default()) {
+            Ok(order) => order
+                .iter()
+                .map(|k| (k.column.clone(), k.descending))
+                .collect::<Vec<_>>(),
+            Err(r) => return rejected(r.to_string()),
+        };
+        let limit = client::clamp_max_rows(Some(
+            json_int(request.get("limit")).unwrap_or(TableQuery::DEFAULT_LIMIT),
+        ));
+        let offset = json_int(request.get("offset")).unwrap_or(0).max(0);
+        // a text column is sorted by its keyword sub-field – the catalog knows it
+        let columns = self
+            .updater
+            .store
+            .load(id)
+            .and_then(|c| c.tables.into_iter().find(|t| t.name == index))
+            .map(|t| t.columns)
+            .unwrap_or_default();
+        let order = crate::nosql::elastic_order(&columns, &order);
+        let statement = match molecp_sql::elastic::page_request(index, filter, &order, offset, limit) {
+            Ok(r) => r.text(),
+            Err(r) => return rejected(r.to_string()),
+        };
+        if crate::db::source_state(self.app.as_ref(), source) != TunnelStatus::Connected {
+            return error(format!(
+                "{id} is not connected – call connect_server first (the user has to approve it)."
+            ));
+        }
+        // its own permission too (ADR 0076): the tunnel may be open for the user or another assistant
+        if let Err(text) = self.allow(request, caller, &self.database_target(server, source)) {
+            return error(text);
+        }
+        let connection = match db::database_connection(self.app.as_ref(), self.secrets.as_ref(), server, source, true) {
+            Ok(c) => c,
+            Err(e) => return error(e.message),
+        };
+        let guard = match self.guard(source, &connection, None) {
+            Ok(guard) => guard,
+            Err(answer) => return answer,
+        };
+        let guard = guard.as_ref().and_then(AiGuard::search);
+        let checked = match guard {
+            Some(guard) => guard.statement(&statement),
+            None => data_rules::statement(&statement, connection.engine, None),
+        };
+        let checked = match checked {
+            Ok(checked) => checked,
+            Err(Refused::ReadOnly(r)) => return rejected(r),
+            Err(Refused::Rules(refusal)) => {
+                self.log_update(request, |e| e.set_request(&statement));
+                return self.excluded(request, &refusal);
+            }
+        };
+        self.log_update(request, |e| {
+            e.set_request(checked.as_str());
+            e.detail("engine", connection.engine.as_str());
+            e.detail("user", &connection.user);
+        });
+        let output = match guard {
+            Some(guard) => connection.run_search_for_assistant(&checked, guard, limit),
+            None => connection.run_for_assistant(&checked, None, limit),
+        };
+        self.answer(source, &connection, &output)
+    }
+
+    /// `indices.orders` as in the catalog, or just `orders` – index names contain dots themselves.
+    fn index_name(name: &str) -> &str {
+        let name = name.trim();
+        name.strip_prefix("indices.").unwrap_or(name)
+    }
+
     /// Keys and foreign keys of one table for `describe_table`, read live. Never unlocks a saved password (the
     /// catalog answer is complete without the keys) and never connects – the MCP process asks only for connected
     /// servers.
@@ -1752,6 +1850,12 @@ impl ControlHandler {
         // ADR 0054: MongoDB indexes are read live; a Redis key group has no keys
         if source.engine == DatabaseEngine::Redis {
             return json!({"ok": true, "text": "Keys:\nnone (Redis key group)\nForeign keys:\nnone"});
+        }
+        // the catalog has every field of the mapping; an index has no keys besides `_id`
+        if source.engine == DatabaseEngine::Elasticsearch {
+            return json!({"ok": true, "text": "Keys:\nPRIMARY (_id)\nForeign keys:\nnone\n\
+                text (.keyword) = full text; sort, group and compare the whole value with the sub-field <field>.keyword. \
+                nested = use a nested query with its path."});
         }
         if source.engine == DatabaseEngine::Mongodb {
             let Some((database, collection)) = Self::nosql_name(name) else {

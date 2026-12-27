@@ -161,7 +161,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
           <div class="feat">
             <div class="box row top"><Icon name="boltHorizontal" :size="16" class="accent" /><div class="col"><b>Port forwards</b><span class="muted small">One click per tunnel, reconnects after a network change</span></div></div>
             <div class="box row top"><Icon name="folder" :size="16" class="accent" /><div class="col"><b>Files & mounts</b><span class="muted small">File browser over SFTP, sshfs mounts</span></div></div>
-            <div class="box row top"><Icon name="database" :size="16" class="accent" /><div class="col"><b>Read-only data</b><span class="muted small">MySQL, PostgreSQL, ClickHouse, SQLite, MongoDB, Redis</span></div></div>
+            <div class="box row top"><Icon name="database" :size="16" class="accent" /><div class="col"><b>Read-only data</b><span class="muted small">MySQL, PostgreSQL, ClickHouse, SQLite, MongoDB, Redis, Elasticsearch</span></div></div>
             <div class="box row top"><Icon name="sparkles" :size="16" class="accent" /><div class="col"><b>AI assistants</b><span class="muted small">MCP server – you approve every tunnel</span></div></div>
           </div>
           <div class="callout row top"><Icon name="shield" class="accent" /><div class="col"><span>MoleCP looks at nothing on your computer or your servers on its own.</span><span class="muted small">Your keys and your ssh config are only read when you click for it.</span></div></div>

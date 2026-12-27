@@ -37,3 +37,11 @@ test("MongoDB: a nested field goes by its name, a rule has at most three parts",
   expect(isRule(onlyHere("shop.fs.files", "filename", "mongodb"), "mongodb")).toBe(false);
   expect(isRule("a.b.c.d", "redis")).toBe(true);
 });
+
+test("Elasticsearch: the index without its schema, fields with an arrow and their path", () => {
+  expect(ruleTable("indices.logs-2026.12", "elasticsearch")).toBe("logs-2026.12");
+  expect(suggestedRule("products", "supplier.email", "elasticsearch")).toBe("*->email");
+  expect(suggestedRule("products", "price", "elasticsearch")).toBe("products->price");
+  expect(onlyHere("products", "supplier.email", "elasticsearch")).toBe("products->supplier.email");
+  expect(isRule("a.b.c.d->e.f", "elasticsearch")).toBe(true);
+});

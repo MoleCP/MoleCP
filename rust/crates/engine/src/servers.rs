@@ -710,6 +710,22 @@ impl<'a> View<'a> {
                     ("Connection URL".into(), format!("redis://127.0.0.1:{port}/{database}")),
                 ]
             }
+            // ADR 0085: `--insecure` like the app – the certificate never names 127.0.0.1; curl asks for the password
+            DatabaseEngine::Elasticsearch => {
+                let tls = server
+                    .database_sources()
+                    .iter()
+                    .any(|d| d.forward == index && d.tls != molecp_core::models::DatabaseTls::Prefer);
+                let url = format!("{}://127.0.0.1:{port}", if tls { "https" } else { "http" });
+                let mut command = exe.clone();
+                if tls {
+                    command += " --insecure";
+                }
+                if login.is_some() && !user.starts_with('(') {
+                    let _ = write!(command, " --user {user}");
+                }
+                vec![("curl Command".into(), format!("{command} {url}")), ("URL".into(), url)]
+            }
         })
     }
 }

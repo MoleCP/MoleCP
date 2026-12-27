@@ -136,6 +136,8 @@ pub fn client_install(engine: DatabaseEngine) -> String {
         },
         DatabaseEngine::Sqlite => d.install("sqlite3", "sqlite", "sqlite"),
         DatabaseEngine::Redis => d.install("redis-tools", "redis", "redis"),
+        // the curl row, shared with the other users of curl
+        DatabaseEngine::Elasticsearch => d.install("curl", "curl", "curl"),
     }
 }
 
@@ -148,6 +150,7 @@ fn windows_client_install(engine: DatabaseEngine) -> Option<String> {
         DatabaseEngine::Postgresql => "PostgreSQL.PostgreSQL.17",
         DatabaseEngine::Sqlite => "SQLite.SQLite",
         DatabaseEngine::Mongodb => "MongoDB.Shell",
+        DatabaseEngine::Elasticsearch => "cURL.cURL",
         DatabaseEngine::Clickhouse | DatabaseEngine::Redis => return None,
     };
     Some(winget(&[id]))
@@ -176,7 +179,7 @@ pub fn client_install_note(engine: DatabaseEngine) -> Option<String> {
                  installer's folder below Program Files."
                     .to_owned(),
             ),
-            DatabaseEngine::Sqlite | DatabaseEngine::Mongodb => None,
+            DatabaseEngine::Sqlite | DatabaseEngine::Mongodb | DatabaseEngine::Elasticsearch => None,
         };
     }
     match engine {
@@ -289,6 +292,8 @@ struct Usage {
     clickhouse: bool,
     /// `ClickHouse` modules with `protocol: http` – curl (ADR 0052 addendum 2026-12-14).
     clickhouse_http: bool,
+    /// `Elasticsearch` modules (ADR 0085) – curl.
+    elasticsearch: bool,
     /// `MongoDB` / `Redis` modules (ADR 0054): `mongosh`; `redis-cli` only for `Redis` with TLS – the app speaks RESP
     /// itself otherwise (addendum 2026-12-14).
     mongodb: bool,
@@ -350,6 +355,7 @@ impl Usage {
             postgresql: database(DatabaseEngine::Postgresql),
             clickhouse: database(DatabaseEngine::Clickhouse),
             clickhouse_http: database_over(DatabaseEngine::Clickhouse, Wire::Http),
+            elasticsearch: database_over(DatabaseEngine::Elasticsearch, Wire::Http),
             mongodb: database(DatabaseEngine::Mongodb),
             redis: database(DatabaseEngine::Redis),
             // SQLite files on this computer (connections without host) count unless switched off (ADR 0053 addendum)
@@ -619,8 +625,17 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
     // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
     // Linux has it in most installs
     // and Monitor (ADR 0058)
-    if usage.remote_mcp || usage.api || usage.clickhouse_http || settings.update_check || settings.monitor_enabled {
+    if usage.remote_mcp
+        || usage.api
+        || usage.clickhouse_http
+        || usage.elasticsearch
+        || settings.update_check
+        || settings.monitor_enabled
+    {
         let mut uses = Vec::new();
+        if usage.elasticsearch {
+            uses.push("Elasticsearch (Data tab and MCP)");
+        }
         if usage.clickhouse_http {
             uses.push("ClickHouse over HTTP (Data tab and MCP)");
         }
@@ -849,6 +864,7 @@ mod tests {
             postgresql: true,
             clickhouse: true,
             clickhouse_http: true,
+            elasticsearch: true,
             mongodb: true,
             redis: true,
             sqlite_local: true,

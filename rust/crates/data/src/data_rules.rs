@@ -16,6 +16,8 @@ use molecp_core::models::{DatabaseEngine, DatabaseSource};
 use molecp_engine::settings::Settings;
 use molecp_sql::data_rules::{DbStructure, Guard, structure_query};
 use molecp_sql::doc_rules::{self, Collection, DocGuard};
+use molecp_sql::elastic::Cluster;
+use molecp_sql::elastic_rules::{self, ElasticGuard};
 use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::structure::TableStructure;
 use molecp_sql::structure_state::{self, Change, Item, Names};
@@ -54,7 +56,9 @@ impl Rules {
                 ..Self::default()
             }));
         }
-        let rules = texts.map(|r| DataRule::parse(r)).collect::<Result<Vec<_>, _>>()?;
+        let rules = texts
+            .map(|r| DataRule::parse_for(r, source.engine))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(Self {
             rules,
             keys: Vec::new(),
@@ -72,27 +76,36 @@ pub enum AiGuard {
     Keys(KeyGuard),
     /// Collections and document fields (`MongoDB`).
     Docs(Arc<DocGuard>),
+    /// Indexes and fields (`Elasticsearch`).
+    Search(Arc<ElasticGuard>),
 }
 
 impl AiGuard {
     pub fn sql(&self) -> Option<&Guard> {
         match self {
             Self::Sql(guard) => Some(guard),
-            Self::Keys(_) | Self::Docs(_) => None,
+            _ => None,
         }
     }
 
     pub fn keys(&self) -> Option<&KeyGuard> {
         match self {
-            Self::Sql(_) | Self::Docs(_) => None,
             Self::Keys(guard) => Some(guard),
+            _ => None,
         }
     }
 
     pub fn docs(&self) -> Option<&DocGuard> {
         match self {
-            Self::Sql(_) | Self::Keys(_) => None,
             Self::Docs(guard) => Some(guard),
+            _ => None,
+        }
+    }
+
+    pub fn search(&self) -> Option<&ElasticGuard> {
+        match self {
+            Self::Search(guard) => Some(guard),
+            _ => None,
         }
     }
 
@@ -100,6 +113,7 @@ impl AiGuard {
         match self {
             Self::Sql(guard) => guard.closed_views(),
             Self::Docs(guard) => guard.closed_views(),
+            Self::Search(guard) => guard.closed_views(),
             Self::Keys(_) => Vec::new(),
         }
     }
@@ -146,6 +160,7 @@ type Known = Option<(Names, Vec<(String, String)>)>;
 enum Look {
     Sql(TabularResult),
     Docs(Vec<Collection>),
+    Search(Box<Cluster>),
 }
 
 struct Cached {
@@ -281,6 +296,10 @@ impl DataRuleStore {
             let look = Look::Docs(molecp_sql::mongo::structure(&lines)?);
             return self.apply(source, rules, connection.engine, None, look);
         }
+        if connection.engine == DatabaseEngine::Elasticsearch {
+            let look = Look::Search(Box::new(crate::nosql::elastic_cluster(connection)?));
+            return self.apply(source, rules, connection.engine, None, look);
+        }
         let query = structure_query(connection.engine)
             .ok_or_else(|| format!("data rules are not possible for {}", connection.engine.title()))?;
         // PostgreSQL: every database has its own tables, MySQL shows all at once
@@ -310,11 +329,12 @@ impl DataRuleStore {
             let old = Self::read(&self.path(&key))?;
             let structure = match &look {
                 Look::Sql(rows) => DbStructure::parse(rows)?,
-                Look::Docs(_) => DbStructure::default(),
+                Look::Docs(_) | Look::Search(_) => DbStructure::default(),
             };
             let names = match &look {
                 Look::Sql(_) => structure.names(),
                 Look::Docs(collections) => doc_rules::names(collections, &rules.rules),
+                Look::Search(cluster) => elastic_rules::names(cluster, &rules.rules),
             };
             let change = change(&old, &names, rules);
             let guard = match (guards.get(&key), &look) {
@@ -324,6 +344,9 @@ impl DataRuleStore {
                 }
                 (_, Look::Docs(collections)) => {
                     AiGuard::Docs(Arc::new(DocGuard::new(collections, &rules.rules, &change.waiting)))
+                }
+                (_, Look::Search(cluster)) => {
+                    AiGuard::Search(Arc::new(ElasticGuard::new(cluster, &rules.rules, &change.waiting)))
                 }
             };
             // nothing to ask: what is there now is the new known state
@@ -515,6 +538,15 @@ impl DataRuleStore {
             });
             return schema;
         }
+        // what the last look found besides the rules' own names: `copy_to` targets, indexes named by another alias
+        let looked = match locked(&self.guards).get(&Self::key(&source.rules_key(), None)) {
+            Some(Cached {
+                guard: AiGuard::Search(guard),
+                rules: seen,
+                ..
+            }) if seen == rules => Some(Arc::clone(guard)),
+            _ => None,
+        };
         let postgres = source.engine == DatabaseEngine::Postgresql;
         let mut states: HashMap<Option<String>, Known> = HashMap::new();
         {
@@ -556,9 +588,10 @@ impl DataRuleStore {
                     .iter()
                     .any(|r| r.matches_column(&name, &table.name, &c.name))
                     && !waiting.is_some_and(|w| w.has_column(&name, &table.name, &c.name))
+                    && !looked.as_ref().is_some_and(|g| g.field_hidden(&table.name, &c.name))
             });
             if table.columns.len() < all {
-                let what = if source.engine == DatabaseEngine::Mongodb {
+                let what = if source.engine.is_nosql() {
                     "some fields are not available to AI assistants"
                 } else {
                     "some columns are not available to AI assistants"
@@ -584,6 +617,10 @@ fn note_hidden(table: &mut CatalogTable, note: &str) {
 pub fn visible_glossary(entries: &mut [GlossaryEntry], rules: &[(String, DataRule)]) {
     // `schema.table`, PostgreSQL `database.schema.table`
     let split = |name: &str| -> Option<(String, String)> {
+        // index names contain dots
+        if let Some(index) = name.strip_prefix("indices.") {
+            return Some((molecp_sql::elastic::SCHEMA.to_owned(), index.to_owned()));
+        }
         let mut parts = name.rsplitn(3, '.');
         let table = parts.next()?.to_owned();
         Some((parts.next()?.to_owned(), table))

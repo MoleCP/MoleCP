@@ -94,6 +94,7 @@ pub enum EngineDraft {
     Sqlite,
     Mongodb,
     Redis,
+    Elasticsearch,
 }
 
 /// `tls:` of a database module (ADR 0047).
@@ -599,6 +600,7 @@ impl ModuleDraft {
                     DatabaseEngine::Postgresql => EngineDraft::Postgresql,
                     DatabaseEngine::Mongodb => EngineDraft::Mongodb,
                     DatabaseEngine::Redis => EngineDraft::Redis,
+                    DatabaseEngine::Elasticsearch => EngineDraft::Elasticsearch,
                 };
                 d.local_port = port_text(db.local_port);
                 d.target.clone_from(&db.target);
@@ -898,6 +900,7 @@ impl ModuleDraft {
                     EngineDraft::Postgresql => DatabaseEngine::Postgresql,
                     EngineDraft::Mongodb => DatabaseEngine::Mongodb,
                     EngineDraft::Redis => DatabaseEngine::Redis,
+                    EngineDraft::Elasticsearch => DatabaseEngine::Elasticsearch,
                 };
                 ModuleKind::Database(DatabaseModule {
                     name: if name.is_empty() {

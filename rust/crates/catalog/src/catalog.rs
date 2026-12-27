@@ -167,6 +167,7 @@ impl ServerSchema {
             DatabaseEngine::Sqlite,
             DatabaseEngine::Mongodb,
             DatabaseEngine::Redis,
+            DatabaseEngine::Elasticsearch,
         ]
         .into_iter()
         .find(|e| self.engine.as_deref() == Some(e.title()))

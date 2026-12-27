@@ -29,12 +29,24 @@ pub fn servers_using(settings: &Settings, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The user name of a login as typed. `Redis` may leave it empty – a plain password belongs to the user `default` there;
-/// every other database needs one.
-pub fn checked_user(user: &str, redis: bool) -> Result<String, String> {
+/// User of a login whose password is an API key (`Elasticsearch`, ADR 0085).
+pub const API_KEY_USER: &str = "(api-key)";
+
+/// What an empty user means for an engine: `Redis` – a plain password belongs to the user `default`; `Elasticsearch` – the
+/// password is an API key. `None` = a user is needed.
+pub fn empty_user(engine: DatabaseEngine) -> Option<&'static str> {
+    match engine {
+        DatabaseEngine::Redis => Some("default"),
+        DatabaseEngine::Elasticsearch => Some(API_KEY_USER),
+        _ => None,
+    }
+}
+
+/// The user name of a login as typed; `empty`: what an empty one stands for ([`empty_user`]).
+pub fn checked_user(user: &str, empty: Option<&str>) -> Result<String, String> {
     let user = molecp_core::text::trim_blank(user);
-    if user.is_empty() && redis {
-        return Ok("default".to_owned());
+    if let (true, Some(empty)) = (user.is_empty(), empty) {
+        return Ok(empty.to_owned());
     }
     if user.is_empty() || user.chars().any(char::is_whitespace) {
         return Err("The database user is required and must not contain spaces".to_owned());
@@ -42,17 +54,17 @@ pub fn checked_user(user: &str, redis: bool) -> Result<String, String> {
     Ok(user.to_owned())
 }
 
-/// Whether a login is (or gets) used by `Redis` databases only: the one it is assigned to and the ones using it.
-pub fn only_redis(app: &dyn TunnelInfo, login: Option<&str>, assign_to: Option<&str>) -> bool {
+/// What an empty user of a login stands for: only when all databases it is (or gets) used by agree.
+pub fn empty_user_of(app: &dyn TunnelInfo, login: Option<&str>, assign_to: Option<&str>) -> Option<&'static str> {
     let settings = app.settings();
     let mut sources = login.map(|id| servers_using(&settings, id)).unwrap_or_default();
     sources.extend(assign_to.map(str::to_owned));
     let mut engines = sources
         .iter()
         .filter_map(|id| crate::db::find_source(app, id))
-        .map(|(_, source)| source.engine)
-        .peekable();
-    engines.peek().is_some() && engines.all(|e| e == DatabaseEngine::Redis)
+        .map(|(_, source)| empty_user(source.engine));
+    let first = engines.next()??;
+    engines.all(|e| e == Some(first)).then_some(first)
 }
 
 /// A new login with a fresh id (upper-case UUID).
@@ -159,10 +171,17 @@ mod tests {
 
     #[test]
     fn redis_password_without_user() {
-        assert_eq!(checked_user("  ", true).as_deref(), Ok("default"));
-        assert_eq!(checked_user(" reader ", true).as_deref(), Ok("reader"));
-        assert!(checked_user("", false).is_err());
-        assert!(checked_user("a b", true).is_err());
+        assert_eq!(
+            checked_user("  ", empty_user(DatabaseEngine::Redis)).as_deref(),
+            Ok("default")
+        );
+        assert_eq!(checked_user(" reader ", Some("default")).as_deref(), Ok("reader"));
+        assert!(checked_user("", empty_user(DatabaseEngine::Mysql)).is_err());
+        assert!(checked_user("a b", Some("default")).is_err());
+        // an API key login that is saved again keeps its user
+        let elastic = empty_user(DatabaseEngine::Elasticsearch);
+        assert_eq!(checked_user("", elastic).as_deref(), Ok(API_KEY_USER));
+        assert_eq!(checked_user(API_KEY_USER, elastic).as_deref(), Ok(API_KEY_USER));
     }
 
     #[test]

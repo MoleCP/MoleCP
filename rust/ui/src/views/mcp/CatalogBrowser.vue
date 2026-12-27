@@ -61,7 +61,8 @@ watch([() => store.serverId, () => store.schema, () => st.status?.reviews.data],
 const stopEvents = onEngineEvent((e) => {
   if (e.kind === "connectionsChanged") void loadRules();
 });
-onBeforeUnmount(stopEvents);
+// a promise: handing it over as the hook threw when the page was left, and the next page was drawn above this one
+onBeforeUnmount(() => void stopEvents.then((stop) => stop()));
 const suggestions = computed(() => {
   const ignored = st.ui("dataRulesIgnored")?.[store.serverId ?? ""] ?? [];
   return (shownRules.value?.suggestions ?? []).filter((c) => !ignored.includes(columnOf(c.name).toLowerCase()));

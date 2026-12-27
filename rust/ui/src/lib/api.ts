@@ -387,7 +387,7 @@ export interface KnownHostConflict {
   known: string[];
 }
 /** SQL dialect the UI works with – MariaDB is "mysql" here (ADR 0051). */
-export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis";
+export type DatabaseEngine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "elasticsearch";
 /** Engine as connections.yaml names it (the editor): MariaDB has its own name. */
 export type DraftEngine = DatabaseEngine | "mariadb";
 export interface CopyItem {

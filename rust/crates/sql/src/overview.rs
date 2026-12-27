@@ -95,7 +95,7 @@ impl TableInfo {
         };
         Some(match engine {
             // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => {
                 let filter = only.map(|n| format!(" AND TABLE_NAME = {n}")).unwrap_or_default();
                 format!(
@@ -179,7 +179,7 @@ impl SchemaOverview {
         let schema = quote::literal(schema)?;
         Some(match engine {
             // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA \
                  WHERE SCHEMA_NAME = {schema}"
@@ -199,7 +199,7 @@ impl SchemaOverview {
         let schema = quote::literal(schema)?;
         Some(match engine {
             // ADR 0054: MongoDB / Redis read their structure without SQL (`molecp_data` builds it)
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => return None,
             DatabaseEngine::Mysql | DatabaseEngine::Mariadb => format!(
                 "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLLATION_NAME FROM information_schema.COLUMNS c \
                  JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \

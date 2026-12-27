@@ -18,6 +18,7 @@ use molecp_engine::settings::{DatabaseLogin, Settings};
 use molecp_sql::client;
 use molecp_sql::data_rules::AiStatement;
 use molecp_sql::doc_rules::DocGuard;
+use molecp_sql::elastic_rules::ElasticGuard;
 use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::tabular::TabularResult;
 use molecp_sql::text::trim_ws_nl;
@@ -123,6 +124,8 @@ pub fn install_hint(engine: DatabaseEngine) -> &'static str {
         (DatabaseEngine::Mongodb, false) => "MongoDB's mongosh package (MoleCP → Requirements shows the command)",
         (DatabaseEngine::Redis, true) => "brew install redis",
         (DatabaseEngine::Redis, false) => "sudo apt install redis-tools (or your distribution's redis-cli)",
+        (DatabaseEngine::Elasticsearch, true) => "brew install curl",
+        (DatabaseEngine::Elasticsearch, false) => "sudo apt install curl (or your distribution's curl)",
     }
 }
 
@@ -130,6 +133,9 @@ pub use molecp_platform::fs::is_executable;
 
 /// First installed client of the engine.
 pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
+    if engine == DatabaseEngine::Elasticsearch {
+        return molecp_platform::tools::first_executable(&molecp_platform::tools::curl_candidates());
+    }
     let candidates = match engine {
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb => MYSQL_CANDIDATES,
         DatabaseEngine::Postgresql => PSQL_CANDIDATES,
@@ -137,6 +143,7 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
         DatabaseEngine::Sqlite => SQLITE_CANDIDATES,
         DatabaseEngine::Mongodb => MONGOSH_CANDIDATES,
         DatabaseEngine::Redis => REDIS_CLI_CANDIDATES,
+        DatabaseEngine::Elasticsearch => &[], // curl, above
     };
     candidates
         .iter()
@@ -163,7 +170,7 @@ pub fn detect_client(engine: DatabaseEngine) -> Option<PathBuf> {
                 DatabaseEngine::Sqlite => (&["SQLite"], &["sqlite3"]),
                 DatabaseEngine::Mongodb => (&["mongosh", "MongoDB"], &["mongosh"]),
                 DatabaseEngine::Redis => (&["Redis"], &["redis-cli"]),
-                DatabaseEngine::Clickhouse => (&[], &[]),
+                DatabaseEngine::Clickhouse | DatabaseEngine::Elasticsearch => (&[], &[]),
             };
             molecp_platform::tools::first_executable(&molecp_platform::tools::windows_client_candidates(vendors, names))
         })
@@ -193,6 +200,8 @@ pub const CLICKHOUSE_TIMEOUT: Duration = Duration::from_secs(130);
 /// `mongosh` (ADR 0054): `maxTimeMS` 110 s on the server, plus the shell's start.
 pub const MONGOSH_TIMEOUT: Duration = Duration::from_secs(130);
 /// `redis-cli` (ADR 0054): commands of the allowlist are quick – a stuck server is not waited for long.
+/// `Elasticsearch` (ADR 0085): a search ends on the server when curl hangs up.
+pub const ELASTIC_TIMEOUT: Duration = Duration::from_secs(120);
 pub const REDIS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Everything needed to start one client run. `Debug` never shows the password.
@@ -371,7 +380,7 @@ pub fn run_client(spec: &CommandSpec) -> ClientOutput {
 pub enum Wire {
     /// The engine's client program (`client`).
     Client,
-    /// `ClickHouse`'s HTTP interface (`protocol: http`): `client` is curl.
+    /// `ClickHouse`'s HTTP interface (`protocol: http`) and `Elasticsearch` (ADR 0085): `client` is curl.
     Http,
     /// The own RESP client (`redis_client`) – `Redis` without TLS; `client` is not used.
     Resp,
@@ -383,6 +392,7 @@ impl Wire {
     pub fn of(source: &DatabaseSource) -> Self {
         match source.engine {
             DatabaseEngine::Clickhouse if source.protocol == molecp_core::models::DatabaseProtocol::Http => Self::Http,
+            DatabaseEngine::Elasticsearch => Self::Http,
             DatabaseEngine::Redis if source.tls == molecp_core::models::DatabaseTls::Prefer => Self::Resp,
             _ => Self::Client,
         }
@@ -744,6 +754,97 @@ impl DatabaseConnection {
         Ok(replies)
     }
 
+    /// `Elasticsearch` run (ADR 0085): one curl run, URL, login and body as config on stdin – never argv. The path is the one
+    /// `elastic::Request::http` built. A redirect is not followed: the login would go along.
+    fn elastic_command(&self, request: &molecp_sql::elastic::Http) -> CommandSpec {
+        use crate::remote::config_value;
+        let tls = self.tls.mode != molecp_core::models::DatabaseTls::Prefer;
+        let scheme = if tls { "https" } else { "http" };
+        let mut lines = vec![
+            format!(
+                "url = {}",
+                config_value(&format!("{scheme}://127.0.0.1:{}{}", self.port, request.path))
+            ),
+            format!("request = \"{}\"", request.method),
+            format!("proto = \"={scheme}\""),
+            // the path as built: curl would resolve `/../`, and `[`, `{` are no ranges
+            "path-as-is".to_owned(),
+            "globoff".to_owned(),
+            "noproxy = \"*\"".to_owned(),
+            "connect-timeout = 10".to_owned(),
+            format!("max-time = {}", ELASTIC_TIMEOUT.as_secs()),
+        ];
+        if let Some(password) = self.password.as_ref().filter(|p| !p.expose().is_empty()) {
+            let login = if self.user == crate::logins::API_KEY_USER {
+                format!("ApiKey {}", password.expose().trim())
+            } else {
+                let pair = format!("{}:{}", self.user, password.expose());
+                format!("Basic {}", molecp_core::text::base64(pair.as_bytes()))
+            };
+            lines.push(format!("header = {}", config_value(&format!("Authorization: {login}"))));
+        }
+        if tls {
+            // the tunnel's 127.0.0.1 never matches the certificate
+            lines.push("insecure".to_owned());
+        }
+        if let Some(body) = &request.body {
+            lines.push("header = \"Content-Type: application/json\"".to_owned());
+            lines.push(format!("data-raw = {}", config_value(body)));
+        }
+        CommandSpec {
+            program: self.client.clone(),
+            // `-q` first: no `~/.curlrc`
+            args: vec![
+                "-q".into(),
+                "-sS".into(),
+                "--fail-with-body".into(),
+                "-K".into(),
+                "-".into(),
+            ],
+            env_remove_prefix: "CURL",
+            env: Vec::new(),
+            secret_env: None,
+            stdin: Some(lines.join("\n") + "\n"),
+            stdin_file: None,
+            timeout: ELASTIC_TIMEOUT + Duration::from_secs(5),
+        }
+    }
+
+    /// Runs a checked `Elasticsearch` request. `Err` = refusal, the server's error or curl's.
+    pub fn elastic(
+        &self,
+        request: &molecp_sql::elastic::Request,
+        max_rows: i64,
+    ) -> Result<molecp_sql::mongo::Doc, String> {
+        use molecp_sql::{elastic, mongo::Doc};
+        let http = request.http(max_rows).map_err(|r| format!("Refused: {r}"))?;
+        let output = run_client(&self.elastic_command(&http));
+        match output.status {
+            ClientStatus::Exited(0) => Doc::parse_plain(&output.stdout)
+                .map_err(|_| "The server's answer is no JSON – is this the port of Elasticsearch?".to_owned()),
+            // `--fail-with-body`: the error is the body; a missing document is an answer (`"found": false`)
+            ClientStatus::Exited(22) if !output.stdout.trim().is_empty() => {
+                if matches!(request.op, elastic::Operation::Get { .. })
+                    && let Ok(answer) = Doc::parse_plain(&output.stdout)
+                    && answer.get("found").is_some()
+                {
+                    return Ok(answer);
+                }
+                Err(elastic::error_text(&output.stdout))
+            }
+            ClientStatus::Exited(code) => {
+                let tls = self.tls.mode != molecp_core::models::DatabaseTls::Prefer;
+                let error = output.stderr.trim().trim_start_matches("curl: ").to_owned();
+                Err(if error.is_empty() {
+                    format!("curl exited with code {code}")
+                } else {
+                    format!("Elasticsearch: {error}{}", elastic::transport_hint(&error, tls))
+                })
+            }
+            other => Err(Self::status_error(other, ELASTIC_TIMEOUT)),
+        }
+    }
+
     fn status_error(status: ClientStatus, timeout: Duration) -> String {
         match status {
             ClientStatus::TimedOut => format!("Query timed out after {} s and was aborted.", timeout.as_secs()),
@@ -757,11 +858,18 @@ impl DatabaseConnection {
         }
     }
 
-    /// `MongoDB` / `Redis` (ADR 0054) as a grid: documents → columns, a reply → rows.
+    /// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0085) as a grid: documents → columns, a reply → rows.
     fn nosql_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
         if self.engine == DatabaseEngine::Mongodb {
             let docs = self.mongo_documents(statement, database, max_rows)?;
             return Ok(molecp_sql::mongo::table(&docs));
+        }
+        if self.engine == DatabaseEngine::Elasticsearch {
+            let request = molecp_sql::elastic::parse(statement).map_err(|r| format!("Refused: {r}"))?;
+            let mut table = molecp_sql::elastic::table(&request.op, &self.elastic(&request, max_rows)?)?;
+            // buckets of aggregations, `_cat` and mappings have no limit of their own
+            table.rows.truncate(usize::try_from(max_rows).unwrap_or(usize::MAX));
+            return Ok(table);
         }
         let command = molecp_sql::redis::parse(statement).map_err(|r| format!("Refused: {r}"))?;
         let replies = self.redis_replies(database, std::slice::from_ref(&command), false)?;
@@ -843,7 +951,7 @@ impl DatabaseConnection {
                 let text = molecp_sql::sqlite::batch_text(&rows);
                 Ok(client::finish_output(&text, max_rows, max_output, true))
             }),
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => {
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => {
                 self.nosql_table(statement, target, max_rows).map(|rows| {
                     let text = molecp_sql::sqlite::batch_text(&rows);
                     client::finish_output(&text, max_rows, max_output, true)
@@ -922,6 +1030,28 @@ impl DatabaseConnection {
         }
     }
 
+    /// An `Elasticsearch` request of an assistant whose module has data rules: the excluded fields are taken out of the answer
+    /// before it becomes text.
+    pub fn run_search_for_assistant(&self, statement: &AiStatement, guard: &ElasticGuard, max_rows: i64) -> RunOutput {
+        let read = || -> Result<String, String> {
+            let request = molecp_sql::elastic::parse(statement.as_str()).map_err(|r| format!("Refused: {r}"))?;
+            let (answer, limited) = guard.strip(&request, &self.elastic(&request, max_rows)?)?;
+            let mut table = molecp_sql::elastic::table(&request.op, &answer)?;
+            table.rows.truncate(usize::try_from(max_rows).unwrap_or(usize::MAX));
+            let text = molecp_sql::sqlite::batch_text(&table);
+            let mut text = client::finish_output(&text, max_rows, Some(client::MAX_OUTPUT), true);
+            if limited {
+                // always, not only when something was left out
+                text.push_str("\n(Excluded fields of this index are left out.)");
+            }
+            Ok(text)
+        };
+        match read() {
+            Ok(text) => RunOutput { text, failed: false },
+            Err(text) => RunOutput { text, failed: true },
+        }
+    }
+
     /// Rows as a table (Data tab): MySQL batch output (escaped), PostgreSQL structured output (line breaks and tabs in
     /// values stay inside the value, NULL distinct from 'NULL'). `Err` = error text. Blocking.
     pub fn run_table(&self, statement: &str, database: Option<&str>, max_rows: i64) -> Result<TabularResult, String> {
@@ -942,7 +1072,7 @@ impl DatabaseConnection {
                 Ok(TabularResult::parse_postgres(&out))
             }
             DatabaseEngine::Sqlite => self.sqlite_access()?.query(statement, max_rows),
-            DatabaseEngine::Mongodb | DatabaseEngine::Redis => {
+            DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => {
                 let target = non_empty(database).or(self.database.as_deref());
                 self.nosql_table(statement, target, max_rows)
             }
@@ -1130,7 +1260,9 @@ pub struct LoginProblem {
 /// message named the SSH user, which was never sent (2026-12-24).
 fn without_login(engine: DatabaseEngine, user: &str) -> String {
     match engine {
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => "MoleCP connected without a login".to_owned(),
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => {
+            "MoleCP connected without a login".to_owned()
+        }
         _ => format!(
             "MoleCP used the SSH user “{user}” without password{}",
             if engine.is_mysql() { " (MySQL auth_socket)" } else { "" }
@@ -1356,7 +1488,7 @@ fn connection_without_login(
         Wire::Resp => PathBuf::new(),
         Wire::Http => {
             molecp_platform::tools::first_executable(&molecp_platform::tools::curl_candidates()).ok_or_else(|| {
-                DatabaseError::new("curl not found – ClickHouse over HTTP needs it (MoleCP → Requirements)")
+                DatabaseError::new("curl not found – this database is read over HTTP (MoleCP → Requirements)")
             })?
         }
         Wire::Client => client_path(engine, settings.client_setting(engine))
@@ -1398,6 +1530,8 @@ pub fn probe_statement(engine: DatabaseEngine) -> &'static str {
         DatabaseEngine::Redis => "PING",
         // `ping` answers everyone
         DatabaseEngine::Mongodb => "show dbs",
+        // its login test asks `_security/_authenticate` instead
+        DatabaseEngine::Elasticsearch => "GET _cat/indices",
         _ => "SELECT 1",
     }
 }
@@ -1437,6 +1571,20 @@ pub fn test_login(
     };
     let password = password.filter(|p| !p.expose().is_empty());
     let mut connection = with_login(base, user, password, database);
+    if source.engine == DatabaseEngine::Elasticsearch {
+        let whoami = molecp_sql::elastic::Request::new(None, molecp_sql::elastic::Operation::Whoami);
+        return match connection.elastic(&whoami, 1) {
+            Ok(_) => LoginTest::Works,
+            Err(error) if connection.is_access_denied(&error) => LoginTest::Rejected(error),
+            // security switched off: no login is checked
+            Err(error)
+                if error.contains("no handler found") || error.contains("Security must be explicitly enabled") =>
+            {
+                LoginTest::Works
+            }
+            Err(error) => LoginTest::Failed(error),
+        };
+    }
     // a shell of its own: the kept mongosh of the tunnel belongs to the saved login
     connection.keep_open = None;
     match connection.run_table(probe_statement(source.engine), None, 1) {

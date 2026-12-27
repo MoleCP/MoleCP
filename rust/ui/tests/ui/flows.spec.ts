@@ -97,3 +97,30 @@ test("tunnels lost together are one row in the panel, Reconnect clears it", asyn
   await row.getByRole("button", { name: "Reconnect" }).click();
   await expect(row).toHaveCount(0);
 });
+
+test("Elasticsearch: https by default, an API key instead of a user, filter as text", async ({ page }) => {
+  await page.goto("/#/?tab=connections");
+  await page.getByText("shop-db1", { exact: true }).first().click();
+  // the pencil on the database tile
+  await page.locator(".tile").filter({ hasText: "Database" }).first().locator(".icon-btn").first().click();
+  const module = page.locator(".module").filter({ hasText: "Engine" }).first();
+  await module.getByLabel("Engine").selectOption("elasticsearch");
+  await expect(module.locator("select").filter({ hasText: "on (https)" })).toHaveValue("require");
+  await expect(module.getByPlaceholder("one per line: payment-data")).toBeVisible();
+
+  await page.goto("/#/?tab=catalog");
+  await page.locator(".g-list-row").filter({ hasText: "elasticsearch" }).first().click();
+  await page.locator("select").filter({ hasText: "New Login…" }).first().selectOption("new");
+  await expect(page.getByPlaceholder("empty = API key")).toBeVisible();
+  await expect(page.getByText("API key", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: /^Search and actions/ }).click();
+  const palette = page.getByRole("dialog", { name: "Search and actions" });
+  await palette.getByRole("textbox").fill("# products");
+  await palette.getByRole("option").filter({ hasText: "elasticsearch" }).first().click();
+  // the page before is gone
+  await expect(page.getByText("Collected automatically")).toHaveCount(0);
+  await expect(page.getByText("QUERY", { exact: true })).toBeVisible();
+  await expect(page.getByText("Plan ", { exact: false }).first()).toBeVisible();
+});

@@ -5,6 +5,9 @@
 //!
 //! Redis has no tables: an entry is a key pattern (`session:*`), or a hash field of such keys (`user:*->password`).
 //!
+//! Elasticsearch names contain dots, so its entries look like those of Redis: an index pattern (`customers-*`), or a field of
+//! such indexes (`customers->contact.email`).
+//!
 //! Names are compared without case on every engine: stricter than a server that tells `Email` from `email`.
 
 use crate::connections::{Connection, ConnectionsFile, Module, ModuleKind};
@@ -42,7 +45,7 @@ impl DataRules {
         if engine == DatabaseEngine::Redis {
             KeyRule::parse(rule).map(|_| ())
         } else {
-            DataRule::parse(rule).map(|_| ())
+            DataRule::parse_for(rule, engine).map(|_| ())
         }
     }
 }
@@ -57,6 +60,8 @@ pub struct DataRule {
     schema: Option<String>,
     table: Option<String>,
     column: Option<String>,
+    /// `Elasticsearch`: `table` is a pattern, `column` a path (`contact.email`) that counts at any depth.
+    pattern: bool,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -95,6 +100,46 @@ impl DataRule {
             schema: names.next().flatten(),
             table: names.next().flatten(),
             column: names.next().flatten(),
+            pattern: false,
+        })
+    }
+
+    /// An entry in the grammar of the engine (`Redis` has its own type, [`KeyRule`]).
+    pub fn parse_for(text: &str, engine: DatabaseEngine) -> Result<Self, String> {
+        if engine == DatabaseEngine::Elasticsearch {
+            Self::parse_index(text)
+        } else {
+            Self::parse(text)
+        }
+    }
+
+    /// `customers`, `customers-*` or `customers->contact.email`.
+    fn parse_index(text: &str) -> Result<Self, String> {
+        let t = text.trim();
+        let bad = |why: &str| Err(format!("invalid data rule “{t}” – {why}"));
+        let (index, field) = match t.split_once("->") {
+            Some((i, f)) => (i, Some(f)),
+            None => (t, None),
+        };
+        let index_ok = !index.is_empty()
+            && index.chars().count() <= 255
+            && !index
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || "\\/\"'`<>|,#:[]".contains(c));
+        let field_ok = |f: &str| f.chars().count() <= 300 && f.split('.').all(name_ok);
+        if !index_ok || !field.is_none_or(field_ok) {
+            return bad("use an index like customers-* or a field like customers->email (*->email in every index)");
+        }
+        let any = index.chars().all(|c| c == '*');
+        if field.is_none() && any {
+            return bad("to close the whole database use ai: off");
+        }
+        Ok(Self {
+            text: t.to_owned(),
+            schema: None,
+            table: (!any).then(|| index.to_lowercase()),
+            column: field.map(str::to_lowercase),
+            pattern: true,
         })
     }
 
@@ -113,6 +158,10 @@ impl DataRule {
     }
 
     fn covers(&self, schema: &str, table: &str) -> bool {
+        if self.pattern {
+            let chars = |s: &str| s.to_lowercase().chars().collect::<Vec<_>>();
+            return self.table.as_ref().is_none_or(|p| glob(&chars(p), &chars(table)));
+        }
         let same = |rule: &Option<String>, name: &str| rule.as_ref().is_none_or(|r| *r == name.to_lowercase());
         same(&self.schema, schema) && same(&self.table, table)
     }
@@ -122,6 +171,7 @@ impl DataRule {
     pub fn matches_table(&self, schema: &str, table: &str) -> bool {
         match (&self.table, &self.column) {
             (_, None) => self.covers(schema, table),
+            (_, Some(_)) if self.pattern => false,
             (Some(first), Some(rest)) => {
                 self.schema.as_ref().is_none_or(|s| *s == schema.to_lowercase())
                     && table
@@ -141,10 +191,20 @@ impl DataRule {
     /// Does the rule exclude this column (a rule for the whole table does not count)?
     pub fn matches_column(&self, schema: &str, table: &str, column: &str) -> bool {
         let column = column.to_lowercase();
+        if self.pattern {
+            return self.column.as_ref().is_some_and(|c| path_contains(&column, c)) && self.covers(schema, table);
+        }
         // nested columns of ClickHouse and fields of MongoDB documents are `contact.email`: a rule for one part means them too
         let named = |c: &String| *c == column || column.split('.').any(|part| part == c);
         self.column.as_ref().is_some_and(named) && self.covers(schema, table)
     }
+}
+
+/// Do the parts of `rule` stand next to each other in `path` (`contact.email` in `customer.contact.email.keyword`)?
+pub fn path_contains(path: &str, rule: &str) -> bool {
+    let path: Vec<&str> = path.split('.').collect();
+    let rule: Vec<&str> = rule.split('.').collect();
+    path.windows(rule.len()).any(|w| w == rule)
 }
 
 /// One parsed `exclude` entry of a Redis module: keys by pattern (`*` = any text, `?` = one character), or one field of
@@ -437,6 +497,29 @@ mod tests {
         ] {
             // a trailing line break is trimmed like any YAML value
             assert_eq!(DataRule::parse(bad).is_err(), bad != "a.b\n", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn index_rules() {
+        let r = |t: &str| DataRule::parse_for(t, DatabaseEngine::Elasticsearch).unwrap();
+        assert!(
+            r("logs-*").matches_table("indices", "Logs-2026.12.27") && !r("logs-*").matches_table("indices", "log")
+        );
+        assert!(!r("customers->email").matches_table("indices", "customers"));
+        assert!(r("*->Email").matches_column("indices", "a.b", "contact.EMAIL.keyword"));
+        assert!(r("cust*->contact.email").matches_column("indices", "customers", "a.contact.email"));
+        assert!(!r("cust*->contact.email").matches_column("indices", "customers", "email"));
+        assert!(!r("customers->email").matches_column("indices", "orders", "email"));
+        assert!(!r("customers->mail").matches_column("indices", "customers", "email"));
+        assert!(!r("*->email").names_table() && r("a->email").names_table());
+        for bad in [
+            "", "*", "**", "a b", "a->", "->b", "a->b*", "a->b..c", "a,b", "x:a", "a/b", "a\u{7}",
+        ] {
+            assert!(
+                DataRule::parse_for(bad, DatabaseEngine::Elasticsearch).is_err(),
+                "{bad:?}"
+            );
         }
     }
 

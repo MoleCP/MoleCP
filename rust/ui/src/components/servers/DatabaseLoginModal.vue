@@ -6,6 +6,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api, type DatabaseEngine, type DatabaseLogin, type DatabaseLoginTest } from "../../lib/api";
 import { sourceTitle } from "../../lib/format";
+import { API_KEY_USER } from "../../lib/databaseLogin";
 import { storeName, thisDevice } from "../../lib/platform";
 import { useOverview } from "../../stores/overview";
 import { useSettings } from "../../stores/settings";
@@ -57,8 +58,10 @@ const usedBy = computed(() =>
         .map(([k]) => sourceTitle(k))
     : [],
 );
-/** Redis: a plain password belongs to the user "default" – Rust fills it in. */
-const userOptional = computed(() => props.engine === "redis");
+/** Redis: a plain password belongs to the user "default"; Elasticsearch: without a user the password is an API key – Rust
+ *  fills in both. */
+const userOptional = computed(() => props.engine === "redis" || props.engine === "elasticsearch");
+const elastic = computed(() => props.engine === "elasticsearch");
 const valid = computed(() => (userOptional.value || !!user.value.trim()) && !/\s/.test(user.value.trim()));
 const title = computed(() => {
   if (props.choose && props.server) return `Login for ${sourceTitle(props.server)}`;
@@ -135,16 +138,17 @@ const TEST = {
       </template>
       <label class="lbl" for="dbl-user">User</label>
       <div class="col">
-        <input id="dbl-user" ref="userField" v-model="user" autocomplete="off" :placeholder="userOptional ? 'empty = password only' : 'database user'" />
-        <span v-if="userOptional" class="muted small">Only for Redis ACL users.</span>
+        <input id="dbl-user" ref="userField" v-model="user" autocomplete="off" :placeholder="elastic ? 'empty = API key' : userOptional ? 'empty = password only' : 'database user'" />
+        <span v-if="elastic" class="muted small">Leave it empty to log in with an API key.</span>
+        <span v-else-if="userOptional" class="muted small">Only for Redis ACL users.</span>
       </div>
-      <label class="lbl" for="dbl-password">Password</label>
+      <label class="lbl" for="dbl-password">{{ elastic && (!user.trim() || user === API_KEY_USER) ? "API key" : "Password" }}</label>
       <div class="col">
         <PasswordInput id="dbl-password" ref="passwordField" v-model="password" autocomplete="off" :placeholder="current ? 'unchanged – type to replace' : 'empty = no password'" />
-        <span class="muted small">Saved in the {{ storeName() }}, used only by this app.</span>
+        <span class="muted small"><template v-if="elastic && (!user.trim() || user === API_KEY_USER)">The “encoded” key that Kibana shows once when it is created. </template>Saved in the {{ storeName() }}, used only by this app.</span>
       </div>
-      <label class="lbl" for="dbl-database">Database</label>
-      <div class="col">
+      <label v-if="!elastic" class="lbl" for="dbl-database">Database</label>
+      <div v-if="!elastic" class="col">
         <input id="dbl-database" v-model="database" :placeholder="engine === 'postgresql' ? 'postgres' : engine === 'mongodb' ? 'admin' : engine === 'redis' ? '0' : 'optional'" />
         <span class="muted small">{{
           engine === "postgresql"

@@ -1,0 +1,17 @@
+{
+  "settings": { "number_of_replicas": 0 },
+  "mappings": {
+    "properties": {
+      "name": { "type": "text", "fields": { "keyword": { "type": "keyword" } } },
+      "email": { "type": "keyword", "copy_to": "search_all" },
+      "search_all": { "type": "text" },
+      "mail": { "type": "alias", "path": "email" },
+      "city": { "type": "keyword", "copy_to": "search_all" },
+      "plan": { "type": "keyword" },
+      "since": { "type": "date" },
+      "address": { "properties": { "street": { "type": "text" }, "zip": { "type": "keyword" } } },
+      "contacts": { "type": "nested", "properties": { "kind": { "type": "keyword" }, "email": { "type": "keyword" } } },
+      "labels": { "type": "flattened" }
+    }
+  }
+}

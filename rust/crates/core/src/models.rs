@@ -161,6 +161,8 @@ pub enum DatabaseEngine {
     Mongodb,
     /// `Redis` (ADR 0054): through a tunnel, `redis-cli` runs read commands of an allowlist (`molecp_sql::redis`).
     Redis,
+    /// `Elasticsearch` (ADR 0085): through a tunnel, curl sends requests of a closed list (`molecp_sql::elastic`).
+    Elasticsearch,
 }
 
 impl DatabaseEngine {
@@ -173,6 +175,7 @@ impl DatabaseEngine {
             Self::Sqlite => "sqlite",
             Self::Mongodb => "mongodb",
             Self::Redis => "redis",
+            Self::Elasticsearch => "elasticsearch",
         }
     }
 
@@ -185,6 +188,7 @@ impl DatabaseEngine {
             Self::Sqlite => "SQLite",
             Self::Mongodb => "MongoDB",
             Self::Redis => "Redis",
+            Self::Elasticsearch => "Elasticsearch",
         }
     }
 
@@ -197,6 +201,7 @@ impl DatabaseEngine {
             "sqlite" => Some(Self::Sqlite),
             "mongodb" => Some(Self::Mongodb),
             "redis" => Some(Self::Redis),
+            "elasticsearch" => Some(Self::Elasticsearch),
             _ => None,
         }
     }
@@ -211,6 +216,7 @@ impl DatabaseEngine {
             Self::Sqlite => "sqlite",
             Self::Mongodb => "mongodb",
             Self::Redis => "redis",
+            Self::Elasticsearch => "elasticsearch",
         }
     }
 
@@ -223,6 +229,7 @@ impl DatabaseEngine {
             "sqlite" => Some(Self::Sqlite),
             "mongodb" => Some(Self::Mongodb),
             "redis" => Some(Self::Redis),
+            "elasticsearch" => Some(Self::Elasticsearch),
             _ => None,
         }
     }
@@ -236,6 +243,7 @@ impl DatabaseEngine {
             Self::Sqlite => "sqlite3",
             Self::Mongodb => "mongosh",
             Self::Redis => "redis-cli",
+            Self::Elasticsearch => "curl",
         }
     }
 
@@ -244,10 +252,11 @@ impl DatabaseEngine {
         matches!(self, Self::Mysql | Self::Mariadb)
     }
 
-    /// Not SQL (ADR 0054): `MongoDB` requests and `Redis` commands – the SQL lexer, completion, `TableQuery` WHERE
-    /// filters and the SQL read-only scanner do not apply; `molecp_sql::mongo` / `molecp_sql::redis` check instead.
+    /// Not SQL (ADR 0054, 0085): `MongoDB` requests, `Redis` commands and `Elasticsearch` requests – the SQL lexer,
+    /// completion, `TableQuery` WHERE filters and the SQL read-only scanner do not apply; `molecp_sql::mongo`, `redis` and
+    /// `elastic` check instead.
     pub fn is_nosql(self) -> bool {
-        matches!(self, Self::Mongodb | Self::Redis)
+        matches!(self, Self::Mongodb | Self::Redis | Self::Elasticsearch)
     }
 }
 

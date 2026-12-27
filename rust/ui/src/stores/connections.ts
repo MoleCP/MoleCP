@@ -116,11 +116,12 @@ export function deviceKey(m: ModuleDraft): string {
 export function moduleSummary(d: ConnectionDraft, m: ModuleDraft): string[] {
   const lines: string[] = [];
   if (m.type === "database") {
-    lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : m.engine === "mariadb" ? "MariaDB" : m.engine === "clickhouse" ? "ClickHouse" : m.engine === "mongodb" ? "MongoDB" : m.engine === "redis" ? "Redis" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
+    lines.push(`${m.engine === "postgresql" ? "PostgreSQL" : m.engine === "mariadb" ? "MariaDB" : m.engine === "clickhouse" ? "ClickHouse" : m.engine === "mongodb" ? "MongoDB" : m.engine === "redis" ? "Redis" : m.engine === "elasticsearch" ? "Elasticsearch" : "MySQL"} · local ${m.localPort || "–"} → ${m.target || "–"}`);
     lines.push(`Data tab: ${m.dataTab ? "yes" : "no"} · AI: ${m.ai === "auto" ? "automatic" : m.ai === "named" ? "only when named" : "off"}`);
     const rules = m.dataRules.split("\n").filter((l) => l.trim()).length;
     if (rules || m.reviewNewColumns) lines.push(`AI assistants: ${rules} table(s) / column(s) excluded${m.reviewNewColumns ? ", new ones wait" : ""}`);
-    if (m.tls !== "prefer") lines.push(m.tls === "verify" ? "TLS required, certificate checked" : "TLS required");
+    if (m.engine === "elasticsearch") lines.push(m.tls === "prefer" ? "HTTP without encryption behind the tunnel" : "HTTPS");
+    else if (m.tls !== "prefer") lines.push(m.tls === "verify" ? "TLS required, certificate checked" : "TLS required");
   }
   if (m.type === "forward") {
     lines.push(`local ${m.localPort || "–"} → ${m.target || "–"}`);
