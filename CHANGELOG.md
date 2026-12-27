@@ -7,6 +7,9 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-27
 
+- **AI assistants: a clear notice where your data goes** – AI Assistants → Access and the setup wizard now say that what an
+  assistant reads goes to its AI provider, unless the model runs on your computer – before you switch access on. The user
+  guide explains how to limit it (section 10, *What leaves your computer*).
 - **Glossary: Asked, but not explained** – see which words your AI assistants search for that no glossary term explains, how often
   and in which questions. One click adds a word as an alias of a term or starts a new term. For a new term MoleCP
   suggests the tables the assistant read after such searches. Nothing changes in the glossary before you save.

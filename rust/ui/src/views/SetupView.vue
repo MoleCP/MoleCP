@@ -15,6 +15,7 @@ import UnlockModePane from "../components/settings/UnlockModePane.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
 import AskModeRadios from "../components/mcp/AskModeRadios.vue";
+import ProviderNotice from "../components/mcp/ProviderNotice.vue";
 import Icon, { type IconName } from "../components/ui/Icon.vue";
 import Segmented from "../components/ui/Segmented.vue";
 import Switch from "../components/ui/Switch.vue";
@@ -279,6 +280,7 @@ const DAY_CHOICES = [1, 3, 7, 14, 30];
         <template v-else-if="current === 'ai'">
           <h2>AI assistants <span class="muted optional">optional</span></h2>
           <p class="lead">Let Claude, Codex, Copilot &amp; co. read your databases and shared files – read-only, and you approve every tunnel.</p>
+          <ProviderNotice />
           <div class="box">
             <div class="r top">
               <Switch :model-value="s.mcpEnabled" @update:model-value="st.patch({ mcpEnabled: $event })" />

@@ -6,6 +6,7 @@ import { useSettings } from "../../stores/settings";
 import { blockedText } from "../../lib/askMode";
 import { useOverview } from "../../stores/overview";
 import AskModeRadios from "../mcp/AskModeRadios.vue";
+import ProviderNotice from "../mcp/ProviderNotice.vue";
 import Icon from "../ui/Icon.vue";
 import CopyCommandButton from "./CopyCommandButton.vue";
 import SettingsRow from "./SettingsRow.vue";
@@ -85,6 +86,9 @@ const regText = (r: McpRegistration | null, name: string) =>
       </label>
       <span class="muted">The assistants set up below start the app in MCP mode. A tunnel opens only after you allow it in a
         dialog, followed by your usual SSH login (e.g. with your security key).</span>
+      <ProviderNotice>
+        <button v-if="!off" class="link" @click="goTo('catalog')">Exclude Tables and Columns…</button>
+      </ProviderNotice>
     </SettingsRow>
     <SettingsRow label="Requests">
       <AskModeRadios :model-value="s.aiAskMode" :disabled="off" @update:model-value="st.patch({ aiAskMode: $event })" />
