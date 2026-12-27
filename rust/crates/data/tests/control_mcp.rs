@@ -881,3 +881,67 @@ fn relay_survives_app_restarts() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Words no glossary term explains (ADR 0084): nothing is noted before the user switched it on; the tables read next
+/// belong to the search.
+#[test]
+fn unexplained_words_are_noted_only_when_switched_on() {
+    let dir = common::temp_dir("gaps");
+    let store = CatalogStore::new(dir.join("catalog"));
+    let table = |name: &str| CatalogTable {
+        schema: "shop".into(),
+        name: name.into(),
+        comment: None,
+        rows: None,
+        view: None,
+        columns: vec![CatalogColumn {
+            name: "id".into(),
+            kind: "int".into(),
+            comment: None,
+        }],
+    };
+    store
+        .save(&ServerSchema {
+            server: "dbsrv".into(),
+            updated: Timestamp(0),
+            access: true,
+            error: None,
+            tables: vec![table("orders"), table("subscriptions")],
+            engine: None,
+        })
+        .unwrap();
+    let app = FakeApp::new(SERVERS);
+    let handler = handler(&app, &FakeApprover::new(true), store);
+    let gaps = Arc::new(molecp_data::glossary_gaps::GlossaryGaps::new(&dir));
+    handler.set_gaps(gaps.clone());
+    let env = McpEnv {
+        tool_watch: None,
+        ..McpEnv::in_app(handler, Some("Claude Code".into()), 1, 7, Vec::new())
+    };
+    let call = |name: &str, arguments: Value| {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}});
+        let mut output = Vec::new();
+        mcp_stdio::run(std::io::Cursor::new(format!("{line}\n")), &mut output, &env).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let file = dir.join("glossary-gaps.json");
+    call("find_data", json!({"keywords": "churn per month"}));
+    assert!(!file.exists(), "off by default");
+
+    app.settings.lock().unwrap().glossary_gaps = true;
+    let answer = call("find_data", json!({"keywords": "churn orders per month"}));
+    call("describe_table", json!({"table": "shop.subscriptions"}));
+    call("describe_table", json!({"table": "shop.nope"}));
+    let stored = gaps.list(30).unwrap();
+    let [search] = stored.searches.as_slice() else {
+        panic!("{stored:?}")
+    };
+    assert_eq!(
+        search.words.iter().map(|w| w.word.as_str()).collect::<Vec<_>>(),
+        ["churn"]
+    );
+    assert_eq!(search.tables, ["shop.subscriptions"]);
+    assert_eq!(search.client.as_deref(), Some("Claude Code"));
+    assert!(!answer.contains("glossary-gaps"), "the assistant is not told: {answer}");
+}

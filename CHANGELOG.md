@@ -5,6 +5,15 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-27
+
+- **Glossary: Asked, but not explained** – see which words your AI assistants search for that no glossary term explains, how often
+  and in which questions. One click adds a word as an alias of a term or starts a new term. For a new term MoleCP
+  suggests the tables the assistant read after such searches. Nothing changes in the glossary before you save.
+- **Off until you switch it on** – AI Assistants → Glossary says what is kept before you do: search texts, time, assistant and names of
+  tables, only on your computer, for 30 days (or as long as you choose). Answers, SQL and rows are never kept. Searches with
+  an e-mail address, phone number, IBAN, card number or password are left out. Switching it off removes the list.
+
 ### Build 2026-12-26
 
 - **AI assistants: exclude tables and columns** – in **AI Assistants → Data Catalog**, click **Allowed** next to a table or column

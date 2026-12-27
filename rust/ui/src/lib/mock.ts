@@ -2,7 +2,7 @@
 // dialogs, so every view can be tried and screenshotted without the Rust engine. Never used inside Tauri.
 // Dialog demo ids: #/dialog/1 PIN, 2 host key, 3 touch, 4 MCP approval, 5 password, 6 one-time code,
 // 7 host key mismatch, 8 overwrite, 9 passphrase, 17–19 configuration changes proposed by an AI assistant (ADR 0065).
-import { HELPDESK_KEY, MCP_KEY, helpdeskMock, mcpMock, mockLoginSources, mockEmit, reviewMcpMock } from "./mock-data";
+import { HELPDESK_KEY, MCP_KEY, helpdeskMock, mcpMock, mockGapSettings, mockLoginSources, mockEmit, reviewMcpMock } from "./mock-data";
 import { favoriteHandlers, favoriteRuns } from "./mock-favorites";
 import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
@@ -190,6 +190,9 @@ const settings: Settings = {
   mcpLogDays: 7,
   queryHistory: true,
   queryHistoryDays: 30,
+  // on in the mock (off by default in the app) so the list has rows
+  glossaryGaps: true,
+  glossaryGapDays: 30,
   mcpParallel: { enabled: true, overall: 4, perServer: 2, maxCalls: 16, waitSeconds: 60 },
   fileSummaries: null,
   reconnectOnNetworkChange: true,
@@ -1855,6 +1858,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const patch = a["patch"] as Partial<Settings>;
     const ui = patch.ui ? { ...settings.ui, ...patch.ui } : settings.ui;
     Object.assign(settings, patch, { ui });
+    mockGapSettings(settings.glossaryGaps, settings.glossaryGapDays);
     changed();
     return structuredClone(settings);
   },

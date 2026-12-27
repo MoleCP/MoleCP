@@ -130,6 +130,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/text.rs` | String helpers of the crate |
 | `sql/src/self_test.rs` | Self-test cases: Data tab queries, read-only check, formats |
 | `catalog/src/lib.rs` | Pure logic of the MCP data features root |
+| `catalog/src/gaps.rs` | "Asked, but not explained" (ADR 0084), pure: words of a `find_data` search no term explains, what is kept of a search, caps, expiry, the list with alias guess and tables, file format |
 | `catalog/src/glossary.rs` | glossary.yaml model, reader/writer, drafts; term scopes and bound tables (`SourceScope`, ADR 0042) |
 | `catalog/src/catalog.rs` | Per-user data catalog model (JSON per server) |
 | `catalog/src/search.rs` | `find_data` / `describe_table`: ranks glossary terms and catalog tables (rare keywords weigh more); scoped terms/rules, bound tables first |
@@ -235,6 +236,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `data/src/task_hooks.rs` | End of a task reported by coding agents (ADR 0076): hook files per agent, the `--agent-hook` command, which session a hook belongs to (processes above hook and relay) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |
 | `data/src/catalog_store.rs` / `data/src/updater.rs` | Catalog files; collecting catalogs on connect |
+| `data/src/glossary_gaps.rs` | File of the unexplained words (ADR 0084): last search per assistant session, tables read next (`tables_read`), ignored words, switch off, closed by a reset; an unreadable file is never overwritten |
 | `data/src/glossary_store.rs` | Glossary files (main = own copy or chosen file, further files – ADR 0044), file watch, all files for MCP |
 | `data/src/control.rs` | Control socket for the MCP mode (server list/status, approval before a tunnel, `mcpSession` connections of the relay – ADR 0069) |
 | `data/src/ai_requests.rs` | Access requests of AI assistants (ADR 0076): collecting them into one dialog per session, applying the answer, blocking, claims of the user – every assistant call that reaches a connection goes through `Asker` |
@@ -267,7 +269,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `app/src/commands/mod.rs` | Tauri commands root: input validation, typed errors |
 | `app/src/commands/connect.rs` + `connect/*.rs` | Connect tab, panel, tray actions; `overview`, `ai` (AI access of log / file sources as module rows, ADR 0066), `favorites` (members as modules, runs, windows – ADR 0074), `topology` (connection map), `personal` (ADR 0021), `browser`, `windows`, `known_hosts`, `diagnostics` ("Copy Diagnostics", no secrets) |
 | `app/src/commands/servers/mod.rs` + `servers/*.rs` | Connections editor (`drafts`, `editor`: save, import review, export), SSH export (`export`, `ssh_export`), `remote_mcp` (AI Assistants → Sources → Remote Servers), `module_login` (Connections → an API / MCP module → Your settings → Login, Test Login), `certificates` (the Certificate / Own CA rows and pickers of module logins and Monitor checks, ADR 0070), `file_sources` (AI Assistants → Sources → File Sources, Clear All), `log_sources` (AI Assistants → Sources → Logs, Data Catalog → Logs, ADR 0062), `api` (AI Assistants → Sources → APIs, Data Catalog → APIs, ADR 0060), `mcp_log` (the Activity page), `monitor` (Monitor page, ADR 0058), `reset` (Settings → General → Reset), `reviews` (Sources reviews waiting – sidebar badge, cached per source), `settings`, `secrets`, `requirements`, `pin_retries`, `ssh_import` (Import from ~/.ssh/config, ADR 0055), `versions` (Connections → Versions…: list, compare, restore – ADR 0082), `data_rules` (rules in the Data Catalog, waiting columns, GRANT text – ADR 0083) |
-| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075), `history` (query history, ADR 0079) |
+| `app/src/commands/data/mod.rs` + `data/*.rs` | Data tab (also Glossary / Data Catalog), Data windows: `tables`, `queries`, `catalogs`, `glossary`, `logins`, `export`, `cache`, `events`, `dto`, `validate`, `windows` (`TabStart` of a moved tab), `mcp_tools` (tool browser, roles), `recent` (earlier tool arguments, memory only – ADR 0075), `history` (query history, ADR 0079), `gaps` (unexplained words of the Glossary page, ADR 0084) |
 
 Frontend (`rust/ui/src`): `views/` (MainView: sidebar `components/nav/Sidebar.vue` with the pages Work = Connect / Data /
 Monitor, AI Assistants = Activity / Glossary / Data Catalog / Sources / Access, Setup = Connections / SSH Export /
@@ -278,6 +280,7 @@ Connect (ADR 0072): one state / menu implementation for rows, "Running now" and 
 `lib/connectState.ts`, `connectMenus.ts`, `connectActions.ts` – every action must stay reachable without the pane;
 favorites (ADR 0074): `lib/favorites.ts` (`favModules` = twin of Rust `modules_of`), `favoriteProgress.ts` (rows per module), `favoriteEdit.ts`,
 `favoriteDrag.ts` (pointer drag onto tiles / the editor), `components/connect/Favorite*.vue`;
+Glossary page: `views/mcp/GlossaryGaps.vue` + `stores/glossaryGaps.ts` + `lib/glossaryGaps.ts` (unexplained words, ADR 0084);
 Data page (ADR 0075): `stores/dataTabs.ts` (tabs of a window; engine calls take the window id `browser.host`, never the tab's),
 `components/data/DataView.vue` (strip + sidebars + bodies), `lib/toolJump.ts`;
 PanelView with `lib/panelSearch.ts` and `lib/favoriteProgress.ts`, SettingsView with the tabs General / Logins & Keychain / Network & Mounts / Tools, SetupView (setup wizard),
@@ -316,6 +319,8 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   file per database (`…#<database>.json`) – names only. Clear Cache keeps them: without them a disappeared column goes unnoticed.
 - `query-history.json` in the data folder (0600, ADR 0079): statements run in the Query tab per database – never rows or
   error texts; removed when the setting is switched off.
+- `glossary-gaps.json` in the data folder (0600, ADR 0084, only while switched on): search texts of AI assistants with words no glossary
+  term explains, tables read next, ignored words – never answers, SQL or rows; removed when the setting is switched off.
 - `monitors.yaml` in the data folder (0600, ADR 0058): Monitor checks and their folders – never login values (those are `monitor <id>`
   entries in `secrets.bin`; certificate / CA choice per check in `settings.json` → `monitorChecks`, ADR 0070); page texts, history and OAuth tokens stay in memory.
 - Settings `settings.json` in the data folder (`~/.config/molecp/`): selection, port/mount/user overrides, favorites,
@@ -331,6 +336,7 @@ Paths per OS come from `molecp-platform::paths` (macOS first, Linux in brackets)
   ssh's own user name and default keys), database logins (`databaseLogins`,
   `databaseLoginAssignments` keyed by database source id – ADR 0031; passwords only in the secret store), UI state under `ui` (`dataTabs` = the main window's Data tabs and `dataToolJumps`, names only – ADR 0075, `paletteRecent` = entries used last in the command palette, ids only, `dataQueries`, `dataHiddenColumns`, `dataExportOptions`, `dataFilterHistory`, `mainTab`,
   …); `menuBarEnabled` and `launchAtLogin` default **on**, `showWindowAtLaunch` default off; `queryHistory` (default on), `queryHistoryDays` (default 30, 1–365 – ADR 0079);
+  `glossaryGaps` (default **off**), `glossaryGapDays` (default 30, 1–365 – ADR 0084);
   `launchAtLoginApplied` – the login item was written once (first start or toggle), after that only the toggle
   changes it.
   Two server selections: `connectServers` (Connect tab + menu bar, ticked in Connections; single modules

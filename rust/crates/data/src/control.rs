@@ -183,6 +183,8 @@ pub struct ControlHandler {
     apis: Mutex<Option<Arc<crate::api::Apis>>>,
     /// Log modules (ADR 0062) – set by the app after start.
     logs: Mutex<Option<Arc<crate::logs::LogAccess>>>,
+    /// Words no glossary term explains (ADR 0084) – set by the app after start.
+    gaps: Mutex<Option<Arc<crate::glossary_gaps::GlossaryGaps>>>,
     /// Configuration changes proposed by AI assistants (ADR 0065): waiting proposals per assistant.
     proposals: crate::proposals::Proposals,
     /// Calls the user can stop on the Activity page ([`crate::cancel`]).
@@ -225,6 +227,7 @@ impl ControlHandler {
             monitor: Mutex::new(None),
             apis: Mutex::new(None),
             logs: Mutex::new(None),
+            gaps: Mutex::new(None),
             calls: crate::cancel::Calls::default(),
             proposals: crate::proposals::Proposals::default(),
             requests: Arc::default(),
@@ -257,6 +260,17 @@ impl ControlHandler {
 
     pub fn set_logs(&self, logs: Arc<crate::logs::LogAccess>) {
         *locked(&self.logs) = Some(logs);
+    }
+
+    pub fn set_gaps(&self, gaps: Arc<crate::glossary_gaps::GlossaryGaps>) {
+        *locked(&self.gaps) = Some(gaps);
+    }
+
+    /// The store of unexplained words and the days it keeps, while the user has it switched on (ADR 0084).
+    pub fn gaps(&self) -> Option<(Arc<crate::glossary_gaps::GlossaryGaps>, u32)> {
+        let settings = self.app.settings();
+        let gaps = locked(&self.gaps).clone()?;
+        settings.glossary_gaps.then_some((gaps, settings.glossary_gap_days))
     }
 
     pub fn set_log(&self, log: Arc<McpLog>) {

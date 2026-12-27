@@ -14,6 +14,46 @@ pub fn run(c: &mut Checks) {
     glossary_scopes(c);
     parallel(c);
     ai_access(c);
+    glossary_gaps(c);
+}
+
+/// "Asked, but not explained" (ADR 0084): what is kept of a search, and for how long.
+fn glossary_gaps(c: &mut Checks) {
+    use crate::gaps::{self, Gaps, Search};
+    let day = 24 * 60 * 60 * 1000;
+    let words = |text: &str| -> Vec<String> { gaps::missing(text, &[], &[]).into_iter().map(|m| m.word).collect() };
+    c.expect(
+        words("MRR per month in 2026, order 4711") == ["MRR", "order"]
+            && words("churn of max@example.com").is_empty()
+            && words("password=hunter2 churn").is_empty(),
+        "gaps: no numbers, nothing of a search with personal data or secrets",
+    );
+    let mut g = Gaps::default();
+    let search = Search {
+        id: "1".into(),
+        at: day,
+        client: None,
+        text: "churn mustermann".into(),
+        words: gaps::missing("churn", &[], &[]),
+        tables: Vec::new(),
+    };
+    c.expect(
+        !format!("{search:?} {:?}", gaps::words(&g, &[])).contains("muster"),
+        "gaps: a search text never appears in debug output",
+    );
+    gaps::record(&mut g, search);
+    gaps::set_ignored(&mut g, "Trial", true);
+    let text = gaps::encode(&g).unwrap_or_default();
+    c.expect(
+        gaps::decode(&text) == Some(g.clone())
+            && gaps::decode("{}").is_none()
+            && gaps::decode(&text.replace("\"version\":1", "\"version\":2")).is_none(),
+        "gaps: file round trip, an unknown file is not taken for an empty list",
+    );
+    c.expect(
+        !gaps::expire(&mut g, 31 * day, 30) && gaps::expire(&mut g, 32 * day, 30) && g.searches.is_empty(),
+        "gaps: searches expire after the chosen days",
+    );
 }
 
 /// Parallel calls (ADR 0068): a batch only reads, and its limits stay in range.
@@ -513,7 +553,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 42);
+        assert_eq!(c.results.len(), 46);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }
