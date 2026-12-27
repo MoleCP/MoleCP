@@ -1,4 +1,4 @@
-//! `MongoDB` and `Redis` modules beyond single requests (ADR 0054): the data catalog, the structure of a collection /
+//! `MongoDB`, `Redis` and `Elasticsearch` modules beyond single requests (ADR 0054, 0084): the data catalog, the structure of a collection /
 //! key group and the `Redis` key browser (Data tab pages, row count, MCP `browse_table`).
 //!
 //! Everything goes through `DatabaseConnection::mongo_documents` / `redis_replies`, which check every request
@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use molecp_catalog::catalog::{CatalogColumn, CatalogTable, ServerSchema, Timestamp};
 use molecp_core::models::DatabaseEngine;
+use molecp_sql::elastic::{self, Cluster, Operation, Request, TableKind};
 use molecp_sql::key_rules::KeyGuard;
 use molecp_sql::mongo;
 use molecp_sql::redis::{self, Command, Reply};
@@ -17,11 +18,12 @@ use molecp_sql::tabular::TabularResult;
 
 use crate::db::DatabaseConnection;
 
-/// The catalog of a `MongoDB` / `Redis` module. `Ok` = save it (may be "no access"); `Err` = keep the previous one.
+/// The catalog of a module without SQL. `Ok` = save it (may be "no access"); `Err` = keep the previous one.
 pub fn collect(server: &str, connection: &DatabaseConnection, now: Timestamp) -> Result<ServerSchema, String> {
     let engine = connection.engine;
     let result = match engine {
         DatabaseEngine::Mongodb => mongo_catalog(connection),
+        DatabaseEngine::Elasticsearch => elastic_catalog(connection),
         _ => redis_catalog(connection),
     };
     match result {
@@ -51,6 +53,104 @@ fn field_column(field: &mongo::Field, sampled: usize) -> CatalogColumn {
         kind: field.type_text(),
         comment: (field.present < sampled).then(|| format!("in {} of {sampled} sampled documents", field.present)),
     }
+}
+
+/// Indexes, aliases and data streams with their mappings as they are now.
+pub fn elastic_cluster(connection: &DatabaseConnection) -> Result<Cluster, String> {
+    let ask = |op: Operation| connection.elastic(&Request::new(None, op), 1);
+    Cluster::parse(
+        &ask(Operation::Resolve)?,
+        &ask(Operation::Visible)?,
+        &ask(Operation::Mappings)?,
+    )
+}
+
+fn elastic_catalog(connection: &DatabaseConnection) -> Result<(Vec<CatalogTable>, Option<String>), String> {
+    let cluster = elastic_cluster(connection)?;
+    // the number of documents needs a right of its own (`monitor`) – the catalog is complete without it
+    let counts = connection
+        .elastic(&Request::new(None, Operation::Stats), 1)
+        .map(|answer| elastic::counts(&answer))
+        .unwrap_or_default();
+    let tables = cluster
+        .tables()
+        .iter()
+        .map(|t| {
+            let rows: Option<Vec<i64>> = t.indexes.iter().map(|i| counts.get(i).copied()).collect();
+            CatalogTable {
+                schema: elastic::SCHEMA.to_owned(),
+                name: t.name.clone(),
+                comment: match t.kind {
+                    TableKind::Index => None,
+                    TableKind::Alias => Some(format!("alias of {}", shortened(&t.indexes))),
+                    TableKind::Stream => Some("data stream".to_owned()),
+                    TableKind::Series => Some(format!("{} indexes: {}", t.indexes.len(), shortened(&t.indexes))),
+                },
+                rows: rows.map(|r| r.iter().sum()),
+                // an alias is how the application calls its index, not a view of it
+                view: None,
+                columns: cluster
+                    .fields(t)
+                    .into_iter()
+                    .map(|(name, kind)| CatalogColumn {
+                        name,
+                        kind,
+                        comment: None,
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok((tables, None))
+}
+
+fn shortened(names: &[String]) -> String {
+    match names {
+        [first, .., last] if names.len() > 3 => format!("{first} … {last}"),
+        _ => names.join(", "),
+    }
+}
+
+/// "Structure" of an index, alias or data stream: every field of the mapping.
+pub fn elastic_structure(connection: &DatabaseConnection, name: &str) -> Result<TableStructure, String> {
+    let cluster = elastic_cluster(connection)?;
+    let table = cluster
+        .tables()
+        .into_iter()
+        .find(|t| t.name == name)
+        .ok_or_else(|| format!("index_not_found_exception: no such index [{name}]"))?;
+    let note = |kind: &str| {
+        if kind.starts_with("text (") {
+            "sorted, grouped and compared as a whole by the sub-field"
+        } else if kind.starts_with("alias of ") {
+            "another name of that field"
+        } else if kind == "nested" {
+            "list of objects – searched with a nested query"
+        } else {
+            ""
+        }
+    };
+    let mut columns = vec![Column::new("_id", "keyword", false, "document id")];
+    "PRI".clone_into(&mut columns[0].key);
+    columns.extend(
+        cluster
+            .fields(&table)
+            .iter()
+            .map(|(name, kind)| Column::new(name, kind, true, note(kind))),
+    );
+    Ok(TableStructure {
+        columns,
+        ..TableStructure::default()
+    })
+}
+
+/// Sort columns of a page as fields that can be sorted (`name` → `name.keyword`), from the types of the stored catalog.
+pub fn elastic_order(columns: &[CatalogColumn], order: &[(String, bool)]) -> Vec<(String, bool)> {
+    let kind = |name: &str| columns.iter().find(|c| c.name == name).map_or("", |c| c.kind.as_str());
+    order
+        .iter()
+        .map(|(name, descending)| (elastic::sort_field(name, kind(name)), *descending))
+        .collect()
 }
 
 /// Every database's collections with the fields of a few sampled documents.

@@ -223,3 +223,11 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Adding a team to a connection gives it every module that is for "all teams" without asking – ask which modules it gets.
 - "My teams": one device setting that filters Connect, the menu bar panel and Connections alike, other teams' modules
   folded as "+ 2 from other teams" (today panel and Connections have separate filters, Connect has none).
+
+## Elasticsearch (ADR 0084 – built 2026-12-27)
+- ES|QL as a second language of the Query tab and `query` (needs its own check, also for data rules).
+- Exports beyond 10,000 documents: `search_after` with a point in time – that keeps state on the server and needs its own cleanup.
+- OpenSearch: the search API is close, `_security/_authenticate` and the license parts differ – untested, no engine name of its own.
+- Completion of field names in the filter and in request bodies.
+- A log module over Elasticsearch (time window, live view) for teams that keep their logs there.
+- A field that is really called `script` cannot be used in a request (the check refuses the key anywhere).

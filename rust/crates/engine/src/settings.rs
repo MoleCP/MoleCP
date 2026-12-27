@@ -1018,6 +1018,8 @@ impl Settings {
             E::Sqlite => &self.sqlite_path,
             E::Mongodb => &self.mongosh_path,
             E::Redis => &self.redis_cli_path,
+            // the system's curl – no path to set (ADR 0084)
+            E::Elasticsearch => "",
         }
     }
 

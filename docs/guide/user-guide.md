@@ -84,7 +84,7 @@ What differs from macOS and Linux:
 | sshfs + macFUSE or FUSE-T (Linux: FUSE 3; Windows: SSHFS-Win + WinFsp)                                                                           | a mount module                                                                            |
 | `mysql` (or `mariadb`) / `psql` / `clickhouse-client`                                                                                            | a MySQL / MariaDB / PostgreSQL / ClickHouse database module (Data page and AI assistants) |
 | `mongosh` / `redis-cli`                                                                                                                          | a MongoDB / a Redis module with TLS (Data page and AI assistants)                         |
-| `curl`                                                                                                                                           | remote MCP servers, ClickHouse over HTTP and the update check (built into macOS)          |
+| `curl`                                                                                                                                           | remote MCP servers, Elasticsearch, ClickHouse over HTTP, the update check (macOS has it)   |
 | AWS CLI + Session Manager plugin                                                                                                                 | connections through AWS Session Manager                                                   |
 | MCP in Claude Code, Claude Desktop, Codex, VS Code (GitHub Copilot), GitHub Copilot CLI, Grok Build, Antigravity, Gemini CLI, Windsurf, OpenCode | shown while AI access is on and that assistant is installed                               |
 
@@ -210,7 +210,7 @@ Connections are configuration: they live in **Connections**. The editor saves wi
 | Terminal     | ssh session in your terminal app                                                                                                                                                                                                                                                                                           |
 | Files        | file browser over the SSH login (start folder optional)                                                                                                                                                                                                                                                                    |
 | Mount        | SFTP folder in the Finder – on the connection's host or on **another host** (own port, jump host, user, host key)                                                                                                                                                                                                          |
-| Database     | MySQL, MariaDB, PostgreSQL, ClickHouse, MongoDB or Redis through its own tunnel, or a SQLite file on the server (read automatically: there when the server has sqlite3 3.37 or newer, else as an encrypted copy on this computer – or always one of the two; **Test** checks it and shows which way); choose whether it appears in the Data page and whether AI assistants may use it automatically, only when named, or not at all |
+| Database     | MySQL, MariaDB, PostgreSQL, ClickHouse, MongoDB, Redis or Elasticsearch through its own tunnel, or a SQLite file on the server (read automatically: there when the server has sqlite3 3.37 or newer, else as an encrypted copy on this computer – or always one of the two; **Test** checks it and shows which way); choose whether it appears in the Data page and whether AI assistants may use it automatically, only when named, or not at all |
 | Port forward | any port, optionally with a web address for “Open” (http/https only)                                                                                                                                                                                                                                                       |
 | MCP server   | a remote MCP server for AI assistants – directly by URL or through the connection                                                                                                                                                                                                                                          |
 
@@ -327,6 +327,24 @@ Both are read-only too: MoleCP never runs text you type as a script – it reads
 - **MongoDB**: collections appear as tables under their database. The filter is a document like `{status: "paid", total: {$gt: 10}}`; click headers to sort. Nested values open in the value viewer as JSON. **Structure** lists the fields of sampled documents (with their types and how often they occur) and the indexes. In a query tab write `db.orders.find({…}).sort({…}).limit(20)`, `db.orders.aggregate([…])`, `countDocuments`, `distinct`, `show collections` – ⌘↩ runs the request under the cursor (blank lines separate requests); pick the database above the editor or write `db.getSiblingDB("shop").orders…`.
 - **Redis**: keys are grouped by the part before the first colon (`user:*`) per database (`db0`). The key browser shows type, time to live, size, memory and a preview of the value (a string's first 4 KB, the first 50 elements of a hash, list, set, sorted set or stream). The filter is a key pattern like `user:1*`. Redis has no Query pane – the key browser covers it; AI assistants can still send single read commands.
 
+### Elasticsearch
+
+For Elasticsearch 8; it needs only `curl`. Add a **Database** module with the engine **Elasticsearch** and the target `host:9200`.
+
+- **TLS**: a new Elasticsearch 8 speaks https only – leave **on (https)**. Choose **off (http)** when TLS is switched off on the server. When the choice does not fit, the error says so.
+- **Login**: user and password, or leave the user empty and enter an **API key** (the “encoded” value Kibana shows when the key is created). A role with `read` and `view_index_metadata` on the indexes is enough and the best protection; the number of documents in the table list also needs `monitor`.
+- **Tables**: indexes, aliases and data streams, without hidden ones and those whose name starts with a dot. Numbered indexes behind an alias (`orders-000001`) appear only as the alias, daily indexes without an alias (`logs-2026.12.27`) as one entry `logs-*`.
+- **Filter**: text like `status:paid AND total:>10`, or a query clause like `{"range": {"total": {"gt": 10}}}`. Click headers to sort; a text field is sorted by its keyword sub-field when it has one – **Structure** shows it as `text (.keyword)`.
+- **Query tab**: write requests as in Kibana's Dev Tools, with a blank line between two of them; ⌘↩ runs the one under the cursor:
+
+  ```
+  GET orders/_search
+  {"aggs": {"by_status": {"terms": {"field": "status"}, "aggs": {"sum": {"sum": {"field": "total"}}}}}}
+  ```
+
+  Aggregations become rows, one per bucket. Available are `_search`, `_count`, `_doc/<id>`, `_mapping`, `_cat/indices` and `_cat/aliases`. Everything that writes is refused before anything is sent, and so are scripts.
+- Elasticsearch pages only through the first 10,000 documents – that is also the limit of an export. Narrow the filter to reach others.
+
 ### MCP servers in the Data page
 
 ![Tools pane of an MCP server](img/data-mcp-tools.png)
@@ -391,7 +409,7 @@ Under **AI Assistants → Access** MoleCP registers itself with one click in Cla
 
 ### Exclude tables and columns
 
-Some data is none of an assistant's business. **AI Assistants → Data Catalog** shows for every table and column of a MySQL, MariaDB, PostgreSQL, ClickHouse or SQLite database whether assistants may read it – click **Allowed** to exclude it:
+Some data is none of an assistant's business. **AI Assistants → Data Catalog** shows for every table and column of a MySQL, MariaDB, PostgreSQL, ClickHouse, SQLite or Elasticsearch database whether assistants may read it – click **Allowed** to exclude it:
 
 - **In Every Table** excludes each column of that name, also in tables that are added later. **Only in …** is meant for common names like `name`.
 - **For the team** saves the rule in the connection, so it is part of exports. **Only on this computer** adds a rule for you. You can also edit the team's list in Connections → the database module → **Excluded for AI**, one `schema.table` or `schema.table.column` per line (`*` = any).
@@ -401,6 +419,7 @@ Some data is none of an assistant's business. **AI Assistants → Data Catalog**
 - This prevents accidental access. The safest way is a database user that may read only what it should: **⋯ → Copy GRANT Statements** prepares the statements for your administrator.
 - **Redis** has keys instead of tables: exclude a key group (`session:*`) or one field of its hashes (`user:*->password`). In Connections, write one pattern per line – `*` is any text, `?` one character – and it counts in every database of the server. Excluded keys are missing from lists, and commands that show a whole hash with an excluded field are refused; the assistant reads the other fields one by one. **⋯ → Copy ACL Command** prepares a Redis user with the same limits (Redis 7). There is no review of new keys, because Redis has no fixed structure.
 - **MongoDB**: exclude a collection, or a field – it counts at any depth, so `email` also closes `contact.email`. Assistants get documents without the excluded fields, so they can still look at a collection as a whole; a request that names such a field in a filter, a sort or a pipeline is refused. MoleCP knows the collections of a database but not all fields of its documents: a renamed or new **collection** waits for your review like a new table, a field that gets another **name** does not. Data kept as name and value (`{name: "email", value: "…"}`) is not recognized. MongoDB has no rights per field: **⋯ → Copy Role Command** prepares a role for the collections without excluded data.
+- **Elasticsearch**: exclude an index (`payment-data`, `customers-*`) or a field – `customers->email` in one index, `*->email` in every one, at any depth. The rule of an alias also counts for its indexes. Fields that pass the value on (aliases, `copy_to`, runtime fields) are closed too. Assistants get the documents without the excluded fields; in such an index their searches must name each field, so free-text search over all fields and highlighting are refused. **⋯ → Copy Role Request** prepares a role; limits per field need a paid Elastic license.
 - **SQLite** has no users: the rules are the only limit there.
 - Not covered: copies of the data in text or JSON columns, in files and logs you share, or behind remote MCP servers.
 

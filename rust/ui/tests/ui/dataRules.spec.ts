@@ -63,3 +63,15 @@ test("MongoDB: nested fields and a collection with a dot in its name", async ({ 
   await page.getByText("Exclude Collection").first().click();
   await expect(page.getByRole("button", { name: "AI access of shop.fs.files" })).toContainText("Excluded");
 });
+
+test("Elasticsearch: a field at any depth, a series of indexes", async ({ page }) => {
+  await openCatalog(page, "elasticsearch");
+  await page.getByRole("cell", { name: "indices.products" }).first().click();
+  await expect(page.getByRole("button", { name: "AI access of supplier.email" })).toContainText("Excluded");
+  await page.getByRole("button", { name: "AI access of price" }).click();
+  await page.getByText("Exclude Only in products").first().click();
+  await expect(page.getByRole("button", { name: "AI access of price" })).toContainText("Excluded");
+  await page.getByRole("button", { name: "AI access of indices.orders-*" }).click();
+  await page.getByText("Exclude Index").first().click();
+  await expect(page.getByRole("button", { name: "AI access of indices.orders-*" })).toContainText("Excluded");
+});

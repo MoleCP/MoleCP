@@ -11,6 +11,7 @@ interface State {
 const states: Record<string, State> = {
   "shop-db1": { team: ["*.*.email", "finance.payments"], own: [], pending: [] },
   "shop-db1/mongodb": { team: ["*.*.email"], own: [], pending: [] },
+  "shop-db1/elasticsearch": { team: ["*->email"], own: [], pending: [] },
   "shop-db1/redis": { team: ["session:*", "user:*->password"], own: [], pending: [] },
   "bi-dwh1": {
     team: ["dwh.customers.phone"],
@@ -38,6 +39,11 @@ function covers(rule: string, table: string, column?: string): boolean {
   if (/^db\d+\./.test(table)) {
     const [key, field] = rule.split("->");
     return (key === "*" || key === table.replace(/^db\d+\./, "")) && field === column?.toLowerCase();
+  }
+  if (table.startsWith("indices.")) {
+    const [index, field] = rule.toLowerCase().split("->");
+    if (index !== "*" && index !== table.slice(8).toLowerCase()) return false;
+    return column === undefined ? field === undefined : `.${column.toLowerCase()}.`.includes(`.${field}.`);
   }
   const [s, t, c] = rule.toLowerCase().split(".");
   const [schema, ...rest] = table.toLowerCase().split(".");

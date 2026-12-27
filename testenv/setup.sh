@@ -73,6 +73,8 @@ Database logins: $db_login
     database clickhouse, clickhouse-http  database login: user dev   password $(v DEV_DB_PASSWORD)
     database mongodb                      database login: user dev   password $(v DEV_DB_PASSWORD)
     database redis                        database login: user dev   password $(v DEV_DB_PASSWORD)
+    database elasticsearch                database login: user dev   password $(v DEV_DB_PASSWORD)
+                                          (reader = the same password, may only read customers and orders)
 
   dev-mysql-yubikey, dev-jump-yubikey
     SSH login                             PIN + touch of your security key
@@ -267,6 +269,9 @@ check_all() {
     REDISCLI_AUTH=$(env_value DEV_DB_PASSWORD) retry 60 docker compose exec -T -e REDISCLI_AUTH db-redis \
         redis-cli --user dev --no-auth-warning hget customer:1 name
     result $? "Redis: login dev (password), dummy keys loaded"
+    ELASTIC_LOGIN="dev:$(env_value DEV_DB_PASSWORD)" retry 180 docker compose exec -T -e ELASTIC_LOGIN db-elastic \
+        bash -c 'curl -fsSk -u "$ELASTIC_LOGIN" https://127.0.0.1:9200/orders/_count | grep -q "\"count\":3"'
+    result $? "Elasticsearch: HTTPS, login dev (password), dummy data loaded" "database volume older than .env – rerun setup.sh without --keep-data"
     retry 60 docker compose exec -T mcp-oauth python -c \
         "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/.well-known/oauth-protected-resource')"
     result $? "common MCP server answers"
@@ -555,6 +560,12 @@ connections:
         engine: redis
         local-port: 48904
         target: db-redis.molecp.test:6379
+      - type: database
+        name: elasticsearch
+        engine: elasticsearch
+        local-port: 48906
+        target: db-elastic.molecp.test:9200
+        tls: require
       - type: database
         name: shop-sqlite
         engine: sqlite

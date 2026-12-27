@@ -14,6 +14,8 @@ pub mod client;
 pub mod completion;
 pub mod data_rules;
 pub mod doc_rules;
+pub mod elastic;
+pub mod elastic_rules;
 pub mod explain;
 pub mod export;
 pub mod format;

@@ -177,7 +177,7 @@ every assistant alike.
 | `find_data` | Keywords → matching glossary terms, tables and the servers that have them |
 | `describe_table` | Columns of a table with its glossary notes – keys and foreign keys live when connected |
 | `connect_server` | Asks you for one or several connections (one dialog), then waits for your login |
-| `query` | One read-only statement (SQL, a MongoDB `find` / `aggregate`, a Redis read command), row limit |
+| `query` | One read-only statement (SQL, a MongoDB `find` / `aggregate`, a Redis read command, an Elasticsearch search), row limit |
 | `browse_table` | Rows of one table with filter, sort and limit – without writing SQL |
 | `refresh_catalog` | Collects the catalog of a connected server again |
 | `list_file_sources`, `access_files` | File sources (SFTP / SCP folders of your servers, local folders) and asking for access |
@@ -216,7 +216,7 @@ The reasons and trade-offs are in the [decision records](.ai/decisions/). Found 
 ## Databases
 
 The **Data** page works like a browser: each tab has its own connection, and two tabs fit side by side. MongoDB
-collections, Redis keys, server logs and the tools of remote MCP servers open the same way as SQL tables.
+collections, Redis keys, Elasticsearch indexes, server logs and the tools of remote MCP servers open the same way as SQL tables.
 
 <p align="center"><img src="docs/guide/img/data-tabs.png" width="860" alt="Data page: a MySQL table and a tool of an MCP server side by side in two tabs"></p>
 
@@ -229,6 +229,7 @@ collections, Redis keys, server logs and the tools of remote MCP servers open th
 | <img src="docs/img/logos/sqlite.svg" width="28" height="28" alt=""> | **SQLite** | A file on the server or on your computer | `sqlite3` |
 | <img src="docs/img/logos/mongodb.svg" width="28" height="28" alt=""> | **MongoDB** | Collections as tables, `find` and `aggregate` | `mongosh` |
 | <img src="docs/img/logos/redis.svg" width="28" height="28" alt=""> | **Redis** | Keys grouped by prefix, with type, TTL, size and preview | none (TLS: `redis-cli`) |
+| <img src="docs/img/logos/elasticsearch.svg" width="28" height="28" alt=""> | **Elasticsearch** 8 | Indexes, aliases and data streams as tables; Lucene or Query DSL filters, searches and aggregations as in Kibana's Dev Tools | `curl` |
 
 ## AWS and Azure
 

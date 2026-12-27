@@ -14,6 +14,7 @@ pub enum DataSourceKind {
     Sqlite,
     Mongodb,
     Redis,
+    Elasticsearch,
     Sql,
     Mcp,
 }
@@ -27,6 +28,7 @@ impl DataSourceKind {
             Some(DatabaseEngine::Sqlite) => Self::Sqlite,
             Some(DatabaseEngine::Mongodb) => Self::Mongodb,
             Some(DatabaseEngine::Redis) => Self::Redis,
+            Some(DatabaseEngine::Elasticsearch) => Self::Elasticsearch,
             None => Self::Sql,
         }
     }
@@ -49,6 +51,7 @@ impl DataSourceKind {
             Self::Sqlite => "SQ",
             Self::Mongodb => "MG",
             Self::Redis => "RD",
+            Self::Elasticsearch => "ES",
             Self::Sql => "SQL",
             Self::Mcp => "MCP",
         }
@@ -62,6 +65,7 @@ impl DataSourceKind {
             Self::Sqlite => "SQLite",
             Self::Mongodb => "MongoDB",
             Self::Redis => "Redis",
+            Self::Elasticsearch => "Elasticsearch",
             Self::Sql => "SQL database",
             Self::Mcp => "MCP server",
         }

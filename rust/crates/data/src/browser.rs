@@ -501,6 +501,11 @@ impl DataContext {
         }
         let reference = Self::table_ref(&source, table);
         self.require_tunnel(&source)?;
+        if source.db.engine == DatabaseEngine::Elasticsearch {
+            let connection = self.connection(&source)?;
+            return crate::nosql::elastic_structure(&connection, &table.name)
+                .map_err(|e| self.query_error(&source, &connection, e));
+        }
         if source.db.engine == DatabaseEngine::Mongodb {
             let connection = self.connection(&source)?;
             return crate::nosql::mongo_structure(&connection, &table.schema, &table.name)
@@ -532,10 +537,10 @@ impl DataContext {
             return Err(DataError::Unavailable(format!(
                 "The schema overview is for SQL databases – {} lists its {} in the sidebar.",
                 source.db.engine.title(),
-                if source.db.engine == DatabaseEngine::Redis {
-                    "key groups"
-                } else {
-                    "collections"
+                match source.db.engine {
+                    DatabaseEngine::Redis => "key groups",
+                    DatabaseEngine::Elasticsearch => "indexes",
+                    _ => "collections",
                 }
             )));
         }
@@ -723,7 +728,7 @@ impl DataContext {
     }
 }
 
-// MARK: MongoDB / Redis (ADR 0054)
+// MARK: MongoDB / Redis / Elasticsearch (ADR 0054, 0084)
 
 impl DataContext {
     fn order_pairs(order: &[SortKey]) -> Vec<(String, bool)> {
@@ -775,15 +780,16 @@ impl DataContext {
                 Err(e) => done(statement, Err(self.query_error(source, &connection, e)), false),
             };
         }
-        let built = molecp_sql::mongo::page_request(
-            &table.name,
-            &request.filter,
-            &Self::order_pairs(&request.order),
-            offset,
-            Some(limit),
-        );
+        let order = Self::order_pairs(&request.order);
+        let built = if source.db.engine == DatabaseEngine::Elasticsearch {
+            let order = crate::nosql::elastic_order(&table.columns, &order);
+            molecp_sql::elastic::page_request(&table.name, &request.filter, &order, offset, limit).map(|r| r.text())
+        } else {
+            molecp_sql::mongo::page_request(&table.name, &request.filter, &order, offset, Some(limit))
+                .map(|r| r.shell())
+        };
         let statement = match built {
-            Ok(request) => request.shell(),
+            Ok(statement) => statement,
             Err(rejection) => {
                 return done(
                     String::new(),
@@ -805,7 +811,12 @@ impl DataContext {
                 self.remember_filter(source, request);
                 done(statement, Ok(rows), more)
             }
-            Err(error) => done(statement, Err(self.query_error(source, &connection, error)), false),
+            Err(error) => {
+                if connection.is_unknown_object(&error) {
+                    self.collect_catalog(&source.db.id);
+                }
+                done(statement, Err(self.query_error(source, &connection, error)), false)
+            }
         }
     }
 
@@ -825,9 +836,12 @@ impl DataContext {
             return crate::nosql::redis_count(&connection, &table.schema, &redis_pattern(table, &request.filter))
                 .map_err(|e| self.query_error(source, &connection, e));
         }
-        let statement = molecp_sql::mongo::count_request(&table.name, &request.filter)
-            .map_err(|r| DataError::Refused(format!("Filter refused: {r}")))?
-            .shell();
+        let statement = if source.db.engine == DatabaseEngine::Elasticsearch {
+            molecp_sql::elastic::count_request(&table.name, &request.filter).map(|r| r.text())
+        } else {
+            molecp_sql::mongo::count_request(&table.name, &request.filter).map(|r| r.shell())
+        }
+        .map_err(|r| DataError::Refused(format!("Filter refused: {r}")))?;
         let connection = self.connection(source)?;
         let result = connection
             .run_table(&statement, Some(&table.schema), 2)
@@ -861,6 +875,19 @@ impl DataContext {
             )
             .map_err(|e| self.query_error(source, connection, e))?;
             return Ok((rows, more));
+        }
+        if source.db.engine == DatabaseEngine::Elasticsearch {
+            let max = molecp_sql::elastic::MAX_WINDOW;
+            let order = crate::nosql::elastic_order(&table.columns, &Self::order_pairs(order));
+            let statement = molecp_sql::elastic::page_request(&table.name, filter, &order, 0, max)
+                .map_err(|r| DataError::Refused(r.message))?
+                .text();
+            let rows = connection
+                .run_table(&statement, None, max)
+                .map_err(|e| self.query_error(source, connection, e))?;
+            // the server stops there (`index.max_result_window`)
+            let capped = i64::try_from(rows.rows.len()).unwrap_or(i64::MAX) >= max;
+            return Ok((rows, capped));
         }
         let statement = molecp_sql::mongo::page_request(&table.name, filter, &Self::order_pairs(order), 0, None)
             .map_err(|r| DataError::Refused(r.message))?

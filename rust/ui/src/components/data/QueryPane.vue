@@ -64,15 +64,17 @@ const noExplain = computed(() =>
   browser.server?.kind === "mcp"
     ? "Explain is not available for MCP servers – their query tool runs SELECT only"
     : isNoSql(browser.engine)
-      ? "Explain is not available for MongoDB and Redis"
+      ? "Explain is not available for MongoDB, Redis and Elasticsearch"
       : null,
 );
-/** MongoDB: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
+/** MongoDB, Elasticsearch: the request block under the cursor (blank lines separate requests); Redis: the line (ADR 0054). */
 const queryPlaceholder = computed(() =>
   browser.engine === "mongodb"
     ? `db.orders.find({status: "paid"}).sort({_id: -1}).limit(20) – ${keys("⌘↩")} runs the request under the cursor (blank lines separate requests)`
     : browser.engine === "redis"
       ? `HGETALL user:1 – one read command per line, ${keys("⌘↩")} runs the line under the cursor`
+      : browser.engine === "elasticsearch"
+        ? `GET orders/_search\n{"query": {"term": {"status": "paid"}}, "size": 20}\n\nLike in Kibana's Dev Tools – ${keys("⌘↩")} runs the request under the cursor (blank lines separate requests)`
       : `SELECT … FROM … – ${keys("⌘↩")} runs the statement under the cursor`,
 );
 const complete = browser.completer(

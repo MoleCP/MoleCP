@@ -55,7 +55,7 @@ pub fn allowed_starts(engine: DatabaseEngine) -> &'static [&'static str] {
         // no PRAGMA: several of them write (journal_mode, user_version …)
         DatabaseEngine::Sqlite => &["select", "explain", "with"],
         // ADR 0054: checked by `mongo` / `redis`, never by this scanner
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => &[],
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => &[],
     }
 }
 
@@ -63,12 +63,13 @@ const BACKSLASH_BEFORE_QUOTE: &str = "a backslash directly before a quote is not
                                       settings) – double the quote instead, e.g. 'it''s'";
 
 /// Returns the statement as one line without comments (newlines inside strings stay).
-/// `MongoDB` / `Redis` (ADR 0054): their own check – a request of the read operations / one command of the
-/// allowlist – returns the canonical text.
+/// `MongoDB` / `Redis` / `Elasticsearch` (ADR 0054, 0084): their own check – a request of the read operations / one
+/// command of the allowlist – returns the canonical text.
 pub fn check(sql: &str, engine: DatabaseEngine) -> Result<String, Rejection> {
     match engine {
         DatabaseEngine::Mongodb => return crate::mongo::check(sql),
         DatabaseEngine::Redis => return crate::redis::check(sql),
+        DatabaseEngine::Elasticsearch => return crate::elastic::check(sql),
         _ => {}
     }
     let mysql = engine.is_mysql();

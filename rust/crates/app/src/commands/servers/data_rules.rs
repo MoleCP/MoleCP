@@ -83,19 +83,28 @@ fn rule_schema(engine: DatabaseEngine, schema: &str) -> &str {
     }
 }
 
-fn pending_view(p: Pending) -> PendingView {
+/// A waiting or lost item in the form a rule for it has.
+fn rule_name(engine: DatabaseEngine, item: &Item) -> String {
+    match (engine, &item.column) {
+        (DatabaseEngine::Elasticsearch, Some(field)) => format!("{}->{field}", item.table),
+        (DatabaseEngine::Elasticsearch, None) => item.table.clone(),
+        _ => item.text(),
+    }
+}
+
+fn pending_view(engine: DatabaseEngine, p: Pending) -> PendingView {
     PendingView {
         database: p.database,
         waiting: p
             .new
             .iter()
             .map(|n| WaitingItem {
-                name: n.text(),
+                name: rule_name(engine, n),
                 kind: n.kind.clone(),
                 similar: p.lost.iter().any(|l| similar(l, n)),
             })
             .collect(),
-        lost: p.lost.iter().map(Item::text).collect(),
+        lost: p.lost.iter().map(|l| rule_name(engine, l)).collect(),
         unmatched: p.unmatched,
         last_seen: p.confirmed_at,
         revision: p.revision,
@@ -183,7 +192,7 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
         .map(|r| (r, true))
         .chain(own.iter().map(|r| (r, false)))
     {
-        match DataRule::parse(text) {
+        match DataRule::parse_for(text, source.engine) {
             Ok(rule) => {
                 out.rules.push(DataRuleView {
                     text: text.clone(),
@@ -208,7 +217,11 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
                 out.excluded.insert(format!("{table}.{}", c.name), i);
             } else if !t.is_view() && looks_personal(&c.name) {
                 out.suggestions.push(WaitingItem {
-                    name: format!("{schema}.{}.{}", t.name, c.name),
+                    name: if source.engine == DatabaseEngine::Elasticsearch {
+                        format!("{}->{}", t.name, c.name)
+                    } else {
+                        format!("{schema}.{}.{}", t.name, c.name)
+                    },
                     kind: c.kind.clone(),
                     similar: false,
                 });
@@ -219,7 +232,7 @@ fn view(core: &AppCore, source: &DatabaseSource) -> DataRulesView {
         Ok(Some(rules)) => {
             for p in core.updater.rules.pending(&key, &rules) {
                 match p {
-                    Ok(p) => out.pending.push(pending_view(p)),
+                    Ok(p) => out.pending.push(pending_view(source.engine, p)),
                     Err(e) => out.problem = Some(e),
                 }
             }
@@ -364,7 +377,11 @@ pub async fn data_rules_grants(app: AppHandle, source_id: String) -> CmdResult<S
             groups.dedup();
             return Ok(molecp_sql::key_rules::acl(&groups, &rules.keys));
         }
-        let mongo = found.engine == DatabaseEngine::Mongodb;
+        let documents = match found.engine {
+            DatabaseEngine::Mongodb => Some(molecp_sql::doc_rules::role as fn(&[GrantTable], &[DataRule]) -> String),
+            DatabaseEngine::Elasticsearch => Some(molecp_sql::elastic_rules::role as _),
+            _ => None,
+        };
         let postgres = found.engine == DatabaseEngine::Postgresql;
         // PostgreSQL grants run inside one database
         let mut databases: BTreeMap<String, Vec<GrantTable>> = BTreeMap::new();
@@ -381,9 +398,9 @@ pub async fn data_rules_grants(app: AppHandle, source_id: String) -> CmdResult<S
                 columns: t.columns.iter().map(|c| c.name.clone()).collect(),
             });
         }
-        if mongo {
+        if let Some(role) = documents {
             let tables = databases.into_values().flatten().collect::<Vec<_>>();
-            return Ok(molecp_sql::doc_rules::role(&tables, &rules.rules));
+            return Ok(role(&tables, &rules.rules));
         }
         Ok(databases
             .iter()

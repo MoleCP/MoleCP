@@ -1,0 +1,133 @@
+# yes|accepted, no|refused – excluded: customers->email, cards (alias of cards-000001), events->status.
+# A new way around the rules gets a "no" line here first.
+yes|GET customers/_search
+yes|GET customers/_doc/1
+yes|GET customers/_count {query: {term: {city: "Bonn"}}}
+yes|GET customers/_search {query: {match: {name: {query: "email", operator: "and"}}}, sort: ["_score", {since: "desc"}], size: 5}
+yes|GET customers/_search {query: {bool: {must: [{term: {plan: "pro"}}], filter: {range: {since: {gte: "2025-01-01"}}}, must_not: {exists: {field: "address.zip"}}, minimum_should_match: 0}}}
+yes|GET customers/_search {query: {nested: {path: "contacts", query: {term: {"contacts.kind": "billing"}}}}}
+yes|GET customers/_search {query: {multi_match: {query: "x", fields: ["name^3", "city"]}}}
+yes|GET customers/_search {query: {term: {"labels.source": "web"}}}
+yes|GET customers/_search {_source: ["name", "address.*"], fields: ["*"]}
+yes|GET customers/_search {_source: {excludes: ["email"]}}
+yes|GET customers/_search {_source: false, docvalue_fields: ["plan", {field: "since", format: "yyyy"}]}
+yes|GET customers/_search {collapse: {field: "plan"}, track_total_hits: true}
+yes|GET customers/_search {aggs: {c: {terms: {field: "city", order: {n: "desc"}}, aggs: {n: {cardinality: {field: "plan"}}}}}}
+yes|GET customers/_search {aggs: {m: {date_histogram: {field: "since", calendar_interval: "month"}}, p: {max_bucket: {buckets_path: "m>_count"}}}}
+yes|GET customers/_search {aggs: {x: {composite: {sources: [{c: {terms: {field: "city"}}}]}}, f: {filter: {term: {plan: "pro"}}}, g: {filters: {filters: {a: {match_all: {}}}}}}}
+yes|GET customers/_search {aggs: {n: {nested: {path: "contacts"}, aggs: {k: {terms: {field: "contacts.kind"}}}}}}
+yes|GET customers,orders/_search {query: {term: {status: "paid"}}}
+yes|GET everything/_search {query: {term: {status: "paid"}}}
+# no excluded fields: everything the read-only check allows, except other indexes
+yes|GET orders/_search?q=status:paid
+yes|GET orders-*/_search {query: {query_string: {query: "paid"}}, highlight: {fields: {"*": {}}}}
+yes|GET orders-000001/_search {aggs: {a: {top_hits: {size: 1}}}}
+no|GET orders/_search {query: {terms: {customer: {index: "customers", id: "1", path: "email"}}}}
+no|GET orders/_search {query: {more_like_this: {like: [{_index: "customers", _id: "1"}]}}}
+no|GET orders/_search {query: {bool: {filter: [{geo_shape: {area: {indexed_shape: {index: "cards", id: "1"}}}}]}}}
+# closed indexes under each of their names
+no|GET cards/_search
+no|GET cards-000001/_search
+no|GET cards*/_count
+no|GET mixed/_search
+no|GET orders,cards/_search
+no|GET */_search
+no|GET *ards-*/_search
+no|GET cards/_doc/1
+no|GET .ds-events-1/_search
+no|GET .kibana/_search
+no|GET .*/_search
+no|GET nothing/_search
+no|GET nothing*/_search
+no|GET broken/_search
+no|GET Customers/_search
+# names of everything
+no|GET customers/_mapping
+no|GET orders/_mapping
+no|GET _cat/indices
+no|GET _cat/aliases
+# names the field directly
+no|GET customers/_search {query: {term: {email: "a"}}}
+no|GET customers/_search {query: {term: {Email: "a"}}}
+no|GET customers/_search {query: {prefix: {"contacts.email": "a"}}}
+no|GET customers/_search {query: {wildcard: {"email.text": {value: "a*"}}}}
+no|GET customers/_search {query: {exists: {field: "email"}}}
+no|GET customers/_search {query: {exists: {field: "ema*"}}}
+no|GET customers/_search {query: {exists: {field: "*"}}}
+no|GET customers/_search {query: {bool: {should: [{match_all: {}}, {regexp: {email: "a.*"}}]}}}
+no|GET customers/_search {query: {constant_score: {filter: {range: {email: {gte: "a"}}}}}}
+no|GET customers/_search {query: {dis_max: {queries: [{fuzzy: {email: "a"}}]}}}
+no|GET customers/_search {query: {boosting: {positive: {match_all: {}}, negative: {term: {email: "a"}}, negative_boost: 0.5}}}
+no|GET customers/_search {query: {nested: {path: "contacts", query: {term: {"contacts.email": "a"}}}}}
+no|GET customers/_count {query: {term: {email: "a"}}}
+no|GET customers/_search {post_filter: {term: {email: "a"}}}
+no|GET customers/_search {sort: ["email"]}
+no|GET customers/_search {sort: {email: "asc"}}
+no|GET customers/_search {sort: [{since: {order: "asc", nested: {path: "contacts", filter: {term: {"contacts.email": "a"}}}}}]}
+no|GET customers/_search {_source: ["email"]}
+no|GET customers/_search {_source: {includes: "contacts.email"}}
+no|GET customers/_search {fields: ["email"]}
+no|GET customers/_search {docvalue_fields: ["email"]}
+no|GET customers/_search {docvalue_fields: ["e*"]}
+no|GET customers/_search {docvalue_fields: [{field: "contacts.email"}]}
+no|GET customers/_search {stored_fields: ["*"]}
+no|GET customers/_search {collapse: {field: "email"}}
+no|GET customers/_search {collapse: {field: "plan", inner_hits: {name: "x"}}}
+no|GET everything/_search {query: {term: {email: "a"}}}
+no|GET orders,customers/_search {query: {term: {email: "a"}}}
+no|GET *stomers/_search {query: {term: {email: "a"}}}
+no|GET events/_search {query: {term: {status: "a"}}}
+# fields that hand the value on
+no|GET customers/_search {query: {term: {mail: "a"}}}
+no|GET customers/_search {query: {match: {search_all: "a"}}}
+no|GET customers/_search {query: {match: {all_alias: "a"}}}
+no|GET customers/_search {aggs: {a: {terms: {field: "initial"}}}}
+no|GET customers/_search {query: {term: {labels: "a"}}}
+no|GET customers/_search {query: {exists: {field: "contacts"}}}
+no|GET customers/_search {aggs: {a: {terms: {field: "labels"}}}}
+no|GET customers/_search {docvalue_fields: ["labels"]}
+no|GET customers/_search {query: {term: {"labels.email": "a"}}}
+# looks into fields it does not name
+no|GET customers/_search?q=a
+no|GET customers/_search {query: {query_string: {query: "email:a"}}}
+no|GET customers/_search {query: {simple_query_string: {query: "a"}}}
+no|GET customers/_search {query: {multi_match: {query: "a"}}}
+no|GET customers/_search {query: {multi_match: {query: "a", fields: []}}}
+no|GET customers/_search {query: {multi_match: {query: "a", fields: ["*"]}}}
+no|GET customers/_search {query: {multi_match: {query: "a", fields: ["name", "email^2"]}}}
+no|GET customers/_search {query: {combined_fields: {query: "a", fields: ["email"]}}}
+no|GET customers/_search {query: {more_like_this: {like: "a"}}}
+no|GET customers/_search {query: {intervals: {name: {match: {query: "a", use_field: "email"}}}}}
+no|GET customers/_search {query: {terms: {city: {index: "customers", id: "1", path: "email"}}}}
+no|GET customers/_search {query: {function_score: {query: {match_all: {}}, field_value_factor: {field: "email"}}}}
+no|GET customers/_search {query: {distance_feature: {field: "since", origin: "now", pivot: "1d"}}}
+no|GET customers/_search {query: {wrapper: {query: "eyJ0ZXJtIjp7ImVtYWlsIjoiYSJ9fQ=="}}}
+no|GET customers/_search {query: {term: {_ignored: "email"}}}
+no|GET customers/_search {query: {term: {_source: "a"}}}
+no|GET customers/_search {query: {percolate: {field: "q", document: {}}}}
+no|GET customers/_search {query: {nested: {path: "contacts", query: {match_all: {}}, inner_hits: {}}}}
+no|GET customers/_search {highlight: {fields: {name: {highlight_query: {term: {email: "a"}}}}}}
+no|GET customers/_search {suggest: {s: {text: "a", term: {field: "email"}}}}
+no|GET customers/_search {rescore: {query: {rescore_query: {term: {email: "a"}}}}}
+no|GET customers/_search {knn: {field: "v", query_vector: [1], k: 1, filter: {term: {email: "a"}}}}
+no|GET customers/_search {retriever: {standard: {query: {term: {email: "a"}}}}}
+no|GET customers/_search {explain: true}
+no|GET customers/_search {indices_boost: [{customers: 2}]}
+# aggregations
+no|GET customers/_search {aggs: {a: {terms: {field: "email"}}}}
+no|GET customers/_search {aggs: {c: {terms: {field: "city"}, aggs: {a: {cardinality: {field: "email"}}}}}}
+no|GET customers/_search {aggregations: {a: {filter: {term: {email: "a"}}}}}
+no|GET customers/_search {aggs: {a: {filters: {filters: [{term: {email: "a"}}]}}}}
+no|GET customers/_search {aggs: {a: {composite: {sources: [{c: {terms: {field: "email"}}}]}}}}
+no|GET customers/_search {aggs: {a: {multi_terms: {terms: [{field: "city"}, {field: "email"}]}}}}
+no|GET customers/_search {aggs: {a: {missing: {field: "email"}}}}
+no|GET customers/_search {aggs: {a: {value_count: {field: "mail"}}}}
+no|GET customers/_search {aggs: {a: {string_stats: {field: "email", show_distribution: true}}}}
+no|GET customers/_search {aggs: {a: {weighted_avg: {value: {field: "total"}, weight: {field: "email"}}}}}
+no|GET customers/_search {aggs: {a: {top_hits: {_source: ["email"]}}}}
+no|GET customers/_search {aggs: {a: {top_metrics: {metrics: {field: "email"}, sort: {since: "asc"}}}}}
+no|GET customers/_search {aggs: {a: {significant_text: {field: "name"}}}}
+no|GET customers/_search {aggs: {a: {significant_terms: {field: "city", background_filter: {term: {email: "a"}}}}}}
+no|GET customers/_search {aggs: {a: {matrix_stats: {fields: ["email"]}}}}
+no|GET customers/_search {aggs: {a: {nested: {path: "contacts"}, aggs: {b: {terms: {field: "contacts.email"}}}}}}
+no|GET customers/_search {aggs: {a: {frequent_item_sets: {fields: [{field: "email"}]}}}}

@@ -5,6 +5,18 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-27
+
+- **Elasticsearch** – a new engine for database modules (Elasticsearch 8), read-only and without anything to install. The Data page
+  shows indexes, aliases and data streams as tables: filter with text like `status:paid AND total:>10` or a query clause, sort,
+  page, count, export (up to 10,000 documents). In a query tab write requests as in Kibana's Dev Tools; aggregations become
+  rows. Log in with user and password or an API key. Needs MoleCP of this version on every computer that imports such a
+  connection.
+- **AI assistants** use Elasticsearch with the same tools as other databases. Exclude indexes and fields for them in the Data
+  Catalog – also copies of a field through an alias or `copy_to` are closed then.
+- **Fixed: leaving the Data Catalog** could draw the next page above it instead of replacing it.
+- **Connections: the engine of a database** is chosen from a list; the row of buttons had become wider than the window.
+
 ### Build 2026-12-26
 
 - **AI assistants: exclude tables and columns** – in **AI Assistants → Data Catalog**, click **Allowed** next to a table or column

@@ -258,6 +258,19 @@ impl Doc {
         (p.pos == p.chars.len()).then_some(value)
     }
 
+    /// JSON with bare keys, '…' strings and `//` comments, but without the shell's literals (`ObjectId(…)`, `/regex/`) –
+    /// request bodies and answers of `Elasticsearch` (ADR 0084).
+    pub fn parse_plain(text: &str) -> Result<Self, Rejection> {
+        let mut p = Parser::new(text);
+        p.plain = true;
+        let value = p.value(0)?;
+        p.skip_space();
+        if p.pos < p.chars.len() {
+            return Err(Rejection::new("one request only – nothing may follow the JSON body"));
+        }
+        Ok(value)
+    }
+
     fn write_json(&self, out: &mut String) {
         match self {
             Self::Null => out.push_str("null"),
@@ -687,6 +700,8 @@ const SHELL_METHODS: &[&str] = &[
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    /// No shell literals ([`Doc::parse_plain`]).
+    plain: bool,
 }
 
 impl Parser {
@@ -694,6 +709,7 @@ impl Parser {
         Self {
             chars: text.chars().collect(),
             pos: 0,
+            plain: false,
         }
     }
 
@@ -1036,6 +1052,10 @@ impl Parser {
         if let Ok(n) = text.parse::<i64>() {
             return Ok(Doc::int(n));
         }
+        // beyond i64 (`unsigned_long`): a float would change the digits
+        if self.plain && text.parse::<u64>().is_ok() {
+            return Ok(Doc::Number(text.trim_start_matches('0').to_owned()));
+        }
         // a valid JSON number either way (`.5`, `1.` are not JSON; EJSON.parse would refuse them)
         text.parse::<f64>()
             .ok()
@@ -1100,7 +1120,7 @@ impl Parser {
                 }
             }
             Some('"' | '\'') => Ok(Doc::String(self.string()?)),
-            Some('/') => self.regex(),
+            Some('/') if !self.plain => self.regex(),
             Some(c) if c.is_ascii_digit() || c == '-' || c == '+' || c == '.' => self.number(),
             Some(_) => {
                 let word = self.word();
@@ -1108,6 +1128,7 @@ impl Parser {
                     "true" => Ok(Doc::Bool(true)),
                     "false" => Ok(Doc::Bool(false)),
                     "null" => Ok(Doc::Null),
+                    _ if self.plain => Err(Rejection::new(format!("expected a JSON value, not “{word}”"))),
                     "new" => {
                         let name = self.word();
                         if name != "Date" {

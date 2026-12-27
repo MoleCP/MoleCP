@@ -132,8 +132,8 @@ pub async fn db_login_save(
     let password = password.map(Secret::new);
     let state = Arc::clone(&data.0);
     let name = molecp_core::text::trim_blank(&login.name).to_owned();
-    let redis = logins::only_redis(state.tunnel_info(), login.id.as_deref(), assign_to.as_deref());
-    let user = logins::checked_user(&login.user, redis).map_err(CommandError::input)?;
+    let empty = logins::empty_user_of(state.tunnel_info(), login.id.as_deref(), assign_to.as_deref());
+    let user = logins::checked_user(&login.user, empty).map_err(CommandError::input)?;
     let database = molecp_core::text::trim_blank(&login.database).to_owned();
     for (what, value) in [("Name", &name), ("User", &user), ("Database", &database)] {
         validate::text(what, value, 256, false)?;

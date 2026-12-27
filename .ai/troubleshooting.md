@@ -17,6 +17,16 @@ setup, states and recent logs without secrets.
   2026-11-29 had moved the key out of the Keychain into the password manager – same fix, the key is in the password
   manager.
 
+## Elasticsearch (ADR 0084)
+
+### "Empty reply from server – the server probably expects HTTPS" / "wrong version number"
+- **Cause:** the module's `tls` does not fit the port: Elasticsearch 8 speaks HTTPS by default, older or changed setups plain HTTP.
+- **Fix:** Connections → the module → TLS: **on (https)** (`tls: require`) or **off (http)**.
+
+### The table list has no document counts, or is empty
+- **Cause:** counts need the index privilege `monitor`, the list itself `view_index_metadata`. A login with `read` alone can search but sees no list.
+- **Fix:** add `view_index_metadata` (and `monitor`) to the role.
+
 ## Connecting / tunnels
 
 ### "Could not write config: … is not a folder of this user (another user's folder or a link) – remove it and try again"

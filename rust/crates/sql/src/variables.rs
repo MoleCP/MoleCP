@@ -103,7 +103,7 @@ pub fn prepare(
 }
 
 /// `MongoDB` / `Redis` (ADR 0054): no variables. The selection, else the block under the cursor – `Redis` one line
-/// (one command per line), `MongoDB` the lines between blank lines (a request may span lines). Trimmed.
+/// (one command per line), `MongoDB` and `Elasticsearch` the lines between blank lines (a request may span lines). Trimmed.
 fn prepare_nosql(
     u: &[u16],
     selection: Utf16Range,
@@ -119,7 +119,7 @@ fn prepare_nosql(
         let line_end = |at: usize| u[at..].iter().position(|c| *c == LF).map_or(u.len(), |i| at + i);
         let blank = |start: usize, end: usize| substring(u, start, end - start).trim().is_empty();
         let (mut start, mut end) = (line_start(cursor), line_end(cursor));
-        if engine == DatabaseEngine::Mongodb && !blank(start, end) {
+        if engine != DatabaseEngine::Redis && !blank(start, end) {
             while start > 0 {
                 let previous = line_start(start - 1);
                 if blank(previous, start - 1) {
@@ -141,10 +141,10 @@ fn prepare_nosql(
     let is_blank = |c: &u16| char::from_u32(u32::from(*c)).is_some_and(char::is_whitespace);
     let slice = &u[range.location..range.end()];
     let Some(first) = slice.iter().position(|c| !is_blank(c)) else {
-        return Err(Rejection::new(if engine == DatabaseEngine::Redis {
-            "nothing to run – write a command like HGETALL user:1"
-        } else {
-            "nothing to run – write a request like db.orders.find({})"
+        return Err(Rejection::new(match engine {
+            DatabaseEngine::Redis => "nothing to run – write a command like HGETALL user:1",
+            DatabaseEngine::Elasticsearch => "nothing to run – write a request like GET orders/_search",
+            _ => "nothing to run – write a request like db.orders.find({})",
         }));
     };
     let last = slice.iter().rposition(|c| !is_blank(c)).unwrap_or(first);

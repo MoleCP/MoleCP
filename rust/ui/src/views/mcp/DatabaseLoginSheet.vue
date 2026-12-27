@@ -2,6 +2,7 @@
 // New / edit database login: name, user, password (sent to the engine once, kept in the Keychain / Secret Service –
 // never shown again), default database.
 import { computed } from "vue";
+import { API_KEY_USER } from "../../lib/databaseLogin";
 import { storeName, thisDevice } from "../../lib/platform";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { vDtip } from "../../components/data/tooltip";
@@ -13,7 +14,10 @@ const draft = computed(() => store.loginDraft);
 const user = computed(() => draft.value?.user.trim() ?? "");
 // Redis: a plain password belongs to the user "default" – Rust fills it in
 const redis = computed(() => draft.value?.engine === "redis");
-const valid = computed(() => (redis.value || !!user.value) && !user.value.includes(" "));
+// Elasticsearch: without a user the password is an API key
+const elastic = computed(() => draft.value?.engine === "elasticsearch");
+const apiKey = computed(() => elastic.value && (!user.value || user.value === API_KEY_USER));
+const valid = computed(() => (redis.value || elastic.value || !!user.value) && !user.value.includes(" "));
 
 function cancel() {
   if (draft.value) draft.value.password = "";
@@ -29,8 +33,8 @@ function cancel() {
       <span>Name</span>
       <input v-model="draft.name" class="d-input" placeholder="e.g. Reporting readonly" />
       <span>User</span>
-      <input v-model="draft.user" class="d-input" :placeholder="redis ? 'empty = password only' : 'database user'" autocomplete="off" />
-      <span>Password</span>
+      <input v-model="draft.user" class="d-input" :placeholder="elastic ? 'empty = API key' : redis ? 'empty = password only' : 'database user'" autocomplete="off" />
+      <span>{{ apiKey ? "API key" : "Password" }}</span>
       <div class="d-col" style="gap: 3px">
         <PasswordInput
           v-model="draft.password"
@@ -38,10 +42,10 @@ function cancel() {
           autocomplete="new-password"
           :placeholder="draft.original ? (draft.original.hasPassword ? 'saved – type to replace' : 'none saved – type to set') : 'empty = no password'"
         />
-        <span class="d-muted d-caption">Saved in the {{ storeName() }}, used only by this app.</span>
+        <span class="d-muted d-caption"><template v-if="apiKey">The “encoded” key that Kibana shows once when it is created. </template>Saved in the {{ storeName() }}, used only by this app.</span>
       </div>
-      <span>Database</span>
-      <div class="d-col" style="gap: 3px">
+      <span v-if="!elastic">Database</span>
+      <div v-if="!elastic" class="d-col" style="gap: 3px">
         <input v-model="draft.database" class="d-input" :placeholder="draft.engine === 'postgresql' ? 'postgres' : draft.engine === 'mongodb' ? 'admin' : draft.engine === 'redis' ? '0' : 'optional'" />
         <span class="d-muted d-caption">{{
           draft.engine === "postgresql"

@@ -41,6 +41,7 @@ pub fn run(c: &mut Checks) {
     mariadb_dialect(c);
     clickhouse_sqlite_dialects(c);
     mongodb_redis(c);
+    elasticsearch(c);
     explain_statements(c);
     query_history(c);
     data_rules(c);
@@ -185,8 +186,9 @@ fn explain_statements(c: &mut Checks) {
     );
     c.expect(
         explain::statement("db.orders.find({})", DatabaseEngine::Mongodb).is_err()
-            && explain::statement("GET a", DatabaseEngine::Redis).is_err(),
-        "explain: not for MongoDB and Redis",
+            && explain::statement("GET a", DatabaseEngine::Redis).is_err()
+            && explain::statement("GET a/_search", DatabaseEngine::Elasticsearch).is_err(),
+        "explain: not for MongoDB, Redis and Elasticsearch",
     );
 }
 
@@ -297,6 +299,75 @@ fn mongodb_redis(c: &mut Checks) {
             )
             && crate::redis::key_bytes(&crate::redis::repr(key)) == key.to_vec(),
         "redis: own client – commands as bulk arrays, claimed sizes capped, keys read back byte for byte",
+    );
+}
+
+/// `Elasticsearch` (ADR 0084): requests of a closed list are parsed and built anew, scripts refused; data rules follow the
+/// mapping.
+fn elasticsearch(c: &mut Checks) {
+    use crate::elastic::{self, Cluster};
+    use crate::mongo::Doc;
+    use crate::structure_state::Names;
+    use molecp_core::data_rule::DataRule;
+    let es = DatabaseEngine::Elasticsearch;
+    let refused = [
+        "DELETE orders",
+        "POST orders/_doc/1 {\"a\": 1}",
+        "POST orders/_delete_by_query {}",
+        "GET orders/../_all/_search",
+        "GET other:orders/_search",
+        "GET orders/_search {\"pit\": {\"id\": \"x\"}}",
+        "GET orders/_search {\"query\": {\"\\u0073cript\": {}}}",
+        "GET orders/_search {\"runtime_mappings\": {}}",
+        "GET orders/_search {} DELETE orders",
+    ];
+    c.expect(
+        read_only::check_select(
+            "GET orders/_search\n{\"query\": {\"term\": {\"status\": \"paid\"}}}",
+            es,
+        )
+        .is_ok()
+            && refused.iter().all(|t| read_only::check(t, es).is_err()),
+        "elasticsearch: listed read requests only, no scripts, paths built by MoleCP",
+    );
+    c.expect(
+        elastic::parse("GET orders/_doc/..%2F_all")
+            .and_then(|r| r.http(1))
+            .is_ok_and(|h| h.path == "/orders/_doc/..%2F_all" && h.method == "GET"),
+        "elasticsearch: a document id never becomes part of the path",
+    );
+    let json = |t: &str| Doc::parse_plain(t).unwrap_or(Doc::Null);
+    let resolve = json(
+        "{\"indices\": [{\"name\": \"customers\", \"attributes\": [\"open\"]}], \"aliases\": [], \"data_streams\": []}",
+    );
+    let mapping = json(
+        "{\"customers\": {\"mappings\": {\"properties\": {\"email\": {\"type\": \"keyword\", \"copy_to\": \"all\"}, \
+         \"all\": {\"type\": \"text\"}, \"mail\": {\"type\": \"alias\", \"path\": \"email\"}, \"city\": {\"type\": \"keyword\"}, \
+         \"labels\": {\"type\": \"flattened\"}}}}}",
+    );
+    let rules: Vec<DataRule> = DataRule::parse_for("*->email", es).into_iter().collect();
+    let guard = Cluster::parse(&resolve, &resolve, &mapping)
+        .map(|c| crate::elastic_rules::ElasticGuard::new(&c, &rules, &Names::default()));
+    let ok = |body: &str| {
+        guard
+            .as_ref()
+            .is_ok_and(|g| g.statement(&format!("GET customers/_search {{query: {body}}}")).is_ok())
+    };
+    c.expect(
+        ok("{term: {city: 'Bonn'}}")
+            && [
+                "{term: {email: 'a'}}",
+                "{term: {'contact.email.keyword': 'a'}}",
+                "{term: {mail: 'a'}}",
+                "{match: {all: 'a'}}",
+                "{term: {labels: 'a'}}",
+                "{query_string: {query: 'a'}}",
+                "{multi_match: {query: 'a'}}",
+                "{terms: {city: {index: 'customers', id: '1', path: 'email'}}}",
+            ]
+            .iter()
+            .all(|q| !ok(q)),
+        "data rules: Elasticsearch – excluded fields, their copies and queries over unnamed fields are refused",
     );
 }
 

@@ -671,7 +671,7 @@ fn scope(
         DatabaseEngine::Mysql | DatabaseEngine::Mariadb | DatabaseEngine::Clickhouse | DatabaseEngine::Sqlite => {
             (tables.clone(), context.as_ref().map(|t| t.schema.clone()).or(database))
         }
-        DatabaseEngine::Mongodb | DatabaseEngine::Redis => return None,
+        DatabaseEngine::Mongodb | DatabaseEngine::Redis | DatabaseEngine::Elasticsearch => return None,
     };
     Some(Scope {
         context,

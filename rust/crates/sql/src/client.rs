@@ -362,6 +362,7 @@ pub fn is_access_denied(engine: DatabaseEngine, error: &str) -> bool {
         DatabaseEngine::Sqlite => false,
         DatabaseEngine::Mongodb => crate::mongo::is_access_denied(error),
         DatabaseEngine::Redis => crate::redis::is_access_denied(error),
+        DatabaseEngine::Elasticsearch => crate::elastic::is_access_denied(error),
     }
 }
 
@@ -396,8 +397,13 @@ pub fn unknown_name(engine: DatabaseEngine, error: &str) -> Option<UnknownName> 
             word_after(error, "no such table: "),
             word_after(error, "no such column: "),
         ),
+        DatabaseEngine::Elasticsearch => (crate::elastic::missing_index(error), None),
         DatabaseEngine::Mongodb | DatabaseEngine::Redis => (None, None),
     };
+    // index names contain dots
+    if let (DatabaseEngine::Elasticsearch, Some(name)) = (engine, table) {
+        return Some(UnknownName::Table(name.to_owned()));
+    }
     let last = |name: &str| {
         let part = name.rsplit('.').next().unwrap_or(name);
         let part = part.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '[' | ']'));
@@ -441,6 +447,7 @@ pub fn is_unknown_object(engine: DatabaseEngine, error: &str) -> bool {
         DatabaseEngine::Sqlite => error.contains("no such table"),
         // a missing collection is simply empty; Redis has no tables
         DatabaseEngine::Mongodb | DatabaseEngine::Redis => false,
+        DatabaseEngine::Elasticsearch => crate::elastic::missing_index(error).is_some(),
     }
 }
 

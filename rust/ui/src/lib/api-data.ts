@@ -128,11 +128,11 @@ import type { McpLogEntry, MonitorView, UpdateView } from "./api";
 
 /** SQL dialect of a Data source – MariaDB is "mysql" (ADR 0051), ClickHouse its own (ADR 0052); MongoDB requests and
  *  Redis commands are no SQL (ADR 0054). */
-export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis";
-/** MongoDB / Redis: no SQL editor features (completion, function help, Format, WHERE quick filters). */
-export const isNoSql = (engine: Engine | null | undefined) => engine === "mongodb" || engine === "redis";
+export type Engine = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "elasticsearch";
+/** MongoDB / Redis / Elasticsearch: no SQL editor features (completion, function help, Format, WHERE quick filters). */
+export const isNoSql = (engine: Engine | null | undefined) => engine === "mongodb" || engine === "redis" || engine === "elasticsearch";
 /** Badge of a Data server: MY / PG / SQL (engine of the forward, ADR 0027) */
-export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "sql" | "mcp" | "log";
+export type SourceKind = "mysql" | "postgresql" | "clickhouse" | "sqlite" | "mongodb" | "redis" | "elasticsearch" | "sql" | "mcp" | "log";
 export type ColumnKind = "integer" | "decimal" | "text" | "date" | "json" | "binary" | "enumeration" | "bool" | "other";
 
 export type TunnelStatus =

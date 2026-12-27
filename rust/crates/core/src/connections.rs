@@ -2033,10 +2033,10 @@ fn module(item: &Value) -> Result<Module, String> {
         }
         "database" => {
             let engine = str_of(item, "engine").ok_or(
-                "a database module needs an “engine” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis)",
+                "a database module needs an “engine” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis, elasticsearch)",
             )?;
             let engine = DatabaseEngine::from_raw(&lower(&engine)).ok_or_else(|| {
-                format!("unknown database engine “{engine}” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis)")
+                format!("unknown database engine “{engine}” (mysql, mariadb, postgresql, clickhouse, sqlite, mongodb, redis, elasticsearch)")
             })?;
             ModuleKind::Database(DatabaseModule {
                 name: name().unwrap_or_else(|| engine.as_str().to_owned()),
@@ -2855,6 +2855,22 @@ mod tests {
             )
             .contains("verify works only for PostgreSQL")
         );
+        // ADR 0084: the same for Elasticsearch, with index patterns as data rules
+        let elastic = |rest: &str| {
+            format!(
+                "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: elasticsearch\n\
+                 \x20     local-port: 48906\n{rest}"
+            )
+        };
+        assert!(bad(&elastic("      target: /run/es.sock\n")).contains("needs a target host:port"));
+        assert!(bad(&elastic("      target: e:9200\n      tls: verify\n")).contains("only for PostgreSQL"));
+        assert!(bad(&elastic("      target: e:9200\n      protocol: http\n")).contains("only for ClickHouse"));
+        assert!(
+            bad(&elastic("      target: e:9200\n      exclude:\n        - \"a b\"\n")).contains("invalid data rule")
+        );
+        let ok = elastic("      target: e:9200\n      tls: require\n      exclude:\n        - \"*->email\"\n");
+        let source = &servers_of(&ok).unwrap()[0].database_sources()[0];
+        assert_eq!(source.engine, DatabaseEngine::Elasticsearch);
         let servers = servers_of(
             "- name: a\n  host: h\n  modules:\n    - type: database\n      engine: mongodb\n      local-port: 48903\n\
              \x20     target: m:27017\n    - type: database\n      engine: redis\n      local-port: 48904\n\

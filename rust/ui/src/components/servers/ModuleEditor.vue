@@ -68,6 +68,7 @@ const databaseTargets = {
   sqlite: "",
   mongodb: "127.0.0.1:27017",
   redis: "127.0.0.1:6379",
+  elasticsearch: "127.0.0.1:9200",
 } as const;
 /** A connection without host: a SQLite file on this computer (ADR 0052). */
 const onThisComputer = computed(() => !props.draft.host.trim());
@@ -120,10 +121,18 @@ function engine(v: DraftEngine) {
   if (!m.value.name || m.value.name === old || m.value.name === (old === "postgresql" ? "postgres" : old)) m.value.name = v === "postgresql" ? "postgres" : v;
   // the MySQL / MariaDB clients cannot check the certificate through the tunnel (ADR 0047)
   if (v !== "postgresql" && m.value.tls === "verify") m.value.tls = "require";
+  // a new Elasticsearch 8 speaks HTTPS only (ADR 0084)
+  if (v === "elasticsearch") m.value.tls = "require";
+  else if (old === "elasticsearch") m.value.tls = "prefer";
   cs.touch();
 }
 const tlsTip =
   "Encryption between the server side of the tunnel and the database. Cloud databases (Amazon RDS, Azure Database) usually demand it: required = no connection without TLS. Check certificate (PostgreSQL, host:port target): the certificate must name the target host and be signed by a CA your system trusts.";
+const tls = computed(() =>
+  m.value.engine === "elasticsearch"
+    ? { prefer: "off (http)", require: "on (https)", tip: "What Elasticsearch speaks on its port: https since version 8 (the default), http when security or TLS is switched off there. The certificate is not checked – behind the tunnel the app only sees 127.0.0.1." }
+    : { prefer: "when offered", require: "required", tip: tlsTip },
+);
 </script>
 
 <template>
@@ -273,11 +282,16 @@ const tlsTip =
 
     <template v-else-if="module.type === 'database'">
       <FormRow v-if="!onThisComputer" label="Engine">
-        <Segmented
-          :model-value="module.engine"
-          :options="[{ value: 'mysql', label: 'MySQL' }, { value: 'mariadb', label: 'MariaDB' }, { value: 'postgresql', label: 'PostgreSQL' }, { value: 'clickhouse', label: 'ClickHouse' }, { value: 'sqlite', label: 'SQLite' }, { value: 'mongodb', label: 'MongoDB' }, { value: 'redis', label: 'Redis' }]"
-          @update:model-value="engine($event as DraftEngine)"
-        />
+        <select :value="module.engine" class="short" aria-label="Engine" @change="engine(($event.target as HTMLSelectElement).value as DraftEngine)">
+          <option value="mysql">MySQL</option>
+          <option value="mariadb">MariaDB</option>
+          <option value="postgresql">PostgreSQL</option>
+          <option value="clickhouse">ClickHouse</option>
+          <option value="sqlite">SQLite</option>
+          <option value="mongodb">MongoDB</option>
+          <option value="redis">Redis</option>
+          <option value="elasticsearch">Elasticsearch</option>
+        </select>
       </FormRow>
       <FormRow label="Name"><input v-model="module.name" placeholder="e.g. mysql" class="short" /></FormRow>
       <template v-if="module.engine === 'sqlite' && onThisComputer">
@@ -342,7 +356,7 @@ const tlsTip =
         <FormRow label="Forward">
           <input v-model="module.localPort" placeholder="33059" class="port" v-tip="'Local port'" />
           <Icon name="arrowRight" class="muted" />
-          <input v-model="module.target" :placeholder="module.engine === 'clickhouse' ? (module.clickhouseHttp ? 'host:8123' : 'host:9000') : '/var/run/mysqld/mysqld.sock or host:port'" class="grow" />
+          <input v-model="module.target" :placeholder="module.engine === 'clickhouse' ? (module.clickhouseHttp ? 'host:8123' : 'host:9000') : module.engine === 'elasticsearch' ? 'host:9200' : '/var/run/mysqld/mysqld.sock or host:port'" class="grow" />
         </FormRow>
       </template>
       <FormRow label="Use">
@@ -359,7 +373,7 @@ const tlsTip =
           <textarea v-model="module.dataRules" rows="3" :placeholder="hints.placeholder" v-tip="hints.tip" @input="cs.touch()" />
         </FormRow>
         <FormRow v-if="module.engine !== 'redis' || module.reviewNewColumns" label="">
-          <label class="check" v-tip="'Strict: AI assistants see no new table or column until you allowed it. Without it, new ones wait only after an excluded one has disappeared'"><input v-model="module.reviewNewColumns" type="checkbox" @change="cs.touch()" /> New {{ module.engine === "mongodb" ? "collections" : "tables and columns" }} wait for my review</label>
+          <label class="check" v-tip="'Strict: AI assistants see no new table or column until you allowed it. Without it, new ones wait only after an excluded one has disappeared'"><input v-model="module.reviewNewColumns" type="checkbox" @change="cs.touch()" /> New {{ module.engine === "mongodb" ? "collections" : module.engine === "elasticsearch" ? "indexes and fields" : "tables and columns" }} wait for my review</label>
         </FormRow>
         <span v-if="module.dataRules.trim() || module.reviewNewColumns" class="muted small hint">This prevents accidental access.<template v-if="module.engine !== 'sqlite'"> The safest protection is a database user that may read only what it should – AI Assistants → Data Catalog → ⋯ → Copy {{ ruleWords(module.engine).access }}.</template></span>
       </template>
@@ -370,10 +384,10 @@ const tlsTip =
         <span v-if="testResult" :class="testResult.ok ? 'green' : 'red'" class="small selectable">{{ testResult.text }}</span>
       </FormRow>
       <FormRow v-if="module.engine !== 'sqlite'" label="TLS">
-        <select v-model="module.tls" class="short" v-tip="tlsTip">
-          <option value="prefer">when offered</option>
-          <option value="require">required</option>
-          <option value="verify" :disabled="module.engine !== 'postgresql'">required + check certificate</option>
+        <select v-model="module.tls" class="short" v-tip="tls.tip">
+          <option value="prefer">{{ tls.prefer }}</option>
+          <option value="require">{{ tls.require }}</option>
+          <option v-if="module.engine !== 'elasticsearch'" value="verify" :disabled="module.engine !== 'postgresql'">required + check certificate</option>
         </select>
       </FormRow>
     </template>

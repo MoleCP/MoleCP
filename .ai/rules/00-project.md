@@ -70,7 +70,7 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `core/src/ssh_import.rs` | "Import from ~/.ssh/config": `Host` blocks → connections (plain login settings, `ProxyJump` → `via`, `LocalForward` → forwards; never commands) |
 | `core/src/monitor.rs` | Monitor, pure (ADR 0058): `monitors.yaml` model / reader / writer (checks and folders as untrusted input), rules → level, visible HTML text, certificate dates from curl's `%{certs}`, export, import review + merge (new checks paused) |
 | `core/src/api_rule.rs` | Rules of API modules (ADR 0060): `exclude` / `include` entries – operationId, `METHOD /path` with `*` / `**` / `{x}`, `tag:name` – parsed once, shared by the connections check and `molecp-api` |
-| `core/src/data_rule.rs` | Data rules for AI assistants (ADR 0083): grammar of `exclude` (`schema.table[.column]`, `*`; Redis `KeyRule`: `session:*`, `user:*->field`) and `exclude-fields`, what a change loosens, rules kept in AI proposals, keys that follow renamed modules |
+| `core/src/data_rule.rs` | Data rules for AI assistants (ADR 0083): grammar of `exclude` (`schema.table[.column]`, `*`; Redis `KeyRule`: `session:*`, `user:*->field`; Elasticsearch `parse_for`: `customers-*`, `*->email`) and `exclude-fields`, what a change loosens, rules kept in AI proposals, keys that follow renamed modules |
 | `core/src/log_format.rs` | Log modules (ADR 0062): `LogFormat`, csv delimiter, field names, time layouts (`%Y %m %d …`), the `pattern` parser (`{field}`, `{field:quoted}`, `{field:%layout}`), table names, log path rule – shared by the connections check and `molecp-logs` |
 | `core/src/search.rs` | Search texts of filter/search fields: `|` alternatives, phrase or words per field (`SearchQuery`; the web view's twin is `lib/search.ts`) |
 | `core/src/text.rs` | String helpers with exactly defined whitespace/line semantics (golden output depends on them) |
@@ -125,6 +125,8 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `sql/src/client.rs` | Pure parts of the database clients (argument lists, read-only wrapper) |
 | `sql/src/sqlite.rs` | `SQLite` scripts and output (ADR 0052): row limit, `-readonly -safe` arguments, ascii-mode parser, batch text, the `process: auto` probe (`ServerProbe`) |
 | `sql/src/mongo.rs` | `MongoDB` requests (ADR 0054): shell-syntax parser, the read-only check (no JavaScript, `$where`/`$out`/…), ordered documents (`Doc`), the fixed mongosh script, documents → rows, sampled fields, indexes |
+| `sql/src/elastic.rs` | `Elasticsearch` requests (ADR 0084): Dev Tools text → `Request` of a closed list → method, path and body built anew, scripts refused; answers and aggregations → rows, mapping → fields, tables of the catalog (aliases, data streams, series), errors |
+| `sql/src/elastic_rules.rs` | Data rules of Elasticsearch (ADR 0084): query and aggregation types a request may use, fields that hand a value on (`copy_to`, alias, runtime), excluded fields taken out of the hits, role text |
 | `sql/src/redis.rs` | `Redis` commands (ADR 0054): redis-cli word splitting + re-quoting, the read command allowlist, replies → rows, key browser helpers (SCAN, groups, previews) |
 | `sql/src/resp.rs` | RESP2/RESP3 codec of the own Redis client (ADR 0054 addendum 2026-12-14): commands as bulk arrays, replies with sizes capped by the answer limit and a depth limit |
 | `sql/src/text.rs` | String helpers of the crate |
@@ -224,13 +226,13 @@ Crate responsibilities and what a crate must not contain: `25-rust.md` → Archi
 | `engine/src/hooks.rs` | What the managers need from `molecp-auth` |
 | `data/src/lib.rs` | Database and MCP parts root |
 | `data/src/app_update.rs` | Update check (ADR 0057): GitHub release list over the system curl at launch + daily, state for Settings → General / panel – only suggests, never downloads |
-| `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, ClickHouse over HTTP with curl, mongosh script, redis-cli for TLS), the `Wire` a module uses |
+| `data/src/db.rs` | Database connection of a server, client processes (MySQL/PostgreSQL/ClickHouse read-only transaction, ClickHouse and Elasticsearch over HTTP with curl, mongosh script, redis-cli for TLS), the `Wire` a module uses |
 | `data/src/redis_client.rs` | Own Redis client (ADR 0054 addendum 2026-12-14): TCP to the tunnel port, `HELLO 3` / `AUTH` login, `SELECT`, deadline and byte cap – the password only on the socket |
 | `data/src/data_rules.rs` | Data rules with I/O (ADR 0083): rules of a database (connection + device), structure read before a statement, confirmed state in `data-rules/`, catalog / keys / glossary without excluded names |
 | `data/src/sqlite.rs` | `SQLite` modules (ADR 0052): read on the server or a cached encrypted copy (`auto`: probe once per app run, copy as fallback), local files |
 | `data/src/mongo_session.rs` | `mongosh` kept open while the module's tunnel is connected (ADR 0054 addendum): one shell per tunnel + login, login over stdin, ended on disconnect / lock / quit; its private home folder (no logs, no telemetry) |
-| `data/src/nosql.rs` | `MongoDB` / `Redis` beyond single requests (ADR 0054): catalog, structure, Redis key browser and count |
-| `data/src/logins.rs` | Personal database logins (ADR 0019); user check (Redis: empty = `default`) |
+| `data/src/nosql.rs` | `MongoDB` / `Redis` / `Elasticsearch` beyond single requests (ADR 0054, 0084): catalog, structure, Redis key browser and count |
+| `data/src/logins.rs` | Personal database logins (ADR 0019); user check (Redis: empty = `default`, Elasticsearch: empty = the password is an API key) |
 | `data/src/query_history.rs` | Query history file: record a run, list, remove, clear, switch off, closed by a reset; an unreadable file is never overwritten |
 | `data/src/task_hooks.rs` | End of a task reported by coding agents (ADR 0076): hook files per agent, the `--agent-hook` command, which session a hook belongs to (processes above hook and relay) |
 | `data/src/browser.rs` / `data/src/store.rs` | Data tab backend; state shared by all Data windows |

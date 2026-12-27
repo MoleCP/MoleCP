@@ -582,8 +582,9 @@ pub async fn database_login_save(
     assign_to: Option<String>,
 ) -> CmdResult<DatabaseLogin> {
     blocking(app, move |core, _| {
-        let redis = molecp_data::logins::only_redis(core.data.app.as_ref(), login.id.as_deref(), assign_to.as_deref());
-        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, redis)?;
+        let empty =
+            molecp_data::logins::empty_user_of(core.data.app.as_ref(), login.id.as_deref(), assign_to.as_deref());
+        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, empty)?;
         let name = single_line(&login.name, "Name")?;
         let database = single_line(&login.database, "Database")?;
         let settings = core.settings();
@@ -649,8 +650,8 @@ pub async fn database_login_test(
         let info = core.data.app.as_ref();
         let (entry, source) =
             db::find_source(info, &server).ok_or_else(|| format!("Unknown database server “{server}”"))?;
-        let redis = source.engine == molecp_core::models::DatabaseEngine::Redis;
-        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, redis)?;
+        let empty = molecp_data::logins::empty_user(source.engine);
+        let user = molecp_data::logins::checked_user(&single_line(&login.user, "User")?, empty)?;
         let database = single_line(&login.database, "Database")?;
         let password = match (password, &login.id) {
             (Some(typed), _) => Some(typed),
