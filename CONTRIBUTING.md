@@ -23,7 +23,7 @@ cd rust/ui && npm run dev                              # UI in the browser again
 
 `rust/cargo` is a thin wrapper (keg-only rustup on macOS, build folder outside the project). Release builds:
 `rust/build.sh` (full build of every platform this machine can build), `rust/build.sh --macos` / `--linux` for one
-platform. Releases on GitHub: push a tag `v<version>` – `.github/workflows/release.yml` builds every platform with
+platform; `MOLECP_UPDATE_CHECK=off` builds the app without the update check. Releases on GitHub: push a tag `v<version>` – `.github/workflows/release.yml` builds every platform with
 `rust/build.sh` and creates a draft release (ADR 0038). End-to-end tests: `testenv/` (see its README).
 
 ## Pull requests

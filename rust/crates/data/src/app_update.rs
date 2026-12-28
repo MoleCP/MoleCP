@@ -27,6 +27,8 @@ const TICK: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateView {
+    /// This build has no update check (`MOLECP_UPDATE_CHECK=off`, ADR 0057 addendum) – nothing is ever asked or shown.
+    pub off_in_build: bool,
     /// The version of this build (`0.13.0`).
     pub current: String,
     pub checking: bool,
@@ -148,6 +150,8 @@ struct Inner {
 }
 
 pub struct AppUpdate {
+    /// `false`: built without the update check – no worker, no request, whatever the settings say.
+    in_build: bool,
     current: Version,
     package: Option<Package>,
     /// The `.app` folder this copy runs from (macOS) – the new copy replaces it there.
@@ -173,8 +177,8 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl AppUpdate {
     /// `version` = this build's package version (`CARGO_PKG_VERSION`). The package (disk image, AppImage, .deb) is
-    /// detected from the running system.
-    pub fn new(version: &str) -> Self {
+    /// detected from the running system. `in_build` = `false` for a build without the update check.
+    pub fn new(version: &str, in_build: bool) -> Self {
         let appimage = std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
         let package = Package::detect(std::env::consts::OS, std::env::consts::ARCH, appimage);
         Self::with(
@@ -184,17 +188,20 @@ impl AppUpdate {
                 patch: 0,
             }),
             package,
+            in_build,
         )
     }
 
-    fn with(current: Version, package: Option<Package>) -> Self {
+    fn with(current: Version, package: Option<Package>, in_build: bool) -> Self {
         let exe = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
         Self {
+            in_build,
             current,
             package,
             bundle: exe.as_deref().and_then(update::app_bundle).map(str::to_owned),
             inner: Mutex::new(Inner {
                 view: UpdateView {
+                    off_in_build: !in_build,
                     current: current.to_string(),
                     ..UpdateView::default()
                 },
@@ -235,6 +242,9 @@ impl AppUpdate {
 
     /// "Check Now" / the setting was switched on: the worker checks at its next wake-up (right away).
     pub fn request(&self) {
+        if !self.in_build {
+            return;
+        }
         locked(&self.inner).requested = true;
         self.wake.notify_all();
     }
@@ -245,6 +255,7 @@ impl AppUpdate {
             let mut inner = locked(&self.inner);
             inner.offer = None;
             inner.view = UpdateView {
+                off_in_build: !self.in_build,
                 current: self.current.to_string(),
                 ..UpdateView::default()
             };
@@ -261,7 +272,11 @@ impl AppUpdate {
 
     /// Starts the worker thread: checks after the launch delay and then daily while `enabled()` (Settings → General →
     /// "Check for new versions", default on), and on every [`request`](Self::request). Ends with the last `Arc`.
+    /// A build without the update check starts no worker at all.
     pub fn start(self: &Arc<Self>, enabled: impl Fn() -> bool + Send + 'static) {
+        if !self.in_build {
+            return;
+        }
         let weak: Weak<Self> = Arc::downgrade(self);
         std::thread::spawn(move || {
             loop {
@@ -439,6 +454,7 @@ mod tests {
                 patch: 0,
             },
             Some(Package::MacDmg),
+            true,
         );
         let offer = Offer {
             version: Version {
@@ -452,5 +468,20 @@ mod tests {
         };
         let available = check.available(&offer);
         assert!(available.file_name.is_none() && available.platform.is_none() && available.install_hint.is_none());
+    }
+
+    #[test]
+    fn a_build_without_the_check_never_asks() {
+        let check = Arc::new(AppUpdate::new("0.13.0", false));
+        assert!(check.view().off_in_build && !AppUpdate::new("0.13.0", true).view().off_in_build);
+        check.start(|| true);
+        check.request();
+        // no worker holds the check, and "Check Now" leaves nothing to do
+        assert_eq!(Arc::weak_count(&check), 0);
+        assert!(!locked(&check.inner).requested);
+        check.clear();
+        let view = check.view();
+        assert!(view.off_in_build && !view.checking && view.available.is_none());
+        assert!(check.link(Link::Download).is_none() && check.link(Link::ReleasePage).is_none());
     }
 }

@@ -672,6 +672,9 @@ async fn open_update(app: AppHandle, target: String) -> CmdResult<()> {
 /// The What's new window, opened by the user (panel link, Settings → General) – with focus.
 #[tauri::command]
 async fn open_update_window(app: AppHandle) -> CmdResult<()> {
+    if !crate::commands::update_check_in_build() {
+        return Err("This build has no update check.".to_owned());
+    }
     let handle = app.clone();
     blocking(app, move |_| windows::open_update_window(&handle, true)).await
 }

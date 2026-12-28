@@ -14,6 +14,8 @@
 #   --keep-build               keep rust/ui/node_modules (~100 MB, the project lives in a synced folder) – removed otherwise
 #   --clean                    macOS: empty the build cache first (cargo clean of this variant) – everything is compiled again
 #   MOLECP_BUILD_TIME="YYYY-MM-DD HH:MM"   build time in UTC shown in Settings → Version (default: now)
+#   MOLECP_UPDATE_CHECK=off   app without the check for new versions, for organizations that hand out their own builds
+#                             (default: on – ADR 0057 addendum)
 # --macos, --linux and --windows can be combined. Unknown options exit with code 2.
 # Helpers (molecp-askpass, molecp-cli) are bundled next to the app binary (Contents/MacOS) and signed with it.
 # Nothing is installed – see .ai/rules/10-workflow.md (quit the app, replace it, start it in the background).
@@ -31,7 +33,7 @@ for arg in "$@"; do
         --native) NATIVE=1; MACOS=1 ;;
         --keep-build) KEEP_BUILD=1 ;;
         --clean) CLEAN=1 ;;
-        -h|--help) sed -n '2,19p' "$HERE/build.sh"; exit 0 ;;
+        -h|--help) sed -n '2,21p' "$HERE/build.sh"; exit 0 ;;
         *) echo "Unknown option $arg (see rust/build.sh --help)"; exit 2 ;;
     esac
 done
@@ -55,6 +57,10 @@ BUILD_TIME="${MOLECP_BUILD_TIME:-$(date -u '+%Y-%m-%d %H:%M')}"
 [[ "$BUILD_TIME" == [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9] ]] \
     || { echo "MOLECP_BUILD_TIME: expected YYYY-MM-DD HH:MM (UTC)"; exit 2; }
 BUILD_TIME+=" UTC"   # the text the app shows
+# Checked here as well as in crates/app/build.rs: a typo stops before anything is built.
+UPDATE_CHECK="${MOLECP_UPDATE_CHECK:-on}"
+[[ "$UPDATE_CHECK" == (on|off) ]] || { echo "MOLECP_UPDATE_CHECK: on or off"; exit 2; }
+[[ "$UPDATE_CHECK" == on ]] || echo "Building without the update check (MOLECP_UPDATE_CHECK=off)"
 mkdir -p release
 # A full build starts from an empty release folder: a skipped platform must not leave an old package next to new ones.
 (( FULL )) && find release -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -76,7 +82,7 @@ build_macos() {
         BUNDLE_TARGET=universal-apple-darwin
     fi
     export MACOSX_DEPLOYMENT_TARGET=14.0
-    export MOLECP_BUILD_TIME="$BUILD_TIME"
+    export MOLECP_BUILD_TIME="$BUILD_TIME" MOLECP_UPDATE_CHECK="$UPDATE_CHECK"
     if (( CLEAN )); then cargo clean; fi   # only the build cache of this variant (CARGO_TARGET_DIR)
 
     # 1. Frontend (npm replaces a symlinked node_modules with a real folder, so it lives in ui/ during the build only)
@@ -159,12 +165,12 @@ build_linux_arch() {
     else rm -f release/*_arm64.deb(N) release/*_aarch64.AppImage(N); fi
     # The frontend is built from a copy inside the container: ui/node_modules may be a symlink to the Mac's cache and
     # must not be replaced by Linux packages in the synced project folder.
-    # The build time is handed in as $1 – one value for every platform of the run.
+    # The build time ($1) and the update check switch ($4) are handed in – one value for every platform of the run.
     env "${platform_env[@]}" docker/linux.sh sh -c '
         set -e
         rm -rf /tmp/ui && mkdir -p /tmp/ui && tar -C ui --exclude node_modules --exclude dist -cf - . | tar -C /tmp/ui -xf -
         (cd /tmp/ui && npm ci --no-audit --no-fund && npm run build)
-        export MOLECP_BUILD_TIME="${1:?build time}"
+        export MOLECP_BUILD_TIME="${1:?build time}" MOLECP_UPDATE_CHECK="${4:?update check}"
         triple="$(rustc -vV | sed -n "s/^host: //p")"
         cargo build --release --locked -p molecp-askpass -p molecp-cli
         mkdir -p crates/app/binaries
@@ -175,7 +181,7 @@ build_linux_arch() {
         mkdir -p /src/rust/release && cp /target/release/bundle/deb/*.deb /target/release/bundle/appimage/*.AppImage /src/rust/release/
         # the container runs as root: hand the files to the calling user (on Linux hosts they were root-owned)
         chown "$2:$3" /src/rust/release/*.deb /src/rust/release/*.AppImage /src/rust/crates/app/binaries/*
-    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)"
+    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)" "$UPDATE_CHECK"
     echo "Built Linux $arch packages in rust/release/"
 }
 
@@ -216,7 +222,7 @@ build_windows() {
         set -e
         rm -rf /tmp/ui && mkdir -p /tmp/ui && tar -C ui --exclude node_modules --exclude dist -cf - . | tar -C /tmp/ui -xf -
         (cd /tmp/ui && npm ci --no-audit --no-fund && npm run build)
-        export MOLECP_BUILD_TIME="${1:?build time}"
+        export MOLECP_BUILD_TIME="${1:?build time}" MOLECP_UPDATE_CHECK="${4:?update check}"
         target=x86_64-pc-windows-gnu
         cargo build --release --locked -p molecp-askpass -p molecp-cli --target "$target"
         mkdir -p crates/app/binaries
@@ -226,7 +232,7 @@ build_windows() {
             --config "{\"build\":{\"frontendDist\":\"/tmp/ui/dist\"},\"bundle\":{\"externalBin\":[\"binaries/molecp-askpass\",\"binaries/molecp-cli\"]}}"
         mkdir -p /src/rust/release && cp /target/$target/release/bundle/nsis/*-setup.exe /src/rust/release/
         chown "$2:$3" /src/rust/release/*-setup.exe /src/rust/crates/app/binaries/*
-    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)"
+    ' sh "$BUILD_TIME" "$(id -u)" "$(id -g)" "$UPDATE_CHECK"
     echo "Built the Windows x64 installer in rust/release/"
 }
 

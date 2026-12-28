@@ -380,6 +380,9 @@ pub fn collect(core: &AppCore) -> String {
             std::env::consts::OS
         ),
     ];
+    if !crate::commands::update_check_in_build() {
+        lines.push("Update check: not in this build".to_owned());
+    }
     setup(core, &mut lines);
     let snapshot = core.engine.snapshot();
     let logs = connections(core, &snapshot, &mut lines);

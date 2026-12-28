@@ -7,6 +7,9 @@ entries are sorted by build date, newest first.
 
 ### Build 2026-12-27
 
+- **Own builds without the update check** – organizations that build MoleCP themselves can leave out the check for new versions
+  (`MOLECP_UPDATE_CHECK=off rust/build.sh`), so their users are not offered a version nobody there has reviewed. Settings →
+  General → Updates then says that updates come from whoever provided the app. The releases on GitHub keep the check.
 - **Elasticsearch** – a new engine for database modules (Elasticsearch 8), read-only and without anything to install. The Data page
   shows indexes, aliases and data streams as tables: filter with text like `status:paid AND total:>10` or a query clause, sort,
   page, count, export (up to 10,000 documents). In a query tab write requests as in Kibana's Dev Tools; aggregations become

@@ -262,6 +262,8 @@ export type SettingsTab = "general" | "logins" | "network" | "tools";
 
 /** Update check (ADR 0057): newer regular GitHub release than this build. Links stay in Rust (`open_update`). */
 export interface UpdateView {
+  /** Built without the update check (MOLECP_UPDATE_CHECK=off, ADR 0057 addendum): only a note in Settings */
+  offInBuild: boolean;
   /** This build's package version ("0.13.0") */
   current: string;
   checking: boolean;

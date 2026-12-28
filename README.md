@@ -368,6 +368,18 @@ rust/build.sh                             # packages for every platform this mac
 Start with [`CONTRIBUTING.md`](CONTRIBUTING.md). Project rules, plans and decision records are in [`.ai/`](.ai/),
 known errors and their fixes in [troubleshooting](.ai/troubleshooting.md).
 
+### Builds for your organization
+
+MoleCP suggests new releases from this repository. If you hand out your own, reviewed builds, leave that out:
+
+```bash
+MOLECP_UPDATE_CHECK=off rust/build.sh
+```
+
+Such a build never asks GitHub for new versions, and no user setting switches the check back on. Settings → General →
+Updates says that updates come from whoever provided the app. Your users then do not hear about security fixes from MoleCP
+either: follow the releases yourself (on GitHub **Watch → Custom → Releases**) and hand out new builds.
+
 ## License
 
 [MIT](LICENSE) © 2026 Danny Meyer and the MoleCP contributors

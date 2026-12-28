@@ -203,7 +203,10 @@ async function copyDiagnostics() {
       <span v-if="projectError" class="red">{{ projectError }}</span>
       <img class="logo" :src="logoUrl" alt="MoleCP logo" draggable="false" />
     </SettingsRow>
-    <SettingsRow label="Updates">
+    <SettingsRow v-if="update?.offInBuild" label="Updates">
+      <span class="muted">This build does not check for new versions. You get updates from whoever gave you MoleCP.</span>
+    </SettingsRow>
+    <SettingsRow v-else label="Updates">
       <label class="check" v-tip="'Asks github.com for published releases at launch and once a day – nothing is downloaded or installed by itself. Beta builds and pre-releases are not offered.'">
         <input type="checkbox" :checked="s.updateCheck" @change="toggleUpdateCheck" />
         Check for new versions

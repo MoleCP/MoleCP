@@ -625,11 +625,12 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
     // remote MCP servers (ADR 0034) and the update check (ADR 0057): curl is the HTTP transport – macOS ships it,
     // Linux has it in most installs
     // and Monitor (ADR 0058)
+    let update_check = settings.update_check && crate::commands::update_check_in_build();
     if usage.remote_mcp
         || usage.api
         || usage.clickhouse_http
         || usage.elasticsearch
-        || settings.update_check
+        || update_check
         || settings.monitor_enabled
     {
         let mut uses = Vec::new();
@@ -648,7 +649,7 @@ fn needed(usage: Usage, settings: &Settings, ctx: &Context) -> Vec<Requirement> 
         if settings.monitor_enabled {
             uses.push("Monitor (web page checks)");
         }
-        if settings.update_check {
+        if update_check {
             uses.push(if uses.is_empty() {
                 "update check (Settings → General)"
             } else {

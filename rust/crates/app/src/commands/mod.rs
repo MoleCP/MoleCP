@@ -60,6 +60,12 @@ pub fn display_version() -> String {
     RELEASE_STAGE.to_owned()
 }
 
+/// Does this build contain the update check (ADR 0057 addendum)? `MOLECP_UPDATE_CHECK=off` at build time leaves it
+/// out; the user's `updateCheck` setting cannot bring it back.
+pub fn update_check_in_build() -> bool {
+    env!("MOLECP_UPDATE_CHECK") != "off"
+}
+
 #[tauri::command]
 pub fn app_info(app: AppHandle) -> AppInfo {
     let build_time = env!("MOLECP_BUILD_TIME");
