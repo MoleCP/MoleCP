@@ -545,6 +545,28 @@ fn ai_access(c: &mut Checks) {
             && l.views().is_empty(),
         "ai access: a mode chosen in the dialog counts for its connections, the user can end it",
     );
+
+    let mut l = ledger(AskMode::Once);
+    let before = allowed(l.check(A, &open, false, 0));
+    l.note_use(A, None, &open, 0);
+    l.end_connection("db1");
+    let asks = l.check(A, &open, false, 1) == Check::Ask;
+    l.allow(A, None, &open, AskMode::Once, 2);
+    c.expect(
+        before && asks && allowed(l.check(A, &open, false, 3)) && l.check(B, &open, false, 3) == Check::Ask,
+        "ai access: after the user ended it, ask once asks again although the tunnel is open",
+    );
+
+    let mut l = ledger(AskMode::Once);
+    l.refuse(A, &closed, Refusal::Session, 0);
+    let held = l.refused_for_session(A, &closed.key);
+    l.forget_refusals("db2");
+    let other = l.check(A, &closed, false, 1) == Check::Denied(Denied::Session);
+    l.forget_refusals("db1");
+    c.expect(
+        held && other && l.check(A, &closed, false, 1) == Check::Ask,
+        "ai access: the user can let an assistant ask again for one connection",
+    );
 }
 
 #[cfg(test)]
@@ -553,7 +575,7 @@ mod tests {
     fn self_test_passes() {
         let mut c = molecp_core::check::Checks::default();
         super::run(&mut c);
-        assert_eq!(c.results.len(), 46);
+        assert_eq!(c.results.len(), 48);
         assert!(c.failures().is_empty(), "{:?}", c.failures());
     }
 }

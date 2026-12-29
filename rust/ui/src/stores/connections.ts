@@ -276,6 +276,9 @@ export const useConnections = defineStore("connections", () => {
     hostKeyMark.value = { connection, field };
   }
 
+  /** "Compare in Versions…" of the Activity page: the Connections page opens the versions once it shows. */
+  const versionsWanted = ref(false);
+
   /** Database module whose login to show (a denied login led here – ADR 0077); cleared once a login is chosen. */
   const loginMark = ref<{ connection: string; module: string } | null>(null);
 
@@ -558,7 +561,7 @@ export const useConnections = defineStore("connections", () => {
     }
     message.value = {
       title: "Connections changed",
-      text: `${reason === "restore" ? "An earlier version of the connections was restored" : "An AI assistant's proposal was applied"} while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.`,
+      text: `${reason === "restore" ? "An earlier version of the connections was restored" : reason === "undo" ? "A change by an AI assistant was undone or applied again" : "An AI assistant's proposal was applied"} while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.`,
     };
   }
 
@@ -585,7 +588,7 @@ export const useConnections = defineStore("connections", () => {
 
   return {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
-    hostKeyMark, markHostKey, loginMark,
+    hostKeyMark, markHostKey, loginMark, versionsWanted,
     jumpAliases, allGroups, allTeams, teamFilter, unassignedCount, renameTeam,
     reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, restoreVersion, undoable, pin,

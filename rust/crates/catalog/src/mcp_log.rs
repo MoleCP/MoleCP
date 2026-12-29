@@ -3,8 +3,9 @@
 //! error text (capped, without the team rules the MCP process puts in front – user, 2026-11-29: errors belong in the
 //! log). File I/O, live events and call ids are in `molecp_data::mcp_log`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use molecp_core::search::SearchQuery;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -146,7 +147,37 @@ pub struct Entry {
     /// Time the call waited for a free place (limits of parallel calls) before it ran – part of `ms`.
     #[serde(default, rename = "waitedMs", skip_serializing_if = "Option::is_none")]
     pub waited_ms: Option<u64>,
+    /// The user's task this call belongs to: Unix ms of the last report of the coding agent's hook (ADR 0076, 0087).
+    /// `None` = the client did not report one – such calls are grouped by session, never by pauses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<i64>,
+    /// The connection the target belongs to (its name) – what "End Access" and "Block" act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// An applied configuration change with the item before and after it (ADR 0087).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<Box<Change>>,
 }
+
+/// A configuration change the user applied: one item in its file format – these files hold no login values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// `connections`, `monitor`, `glossary`.
+    pub area: String,
+    /// The item's id (the term of a glossary entry).
+    pub item: String,
+    /// Empty = the change added the item.
+    pub before: String,
+    pub after: String,
+}
+
+/// Client name of what the user did on the Activity page (undo of a change); its session is 0.
+pub const USER: &str = "You";
+/// Tools of the user's own entries.
+pub const UNDO_TOOL: &str = "undo_change";
+pub const REDO_TOOL: &str = "apply_again";
+/// Detail of such an entry: the id of the assistant's call it belongs to.
+pub const UNDOES_DETAIL: &str = "of call";
 
 impl Entry {
     /// A new running call: kind, target and request come from the tool's arguments ([`describe`]).
@@ -169,7 +200,47 @@ impl Entry {
             batch: None,
             part: None,
             waited_ms: None,
+            task: None,
+            connection: None,
+            change: None,
         }
+    }
+
+    /// Something the user did on the Activity page itself – finished, no assistant's call.
+    pub fn by_user(id: String, time: i64, tool: &str, target: &str) -> Self {
+        let mut entry = Self::start(id, time, USER.to_owned(), 0, tool, &Value::Null);
+        entry.kind = Kind::Config;
+        entry.set_target(target);
+        entry.finish(None, 0, None);
+        entry
+    }
+
+    /// Not OK (denied and rejected ones too) – what the red badge and the filter "Problems" count.
+    pub fn is_problem(&self) -> bool {
+        !matches!(self.status, Status::Running | Status::Ok | Status::Cancelled)
+    }
+
+    /// The client's name as the Activity page shows it.
+    pub fn client_title(&self) -> &str {
+        if self.client.is_empty() {
+            "AI assistant"
+        } else {
+            &self.client
+        }
+    }
+
+    /// Key of the target in filters and the overview: `<kind>:<target>`, one for all catalog calls (`targetKey` in
+    /// `stores/mcpActivity.ts`).
+    pub fn target_key(&self) -> String {
+        if self.kind == Kind::Catalog {
+            return "catalog:".to_owned();
+        }
+        let kind = serde_json::to_value(self.kind).ok();
+        format!(
+            "{}:{}",
+            kind.as_ref().and_then(Value::as_str).unwrap_or_default(),
+            self.target.as_deref().unwrap_or_default()
+        )
     }
 
     /// Marks the entry as a part of batch `batch` (`part` = `None`: the batch call itself).
@@ -418,6 +489,207 @@ fn batch_request(arguments: &Value) -> Option<String> {
     (!text.is_empty()).then(|| cap(&text))
 }
 
+// MARK: Filter and overview of a day (ADR 0087)
+
+/// The quick filters of the Activity page (twin: `CHIPS` in `lib/activityFilter.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Chip {
+    Problems,
+    Running,
+    /// Write calls the user was asked about.
+    Writes,
+    /// Proposed configuration changes and their undo.
+    Changes,
+}
+
+impl Chip {
+    pub fn matches(self, e: &Entry) -> bool {
+        match self {
+            Self::Problems => e.is_problem(),
+            Self::Running => e.is_running(),
+            Self::Writes => e.details.contains_key("write"),
+            Self::Changes => e.kind == Kind::Config && e.tool != "read_config",
+        }
+    }
+}
+
+/// What the list of a day shows; empty = everything. Applied to the whole day before it is cut into pages.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Filter {
+    pub text: String,
+    pub chip: Option<Chip>,
+    pub clients: Vec<String>,
+    /// [`Entry::target_key`].
+    pub targets: Vec<String>,
+    /// Start time from / before (Unix ms).
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// Exactly this request.
+    pub request: Option<String>,
+}
+
+impl Filter {
+    fn matches(&self, query: &SearchQuery, e: &Entry) -> bool {
+        self.chip.is_none_or(|c| c.matches(e))
+            && (self.clients.is_empty() || self.clients.iter().any(|c| c == e.client_title()))
+            && (self.targets.is_empty() || self.targets.contains(&e.target_key()))
+            && self.from.is_none_or(|t| e.time >= t)
+            && self.to.is_none_or(|t| e.time < t)
+            && self.request.as_ref().is_none_or(|r| e.request.as_ref() == Some(r))
+            && (query.is_empty() || {
+                let mut fields = vec![
+                    e.tool.as_str(),
+                    e.target.as_deref().unwrap_or_default(),
+                    e.request.as_deref().unwrap_or_default(),
+                    e.client_title(),
+                    e.error.as_deref().unwrap_or_default(),
+                ];
+                fields.extend(e.details.values().map(String::as_str));
+                query.matches(&fields)
+            })
+    }
+
+    /// The entries it shows, in their order. A batch that matches brings its calls along (the list folds them under it).
+    pub fn apply(&self, entries: Vec<Entry>) -> Vec<Entry> {
+        let query = SearchQuery::words(&self.text);
+        let batches: BTreeSet<(u32, String)> = entries
+            .iter()
+            .filter(|e| e.part.is_none() && self.matches(&query, e))
+            .filter_map(|e| Some((e.session, e.batch.clone()?)))
+            .collect();
+        entries
+            .into_iter()
+            .filter(|e| {
+                self.matches(&query, e)
+                    || e.part.is_some()
+                        && e.batch
+                            .as_ref()
+                            .is_some_and(|b| batches.contains(&(e.session, b.clone())))
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Hour {
+    pub ok: usize,
+    pub problems: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Count {
+    pub name: String,
+    pub count: u64,
+}
+
+/// The same request again and again – counted, not judged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Repeat {
+    pub client: String,
+    pub tool: String,
+    /// [`Entry::target_key`].
+    pub target: String,
+    pub request: String,
+    pub count: usize,
+    /// From the first to the last of them.
+    pub span_ms: i64,
+}
+
+/// A day at a glance.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub calls: usize,
+    pub problems: usize,
+    pub writes: usize,
+    pub changes: usize,
+    /// By local hour, 0–23.
+    pub hours: Vec<Hour>,
+    /// Target keys with their calls, most first.
+    pub targets: Vec<Count>,
+    /// Client titles with the size of their answers, most first.
+    pub clients: Vec<Count>,
+    /// Longest first.
+    pub slowest: Vec<Entry>,
+    pub repeated: Option<Repeat>,
+}
+
+/// Rows of each list in the overview.
+const TOP: usize = 5;
+/// Identical requests of one session from which on the overview mentions them.
+pub const REPEATED_FROM: usize = 10;
+
+fn top(counts: BTreeMap<String, u64>) -> Vec<Count> {
+    let mut list: Vec<Count> = counts.into_iter().map(|(name, count)| Count { name, count }).collect();
+    list.sort_by_key(|c| std::cmp::Reverse(c.count));
+    list.truncate(TOP);
+    list
+}
+
+/// `hour`: the local hour (0–23) of a Unix time in ms.
+pub fn overview(entries: &[Entry], hour: impl Fn(i64) -> usize) -> Overview {
+    let count = |chip: Chip| entries.iter().filter(|e| chip.matches(e)).count();
+    let mut out = Overview {
+        calls: entries.len(),
+        problems: count(Chip::Problems),
+        writes: count(Chip::Writes),
+        changes: count(Chip::Changes),
+        hours: vec![Hour::default(); 24],
+        ..Overview::default()
+    };
+    for e in entries {
+        if let Some(slot) = out.hours.get_mut(hour(e.time)) {
+            if e.is_problem() {
+                slot.problems += 1;
+            } else {
+                slot.ok += 1;
+            }
+        }
+    }
+    let mut targets = BTreeMap::new();
+    let mut clients = BTreeMap::new();
+    let mut repeats: BTreeMap<(u32, &str, String, &str), Vec<&Entry>> = BTreeMap::new();
+    // a batch call only repeats the time and size of its parts, and the user's own undo is no assistant's call
+    let calls: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| e.kind != Kind::Batch && e.session != 0)
+        .collect();
+    for e in &calls {
+        *targets.entry(e.target_key()).or_insert(0) += 1;
+        *clients.entry(e.client_title().to_owned()).or_insert(0) += e.bytes.unwrap_or_default();
+        if let Some(request) = &e.request {
+            repeats
+                .entry((e.session, &e.tool, e.target_key(), request))
+                .or_default()
+                .push(e);
+        }
+    }
+    out.targets = top(targets);
+    out.clients = top(clients);
+    let mut slowest = calls;
+    slowest.sort_by_key(|e| std::cmp::Reverse(e.ms));
+    out.slowest = slowest.into_iter().take(TOP).cloned().collect();
+    out.repeated = repeats
+        .into_iter()
+        .filter(|(_, list)| list.len() >= REPEATED_FROM)
+        .max_by_key(|(_, list)| list.len())
+        .and_then(|((_, tool, target, request), list)| {
+            let times = list.iter().map(|e| e.time);
+            Some(Repeat {
+                client: list.first()?.client_title().to_owned(),
+                tool: tool.to_owned(),
+                target,
+                request: request.to_owned(),
+                count: list.len(),
+                span_ms: times.clone().max()? - times.min()?,
+            })
+        });
+    out
+}
+
 // MARK: Day files
 
 /// File name of a day (`mcp-2026-11-28.jsonl`).
@@ -650,6 +922,84 @@ mod tests {
         assert_eq!(ok.status, Status::Ok);
         let text = format!("{}\n{}\nnot json\n{}\n", encode(&entry), full_marker(), encode(&ok));
         assert_eq!(decode(&text), vec![entry, ok]);
+    }
+
+    fn done(id: u32, time: i64, tool: &str, arguments: &Value, error: Option<&str>) -> Entry {
+        let mut e = Entry::start(format!("7-{id}"), time, "Claude Code".into(), 7, tool, arguments);
+        e.finish(error, u64::from(id) * 10, Some(100));
+        e
+    }
+
+    #[test]
+    fn a_day_is_filtered_as_a_whole() {
+        let sql = |s: &str| json!({"server": "db1", "sql": s});
+        let mut batch = done(3, 3_000, "run_parallel", &json!({"calls": [{"tool": "query"}]}), None);
+        batch.in_batch("b1", None);
+        let mut part = done(4, 3_001, "query", &sql("SELECT 4"), None);
+        part.in_batch("b1", Some(1));
+        let all = vec![
+            done(1, 1_000, "query", &sql("SELECT 1"), None),
+            done(2, 2_000, "query", &sql("SELECT x"), Some("Unknown column 'x'")),
+            batch,
+            part,
+        ];
+        let ids = |f: Filter| -> Vec<String> { f.apply(all.clone()).into_iter().map(|e| e.id).collect() };
+        let text = |t: &str| Filter {
+            text: t.into(),
+            ..Filter::default()
+        };
+        assert_eq!(ids(Filter::default()).len(), 4);
+        assert_eq!(ids(text("unknown COLUMN")), ["7-2"], "error texts are searched");
+        assert_eq!(
+            ids(text("run_parallel")),
+            ["7-3", "7-4"],
+            "a batch brings its calls along"
+        );
+        let problems: Filter = serde_json::from_value(json!({"chip": "problems"})).unwrap();
+        assert_eq!(ids(problems), ["7-2"]);
+        let part_of_day = Filter {
+            from: Some(1_000),
+            to: Some(2_000),
+            targets: vec!["database:db1".into()],
+            clients: vec!["Claude Code".into()],
+            ..Filter::default()
+        };
+        assert_eq!(ids(part_of_day), ["7-1"]);
+    }
+
+    #[test]
+    fn overview_counts_a_day() {
+        let sql = json!({"server": "db1", "sql": "SELECT 1"});
+        let mut all: Vec<Entry> = (1..=12)
+            .map(|i| done(i, i64::from(i) * 1_000, "query", &sql, None))
+            .collect();
+        all.push(done(50, 3_600_000, "find_data", &json!({"keywords": "a"}), Some("no")));
+        let mut batch = done(99, 3_600_001, "run_parallel", &json!({}), None);
+        batch.in_batch("b1", None);
+        all.push(batch);
+        all.push(Entry::by_user(
+            "0-1".into(),
+            3_600_002,
+            "undo_change",
+            "Connections · a",
+        ));
+        let o = overview(&all, |ms| usize::try_from(ms / 3_600_000).unwrap());
+        assert_eq!((o.calls, o.problems, o.changes), (15, 1, 1));
+        assert_eq!((o.hours[0].ok, o.hours[1].ok, o.hours[1].problems), (12, 2, 1));
+        assert_eq!((o.targets[0].name.as_str(), o.targets[0].count), ("database:db1", 12));
+        assert_eq!(o.slowest[0].id, "7-50", "the batch call repeats the time of its parts");
+        assert_eq!(o.clients.len(), 1, "the user is no assistant");
+        let repeated = o.repeated.unwrap();
+        assert_eq!((repeated.count, repeated.span_ms), (12, 11_000));
+        assert_eq!(overview(&[], |_| 0).repeated, None);
+    }
+
+    #[test]
+    fn entries_of_former_builds_still_read() {
+        let line = r#"{"id":"1-1","time":5,"tool":"query","kind":"database","status":"ok","ms":3}"#;
+        let entries = decode(line);
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].task, entries[0].change.is_none()), (None, true));
     }
 
     #[test]

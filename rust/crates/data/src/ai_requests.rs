@@ -169,6 +169,11 @@ impl AiRequests {
         }
     }
 
+    /// "Let It Ask Again": the user's refusals of a connection are forgotten.
+    pub fn forget_refusals(&self, connection: &str) {
+        locked(&self.ledger).forget_refusals(connection);
+    }
+
     /// "End AI Access" of a connection, or it was blocked. Returns what has to be closed.
     pub fn end_connection(&self, connection: &str) -> Vec<Resource> {
         let close = locked(&self.ledger).end_connection(connection);
@@ -192,6 +197,8 @@ pub struct Asker<'a> {
     pub dialog: &'a Mutex<()>,
     pub requests: &'a AiRequests,
     pub caller: Caller<'a>,
+    /// Why this call was refused, for the activity log ([`Self::refusal`]).
+    pub refused: Mutex<Option<&'static str>>,
 }
 
 impl std::fmt::Debug for Asker<'_> {
@@ -210,6 +217,11 @@ impl Asker<'_> {
             Some(Err(denied)) => Err(denied.text(&target.title)),
             None => Err("No answer".into()),
         }
+    }
+
+    /// The user's refusal this call ran into: `once`, `session` or `blocked`.
+    pub fn refusal(&self) -> Option<&'static str> {
+        *locked(&self.refused)
     }
 
     /// What this call opened after [`Self::allow`] (closed with "then disconnect").
@@ -256,13 +268,24 @@ impl Asker<'_> {
         if joined {
             self.approver.update_access(self.caller.session, &self.dialog_view());
         }
-        results
+        let outcomes: Vec<Outcome> = results
             .into_iter()
             .map(|r| match r {
                 Ok(outcome) => outcome,
                 Err(id) => self.wait(id),
             })
-            .collect()
+            .collect();
+        for (target, outcome) in targets.iter().zip(&outcomes) {
+            if let Err(denied) = outcome {
+                let for_session = locked(&self.requests.ledger).refused_for_session(self.caller.session, &target.key);
+                *locked(&self.refused) = Some(match denied {
+                    Denied::Blocked => "blocked",
+                    _ if for_session => "session",
+                    Denied::Now | Denied::Recently | Denied::Session => "once",
+                });
+            }
+        }
+        outcomes
     }
 
     /// Adds the request (or joins the same one of a parallel call). `true` = the session's dialog is open.

@@ -46,4 +46,5 @@ Files:
 - `2026-12-team-matrix.md` – team matrix over all connections and in the wizard, a plain team list in the module editor; modules without a team yet; rename a team (done in code 2026-12-24, ADR 0078).
 - `2026-12-ai-data-rules.md` – tables, columns and API fields excluded for AI assistants, checked before every statement; new columns wait for a review when an excluded one has disappeared (done in code 2026-12-26, ADR 0083; mockup `mockups/ai-data-rules.html`).
 - `2026-12-elasticsearch.md` – Elasticsearch 8 as a database engine with data rules, Docker test server (done in code 2026-12-27, ADR 0085).
+- `2026-12-activity-page.md` – Activity page: quick filters, calls by task, actions on a call, overview of a day, undo of applied AI changes (done in code 2026-12-29, ADR 0087; mockup `mockups/activity-page.html`).
 - `backlog.md` – ideas and known gaps not implemented yet.

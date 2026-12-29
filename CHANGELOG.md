@@ -5,6 +5,22 @@ entries are sorted by build date, newest first.
 
 ## Beta
 
+### Build 2026-12-29
+
+- **Activity: quick filters** – Problems, Running, Writes and Changes with their number. The red number in the sidebar counts the
+  calls that were not OK; click it to see exactly those. The filter field also finds words in error messages, and on a past
+  day it searches the whole day.
+- **Activity: by task** – switch from **List** to **Tasks**: one row for each of your messages with what the assistant used for it
+  and whether something failed. Assistants that do not report their tasks are grouped by session.
+- **Activity: act on a call** – open a row or right-click it to end the access, block the connection for AI assistants, exclude a
+  table for them or open the connection. Refused calls say why. **Stop All** ends every running call.
+- **Activity: a past day at a glance** – calls per hour, busiest targets, slowest calls and how much each assistant fetched. Click
+  a bar to filter the list.
+- **Activity: undo a change of an assistant** – applied changes show every value before and after. **Undo…** takes back this one
+  change of a connection and keeps what you edited elsewhere in it; **Apply Again** brings it back.
+- **Fixed: End AI Access** had no effect with *Ask once* while the tunnel was open. Assistants now ask again.
+- **Fixed: refused file and log requests** were shown as errors on the Activity page, now as denied.
+
 ### Build 2026-12-27
 
 - **Own builds without the update check** – organizations that build MoleCP themselves can leave out the check for new versions

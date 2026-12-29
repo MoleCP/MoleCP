@@ -5,19 +5,33 @@
 // SHA-256); the answer's size in bytes is a column. SQL of a database call opens as a temporary tab in the Data tab's
 // Query pane ("Open in Query" – data_query_open); row buttons open / copy the request without opening the row. Requests and outcome only –
 // answers are never recorded. Older days come from the day files (paged) while log files exist.
+// ADR 0087: quick filters, calls grouped by the user's task, actions on a call (end the access, block, data rule), the
+// overview of a past day and Undo of applied configuration changes – all of it only in an opened row, a menu or on a day.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type McpLogEntry } from "../../lib/api";
+import { CHIPS } from "../../lib/activityFilter";
+import { reasonOf } from "../../lib/activityReason";
+import { groupTasks, taskKey, type TaskGroup } from "../../lib/activityTasks";
+import { showContextMenu } from "../../lib/contextMenu";
+import { hasTableRules } from "../../lib/ruleSuggestions";
 import { groupBatches } from "../../lib/mcpBatches";
 import { copyText, dataApi, errorText } from "../../lib/api-data";
 import { vDtip } from "../../components/data/tooltip";
-import { bytesText, clientTitle, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
+import { bytesText, clientTitle, isFiltered, isRunning, targetKeyTitle, targetTitle, useMcpActivity } from "../../stores/mcpActivity";
 import { useSettings } from "../../stores/settings";
 import { useMcpCatalog } from "../../stores/mcpCatalog";
 import { goTo } from "../../stores/navigation";
+import Segmented from "../../components/ui/Segmented.vue";
 import DIcon from "../../components/data/DIcon.vue";
 import DModal from "../../components/data/DModal.vue";
 import Icon from "../../components/ui/Icon.vue";
 import type { IconName } from "../../components/ui/Icon.vue";
+import type { MenuItem } from "../../components/ui/MenuButton.vue";
+import ActivityChange from "../../components/activity/ActivityChange.vue";
+import ActivityOverview from "../../components/activity/ActivityOverview.vue";
+import ActivityRuleDialog from "../../components/activity/ActivityRuleDialog.vue";
+import { useOverview } from "../../stores/overview";
+import { showConnection } from "../../stores/navigation";
 import McpFlow from "./McpFlow.vue";
 
 /** Shown in its own window – no "open in a window" button there. */
@@ -95,6 +109,12 @@ function openCatalog(e: McpLogEntry) {
 const toolText = (e: McpLogEntry) => (e.kind === "remote" ? (e.details?.tool ?? e.tool.split("__").pop() ?? e.tool) : e.tool);
 const targetText = (e: McpLogEntry) => (e.kind === "catalog" ? (e.target ?? "") : targetTitle(e.kind, e.target ?? ""));
 const DETAIL_LABEL: Record<string, string> = {
+  outcome: "Decision",
+  change: "Kind of change",
+  differences: "Differences",
+  excluded: "Excluded by",
+  calls: "Calls",
+  "of call": "Belongs to call",
   engine: "Engine",
   table: "Key group",
   pattern: "Key pattern",
@@ -166,6 +186,61 @@ const OPEN_DATA_TIP = "Open in Data – the key group in the Data tab with this 
 const openTip = (e: McpLogEntry) =>
   isCut(e) ? "The log keeps only the start of this statement – it cannot be opened" : "Open in Query – a temporary query tab of this database in the Data tab";
 
+// Actions on a call (ADR 0087)
+const o = useOverview();
+const isBlocked = (e: McpLogEntry) => !!e.connection && o.blockedSince(e.connection) !== null;
+const ruleFor = ref<McpLogEntry | null>(null);
+const canAddRule = (e: McpLogEntry) => hasSql(e) && !isCut(e) && hasTableRules(e.details?.engine) && e.status !== "excluded";
+async function attempt(action: () => Promise<unknown>) {
+  try {
+    await action();
+    return true;
+  } catch (err) {
+    act.error = errorText(err);
+    return false;
+  }
+}
+async function endAccess(name: string) {
+  if (await attempt(() => api.aiEndConnection(name))) act.notice = { text: `Access to ${name} ended – the next request asks you again.` };
+}
+async function allowAgain(name: string) {
+  if (await attempt(() => api.aiBlock(name, false))) act.notice = { text: `${name} is allowed again – assistants still ask first.` };
+}
+async function block(name: string) {
+  if (await attempt(() => api.aiBlock(name, true))) act.notice = { text: `${name} is blocked for AI assistants.`, undo: () => void allowAgain(name) };
+}
+async function askAgain(name: string) {
+  if (await attempt(() => api.aiAskAgain(name))) act.notice = { text: `The next request for ${name} shows the dialog again.` };
+}
+const running = computed(() => (act.view === "live" ? act.live.filter((e) => stoppable(e) && !stopping.value.has(e.id)) : []));
+async function stopAll() {
+  await Promise.all(running.value.map(stop));
+}
+function showExcluded(e: McpLogEntry) {
+  if (e.kind === "database") openCatalog(e);
+  else goTo("sources", e.kind === "api" ? "apis" : "remote");
+}
+const openMenu = (event: MouseEvent, e: McpLogEntry) => showContextMenu(event, menuOf(e));
+function menuOf(e: McpLogEntry): MenuItem[] {
+  const list: MenuItem[] = [];
+  const name = e.connection;
+  if (stoppable(e) && !stopping.value.has(e.id)) list.push({ label: "Stop This Call", icon: "stop", action: () => void stop(e) }, { divider: true });
+  if (hasSql(e)) list.push({ label: "Open in Query", icon: "openExternal", disabled: isCut(e), action: () => void openInQuery(e) });
+  else if (hasKeyGroup(e)) list.push({ label: "Open in Data", icon: "openExternal", action: () => void openInData(e) });
+  if (e.request) list.push({ label: hasSql(e) ? "Copy SQL" : "Copy Request", icon: "copy", action: () => void copyRequest(e) });
+  list.push({ label: act.expanded === e.id ? "Hide Details" : "Show Details", icon: "info", action: () => toggle(e) });
+  if (!name) return list;
+  list.push({ divider: true }, { label: "Open Connection", icon: "rack", action: () => showConnection(name) });
+  if (canAddRule(e)) list.push({ label: "Add Data Rule…", icon: "eyeOff", action: () => (ruleFor.value = e) });
+  list.push(
+    { label: "End AI Access", icon: "stop", tip: "Assistants ask again; tunnels they opened for this task are closed", action: () => void endAccess(name) },
+    isBlocked(e)
+      ? { label: "Allow for AI Assistants", icon: "lockOpen", action: () => void allowAgain(name) }
+      : { label: "Block for AI Assistants", icon: "lock", danger: true, tip: "Refused without a dialog, even while the tunnel is up – only on this computer", action: () => void block(name) },
+  );
+  return list;
+}
+
 function toggle(e: McpLogEntry) {
   act.expanded = act.expanded === e.id ? null : e.id;
 }
@@ -179,8 +254,15 @@ interface BatchGroup {
   start: number;
   span: number;
 }
+interface TaskRow {
+  task: TaskGroup;
+  /** Calls the filter shows */
+  shown: number;
+}
 interface ListRow {
   e: McpLogEntry;
+  /** Inside a task: no client column */
+  inTask?: boolean;
   /** A part shown under its batch */
   part: boolean;
   group?: BatchGroup;
@@ -194,8 +276,42 @@ function fold(e: McpLogEntry) {
   folded.value = next;
 }
 const endOf = (e: McpLogEntry) => e.time + (e.ms ?? Math.max(0, act.now - e.time));
-const listRows = computed<ListRow[]>(() => {
-  const rows = act.rows;
+/** List or by task – remembered */
+const byTask = computed(() => st.ui("activityView") === "tasks");
+watch(byTask, (on) => (act.byTask = on), { immediate: true });
+const overviewOn = computed(() => st.ui("activityOverviewHidden") !== true);
+/** Tasks the user folded or opened; the others: the latest one is open */
+const taskOpen = ref(new Map<string, boolean>());
+const isOpen = (key: string, index: number) => taskOpen.value.get(key) ?? (index === 0 || act.filter.moment !== null);
+const listRows = computed<(ListRow | TaskRow)[]>(() => {
+  if (!byTask.value) return rowsOf(act.rows);
+  const shown = new Map<string, McpLogEntry[]>();
+  for (const e of act.rows) shown.set(taskKey(e), [...(shown.get(taskKey(e)) ?? []), e]);
+  const out: (ListRow | TaskRow)[] = [];
+  groupTasks(act.source)
+    .filter((t) => shown.has(t.key))
+    .forEach((task, index) => {
+      const calls = shown.get(task.key) ?? [];
+      out.push({ task, shown: calls.length });
+      if (isOpen(task.key, index)) out.push(...rowsOf(calls).map((r) => ({ ...r, inTask: true })));
+    });
+  return out;
+});
+function toggleTask(key: string, index: number) {
+  taskOpen.value = new Map(taskOpen.value).set(key, !isOpen(key, index));
+}
+const taskIndex = computed(() => new Map(listRows.value.filter((r): r is TaskRow => "task" in r).map((r, i) => [r.task.key, i])));
+const shortTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const taskTime = (t: TaskGroup) => `${shortTime(t.from)}–${t.running ? "now" : shortTime(t.to)}`;
+const taskTip = (t: TaskGroup) =>
+  t.session === 0
+    ? "What you did on this page"
+    : t.reported
+      ? `Session ${t.session} – one message of yours and what the assistant did for it`
+      : `Session ${t.session} – the assistant reported no task for these calls, so they are grouped by session`;
+const strip = (t: TaskGroup) => t.calls.slice(0, 18).reverse();
+
+function rowsOf(rows: McpLogEntry[]): ListRow[] {
   const shown = new Set(rows.map((e) => e.id));
   // grouped before the filter: a batch that matches shows all its calls
   const { parts, parent } = groupBatches(act.source);
@@ -214,7 +330,7 @@ const listRows = computed<ListRow[]>(() => {
     if (!folded.value.has(e.id)) for (const p of list) out.push({ e: p, part: true, group });
   }
   return out;
-});
+}
 /** Calls of a batch: the logged count, else the parts seen */
 const callsOf = (g: BatchGroup) => Number(g.parent.details?.calls ?? 0) || g.parts.length;
 const doneOf = (g: BatchGroup) => g.parts.filter((p) => !isRunning(p)).length;
@@ -235,9 +351,13 @@ const ticks = (g: BatchGroup) => {
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => g.span / 1000 / s <= 6) ?? 600;
   return Array.from({ length: Math.floor(g.span / 1000 / step) + 1 }, (_, i) => ({ left: `${((i * step * 1000) / g.span) * 100}%`, text: `${i * step} s` }));
 };
-function clearFilter() {
-  act.filter = { clients: [], targets: [], text: "" };
-}
+const chips = computed(() => CHIPS.filter((c) => act.counts[c.id] > 0 || act.filter.chip === c.id));
+const countText = computed(() => {
+  const n = act.rows.length;
+  if (!isFiltered(act.filter)) return `${act.counts.all} call(s)`;
+  // a day is loaded in pages: "200+" until all of it is here
+  return `${n}${act.view !== "live" && !act.dayComplete ? "+" : ""} of ${act.counts.all} calls`;
+});
 async function doDelete() {
   confirmDelete.value = false;
   await act.deleteLog();
@@ -255,6 +375,9 @@ async function doDelete() {
       </span>
       <button class="d-link d-caption" v-dtip="'Log files and how long they are kept: AI Assistants → Access'" @click="openLogSettings">Log Settings…</button>
       <span class="d-grow" />
+      <button v-if="act.view !== 'live'" class="d-link d-caption" @click="st.setUi('activityOverviewHidden', overviewOn)">{{ overviewOn ? "Hide Overview" : "Show Overview" }}</button>
+      <button v-if="running.length > 1" class="d-btn d-danger" v-dtip="'Stops every running call – the assistants get “Cancelled by the user”'" @click="stopAll"><Icon name="stop" :size="11" />Stop All ({{ running.length }})</button>
+      <Segmented :model-value="byTask ? 'tasks' : 'list'" :options="[{ value: 'list', label: 'List' }, { value: 'tasks', label: 'Tasks' }]" @update:model-value="st.setUi('activityView', $event)" />
       <select v-if="state?.files.length" class="d-input" :value="act.view" v-dtip="'Live: this session as it happens · a day: the log file of that day'" @change="act.showDay(($event.target as HTMLSelectElement).value)">
         <option value="live">Live</option>
         <option v-for="f in state?.files ?? []" :key="f.day" :value="f.day">{{ dayLabel(f.day) }} · {{ sizeText(f.bytes) }}</option>
@@ -281,23 +404,51 @@ async function doDelete() {
 
     <template v-else>
       <McpFlow v-if="act.view === 'live'" />
+      <ActivityOverview v-else-if="overviewOn && act.overview" :data="act.overview" />
       <div class="d-row filters">
-        <input v-model="act.filter.text" class="d-input d-grow" placeholder="Filter (tool, server, SQL, path…)" />
+        <button class="quick" :aria-pressed="!act.filter.chip" @click="act.setChip(null)">All <i>{{ act.counts.all }}</i></button>
+        <button v-for="c in chips" :key="c.id" class="quick" :class="c.id" :aria-pressed="act.filter.chip === c.id" v-dtip="c.tip" @click="act.setChip(act.filter.chip === c.id ? null : c.id)">
+          <Icon :name="c.icon" :size="11" />{{ c.label }} <i>{{ act.counts[c.id] }}</i>
+        </button>
+        <input :value="act.filter.text" class="d-input d-grow text" placeholder="Filter (tool, server, SQL, path, error…)" aria-label="Filter" @input="act.setText(($event.target as HTMLInputElement).value)" />
+        <button v-if="act.filter.hour !== null" class="chip" v-dtip="'Remove this filter'" @click="act.pickHour(null)">{{ act.filter.hour }}:00–{{ act.filter.hour + 1 }}:00<Icon name="x" :size="10" /></button>
+        <button v-if="act.filter.request !== null" class="chip" v-dtip="'Remove this filter'" @click="act.pickRequest(null)">Same request<Icon name="x" :size="10" /></button>
+        <button v-if="act.filter.moment !== null" class="chip" v-dtip="'Remove this filter'" @click="act.showCall(null)">One call<Icon name="x" :size="10" /></button>
         <button v-for="c in act.filter.clients" :key="`c-${c}`" class="chip" v-dtip="'Remove this filter'" @click="act.unpick('client', c)">
           <Icon name="window" :size="11" />{{ c }}<Icon name="x" :size="10" />
         </button>
         <button v-for="t in act.filter.targets" :key="`t-${t}`" class="chip" v-dtip="'Remove this filter'" @click="act.unpick('target', t)">
           {{ targetKeyTitle(t) }}<Icon name="x" :size="10" />
         </button>
-        <button v-if="act.filter.clients.length || act.filter.targets.length || act.filter.text" class="d-link d-caption" @click="clearFilter">Clear filter</button>
-        <span class="d-caption d-muted">{{ act.rows.length }} call(s)</span>
+        <button v-if="isFiltered(act.filter)" class="d-link d-caption" @click="act.clearFilter()">Clear filter</button>
+        <span class="d-caption d-muted count">{{ countText }}</span>
       </div>
       <div class="d-grow list">
+        <template v-for="row in listRows" :key="'task' in row ? row.task.key : row.e.id">
+        <button
+          v-if="'task' in row"
+          class="task"
+          :aria-expanded="isOpen(row.task.key, taskIndex.get(row.task.key) ?? 0)"
+          v-dtip="taskTip(row.task)"
+          @click="toggleTask(row.task.key, taskIndex.get(row.task.key) ?? 0)"
+        >
+          <span class="d-muted">{{ isOpen(row.task.key, taskIndex.get(row.task.key) ?? 0) ? "▾" : "▸" }}</span>
+          <span class="who d-ellipsis"><strong>{{ row.task.client || "AI assistant" }}</strong> <span class="d-caption d-muted">{{ taskTime(row.task) }}{{ row.task.reported || row.task.session === 0 ? "" : " · whole session" }}</span></span>
+          <span class="on">
+            <span v-for="t in row.task.targets.slice(0, 3)" :key="t.kind + t.name" class="pill"><Icon :name="KIND_ICON[t.kind] ?? 'ellipsis'" :size="10" /><span class="d-ellipsis">{{ t.name }}</span></span>
+            <span v-if="row.task.targets.length > 3" class="pill">+{{ row.task.targets.length - 3 }}</span>
+          </span>
+          <span class="strip" aria-hidden="true"><i v-for="c in strip(row.task)" :key="c.id" :class="isRunning(c) ? 'run' : statusClass(c)" /></span>
+          <span class="d-caption calls">{{ row.shown < row.task.calls.length ? `${row.shown} of ` : "" }}{{ row.task.calls.length }} call(s)</span>
+          <span v-if="row.task.running" class="status d-row"><span class="d-spinner" />running</span>
+          <span v-else class="status" :class="row.task.problems ? 'warn' : 'ok'">{{ row.task.problems ? `${row.task.problems} not OK` : "OK" }}</span>
+        </button>
         <div
-          v-for="{ e, part, group } in listRows"
+          v-for="{ e, part, group, inTask } in 'task' in row ? [] : [row]"
           :key="e.id"
           class="entry"
-          :class="{ open: act.expanded === e.id, hl: act.hovered(e), part, batch: !part && !!group }"
+          :class="{ open: act.expanded === e.id, hl: act.hovered(e), part, batch: !part && !!group, intask: inTask }"
+          @contextmenu="openMenu($event, e)"
         >
           <div v-if="part && group && group.parts[0] === e" class="d-row axis d-caption d-muted">
             <span class="time" /><span class="tool" /><span class="target" />
@@ -316,7 +467,7 @@ async function doDelete() {
             </template>
             <template v-else>
             <span class="d-caption d-muted time">{{ timeText(e.time) }}</span>
-            <span class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
+            <span v-if="!inTask" class="d-caption client d-ellipsis" :title="`${clientTitle(e)} · session ${e.session}`">{{ clientTitle(e) }}</span>
             <span class="tool d-row" :title="e.tool">
               <button v-if="group" class="fold" :aria-label="folded.has(e.id) ? 'Show the calls' : 'Hide the calls'" v-dtip="folded.has(e.id) ? 'Show the calls of this batch' : 'Hide the calls of this batch'" @click.stop="fold(e)">{{ folded.has(e.id) ? "▸" : "▾" }}</button>
               <Icon v-else :name="KIND_ICON[e.kind] ?? 'ellipsis'" :size="13" class="d-muted" />
@@ -336,10 +487,11 @@ async function doDelete() {
               <button v-if="e.request" class="d-icon-btn" v-dtip="copyTip(e)" :aria-label="hasSql(e) ? 'Copy SQL' : 'Copy Request'" @click.stop="copyRequest(e)">
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />
               </button>
+              <button class="d-icon-btn" v-dtip="'Actions for this call'" aria-label="Actions" @click.stop="openMenu($event, e)"><Icon name="ellipsis" :size="12" /></button>
             </span>
             <span v-if="!part && group && groupRunning(group)" class="status d-row"><span class="d-spinner" />{{ doneOf(group) }}/{{ callsOf(group) }} done</span>
             <span v-else-if="isRunning(e)" class="status d-row"><span class="d-spinner" />{{ stopping.has(e.id) ? "stopping…" : "running" }}</span>
-            <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ STATUS_TEXT[e.status] ?? e.status }}</span>
+            <span v-else class="status" :class="statusClass(e)" v-dtip="e.error ?? null">{{ act.undone.has(e.id) ? "Undone" : (STATUS_TEXT[e.status] ?? e.status) }}</span>
             <span class="d-caption d-muted d-num bytes" v-dtip="e.bytes !== undefined ? 'Size of the answer (its content is not recorded)' : null">{{ e.bytes !== undefined ? bytesText(e.bytes) : "" }}</span>
             <span v-if="stoppable(e)" class="dur d-row stop-cell">
               <button v-if="!stopping.has(e.id)" class="d-icon-btn stop" v-dtip="'Stop this call – the assistant gets “Cancelled by the user”'" aria-label="Stop" @click.stop="stop(e)">
@@ -349,9 +501,16 @@ async function doDelete() {
             <span v-else class="d-caption d-muted d-num dur">{{ durationText(e.ms) }}</span>
           </div>
           <div v-if="act.expanded === e.id" class="detail">
+            <div v-if="reasonOf(e)" class="why">
+              <Icon :name="reasonOf(e)!.icon" :size="15" /><span class="d-grow"><strong>{{ reasonOf(e)!.title }}</strong><br />{{ reasonOf(e)!.text }}</span>
+              <button v-if="reasonOf(e)!.action === 'rule'" class="d-btn" @click="showExcluded(e)"><DIcon name="table" :size="12" />Show in Data Catalog</button>
+              <button v-else-if="reasonOf(e)!.action === 'review'" class="d-btn" @click="showExcluded(e)"><Icon name="plug" :size="12" />Show in Sources</button>
+              <button v-else-if="reasonOf(e)!.action === 'askAgain' && e.connection" class="d-btn" @click="askAgain(e.connection)"><Icon name="undo" :size="12" />Let It Ask Again</button>
+            </div>
             <pre v-if="e.error" class="selectable error">{{ e.error }}</pre>
-            <pre v-if="e.request" class="selectable">{{ e.request }}</pre>
-            <div v-if="hasSql(e)" class="d-row" style="gap: 8px">
+            <ActivityChange v-if="e.change" :entry="e" />
+            <pre v-else-if="e.request" class="selectable">{{ e.request }}</pre>
+            <div v-if="hasSql(e)" class="d-row wrap" style="gap: 8px">
               <button
                 class="d-btn"
                 :disabled="isCut(e)"
@@ -363,13 +522,21 @@ async function doDelete() {
               <button class="d-btn" v-dtip="copyTip(e)" @click="copyRequest(e)">
                 <DIcon :name="copied === e.id ? 'check' : 'copy'" :size="12" />{{ copied === e.id ? "Copied" : "Copy SQL" }}
               </button>
+              <button v-if="canAddRule(e)" class="d-btn" @click="ruleFor = e"><Icon name="eyeOff" :size="12" />Add Data Rule…</button>
             </div>
             <div v-else-if="hasKeyGroup(e)" class="d-row" style="gap: 8px">
               <button class="d-btn" v-dtip="OPEN_DATA_TIP" @click="openInData(e)"><DIcon name="open-query" :size="12" />Open in Data</button>
             </div>
-            <div v-if="e.status === 'excluded' && e.kind === 'database'" class="d-row" style="gap: 8px">
-              <span>Refused by a data rule – the assistant was only told that it is not available.</span>
-              <button class="d-btn" @click="openCatalog(e)"><DIcon name="table" :size="12" />Show in Data Catalog</button>
+            <div v-if="e.connection" class="d-row wrap" style="gap: 8px">
+              <template v-if="isBlocked(e)">
+                <span class="d-caption warn">{{ e.connection }} is blocked for AI assistants</span>
+                <button class="d-btn" @click="allowAgain(e.connection)"><Icon name="lockOpen" :size="12" />Allow Again</button>
+              </template>
+              <template v-else>
+                <button class="d-btn" v-dtip="'Assistants ask again; tunnels they opened for this task are closed'" @click="endAccess(e.connection)"><Icon name="stop" :size="12" />End AI Access</button>
+                <button class="d-btn d-danger" v-dtip="'Refused without a dialog, even while the tunnel is up – only on this computer'" @click="block(e.connection)"><Icon name="lock" :size="12" />Block for AI Assistants</button>
+              </template>
+              <button class="d-btn" @click="showConnection(e.connection)"><Icon name="rack" :size="12" />Open Connection</button>
             </div>
             <div class="d-caption kv">
               <template v-for="(value, key) in e.details ?? {}" :key="key">
@@ -383,13 +550,15 @@ async function doDelete() {
             </div>
           </div>
         </div>
+        </template>
         <div v-if="!listRows.length" class="d-center d-muted d-caption" style="padding: 24px">
-          {{ act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP. Every call shows up here as it happens." : "No calls recorded in this session.") : "No calls on this day." }}
+          {{ isFiltered(act.filter) ? "No calls match this filter." : act.view === "live" ? (recording ? "No calls yet – ask your AI assistant something that needs MoleCP. Every call shows up here as it happens." : "No calls recorded in this session.") : "No calls on this day." }}
         </div>
         <button v-if="act.view !== 'live' && !act.dayComplete && act.rows.length" class="d-link d-caption more" @click="act.more()">Show older calls</button>
       </div>
     </template>
 
+    <ActivityRuleDialog v-if="ruleFor" :entry="ruleFor" @close="ruleFor = null" />
     <DModal v-if="confirmDelete" :width="380" @close="confirmDelete = false">
       <div class="d-col" style="gap: 10px">
         <strong>Delete the MCP activity log?</strong>
@@ -405,9 +574,34 @@ async function doDelete() {
 
 <style scoped>
 .head { flex: none; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--d-line); }
-.filters { flex: none; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--d-line); }
+.filters { flex: none; gap: 6px; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--d-line); }
 .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--d-accent); color: var(--d-accent); background: none; border-radius: 10px; padding: 0 8px; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
 .chip:hover { background: var(--d-accent-soft); }
+.filters .text { min-width: 150px; }
+.filters .count { white-space: nowrap; }
+.quick { display: inline-flex; align-items: center; gap: 4px; height: 22px; border: 1px solid var(--d-line); border-radius: 11px; background: var(--d-control); color: var(--d-fg); padding: 0 9px; font: inherit; font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.quick:hover { border-color: var(--d-accent); }
+.quick i { font-style: normal; color: var(--d-muted); font-variant-numeric: tabular-nums; }
+.quick.problems :deep(svg), .quick.problems i { color: var(--d-error); }
+.quick[aria-pressed="true"] { background: var(--d-accent-soft); border-color: var(--d-accent); color: var(--d-accent); font-weight: 600; }
+/* a task and its calls */
+.task { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; border: none; border-bottom: 1px solid var(--d-line); background: var(--d-side); color: inherit; font: inherit; text-align: left; padding: 6px 8px; cursor: pointer; }
+.task:hover { background: var(--d-hover); }
+.task .who { flex: 1 1 200px; }
+.task .on { flex: 1 1 220px; min-width: 0; display: flex; gap: 5px; overflow: hidden; }
+.pill { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 150px; border: 1px solid var(--d-line); border-radius: 5px; background: var(--d-control); padding: 1px 6px; font-size: 11px; white-space: nowrap; }
+.strip { flex: none; display: flex; gap: 2px; width: 108px; }
+.strip i { flex: 1; max-width: 7px; height: 11px; border-radius: 2px; background: var(--d-accent); opacity: 0.5; }
+.strip i.warn { background: var(--d-orange); opacity: 1; }
+.strip i.bad { background: var(--d-error); opacity: 1; }
+.strip i.run { background: var(--d-line); opacity: 1; }
+.task .calls { flex: none; min-width: 60px; text-align: right; }
+.entry.intask { padding-left: 20px; }
+.why { display: flex; gap: 9px; align-items: flex-start; padding: 8px 10px; border-radius: 7px; background: var(--d-side); line-height: 1.45; }
+.why > :deep(svg:first-child) { margin-top: 2px; color: var(--d-orange); }
+.why .d-btn { align-self: center; flex: none; }
+.wrap { flex-wrap: wrap; }
+.warn { color: var(--d-orange); }
 /* rows of the flow node under the mouse */
 .entry.hl { outline: 1.5px solid var(--d-accent); outline-offset: -1px; border-radius: 4px; background: var(--d-accent-soft); }
 /* "Live" light: green and pulsing while recording */
@@ -429,7 +623,7 @@ async function doDelete() {
 .target { flex: none; width: 130px; color: var(--d-muted); }
 .request { flex: 1; min-width: 0; font-size: 12px; }
 /* open / copy without opening the row – fixed width keeps the columns aligned */
-.acts { flex: none; width: 48px; gap: 0; justify-content: flex-end; }
+.acts { flex: none; width: 70px; gap: 0; justify-content: flex-end; }
 .acts .d-icon-btn { height: 18px; padding: 1px 3px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .status { flex: none; width: 76px; gap: 5px; font-size: 11px; white-space: nowrap; }
@@ -468,7 +662,7 @@ async function doDelete() {
 .selectable { user-select: text; }
 /* narrow window: client and target are in the detail and the flow view */
 @media (max-width: 760px) {
-  .client, .target { display: none; }
+  .client, .target, .strip, .task .on { display: none; }
   .detail { padding-left: 0; }
 }
 </style>

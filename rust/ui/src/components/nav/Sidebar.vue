@@ -83,6 +83,8 @@ interface Badge {
   text?: string;
   color?: string;
   tip: string;
+  /** A click on the badge itself (the page opens too) */
+  action?: () => void;
 }
 interface Item {
   id: MainPage;
@@ -99,9 +101,11 @@ const activityBadge = computed<Badge | null>(() => {
   const problems = act.unseenProblems;
   return {
     kind: "count",
-    text: n > 99 ? "99+" : String(n),
+    // red = the number of calls that were not OK, a click shows exactly those (ADR 0087)
+    text: (problems || n) > 99 ? "99+" : String(problems || n),
     color: problems ? "var(--red)" : "var(--accent)",
-    tip: `${n} new call(s)${problems ? `, ${problems} not OK` : ""}`,
+    tip: problems ? `${problems} of ${n} new call(s) not OK – click the number to show them` : `${n} new call(s)`,
+    action: problems ? () => act.showProblems() : undefined,
   };
 });
 const connectBadge = computed<Badge | null>(() => {
@@ -202,7 +206,7 @@ function tip(item: Item): string {
           <template v-if="!collapsed">
             <span class="title">{{ item.title }}</span>
             <template v-if="item.badge">
-              <span v-if="item.badge.kind === 'count'" class="count" :style="{ background: item.badge.color }">{{ item.badge.text }}</span>
+              <span v-if="item.badge.kind === 'count'" class="count" :style="{ background: item.badge.color }" @click="item.badge.action?.()">{{ item.badge.text }}</span>
               <span v-else-if="item.badge.kind === 'dot'" class="dot" :style="{ background: item.badge.color }" />
               <span v-else-if="item.badge.kind === 'running'" class="dot running" />
               <Icon v-else-if="item.badge.kind === 'warning'" name="warning" :size="13" class="orange" />

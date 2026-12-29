@@ -205,6 +205,13 @@ struct Override {
     seen_open: bool,
 }
 
+#[derive(Debug, Clone)]
+struct Refused {
+    connection: String,
+    /// `None` = for the whole session, else until that time.
+    until: Option<i64>,
+}
+
 /// An access for the UI (never for "Ask once" – nothing ends there).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantView {
@@ -225,8 +232,10 @@ pub struct Ledger {
     general: AskMode,
     grants: Vec<Grant>,
     overrides: BTreeMap<(u64, String), Override>,
-    /// `None` = for the whole session, else until that time.
-    refused: BTreeMap<(u64, String), Option<i64>>,
+    refused: BTreeMap<(u64, String), Refused>,
+    /// Connections whose access the user ended: an open tunnel alone no longer counts there, every session asks again
+    /// (ADR 0087 – with "Ask once" ending the access had no effect while the tunnel was up).
+    ended: BTreeSet<String>,
     /// Sessions whose client reported a task.
     reporting: BTreeSet<u64>,
 }
@@ -278,14 +287,14 @@ impl Ledger {
             return Check::Denied(Denied::Blocked);
         }
         let id = (session, target.key.clone());
-        let refused = self.refused.get(&id).copied();
+        let refused = self.refused.get(&id).map(|r| r.until);
         if refused == Some(None) {
             return Check::Denied(Denied::Session);
         }
         let allowed = match (target.reach, self.mode(session, &target.key)) {
             // also during a task: a tunnel the user just disconnected must not come back without a question
             (Reach::Closed, _) => false,
-            (Reach::Open | Reach::Direct, AskMode::Once) => true,
+            (Reach::Open | Reach::Direct, AskMode::Once) if !self.ended.contains(&target.connection) => true,
             _ => self.granted(session, &target.key, now),
         };
         if allowed {
@@ -378,14 +387,32 @@ impl Ledger {
             Refusal::Session => None,
             Refusal::Never => return,
         };
-        self.refused.insert((session, target.key.clone()), until);
+        self.refused.insert(
+            (session, target.key.clone()),
+            Refused {
+                connection: target.connection.clone(),
+                until,
+            },
+        );
+    }
+
+    /// The target is refused for the whole session.
+    pub fn refused_for_session(&self, session: u64, key: &str) -> bool {
+        self.refused
+            .get(&(session, key.to_owned()))
+            .is_some_and(|r| r.until.is_none())
+    }
+
+    /// "Let It Ask Again": the refusals of a connection are forgotten – the next request shows the dialog.
+    pub fn forget_refusals(&mut self, connection: &str) {
+        self.refused.retain(|_, r| r.connection != connection);
     }
 
     /// The client reports task boundaries (its hook ran – only counts when it was no call of the model). "Not this time"
     /// was about the task that is over: a new message of the user may ask again at once (user, 2026-12-23).
     pub fn note_reporting(&mut self, session: u64) {
         self.reporting.insert(session);
-        self.refused.retain(|(s, _), until| *s != session || until.is_none());
+        self.refused.retain(|(s, _), r| *s != session || r.until.is_none());
     }
 
     /// The task of a session ended (or a new message arrived). Returns what has to be closed.
@@ -418,8 +445,10 @@ impl Ledger {
         self.finish(move |g| !reporting.contains(&g.session) && now >= g.since + TIMED_SECONDS)
     }
 
-    /// The user ends the access of every assistant to a connection. Returns what has to be closed.
+    /// The user ends the access of every assistant to a connection: the next request asks, also with "Ask once" and an
+    /// open tunnel. Returns what has to be closed.
     pub fn end_connection(&mut self, connection: &str) -> Vec<Resource> {
+        self.ended.insert(connection.to_owned());
         let keys: BTreeSet<String> = self
             .grants
             .iter()

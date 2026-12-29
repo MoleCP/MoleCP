@@ -115,7 +115,7 @@ Today the MCP server only reads (ADR 0015, 0025; the only writes are API / remot
 
 ## Not done yet
 - Open in Editor for Monitor checks and glossary terms (the dialog offers it for connections only).
-- Undo from the Activity page and an Activity filter "Changes" (decision 14) – entries of kind `config` are logged.
+- Undo from the Activity page for Monitor checks and glossary terms (connections and the filter "Changes": ADR 0087).
 - The tool answer after Open in Editor does not follow the later save ("applied with changes") – the assistant is
   told to read the item again.
 - Apply is not disabled while the Connections page holds unsaved edits of the same item (decision 11); the page

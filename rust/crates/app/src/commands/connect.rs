@@ -79,6 +79,7 @@ pub const COMMANDS: &[&str] = &[
     "ai_end_all",
     "ai_end_connection",
     "ai_block",
+    "ai_ask_again",
     "end_everything",
     "lock_and_disconnect",
     "unlock_and_reconnect",
@@ -179,6 +180,7 @@ pub fn handler() -> Handler {
         ai_end_all,
         ai_end_connection,
         ai_block,
+        ai_ask_again,
         end_everything,
         lock_and_disconnect,
         unlock_and_reconnect,
@@ -864,6 +866,17 @@ async fn ai_block(app: AppHandle, connection: String, blocked: bool) -> CmdResul
         known_connection(core, &connection)?;
         core.control_handler.set_ai_blocked(&connection, blocked);
         state_changed(core);
+        Ok(())
+    })
+    .await
+}
+
+/// "Let It Ask Again" on the Activity page (ADR 0087): the refusals of a connection are forgotten.
+#[tauri::command]
+async fn ai_ask_again(app: AppHandle, connection: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        known_connection(core, &connection)?;
+        core.control_handler.let_ask_again(&connection);
         Ok(())
     })
     .await
@@ -1795,6 +1808,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 94);
+        assert_eq!(COMMANDS.len(), 95);
     }
 }

@@ -194,6 +194,10 @@
 - Access (ADR 0076): a tool that reaches a connection – database, log, files, API, remote MCP – asks through `Asker`
   (`molecp_data::ai_requests`) on **every** call, also with the tunnel up: the block, refusals and the ask mode are decided
   there. Tunnels the user starts or uses call `TunnelInfo::note_user` / `AppCore::user_uses`, or the end of a task closes them.
+- "End AI Access" must hold with *Ask once* too: `Ledger::ended` makes an open tunnel alone no longer enough (ADR 0087). A new way
+  to be allowed goes through `Ledger::check`, never around it.
+- Undo of an applied AI change (ADR 0087): only `proposal::revert` decides what is taken back, the result is checked like a file; a
+  conflict is never resolved by guessing.
 - **Data rules (ADR 0083):** SQL of an assistant reaches a database only as an `AiStatement` (`molecp_sql::data_rules::statement` →
   `run_for_assistant`); never call `run` with an assistant's text. Everything fails closed: unreadable structure, state or rule
   → nothing is sent. The check never rewrites; a new way around it gets a line in `crates/sql/tests/data_rules/refused.txt`

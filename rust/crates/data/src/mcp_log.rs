@@ -231,6 +231,45 @@ impl McpLog {
             .collect()
     }
 
+    /// The entries of a day a filter shows, newest first (paged like [`Self::day`]) – the whole day is searched.
+    pub fn filtered(&self, day: &str, filter: &pure::Filter, before: Option<i64>, limit: usize) -> Vec<Entry> {
+        let mut entries = filter.apply(self.read_day(day));
+        entries.reverse();
+        entries
+            .into_iter()
+            .filter(|e| before.is_none_or(|b| e.time < b))
+            .take(limit)
+            .collect()
+    }
+
+    /// A day at a glance (ADR 0087).
+    pub fn overview(&self, day: &str) -> pure::Overview {
+        pure::overview(&self.read_day(day), |ms| {
+            molecp_platform::time::local_hour(ms.div_euclid(1000))
+        })
+    }
+
+    /// One entry: of the live view, else of the day file it was read from.
+    pub fn find(&self, id: &str, day: Option<&str>) -> Option<Entry> {
+        let live = locked(&self.state).recent.iter().find(|e| e.id == id).cloned();
+        live.or_else(|| self.read_day(day?).into_iter().find(|e| e.id == id))
+    }
+
+    /// What the user did on the Activity page itself (undo of a change) – an entry of its own, never an edit of the
+    /// assistant's.
+    pub fn by_user(&self, tool: &str, target: &str, undoes: &str) {
+        let now = molecp_platform::time::unix_millis();
+        {
+            let mut state = locked(&self.state);
+            state.next += 1;
+            let mut entry = Entry::by_user(format!("0-{}", state.next), now, tool, target);
+            entry.detail(pure::UNDOES_DETAIL, undoes);
+            Self::remember(&mut state, entry.clone());
+            self.append(&mut state, &entry);
+        }
+        self.notify();
+    }
+
     fn read_day(&self, day: &str) -> Vec<Entry> {
         if pure::civil_days(day).is_none() {
             return Vec::new();

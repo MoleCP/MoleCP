@@ -29,6 +29,7 @@ const REASON: Record<VersionReason, { icon: IconName; text: string }> = {
   import: { icon: "download", text: "Before an import" },
   ai: { icon: "sparkles", text: "Before a change by an AI assistant" },
   restore: { icon: "history", text: "Before a version was restored" },
+  undo: { icon: "undo", text: "Before a change by an AI assistant was undone or applied again" },
   ids: { icon: "tag", text: "Before MoleCP added ids" },
 };
 const STATE = { added: { mark: "+", cls: "green", text: "added" }, removed: { mark: "−", cls: "red", text: "removed" }, changed: { mark: "~", cls: "orange", text: "changed" } } as const;

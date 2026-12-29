@@ -258,6 +258,13 @@ impl TunnelInfo for EngineAccess {
     ) -> Result<(), String> {
         self.save_file(file, renames, molecp_core::versions::Reason::AiProposal)
     }
+    fn save_undone(
+        &self,
+        file: &molecp_core::connections::ConnectionsFile,
+        renames: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        self.save_file(file, renames, molecp_core::versions::Reason::Undone)
+    }
 }
 
 fn access_dialog(dialog: &AccessDialog) -> serde_json::Value {
