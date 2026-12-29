@@ -874,6 +874,9 @@ fn prepare_connection(ctx: &Context<'_>, add: bool, item: &str, revision: Option
             "Renames “{old}” – your settings for it (Connect selection, favorites, logins) follow"
         ));
     }
+    if existing.is_none() {
+        notes.extend(molecp_core::merge::hint(&new, &store.connections, &[]));
+    }
     Ok(Prepared {
         area: Area::Connections,
         name,

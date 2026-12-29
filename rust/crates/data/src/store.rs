@@ -56,6 +56,46 @@ pub fn save_queries(ui: &mut Ui, server: &str, queries: Vec<SavedQuery>) {
     ui.insert(saved::KEY.to_owned(), json!(map));
 }
 
+/// Databases that got another id because two connections were merged (ADR 0086): query tabs, hidden columns and filters
+/// follow. Tabs join those the new id has; for one table the settings of the connection that stays win.
+pub fn move_sources(ui: &mut Ui, moved: &BTreeMap<String, String>) {
+    let mut map = query_map(ui);
+    let taken: Vec<_> = moved
+        .iter()
+        .filter_map(|(old, new)| Some((new, map.remove(old)?)))
+        .collect();
+    if !taken.is_empty() {
+        for (new, tabs) in taken {
+            // an unused "Query 1" is no saved query
+            let tabs = tabs.into_iter().filter(|t| !t.sql.trim().is_empty());
+            map.entry(new.clone()).or_default().extend(tabs);
+        }
+        map.retain(|_, tabs| !tabs.is_empty());
+        ui.insert(saved::KEY.to_owned(), json!(map));
+    }
+    for key in [HIDDEN_KEY, FILTER_HISTORY_KEY] {
+        let mut lists = string_lists(ui, key);
+        let taken: Vec<_> = lists
+            .keys()
+            .filter_map(|k| {
+                let (source, rest) = k.split_once('|')?;
+                Some((k.clone(), format!("{}|{rest}", moved.get(source)?)))
+            })
+            .collect();
+        if taken.is_empty() {
+            continue;
+        }
+        let values: Vec<_> = taken
+            .into_iter()
+            .filter_map(|(old, new)| Some((new, lists.remove(&old)?)))
+            .collect();
+        for (new, value) in values {
+            lists.entry(new).or_insert(value);
+        }
+        set_string_lists(ui, key, &lists);
+    }
+}
+
 /// Chosen query tab of a server (main window only).
 pub fn query_tab(ui: &Ui, server: &str) -> Option<String> {
     ui.get(QUERY_TAB_KEY)?.get(server)?.as_str().map(str::to_owned)
@@ -266,6 +306,25 @@ impl<'a> DataStore<'a> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_connections() {
+        let mut ui = Ui::new();
+        let tab = |id: &str, sql: &str| SavedQuery::new(id, id, sql, None);
+        save_queries(&mut ui, "a", vec![tab("1", "SELECT 1")]);
+        save_queries(&mut ui, "b", vec![tab("2", "SELECT 2"), tab("3", " ")]);
+        remember_filter(&mut ui, "a|t", "x = 1");
+        remember_filter(&mut ui, "b|t", "x = 2");
+        remember_filter(&mut ui, "b/pg|t", "x = 3");
+        let moved = BTreeMap::from([("b".into(), "a".into()), ("b/pg".into(), "a/pg-2".into())]);
+        move_sources(&mut ui, &moved);
+        let ids: Vec<_> = queries(&ui, "a").into_iter().map(|q| q.id).collect();
+        assert_eq!(ids, ["1", "2"]);
+        assert!(ui["dataQueries"].get("b").is_none());
+        assert_eq!(filters(&ui, "a|t"), ["x = 1"]);
+        assert_eq!(filters(&ui, "a/pg-2|t"), ["x = 3"]);
+        assert!(filters(&ui, "b|t").is_empty());
+    }
 
     #[test]
     fn ui_map_round_trips() {

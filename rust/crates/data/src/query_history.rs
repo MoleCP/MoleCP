@@ -151,6 +151,13 @@ impl QueryHistory {
         }
     }
 
+    /// Databases of a connection that was merged into another one (ADR 0086).
+    pub fn move_sources(&self, moved: &BTreeMap<String, String>) {
+        if !moved.is_empty() {
+            let _ = self.change(|h| history::move_sources(h, moved));
+        }
+    }
+
     /// A reset removes the data folder: nothing may write the file again.
     pub fn close(&self) {
         *self.lock() = true;

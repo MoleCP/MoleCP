@@ -527,6 +527,75 @@ impl Engine {
         });
     }
 
+    /// What of a connection is open right now: running or queued tunnels, a mount, logins of terminals and file browsers.
+    pub fn open_parts(&self, id: &str) -> OpenParts {
+        let st = self.lock();
+        let aliases = server_aliases(&st, id);
+        OpenParts {
+            tunnels: st.catalog.server(id).map_or(0, |s| {
+                s.tunnel_keys().iter().filter(|k| st.tunnels.is_active(k)).count()
+            }),
+            mount: !matches!(
+                st.mounts.status(id),
+                MountStatus::Unmounted | MountStatus::Failed { .. }
+            ),
+            logins: aliases
+                .iter()
+                .filter(|a| {
+                    let status = st.sessions.status(a);
+                    status == SessionStatus::Ready || status.in_progress()
+                })
+                .count(),
+        }
+    }
+
+    /// Ends everything of one connection before it goes (merged into another one, ADR 0086) and waits for it – nothing may
+    /// stay behind under a name the app no longer manages. Blocks (unmounting); others stay connected, except those that
+    /// use it as their jump host. Returns whether everything ended.
+    pub fn end_connection(&self, id: &str, reason: &'static str) -> bool {
+        let (aliases, tunnels, jump) = {
+            let st = self.lock();
+            let Some(server) = st.catalog.server(id) else {
+                return true;
+            };
+            let jump = st.catalog.jump_proxies().iter().any(|j| j.id == id);
+            (server_aliases(&st, id), server.tunnel_keys(), jump)
+        };
+        let own = |a: &str| aliases.iter().any(|x| x == a);
+        self.browsers_disconnect_all(reason, &own);
+        self.files_close_all(&own);
+        self.disconnect(id);
+        self.sessions_cancel_logins(&own);
+        // the mount table decides, not the status: a refused unmount (an open file) is only "failed" there
+        let mounted = || {
+            let path = self.lock().mounts.tracked_path(id);
+            path.is_some_and(|p: std::path::PathBuf| molecp_platform::mounts::is_mounted(&p))
+        };
+        // also while nothing is mounted: a waiting remount would mount it again
+        if mounted() || self.mount_state(id) != MountStatus::Unmounted {
+            self.unmount(id);
+        }
+        for _ in 0..100 {
+            if !matches!(self.mount_state(id), MountStatus::Unmounting { .. }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // never under a living mount: sshfs would lose its master with the user's file open
+        self.sessions_close_all(&own, mounted());
+        if jump {
+            self.sessions_exit_master(id);
+        }
+        for _ in 0..50 {
+            if !tunnels.iter().any(|k| self.is_active(k)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let left = self.open_parts(id);
+        left.tunnels == 0 && !left.mount && !mounted()
+    }
+
     /// `key`: which host aliases / tunnel keys end, `mount`: which connections' mounts. Masters with a mount on them
     /// only after the mount is gone (sshfs would reconnect at once with a PIN request).
     fn end_connections(
@@ -970,6 +1039,26 @@ impl Engine {
             .forward_port(server, index)
             .and_then(|p| u16::try_from(p).ok())
     }
+}
+
+/// What of a connection is open ([`Engine::open_parts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenParts {
+    pub tunnels: usize,
+    pub mount: bool,
+    pub logins: usize,
+}
+
+/// The host aliases of one connection – exact names, never a prefix (`a-files` may be a connection of its own).
+fn server_aliases(st: &State, id: &str) -> Vec<String> {
+    let Some(server) = st.catalog.server(id) else {
+        return Vec::new();
+    };
+    let mut list = server.names.clone();
+    list.extend(server.sftp.as_ref().map(|_| server.sftp_alias()));
+    list.extend(server.file_modules.iter().map(|m| server.file_module_alias(m.key())));
+    list
 }
 
 /// Every host alias the managers may see (servers, jump hosts, `-sftp` endpoints).

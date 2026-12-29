@@ -22,6 +22,8 @@ pub enum Reason {
     Imported,
     /// A proposal of an AI assistant the user applied (ADR 0065).
     AiProposal,
+    /// Two connections were merged into one (ADR 0086).
+    Merged,
     /// Another version was restored.
     Restored,
     /// The app added ids to a hand-written file (free comments are lost then).
@@ -29,10 +31,11 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Edited,
         Self::Imported,
         Self::AiProposal,
+        Self::Merged,
         Self::Restored,
         Self::IdsAdded,
     ];
@@ -43,6 +46,7 @@ impl Reason {
             Self::Edited => "edited",
             Self::Imported => "import",
             Self::AiProposal => "ai",
+            Self::Merged => "merge",
             Self::Restored => "restore",
             Self::IdsAdded => "ids",
         }

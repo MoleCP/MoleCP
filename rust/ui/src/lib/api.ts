@@ -79,6 +79,10 @@
 //   connections_validate  { drafts: ConnectionDraft[] }      → Record<draftId, string[]>  (problems that block saving)
 //   connections_save      { drafts: ConnectionDraft[], imported } → DraftsPayload  (writes connections.yaml, applies renames;
 //                         imported = the drafts hold an import – names the version kept, ADR 0082)
+//   connections_duplicates { drafts }                        → DuplicatePair[]  (drafts to the same server, ADR 0086)
+//   connections_duplicate_intended { a, b, on }              → void  (saved connections by uid; on this computer only)
+//   connections_merge_preview { keep, other, choices }       → MergePreview  (saved connections by uid; changes nothing)
+//   connections_merge     { keep, other, choices }           → DraftsPayload  (closes `other`, saves, settings follow)
 //   connections_versions                                     → ConnectionVersions  (states before each change, newest first)
 //   connections_version_diff    { id }                       → VersionComparison  (what restoring it would change now)
 //   connections_version_restore { id }                       → DraftsPayload  (saved like an edit, undoable the same way)
@@ -940,7 +944,7 @@ export interface DraftsPayload {
   teams: string[];
 }
 /** The change that replaced a version of connections.yaml (ADR 0082). */
-export type VersionReason = "edited" | "import" | "ai" | "restore" | "ids";
+export type VersionReason = "edited" | "import" | "ai" | "merge" | "restore" | "ids";
 /** Data rules for AI assistants of one database (ADR 0083, `data_rules`). */
 export interface DataRulesView {
   source: string;
@@ -1022,13 +1026,74 @@ export type ImportPick =
 export interface ReviewEntry {
   index: number;
   name: string;
-  action: "new" | "update" | "unchanged" | "missingParent" | "invalid";
+  /** `merged`: its name is a further name of `local` – the two were merged here (ADR 0086). */
+  action: "new" | "update" | "unchanged" | "missingParent" | "merged" | "invalid";
   local: string | null;
   changes: string[];
   risks: string[];
   problems: string[];
   /** Local modules of other teams the file leaves alone (ADR 0063), e.g. `forward “grafana” (sales)`. */
   kept: string[];
+  /** "Same server as your “x”" (ADR 0086). */
+  sameServer: string | null;
+  /** The other connection of a merge the file still holds – importing this one takes the merged modules away. */
+  undoesMerge: string | null;
+}
+/** Two drafts that lead to the same server (host, port, route – ADR 0086). `a` / `b`: draft ids. */
+export interface DuplicatePair {
+  a: string;
+  b: string;
+  sameLogin: boolean;
+  /** "It's Intended" on this computer. */
+  intended: boolean;
+}
+export type MergeSide = "kept" | "other";
+/** Answers for values that differ; `login` null = not answered yet. */
+export interface MergeChoices {
+  address: MergeSide;
+  login: MergeSide | null;
+  group: MergeSide;
+  hostKey: MergeSide;
+  mount: MergeSide;
+  /** Index of a module in the other connection → its new name. */
+  names: Record<number, string>;
+}
+export interface MergeSideInfo {
+  name: string;
+  address: string;
+  login: string;
+  group: string;
+  hostKeys: string[];
+  mount: string | null;
+  modules: number;
+}
+export interface MergeRow {
+  type: ModuleType;
+  name: string;
+  detail: string;
+  localPort: number | null;
+  teams: string[];
+  personal: boolean;
+  fate: "kept" | "both" | "added" | "renamed" | "dropped";
+  droppedPort: number | null;
+  index: number | null;
+  from: string | null;
+}
+export interface MergePreview {
+  kept: MergeSideInfo;
+  other: MergeSideInfo;
+  addressDiffers: boolean;
+  loginDiffers: boolean;
+  groupDiffers: boolean;
+  hostKeyDiffers: boolean;
+  mountDiffers: boolean;
+  becomesTeam: boolean;
+  notTaken: string[];
+  rows: MergeRow[];
+  moves: { favorites: string[]; databaseLogins: number; queries: number };
+  open: { tunnels: number; mount: boolean; logins: number };
+  glossaryTerms: number;
+  problem: string | null;
 }
 export type ImportDecision = "import" | "skip" | "takeOver";
 /** A host of ~/.ssh/config the user may import (ADR 0055 – read only on the user's click). */
@@ -2156,6 +2221,10 @@ export const api = {
   connectionsDrafts: () => call<DraftsPayload>("connections_drafts"),
   connectionsValidate: (drafts: ConnectionDraft[]) => call<Record<string, string[]>>("connections_validate", { drafts }),
   connectionsSave: (drafts: ConnectionDraft[], imported: boolean) => call<DraftsPayload>("connections_save", { drafts, imported }),
+  connectionsDuplicates: (drafts: ConnectionDraft[]) => call<DuplicatePair[]>("connections_duplicates", { drafts }),
+  connectionsDuplicateIntended: (a: string, b: string, on: boolean) => call<void>("connections_duplicate_intended", { a, b, on }),
+  connectionsMergePreview: (keep: string, other: string, choices: MergeChoices) => call<MergePreview>("connections_merge_preview", { keep, other, choices }),
+  connectionsMerge: (keep: string, other: string, choices: MergeChoices) => call<DraftsPayload>("connections_merge", { keep, other, choices }),
   connectionsVersions: () => call<ConnectionVersions>("connections_versions"),
   connectionsVersionDiff: (id: string) => call<VersionComparison>("connections_version_diff", { id }),
   connectionsVersionRestore: (id: string) => call<DraftsPayload>("connections_version_restore", { id }),

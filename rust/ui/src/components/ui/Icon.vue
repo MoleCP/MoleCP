@@ -29,6 +29,9 @@ const paths = {
   chevronRight: "M6 3.5 10.5 8 6 12.5",
   chevronLeft: "M10 3.5 5.5 8l4.5 4.5",
   arrowUp: "M8 13.5V2.5M3.5 7 8 2.5 12.5 7",
+  arrowLeft: "M13.5 8h-11M7 3.5 2.5 8 7 12.5",
+  /** two connections become one (ADR 0086) */
+  mergeInto: "M3 2v2.5C3 7 8 7 8 9.5V14M13 2v2.5C13 7 8 7 8 9.5M5.5 11.5 8 14l2.5-2.5",
   arrowRight: "M2.5 8h11M9 3.5 13.5 8 9 12.5",
   pin: "M10 1.5 14.5 6l-2 .5-3 3 .5 3-1 1-3-3-3.5 3.5M5.5 8.5l-1-1 1-1 3 .5 3-3 .5-2",
   pencil: "M11 2.5l2.5 2.5L6 12.5H3.5V10zM9.5 4l2.5 2.5",

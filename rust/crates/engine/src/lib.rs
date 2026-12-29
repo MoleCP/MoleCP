@@ -24,5 +24,5 @@ pub mod tunnels;
 pub mod uploads;
 
 pub use engine::{
-    Engine, FailureNotes, ForwardInfo, LogAvailability, NetworkRunView, ServerStatus, SessionInfo, Snapshot,
+    Engine, FailureNotes, ForwardInfo, LogAvailability, NetworkRunView, OpenParts, ServerStatus, SessionInfo, Snapshot,
 };
