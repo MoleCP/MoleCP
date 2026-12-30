@@ -137,8 +137,9 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
   the alias guess of ADR 0084 does); a review dialog for "Import Terms…" (new / changed / same, team rules marked); warnings for an alias
   or term used twice, also across glossary files; a "Needs attention" filter (missing tables, unknown columns, example queries the
   read-only check refuses).
-- AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms, Undo + "Changes"
-  filter on the Activity page – `2026-12-ai-config-changes.md` → Not done yet.
+- Activity page (ADR 0087): undo for applied changes of Monitor checks and glossary terms (both keep no versions; a check's
+  login is dropped when its hosts change).
+- AI-proposed changes (ADR 0065) follow-ups: Open in Editor for Monitor checks / glossary terms – `2026-12-ai-config-changes.md` → Not done yet.
 - Glossary scopes for remote MCP modules (ADR 0042): a `scope: <connection>/<mcp module>` is valid but matches
   nothing – the gateway's tool answers could carry those terms' team rules.
 - MCP data catalog for servers never connected: a colleague could share theirs – but access differs per user.

@@ -191,6 +191,9 @@ pub struct ControlHandler {
     calls: crate::cancel::Calls,
     /// Requests and grants of the assistants (ADR 0076).
     pub requests: Arc<AiRequests>,
+    /// The task each session works on: when its client's hook last reported one (Unix ms) – groups the activity log
+    /// (ADR 0087).
+    tasks: Mutex<HashMap<u64, i64>>,
     /// Which processes run the open sessions – for the hooks of the coding agents ([`crate::task_hooks`]).
     relays: Mutex<Relays>,
     /// One approval dialog at a time.
@@ -232,6 +235,7 @@ impl ControlHandler {
             proposals: crate::proposals::Proposals::default(),
             requests: Arc::default(),
             relays: Mutex::default(),
+            tasks: Mutex::default(),
             dialog: Mutex::new(()),
             login_running: Mutex::new(()),
             logins_done: Mutex::new(HashMap::new()),
@@ -343,7 +347,7 @@ impl ControlHandler {
 
     /// `logStart`: a call id while MCP access is on, `null` otherwise (the MCP process then sends nothing more). The
     /// live view always gets the call; day files only while "Write log files" is on (ADR 0040 addendum 2026-11-30).
-    fn log_start(&self, request: &Value, requester: Option<&str>) -> Value {
+    fn log_start(&self, request: &Value, caller: Caller<'_>) -> Value {
         let settings = self.app.settings();
         let log = locked(&self.log).clone();
         let (Some(log), true) = (log, settings.mcp_enabled) else {
@@ -355,7 +359,12 @@ impl ControlHandler {
             .and_then(|p| u32::try_from(p).ok())
             .unwrap_or_default();
         let files = settings.mcp_log_enabled.then_some(settings.mcp_log_days);
-        let id = log.start(files, settings.mcp_log_days, requester, session, tool, &arguments);
+        let id = log.start(files, settings.mcp_log_days, caller.client, session, tool, &arguments);
+        let task = locked(&self.tasks).get(&caller.session).copied();
+        log.update(&id, |e| {
+            e.task = task;
+            e.connection = self.connection_of(e);
+        });
         if let Some(batch) = request.get("batch").and_then(Value::as_str) {
             let part = json_int(request.get("part")).and_then(|p| u32::try_from(p).ok());
             let calls = arguments.get("calls").and_then(Value::as_array).map(Vec::len);
@@ -367,6 +376,47 @@ impl ControlHandler {
             });
         }
         json!({"ok": true, "call": id})
+    }
+
+    /// The connection of a call's target (`shop-db1/mysql`, `files:reports1/logs`, `log:web1/access`): any alias in any
+    /// letter case, like the tools take it. Several targets or an unknown one = `None`.
+    fn connection_of(&self, e: &molecp_catalog::mcp_log::Entry) -> Option<String> {
+        use molecp_catalog::mcp_log::Kind;
+        if !matches!(e.kind, Kind::Database | Kind::Files | Kind::Logs | Kind::Api) {
+            return None;
+        }
+        let target = e.target.as_deref()?;
+        let target = target.split_once(':').map_or(target, |(_, t)| t);
+        let name = target.split(['/', ' ']).next()?.to_lowercase();
+        if target.contains(", ") {
+            return None;
+        }
+        let catalog = self.app.servers();
+        let is_it = |names: &[String]| names.iter().any(|n| n.to_lowercase() == name);
+        // the runtime view first (what the database tools search), then connections without a host (APIs, folders)
+        let server = catalog
+            .database_servers()
+            .find(|s| is_it(&s.names))
+            .map(|s| s.id.clone());
+        server.or_else(|| {
+            let mut all = catalog.file.connections.iter();
+            all.find(|c| is_it(&c.names)).map(|c| c.name().to_owned())
+        })
+    }
+
+    /// The client's hook reported the start or end of a task.
+    fn task_reported(&self, session: u64) {
+        locked(&self.tasks).insert(session, molecp_platform::time::unix_millis());
+    }
+
+    /// A refusal of the user (or a block) in the activity log.
+    fn log_refusal(&self, request: &Value, why: Option<&'static str>) {
+        let Some(why) = why else { return };
+        self.log_update(request, |e| {
+            e.detail("approval", "denied");
+            e.detail("refusal", why);
+            e.set_status(molecp_catalog::mcp_log::Status::Denied);
+        });
     }
 
     fn log_end(&self, request: &Value) -> Value {
@@ -401,6 +451,7 @@ impl ControlHandler {
         };
         let asker = self.asker(caller);
         let mut result = files.call(name, &arguments, &asker);
+        self.log_refusal(request, asker.refusal().filter(|_| result.is_err()));
         self.point_to_logs(name, &arguments, &mut result);
         if name == "read_file" && result.is_ok() {
             let arg = |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -493,7 +544,7 @@ impl ControlHandler {
         let server_text = || name.and_then(Value::as_str).unwrap_or_default().to_owned();
         match op {
             Some("servers") => self.server_list(request.get("all").and_then(Value::as_bool) == Some(true)),
-            Some("logStart") => self.log_start(request, requester),
+            Some("logStart") => self.log_start(request, caller),
             Some("logEnd") => self.log_end(request),
             // heartbeat of a `--mcp` process from before the relay (ADR 0069)
             Some("hello") => json!({"ok": true}),
@@ -529,6 +580,9 @@ impl ControlHandler {
             // Claude Code's hooks: a task starts or ends (ADR 0076)
             Some("taskBoundary") => {
                 let reports = request.get("hook").and_then(Value::as_bool) == Some(true);
+                if reports {
+                    self.task_reported(caller.session);
+                }
                 self.close(&self.requests.task_end(caller.session, reports));
                 json!({"ok": true})
             }
@@ -613,6 +667,7 @@ impl ControlHandler {
                     if !outcome.labels.is_empty() {
                         e.detail("differences", &outcome.labels.join(", "));
                     }
+                    e.change = outcome.record.clone().map(Box::new);
                     e.detail("outcome", outcome.result);
                     match outcome.result {
                         "declined" | "expired" => e.set_status(molecp_catalog::mcp_log::Status::Denied),
@@ -716,6 +771,7 @@ impl ControlHandler {
         let asker = self.asker(caller);
         let mut detail = crate::logs::CallDetail::default();
         let result = logs.call(name, &arguments, &asker, &mut detail);
+        self.log_refusal(request, asker.refusal().filter(|_| result.is_err()));
         self.log_update(request, |e| {
             if let Some(mode) = &detail.mode {
                 e.detail("mode", mode);
@@ -934,6 +990,7 @@ impl ControlHandler {
         let ep = &offered.endpoint;
         self.log_update(request, |e| {
             e.set_target(&ep.title());
+            e.connection = Some(ep.connection.clone());
             e.detail("tool", &offered.tool.name);
         });
         let target = self.endpoint_target(
@@ -1084,17 +1141,16 @@ impl ControlHandler {
             dialog: &self.dialog,
             requests: self.requests.as_ref(),
             caller,
+            refused: Mutex::default(),
         }
     }
 
     /// [`Asker::allow`] with a refusal in the activity log.
     fn allow(&self, request: &Value, caller: Caller<'_>, target: &Target) -> Result<Scope, String> {
-        self.asker(caller).allow(target).inspect_err(|_| {
-            self.log_update(request, |e| {
-                e.detail("approval", "denied");
-                e.set_status(molecp_catalog::mcp_log::Status::Denied);
-            });
-        })
+        let asker = self.asker(caller);
+        let result = asker.allow(target);
+        self.log_refusal(request, asker.refusal());
+        result
     }
 
     fn database_target(&self, server: &ServerEntry, source: &DatabaseSource) -> Target {
@@ -1182,6 +1238,7 @@ impl ControlHandler {
     pub fn session_started(&self, session: u64, pid: Option<i32>) {
         let relay = pid.map(crate::task_hooks::ancestors).unwrap_or_default();
         if locked(&self.relays).add(session, relay) {
+            self.task_reported(session);
             self.requests.task_end(session, true);
         }
     }
@@ -1191,6 +1248,7 @@ impl ControlHandler {
         let hook = pid.map(crate::task_hooks::ancestors).unwrap_or_default();
         let sessions = locked(&self.relays).report(hook);
         for session in sessions {
+            self.task_reported(session);
             self.close(&self.requests.task_end(session, true));
         }
     }
@@ -1198,6 +1256,7 @@ impl ControlHandler {
     /// An assistant's session ended (called when its connection closed – calls may still be waiting for a dialog).
     pub fn session_ended(&self, session: u64) {
         locked(&self.relays).remove(session);
+        locked(&self.tasks).remove(&session);
         let close = self.requests.session_end(session, self.approver.as_ref());
         self.close(&close);
     }
@@ -1213,6 +1272,11 @@ impl ControlHandler {
     pub fn end_ai_access(&self, connection: &str) {
         let close = self.requests.end_connection(connection);
         self.close(&close);
+    }
+
+    /// "Let It Ask Again" on the Activity page: the refusals of a connection are forgotten.
+    pub fn let_ask_again(&self, connection: &str) {
+        self.requests.forget_refusals(connection);
     }
 
     /// "End AI Access" for everything.
@@ -1305,6 +1369,7 @@ impl ControlHandler {
         self.log_update(request, |e| {
             if let [target] = targets.as_slice() {
                 e.set_target(&target.title);
+                e.connection = Some(target.connection.clone());
             }
             let result = |a: &Value| a.get("result").and_then(Value::as_str).unwrap_or("error").to_owned();
             let all: Vec<String> = match names {
@@ -1317,6 +1382,9 @@ impl ControlHandler {
             };
             if !targets.is_empty() {
                 e.detail("approval", &all.join(", "));
+            }
+            if let Some(why) = asker.refusal() {
+                e.detail("refusal", why);
             }
             if answers.iter().all(|a| result(a) == "denied") {
                 e.set_status(molecp_catalog::mcp_log::Status::Denied);

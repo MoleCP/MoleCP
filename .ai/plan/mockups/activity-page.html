@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity page mockups</title>
+<meta name="claude:search" content="Clickable mockups of five proposed improvements to the Activity page of the MoleCP desktop app: status filters, calls grouped by task, actions on a call, a day overview with charts, and undo of proposed changes. Pick a proposal in the tabs and click through the app window. Looks like the real app, light and dark. Also known as a UI prototype or wireframe.">
+<!-- Mockup only (not app code): five proposals for the Activity page (ADR 0040, 0076, 0082). Tokens copied from
+     rust/ui/src/style.css and components/data/data.css, icon paths from components/ui/Icon.vue. All names, hosts and
+     calls are invented. -->
+<style>
+:root{color-scheme:light dark;
+--page:light-dark(#fff,#121213);--bg:light-dark(#fff,#1e1e1f);--side:light-dark(#e3e3e6,#232325);--soft:light-dark(#f3f3f5,#28282a);
+--fg:light-dark(#1d1d1f,#ececee);--muted:light-dark(#66666b,#a0a0a6);--faint:light-dark(#8b8b91,#77777c);--line:light-dark(#dcdcdf,#3a3a3c);
+--accent:light-dark(#0a66d9,#4c9bff);--fill:light-dark(#0a66d9,#2f7be8);--asoft:light-dark(rgba(10,102,217,.11),rgba(76,155,255,.18));--ctl:light-dark(#fff,#2c2c2e);
+--hover:light-dark(rgba(0,0,0,.045),rgba(255,255,255,.06));--ok:light-dark(#187a2d,#4cd964);--warn:light-dark(#b35600,#ffa630);--err:light-dark(#c4231d,#ff6b61);
+--add:light-dark(#e3f5e6,#17351e);--del:light-dark(#fde7e5,#43201e);
+--shadow:0 8px 28px light-dark(rgba(0,0,0,.2),rgba(0,0,0,.6)),0 0 0 .5px light-dark(rgba(0,0,0,.2),rgba(255,255,255,.16));
+--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--fg);font:13px/1.35 -apple-system,BlinkMacSystemFont,system-ui,"Segoe UI","Noto Sans",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+header,main{max-width:1240px;margin:0 auto;padding:0 16px}
+header{padding-top:22px}h1{font-size:26px;line-height:1.1;margin:0 0 4px;letter-spacing:-.01em}
+header p{font-size:15px;color:var(--muted);margin:0 0 14px}
+.pick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.pick button{border:1px solid var(--line);background:var(--ctl);border-radius:8px;padding:0 13px;height:40px;font-size:14px}
+.pick button[aria-selected=true]{background:var(--fill);border-color:var(--fill);color:#fff}
+.lead{font-size:16px;line-height:1.5;margin:0 0 12px;max-width:75ch}
+.win{position:relative;display:flex;background:var(--bg);border-radius:11px;box-shadow:var(--shadow);overflow:hidden;min-height:560px}
+nav.sb{width:176px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:36px 8px 10px}
+nav.sb:before{content:"";position:absolute;left:14px;top:13px;width:11px;height:11px;border-radius:50%;background:#ff5f57;box-shadow:18px 0 #febc2e,36px 0 #28c840}
+.sb b{display:block;font-size:11px;font-weight:600;color:var(--muted);padding:10px 8px 3px}
+.sb a{display:flex;align-items:center;gap:8px;height:26px;padding:0 8px;border-radius:6px}.sb a svg{color:var(--accent)}
+.sb a span{flex:1}.sb a.on{background:var(--fill);color:#fff}.sb a.on svg{color:#fff}
+.badge{border:0;min-width:18px;height:17px;border-radius:9px;background:#c4231d;color:#fff;font-size:10.5px;font-weight:600;padding:0 5px;box-shadow:0 0 0 1px #fff}
+.app{flex:1;display:flex;flex-direction:column}
+.r{display:flex;align-items:center;gap:8px}.g{flex:1}.sm{font-size:11.5px}.mu{color:var(--muted)}
+.el{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head{padding:8px 14px;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap}
+.live{font-weight:600;color:var(--ok);display:flex;gap:6px;align-items:center}.live:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.b{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border:1px solid var(--line);border-radius:5px;background:var(--ctl);font-size:12px;white-space:nowrap}
+.b:hover{background-image:linear-gradient(var(--hover),var(--hover))}.b.p{background:var(--fill);border-color:var(--fill);color:#fff}.b.d{color:var(--err)}
+.ln{border:0;background:none;color:var(--accent);padding:0;font-size:12px}.ln:hover{text-decoration:underline}
+.ib{border:0;background:none;color:var(--muted);width:24px;height:22px;padding:0;border-radius:4px;display:inline-flex;align-items:center;justify-content:center}.ib:hover{background:var(--hover);color:var(--fg)}
+select.b{padding:0 6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg button{border:0;background:var(--ctl);height:22px;padding:0 12px;font-size:12px}.seg [aria-pressed=true]{background:var(--fill);color:#fff}
+.flow{position:relative;display:grid;grid-template-columns:1fr .5fr 1fr .5fr 1fr;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+.flow .c{display:grid;gap:7px}.flow .n{display:flex;gap:7px;align-items:center;height:28px;border:1px solid var(--line);border-radius:6px;padding:0 9px;font-size:12px}.flow .n.run{border-color:var(--warn)}
+.flow .hub{height:46px;flex-direction:column;justify-content:center;gap:0}.flow svg.w{width:100%;height:133px;display:block}
+.flow path.e{fill:none;stroke:var(--line);stroke-width:2.5;vector-effect:non-scaling-stroke}.flow path.e.run{stroke:var(--warn);stroke-dasharray:6 5}
+.fil{padding:7px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.fil input{flex:1 1 200px;height:24px;border:1px solid var(--line);border-radius:5px;background:var(--ctl);padding:0 8px;font-size:12.5px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;border:1px solid var(--line);border-radius:12px;background:var(--ctl);padding:0 10px;font-size:12px;white-space:nowrap}
+.chip:hover{border-color:var(--accent)}.chip[aria-pressed=true]{background:var(--asoft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.chip i{font-style:normal;font-variant-numeric:tabular-nums;color:var(--muted)}.chip.bad svg,.chip.bad i{color:var(--err)}
+.list{padding:0 14px 14px}.en{border-bottom:1px solid var(--line)}
+.li{display:flex;align-items:center;gap:10px;padding:5px 0;cursor:pointer;min-height:31px}.li:hover{background:var(--hover)}
+.li>*{flex:none}.t{width:56px;font-variant-numeric:tabular-nums}.cl{width:92px}.tl{width:158px;display:flex;gap:5px;align-items:center;font-size:12px}.tg{width:112px}.li .rq{flex:1;font-size:12px}
+.mo{font-family:var(--mono);font-size:11px!important}.st{width:78px;font-size:11.5px;display:flex;gap:5px;align-items:center}.by,.du{width:52px;text-align:right;font-variant-numeric:tabular-nums}.ac{width:26px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
+.spin{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--muted);border-radius:50%}
+@media(prefers-reduced-motion:no-preference){.spin{animation:s .8s linear infinite}@keyframes s{to{transform:rotate(1turn)}}}
+mark{background:light-dark(#ffe68a,#6b5510);color:inherit;border-radius:2px}
+.de{padding:2px 0 12px 66px;display:grid;gap:8px}.de pre{margin:0;padding:8px 10px;border-radius:6px;background:var(--soft);font:11.5px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.acts{display:flex;flex-wrap:wrap;gap:7px}.why{display:flex;gap:9px;background:var(--soft);border-radius:7px;padding:9px 11px;line-height:1.45}.why svg{margin-top:2px}.why b{display:block}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;font-size:11.5px}.kv span:nth-child(odd){color:var(--muted)}
+.gr{background:var(--soft)}.gr>.li{padding:7px 8px;gap:9px}.gr+.en{border-top:0}.in{padding-left:22px}
+.gr .ti{flex:1 1 230px}.gr .ti b{font-weight:600}.gr .tgs{flex:1 1 200px;display:flex;gap:5px;overflow:hidden}.pill{display:inline-flex;gap:4px;align-items:center;font-size:11.5px;border:1px solid var(--line);background:var(--ctl);border-radius:5px;padding:1px 6px;white-space:nowrap}
+.strip{width:110px;height:14px;display:flex;gap:2px;align-items:center}.strip i{flex:1;max-width:8px;height:12px;border-radius:2px;background:var(--accent);opacity:.55}.strip i.x{background:var(--err);opacity:1}.strip i.u{background:var(--warn);opacity:1}
+.menu{position:absolute;z-index:5;width:262px;background:var(--ctl);border-radius:8px;box-shadow:var(--shadow);padding:5px}.menu button{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;text-align:left;height:27px;padding:0 9px;border-radius:5px}.menu button:hover{background:var(--fill);color:#fff}.menu hr{border:0;border-top:1px solid var(--line);margin:4px 8px}.menu .d{color:var(--err)}
+.ov{display:grid;grid-template-columns:1.7fr 1fr;border-bottom:1px solid var(--line)}.ov section{padding:12px 14px;border-bottom:1px solid var(--line)}.ov section:nth-child(odd){border-right:1px solid var(--line)}.ov section:nth-last-child(-n+2){border-bottom:0}
+.ov h3{font-size:12.5px;margin:0 0 8px;font-weight:600;display:flex;gap:12px;align-items:baseline}.ov h3 span{font-weight:400;font-size:11.5px;color:var(--muted);display:inline-flex;gap:5px;align-items:center}.ov h3 span i{width:8px;height:8px;border-radius:2px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:118px;padding-top:16px}.bars button{position:relative;flex:1;height:100%;border:0;background:none;padding:0;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;border-radius:3px 3px 0 0}.bars button:hover{background:var(--hover)}.bars button i{display:block;background:var(--accent);border-radius:3px 3px 0 0;width:100%;max-width:26px;margin:0 auto}.bars button i.x{background:var(--err)}.bars button i+i{border-radius:0}.bars .off i{opacity:.3}
+.bars em{position:absolute;font-style:normal;font-size:11px;left:0;right:0;text-align:center;margin-bottom:3px}
+.ax{display:flex;gap:3px;border-top:1px solid var(--line);color:var(--muted);font-size:11px;padding-top:3px}.ax span{flex:1;text-align:center}
+.hb{display:grid;grid-template-columns:112px 1fr 64px;gap:9px;align-items:center;width:100%;border:0;background:none;padding:3px 4px;text-align:left;font-size:12px;border-radius:4px}.hb:hover,.hb.on{background:var(--asoft)}.hb u{display:block;height:8px;background:var(--accent);border-radius:0 4px 4px 0}.hb span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.sl{display:flex;gap:9px;width:100%;border:0;background:none;padding:4px;font-size:12px;text-align:left;border-radius:4px;align-items:center}.sl:hover{background:var(--asoft)}.sl b{width:46px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;flex:none}.sl .el{flex:1}
+.df{border:1px solid var(--line);border-radius:7px;overflow:hidden}.df>div{display:grid;grid-template-columns:120px 1fr 1fr;border-top:1px solid var(--line)}.df>div:first-child{border:0;background:var(--soft);font-size:11.5px;color:var(--muted)}.df span{padding:5px 9px;overflow-wrap:anywhere}.df .o{background:var(--del)}.df .nw{background:var(--add)}
+.ask{border:1px solid var(--accent);border-radius:7px;padding:10px 12px;display:grid;gap:8px;line-height:1.45}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:light-dark(#2b2b2e,#ececee);color:light-dark(#fff,#1d1d1f);border-radius:8px;padding:9px 14px;display:flex;gap:14px;align-items:center;box-shadow:var(--shadow);max-width:92%;z-index:6}.toast button{border:0;background:none;font-weight:600;text-decoration:underline;color:inherit;padding:0}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;padding:24px 0 40px;font-size:14.5px;line-height:1.5}.notes h2{font-size:16px;margin:0 0 6px}.notes ul{margin:0;padding-left:18px}.notes li{margin-bottom:6px}.notes p{margin:0 0 8px}
+.no{padding:26px;text-align:center;color:var(--muted)}
+@media(max-width:1000px){nav.sb{width:48px;padding-inline:6px}nav.sb:before{left:8px;width:8px;height:8px;box-shadow:12px 0 #febc2e,24px 0 #28c840}.sb a span,.sb b{display:none}.sb a{justify-content:center;padding:0;position:relative}.badge{position:absolute;left:19px;top:-5px}.by,.gr .strip{display:none}.notes{grid-template-columns:1fr;gap:18px}}
+@media(max-width:820px){.cl,.li>.tg{display:none}.de{padding-left:0}.ov{grid-template-columns:1fr}.ov section{border-right:0!important;border-bottom:1px solid var(--line)!important}}
+@media(max-width:560px){nav.sb,.flow,.du,.gr .tgs{display:none}.t{width:52px}.tl{width:104px}.tl .el{max-width:84px}.st{width:62px}.gr .ti{flex-basis:120px}.df>div{grid-template-columns:78px 1fr 1fr}.pick button{height:44px}}
+</style>
+</head>
+<body>
+<header>
+<h1>Activity page: five proposals</h1>
+<p>Click through the window. All calls and names are invented.</p>
+<div class="pick" role="tablist" id="pick"></div>
+</header>
+<main><p class="lead" id="lead"></p><div class="win" id="win"></div><div class="notes" id="notes"></div></main>
+<script>
+{
+const P={pulse:"M1 8.5h3l2-5 4 9 2-4h3",bolt:"M1.5 7 9 12.5V8.5l5.5.5L7 3.5v4z",stack:"M8 1.5 14 4.5 8 7.5 2 4.5zM2 8l6 3 6-3M2 11.5l6 3 6-3",heart:"M8 14 2.4 8.4A3.3 3.3 0 0 1 8 3.9a3.3 3.3 0 0 1 5.6 4.5L8 14z",book:"M1.5 3h4.5A2 2 0 0 1 8 5v8.5A1.5 1.5 0 0 0 6.5 12h-5zM14.5 3H10a2 2 0 0 0-2 2v8.5A1.5 1.5 0 0 1 9.5 12h5z",table:"M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.75h13M6 6v7.5",plug:"M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5",shield:"M8 1.5 13.5 3.5v4c0 3.5-2.5 6-5.5 7-3-1-5.5-3.5-5.5-7v-4zM5.8 8l1.6 1.6L10.5 6.5",rack:"M2 1.5h12v13H2zM2 5.83h12M2 10.17h12",
+database:"M2.5 3.5C2.5 2.4 5 1.5 8 1.5s5.5.9 5.5 2-2.5 2-5.5 2-5.5-.9-5.5-2zM2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2",files:"M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",logs:"M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M5.5 8.5h5M5.5 11h5",api:"M5.5 2.5c-1.4 0-2 .6-2 1.9v1.7c0 .9-.5 1.6-1.5 1.9 1 .3 1.5 1 1.5 1.9v1.7c0 1.3.6 1.9 2 1.9M10.5 2.5c1.4 0 2 .6 2 1.9v1.7c0 .9.5 1.6 1.5 1.9-1 .3-1.5 1-1.5 1.9v1.7c0 1.3-.6 1.9-2 1.9",config:"M11 2.5l2.5 2.5L6 12.5H3.5V10zM9.5 4l2.5 2.5",
+window:"M1.5 2.5h13v11h-13zM1.5 5.5h13",warning:"M8 1.8 15 14H1zM8 6v4M8 12h.01",stop:"M4 4h8v8H4z",copy:"M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",open:"M9 2.5h4.5V7M13.5 2.5 7 9M11.5 9.5v4h-9v-9h4",undo:"M5.5 3.5 2.5 6.5l3 3M2.5 6.5H10a3.5 3.5 0 0 1 0 7H7",block:"M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM3.2 3.2l9.6 9.6",end:"M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v3a4.5 4.5 0 0 1-9 0zM8 12v2.5M1.5 14 14.5 2",eyeOff:"M2 2l12 12M6.6 3.2A6.5 6.5 0 0 1 8 3c4.5 0 7 5 7 5a12 12 0 0 1-2 2.6M10.2 10.6A2.9 2.9 0 0 1 8 11c-4.5 0-7-3-7-3a12.5 12.5 0 0 1 3.2-3.7",more:"M3 8h.01M8 8h.01M13 8h.01",history:"M2.6 5.5A6 6 0 1 1 2 8M2.5 2v3.5H6M8 4.8V8l2.3 1.4",info:"M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM8 7.2v4.3M8 4.8h.01",task:"M2 3.5l1 1 2-2M2 8l1 1 2-2M2 12.5l1 1 2-2M7.5 3.5h7M7.5 8h7M7.5 12.5h7",list:"M2 3.5h.01M2 8h.01M2 12.5h.01M5 3.5h9M5 8h9M5 12.5h9"};
+const I=(n,s=14)=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${n==='more'?2.4:1.3}" stroke-linecap="round" stroke-linejoin="round" style="flex:none" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const E=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const $=i=>document.getElementById(i);
+const KIND={catalog:'table',database:'database',files:'files',logs:'logs',api:'api',config:'config'};
+const STAT={ok:'OK',error:'Error',denied:'Denied',rejected:'Rejected',excluded:'Excluded',cancelled:'Cancelled',running:'running'};
+const sec=s=>s.split(':').reduce((a,b)=>a*60+ +b,0);
+const hms=n=>[n/3600,n/60%60,n%60].map(x=>String(Math.floor(x)).padStart(2,'0')).join(':');
+const by=n=>n==null?'':n<1024?n+' B':n<1048576?(n/1024).toFixed(n<10240?1:0)+' KB':(n/1048576).toFixed(1)+' MB';
+const du=n=>n==null?'':n<1000?n+' ms':(n/1000).toFixed(1)+' s';
+const CC='Claude Code',CD='Claude Desktop',CX='Codex';
+// time, client, session, task, tool, kind, target, request, status, bytes, ms, more
+const live=[
+['14:31:52',CC,4711,'a','search_logs','logs','shop-web1/access','status >= 500, last 24h','running'],
+['14:31:50',CC,4711,'a','aggregate_logs','logs','shop-web1/access','count by path where status >= 500','running'],
+['14:31:47',CC,4711,'a','query','database','shop-db1','SELECT order_id, state, updated_at FROM shop.orders WHERE state = \'stuck\'','running'],
+['14:31:20',CC,4711,'a','query','database','finance-db1','SELECT iban, amount FROM finance.payment_data LIMIT 20','excluded',96,3,{err:'finance.payment_data is not available.',rule:'finance.payment_data'}],
+['14:30:58',CC,4711,'a','query','database','shop-db1','SELECT state, COUNT(*) FROM shop.orders GROUP BY state','ok',310,820],
+['14:30:41',CC,4711,'a','query','database','shop-db1','SELECT status, COUNT(*) FROM shop.orders GROUP BY status','error',142,64,{err:"ERROR 1054 (42S22): Unknown column 'status' in 'field list'"}],
+['14:30:22',CC,4711,'a','describe_table','catalog','shop-db1','shop.orders','ok',2250,24],
+['14:30:11',CC,4711,'a','connect_server','database','shop-db1','shop-db1, finance-db1, shop-web1/access','ok',88,4200],
+['14:12:37',CD,5120,'b','api_call','api','billing/invoices','PATCH /invoices/8812  {"note": "resent"}','ok',540,390,{write:'allowed by you'}],
+['14:11:05',CD,5120,'b','access_files','files','reports1/logs','reports1/logs','denied',61,8100,{err:'The user did not allow access to reports1/logs.'}],
+['14:10:32',CD,5120,'b','read_file','files','reports-sftp1','churn/2026-11.csv','ok',48200,210],
+['14:10:20',CD,5120,'b','find_files','files','reports-sftp1','churn report november','ok',640,60],
+['14:05:31',CX,6033,'c','propose_config_change','config','Connections','Change connection reports1','ok',210,14200,{ch:0}],
+['14:03:12',CX,6033,'c','propose_config_change','config','Connections','Extend connection shop-web1','ok',198,9100,{ch:1}],
+['14:02:40',CX,6033,'c','read_config','config','Connections','shop-web1, reports1','ok',1900,12],
+['13:52:09',CC,4711,'d','propose_config_change','config','Monitor','Change check Shop checkout','ok',180,11300,{ch:2}],
+['13:49:30',CC,4711,'d','query','database','shop-db1','DELETE FROM shop.carts WHERE updated_at < \'2026-01-01\'','rejected',120,1,{err:'Only read-only statements are allowed (SELECT, SHOW, DESCRIBE, EXPLAIN).'}],
+['13:48:51',CC,4711,'d','query','database','shop-db1','SELECT plan, COUNT(*) FROM shop.subscriptions GROUP BY plan','ok',210,1400],
+['13:48:12',CC,4711,'d','find_data','catalog','Catalog & glossary','cancelled subscriptions by plan','ok',1840,40],
+].map((r,i)=>mk('l'+i,r));
+function mk(id,r){const[t,c,s,k,tool,kind,tg,rq,st,b,ms,x={}]=r;return{id,time:sec(t),c,s,k,tool,kind,tg,rq,st,b,ms,...x}}
+// yesterday: generated, every figure in the overview is computed from these calls
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,one=a=>a[Math.floor(rnd()*a.length)];
+const T=[['query','database','shop-db1','SELECT plan, COUNT(*) FROM shop.subscriptions GROUP BY plan',900,1200],['query','database','shop-db1','SELECT id, state FROM shop.orders ORDER BY created_at DESC LIMIT 100',12000,300],['query','database','finance-db1','SELECT month, SUM(amount) FROM finance.invoices GROUP BY month',2400,5200],['describe_table','catalog','Catalog & glossary','finance.invoices',2300,25],['find_data','catalog','Catalog & glossary','unpaid invoices',1800,40],['aggregate_logs','logs','shop-web1/access','count by status, last 24h',900,3800],['read_file','files','reports-sftp1','churn/2026-11.csv',52000,220],['api_call','api','billing/invoices','GET /invoices?state=open',18000,340]];
+const day=[];[0,0,0,0,0,0,0,2,14,31,22,9,3,12,38,26,11,4].forEach((n,h)=>{for(let i=0;i<n;i++){const x=one(T),c=one([CC,CC,CC,CD,CX]),bad=rnd()<.07;
+ day.push(mk('',[hms(h*3600+Math.floor(rnd()*3600)),c,c===CC?3120:c===CD?3305:3410,'y',x[0],x[1],x[2],x[3],bad?'error':'ok',bad?140:Math.round(x[4]*(.5+rnd())),Math.round(x[5]*(.4+rnd()*1.3)),bad?{err:x[1]==='database'?'Lost connection to the server during the query':'Timed out after 30 s'}:{}]))}});
+for(let i=0;i<14;i++)day.push(mk('',[hms(sec('14:21:05')+i*7),CX,3410,'y','query','database','finance-db1',"SELECT status FROM finance.invoices WHERE id = 8812",'ok',74,38+i]));
+day.push(mk('',['09:14:22',CC,3120,'y','query','database','finance-db1','SELECT * FROM finance.invoices i JOIN shop.orders o ON o.note = i.note','ok',1310000,48200]));
+day.sort((a,b)=>b.time-a.time).forEach((e,i)=>e.id='d'+i);
+const CH=[
+{what:'reports1',fields:[['max-file-size','10 MB','25 MB'],['ai','named','auto']],by:'reports1 · module logs'},
+{what:'shop-web1',fields:[['Module grafana','not there','forward, port 48300 → 127.0.0.1:3000'],['open','not there','http://127.0.0.1:48300/']],by:'shop-web1',later:'open'},
+{what:'Shop checkout',fields:[['interval','5 min','1 min']],by:'Monitor check',monitor:true}];
+const F={
+f1:{name:'1  Filters',on:['chips'],lead:'The red number in the sidebar says something was not OK. One click on it now shows exactly those calls.',
+ set:{chip:'problems'},
+ n:['<p>Chips for <b>Problems, Running, Writes, Changes</b>, each with its count. The red badge opens the page with Problems selected.</p><p>The text filter also finds words in error messages. Try <b>unknown column</b>.</p>','<ul><li>Pick <b>Mon 28 Dec</b> in the header and type <b>timed out</b>: the whole day is searched, not only the 200 calls loaded first.</li><li>Click the red badge again to switch back.</li></ul>','<p>Small. The chips are frontend only, the search of a whole day needs a filter in <code>mcp_log_day</code>.</p>']},
+f2:{name:'2  Tasks',on:['group'],lead:'Two assistants working side by side no longer mix: every task is one row that says what it touched and whether something failed.',
+ set:{view:'tasks',open:['a']},
+ n:['<p>Switch <b>List / Tasks</b>, remembered. A task row shows time, number of calls, targets and one mark per call, red or orange when it was not OK.</p>','<ul><li>Fold tasks in and out.</li><li>Claude Desktop reports no tasks, so its calls are grouped by session and the row says so. Nothing is guessed from pauses.</li></ul>','<p>Medium. The end of a task is known from the hooks (ADR 0076), the log entry needs a task number. A task has no title: MoleCP never reads your message.</p>']},
+f3:{name:'3  Actions',on:['acts'],lead:'What you see is what you can act on: end the access, block the connection or add a data rule, right at the call.',
+ set:{sel:'l3'},
+ n:['<p>Opened rows say <b>why</b> a call was refused and offer the matching button. The same actions are in the right-click menu and behind the dots.</p>','<ul><li>Open the <b>Denied</b> call at 14:11 and the <b>Rejected</b> one at 13:49.</li><li><b>Stop All</b> ends the three running calls.</li><li>Block a connection, then undo it.</li></ul>','<p>Small to medium. Blocking exists as a command. Ending access exists for log and file sources, databases and APIs need it too.</p>']},
+f4:{name:'4  Day overview',on:['over','chips'],lead:'A past day opens with its shape instead of a long list: when it was busy, what was slow, who fetched the most.',
+ set:{src:'day'},
+ n:['<p>Calls per hour, busiest targets, slowest calls and answer size per assistant. <b>Every bar is a filter</b> for the list below.</p>','<ul><li>Click the 14:00 bar, then a target.</li><li>The line about repeated calls counts identical requests. It states a fact and does not judge.</li><li>Hide the overview with its link.</li></ul>','<p>Medium. Past days need log files, which are off by default. Live, the overview could only cover the last 500 calls, so it is shown for days only.</p>']},
+f5:{name:'5  Undo changes',on:['chips','undo'],lead:'Changes an assistant proposed and you applied stay readable, value by value, and can be taken back one at a time.',
+ set:{chip:'changes',sel:'l12'},
+ n:['<p>Before and after per field. <b>Undo</b> takes back only this change, asks once and is itself recorded.</p>','<ul><li>Undo the change of <b>reports1</b>.</li><li><b>shop-web1</b> was edited by you afterwards: no blind undo, it leads to Versions.</li><li><b>Shop checkout</b> is a Monitor check: no earlier versions exist yet.</li></ul>','<p>Medium for connections (versions exist, ADR 0082), large for Monitor and Glossary, which keep none. Values before the change must be stored with the call, only while log files are on or in memory.</p>']},
+all:{name:'All together',on:['chips','group','acts','over','undo'],lead:'All five at once, to check that the page stays calm.',set:{view:'tasks',open:['a']},
+ n:['<p>One filter row, one switch in the header. Everything else appears only in an opened row or on a past day.</p>','<ul><li>Chips work inside tasks: select <b>Problems</b>.</li><li>Pick <b>Mon 28 Dec</b> for the overview.</li></ul>','<p>Suggested order: 1 and 3, then 2, then 4 and 5.</p>']}};
+let cur,S;
+function start(k){cur=k;S={src:'live',view:'list',chip:'all',q:'',sel:null,open:[],hour:null,tg:null,who:null,rq:null,over:true,stopped:[],blocked:[],undone:[],ended:[],ask:null,menu:null,toast:null,max:25,...structuredClone(F[k].set)};
+ $('pick').innerHTML=Object.entries(F).map(([i,f])=>`<button role="tab" aria-selected="${i===k}" data-go="${i}">${f.name}</button>`).join('');
+ $('lead').textContent=F[k].lead;$('notes').innerHTML=['What changes','Try it','Effort and limits'].map((h,i)=>`<section><h2>${h}</h2>${F[k].n[i]}</section>`).join('');draw()}
+const has=x=>F[cur].on.includes(x);
+const st=e=>S.stopped.includes(e.id)?'cancelled':e.st;
+const bad=e=>!['ok','cancelled','running'].includes(st(e));
+const cls=e=>({ok:'ok',error:'err',running:'mu'}[st(e)]||'warn');
+const CHIP={all:['All',()=>1],problems:['Problems',bad],running:['Running',e=>st(e)==='running'],writes:['Writes',e=>!!e.write],changes:['Changes',e=>e.ch!=null]};
+const src=()=>S.src==='day'?day:live;
+const hit=(e,...f)=>S.q.trim().toLowerCase().split('|').some(q=>f.join(' ').toLowerCase().includes(q.trim()));
+function rows(){return src().filter(e=>(!has('chips')||CHIP[S.chip][1](e))&&(S.hour==null||Math.floor(e.time/3600)===S.hour)&&(!S.tg||e.tg===S.tg)&&(!S.who||e.c===S.who)&&(!S.rq||e.rq===S.rq)&&(!S.q||hit(e,e.tool,e.tg,e.rq,e.c,has('chips')?e.err||'':'')))}
+const B=(a,l,ic,c='')=>`<button class="b ${c}" data-a="${a}">${ic?I(ic,12):''}${l}</button>`;
+function line(e,inn){const onlyErr=S.q&&e.err&&!hit(e,e.tool,e.tg,e.rq,e.c);
+ let rq=E(onlyErr?e.err:e.rq);if(S.q){const q=S.q.split('|').map(x=>E(x.trim())).filter(Boolean).map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');if(q)rq=rq.replace(new RegExp(q,'gi'),'<mark>$&</mark>')}
+ const run=st(e)==='running',un=S.undone.includes(e.ch);
+ return`<div class="en ${inn?'in':''}"><div class="li" data-row="${e.id}" tabindex="0"><span class="t mu sm">${hms(e.time)}</span>${inn?'':`<span class="cl sm el">${e.c}</span>`}<span class="tl">${I(KIND[e.kind],13)}<span class="el" title="${e.tool}">${e.tool}</span></span><span class="tg mu sm el">${E(e.tg)}</span><span class="rq el ${onlyErr?'err':['database','api','logs'].includes(e.kind)?'mo':''}">${rq}</span><span class="st ${cls(e)}">${run?'<i class="spin"></i>':''}${un&&has('undo')?'Undone':STAT[st(e)]}</span><span class="by mu sm">${by(e.b)}</span><span class="du mu sm">${run?`<button class="ib err" data-a="stop:${e.id}" title="Stop this call" aria-label="Stop">${I('stop',12)}</button>`:du(e.ms)}</span>${has('acts')?`<button class="ib ac" data-a="menu:${e.id}" aria-label="Actions">${I('more',13)}</button>`:''}</div>${S.sel===e.id?detail(e):''}</div>`}
+function why(e){const s=st(e),bl=S.blocked.includes(e.tg);
+ if(bl)return['block','warn',`${E(e.tg)} is blocked for AI assistants`,'Every request to it is refused without asking you.',B('unblock:'+e.tg,'Allow Again','plug')];
+ if(s==='excluded')return['eyeOff','warn','Refused by a data rule',`Rule <code>${e.rule}</code> of this connection. The assistant was only told that the table is not available.`,B('t:Opens the Data Catalog at finance.payment_data.','Show Rule','table')];
+ if(s==='denied')return['shield','warn','You did not allow the access','Your answer: Don\'t Allow, for this session. The assistant can ask again in its next session.',B('t:The next request of Claude Desktop shows the dialog again.','Let It Ask Again','undo')+B('block:'+e.tg,'Never Ask Again','block')];
+ if(s==='rejected')return['shield','warn','Refused by the read-only check','The statement would change data. Nothing was sent to the database.',''];
+ if(s==='cancelled')return['stop','warn','Stopped by you','The assistant got “Cancelled by the user”.','']}
+function detail(e){const w=has('acts')&&why(e),db=e.kind==='database'&&e.tool==='query';
+ return`<div class="de">${w?`<div class="why"><span class="${w[1]}">${I(w[0],15)}</span><div class="g"><b>${w[2]}</b>${w[3]}</div></div>`:''}${e.err&&!(w&&st(e)!=='rejected')?`<pre class="err">${E(e.err)}</pre>`:''}${e.ch!=null&&has('undo')?change(e):`<pre>${E(e.rq)}</pre>`}
+ ${has('acts')?`<div class="acts">${w?w[4]:''}${db?B('t:Opens a temporary query tab of '+e.tg+'.','Open in Query','open'):''}${B('t:Copied.','Copy','copy')}${e.kind!=='catalog'&&e.kind!=='config'&&!S.blocked.includes(e.tg)&&st(e)!=='denied'?(S.ended.includes(e.tg)?'<span class="mu sm" style="align-self:center">Access ended</span>':B('end:'+e.tg,'End Access','end'))+(db&&st(e)!=='excluded'?B('rule:'+e.id,'Add Data Rule…','eyeOff'):'')+B('block:'+e.tg,'Block for AI Assistants','block','d'):''}</div>${S.ask==='rule:'+e.id?rule(e):''}`:e.ch!=null&&has('undo')?'':`<div class="acts">${db?B('t:Opens a temporary query tab of '+e.tg+'.','Open in Query','open'):''}${B('t:Copied.','Copy','copy')}</div>`}
+ <div class="kv"><span>Client</span><span>${e.c} (session ${e.s})</span>${e.write?`<span>Write access</span><span>${e.write}</span>`:''}<span>Started</span><span>${S.src==='day'?'28':'29'} Dec 2026, ${hms(e.time)}</span>${e.b!=null?`<span>Answer</span><span>${by(e.b)}, content not recorded</span>`:''}</div></div>`}
+function rule(e){const t=(e.rq.match(/FROM ([\w.]+)/)||[])[1]||'shop.orders';return`<div class="ask"><b>Hide data of ${e.tg} from AI assistants</b><span>Rules apply on this computer from the next call on. Suggested from this statement:</span><div class="acts">${[t,t+'.updated_at','*.*.email'].map(x=>`<button class="b" data-a="ruled:${x}"><code>${x}</code></button>`).join('')}${B('ask:','Cancel')}</div></div>`}
+function change(e){const c=CH[e.ch],un=S.undone.includes(e.ch);
+ return`<div class="df"><div><span>${c.by}</span><span>Before</span><span>After${un?' (undone)':''}</span></div>${c.fields.map(f=>`<div><span>${f[0]}</span><span class="o">${E(f[1])}</span><span class="nw">${E(f[2])}${c.later===f[0]?'<br><span class="mu" style="padding:0">now: http://127.0.0.1:48300/d/shop</span>':''}</span></div>`).join('')}</div>
+ ${un?`<div class="why"><span class="ok">${I('undo',15)}</span><div class="g"><b>Undone at 14:32</b>${c.what} has its former values again.</div></div><div class="acts">${B('redo:'+e.ch,'Apply Again','undo')}</div>`
+ :S.ask==='undo:'+e.ch?`<div class="ask"><b>Undo this change of ${c.what}?</b><span>${c.fields.map(f=>`<code>${f[0]}</code> goes back to ${E(f[1])}`).join(', ')}. Later changes of other values stay. The state before the undo is kept in Versions.</span><div class="acts">${B('undone:'+e.ch,'Undo Change','undo','p')}${B('ask:','Cancel')}</div></div>`
+ :c.later?`<div class="why"><span class="warn">${I('warning',15)}</span><div class="g"><b>You changed “${c.later}” after this</b>Undo would overwrite your own edit, so compare the versions instead.</div></div><div class="acts">${B('t:Opens Connections → Versions… with the state before this change.','Compare in Versions…','history')}${B('t:Opens '+c.what+' in Connections.','Open Connection','open')}</div>`
+ :c.monitor?`<div class="why"><span class="mu">${I('info',15)}</span><div class="g"><b>Undo is not available for Monitor checks yet</b>The former values are listed above, so you can set them by hand.</div></div><div class="acts">${B('t:Opens the check in Monitor.','Open Check','open')}</div>`
+ :`<div class="acts">${B('ask:undo:'+e.ch,'Undo…','undo')}${B('t:Opens '+c.what+' in Connections.','Open Connection','open')}</div>`}`}
+function tasks(rs){const m=new Map;for(const e of src()){const k=S.src==='day'?e.c:e.k;(m.get(k)||m.set(k,[]).get(k)).push(e)}
+ return[...m].map(([k,a])=>{const v=a.filter(e=>rs.includes(e));if(!v.length)return'';const open=S.open.includes(k),n=a.filter(bad).length,run=a.some(e=>st(e)==='running'),tg=[...new Map(a.filter(e=>e.kind!=='catalog').map(e=>[e.tg,e.kind]))],desk=a[0].c===CD||S.src==='day',c=[...a].reverse();
+ return`<div class="en gr"><div class="li" data-task="${k}" tabindex="0" aria-expanded="${open}"><span class="mu">${open?'▾':'▸'}</span><span class="ti el"><b>${a[0].c}</b> <span class="mu sm">${hms(c[0].time).slice(0,5)}–${run?'now':hms(a[0].time).slice(0,5)}${desk?' · whole session':''}</span></span><span class="tgs">${tg.slice(0,3).map(t=>`<span class="pill">${I(KIND[t[1]],11)}${E(t[0])}</span>`).join('')}${tg.length>3?`<span class="pill">+${tg.length-3}</span>`:''}</span><span class="strip">${c.slice(-18).map(e=>`<i class="${bad(e)?(st(e)==='error'?'x':'u'):''}" title="${e.tool}: ${STAT[st(e)]}"></i>`).join('')}</span><span class="sm" style="width:58px;text-align:right">${v.length<a.length?v.length+' of ':''}${a.length} call${a.length>1?'s':''}</span><span class="sm ${run?'mu':n?'warn':'ok'}" style="width:82px;display:flex;gap:5px;align-items:center">${run?'<i class="spin"></i>running':n?n+' not OK':'OK'}</span></div></div>${open?(desk&&S.src!=='day'?`<div class="en in sm mu" style="padding:6px 0 6px 22px">Claude Desktop does not report when a task ends, so this row is the whole session.</div>`:'')+v.slice(0,S.max).map(e=>line(e,1)).join(''):''}`}).join('')}
+function flow(){const cs=[...new Set(live.map(e=>e.c))],m=new Map;live.filter(e=>e.kind!=='catalog').forEach(e=>m.set(e.tg,e.kind));const ts=[...m].slice(0,4),run=f=>live.some(e=>f(e)&&st(e)==='running'),y=(i,n)=>66.5+(i-(n-1)/2)*35;
+ return`<div class="flow"><div class="c">${cs.map(c=>`<div class="n ${run(e=>e.c===c)?'run':''}">${I('window',13)}<span class="g el">${c}</span><span class="mu">${live.filter(e=>e.c===c).length}</span></div>`).join('')}</div><svg class="w" viewBox="0 0 100 133" preserveAspectRatio="none">${cs.map((c,i)=>`<path class="e ${run(e=>e.c===c)?'run':''}" d="M0 ${y(i,cs.length)}C50 ${y(i,cs.length)} 50 66.5 100 66.5"/>`).join('')}</svg><div class="n hub ${run(()=>1)?'run':''}"><b>MoleCP</b><span class="mu sm">${live.filter(e=>st(e)==='running').length} running</span></div><svg class="w" viewBox="0 0 100 133" preserveAspectRatio="none">${ts.map((t,i)=>`<path class="e ${run(e=>e.tg===t[0])?'run':''}" d="M0 66.5C50 66.5 50 ${y(i,ts.length)} 100 ${y(i,ts.length)}"/>`).join('')}</svg><div class="c">${ts.map(t=>`<div class="n ${run(e=>e.tg===t[0])?'run':''}">${I(KIND[t[1]],13)}<span class="g el">${E(t[0])}</span><span class="mu">${live.filter(e=>e.tg===t[0]).length}</span></div>`).join('')}</div></div>`}
+function over(){const H=[];for(let h=7;h<18;h++){const a=day.filter(e=>Math.floor(e.time/3600)===h);H.push([h,a.length,a.filter(bad).length])}const mx=Math.max(...H.map(h=>h[1])),sum=(key,val)=>{const m={};day.forEach(e=>m[e[key]]=(m[e[key]]||0)+val(e));return Object.entries(m).sort((a,b)=>b[1]-a[1])};
+ const tg=sum('tg',()=>1).slice(0,5),who=sum('c',e=>e.b),slow=[...day].sort((a,b)=>b.ms-a.ms).slice(0,4),rep=Object.entries(day.filter(e=>e.c===CX&&e.rq.includes('8812')).reduce((m,e)=>(m[e.rq]=(m[e.rq]||0)+1,m),{}))[0];
+ const hb=(l,f,k)=>l.map(([n,v])=>`<button class="hb ${S[k]===n?'on':''}" data-a="${k}:${n}"><span class="el">${E(n)}</span><u style="width:${v/l[0][1]*100}%"></u><span>${f(v)}</span></button>`).join('');
+ return`<div class="ov"><section><h3>Calls per hour<span><i style="background:var(--accent)"></i>OK</span><span><i style="background:var(--err)"></i>Not OK</span></h3><div class="bars">${H.map(([h,n,b])=>`<button class="${S.hour!=null&&S.hour!==h?'off':''}" data-a="hour:${h}" title="${h}:00 to ${h+1}:00: ${n} calls, ${b} not OK" aria-label="${h}:00, ${n} calls, ${b} not OK">${n===mx?`<em style="bottom:${n/mx*100}%">${n}</em>`:''}<i class="${b===n?'x':''}" style="height:${(n-b)/mx*100}%"></i>${b?`<i class="x" style="height:${b/mx*100}%"></i>`:''}</button>`).join('')}</div><div class="ax">${H.map(h=>`<span>${h[0]}</span>`).join('')}</div></section>
+ <section><h3>Busiest targets<span>calls</span></h3>${hb(tg,v=>v,'tg')}</section>
+ <section><h3>Slowest calls</h3>${slow.map(e=>`<button class="sl" data-a="show:${e.id}"><b>${du(e.ms)}</b><span class="mu sm" style="width:72px;flex:none">${e.tg.slice(0,14)}</span><span class="el mo">${E(e.rq)}</span></button>`).join('')}</section>
+ <section><h3>Answers per assistant<span>size</span></h3>${hb(who,by,'who')}<button class="sl" data-a="rq:${E(rep[0])}" style="margin-top:6px">${I('history',13)}<span class="el" style="white-space:normal">Codex sent the same query <b style="display:inline">${rep[1]} times</b> within 2 minutes</span></button></section></div>`}
+function draw(){const rs=rows(),L=S.src==='live',nb=live.filter(bad).length,nr=live.filter(e=>st(e)==='running').length,f=[S.hour!=null&&['hour',S.hour+':00'],S.tg&&['tg',S.tg],S.who&&['who',S.who],S.rq&&['rq','same query']].filter(Boolean);
+ const sb=[['Work'],['bolt','Connect'],['stack','Data'],['heart','Monitor'],['AI Assistants'],['pulse','Activity'],['book','Glossary'],['table','Data Catalog'],['plug','Sources'],['shield','Access'],['Setup'],['rack','Connections']];
+ const foc=document.activeElement?.id==='q'?$('q').selectionStart:null;
+ $('win').innerHTML=`<nav class="sb" aria-label="Pages">${sb.map(x=>x[1]?`<a class="${x[1]==='Activity'?'on':''}">${I(x[0],15)}<span>${x[1]}</span>${x[1]==='Activity'?(has('chips')?`<button class="badge" data-a="badge" title="${nb} calls were not OK – show them">${nb}</button>`:`<i class="badge" style="font-style:normal;text-align:center;line-height:17px">${nb}</i>`):''}</a>`:`<b>${x[0]}</b>`).join('')}</nav>
+ <div class="app"><div class="r head">${L?'<span class="live">Live</span>':'<b>Mon 28 Dec</b>'}<span class="mu sm">Log files kept 7 days</span><span class="g"></span>
+ ${has('group')?`<span class="seg"><button data-a="view:list" aria-pressed="${S.view==='list'}">List</button><button data-a="view:tasks" aria-pressed="${S.view==='tasks'}">Tasks</button></span>`:''}
+ ${has('over')&&!L?`<button class="ln" data-a="over">${S.over?'Hide Overview':'Show Overview'}</button>`:''}
+ ${has('acts')&&L&&nr>1?B('stopall',`Stop All (${nr})`,'stop','d'):''}
+ <select class="b" id="src" aria-label="Day"><option value="live"${L?' selected':''}>Live</option><option value="day"${L?'':' selected'}>Mon 28 Dec</option></select>${L?B('t:Freezes the list, as today.','Pause'):''}</div>
+ ${L?flow():has('over')&&S.over?over():''}
+ <div class="r fil">${has('chips')?Object.entries(CHIP).map(([k,c])=>{const n=src().filter(c[1]).length;return k==='all'||n||S.chip===k?`<button class="chip ${k==='problems'?'bad':''}" data-a="chip:${k}" aria-pressed="${S.chip===k}">${k==='problems'?I('warning',12):''}${c[0]} <i>${n}</i></button>`:''}).join(''):''}
+ <input id="q" value="${E(S.q)}" placeholder="Filter (tool, server, SQL, path${has('chips')?', error':''}…)" aria-label="Filter">${f.map(x=>`<button class="chip" aria-pressed="true" data-a="${x[0]}:" title="Remove this filter">${E(x[1])} ✕</button>`).join('')}<span class="mu sm">${rs.length===src().length?rs.length:rs.length+' of '+src().length} calls${!L&&S.q&&has('chips')?' · whole day searched':''}</span></div>
+ <div class="list">${!rs.length?'<div class="no">No calls match this filter.</div>':S.view==='tasks'?tasks(rs):rs.slice(0,S.max).map(e=>line(e)).join('')}${S.view==='list'&&rs.length>S.max?`<div style="text-align:center;padding:10px"><button class="ln" data-a="more">Show older calls</button></div>`:''}</div></div>
+ ${S.menu?menu():''}${S.toast?`<div class="toast" role="status"><span>${E(S.toast[0])}</span>${S.toast[1]?`<button data-a="${S.toast[1]}">Undo</button>`:''}</div>`:''}`;
+ if(foc!=null){$('q').focus();$('q').setSelectionRange(foc,foc)}}
+function menu(){const e=src().find(x=>x.id===S.menu.id),m=(a,l,i,c='')=>`<button class="${c}" data-a="${a}">${I(i,13)}${l}</button>`,x=!['catalog','config'].includes(e.kind);
+ return`<div class="menu" role="menu" style="left:${S.menu.x}px;top:${S.menu.y}px">${st(e)==='running'?m('stop:'+e.id,'Stop This Call','stop')+'<hr>':''}${e.tool==='query'?m('t:Opens a temporary query tab of '+e.tg+'.','Open in Query','open'):''}${m('t:Copied.','Copy Request','copy')}${x?'<hr>'+m('end:'+e.tg,'End Access to '+E(e.tg),'end')+(e.tool==='query'?m('rule:'+e.id,'Add Data Rule…','eyeOff'):'')+m('t:Opens '+e.tg+' in Connections.','Open Connection','rack')+'<hr>'+(S.blocked.includes(e.tg)?m('unblock:'+e.tg,'Allow Again','plug'):m('block:'+e.tg,'Block for AI Assistants','block','d')):''}</div>`}
+let timer;function toast(t,u){S.toast=[t,u];clearTimeout(timer);timer=setTimeout(()=>{S.toast=null;draw()},6000)}
+const add=(k,v)=>S[k]=[...new Set([...S[k],v])],rem=(k,v)=>S[k]=S[k].filter(x=>x!==v);
+const A={
+ t:v=>toast(v),badge(){S.src='live';S.chip=S.chip==='problems'?'all':'problems'},chip(v){S.chip=v},view(v){S.view=v},over(){S.over=!S.over},more(){S.max+=40},
+ hour(v){S.hour=v===''||S.hour===+v?null:+v},tg(v){S.tg=S.tg===v?null:v||null},who(v){S.who=S.who===v?null:v||null},rq(v){S.rq=S.rq===v?null:v||null},
+ show(v){Object.assign(S,{chip:'all',hour:null,who:null,q:'',tg:null,view:'list',sel:v});S.rq=src().find(e=>e.id===v).rq},
+ stop(v){add('stopped',v);toast('Stopped. The assistant got “Cancelled by the user”.')},stopall(){const n=live.filter(e=>st(e)==='running');n.forEach(e=>add('stopped',e.id));toast(n.length+' calls stopped.')},
+ end(v){add('ended',v);toast('Access to '+v+' ended. The next request asks you again.')},block(v){add('blocked',v);live.filter(e=>e.tg===v&&st(e)==='running').forEach(e=>add('stopped',e.id));toast(v+' is blocked for AI assistants.','unblock:'+v)},unblock(v){rem('blocked',v);toast(v+' is allowed again. Assistants still ask first.')},
+ rule(v){S.sel=v;S.ask='rule:'+v;if(S.view==='tasks')add('open',src().find(e=>e.id===v).k)},ruled(v){S.ask=null;toast('Rule '+v+' added on this computer.')},ask(v){S.ask=v||null},
+ undone(v){add('undone',+v);S.ask=null;toast('Change undone.')},redo(v){rem('undone',+v);toast('Change applied again.')}};
+document.addEventListener('click',ev=>{const g=ev.target.closest('[data-go]');if(g){start(g.dataset.go);return}
+ const b=ev.target.closest('[data-a]'),had=S.menu;S.menu=null;
+ if(b){const s=b.dataset.a,i=s.indexOf(':'),k=i<0?s:s.slice(0,i),v=i<0?'':s.slice(i+1);if(k==='menu'){const r=b.getBoundingClientRect();if(had?.id!==v)place(v,r.right-262,r.bottom)}else A[k](v);draw();return}
+ if(ev.target.closest('input,select')){if(had)draw();return}
+ const r=ev.target.closest('[data-row]'),t=ev.target.closest('[data-task]');if(r&&!had){S.sel=S.sel===r.dataset.row?null:r.dataset.row;S.ask=null}else if(t){const k=t.dataset.task;S.open.includes(k)?rem('open',k):add('open',k)}else if(!had)return;draw()});
+function place(id,x,y){const w=$('win').getBoundingClientRect();S.menu={id,x:Math.max(4,Math.min(x-w.left,w.width-268)),y:Math.max(4,Math.min(y-w.top,w.height-250))}}
+document.addEventListener('contextmenu',ev=>{const r=ev.target.closest('[data-row]');if(!r||!has('acts'))return;ev.preventDefault();place(r.dataset.row,ev.clientX,ev.clientY);draw()});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&S.menu){S.menu=null;draw()}if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('[data-row],[data-task]')){ev.preventDefault();ev.target.click()}});
+document.addEventListener('input',ev=>{if(ev.target.id==='q'){S.q=ev.target.value;draw()}});
+document.addEventListener('change',ev=>{if(ev.target.id==='src'){Object.assign(S,{src:ev.target.value,sel:null,chip:'all',hour:null,tg:null,who:null,rq:null,open:[]});draw()}});
+start('f1');
+}
+</script>
+</body>
+</html>

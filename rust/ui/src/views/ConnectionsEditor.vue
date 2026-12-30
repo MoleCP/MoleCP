@@ -33,7 +33,7 @@ const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(und
 const showExport = ref(false);
 /** Versions… (ADR 0082); "newest" = opened by the Undo… link, the state before the last change is selected. */
 const showVersions = ref<"list" | "newest" | null>(null);
-const UNDO = { import: "Imported", ai: "Changed by an AI assistant", merge: "Merged", restore: "Restored" } as const;
+const UNDO = { import: "Imported", ai: "Changed by an AI assistant", merge: "Merged", restore: "Restored", undo: "AI change undone or applied again" } as const;
 const undoText = computed(() => (cs.undoable && cs.undoable in UNDO && !cs.dirty ? UNDO[cs.undoable as keyof typeof UNDO] : null));
 const newGroup = ref<string | null>(null);
 
@@ -43,6 +43,15 @@ onMounted(async () => {
   // opened by "Open in Editor…" of an AI proposal (ADR 0065) – nothing waiting = nothing happens
   await cs.takeProposal();
 });
+watch(
+  () => cs.versionsWanted,
+  (wanted) => {
+    if (!wanted) return;
+    cs.versionsWanted = false;
+    showVersions.value = "list";
+  },
+  { immediate: true },
+);
 // ADR 0065: an applied AI proposal (reload or warn), a proposal sent to the editor while this page is open
 const offEvents = onEvent((e) => {
   if (e.kind === "connectionsChanged") cs.savedElsewhere(e.reason);

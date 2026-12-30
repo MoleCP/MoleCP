@@ -290,6 +290,120 @@ fn proposals_need_the_users_ok() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An applied change is recorded with the item before and after it and can be taken back (ADR 0087) – later edits of
+/// other values stay, an edit of the same value is never overwritten.
+#[test]
+fn an_applied_change_can_be_undone() {
+    use molecp_data::config_undo;
+    let dir = common::temp_dir("undo");
+    let mut settings = Settings::default();
+    settings.mcp_enabled = true;
+    settings.ai_changes.connections = true;
+    let app = Arc::new(ConfigApp {
+        catalog: Mutex::new(catalog(molecp_core::connections::load(FILE).unwrap())),
+        settings: Mutex::new(settings),
+        saves: Mutex::new(0),
+    });
+    let approver = Arc::new(Scripted::default());
+    let secrets: Arc<dyn SecretAccess> = Arc::new(FakeSecrets::default());
+    let handler = Arc::new(ControlHandler::new(
+        app.clone(),
+        secrets,
+        approver.clone(),
+        CatalogUpdater::new(CatalogStore::new(dir.join("catalog"))),
+        Arc::new(molecp_data::remote::Remote::new(dir.join("remote"), "test")),
+    ));
+    let log = Arc::new(molecp_data::mcp_log::McpLog::new(dir.join("log")));
+    handler.set_log(log.clone());
+    let path = common::socket_path("undo");
+    let _server = ControlServer::start(&path, handler).unwrap();
+    let propose = |arguments: Value| {
+        approver
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(answer(ProposalDecision::Apply, None, false));
+        let started = control::send(
+            &path,
+            &json!({"op": "logStart", "tool": "propose_config_change", "arguments": arguments, "session": 7}),
+        )
+        .unwrap();
+        let call = started["call"].as_str().unwrap().to_owned();
+        let reply = control::send(
+            &path,
+            &json!({"op": "config", "name": "propose_config_change", "arguments": arguments, "call": call}),
+        )
+        .unwrap();
+        assert!(reply["text"].as_str().unwrap().starts_with("Applied"), "{reply}");
+        control::send(&path, &json!({"op": "logEnd", "call": call, "ms": 5, "bytes": 10}));
+        *log.find(&call, None).unwrap().change.expect("the change is recorded")
+    };
+    let find = |name: &str| {
+        app.servers()
+            .file
+            .connections
+            .iter()
+            .find(|c| c.name() == name)
+            .cloned()
+    };
+    let edit = |change: &dyn Fn(&mut molecp_core::connections::Connection)| {
+        let mut file = app.servers().file.clone();
+        change(file.connections.iter_mut().find(|c| c.name() == "stats1").unwrap());
+        app.save_connections(&file, &BTreeMap::new()).unwrap();
+    };
+
+    // change the host, the user edits the group afterwards: undo takes back the host only
+    let (text, _) = call(&path, "read_config", &json!({"area": "connections", "name": "stats1"}));
+    let yaml = "id: 22222222-2222-4222-8222-222222222222\nname: stats1\ngroup: shop\nhost: stats2.shop.example.com\n\
+                via: ShopJump\nmodules:\n  - type: terminal\n";
+    let change = propose(json!({
+        "area": "connections", "action": "change", "yaml": yaml, "revision": revision(&text), "reason": "moved",
+    }));
+    assert_eq!(config_undo::view(app.as_ref(), &change).unwrap()["state"], "applied");
+    edit(&|c| c.group = "reports".into());
+    assert_eq!(
+        config_undo::apply(app.as_ref(), &change, false).as_deref(),
+        Ok("stats1")
+    );
+    let now = find("stats1").unwrap();
+    assert_eq!(
+        (now.host.as_str(), now.group.as_str()),
+        ("stats1.shop.example.com", "reports")
+    );
+    assert_eq!(config_undo::view(app.as_ref(), &change).unwrap()["state"], "undone");
+    assert!(
+        config_undo::apply(app.as_ref(), &change, false).is_err(),
+        "nothing left to undo"
+    );
+    // and again
+    config_undo::apply(app.as_ref(), &change, true).unwrap();
+    assert_eq!(find("stats1").unwrap().host, "stats2.shop.example.com");
+
+    // the user changed the same value: never overwritten
+    edit(&|c| c.host = "stats3.shop.example.com".into());
+    let view = config_undo::view(app.as_ref(), &change).unwrap();
+    assert_eq!(view["state"], "changed");
+    assert!(view["since"].as_array().unwrap().iter().any(|l| l == "host"), "{view}");
+    assert!(config_undo::apply(app.as_ref(), &change, false).is_err());
+    assert_eq!(find("stats1").unwrap().host, "stats3.shop.example.com");
+
+    // an added connection goes again
+    let change = propose(json!({
+        "area": "connections", "action": "add", "reason": "new",
+        "yaml": "name: shop-web2\nhost: web2.shop.example.com\nvia: ShopJump\nmodules:\n  - type: terminal\n",
+    }));
+    assert!(find("shop-web2").is_some());
+    config_undo::apply(app.as_ref(), &change, false).unwrap();
+    assert!(find("shop-web2").is_none());
+    let view = config_undo::view(app.as_ref(), &change).unwrap();
+    assert_eq!(
+        (view["state"].as_str(), view["kind"].as_str()),
+        (Some("undone"), Some("add"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Data rules (ADR 0083): an assistant neither sees them nor gets rid of them by a proposal.
 #[test]
 fn proposals_never_touch_data_rules() {

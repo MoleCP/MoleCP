@@ -79,6 +79,7 @@ pub const COMMANDS: &[&str] = &[
     "ai_end_all",
     "ai_end_connection",
     "ai_block",
+    "ai_ask_again",
     "end_everything",
     "lock_and_disconnect",
     "unlock_and_reconnect",
@@ -179,6 +180,7 @@ pub fn handler() -> Handler {
         ai_end_all,
         ai_end_connection,
         ai_block,
+        ai_ask_again,
         end_everything,
         lock_and_disconnect,
         unlock_and_reconnect,
@@ -850,7 +852,7 @@ async fn ai_end_access(app: AppHandle, ids: Vec<String>) -> CmdResult<()> {
 #[tauri::command]
 async fn ai_end_connection(app: AppHandle, connection: String) -> CmdResult<()> {
     blocking(app, move |core| {
-        known_connection(core, &connection)?;
+        let connection = known_connection(core, &connection)?;
         core.control_handler.end_ai_access(&connection);
         Ok(())
     })
@@ -861,7 +863,7 @@ async fn ai_end_connection(app: AppHandle, connection: String) -> CmdResult<()> 
 #[tauri::command]
 async fn ai_block(app: AppHandle, connection: String, blocked: bool) -> CmdResult<()> {
     blocking(app, move |core| {
-        known_connection(core, &connection)?;
+        let connection = known_connection(core, &connection)?;
         core.control_handler.set_ai_blocked(&connection, blocked);
         state_changed(core);
         Ok(())
@@ -869,12 +871,27 @@ async fn ai_block(app: AppHandle, connection: String, blocked: bool) -> CmdResul
     .await
 }
 
-fn known_connection(core: &AppCore, name: &str) -> CmdResult<()> {
-    if core.catalog().file.connections.iter().any(|c| c.name() == name) {
+/// "Let It Ask Again" on the Activity page (ADR 0087): the refusals of a connection are forgotten.
+#[tauri::command]
+async fn ai_ask_again(app: AppHandle, connection: String) -> CmdResult<()> {
+    blocking(app, move |core| {
+        let connection = known_connection(core, &connection)?;
+        core.control_handler.let_ask_again(&connection);
         Ok(())
-    } else {
-        Err(format!("Unknown connection “{}”", name.escape_debug()))
-    }
+    })
+    .await
+}
+
+/// The connection's name now: an entry of the Activity page may hold one it had before a merge, which stays as a further
+/// name (ADR 0086).
+fn known_connection(core: &AppCore, name: &str) -> CmdResult<String> {
+    let catalog = core.catalog();
+    let all = &catalog.file.connections;
+    all.iter()
+        .find(|c| c.name() == name)
+        .or_else(|| all.iter().find(|c| c.names.iter().any(|n| n == name)))
+        .map(|c| c.name().to_owned())
+        .ok_or_else(|| format!("Unknown connection “{}”", name.escape_debug()))
 }
 
 #[tauri::command]
@@ -1795,6 +1812,6 @@ mod tests {
             browser_event_aliases("browser:srv-x-files-logs"),
             ["srv-x-files-logs", "srv-x+logs"]
         );
-        assert_eq!(COMMANDS.len(), 94);
+        assert_eq!(COMMANDS.len(), 95);
     }
 }

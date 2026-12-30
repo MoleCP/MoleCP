@@ -38,6 +38,7 @@
 //   ai_access             { ids: string[] }          → void   (AI access of log / file sources, one after another – ADR 0066)
 //   ai_end_access         { ids: string[] }          → void
 //   ai_end_connection     { connection }             → void   (an assistant's access for its task – ADR 0076)
+//   ai_ask_again          { connection }             → void   (refusals of a connection are forgotten – ADR 0087)
 //   ai_block              { connection, blocked }    → void   (this device only)
 //   ai_end_all                                       → void   (every log / file source AI assistants can read now)
 //   terminal_open         { server }                 → void   (log in via the app, then open the terminal app)
@@ -121,7 +122,10 @@
 //
 // MCP activity log (ADR 0040, the Activity tab) – requests and outcome of AI assistant tool calls, never answers
 //   mcp_log_state                                    → McpLogState  (settings, live entries, day files)
-//   mcp_log_day           { day, before?, limit? }   → McpLogEntry[]  (finished entries of a day, newest first, ≤ 1000)
+//   mcp_log_day           { day, filter?, before?, limit? } → McpLogEntry[]  (finished entries of a day the filter shows, newest first, ≤ 1000)
+//   mcp_log_overview      { day }                    → ActivityOverview  (a day at a glance – ADR 0087)
+//   mcp_log_change        { id, day? }               → ActivityChange  (an applied proposal: before / after, can it be undone)
+//   mcp_log_undo          { id, day?, again }        → ActivityChange  (undo / apply again – saved like an edit, a version is kept)
 //   mcp_log_delete                                   → McpLogState  (every day file + finished entries in memory)
 //   mcp_log_open_folder                              → void
 //   activity_window_open                             → void   (the activity in its own window, #/activity)
@@ -944,7 +948,7 @@ export interface DraftsPayload {
   teams: string[];
 }
 /** The change that replaced a version of connections.yaml (ADR 0082). */
-export type VersionReason = "edited" | "import" | "ai" | "merge" | "restore" | "ids";
+export type VersionReason = "edited" | "import" | "ai" | "merge" | "restore" | "undo" | "ids";
 /** Data rules for AI assistants of one database (ADR 0083, `data_rules`). */
 export interface DataRulesView {
   source: string;
@@ -1369,6 +1373,50 @@ export interface McpLogEntry {
   part?: number;
   /** Time the call waited for a free place (limits of parallel calls) – part of `ms` */
   waitedMs?: number;
+  /** The user's task (Unix ms of the hook's report – ADR 0076, 0087); absent = the client reported none */
+  task?: number;
+  /** Connection of the target – what "End AI Access" and "Block" act on */
+  connection?: string;
+  /** An applied configuration change (shown by `mcp_log_change`) */
+  change?: { area: string; item: string; before: string; after: string };
+}
+/** `mcp_log::Filter` in Rust; absent = everything */
+export interface ActivityDayFilter {
+  text?: string;
+  chip?: "problems" | "running" | "writes" | "changes" | null;
+  clients?: string[];
+  targets?: string[];
+  /** Start time from / before (Unix ms) */
+  from?: number | null;
+  to?: number | null;
+  request?: string | null;
+}
+export interface ActivityOverview {
+  calls: number;
+  problems: number;
+  writes: number;
+  changes: number;
+  /** By local hour, 0–23 */
+  hours: { ok: number; problems: number }[];
+  /** `name` = target key (`<kind>:<target>`) */
+  targets: { name: string; count: number }[];
+  /** Bytes of the answers per assistant */
+  clients: { name: string; count: number }[];
+  slowest: McpLogEntry[];
+  repeated: { client: string; tool: string; target: string; request: string; count: number; spanMs: number } | null;
+}
+export interface ActivityChange {
+  area: "connections" | "monitor" | "glossary";
+  kind: "add" | "extend" | "change";
+  fields: DiffField[];
+  items: ConfigChange["items"];
+  lines: DiffLine[];
+  /** applied = can be undone; changed = the same place was edited since; fixed = no undo for this area */
+  state: "applied" | "undone" | "changed" | "gone" | "fixed";
+  /** What was changed since (labels) */
+  since: string[];
+  /** Name of the connection as it is now */
+  connection: string | null;
 }
 export type ResetLevel = "cache" | "all";
 export interface ResetPreview {
@@ -1584,6 +1632,9 @@ export interface Settings {
 }
 /** Keys the UI keeps in `settings.ui` (per-user conveniences, never secrets). */
 export interface UiState {
+  /** Activity page: calls as a list (default) or by task; overview of a day folded (ADR 0087) */
+  activityView?: "list" | "tasks";
+  activityOverviewHidden?: boolean;
   /** Data page of the main window: its tabs over a restart (ADR 0075). */
   dataTabs?: SavedDataTabs;
   /** "Open in <tool>" on a value of an MCP answer: the tool chosen last per "source|tool|column" (`lib/toolJump.ts`). */
@@ -2169,6 +2220,7 @@ export const api = {
   aiEndAccess: (ids: string[]) => call<void>("ai_end_access", { ids }),
   aiEndAll: () => call<void>("ai_end_all"),
   aiEndConnection: (connection: string) => call<void>("ai_end_connection", { connection }),
+  aiAskAgain: (connection: string) => call<void>("ai_ask_again", { connection }),
   aiBlock: (connection: string, blocked: boolean) => call<void>("ai_block", { connection, blocked }),
   /** Tunnels, mounts, terminals and AI access at once (ADR 0071 addendum 2026-12-22) */
   endEverything: () => call<void>("end_everything"),
@@ -2313,7 +2365,10 @@ export const api = {
   chooseDatabaseFile: () => call<string | null>("choose_database_file"),
   catalogClearAll: () => call<void>("catalog_clear_all"),
   mcpLogState: () => call<McpLogState>("mcp_log_state"),
-  mcpLogDay: (day: string, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, before, limit }),
+  mcpLogDay: (day: string, filter: ActivityDayFilter, before: number | null, limit: number) => call<McpLogEntry[]>("mcp_log_day", { day, filter, before, limit }),
+  mcpLogOverview: (day: string) => call<ActivityOverview>("mcp_log_overview", { day }),
+  mcpLogChange: (id: string, day: string | null) => call<ActivityChange>("mcp_log_change", { id, day }),
+  mcpLogUndo: (id: string, day: string | null, again: boolean) => call<ActivityChange>("mcp_log_undo", { id, day, again }),
   mcpLogDelete: () => call<McpLogState>("mcp_log_delete"),
   mcpLogOpenFolder: () => call<void>("mcp_log_open_folder"),
   /** Stops a running call (the assistant gets "Cancelled by the user"); false = it ended meanwhile or cannot be stopped */

@@ -1483,6 +1483,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     aiGrants = aiGrants.filter((g) => g.connection !== str(a, "connection"));
     changed();
   },
+  ai_ask_again: () => undefined,
   ai_block: (a) => {
     if (a["blocked"]) aiBlocked.set(str(a, "connection"), Math.floor(Date.now() / 1000));
     else aiBlocked.delete(str(a, "connection"));

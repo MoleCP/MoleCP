@@ -23,6 +23,11 @@ pub fn local_date(secs: i64) -> String {
     local_timestamp(secs).chars().take(10).collect()
 }
 
+/// The local hour (0–23) – the overview of a day in the Activity page.
+pub fn local_hour(secs: i64) -> usize {
+    ffi::local_time(secs).map_or(0, |t| t.3.try_into().unwrap_or(0))
+}
+
 /// Unix time in milliseconds.
 pub fn unix_millis() -> i64 {
     SystemTime::now()

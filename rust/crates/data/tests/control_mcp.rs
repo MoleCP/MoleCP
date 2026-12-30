@@ -572,6 +572,58 @@ fn tool_list_change_reaches_a_running_session() {
     assert_eq!(notices, 1, "one notice per change");
 }
 
+/// What the Activity page groups and acts on (ADR 0087): the task the client's hook reported, the connection behind any
+/// alias, and why the user's refusal stopped a call.
+#[test]
+fn activity_log_knows_task_connection_and_refusal() {
+    let dir = common::temp_dir("acts");
+    let app = FakeApp::new(SERVERS);
+    let control = handler(&app, &FakeApprover::new(false), CatalogStore::new(dir.join("catalog")));
+    let log = Arc::new(molecp_data::mcp_log::McpLog::new(dir.join("log")));
+    control.set_log(log.clone());
+    let caller = molecp_data::ai_requests::Caller::session(Some("Claude Code"), 5);
+    let call = |session: molecp_data::ai_requests::Caller<'_>, request: Value| control.handle(&request, session);
+    let start = |session, server: &str| {
+        let answer = call(
+            session,
+            json!({"op": "logStart", "tool": "connect_server", "arguments": {"server": server}, "session": 77}),
+        );
+        answer["call"].as_str().unwrap().to_owned()
+    };
+    let name = "dbsrv".to_owned();
+
+    // without a report the entry has no task; a call of the model itself counts as none
+    let first = start(caller, &name.to_uppercase());
+    call(caller, json!({"op": "taskBoundary", "event": "start"}));
+    assert_eq!(log.find(&first, None).unwrap().task, None);
+    assert_eq!(
+        log.find(&first, None).unwrap().connection.as_deref(),
+        Some(name.as_str())
+    );
+    let second = start(caller, &name);
+    assert_eq!(log.find(&second, None).unwrap().task, None);
+    // the hook's report starts one – for this session only
+    call(caller, json!({"op": "taskBoundary", "hook": true}));
+    let third = start(caller, &name);
+    assert!(log.find(&third, None).unwrap().task.is_some());
+    let other = start(molecp_data::ai_requests::Caller::session(None, 6), "no such server");
+    let other = log.find(&other, None).unwrap();
+    assert_eq!((other.task, other.connection), (None, None));
+
+    // the refusal is recorded; "Let It Ask Again" brings the dialog back
+    let answer = call(caller, json!({"op": "connect", "server": name, "call": third}));
+    assert_eq!(answer["result"], "denied", "{answer}");
+    let entry = log.find(&third, None).unwrap();
+    assert_eq!(entry.status, Status::Denied);
+    assert_eq!(entry.details.get("refusal").map(String::as_str), Some("once"));
+    let again = call(caller, json!({"op": "connect", "server": name}));
+    assert_eq!(again["recent"], true, "no dialog right after the no: {again}");
+    control.let_ask_again(&name);
+    let asked = call(caller, json!({"op": "connect", "server": name}));
+    assert!(asked["recent"].is_null(), "asked again: {asked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `run_parallel` (ADR 0068): the parts run like single calls, the answer has all of them, the activity log keeps
 /// the batch and each part; switched off it refuses, and a batch that was collected is gone.
 #[test]

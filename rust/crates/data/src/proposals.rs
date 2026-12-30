@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use molecp_catalog::glossary::{self, GlossaryEntry, GlossaryFile};
+use molecp_catalog::mcp_log;
 use molecp_core::connections::{self, Connection, ConnectionsFile};
 use molecp_core::data_rule;
 use molecp_core::monitor::{self as pure_monitor, Check, MonitorFile};
@@ -81,6 +82,15 @@ impl Area {
             Self::Connections => "Connections",
             Self::Monitor => "Monitor",
             Self::Glossary => "Glossary",
+        }
+    }
+
+    /// How items of the area are compared.
+    pub fn layout(self) -> &'static proposal::Layout {
+        match self {
+            Self::Connections => &proposal::CONNECTIONS,
+            Self::Monitor => &proposal::MONITOR,
+            Self::Glossary => &proposal::GLOSSARY,
         }
     }
 
@@ -162,7 +172,7 @@ pub fn tools(settings: &Settings) -> Vec<Value> {
     ]
 }
 
-/// What a call answers, plus what the activity log records (never values – ADR 0040).
+/// What a call answers, plus what the activity log records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub text: String,
@@ -175,6 +185,8 @@ pub struct Outcome {
     pub result: &'static str,
     /// What changes ("host", "adds Forward “grafana”").
     pub labels: Vec<String>,
+    /// The item before and after an applied change – shown and undone on the Activity page (ADR 0087).
+    pub record: Option<mcp_log::Change>,
 }
 
 impl Outcome {
@@ -186,6 +198,7 @@ impl Outcome {
             change: None,
             result: "read",
             labels: Vec::new(),
+            record: None,
         }
     }
 
@@ -202,6 +215,7 @@ impl Outcome {
             change: None,
             result: "refused",
             labels: Vec::new(),
+            record: None,
         }
     }
 
@@ -213,6 +227,7 @@ impl Outcome {
             change: None,
             result: "refused",
             labels: Vec::new(),
+            record: None,
         }
     }
 }
@@ -382,7 +397,12 @@ impl Proposals {
                     return prepared.outcome("declined", &with_note("Not applied – the item changed meanwhile."));
                 }
                 ProposalDecision::Apply => match apply(ctx, prepared, answer.option) {
-                    Ok(text) => return prepared.outcome("applied", &with_note(&text)),
+                    Ok(text) => {
+                        return Outcome {
+                            record: Some(prepared.record()),
+                            ..prepared.outcome("applied", &with_note(&text))
+                        };
+                    }
                     Err(Failure::Conflict(text)) => {
                         view["conflict"] = json!(text);
                     }
@@ -1069,7 +1089,47 @@ pub fn line_views(lines: &[Line]) -> Vec<Value> {
         .collect()
 }
 
+/// Fields as the web view gets them (`DiffField`).
+pub fn field_views(fields: &[proposal::FieldChange]) -> Vec<Value> {
+    let part = |p: &proposal::Part| json!({"state": p.state.as_str(), "text": p.text});
+    fields
+        .iter()
+        .map(|f| {
+            json!({
+                "field": f.field, "before": f.before, "after": f.after, "state": f.state.as_str(),
+                "words": f.words.iter().map(part).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+/// Modules / rules as the web view gets them (`ConfigChange.items`).
+pub fn item_views(items: &[proposal::ItemChange]) -> Vec<Value> {
+    items
+        .iter()
+        .map(|i| {
+            json!({
+                "kind": i.kind, "label": i.label, "state": i.state.as_str(), "detail": i.detail,
+                "fields": field_views(&i.fields),
+            })
+        })
+        .collect()
+}
+
 impl Prepared {
+    fn record(&self) -> mcp_log::Change {
+        mcp_log::Change {
+            area: self.area.as_str().to_owned(),
+            item: match &self.apply {
+                Apply::Connection { connection, .. } => connection.id.clone(),
+                Apply::Check { check, .. } => check.id.clone(),
+                Apply::Term { .. } => self.name.clone(),
+            },
+            before: self.old_block.clone().unwrap_or_default(),
+            after: self.new_block.clone(),
+        }
+    }
+
     fn target(&self) -> String {
         format!("{} · {}", self.area.title(), self.name)
     }
@@ -1082,29 +1142,12 @@ impl Prepared {
             change: Some(self.diff.kind.as_str()),
             result,
             labels: self.diff.labels(),
+            record: None,
         }
     }
 
     /// The dialog's content (`configChange` in `ui/src/lib/api.ts`).
     fn view(&self, client: Option<&str>, reason: &str, others: usize) -> Value {
-        let part = |p: &proposal::Part| json!({"state": p.state.as_str(), "text": p.text});
-        let field = |f: &proposal::FieldChange| {
-            json!({
-                "field": f.field, "before": f.before, "after": f.after, "state": f.state.as_str(),
-                "words": f.words.iter().map(part).collect::<Vec<_>>(),
-            })
-        };
-        let items: Vec<Value> = self
-            .diff
-            .items
-            .iter()
-            .map(|i| {
-                json!({
-                    "kind": i.kind, "label": i.label, "state": i.state.as_str(), "detail": i.detail,
-                    "fields": i.fields.iter().map(field).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
         let lines = line_views(&self.diff.lines);
         let option = match (&self.apply, self.diff.kind) {
             (Apply::Connection { .. }, ChangeKind::Add) => {
@@ -1126,9 +1169,9 @@ impl Prepared {
             "reason": if reason.is_empty() { Value::Null } else { json!(reason) },
             "risks": self.risks,
             "notes": self.notes,
-            "fields": self.diff.fields.iter().map(field).collect::<Vec<_>>(),
+            "fields": field_views(&self.diff.fields),
             "itemsTitle": match self.area { Area::Connections => "Modules", Area::Monitor => "Rules", Area::Glossary => "" },
-            "items": items,
+            "items": item_views(&self.diff.items),
             "lines": lines,
             "option": option,
             "editor": matches!(self.apply, Apply::Connection { .. }),

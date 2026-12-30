@@ -60,19 +60,77 @@ pub async fn mcp_log_state(app: AppHandle) -> CmdResult<McpLogState> {
     blocking(app, |core, _| Ok(state(core))).await
 }
 
-/// Finished entries of one day, newest first: `before` = Unix ms of the oldest entry already shown (paging).
+fn valid_day(day: &str) -> CmdResult<()> {
+    match pure::civil_days(day) {
+        Some(_) => Ok(()),
+        None => Err("Invalid day".to_owned()),
+    }
+}
+
+/// Finished entries of one day that `filter` shows, newest first: `before` = Unix ms of the oldest entry already shown
+/// (paging). The filter runs over the whole day, not over the pages loaded so far.
 #[tauri::command]
 pub async fn mcp_log_day(
     app: AppHandle,
     day: String,
+    filter: Option<pure::Filter>,
     before: Option<i64>,
     limit: Option<usize>,
 ) -> CmdResult<Vec<Entry>> {
-    if pure::civil_days(&day).is_none() {
-        return Err("Invalid day".to_owned());
-    }
+    valid_day(&day)?;
+    let filter = filter.unwrap_or_default();
     let limit = limit.unwrap_or(200).clamp(1, MAX_PAGE);
-    blocking(app, move |core, _| Ok(core.mcp_log.day(&day, before, limit))).await
+    blocking(app, move |core, _| {
+        Ok(core.mcp_log.filtered(&day, &filter, before, limit))
+    })
+    .await
+}
+
+/// A day at a glance: calls per hour, busiest targets, slowest calls, answers per assistant (ADR 0087).
+#[tauri::command]
+pub async fn mcp_log_overview(app: AppHandle, day: String) -> CmdResult<pure::Overview> {
+    valid_day(&day)?;
+    blocking(app, move |core, _| Ok(core.mcp_log.overview(&day))).await
+}
+
+fn change_of(core: &crate::core::AppCore, id: &str, day: Option<&str>) -> CmdResult<(Entry, pure::Change)> {
+    let entry = core
+        .mcp_log
+        .find(id, day)
+        .ok_or("This call is no longer in the activity log")?;
+    let change = entry
+        .change
+        .clone()
+        .ok_or("This call changed nothing, or an older MoleCP recorded it")?;
+    Ok((entry, *change))
+}
+
+/// What an applied proposal changed, and whether it can be undone now. `day` = the day file the call was read from.
+#[tauri::command]
+pub async fn mcp_log_change(app: AppHandle, id: String, day: Option<String>) -> CmdResult<serde_json::Value> {
+    blocking(app, move |core, _| {
+        let (_, change) = change_of(core, &id, day.as_deref())?;
+        molecp_data::config_undo::view(core.access.as_ref(), &change)
+    })
+    .await
+}
+
+/// "Undo Change" / "Apply Again" (`again`) – recorded as an entry of its own. Returns the change as it is now.
+#[tauri::command]
+pub async fn mcp_log_undo(
+    app: AppHandle,
+    id: String,
+    day: Option<String>,
+    again: bool,
+) -> CmdResult<serde_json::Value> {
+    blocking(app, move |core, _| {
+        let (entry, change) = change_of(core, &id, day.as_deref())?;
+        let name = molecp_data::config_undo::apply(core.access.as_ref(), &change, again)?;
+        let tool = if again { pure::REDO_TOOL } else { pure::UNDO_TOOL };
+        core.mcp_log.by_user(tool, &format!("Connections · {name}"), &entry.id);
+        molecp_data::config_undo::view(core.access.as_ref(), &change)
+    })
+    .await
 }
 
 /// "Delete Log": every day file and the finished entries in memory.

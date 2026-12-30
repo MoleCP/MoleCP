@@ -26,17 +26,20 @@ pub enum Reason {
     Merged,
     /// Another version was restored.
     Restored,
+    /// A change of an AI assistant was taken back or applied again on the Activity page (ADR 0087).
+    Undone,
     /// The app added ids to a hand-written file (free comments are lost then).
     IdsAdded,
 }
 
 impl Reason {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Edited,
         Self::Imported,
         Self::AiProposal,
         Self::Merged,
         Self::Restored,
+        Self::Undone,
         Self::IdsAdded,
     ];
 
@@ -48,6 +51,7 @@ impl Reason {
             Self::AiProposal => "ai",
             Self::Merged => "merge",
             Self::Restored => "restore",
+            Self::Undone => "undo",
             Self::IdsAdded => "ids",
         }
     }

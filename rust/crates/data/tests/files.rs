@@ -168,6 +168,7 @@ fn call(
         dialog,
         requests,
         caller: Caller::session(Some("Test"), 1),
+        refused: Mutex::default(),
     };
     files.call(name, &args, &asker).map(|answer| answer.text)
 }
@@ -258,6 +259,7 @@ fn local_and_sftp_sources_with_access_hash_and_summaries() {
         dialog: &dialog,
         requests: &requests,
         caller: Caller::session(Some("Test"), 1),
+        refused: Mutex::default(),
     };
     let read = |path: &str| {
         files

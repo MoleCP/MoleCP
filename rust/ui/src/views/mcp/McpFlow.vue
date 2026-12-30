@@ -9,6 +9,7 @@
 import { computed } from "vue";
 import type { McpLogEntry } from "../../lib/api";
 import { FLOW_WINDOW_MS, PULSE_MS, bytesText, clientTitle, endTime, isRunning, targetKey, targetTitle, useMcpActivity, type Side } from "../../stores/mcpActivity";
+import { byUser } from "../../lib/activityFilter";
 import { groupBatches } from "../../lib/mcpBatches";
 import { keys, primaryMod } from "../../lib/platform";
 import Icon from "../../components/ui/Icon.vue";
@@ -61,7 +62,7 @@ const KIND_ICON: Record<string, IconName> = {
 /** Calls still shown: running or finished within the linger time. A run_parallel call is no target of its own – its
  *  parts are (ADR 0068). */
 const visible = computed(() =>
-  act.live.filter((e) => e.kind !== "batch" && (isRunning(e) || act.now - endTime(e) < act.NODE_LINGER_MS)),
+  act.live.filter((e) => e.kind !== "batch" && !byUser(e) && (isRunning(e) || act.now - endTime(e) < act.NODE_LINGER_MS)),
 );
 
 function edgeOf(entries: McpLogEntry[]): Edge {

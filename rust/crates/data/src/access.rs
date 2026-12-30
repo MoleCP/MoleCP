@@ -82,6 +82,18 @@ pub trait TunnelInfo: Send + Sync {
         let _ = (file, renames);
         Err("Saving connections is not available".into())
     }
+
+    /// [`Self::save_connections`] for a change of an assistant the user takes back or applies again (ADR 0087).
+    ///
+    /// # Errors
+    /// Like [`Self::save_connections`].
+    fn save_undone(
+        &self,
+        file: &molecp_core::connections::ConnectionsFile,
+        renames: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        self.save_connections(file, renames)
+    }
 }
 
 /// Saved secrets of database logins (account `database <id>`), implemented on top of `molecp-auth`.

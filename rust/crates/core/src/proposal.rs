@@ -555,6 +555,111 @@ pub fn line_diff(old: &str, new: &str, context: usize) -> Vec<Line> {
     out
 }
 
+/// What changes from `base` to `other`: a range of base lines and what stands there instead.
+fn hunks<'a>(base: &[&str], other: &[&'a str]) -> Vec<(std::ops::Range<usize>, Vec<&'a str>)> {
+    let (keep_a, keep_b) = lcs(base, other);
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < base.len() || j < other.len() {
+        let start = i;
+        let mut lines = Vec::new();
+        while i < base.len() && !keep_a[i] {
+            i += 1;
+        }
+        while j < other.len() && !keep_b[j] {
+            lines.push(other[j]);
+            j += 1;
+        }
+        if i - start == lines.len() && !lines.is_empty() {
+            // as many lines as before: one key per line, so neighbouring values count as changes of their own
+            out.extend(
+                lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, l)| (start + k..start + k + 1, vec![l])),
+            );
+        } else if start < i || !lines.is_empty() {
+            out.push((start..i, lines));
+        } else {
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Three-way merge by lines: `ours` and `theirs` both started from `base`. `None` = both changed the same place in
+/// different ways – that is the user's decision, never a guess. The result is only text: the caller checks it like a
+/// file.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (base, ours, theirs): (Vec<&str>, Vec<&str>, Vec<&str>) =
+        (base.lines().collect(), ours.lines().collect(), theirs.lines().collect());
+    let (a, b) = (hunks(&base, &ours), hunks(&base, &theirs));
+    let mut all = a.clone();
+    for h in b {
+        if a.contains(&h) {
+            continue; // both did the same
+        }
+        // two changed lines next to each other are fine; something inserted right at the edge of a change is not (its
+        // place would be a guess)
+        let apart = |x: &std::ops::Range<usize>, y: &std::ops::Range<usize>| {
+            x.end < y.start || (x.end == y.start && !x.is_empty() && !y.is_empty())
+        };
+        if a.iter().any(|(r, _)| !apart(r, &h.0) && !apart(&h.0, r)) {
+            return None;
+        }
+        all.push(h);
+    }
+    all.sort_by_key(|(r, _)| r.start);
+    let mut out = String::new();
+    let mut at = 0;
+    let mut add = |lines: &[&str]| {
+        for line in lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+    };
+    for (range, new) in all {
+        add(&base[at..range.start]);
+        add(&new);
+        at = range.end;
+    }
+    add(&base[at..]);
+    Some(out)
+}
+
+/// Taking one recorded change of an item back (or applying it again): `from` = the item after the change, `to` =
+/// before it (empty = the item did not exist), `now` = the item as it is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Revert {
+    /// The item becomes this text.
+    Put(String),
+    /// The change had added the item: it goes.
+    Remove,
+    /// It already is like that.
+    Done,
+    /// The same place was changed again since.
+    Conflict,
+    /// The item is gone.
+    Missing,
+}
+
+pub fn revert(from: &str, to: &str, now: Option<&str>) -> Revert {
+    match (from.is_empty(), to.is_empty(), now) {
+        (_, true, None) => Revert::Done,
+        (_, true, Some(now)) if now == from => Revert::Remove,
+        (true, false, None) => Revert::Put(to.to_owned()),
+        (true, false, Some(now)) if now == to => Revert::Done,
+        (_, true, Some(_)) | (true, false, Some(_)) => Revert::Conflict,
+        (false, false, None) => Revert::Missing,
+        (false, false, Some(now)) => match merge(from, now, to) {
+            Some(text) if text == now => Revert::Done,
+            Some(text) => Revert::Put(text),
+            None => Revert::Conflict,
+        },
+    }
+}
+
 /// Words and the whitespace between them, in order.
 fn tokens(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -845,6 +950,67 @@ mod tests {
                 Line::Gap(2),
             ]
         );
+    }
+
+    #[test]
+    fn merge_keeps_both_changes_or_refuses() {
+        let base = "a\nb\nc\nd\n";
+        assert_eq!(
+            merge(base, "a\nB\nc\nd\n", "a\nb\nc\nD\n").as_deref(),
+            Some("a\nB\nc\nD\n")
+        );
+        assert_eq!(
+            merge(base, "a\nB\nC\nd\n", "a\nb\nC\nd\n").as_deref(),
+            Some("a\nB\nC\nd\n"),
+            "one of two neighbouring changes is the same"
+        );
+        assert_eq!(
+            merge(base, "a\nB\nc\nd\n", "a\nb\nC\nd\n").as_deref(),
+            Some("a\nB\nC\nd\n"),
+            "neighbouring lines"
+        );
+        assert_eq!(merge(base, "a\nB\nc\nd\n", "a\nX\nc\nd\n"), None);
+        assert_eq!(
+            merge(base, "a\nB\nc\nd\n", "a\nB\nc\nd\n").as_deref(),
+            Some("a\nB\nc\nd\n")
+        );
+        assert_eq!(merge(base, base, "a\nc\nd\n").as_deref(), Some("a\nc\nd\n"));
+        assert_eq!(
+            merge(base, "a\nb\nc\nd\ne\n", "z\na\nb\nc\nd\n").as_deref(),
+            Some("z\na\nb\nc\nd\ne\n")
+        );
+        assert_eq!(
+            merge(base, "a\nb\nx\nc\nd\n", "a\nb\ny\nc\nd\n"),
+            None,
+            "two insertions at one place"
+        );
+        assert_eq!(
+            merge(base, "a\nb\nx\nc\nd\n", "a\nb\nC\nd\n"),
+            None,
+            "an insertion at the edge of a change"
+        );
+    }
+
+    #[test]
+    fn revert_takes_back_one_change_only() {
+        let (before, after) = ("n: a\nport: 1\nkey: k\n", "n: a\nport: 2\nkey: k\n");
+        assert_eq!(revert(after, before, Some(after)), Revert::Put(before.into()));
+        assert_eq!(revert(after, before, Some(before)), Revert::Done);
+        assert_eq!(revert(after, before, Some("n: a\nport: 3\nkey: k\n")), Revert::Conflict);
+        assert_eq!(
+            revert(after, before, Some("n: a\nport: 2\nkey: k\nuser: me\n")),
+            Revert::Put("n: a\nport: 1\nkey: k\nuser: me\n".into()),
+            "a later change elsewhere stays"
+        );
+        assert_eq!(revert(after, before, None), Revert::Missing);
+        assert_eq!(revert(after, "", Some(after)), Revert::Remove);
+        assert_eq!(
+            revert(after, "", Some(before)),
+            Revert::Conflict,
+            "an added item changed since is not removed"
+        );
+        assert_eq!(revert(after, "", None), Revert::Done);
+        assert_eq!(revert("", after, None), Revert::Put(after.into()));
     }
 
     #[test]

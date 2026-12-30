@@ -2,8 +2,9 @@
 // from the day files, filters and the data flow of the last minute. Log files and their retention are settings
 // (AI Assistants → Access).
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
-import { api, type McpLogEntry, type McpLogKind, type McpLogState } from "../lib/api";
+import { computed, ref, watch } from "vue";
+import { api, type ActivityDayFilter, type ActivityOverview, type McpLogEntry, type McpLogKind, type McpLogState } from "../lib/api";
+import { byUser, CHIPS, isProblem, undoneCalls, type Chip } from "../lib/activityFilter";
 import { onDataEvent } from "../lib/api-data";
 import { wordsQuery } from "../lib/search";
 
@@ -43,10 +44,20 @@ export function bytesText(n: number): string {
 
 /** List filter: empty sets = everything; several entries of one side are alternatives (client A or B). */
 export interface Filter {
+  chip: Chip | null;
   clients: string[];
   targets: string[];
   text: string;
+  /** From the overview of a day: one local hour, one request, one call (its start time) */
+  hour: number | null;
+  request: string | null;
+  moment: number | null;
 }
+const noFilter = (): Filter => ({ chip: null, clients: [], targets: [], text: "", hour: null, request: null, moment: null });
+export const isFiltered = (f: Filter) => !!(f.chip || f.clients.length || f.targets.length || f.text || f.hour !== null || f.request !== null || f.moment !== null);
+/** Calls loaded at once from a day file; the task view needs whole tasks. */
+const PAGE = 200;
+const TASK_PAGE = 1000;
 export type Side = "client" | "target";
 /** Display name of a target key (`<kind>:<target>`). */
 export function targetKeyTitle(key: string): string {
@@ -61,7 +72,13 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   const view = ref<string>("live");
   const dayEntries = ref<McpLogEntry[]>([]);
   const dayComplete = ref(false);
-  const filter = ref<Filter>({ clients: [], targets: [], text: "" });
+  const filter = ref<Filter>(noFilter());
+  /** The day at a glance; `null` = live, or still loading */
+  const overview = ref<ActivityOverview | null>(null);
+  /** The task view is on (a setting of the page) – a day is loaded in larger pages then */
+  const byTask = ref(false);
+  /** What just happened, with Undo where there is one */
+  const notice = ref<{ text: string; undo?: () => void } | null>(null);
   /** The flow node under the mouse – the list outlines the rows it stands for */
   const hover = ref<{ side: Side; keys: string[] } | null>(null);
   /** Paused: the list keeps its snapshot, new entries are counted (recording goes on) */
@@ -117,30 +134,61 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   async function showDay(day: string) {
     view.value = day;
     expanded.value = null;
+    overview.value = null;
     dayEntries.value = [];
-    dayComplete.value = false;
+    filter.value = { ...filter.value, hour: null, request: null, moment: null, chip: filter.value.chip === "running" ? null : filter.value.chip };
     if (day === "live") return;
-    await more();
+    await Promise.all([reloadDay(), loadOverview(day)]);
   }
-  async function more() {
-    const day = view.value;
-    if (day === "live") return;
-    const last = dayEntries.value[dayEntries.value.length - 1];
+  async function loadOverview(day: string) {
     try {
-      const page = await api.mcpLogDay(day, last ? last.time : null, 200);
-      if (view.value !== day) return;
-      dayEntries.value = [...dayEntries.value, ...page];
-      dayComplete.value = page.length < 200;
+      const loaded = await api.mcpLogOverview(day);
+      if (view.value === day) overview.value = loaded;
     } catch (e) {
       error.value = String(e);
     }
   }
+  /** The filter of a day runs in Rust over the whole file – never only over the pages loaded so far. */
+  function dayFilter(): ActivityDayFilter {
+    const f = filter.value;
+    const hour = (h: number) => {
+      const [y, m, d] = view.value.split("-").map(Number);
+      return new Date(y ?? 0, (m ?? 1) - 1, d ?? 1, h).getTime();
+    };
+    const from = f.moment ?? (f.hour === null ? null : hour(f.hour));
+    const to = f.moment !== null ? f.moment + 1 : f.hour === null ? null : hour(f.hour + 1);
+    return { text: f.text, chip: f.chip, clients: f.clients, targets: f.targets, request: f.request, from, to };
+  }
+  let request = 0;
+  async function loadPage(before: McpLogEntry[]) {
+    const day = view.value;
+    if (day === "live") return;
+    const mine = ++request;
+    const limit = byTask.value ? TASK_PAGE : PAGE;
+    const last = before[before.length - 1];
+    try {
+      const page = await api.mcpLogDay(day, dayFilter(), last ? last.time : null, limit);
+      if (view.value !== day || mine !== request) return;
+      dayEntries.value = [...before, ...page];
+      dayComplete.value = page.length < limit;
+    } catch (e) {
+      error.value = String(e);
+    }
+  }
+  const more = () => loadPage(dayEntries.value);
+  const reloadDay = () => loadPage([]);
+  let typing: number | undefined;
+  watch([filter, byTask], () => {
+    window.clearTimeout(typing);
+    if (view.value !== "live") typing = window.setTimeout(() => void reloadDay(), 150);
+  });
 
   async function deleteLog() {
     try {
       state.value = await api.mcpLogDelete();
       live.value = state.value.recent;
       dayEntries.value = [];
+      overview.value = null;
       view.value = "live";
     } catch (e) {
       error.value = String(e);
@@ -162,15 +210,53 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   const source = computed(() => (view.value === "live" ? (paused.value ?? live.value) : dayEntries.value));
   /** Newest first, filtered. */
   const rows = computed(() => {
+    const newest = (list: McpLogEntry[]) => list.slice().sort((a, b) => b.time - a.time);
+    if (view.value !== "live") return newest(source.value); // filtered in Rust
     const f = filter.value;
     const query = wordsQuery(f.text);
-    return source.value
+    const chip = CHIPS.find((c) => c.id === f.chip);
+    const list = source.value
+      .filter((e) => !chip || chip.matches(e))
       .filter((e) => !f.clients.length || f.clients.includes(clientTitle(e)))
       .filter((e) => !f.targets.length || f.targets.includes(targetKey(e)))
-      .filter((e) => query.matches(e.tool, e.target, e.request, clientTitle(e), ...Object.values(e.details ?? {})))
-      .slice()
-      .sort((a, b) => b.time - a.time);
+      .filter((e) => query.matches(e.tool, e.target, e.request, clientTitle(e), e.error, ...Object.values(e.details ?? {})));
+    return newest(list);
   });
+  /** Calls per quick filter: live from the list, of a day from its overview */
+  const counts = computed<Record<Chip | "all", number>>(() => {
+    const o = overview.value;
+    if (view.value !== "live") return { all: o?.calls ?? 0, problems: o?.problems ?? 0, running: 0, writes: o?.writes ?? 0, changes: o?.changes ?? 0 };
+    const of = (id: Chip) => source.value.filter(CHIPS.find((c) => c.id === id)!.matches).length;
+    return { all: source.value.length, problems: of("problems"), running: of("running"), writes: of("writes"), changes: of("changes") };
+  });
+  /** Changes that are undone now (their latest undo / apply again; live entries count for an open day too) */
+  const undone = computed(() => undoneCalls(view.value === "live" ? live.value : [...dayEntries.value, ...live.value]));
+
+  function setChip(chip: Chip | null) {
+    filter.value = { ...filter.value, chip };
+  }
+  function setText(text: string) {
+    filter.value = { ...filter.value, text };
+  }
+  function clearFilter() {
+    filter.value = noFilter();
+  }
+  function pickHour(hour: number | null) {
+    filter.value = { ...filter.value, moment: null, hour: filter.value.hour === hour ? null : hour };
+  }
+  function pickRequest(r: { client: string; target: string; request: string } | null) {
+    filter.value = r ? { ...noFilter(), clients: [r.client], targets: [r.target], request: r.request } : { ...filter.value, request: null };
+  }
+  /** One call of the overview, opened in the list */
+  function showCall(e: McpLogEntry | null) {
+    filter.value = e ? { ...noFilter(), moment: e.time } : { ...filter.value, moment: null };
+    expanded.value = e?.id ?? null;
+  }
+  /** The red badge of the sidebar: exactly the calls it counts */
+  function showProblems() {
+    if (view.value !== "live") void showDay("live");
+    filter.value = { ...noFilter(), chip: "problems" };
+  }
   /** A click on a flow node: replaces the filter with the node's keys (a second click on the same node clears it);
    *  `add` (Ctrl-click / Cmd-click on macOS) adds or removes the node and keeps the rest. A "+n more" node stands for
    *  all its hidden keys. */
@@ -198,8 +284,8 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
   };
   /** Calls that ended since the Activity tab was last looked at – the badge in the tab bar */
   const seenAt = ref(Date.now());
-  const unseen = computed(() => live.value.filter((e) => !isRunning(e) && endTime(e) > seenAt.value));
-  const unseenProblems = computed(() => unseen.value.filter((e) => e.status !== "ok" && e.status !== "cancelled").length);
+  const unseen = computed(() => live.value.filter((e) => !isRunning(e) && !byUser(e) && endTime(e) > seenAt.value));
+  const unseenProblems = computed(() => unseen.value.filter(isProblem).length);
   function markSeen() {
     seenAt.value = Date.now();
   }
@@ -215,6 +301,18 @@ export const useMcpActivity = defineStore("mcp-activity", () => {
     dayEntries,
     dayComplete,
     filter,
+    overview,
+    byTask,
+    notice,
+    counts,
+    undone,
+    setChip,
+    setText,
+    clearFilter,
+    pickHour,
+    pickRequest,
+    showCall,
+    showProblems,
     unseen,
     unseenProblems,
     markSeen,
