@@ -174,7 +174,7 @@ pub enum ImportPick {
 pub struct ReviewEntry {
     pub index: usize,
     pub name: String,
-    /// `new`, `update`, `unchanged`, `missingParent`, `invalid`.
+    /// `new`, `update`, `unchanged`, `missingParent`, `merged`, `invalid`.
     pub action: &'static str,
     pub local: Option<String>,
     pub changes: Vec<String>,
@@ -182,6 +182,10 @@ pub struct ReviewEntry {
     pub problems: Vec<String>,
     /// Local modules of other teams the file leaves alone (ADR 0063).
     pub kept: Vec<String>,
+    /// "Same server as your “x”" (ADR 0086).
+    pub same_server: Option<String>,
+    /// The other connection of a merge the file still holds (ADR 0086).
+    pub undoes_merge: Option<String>,
 }
 
 fn file_scope(value: &str) -> CmdResult<FileScope> {
@@ -272,6 +276,8 @@ pub async fn connections_import_review(
                     risks: Vec::new(),
                     problems: vec![e.clone()],
                     kept: Vec::new(),
+                    same_server: None,
+                    undoes_merge: None,
                 };
             }
             let item = review.next();
@@ -279,6 +285,7 @@ pub async fn connections_import_review(
                 Some(ImportAction::New) | None => ("new", None, Vec::new()),
                 Some(ImportAction::Unchanged) => ("unchanged", None, Vec::new()),
                 Some(ImportAction::MissingParent) => ("missingParent", None, Vec::new()),
+                Some(ImportAction::Merged { local }) => ("merged", Some(local.clone()), Vec::new()),
                 Some(ImportAction::Update { local, changes }) => ("update", Some(local.clone()), changes.clone()),
             };
             ReviewEntry {
@@ -288,6 +295,8 @@ pub async fn connections_import_review(
                 local,
                 changes,
                 risks: item.as_ref().map(|i| i.risks.clone()).unwrap_or_default(),
+                same_server: item.as_ref().and_then(|i| i.same_server.clone()),
+                undoes_merge: item.as_ref().and_then(|i| i.undoes_merge.clone()),
                 kept: item.as_ref().map(|i| i.kept.clone()).unwrap_or_default(),
                 problems: item.map(|i| i.problems).unwrap_or_default(),
             }

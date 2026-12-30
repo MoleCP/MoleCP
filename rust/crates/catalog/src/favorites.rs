@@ -366,6 +366,78 @@ pub fn rename_server(group: &mut FavoriteGroup, renames: &std::collections::BTre
     }
 }
 
+/// The entries of a connection that was merged into another one (ADR 0086), as entries of the merged one: exactly the modules
+/// they meant. "The whole connection" becomes its modules – the merged connection has more, and a favorite must not start
+/// logins (or open AI access) nobody put into it.
+pub fn merged_entries(entry_text: &str, moves: &molecp_core::merge::Moves) -> Vec<String> {
+    let to = moves.to.as_str();
+    if let Some((_, ai)) = ai_member(entry_text) {
+        let all = match ai.kind {
+            AiKind::Logs => &moves.ai_logs,
+            AiKind::Files => &moves.ai_files,
+        };
+        let module = |m: &str| ai_entry(to, ai.kind, Some(m));
+        return match (ai.module, ai.kind) {
+            (None, _) => all.iter().map(|m| module(m)).collect(),
+            (Some(m), AiKind::Logs) => moves.modules.get(m).map(|m| module(m)).into_iter().collect(),
+            (Some(m), AiKind::Files) => moves.files.get(m).map(|m| module(m)).into_iter().collect(),
+        };
+    }
+    if let Some((_, files)) = files_member(entry_text) {
+        let key = match files {
+            FilesMember::Own => "files",
+            FilesMember::Module(name) => name,
+            FilesMember::Endpoint => "mount",
+        };
+        let entry = moves.files.get(key).map(|new| match new.as_str() {
+            "files" => files_entry(to, FilesMember::Own),
+            "mount" => files_entry(to, FilesMember::Endpoint),
+            name => files_entry(to, FilesMember::Module(name)),
+        });
+        return entry.into_iter().collect();
+    }
+    let tunnel = |m: &str| format!("{to}{}{m}", molecp_core::models::TUNNEL_SEPARATOR);
+    if let Some((_, module)) = molecp_core::models::split_tunnel_key(entry_text) {
+        return moves.modules.get(module).map(|m| tunnel(m)).into_iter().collect();
+    }
+    let part = member(entry_text).1;
+    let mut list = Vec::new();
+    if part.includes_tunnel() {
+        list.extend(moves.tunnels.iter().map(|m| tunnel(m)));
+    }
+    if part.includes_mount() && moves.files.contains_key("mount") {
+        list.push(entry(to, Part::Mount));
+    }
+    if part == Part::Terminal {
+        list.push(entry(to, Part::Terminal));
+    }
+    list
+}
+
+/// Two connections became one: entries of the former follow in place, each once.
+pub fn merge_server(group: &mut FavoriteGroup, moves: &molecp_core::merge::Moves) {
+    for list in [&mut group.server_ids, &mut group.open] {
+        let mut new: Vec<String> = Vec::new();
+        for entry in list.drain(..) {
+            let entries = if member(&entry).0 == moves.from {
+                merged_entries(&entry, moves)
+            } else {
+                vec![entry]
+            };
+            for e in entries {
+                if !new.contains(&e) {
+                    new.push(e);
+                }
+            }
+        }
+        // part of a broader entry of the connection that stays
+        let all = new.clone();
+        new.retain(|e| !all.iter().any(|broad| covers(broad, e)));
+        *list = new;
+    }
+    forget_windows(group);
+}
+
 pub fn delete_group(groups: &mut Vec<FavoriteGroup>, group_id: &str) {
     groups.retain(|g| g.id != group_id);
 }
@@ -645,6 +717,38 @@ mod tests {
         })
         .unwrap();
         assert!(text.contains(r#""openWindows":"each""#), "{text}");
+    }
+
+    #[test]
+    fn merged_connection() {
+        let map = |list: &[(&str, &str)]| list.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect();
+        let moves = molecp_core::merge::Moves {
+            from: "b".into(),
+            to: "a".into(),
+            modules: map(&[("mysql", "mysql-2"), ("web", "web"), ("access", "access-2")]),
+            files: map(&[("files", "files-2"), ("mount", "mount")]),
+            tunnels: vec!["mysql-2".into(), "web".into()],
+            ai_logs: vec!["access-2".into()],
+            ..Default::default()
+        };
+        let merged = |entry: &str| merged_entries(entry, &moves);
+        assert_eq!(merged("b"), ["a+mysql-2", "a+web", "a:mount"]);
+        assert_eq!(merged("b:tunnel"), ["a+mysql-2", "a+web"]);
+        assert_eq!(merged("b+mysql"), ["a+mysql-2"]);
+        assert_eq!(merged("b:files"), ["a:files/files-2"]);
+        assert_eq!(merged("b:files/mount"), ["a:files/mount"]);
+        assert_eq!(merged("b:ai:logs"), ["a:ai:logs/access-2"]);
+        assert_eq!(merged("b:ai:logs/access"), ["a:ai:logs/access-2"]);
+        assert_eq!(merged("b:terminal"), ["a:terminal"]);
+        assert!(merged("b+gone").is_empty());
+        let mut group = FavoriteGroup {
+            server_ids: vec!["c".into(), "b".into(), "a+web".into()],
+            open: vec!["b+web".into()],
+            ..FavoriteGroup::default()
+        };
+        merge_server(&mut group, &moves);
+        assert_eq!(group.server_ids, ["c", "a+mysql-2", "a+web", "a:mount"]);
+        assert_eq!(group.open, ["a+web"]);
     }
 
     #[test]

@@ -4,8 +4,8 @@
 // MCP server and an API (ADR 0060) have no modules step; the last two take an optional SSH host for a tunnel. Only for creating – editing uses the flat form. The draft is checked
 // by Rust like any other draft; "Create" adds it to the list and saves when everything is valid.
 import { computed, ref, watch } from "vue";
-import { api, type ConnectionDraft, type ModuleType } from "../../lib/api";
-import { MAX_TEAM_COLUMNS, MODULE_INFO, PRESETS, emptyModule, fromPreset, setAllTeams, useConnections, type Preset } from "../../stores/connections";
+import { api, type ConnectionDraft, type DuplicatePair, type ModuleType } from "../../lib/api";
+import { MAX_TEAM_COLUMNS, MODULE_INFO, PRESETS, emptyModule, fromPreset, setAllTeams, titleOf, useConnections, type Preset } from "../../stores/connections";
 import FormRow from "../ui/FormRow.vue";
 import FormSection from "../ui/FormSection.vue";
 import Icon from "../ui/Icon.vue";
@@ -24,6 +24,18 @@ const step = ref(1);
 const preset = ref<Preset | null>(null);
 const d = ref<ConnectionDraft | null>(null);
 const problems = ref<string[]>([]);
+/** Connections that lead to the same server already (ADR 0086) – a hint, Next stays possible. */
+const same = ref<{ draft: ConnectionDraft; sameLogin: boolean }[]>([]);
+function sameServer(pairs: DuplicatePair[], id: string) {
+  return pairs.flatMap((p) => {
+    const draft = cs.drafts.find((x) => (p.a === id && x.id === p.b) || (p.b === id && x.id === p.a));
+    return draft ? [{ draft, sameLogin: p.sameLogin }] : [];
+  });
+}
+function openInstead(id: string) {
+  cs.selectedId = id;
+  emit("close");
+}
 /** Database: on a server (tunnel over SSH) or a SQLite file on this computer (no host, ADR 0052). */
 const dbKind = ref<"ssh" | "sqlite">("ssh");
 const steps = computed(() => {
@@ -77,6 +89,8 @@ watch(
       if (!d.value) return;
       const all = [...cs.drafts, d.value];
       problems.value = (await api.connectionsValidate(all).catch(() => ({}) as Record<string, string[]>))[d.value.id] ?? [];
+      const id = d.value?.id;
+      if (id) same.value = sameServer(await api.connectionsDuplicates(all).catch(() => []), id);
     }, 200);
   },
   { deep: true },
@@ -209,6 +223,17 @@ async function create() {
             <Icon name="info" class="info" v-tip="'Used as the ssh name (ssh <name>) and shown in Connect. It must be unique – every connection and every further name is checked.'" />
           </FormRow>
           <FormRow v-if="!withoutHost || hostOptional" label="Host"><input v-model="d.host" :placeholder="hostOptional ? 'only for a tunnel – empty = direct' : 'e.g. db1.example.com'" /></FormRow>
+          <div v-if="ssh && same.length" class="hint" role="status">
+            <Icon name="info" class="accent" />
+            <div class="col grow">
+              <span v-for="x in same" :key="x.draft.id">
+                You already have a connection to this server{{ x.sameLogin ? "" : " with another login" }}: <b>{{ titleOf(x.draft) }}</b>
+                <span class="chips"><span v-for="m in x.draft.modules" :key="m.id" class="chip"><Icon :name="MODULE_INFO[m.type].icon" :size="11" />{{ m.name || MODULE_INFO[m.type].title }}</span></span>
+                <button class="link" @click="openInstead(x.draft.id)">Open {{ titleOf(x.draft) }} Instead</button>
+              </span>
+              <span class="muted small">Next creates another connection to it.</span>
+            </div>
+          </div>
           <template v-if="ssh">
             <FormRow label="Port"><input v-model="d.port" placeholder="22" class="short" /></FormRow>
             <FormRow label="Jump host">
@@ -303,6 +328,10 @@ async function create() {
 .tiny { padding: 1px; }
 .team-input { max-width: 140px; flex: 0 0 140px !important; min-width: 0 !important; }
 .chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; background: var(--row-hover); font-size: 11px; }
+.hint { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
+.hint .col { gap: 5px; }
+.hint .accent { color: var(--accent); margin-top: 1px; }
+.hint .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
 .summary { gap: 4px; flex-wrap: wrap; }
 .problems { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
 .info { color: var(--faint); cursor: help; flex: none; }

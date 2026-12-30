@@ -434,6 +434,29 @@ fn a_drop_after_a_network_change_names_it() {
 
 /// "Lock and Disconnect": ends tunnels whatever they log in with, and nothing comes back – neither a pending drop
 /// nor a tunnel that waited for the unlock.
+/// A connection that is merged into another one (ADR 0086) ends before it goes; the others stay connected.
+#[test]
+fn end_connection_ends_only_that_one() {
+    let dir = temp_dir("tr-end-one");
+    let ports = [free_port(), free_port()];
+    let ssh = script(&dir, "ssh", "trap 'kill $!; exit 143' TERM\nsleep 30 & wait");
+    let e = engine(
+        EngineConfig::for_tests(&dir, ssh),
+        settings("me"),
+        &yaml(&ports),
+        Arc::new(NoAuth::default()),
+    );
+    connect_all(&e, &ports);
+    assert_eq!(e.open_parts("s1").tunnels, 1);
+    assert!(e.end_connection("s1", "Merged"));
+    assert_eq!(e.open_parts("s1"), molecp_engine::OpenParts::default());
+    assert_eq!(e.tunnel_state("s2"), TunnelStatus::Connected);
+    assert!(e.end_connection("unknown", "Merged"));
+    e.disconnect_everything();
+    assert!(wait_for(T, || e.tunnel_state("s2") == TunnelStatus::Idle));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn disconnect_everything_leaves_nothing_to_come_back() {
     let dir = temp_dir("tr-all");

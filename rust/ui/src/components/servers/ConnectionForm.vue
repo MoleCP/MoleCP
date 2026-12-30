@@ -16,6 +16,7 @@ import FormSection from "../ui/FormSection.vue";
 import Icon from "../ui/Icon.vue";
 import MenuButton, { type MenuItem } from "../ui/MenuButton.vue";
 import Segmented from "../ui/Segmented.vue";
+import DuplicateHint from "./DuplicateHint.vue";
 import LogBulkAdd from "./LogBulkAdd.vue";
 import LoginSection from "./LoginSection.vue";
 import LoginTestSection from "./LoginTestSection.vue";
@@ -222,6 +223,7 @@ function scope(v: "team" | "personal") {
 
 <template>
   <div class="form scroll" @input="cs.touch()" @change="cs.touch()">
+    <DuplicateHint :draft="d" />
     <!-- overview card -->
     <div v-if="!editing" class="card">
       <div class="row chead">

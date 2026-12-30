@@ -140,17 +140,30 @@ impl EngineAccess {
         renames: &std::collections::BTreeMap<String, String>,
         reason: molecp_core::versions::Reason,
     ) -> Result<(), String> {
+        self.store(text, reason, &mut || {
+            self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
+            self.move_data_rules(text);
+            // the query history is kept by the connection's name too (ADR 0079)
+            if let Some(core) = self.app.try_state::<AppCore>() {
+                core.query_history.rename(renames);
+            }
+        })
+    }
+
+    /// The one way to connections.yaml: keeps the version, writes, lets this computer's data follow (`follow`, while the
+    /// former catalog is still loaded) and reloads the servers.
+    pub fn store(
+        &self,
+        text: &str,
+        reason: molecp_core::versions::Reason,
+        follow: &mut dyn FnMut(),
+    ) -> Result<(), String> {
         if self.frozen.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("A reset is running – nothing is saved.".into());
         }
         let target = crate::commands::servers::editor::store_path();
         molecp_engine::connection_store::write(&target, text, reason)?;
-        self.update(&mut |s| crate::commands::servers::editor::apply_renames(s, renames));
-        self.move_data_rules(text);
-        // the query history is kept by the connection's name too (ADR 0079)
-        if let Some(core) = self.app.try_state::<AppCore>() {
-            core.query_history.rename(renames);
-        }
+        follow();
         let catalog = Catalog::load(&target);
         self.auth.update_servers(&catalog.servers);
         self.engine.set_catalog(catalog);

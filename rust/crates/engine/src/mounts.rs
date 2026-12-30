@@ -250,6 +250,11 @@ impl Mounts {
         self.logs.contains_key(id)
     }
 
+    /// The mount point of a connection with a mount module.
+    pub fn tracked_path(&self, id: &str) -> Option<PathBuf> {
+        self.tracked.get(id).cloned()
+    }
+
     /// A mount runs over the master of this alias ("Close terminal" must not end it).
     pub fn uses_master(&self, alias: &str) -> bool {
         self.masters

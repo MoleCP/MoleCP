@@ -152,6 +152,26 @@ pub fn rename(history: &mut History, renames: &BTreeMap<String, String>) -> bool
     changed
 }
 
+/// Databases that got another id because two connections were merged (ADR 0086): their statements join the ones the new id
+/// has already, newest first, the same statement once.
+pub fn move_sources(history: &mut History, moved: &BTreeMap<String, String>) -> bool {
+    // all out first: an id can be the target of one move and the source of another
+    let taken: Vec<_> = moved
+        .iter()
+        .filter_map(|(old, new)| Some((new, history.remove(old)?)))
+        .collect();
+    let changed = !taken.is_empty();
+    for (new, entries) in taken {
+        let list = history.entry(new.clone()).or_default();
+        list.extend(entries);
+        list.sort_by_key(|e| std::cmp::Reverse(e.at));
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|e| seen.insert((e.sql.clone(), e.database.clone())));
+        list.truncate(PER_SOURCE);
+    }
+    changed
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -190,6 +210,20 @@ mod tests {
         assert!(!h.contains_key("old"));
         assert!(h.values().flatten().map(|e| e.sql.len()).sum::<usize>() <= MAX_TOTAL);
         assert_eq!(h["s1"].len(), 70);
+    }
+
+    #[test]
+    fn merged_connections() {
+        let mut h = History::new();
+        record(&mut h, "a", entry("1", 1, "SELECT 1"));
+        record(&mut h, "a", entry("2", 5, "SELECT 2"));
+        record(&mut h, "b", entry("3", 3, "SELECT 2"));
+        record(&mut h, "b", entry("4", 4, "SELECT 3"));
+        assert!(move_sources(&mut h, &BTreeMap::from([("b".into(), "a".into())])));
+        let sql: Vec<_> = h["a"].iter().map(|e| e.sql.as_str()).collect();
+        assert_eq!(sql, ["SELECT 2", "SELECT 3", "SELECT 1"]);
+        assert!(!h.contains_key("b"));
+        assert!(!move_sources(&mut h, &BTreeMap::from([("b".into(), "a".into())])));
     }
 
     #[test]

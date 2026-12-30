@@ -22,6 +22,7 @@ pub mod export;
 pub mod file_sources;
 pub mod log_sources;
 pub mod mcp_log;
+pub mod merge;
 pub mod module_login;
 pub mod monitor;
 pub mod pin_retries;
@@ -43,6 +44,10 @@ pub const COMMANDS: &[&str] = &[
     "connections_versions",
     "connections_version_diff",
     "connections_version_restore",
+    "connections_duplicates",
+    "connections_duplicate_intended",
+    "connections_merge_preview",
+    "connections_merge",
     "connections_import_pick",
     "connections_import_review",
     "connections_import_apply",
@@ -182,6 +187,10 @@ pub fn handler() -> Handler {
         versions::connections_versions,
         versions::connections_version_diff,
         versions::connections_version_restore,
+        merge::connections_duplicates,
+        merge::connections_duplicate_intended,
+        merge::connections_merge_preview,
+        merge::connections_merge,
         editor::connections_import_pick,
         editor::connections_import_review,
         editor::connections_import_apply,
