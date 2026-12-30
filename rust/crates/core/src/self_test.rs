@@ -27,7 +27,48 @@ pub fn run(c: &mut Checks) {
     log_modules(c);
     proposals(c);
     connection_versions(c);
+    merged_connections(c);
     data_rules(c);
+}
+
+/// Merging two connections (ADR 0086) must not open anything: rules add up, no module reaches another team.
+fn merged_connections(c: &mut Checks) {
+    use crate::connections::ModuleKind;
+    use crate::merge::{Choices, duplicates, merge};
+    use crate::models::AiAccess;
+    let item = |id: &str, team: &str, port: u16, rules: &str| {
+        format!(
+            "- id: {id}\n  name: n{id}\n  teams:\n    - {team}\n  host: h.example.com\n  modules:\n    - type: database\n      name: db\n\
+             \x20     engine: mysql\n      local-port: {port}\n      target: 127.0.0.1:3306\n{rules}    - type: forward\n      name: web{id}\n\
+             \x20     local-port: 4{port}\n      target: 127.0.0.1:{port}\n"
+        )
+    };
+    let text = format!(
+        "format: molecp-connections\nversion: 2\nconnections:\n{}{}",
+        item("A", "finance", 3301, "      exclude:\n        - shop.a\n"),
+        item("B", "sales", 3302, "      ai: off\n      exclude:\n        - shop.b\n"),
+    );
+    let merged = connections::load(&text).ok().and_then(|f| {
+        c.expect(duplicates(&f.connections) == [(0, 1)], "merge: same server found");
+        merge(&f, ("A", "B"), (None, None), &Choices::default()).ok()
+    });
+    let Some(connection) = merged.as_ref().and_then(|m| m.file.connections.first()) else {
+        c.expect(false, "merge: fixture merges");
+        return;
+    };
+    c.expect(
+        merged.as_ref().is_some_and(|m| m.file.problem().is_none()) && connection.names == ["nA", "nB"],
+        "merge: valid, the former name stays an ssh name",
+    );
+    c.expect(
+        matches!(&connection.modules[0].kind, ModuleKind::Database(d) if d.rules.exclude == ["shop.a", "shop.b"] && d.ai == AiAccess::Off),
+        "merge: a database in both keeps the rules of both and the stricter AI access",
+    );
+    let teams = |i: usize| connection.module_teams(&connection.modules[i]);
+    c.expect(
+        teams(0) == ["finance", "sales"] && teams(1) == ["finance"] && teams(2) == ["sales"],
+        "merge: no module reaches a team it was not shared with",
+    );
 }
 
 /// Data rules in connections.yaml (ADR 0083): checked like every untrusted value, and an older app must not read a file

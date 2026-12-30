@@ -276,6 +276,18 @@ impl Apis {
         self.spec_path(&ep.key)
     }
 
+    /// The stored description of a module that moved to another connection (merged, ADR 0086) – one uploaded as a file
+    /// cannot be loaded again. A description the target has already stays.
+    pub fn copy_spec(&self, from: &str, to: &str) {
+        let (from, to) = (self.spec_path(from), self.spec_path(to));
+        if to.exists() {
+            return;
+        }
+        if let Ok(text) = std::fs::read(&from) {
+            let _ = molecp_platform::fs::write_private(&to, &text);
+        }
+    }
+
     /// The stored description (`None` = not loaded yet or unreadable).
     pub fn stored(&self, ep: &ApiEndpoint) -> Option<StoredSpec> {
         std::fs::read_to_string(self.spec_path(&ep.key))

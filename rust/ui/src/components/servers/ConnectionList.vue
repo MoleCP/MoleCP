@@ -4,10 +4,13 @@
 // and drop inside their group (handle at the left edge) – the file keeps the order, so Connect and the menu bar follow.
 import { computed } from "vue";
 import { useDragSort } from "../../lib/dragSort";
+import { plural } from "../../lib/format";
 import { api, type ConnectionDraft, type ModuleDraft } from "../../lib/api";
+import { showContextMenu } from "../../lib/contextMenu";
 import { useOverview } from "../../stores/overview";
 import { MODULE_INFO, deviceKey, hasPersonal, hostlessIcon, moduleForTeam, moduleScope, moduleSummary, titleOf, unassigned, useConnections } from "../../stores/connections";
 import Icon from "../ui/Icon.vue";
+import type { MenuItem } from "../ui/MenuButton.vue";
 import TriCheckbox from "../ui/TriCheckbox.vue";
 
 const cs = useConnections();
@@ -26,6 +29,27 @@ const sections = computed(() => {
   // groups with a jump host first (like the file)
   return result.sort((a, b) => Number(b.drafts.some((d) => d.jumpHost)) - Number(a.drafts.some((d) => d.jumpHost)));
 });
+/** Same server and login as … (ADR 0086) – not the ones the user accepted. */
+const sameAs = (d: ConnectionDraft) => cs.pairsOf(d.id).filter((p) => p.sameLogin && !p.intended).map((p) => titleOf(p.draft));
+const duplicateIds = computed(() => [...new Set(cs.openDuplicates.map((p) => p.a))]);
+/** Each click shows the next one. */
+function showDuplicate() {
+  const ids = duplicateIds.value;
+  const next = ids[(ids.indexOf(cs.selectedId ?? "") + 1) % ids.length];
+  cs.teamFilter = "";
+  if (next) cs.selectedId = next;
+}
+function menu(e: MouseEvent, d: ConnectionDraft) {
+  cs.selectedId = d.id;
+  const usedBy = cs.usagesOf(d);
+  const items: MenuItem[] = [
+    { label: "Duplicate", icon: "copy", action: () => cs.duplicate() },
+    { label: "Merge with…", icon: "mergeInto", disabled: cs.drafts.length < 2, tip: "Make one connection out of two", action: () => void cs.openMerge(d, null) },
+    { divider: true },
+    { label: "Delete", icon: "trash", danger: true, disabled: usedBy.length > 0, tip: usedBy.length ? `Used as jump host by: ${usedBy.join(", ")}` : undefined, action: () => cs.remove() },
+  ];
+  showContextMenu(e, items);
+}
 const inConnect = (id: string) => o.byId.get(id)?.inConnect ?? false;
 /** A module switched off on this device (ADR 0053) – shown dimmed; an SSH connection's checkbox is mixed then. */
 const moduleOff = (d: ConnectionDraft, m: ModuleDraft) => {
@@ -88,6 +112,12 @@ const chips = (d: ConnectionDraft) => d.modules;
   <div class="slist scroll">
     <div v-if="allIds.length" class="shead all row">
       <span class="muted small grow">{{ allIds.filter(inConnect).length }} of {{ allIds.length }} in Connect</span>
+      <button
+        v-if="cs.openDuplicates.length"
+        class="link small dup"
+        v-tip="'Connections to the same server with the same login – click to look at them'"
+        @click="showDuplicate"
+      ><Icon name="copy" :size="11" />{{ plural(cs.openDuplicates.length, "possible duplicate") }}</button>
       <TriCheckbox
         :states="allIds.map(inConnect)"
         label="Connect all"
@@ -113,6 +143,7 @@ const chips = (d: ConnectionDraft) => d.modules;
         data-sort-row
         :class="{ selected: d.id === cs.selectedId, ...sortClass(sec.name, i) }"
         @click="cs.selectedId = d.id"
+        @contextmenu="menu($event, d)"
       >
         <button
           v-if="sec.drafts.length > 1"
@@ -141,6 +172,7 @@ const chips = (d: ConnectionDraft) => d.modules;
             <span v-for="t in d.teams" :key="`t-${t}`" class="chip team" v-tip="`Team ${t}`"><Icon name="tag" :size="11" />{{ t }}</span>
           </span>
         </div>
+        <span v-if="sameAs(d).length" class="muted" v-tip="`Same server as ${sameAs(d).join(', ')}`"><Icon name="copy" /></span>
         <span v-if="(cs.problems[d.id] ?? []).length" class="orange" v-tip="(cs.problems[d.id] ?? []).join('\n')"><Icon name="warning" /></span>
         <TriCheckbox
           v-if="connectable(d)"
@@ -157,6 +189,7 @@ const chips = (d: ConnectionDraft) => d.modules;
 .slist { height: 100%; padding: 4px 8px 10px; background: var(--pane); }
 .shead { padding: 10px 6px 4px; }
 .shead.all { padding: 6px 6px 4px; border-bottom: 0.5px solid var(--line-strong); }
+.dup { display: inline-flex; align-items: center; gap: 3px; }
 .srow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; position: relative; }
 .srow .sort-handle { position: absolute; left: -7px; top: 50%; transform: translateY(-50%); }
 .srow:hover { background: var(--row-hover); }

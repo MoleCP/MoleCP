@@ -28,6 +28,7 @@ const REASON: Record<VersionReason, { icon: IconName; text: string }> = {
   edited: { icon: "pencil", text: "Before an edit" },
   import: { icon: "download", text: "Before an import" },
   ai: { icon: "sparkles", text: "Before a change by an AI assistant" },
+  merge: { icon: "mergeInto", text: "Before two connections were merged" },
   restore: { icon: "history", text: "Before a version was restored" },
   undo: { icon: "undo", text: "Before a change by an AI assistant was undone or applied again" },
   ids: { icon: "tag", text: "Before MoleCP added ids" },

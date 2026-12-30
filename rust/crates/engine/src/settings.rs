@@ -695,6 +695,10 @@ pub struct Settings {
     /// in connections.yaml or an export.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ai_blocked: BTreeMap<String, i64>,
+    /// Two connections to the same server the user wants to keep apart ("It's Intended", ADR 0086): `<id> <id>`, sorted – only
+    /// on this computer, no hint for them any more.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub intended_duplicates: BTreeSet<String>,
     #[serde(default = "yes")]
     pub reconnect_on_network_change: bool,
     #[serde(default = "yes")]
@@ -833,6 +837,7 @@ fn unreachable_defaults() -> Settings {
         ai_changes: AiChanges::default(),
         ai_ask_mode: AskMode::default(),
         ai_blocked: BTreeMap::new(),
+        intended_duplicates: BTreeSet::new(),
         reconnect_on_network_change: true,
         notify_tunnel_drop: true,
         auto_reconnect_tunnels: true,

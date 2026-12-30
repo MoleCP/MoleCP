@@ -8,6 +8,7 @@ import { fileHandlers } from "./mock-files";
 import { logHandlers } from "./mock-logs";
 import { monitorHandlers } from "./mock-monitor";
 import { mcpLogHandlers } from "./mock-mcplog";
+import { mergeHandlers } from "./mock-merge";
 import { keepVersion, versionHandlers } from "./mock-versions";
 import { mockRulesWaiting, rulesCommands } from "./mock-rules";
 import { resetHandlers } from "./mock-reset";
@@ -841,7 +842,7 @@ function drafts(): ConnectionDraft[] {
 /** Like the backend: the saved drafts come back with new ids and their saved names. */
 function storeDrafts(list: ConnectionDraft[]): DraftsPayload {
   savedDrafts = (JSON.parse(JSON.stringify(list)) as ConnectionDraft[]).map((d) => ({
-    ...d, id: `${d.id}-s`, originalName: d.aliasList[0] ?? null, modules: d.modules.map((m) => ({ ...m, id: `${m.id}-s` })),
+    ...d, id: `${d.id}-s`, uid: d.uid || `N-${d.id}`, originalName: d.aliasList[0] ?? null, modules: d.modules.map((m) => ({ ...m, id: `${m.id}-s` })),
   }));
   return { ...draftsPayload(), drafts: JSON.parse(JSON.stringify(savedDrafts)) as ConnectionDraft[], savedNames: savedDrafts.map((d) => d.aliasList[0] ?? "") };
 }
@@ -1683,16 +1684,20 @@ const handlers: Record<string, (a: Args) => unknown> = {
     keepVersion(savedDrafts ?? drafts(), a["imported"] === true ? "import" : "edited");
     return storeDrafts(a["drafts"] as ConnectionDraft[]);
   },
+  ...mergeHandlers(() => savedDrafts ?? drafts(), (list) => {
+    keepVersion(savedDrafts ?? drafts(), "merge");
+    return storeDrafts(list);
+  }),
   ...versionHandlers(() => savedDrafts ?? drafts(), storeDrafts),
   connections_import_pick: () => ({ state: "picked", fileName: "connections_personal_sales.yaml", scope: "personal", team: "sales", blocks: importBlocks }),
   connections_import_review: (a) => {
     const blocks = a["blocks"] as string[];
     return blocks.map((b, index) => {
-      if (!b.trimStart().startsWith("- id:")) return { index, name: `Connection ${index + 1}`, action: "invalid", local: null, changes: [], risks: [], problems: ["Not a connection block"], kept: [] };
+      if (!b.trimStart().startsWith("- id:")) return { index, name: `Connection ${index + 1}`, action: "invalid", local: null, changes: [], risks: [], problems: ["Not a connection block"], kept: [], sameServer: null, undoesMerge: null };
       const name = /name: (\S+)/.exec(b)?.[1] ?? "?";
-      if (index === 1) return { index, name, action: "update", local: name, changes: ["adds forward “jupyter”"], risks: [], problems: [], kept: ["forward “grafana” (sales)"] };
-      if (index === 2) return { index, name, action: "missingParent", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows"], problems: [], kept: [] };
-      return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [], kept: [] };
+      if (index === 1) return { index, name, action: "update", local: name, changes: ["adds forward “jupyter”"], risks: [], problems: [], kept: ["forward “grafana” (sales)"], sameServer: null, undoesMerge: null };
+      if (index === 2) return { index, name, action: "missingParent", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows"], problems: [], kept: [], sameServer: null, undoesMerge: null };
+      return { index, name, action: "new", local: null, changes: [], risks: ["No host key pinned – the first login trusts the key the server shows", "Logs in through the jump host “SalesJump”", "“admin” opens http://127.0.0.1:48301/"], problems: [], kept: [], sameServer: "Same server as your “shop-db1”, with another login", undoesMerge: null };
     });
   },
   connections_proposal_take: () => null,

@@ -226,9 +226,17 @@ A connection can have **several Files modules**: the first may stay unnamed, eve
 
 **Test Login** logs in once with the current values (also unsaved) and offers to **pin** the host key it saw.
 
+### Duplicates: two connections to the same server
+
+If two connections lead to the same server (same host, port and jump host), MoleCP says so: in the wizard under the host, at the top of the list (**1 possible duplicate**) and on the connection itself. It is only a hint. If you want both, click **It's Intended** – the hint goes away on this computer. Two connections with different logins are usually wanted, so they are only mentioned. An IP address and a DNS name of the same server are not recognized as the same.
+
+**Merge…** makes one connection out of the two; a right click → **Merge with…** does it for any two connections. Choose which one stays and what applies where they differ – a connection has only one login, so with different logins one is dropped. The dialog lists what happens to every module: the same module in both becomes one, two different ones with the same name both stay and one gets a new name you can change. The former name keeps working (`ssh <name>`, jump host). Favorites, logins, ports, saved queries and history of this computer follow; open tunnels of the merged connection are closed. **Undo…** next to Save brings back both connections, but not the settings that moved.
+
+Colleagues still have both until they import a new export. If their file brings the merged connection back, the import review leaves it out unless you choose **Import**.
+
 ### Go back to an earlier version
 
-MoleCP keeps your connections as they were before each change – the newest 20. **Versions…** in the toolbar lists them with the reason (edit, import, AI assistant) and what that change did. Select one to see what restoring it changes, click a connection for the exact lines, then **Restore**. The state before the restore becomes a version too, so you can always go back. Right after an import, **Undo…** next to Save opens the version from before it.
+MoleCP keeps your connections as they were before each change – the newest 20. **Versions…** in the toolbar lists them with the reason (edit, import, AI assistant, merge) and what that change did. Select one to see what restoring it changes, click a connection for the exact lines, then **Restore**. The state before the restore becomes a version too, so you can always go back. Right after an import, **Undo…** next to Save opens the version from before it.
 
 Settings of this computer – which connections are used in Connect, identities, logins, favorites – are not part of a version. A connection you deleted and restored must be ticked for Connect again.
 

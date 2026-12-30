@@ -20,6 +20,15 @@ entries are sorted by build date, newest first.
   change of a connection and keeps what you edited elsewhere in it; **Apply Again** brings it back.
 - **Fixed: End AI Access** had no effect with *Ask once* while the tunnel was open. Assistants now ask again.
 - **Fixed: refused file and log requests** were shown as errors on the Activity page, now as denied.
+- **Connections: see duplicates** – when you create a connection to a server you already have, the wizard says so and offers to open
+  the existing one. The list on the Connections page counts possible duplicates, and imports point them out too. Nothing is blocked:
+  with **It's Intended** the hint for the two goes away on your computer.
+- **Connections: merge two into one** – **Merge…** in the hint, or right click a connection → **Merge with…**. You choose which one
+  stays and which login, group or host key applies; the dialog shows what happens to every module before anything changes. The
+  former name keeps working for `ssh` and as a jump host. Favorites, database logins, ports, saved queries and the query history
+  follow. AI assistants never see more than before, and no module reaches a team it was not shared with.
+- **Import: merged connections stay merged** – if a colleague's file still has both, MoleCP leaves them out unless you decide
+  otherwise.
 
 ### Build 2026-12-27
 

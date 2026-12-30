@@ -97,6 +97,8 @@ Ideas and known gaps – not implemented. Move an item into its own plan file wh
 - Versions of connections.yaml (ADR 0082), possible next steps: restore a single connection instead of the whole file;
   a "Delete all versions" button (they hold former hosts – today only Reset removes them); versions for glossary.yaml
   and monitors.yaml with the same store.
+- Duplicates and merging (ADR 0086), possible next steps: change glossary scopes that name the former connection; open Data tabs
+  follow a merge (today they show the former source as missing); compare an identity chosen in the wizard before the first save.
 - Query history (ADR 0079): "keep" / star for single entries, a search over all databases. Saved query tabs
   (`dataQueries`) do not follow a renamed connection yet – the history does (`history::rename`).
 - Frontend tests (ADR 0081): the same pages in Playwright's WebKit (closer to the app's web view than Chromium), more

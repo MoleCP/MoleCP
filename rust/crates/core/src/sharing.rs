@@ -113,6 +113,9 @@ pub enum ImportAction {
     MissingParent,
     /// Nothing would change.
     Unchanged,
+    /// Its name is a further name of the app's connection `local`, so the two were merged here (ADR 0086): left out unless
+    /// the user decides otherwise.
+    Merged { local: String },
 }
 
 /// One connection of an import in the review.
@@ -128,6 +131,10 @@ pub struct ReviewItem {
     /// Local team modules the file leaves alone because they are for other teams (ADR 0063), e.g.
     /// `forward “grafana” (sales)` – shown so nobody fears losing them.
     pub kept: Vec<String>,
+    /// "Same server as your “x”" – a new connection to a server that already has one (ADR 0086). A hint, no risk.
+    pub same_server: Option<String>,
+    /// The file still holds both connections of a merge; importing this one takes the merged modules away again.
+    pub undoes_merge: Option<String>,
 }
 
 /// Is the incoming connection only a carrier of personal modules (parent of a personal export)?
@@ -140,6 +147,14 @@ fn local_match<'a>(local: &'a [Connection], c: &Connection) -> Option<&'a Connec
         .iter()
         .find(|l| !c.id.is_empty() && l.id == c.id)
         .or_else(|| local.iter().find(|l| l.name() == c.name()))
+}
+
+/// The local connection a new one was merged into: it carries the name as a further one.
+fn merged_into<'a>(local: &'a [Connection], c: &Connection) -> Option<&'a Connection> {
+    if local_match(local, c).is_some() {
+        return None;
+    }
+    local.iter().find(|l| l.names.iter().skip(1).any(|n| n == c.name()))
 }
 
 /// The review of an import: action, risks and problems per incoming connection.
@@ -166,7 +181,11 @@ pub fn review(local: &ConnectionsFile, incoming: &ConnectionsFile) -> Vec<Review
                 }
                 _ => Vec::new(),
             };
+            let merged = merged_into(&local.connections, c);
             let action = match existing {
+                None if merged.is_some() => ImportAction::Merged {
+                    local: merged.map(|l| l.name().to_owned()).unwrap_or_default(),
+                },
                 None if carries_personal_modules(c, incoming.scope) => ImportAction::MissingParent,
                 None => ImportAction::New,
                 Some(l) => {
@@ -199,6 +218,18 @@ pub fn review(local: &ConnectionsFile, incoming: &ConnectionsFile) -> Vec<Review
                 index,
                 name: c.name().to_owned(),
                 risks: risks(c, existing),
+                same_server: (action == ImportAction::New)
+                    .then(|| crate::merge::hint(c, &local.connections, &incoming.connections))
+                    .flatten(),
+                undoes_merge: existing
+                    .filter(|_| matches!(action, ImportAction::Update { .. }))
+                    .and_then(|l| {
+                        let other = incoming.connections.iter().find(|o| {
+                            o.name() != c.name()
+                                && merged_into(&local.connections, o).is_some_and(|m| m.name() == l.name())
+                        })?;
+                        Some(other.name().to_owned())
+                    }),
                 action,
                 problems,
                 kept,
@@ -592,6 +623,33 @@ mod tests {
         assert_eq!(ids(&team_a), ["J", "A"], "jump host follows");
         let text = connections::render(&team_a);
         assert!(load(&text).is_ok(), "an export loads on its own");
+    }
+
+    #[test]
+    fn merged_connections_stay_merged() {
+        let c = |id: &str, name: &str, host: &str, more: &str| {
+            format!("- id: {id}\n  name: {name}\n  host: {host}\n  modules:\n    - type: terminal\n{more}")
+        };
+        let file = |items: String| {
+            connections::parse(&format!(
+                "format: molecp-connections\nversion: 1\nconnections:\n{items}"
+            ))
+            .unwrap()
+        };
+        let local = file(c("A", "one two", "h.example.com", "    - type: files\n"));
+        let incoming = file(
+            c("A", "one", "h.example.com", "")
+                + &c("B", "two", "h.example.com", "    - type: files\n")
+                + &c("C", "three", "H.example.com", "")
+                + &c("D", "four", "other.example.com", ""),
+        );
+        let r = review(&local, &incoming);
+        assert_eq!(r[0].undoes_merge.as_deref(), Some("two"));
+        assert_eq!(r[1].action, ImportAction::Merged { local: "one".into() });
+        assert_eq!(r[1].same_server, None);
+        assert_eq!(r[2].action, ImportAction::New);
+        assert_eq!(r[2].same_server.as_deref(), Some("Same server as your “one”"));
+        assert_eq!(r[3].same_server, None);
     }
 
     #[test]

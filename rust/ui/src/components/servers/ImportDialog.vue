@@ -63,7 +63,7 @@ watch(blocks, () => {
 }, { deep: true });
 
 const defaultDecision = (r: ReviewEntry): ImportDecision =>
-  r.action === "invalid" || r.action === "unchanged" ? "skip" : r.action === "missingParent" ? "takeOver" : "import";
+  r.action === "invalid" || r.action === "unchanged" || r.action === "merged" || r.undoesMerge ? "skip" : r.action === "missingParent" ? "takeOver" : "import";
 const hasProblems = computed(() => review.value.some((r, i) => decisions.value[i] !== "skip" && r.problems.length > 0));
 const importing = computed(() => decisions.value.filter((d) => d !== "skip").length);
 
@@ -86,6 +86,7 @@ const ACTION: Record<ReviewEntry["action"], { icon: IconName; text: string; cls:
   update: { icon: "refresh", text: "changes", cls: "accent" },
   unchanged: { icon: "check", text: "unchanged", cls: "muted" },
   missingParent: { icon: "warning", text: "connection not here", cls: "orange" },
+  merged: { icon: "mergeInto", text: "merged", cls: "muted" },
   invalid: { icon: "xOctagon", text: "invalid", cls: "red" },
 };
 
@@ -183,6 +184,9 @@ const scopeText = computed(() =>
           <button class="icon-btn" v-tip="editing === i ? 'Close the editor' : 'Edit this block before importing'" @click="editing = editing === i ? null : i"><Icon name="log" /></button>
         </div>
         <div v-if="r.action === 'missingParent'" class="muted small">This connection is not in your app – the file only carries personal modules for it.</div>
+        <div v-if="r.action === 'merged'" class="small">You merged this connection into <b>{{ r.local }}</b>, which still has its name. Leave it out – importing it needs another name.</div>
+        <div v-if="r.undoesMerge" class="small">You merged <b>{{ r.undoesMerge }}</b> into this connection; the file still has both. Importing it removes the merged modules here.</div>
+        <div v-if="r.sameServer" class="row small same"><Icon name="copy" :size="12" />{{ r.sameServer }}</div>
         <div v-if="r.changes.length" class="small"><span class="muted">Changes: </span>{{ r.changes.join(", ") }}</div>
         <div v-if="r.kept.length" class="row small green kept" v-tip="'The file is team ' + (team ?? '') + '\'s – it leaves the modules of other teams alone'"><Icon name="checkCircle" :size="12" />Keeps your modules of other teams: {{ r.kept.join(" · ") }}</div>
         <div v-for="risk in r.risks" :key="risk" class="row small risk"><Icon name="shield" :size="12" />{{ risk }}</div>
@@ -217,6 +221,7 @@ const scopeText = computed(() =>
 .entry.skipped { opacity: 0.6; }
 .ehead { gap: 8px; }
 .ename { font-weight: 600; }
+.same { gap: 4px; }
 .risk { color: var(--orange, #c77700); gap: 4px; }
 .block { width: 100%; font-size: 11px; margin-top: 4px; }
 .accent { color: var(--accent); }

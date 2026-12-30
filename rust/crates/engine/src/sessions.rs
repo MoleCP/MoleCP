@@ -35,7 +35,7 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
-    fn in_progress(&self) -> bool {
+    pub(crate) fn in_progress(&self) -> bool {
         matches!(self, Self::Connecting { .. } | Self::WaitingForKey)
     }
 }

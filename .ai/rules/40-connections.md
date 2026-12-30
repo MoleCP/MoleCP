@@ -145,6 +145,11 @@ connections:
   or more teams (`emptyModule`). Change a module's teams in the UI only through `setModuleTeam` / `setAllTeams`
   (`stores/connections.ts`): without the last team it is unassigned, never "all". Keep the `unassigned module:` cases.
 
+- Merging two connections (ADR 0086, `molecp_core::merge`): the modules of the connection that stays keep their order (forward
+  keys), rules and AI access of a module both had only get stricter, inherited teams are written out. A **new setting keyed by
+  connection or module** (settings.json, a file, a secret entry) must be moved in `commands/servers/merge.rs::apply_merge` (and
+  `apply_renames` when keyed by name); a new module field needs its place in `merge::essence` / `combine`.
+
 - API modules (ADR 0060): AI assistants read by default; write operations only after the user switches write access
   on for the module (AI Assistants → Sources → APIs) and confirms each call. Every operation is reviewed once (read / write /
   excluded); `exclude` from the file cannot be undone on a device. Device settings (`apiModules`: review, write

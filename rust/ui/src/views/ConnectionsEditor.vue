@@ -11,6 +11,7 @@ import ConnectionList from "../components/servers/ConnectionList.vue";
 import ExportDialog from "../components/servers/ExportDialog.vue";
 import GroupManager from "../components/servers/GroupManager.vue";
 import ImportDialog from "../components/servers/ImportDialog.vue";
+import MergeDialog from "../components/servers/MergeDialog.vue";
 import NewConnectionWizard from "../components/servers/NewConnectionWizard.vue";
 import TeamMatrix from "../components/servers/TeamMatrix.vue";
 import SshConfigImport from "../components/servers/SshConfigImport.vue";
@@ -32,7 +33,7 @@ const importPreset = ref<{ fileName: string; blocks: string[] } | undefined>(und
 const showExport = ref(false);
 /** Versions… (ADR 0082); "newest" = opened by the Undo… link, the state before the last change is selected. */
 const showVersions = ref<"list" | "newest" | null>(null);
-const UNDO = { import: "Imported", ai: "Changed by an AI assistant", restore: "Restored", undo: "AI change undone or applied again" } as const;
+const UNDO = { import: "Imported", ai: "Changed by an AI assistant", merge: "Merged", restore: "Restored", undo: "AI change undone or applied again" } as const;
 const undoText = computed(() => (cs.undoable && cs.undoable in UNDO && !cs.dirty ? UNDO[cs.undoable as keyof typeof UNDO] : null));
 const newGroup = ref<string | null>(null);
 
@@ -169,6 +170,7 @@ function wizardImport() {
     <ExportDialog v-if="showExport" @close="showExport = false" @assign="showExport = false, showTeams = 'unassigned'" />
     <TeamMatrix v-if="showTeams" :start-unassigned="showTeams === 'unassigned'" @close="showTeams = false" />
     <VersionsDialog v-if="showVersions" :newest="showVersions === 'newest'" @close="showVersions = null" />
+    <MergeDialog v-if="cs.merging" :keep="cs.merging.keep" :other="cs.merging.other" @close="cs.merging = null" />
     <GroupManager v-if="showGroups" @close="showGroups = false" />
     <Modal v-if="newGroup !== null" title="New group" :width="340" escape @close="newGroup = null">
       <input v-model="newGroup" class="full" placeholder="Name, e.g. marketing" autofocus @keydown.enter="confirmNewGroup" />

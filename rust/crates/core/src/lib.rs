@@ -7,6 +7,7 @@ pub mod config;
 pub mod connections;
 pub mod data_rule;
 pub mod log_format;
+pub mod merge;
 pub mod models;
 pub mod monitor;
 pub mod order;

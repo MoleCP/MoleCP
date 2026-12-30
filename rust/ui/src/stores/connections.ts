@@ -2,7 +2,7 @@
 // (connections_validate), merges imports, renders and writes; this store only edits and keeps the selection.
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
-import { api, type ApiAuthKind, type ApiDraft, type LogDraft, type ConnectionDraft, type FileScope, type ModuleDraft, type ModuleType, type SshDraft, type VersionReason } from "../lib/api";
+import { api, type ApiAuthKind, type ApiDraft, type LogDraft, type ConnectionDraft, type DuplicatePair, type FileScope, type MergeChoices, type ModuleDraft, type ModuleType, type SshDraft, type VersionReason } from "../lib/api";
 import type { IconName } from "../components/ui/Icon.vue";
 import { useOverview } from "./overview";
 import { useSettings } from "./settings";
@@ -304,10 +304,62 @@ export const useConnections = defineStore("connections", () => {
 
   let validateTimer: number | undefined;
   async function validate() {
+    const checked = drafts.value;
     try {
-      problems.value = await api.connectionsValidate(drafts.value);
+      problems.value = await api.connectionsValidate(checked);
     } catch {
       /* keep the previous problems */
+    }
+    try {
+      duplicates.value = await api.connectionsDuplicates(checked);
+    } catch {
+      /* a hint only */
+    }
+  }
+
+  // connections to the same server (ADR 0086)
+  const duplicates = ref<DuplicatePair[]>([]);
+  /** Pairs worth a hint: the same login too, and not accepted by the user. */
+  const openDuplicates = computed(() => duplicates.value.filter((p) => p.sameLogin && !p.intended));
+  const pairsOf = (id: string) =>
+    duplicates.value.flatMap((p) => {
+      const other = p.a === id ? p.b : p.b === id ? p.a : null;
+      const draft = other === null ? undefined : drafts.value.find((d) => d.id === other);
+      return draft ? [{ ...p, draft }] : [];
+    });
+  /** "It's Intended" / "Show Hint Again" – kept on this computer by the ids of the saved connections. */
+  async function setIntended(d: ConnectionDraft, other: ConnectionDraft, on: boolean) {
+    try {
+      await api.connectionsDuplicateIntended(d.uid, other.uid, on);
+      await validate();
+    } catch (e) {
+      message.value = { title: "Not remembered", text: String(e) };
+    }
+  }
+  /** The merge dialog: connection ids (`other` null = the user chooses it). */
+  const merging = ref<{ keep: string; other: string | null } | null>(null);
+  /** Merging works on the saved connections: edits are saved first, with problems the user fixes them first. */
+  async function openMerge(d: ConnectionDraft, other: ConnectionDraft | null) {
+    if (!(await saveIfValid())) {
+      message.value = { title: "Save first", text: "There are unsaved changes with problems. Fix them and click Save – or Revert – then merge the connections." };
+      return;
+    }
+    // a save gives new connections their id
+    const uid = (x: ConnectionDraft) => drafts.value.find((n) => n.id === x.id)?.uid ?? "";
+    const keep = uid(d);
+    if (keep) merging.value = { keep, other: other ? uid(other) || null : null };
+  }
+  /** Throws the reason when nothing was merged. */
+  async function merge(keep: string, other: string, choices: MergeChoices) {
+    busy.value = true;
+    try {
+      applyPayload(await api.connectionsMerge(keep, other, choices));
+      undoable.value = "merge";
+      selectedId.value = drafts.value.find((d) => d.uid === keep)?.id ?? drafts.value[0]?.id ?? null;
+      await validate();
+      void useOverview().refresh();
+    } finally {
+      busy.value = false;
     }
   }
   watch(
@@ -553,7 +605,7 @@ export const useConnections = defineStore("connections", () => {
    *  window, ADR 0082): reload – or warn while the user has unsaved edits, which would undo that change when saved. */
   function savedElsewhere(reason: VersionReason) {
     // the own restore: its answer brings the drafts
-    if (!loaded.value || restoring) return;
+    if (!loaded.value || restoring || (reason === "merge" && busy.value)) return;
     undoable.value = reason;
     if (!dirty.value) {
       void reset();
@@ -561,7 +613,7 @@ export const useConnections = defineStore("connections", () => {
     }
     message.value = {
       title: "Connections changed",
-      text: `${reason === "restore" ? "An earlier version of the connections was restored" : reason === "undo" ? "A change by an AI assistant was undone or applied again" : "An AI assistant's proposal was applied"} while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.`,
+      text: `${reason === "restore" ? "An earlier version of the connections was restored" : reason === "merge" ? "Two connections were merged" : reason === "undo" ? "A change by an AI assistant was undone or applied again" : "An AI assistant's proposal was applied"} while you were editing. Saving your edits now would undo it – click Revert to load the saved connections, then edit again.`,
     };
   }
 
@@ -590,6 +642,7 @@ export const useConnections = defineStore("connections", () => {
     drafts, savedNames, storePath, selectedId, selected, dirty, problems, problemList, loaded, busy, message, moveDraft,
     hostKeyMark, markHostKey, loginMark, versionsWanted,
     jumpAliases, allGroups, allTeams, teamFilter, unassignedCount, renameTeam,
+    duplicates, openDuplicates, pairsOf, setIntended, merging, openMerge, merge,
     reset, show, validate, touch, saveIfValid, savedId, pendingIdentities, setPendingIdentity, connectionsIn, addGroup, renameGroup, removeGroup, usagesOfAlias, usagesOf, add,
     duplicate, remove, save, exportFile, applyImport, takeProposal, savedElsewhere, restoreVersion, undoable, pin,
   };

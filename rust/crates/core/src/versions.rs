@@ -22,6 +22,8 @@ pub enum Reason {
     Imported,
     /// A proposal of an AI assistant the user applied (ADR 0065).
     AiProposal,
+    /// Two connections were merged into one (ADR 0086).
+    Merged,
     /// Another version was restored.
     Restored,
     /// A change of an AI assistant was taken back or applied again on the Activity page (ADR 0087).
@@ -31,10 +33,11 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Edited,
         Self::Imported,
         Self::AiProposal,
+        Self::Merged,
         Self::Restored,
         Self::Undone,
         Self::IdsAdded,
@@ -46,6 +49,7 @@ impl Reason {
             Self::Edited => "edited",
             Self::Imported => "import",
             Self::AiProposal => "ai",
+            Self::Merged => "merge",
             Self::Restored => "restore",
             Self::Undone => "undo",
             Self::IdsAdded => "ids",
