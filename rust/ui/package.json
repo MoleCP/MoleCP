@@ -17,18 +17,18 @@
     "@codemirror/lang-sql": "^6.8.0",
     "@codemirror/language": "^6.11.0",
     "@codemirror/state": "^6.5.0",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "1.2.5",
     "@tauri-apps/api": "2.13.0",
-    "pinia": "4.1.0",
-    "vue": "3.5.46"
+    "pinia": "4.1.1",
+    "vue": "3.5.48"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "@tauri-apps/cli": "2.13.0",
-    "@vitejs/plugin-vue": "6.0.11",
+    "@playwright/test": "1.66.1",
+    "@tauri-apps/cli": "2.13.1",
+    "@vitejs/plugin-vue": "6.1.2",
     "typescript": "5.9.3",
-    "vite": "8.4.0",
-    "vue-tsc": "3.3.14"
+    "vite": "8.4.6",
+    "vue-tsc": "3.4.5"
   }
 }
