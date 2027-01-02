@@ -12,7 +12,7 @@ name = "molecp"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 molecp-core.workspace = true
@@ -25,7 +25,7 @@ molecp-sql = { path = "../sql" }
 molecp-catalog = { path = "../catalog" }
 molecp-api = { path = "../api" }                   # API modules: review states, operation views (ADR 0060)
 molecp-logs = { path = "../logs" }                 # log modules: catalog views (ADR 0062)
-tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"             # native open/save panels (opened by Rust, never by the web view)
 tauri-plugin-clipboard-manager = "2"  # copy commands, JDBC URLs, rows (written by Rust)
 tauri-plugin-opener = "2"             # reveal files in Finder / file manager, open URLs (Cursor install link)
@@ -41,7 +41,7 @@ serde_json = "1"
 ksni = { version = "0.3", default-features = false, features = ["async-io"] }
 # Already in the build through Tauri (same version); only to hand the tray host's XDG activation token to the panel
 # window (`gtk_window_set_startup_id`) – without it Wayland shows the panel without focus.
-gtk = "0.18"
+gtk = "0.19"
 
 [lints]
 workspace = true

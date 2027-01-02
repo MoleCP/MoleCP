@@ -1592,9 +1592,8 @@ mod native {
 
     fn show_icon(tray: &TrayIcon, label: &Label) {
         if let Ok(image) = image(label) {
-            let _ = tray.set_icon(Some(image));
-            #[cfg(target_os = "macos")]
-            let _ = tray.set_icon_as_template(true);
+            // a template on macOS (the menu bar colors it), the plain icon on Windows
+            let _ = tray.set_icon_templated(Some(image));
         }
     }
 
@@ -1646,8 +1645,7 @@ mod native {
         on_click: impl Fn(&AppHandle, tauri::Rect) + Send + Sync + 'static,
     ) -> tauri::Result<()> {
         let tray = TrayIconBuilder::with_id("main")
-            .icon(image(&Label::default())?)
-            .icon_as_template(cfg!(target_os = "macos"))
+            .icon_templated(image(&Label::default())?)
             .tooltip("MoleCP")
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| run(app, event.id().as_ref()))
