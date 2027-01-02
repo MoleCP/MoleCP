@@ -173,7 +173,8 @@ general rules in `15-coding.md` apply as well.
 - **MSRV-aware resolver holds back security fixes:** a plain `cargo update` keeps every crate whose newer version
   needs a newer Rust than the workspace `rust-version` (seen 2026-11-27 with 1.85: fixes in `time`,
   `plist`/`quick-xml`, `serde_with` stayed behind although Tauri itself already needed 1.90). `rust-version` is
-  therefore 1.90 (what Tauri needs; the toolchain is pinned higher) – raise it with Tauri. Every crate inherits it
+  therefore 1.94 (what Tauri's plugins need since 2.13; the toolchain is pinned to the same minor) – raise it with Tauri,
+  together with the direct `gtk` dependency of `molecp-app`: another `gtk` than Tauri's holds all of Tauri back. Every crate inherits it
   (`rust-version.workspace = true`): the resolver uses the lowest value in the workspace, so one crate with an own,
   lower value holds everything back. For an advisory:
   `rust/cargo update -p <crate> --ignore-rust-version`; `--verbose` lists what is held back and why.
